@@ -88,13 +88,3 @@ export function deriveRailFeeView(
 
   return { kind: "ok", data };
 }
-
-/**
- * True when the panel may present a figure as a current fact. Exported so the
- * renderer cannot accidentally state a number under a doubted cursor — the
- * check is a named thing rather than an inline `kind === "ok"` that a later
- * edit could widen.
- */
-export function isStatedFact(view: RailFeeView): boolean {
-  return view.kind === "ok";
-}
