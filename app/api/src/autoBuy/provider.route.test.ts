@@ -1,5 +1,6 @@
 // kraken-autobuy P4b: POST /api/autobuy/provider (the switch and D2's drain
-// guard, rulings D-P4-2/-4/-7) and POST /api/autobuy/enable on the ACTIVE
+// guard, rulings D-P4-2/-4/-7; the key removal on a switch to Kraken, ruling
+// RB1) and POST /api/autobuy/enable on the ACTIVE
 // provider's credentials. Driven through the real handleRequest, against a
 // temp-dir DB built by the migration runner (catchup.route.test.ts's harness).
 //
@@ -111,6 +112,58 @@ describe("POST /api/autobuy/provider — the switch and the drain guard", () => 
     for (const s of ["confirmed", "failed"]) db.prepare(`INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, provider) VALUES (1, 0.001, ?, 'coinbase')`).run(s);
     expect(await call("POST", "/api/autobuy/provider", { provider: "kraken" })).toEqual({ status: 200, body: { ok: true, provider: "kraken", changed: true } });
     expect(config()).toEqual({ provider: "kraken", enabled: 0, paused_reason: "provider_changed", withdraw_address: "bcrt1qnode", withdraw_address_whitelisted_at: null });
+  });
+});
+
+describe("POST /api/autobuy/provider — the switch and the stored keys (ruling RB1)", () => {
+  const seedCoinbase = () =>
+    db.prepare(`INSERT INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at) VALUES (1, 'cb-key', x'00', x'00', 1)`).run();
+  const seedKraken = () =>
+    db.prepare(
+      `INSERT INTO kraken_credentials (id, api_key, encrypted_secret, nonce, connected_at, withdraw_method_id, withdraw_address_id)
+       VALUES (1, 'kr-key', x'00', x'00', 1, 'd4ec4d52-b159-428e-ba64-f45455a978a1', 'ABR6SXP-SF6CY-VJMONY')`,
+    ).run();
+  const coinbaseKeys = () => (db.prepare(`SELECT COUNT(*) AS n FROM coinbase_credentials`).get() as { n: number }).n;
+  const krakenKey = () => db.prepare(`SELECT api_key FROM kraken_credentials WHERE id = 1`).get() as { api_key: string } | undefined;
+
+  it("P6 a switch to Kraken removes the Coinbase key and keeps the Kraken key", async () => {
+    seedCoinbase();
+    seedKraken();
+    expect(coinbaseKeys()).toBe(1);
+    expect(await call("POST", "/api/autobuy/provider", { provider: "kraken" })).toEqual({ status: 200, body: { ok: true, provider: "kraken", changed: true } });
+    expect(coinbaseKeys()).toBe(0);
+    expect(krakenKey()).toEqual({ api_key: "kr-key" });
+    expect(config()).toMatchObject({ provider: "kraken", enabled: 0, paused_reason: "provider_changed" });
+  });
+
+  it("P7 a switch back to Coinbase keeps the Kraken key (and adds no Coinbase key)", async () => {
+    seedKraken();
+    db.prepare(`UPDATE autobuy_config SET provider = 'kraken' WHERE id = 1`).run();
+    expect(await call("POST", "/api/autobuy/provider", { provider: "coinbase" })).toEqual({ status: 200, body: { ok: true, provider: "coinbase", changed: true } });
+    expect(krakenKey()).toEqual({ api_key: "kr-key" });
+    expect(coinbaseKeys()).toBe(0);
+    expect(config()).toMatchObject({ provider: "coinbase", enabled: 0, paused_reason: "provider_changed" });
+  });
+
+  it("P8 the key removal and the switch are one transaction: a failed removal leaves the provider, the pause and the key as they were", async () => {
+    seedCoinbase();
+    db.exec(`CREATE TRIGGER rb1_block_delete BEFORE DELETE ON coinbase_credentials BEGIN SELECT RAISE(ABORT, 'rb1 test: delete blocked'); END;`);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await call("POST", "/api/autobuy/provider", { provider: "kraken" })).toEqual({ status: 500, body: { error: "internal_error" } });
+    } finally {
+      db.exec(`DROP TRIGGER rb1_block_delete`);
+      err.mockRestore();
+    }
+    expect(config()).toMatchObject({ provider: "coinbase", enabled: 1, paused_reason: null, withdraw_address_whitelisted_at: 1000 });
+    expect(coinbaseKeys()).toBe(1);
+  });
+
+  it("P9 a refused switch (409, in flight) removes nothing", async () => {
+    seedCoinbase();
+    db.prepare(`INSERT INTO autobuy_runs (scheduled_for, status, created_at, updated_at, provider) VALUES (1, 'buy_placed', 1, 1, 'coinbase')`).run();
+    expect((await call("POST", "/api/autobuy/provider", { provider: "kraken" })).status).toBe(409);
+    expect(coinbaseKeys()).toBe(1);
   });
 });
 

@@ -4528,6 +4528,10 @@ async function dispatchRequest(
   // A switch PAUSES Auto-Buy and clears withdraw_address_whitelisted_at: the
   // address stays, but its approval on the old exchange says nothing about the
   // new one. Re-enabling runs /enable's checks against the new provider.
+  //
+  // A switch TO KRAKEN also deletes coinbase_credentials, in the same
+  // transaction (ruling RB1, rollback safety); a switch to Coinbase keeps the
+  // Kraken key.
   if (req.method === "POST" && req.url === "/api/autobuy/provider") {
     const node = getNodeInfo();
     try { assertNonEmpty(node?.node_role); } catch (err: any) {
@@ -4562,11 +4566,18 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "provider_switch_in_flight", in_flight_runs: inFlight.runs, in_flight_sweeps: inFlight.sweeps }));
           return;
         }
-        db.prepare(
-          `UPDATE autobuy_config
-              SET provider = ?, enabled = 0, paused_reason = 'provider_changed', withdraw_address_whitelisted_at = NULL
-            WHERE id = 1`,
-        ).run(provider);
+        db.transaction(() => {
+          db.prepare(
+            `UPDATE autobuy_config
+                SET provider = ?, enabled = 0, paused_reason = 'provider_changed', withdraw_address_whitelisted_at = NULL
+              WHERE id = 1`,
+          ).run(provider);
+          // RB1: a switch to Kraken removes the Coinbase key, so an older image
+          // (which knows only Coinbase and ignores `provider`) finds no key and
+          // places nothing on Coinbase after a rollback. A switch back to
+          // Coinbase keeps the Kraken key.
+          if (provider === "kraken") db.prepare(`DELETE FROM coinbase_credentials WHERE id = 1`).run();
+        }).immediate();
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, provider, changed: true }));
       } catch (err: any) {

@@ -89,7 +89,7 @@ Click **Save Strategy**.
 
 ## Kraken
 
-Auto-Buy can buy on **Kraken** instead of Coinbase. One exchange is active at a time; the **Exchange** panel at the top of the DCA Strategy tab shows which one and switches between them. Switching pauses Auto-Buy, and you can't switch while a buy or withdrawal is in progress.
+Auto-Buy can buy on **Kraken** instead of Coinbase. One exchange is active at a time; the **Exchange** panel at the top of the DCA Strategy tab shows which one and switches between them. Switching pauses Auto-Buy, and you can't switch while a buy or withdrawal is in progress. **Switching to Kraken removes your stored Coinbase key**; if you switch back to Coinbase, reconnect it ([Step 2](#step-2--connect-the-key-in-bitcorn)). Switching back to Coinbase keeps your Kraken key.
 
 This section is also the exact setup a farm follows for its Kraken API key. Kraken's own pages are linked at each step (all read 2026-11-24).
 

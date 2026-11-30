@@ -114,6 +114,21 @@ describe("ProviderChoice", () => {
     expect(text()).toContain("You can't switch yet: 2 buys and 1 withdrawal are still in progress on Kraken.");
     expect(onRefresh).not.toHaveBeenCalled();
   });
+
+  it("W11 with Coinbase active, the panel says a switch to Kraken removes the Coinbase key (RB1, draft copy)", async () => {
+    await render(<ProviderChoice status={status({ coinbase: true })} onRefresh={vi.fn(async () => {})} />);
+    expect(btn("Switch to Kraken")).toBeDefined();
+    expect(host.querySelector('[data-testid="switch-removes-coinbase-key"]')?.textContent).toBe(
+      "Switching to Kraken removes your Coinbase key; reconnect it if you switch back.",
+    );
+  });
+
+  it("W12 with Kraken active, the switch to Coinbase shows the usual note and no key-removal line (the Kraken key is kept)", async () => {
+    await render(<ProviderChoice status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
+    expect(btn("Switch to Coinbase")).toBeDefined();
+    expect(text()).toContain("Switching pauses Auto-Buy. You can't switch while a buy or withdrawal is in progress.");
+    expect(host.querySelector('[data-testid="switch-removes-coinbase-key"]')).toBeNull();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

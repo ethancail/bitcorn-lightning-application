@@ -5,10 +5,16 @@
 // still in progress (409 provider_switch_in_flight), and a switch pauses
 // Auto-Buy so the farm re-enables it on the new exchange.
 //
-// Copy: reviewed and approved by Ethan at P6 (E4, D11).
+// Copy: reviewed and approved by Ethan at P6 (E4, D11), except
+// SWITCH_TO_KRAKEN_REMOVES_KEY, a DRAFT (ruling RB1) for Ethan to review.
+//
+// A switch to Kraken deletes the stored Coinbase key on the server (RB1); a
+// switch back to Coinbase keeps the Kraken key. Only the Kraken direction says so.
 
 import { useState } from "react";
 import { api, type AutoBuyProvider, type AutoBuyStatus } from "../../api/client";
+
+const SWITCH_TO_KRAKEN_REMOVES_KEY = "Switching to Kraken removes your Coinbase key; reconnect it if you switch back.";
 
 interface Props {
   status: AutoBuyStatus;
@@ -64,6 +70,11 @@ export default function ProviderChoice({ status, onRefresh }: Props) {
         <p className="text-dim" style={{ marginBottom: 0, fontSize: "0.8125rem" }}>
           Switching pauses Auto-Buy. You can't switch while a buy or withdrawal is in progress.
         </p>
+        {other === "kraken" && (
+          <p data-testid="switch-removes-coinbase-key" className="text-dim" style={{ marginBottom: 0, fontSize: "0.8125rem" }}>
+            {SWITCH_TO_KRAKEN_REMOVES_KEY}
+          </p>
+        )}
       </div>
     </div>
   );
