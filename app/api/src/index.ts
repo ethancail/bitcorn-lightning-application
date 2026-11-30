@@ -92,7 +92,8 @@ import { postManualInputToWorker, postRefreshToWorker } from "./valuation/worker
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary } from "./autoBuy/scheduler";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, parseZoneMultiplier } from "./autoBuy/scheduler";
+import { fundsCoverage, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import {
   getActiveAlerts,
   getAlertHistory,
@@ -102,6 +103,49 @@ import {
 import { listAccounts } from "./autoBuy/coinbaseClient";
 import { encrypt, decrypt } from "./autoBuy/credentials";
 import * as caps from "./autoBuy/caps";
+import { activePolicy, activeProvider } from "./autoBuy/exchange";
+import { holdSecondsFor, withHoldEnd } from "./autoBuy/hold";
+import { krakenNonceSource } from "./autoBuy/krakenNonce";
+import { KRAKEN_BALANCE_KEYS, krakenGetBalances, type KrakenAuth, type KrakenFailure } from "./autoBuy/krakenClient";
+import { minimumBuyWarning, resolveKrakenWithdrawAddress, verifyKrakenKey, type AddressResolution, type MinimumWarning } from "./autoBuy/krakenSetup";
+import { classifyKrakenFailure } from "./autoBuy/krakenProvider";
+
+// ── kraken-autobuy P4d helpers for the Kraken credential routes ─────────────
+
+/** A Kraken call that failed during key setup → the route's status, as Coinbase's routes do: 401 for a refused key, 502 otherwise. */
+function krakenSetupFailureStatus(f: KrakenFailure): number {
+  return classifyKrakenFailure(f) === "auth" ? 401 : 502;
+}
+
+function krakenFailureDetail(f: KrakenFailure): string {
+  return f.kind === "api_error" ? f.errors.join("; ") : f.kind === "http_error" ? `http_${f.httpStatus}` : f.kind === "timeout" ? "timeout" : f.detail;
+}
+
+/** The setup-time STOP 2 warning for the node's current settings (D-P4-13): live, never stored. */
+async function krakenMinimumWarning(): Promise<MinimumWarning | null> {
+  const cfg = db.prepare(`SELECT base_unit_usd, zone_multipliers FROM autobuy_config WHERE id = 1`).get() as
+    | { base_unit_usd: number; zone_multipliers: string }
+    | undefined;
+  if (!cfg) return null;
+  const val = await getCurrent();
+  return minimumBuyWarning(cfg.base_unit_usd, cfg.zone_multipliers, val.ok ? val.value.price_usd : null);
+}
+
+/**
+ * After an address lookup: store the resolved method and address ids and, when
+ * Kraken is the active provider, set or clear the whitelist the scheduler and
+ * /enable gate on. Not matched → the ids are NULL, so /enable refuses
+ * (address_not_whitelisted) until the farm saves the node's address in Kraken.
+ */
+function applyKrakenAddress(resolution: AddressResolution): void {
+  const matched = resolution.status === "matched" ? resolution : null;
+  db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = ?, withdraw_address_id = ? WHERE id = 1`)
+    .run(matched?.methodId ?? null, matched?.addressId ?? null);
+  if (activeProvider(db) === "kraken") {
+    db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
+      .run(matched ? Math.floor(Date.now() / 1000) : null);
+  }
+}
 import {
   getCurrent,
   getHistory,
@@ -4378,10 +4422,21 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "config_missing" }));
         return;
       }
-      const creds = db.prepare(`SELECT id FROM coinbase_credentials WHERE id = 1`).get();
+      // The ACTIVE provider's credentials (kraken-autobuy P4b). A Kraken key is
+      // usable only once the node's address was matched to a saved Kraken
+      // address_id (P4d); until then the sweep would have nowhere to go.
+      const provider = activeProvider(db);
+      const creds = provider === "kraken"
+        ? db.prepare(`SELECT withdraw_address_id FROM kraken_credentials WHERE id = 1`).get() as { withdraw_address_id: string | null } | undefined
+        : db.prepare(`SELECT id FROM coinbase_credentials WHERE id = 1`).get();
       if (!creds) {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "no_credentials" }));
+        return;
+      }
+      if (provider === "kraken" && !(creds as { withdraw_address_id: string | null }).withdraw_address_id) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "address_not_whitelisted" }));
         return;
       }
       if (!cfg.withdraw_address_whitelisted_at) {
@@ -4399,6 +4454,78 @@ async function dispatchRequest(
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "internal_error" }));
     }
+    return;
+  }
+
+  // The provider switch (kraken-autobuy P4b; D2, rulings D-P4-2/-4/-7).
+  //
+  // DRAIN GUARD: refused while any run or sweep is in flight on the current
+  // provider, so one sweep never mixes exchanges (ruling S1) and every in-flight
+  // row is finished by the adapter that started it. In flight = a run that is
+  // buy_placed, buy_filled, awaiting_withdraw_hold, sweep_assigned or
+  // withdraw_placed, or a sweep that is placed or awaiting_approval (D-P4-4).
+  //
+  // A switch PAUSES Auto-Buy and clears withdraw_address_whitelisted_at: the
+  // address stays, but its approval on the old exchange says nothing about the
+  // new one. Re-enabling runs /enable's checks against the new provider.
+  //
+  // A switch TO KRAKEN also deletes coinbase_credentials, in the same
+  // transaction (ruling RB1, rollback safety); a switch to Coinbase keeps the
+  // Kraken key.
+  if (req.method === "POST" && req.url === "/api/autobuy/provider") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(body || "{}");
+        const provider = parsed?.provider;
+        if (provider !== "coinbase" && provider !== "kraken") {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_provider" }));
+          return;
+        }
+        if (provider === activeProvider(db)) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, provider, changed: false }));
+          return;
+        }
+        const inFlight = db.prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM autobuy_runs WHERE status IN
+                ('buy_placed','buy_filled','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')) AS runs,
+             (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('placed','awaiting_approval')) AS sweeps`,
+        ).get() as { runs: number; sweeps: number };
+        if (inFlight.runs > 0 || inFlight.sweeps > 0) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "provider_switch_in_flight", in_flight_runs: inFlight.runs, in_flight_sweeps: inFlight.sweeps }));
+          return;
+        }
+        db.transaction(() => {
+          db.prepare(
+            `UPDATE autobuy_config
+                SET provider = ?, enabled = 0, paused_reason = 'provider_changed', withdraw_address_whitelisted_at = NULL
+              WHERE id = 1`,
+          ).run(provider);
+          // RB1: a switch to Kraken removes the Coinbase key, so an older image
+          // (which knows only Coinbase and ignores `provider`) finds no key and
+          // places nothing on Coinbase after a rollback. A switch back to
+          // Coinbase keeps the Kraken key.
+          if (provider === "kraken") db.prepare(`DELETE FROM coinbase_credentials WHERE id = 1`).run();
+        }).immediate();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, provider, changed: true }));
+      } catch (err: any) {
+        console.error("[autobuy-provider]", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
+      }
+    });
     return;
   }
 
@@ -4491,7 +4618,7 @@ async function dispatchRequest(
         const status =
           result.code === "amount_changed" ? 409
           : result.code === "valuation_unavailable" || result.code === "account_check_failed" ? 503
-          : result.code === "order_failed" ? 502
+          : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
           : 400;
         res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
@@ -4664,6 +4791,210 @@ async function dispatchRequest(
     return;
   }
 
+  // ── Kraken credentials (kraken-autobuy P4d; rulings K1, D-P4-6/-11/-12/-13) ──
+  // Separate from Coinbase's routes, which are unchanged. A key is stored only
+  // after it is read live and its permissions are EXACTLY the five K1 allows;
+  // then the node's withdraw_address is looked up among the account's saved
+  // addresses. No match still stores the key (the farm adds the address in
+  // Kraken's UI and presses Verify); /enable refuses until it matches.
+  // Confirmation: exempt as credential storage / removal / check, the same
+  // position as Coinbase's, and inside the same open residual
+  // (utils/action-confirmation.ts).
+
+  if (req.method === "POST" && req.url === "/api/autobuy/kraken/credentials") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", async () => {
+      try {
+        const parsed = JSON.parse(body || "{}");
+        const apiKey = typeof parsed?.api_key === "string" ? parsed.api_key.trim() : "";
+        const secret = typeof parsed?.api_secret === "string" ? parsed.api_secret.trim() : "";
+        if (!apiKey || !secret) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "api_key_and_api_secret_required" }));
+          return;
+        }
+        if (apiKey.length > 128 || !/^[A-Za-z0-9+/]+={0,2}$/.test(secret) || Buffer.from(secret, "base64").length < 32) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_kraken_key_format" }));
+          return;
+        }
+        const auth: KrakenAuth = { apiKey, secret, nonce: krakenNonceSource(db) };
+
+        const key = await verifyKrakenKey(auth);
+        if (!key.ok && "failure" in key) {
+          console.error(`[autobuy-kraken-credentials-post] verification failed: ${krakenFailureDetail(key.failure)}`);
+          res.writeHead(krakenSetupFailureStatus(key.failure), { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "verification_failed", detail: krakenFailureDetail(key.failure) }));
+          return;
+        }
+        if (!key.ok) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(key.refused));
+          return;
+        }
+
+        const cfg = db.prepare(`SELECT withdraw_address FROM autobuy_config WHERE id = 1`).get() as { withdraw_address: string } | undefined;
+        const address = await resolveKrakenWithdrawAddress(auth, cfg?.withdraw_address ?? "");
+        if (!address.ok) {
+          res.writeHead(krakenSetupFailureStatus(address.failure), { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "address_lookup_failed", detail: krakenFailureDetail(address.failure) }));
+          return;
+        }
+        if (address.resolution.status === "ambiguous") {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "ambiguous_withdraw_method", method_ids: address.resolution.methodIds }));
+          return;
+        }
+
+        const { ciphertext, nonce } = encrypt(secret, "kraken-autobuy");
+        const now = Math.floor(Date.now() / 1000);
+        db.prepare(
+          `INSERT INTO kraken_credentials (id, api_key, encrypted_secret, nonce, connected_at, last_verified_at)
+           VALUES (1, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             api_key = excluded.api_key,
+             encrypted_secret = excluded.encrypted_secret,
+             nonce = excluded.nonce,
+             connected_at = excluded.connected_at,
+             last_verified_at = excluded.last_verified_at`,
+        ).run(apiKey, ciphertext, nonce, now, now);
+        applyKrakenAddress(address.resolution);
+        if (activeProvider(db) === "kraken") {
+          db.prepare(
+            `UPDATE autobuy_config SET paused_reason = CASE
+               WHEN paused_reason IN ('no_credentials','credentials_invalid','credentials_corrupted') THEN NULL
+               ELSE paused_reason END
+             WHERE id = 1`,
+          ).run();
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          connected_at: now,
+          address_status: address.resolution.status,
+          minimum_warning: await krakenMinimumWarning(),
+        }));
+      } catch (err: any) {
+        console.error("[autobuy-kraken-credentials-post]", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === "DELETE" && req.url === "/api/autobuy/kraken/credentials") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    try {
+      db.prepare(`DELETE FROM kraken_credentials WHERE id = 1`).run();
+      if (activeProvider(db) === "kraken") {
+        db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = 'no_credentials' WHERE id = 1`).run();
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    } catch (err: any) {
+      console.error("[autobuy-kraken-credentials-delete]", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/autobuy/kraken/credentials/verify") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    try {
+      const row = db.prepare(
+        `SELECT api_key, encrypted_secret, nonce FROM kraken_credentials WHERE id = 1`,
+      ).get() as { api_key: string; encrypted_secret: Buffer; nonce: Buffer } | undefined;
+      if (!row) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "no_credentials" }));
+        return;
+      }
+      let secret: string;
+      try {
+        secret = decrypt({ ciphertext: row.encrypted_secret, nonce: row.nonce }, "kraken-autobuy");
+      } catch {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "credentials_corrupted" }));
+        return;
+      }
+      const auth: KrakenAuth = { apiKey: row.api_key, secret, nonce: krakenNonceSource(db) };
+
+      const key = await verifyKrakenKey(auth);
+      if (!key.ok && "failure" in key) {
+        res.writeHead(krakenSetupFailureStatus(key.failure), { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "verification_failed", detail: krakenFailureDetail(key.failure) }));
+        return;
+      }
+      if (!key.ok) {
+        // The key on file no longer passes K1 (its permissions changed on Kraken).
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(key.refused)); // { ok: false, error, extra | missing }
+        return;
+      }
+      const cfg = db.prepare(`SELECT withdraw_address FROM autobuy_config WHERE id = 1`).get() as { withdraw_address: string } | undefined;
+      const address = await resolveKrakenWithdrawAddress(auth, cfg?.withdraw_address ?? "");
+      if (!address.ok) {
+        res.writeHead(krakenSetupFailureStatus(address.failure), { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "address_lookup_failed", detail: krakenFailureDetail(address.failure) }));
+        return;
+      }
+      if (address.resolution.status === "ambiguous") {
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "ambiguous_withdraw_method", method_ids: address.resolution.methodIds }));
+        return;
+      }
+      applyKrakenAddress(address.resolution);
+      const now = Math.floor(Date.now() / 1000);
+      db.prepare(`UPDATE kraken_credentials SET last_verified_at = ? WHERE id = 1`).run(now);
+
+      const balances = await krakenGetBalances(auth);
+      const available = (k: string) => (balances.ok ? balances.balances[k]?.available ?? 0 : null);
+      // P5: this read refreshes the balance snapshot too (ruling S3: "refreshed
+      // wherever a balance is already read"), with the adapter's basis.
+      if (balances.ok) {
+        writeKrakenSnapshot(db, {
+          usd: available(KRAKEN_BALANCE_KEYS.usd) ?? 0,
+          usdc: available(KRAKEN_BALANCE_KEYS.usdc) ?? 0,
+          btc: available(KRAKEN_BALANCE_KEYS.btc) ?? 0,
+        }, now);
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        ok: true,
+        last_verified_at: now,
+        address_status: address.resolution.status,
+        balances: balances.ok
+          ? { usd: available(KRAKEN_BALANCE_KEYS.usd), usdc: available(KRAKEN_BALANCE_KEYS.usdc), btc: available(KRAKEN_BALANCE_KEYS.btc) }
+          : null,
+        minimum_warning: await krakenMinimumWarning(),
+      }));
+    } catch (err: any) {
+      console.error("[autobuy-kraken-credentials-verify]", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url === "/api/autobuy/status") {
     const node = getNodeInfo();
     try { assertNonEmpty(node?.node_role); } catch (err: any) {
@@ -4676,6 +5007,10 @@ async function dispatchRequest(
       const creds = db.prepare(
         `SELECT key_name, connected_at, last_verified_at FROM coinbase_credentials WHERE id = 1`,
       ).get() as { key_name: string; connected_at: number; last_verified_at: number | null } | undefined;
+      // kraken-autobuy P4e: the Kraken key's state for the web (never the key or secret).
+      const krakenCreds = db.prepare(
+        `SELECT connected_at, last_verified_at, withdraw_address_id FROM kraken_credentials WHERE id = 1`,
+      ).get() as { connected_at: number; last_verified_at: number | null; withdraw_address_id: string | null } | undefined;
       // Generate withdraw_address on first call if absent (per spec §7 edge case)
       if (cfg && !cfg.withdraw_address) {
         try {
@@ -4685,16 +5020,18 @@ async function dispatchRequest(
           console.warn("[autobuy-status] ensureWithdrawAddress failed:", err);
         }
       }
-      const next = db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, status
+      // Each run carries its provider and hold end (kraken-autobuy ruling S2):
+      // the hold depends on the provider, so the web never computes it.
+      const next = (db.prepare(
+        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, status, filled_at, provider
          FROM autobuy_runs WHERE status IN ('scheduled','buy_placed','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')
          ORDER BY scheduled_for ASC LIMIT 10`,
-      ).all();
-      const recent = db.prepare(
+      ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
+      const recent = (db.prepare(
         `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, filled_btc, filled_usd,
-                status, filled_at, withdraw_txid, error_code, error_message, currencies_checked, currency_used
+                status, filled_at, withdraw_txid, error_code, error_message, currencies_checked, currency_used, provider
          FROM autobuy_runs ORDER BY id DESC LIMIT 20`,
-      ).all();
+      ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       // Unclaimed passed-over intervals, and what buying them would cost.
       // NULL when there are none — the UI renders nothing at all in that case
       // (spec §4 A1: no empty state, no "0 missed"). A valuation failure
@@ -4719,6 +5056,21 @@ async function dispatchRequest(
         missedError = err instanceof Error ? err.message.slice(0, 200) : "unknown_error";
         console.warn("[autobuy-status] computeMissedSummary failed:", err);
       }
+      // kraken-autobuy P5 (S3, G11, D-P5-5): the persisted balance snapshot and
+      // "buys left", from the DATABASE and the cached valuation only. This poll
+      // must never call the exchange (a call-counting test pins zero). Both come
+      // from fundsCoverage, the function the low-funds warning uses.
+      let balanceSnapshot: (ReturnType<typeof readKrakenSnapshot> & { stale: boolean }) | null = null;
+      let funds: ReturnType<typeof fundsCoverage> = null;
+      if (cfg && activePolicy(db).snapshotBalances) {
+        const snap = readKrakenSnapshot(db);
+        const nowS = Math.floor(Date.now() / 1000);
+        if (snap) {
+          balanceSnapshot = { ...snap, stale: isSnapshotStale(snap, nowS) };
+          const val = await getCurrent();
+          if (val.ok) funds = fundsCoverage(snap, cfg.base_unit_usd, parseZoneMultiplier(cfg.zone_multipliers, val.value.zone), nowS);
+        }
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         config: cfg ? {
@@ -4734,12 +5086,23 @@ async function dispatchRequest(
           paused_reason: cfg.paused_reason,
           last_run_at: cfg.last_run_at,
           next_run_at: cfg.next_run_at,
+          provider: activeProvider(db),
+          // The active exchange's post-fill withdrawal hold (P6, D-P6-2): the
+          // web words "72-hour" or "7-day" from it and never mirrors a constant.
+          hold_seconds: holdSecondsFor(activeProvider(db)),
         } : null,
         credentials: creds ? {
           key_name: creds.key_name,
           connected_at: creds.connected_at,
           last_verified_at: creds.last_verified_at,
         } : null,
+        kraken_credentials: krakenCreds ? {
+          connected_at: krakenCreds.connected_at,
+          last_verified_at: krakenCreds.last_verified_at,
+          address_matched: krakenCreds.withdraw_address_id !== null,
+        } : null,
+        balance_snapshot: balanceSnapshot,
+        funds,
         in_flight: next,
         recent,
         missed,
@@ -4772,13 +5135,13 @@ async function dispatchRequest(
         params.push(statusFilter);
       }
       params.push(limit, offset);
-      const rows = db.prepare(
+      const rows = (db.prepare(
         `SELECT id, scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
                 status, coinbase_order_id, filled_btc, filled_usd, filled_at,
                 withdraw_txid, error_code, error_message, currencies_checked, currency_used,
-                created_at, updated_at
+                created_at, updated_at, provider
          FROM autobuy_runs ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
-      ).all(...params);
+      ).all(...params) as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       const total = db.prepare(
         `SELECT COUNT(*) AS c FROM autobuy_runs ${where}`,
       ).get(...(statusFilter ? [statusFilter] : [])) as { c: number };
@@ -4901,7 +5264,7 @@ async function dispatchRequest(
     }
     let body = "";
     req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       try {
         const parsed = JSON.parse(body || "{}");
         const updates: string[] = [];
@@ -4984,8 +5347,11 @@ async function dispatchRequest(
         params.push(1);
         db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
         const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get();
+        // kraken-autobuy P4d (D-P4-13): with Kraken active, the response also
+        // says whether these settings can produce a buy below Kraken's minimum.
+        const minimumWarning = activeProvider(db) === "kraken" ? await krakenMinimumWarning() : undefined;
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, config: cfg }));
+        res.end(JSON.stringify({ ok: true, config: cfg, ...(minimumWarning !== undefined ? { minimum_warning: minimumWarning } : {}) }));
       } catch (err: any) {
         console.error("[autobuy-config-patch]", err);
         res.writeHead(500, { "Content-Type": "application/json" });

@@ -45,14 +45,28 @@ interface ShapedError {
   code?: string;
   detail?: string;
   message?: string;
+  /** A view the caller already chose for this failure (withConfirmView). */
+  confirmView?: ConfirmErrorView;
+}
+
+/**
+ * Attach the view the modal should show for this failure, for a route-level
+ * refusal whose words the page already owns (kraken-autobuy P6, F1: the
+ * catch-up's unknown outcome). Without it the modal shows "The action failed"
+ * over the raw error message, which for an apiFetch error is the bare code.
+ */
+export function withConfirmView<E extends object>(err: E, view: ConfirmErrorView): E & { confirmView: ConfirmErrorView } {
+  return Object.assign(err, { confirmView: view });
 }
 
 /**
  * Classify an apiFetch error. Returns null when it is not a confirmation
  * failure, so callers keep their existing error handling for everything else.
+ * A view attached with withConfirmView is returned as it is.
  */
 export function classifyConfirmError(err: unknown): ConfirmErrorView | null {
   const e = (err ?? {}) as ShapedError;
+  if (e.confirmView) return e.confirmView;
 
   // Match on BOTH status and code where available. Status alone is too coarse —
   // 400 is the generic bad-request code and every route uses it.

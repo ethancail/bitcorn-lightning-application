@@ -104,6 +104,8 @@ Counted states (for rolling cap SUM): `buy_filled`, `awaiting_withdraw_hold`, `s
 
 `scheduled` → `buy_placed` → `buy_filled` → `awaiting_withdraw_hold` → `sweep_assigned` → `withdraw_placed` → `withdraw_confirmed`
 
+One step goes backwards: a `sweep_assigned` row still inside its provider's hold (Coinbase 72 h, Kraken 7 days; `autoBuy/hold.ts`) returns to `awaiting_withdraw_hold` on the next tick (ruling HE). An older image, which knows only Coinbase's 72 h, can leave a Kraken row assigned early; this keeps the sweep from taking it before Kraken's hold ends.
+
 Skip states (terminal): `skipped_stale_data`, `skipped_zero_multiplier`, `skipped_cap_hit`, `skipped_insufficient_funds` (renamed from `skipped_insufficient_usd` in migration 049 — currency-adaptive Phase 1)
 
 Failure states (terminal but countable toward consecutive-failures threshold): `failed_buy`, `failed_withdraw`

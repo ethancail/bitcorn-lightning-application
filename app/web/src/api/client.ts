@@ -394,6 +394,25 @@ export const api = {
       { method: "POST" },
     ),
 
+  // kraken-autobuy P4e. All four routes are EXEMPT from per-action confirmation
+  // (server: utils/action-confirmation.ts), so apiFetch attaches no header.
+  /** Switch the node's exchange. 409 provider_switch_in_flight while buys or sweeps are in progress; a switch pauses Auto-Buy. */
+  setAutoBuyProvider: (provider: AutoBuyProvider) =>
+    apiFetch<AutoBuyProviderSwitch>("/api/autobuy/provider", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+    }),
+  /** Store a Kraken key after the server checks its permissions and looks up the node's address on Kraken. */
+  saveKrakenCredentials: (body: { api_key: string; api_secret: string }) =>
+    apiFetch<KrakenCredentialsSaved>("/api/autobuy/kraken/credentials", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteKrakenCredentials: () =>
+    apiFetch<{ ok: true }>("/api/autobuy/kraken/credentials", { method: "DELETE" }),
+  verifyKrakenCredentials: () =>
+    apiFetch<KrakenCredentialsVerified>("/api/autobuy/kraken/credentials/verify", { method: "POST" }),
+
   getValuationCurrent: () =>
     apiFetch<ValuationCurrent>("/api/valuation/current"),
 
@@ -1496,12 +1515,82 @@ export type AutoBuyConfig = {
   paused_reason: string | null;
   last_run_at: number | null;
   next_run_at: number | null;
+  /** The node's active exchange (kraken-autobuy). */
+  provider: AutoBuyProvider;
+  /**
+   * The active exchange's post-fill withdrawal hold, in seconds (kraken-autobuy
+   * P6, D-P6-2): 72 h on Coinbase, 7 days on Kraken. The copy words the hold
+   * from this, never from a web constant. Absent from an API older than P6.
+   */
+  hold_seconds?: number;
 };
 
 export type AutoBuyCredentialsInfo = {
   key_name: string;
   connected_at: number;
   last_verified_at: number | null;
+};
+
+// ── kraken-autobuy P4e ──────────────────────────────────────────────────────
+
+export type AutoBuyProvider = "coinbase" | "kraken";
+
+/** The Kraken key's state from GET /api/autobuy/status. The key and secret are never sent. */
+export type KrakenCredentialsInfo = {
+  connected_at: number;
+  last_verified_at: number | null;
+  /** The node's withdraw address was found, verified, among the account's saved Kraken addresses. */
+  address_matched: boolean;
+};
+
+export type KrakenAddressStatus = "matched" | "not_found" | "not_verified" | "node_address_missing";
+
+/** The setup-time check: can these settings produce a buy below Kraken's minimum at today's price? */
+export type KrakenMinimumWarning = {
+  below: boolean;
+  smallest_buy_usd: number;
+  minimum_usd: number;
+  price_usd: number;
+};
+
+export type KrakenCredentialsSaved = {
+  ok: true;
+  connected_at: number;
+  address_status: KrakenAddressStatus;
+  minimum_warning: KrakenMinimumWarning | null;
+};
+
+export type KrakenCredentialsVerified = {
+  ok: true;
+  last_verified_at: number;
+  address_status: KrakenAddressStatus;
+  balances: { usd: number; usdc: number; btc: number } | null;
+  minimum_warning: KrakenMinimumWarning | null;
+};
+
+export type AutoBuyProviderSwitch = { ok: true; provider: AutoBuyProvider; changed: boolean };
+
+// ── kraken-autobuy P5 ───────────────────────────────────────────────────────
+
+/** The persisted Kraken balances (buying power), as of read_at. Older than an hour is stale. */
+export type KrakenBalanceSnapshot = {
+  usd_available: number;
+  usdc_available: number;
+  btc_available: number;
+  read_at: number;
+  stale: boolean;
+};
+
+/** "Buys left": the snapshot's USD against the next buy at the current multiplier. The low-funds warning uses the same figures. */
+export type KrakenFundsCoverage = {
+  currency: "USD";
+  usd_available: number;
+  next_buy_usd: number;
+  multiplier: number;
+  /** null when the current zone buys nothing. */
+  buys_covered: number | null;
+  read_at: number;
+  stale: boolean;
 };
 
 export type AutoBuyRun = {
@@ -1529,6 +1618,13 @@ export type AutoBuyRun = {
    * run that bought this interval, or null while it is still claimable.
    */
   claimed_by_run_id?: number | null;
+  /** The exchange this run bought on. */
+  provider: "coinbase" | "kraken";
+  /**
+   * When this run's post-fill withdrawal hold ends (unix seconds): filled_at
+   * plus the provider's hold, computed by the API. Null until the run fills.
+   */
+  hold_ends_at: number | null;
 };
 
 /**
@@ -1578,6 +1674,12 @@ export type AutoBuyCatchUpResult = {
 export type AutoBuyStatus = {
   config: AutoBuyConfig | null;
   credentials: AutoBuyCredentialsInfo | null;
+  /** kraken-autobuy P4e: the Kraken key's state, or null when none is connected. */
+  kraken_credentials: KrakenCredentialsInfo | null;
+  /** kraken-autobuy P5: null unless Kraken is active and a balance has been read. */
+  balance_snapshot: KrakenBalanceSnapshot | null;
+  /** kraken-autobuy P5: null without a snapshot or a valuation. */
+  funds: KrakenFundsCoverage | null;
   in_flight: AutoBuyRun[];
   recent: AutoBuyRun[];
   /**
