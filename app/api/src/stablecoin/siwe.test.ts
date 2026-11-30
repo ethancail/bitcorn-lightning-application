@@ -85,6 +85,7 @@ function buildAndSign(opts: {
         memberPubkey: opts.memberPubkey ?? MEMBER_PUBKEY,
         walletAddress: opts.walletAddress ?? TEST_WALLET,
         domain: opts.domain ?? DOMAIN,
+        uri: `http://${opts.domain ?? DOMAIN}`,
         chainId: opts.chainId ?? CHAIN_ID,
         nonce,
         issuedAtMs: issuedAt,
