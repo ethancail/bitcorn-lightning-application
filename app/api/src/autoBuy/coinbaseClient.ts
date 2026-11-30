@@ -1,5 +1,6 @@
 import { createPrivateKey } from "crypto";
 import { SignJWT } from "jose";
+import { productIdFor } from "./currency";
 
 const API_HOST = "api.coinbase.com";
 const BASE_URL = `https://${API_HOST}`;
@@ -130,8 +131,9 @@ export async function listAccounts(creds: CoinbaseCredentials) {
 
 /**
  * Place a market BUY order for the given quote amount (quote_size), spending
- * the named currency. `currency` selects the product_id — "USD" → "BTC-USD",
- * "USDC" → "BTC-USDC" — chosen upstream by selectCurrency (currency.ts §2).
+ * the named currency. `currency` selects the product_id through productIdFor
+ * (currency.ts) — "USD" → "BTC-USD", "USDC" → "BTC-USDC" — and is chosen
+ * upstream by selectCurrency (currency.ts §2).
  * The quote size is the same USD-equivalent number regardless of currency
  * (USDC is treated 1:1 with USD, §4). Returns the Coinbase order_id on
  * success. Uses a random client_order_id to prevent accidental duplicate
@@ -145,7 +147,7 @@ export async function placeMarketBuy(
   const clientOrderId = `autobuy-${Date.now()}-${Math.floor(Math.random() * 1e9).toString(36)}`;
   const body = {
     client_order_id: clientOrderId,
-    product_id: currency === "USD" ? "BTC-USD" : "BTC-USDC",
+    product_id: productIdFor(currency),
     side: "BUY",
     order_configuration: {
       market_market_ioc: { quote_size: quoteSize.toFixed(2) },
