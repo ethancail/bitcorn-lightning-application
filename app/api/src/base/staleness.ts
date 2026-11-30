@@ -32,19 +32,6 @@ export function stalenessSecondsForBalance(asOfAtMs: number, nowMs: number): num
 }
 
 /**
- * Boolean predicate: "is this cached value stale enough to mark in the UI?"
- * The default 5-minute threshold matches §5.4's "data is X minutes old"
- * language; UI uses this to dim or annotate the cached number.
- */
-export function isStaleByThreshold(
-    asOfAtMs: number,
-    nowMs: number,
-    thresholdMs: number = STALE_THRESHOLD_MS,
-): boolean {
-    return stalenessSecondsForBalance(asOfAtMs, nowMs) * 1000 >= thresholdMs;
-}
-
-/**
  * Three-bucket classification used by the UI to pick rendering treatment:
  *   - "fresh":      < 5 minutes old; render normally
  *   - "stale":      5-30 minutes old; render with a subtle "as of X min ago" hint

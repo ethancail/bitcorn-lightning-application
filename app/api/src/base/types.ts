@@ -36,20 +36,6 @@ export interface BaseUsdcBalanceCacheRow {
     asOfAt: number;
 }
 
-export interface BaseSettlementEventRow {
-    id: number;
-    blockNumber: number;
-    txHash: string;
-    logIndex: number;
-    senderAddress: string;
-    recipientAddress: string;
-    amountUnits: bigint;
-    feeUnits: bigint;
-    tradeRef: string;
-    settledAt: number;
-    discoveredAt: number;
-}
-
 export interface BaseContractStateCacheRow {
     settlementRouterAddress: string;
     currentFeeBps: number;
