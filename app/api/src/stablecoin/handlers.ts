@@ -78,10 +78,39 @@ function getLocalMemberPubkey(): string | null {
     return info?.pubkey?.toLowerCase() ?? null;
 }
 
-function siweDomain(req: IncomingMessage): string {
-    const host = req.headers.host ?? "localhost";
-    return host;
+/**
+ * The SIWE `domain` and `uri`, taken from the browser's Origin header — the PAGE
+ * that asks the wallet to sign — and derived identically at issue and at verify.
+ *
+ * ⚠ NOT THE HOST HEADER. Host is the API's address (`<host>:3101`; dev
+ * `localhost:3102`), but the page lives elsewhere (`<host>:3200`; dev
+ * `localhost:5174`), and the wallet compares the message's domain with the
+ * page's origin. MetaMask's isValidSIWEOrigin compares the port whenever the
+ * domain carries one, so a Host-derived domain raised "Suspicious sign-in
+ * request" on every genuine registration (code-audit-2, Ethan's ruling
+ * 2026-11-30).
+ *
+ * Returns null when Origin is absent, and the callers refuse with 400
+ * origin_required — there is deliberately NO fallback to Host. The only caller
+ * of these endpoints is the web app, whose cross-origin fetch always sends
+ * Origin; a request without one is not a browser on a member's page, and
+ * nothing it could be issued would name a page a wallet will be shown.
+ *
+ * A present Origin has already passed refuseCrossSiteMutation (index.ts), which
+ * parses it and admits only private origins, so the URL parse here cannot throw
+ * and the domain is always a private-network page.
+ *
+ * No EIP-4361 `scheme` field is emitted (ruled out of this slice); `uri`
+ * carries the page's real scheme instead of the old hard-coded https://.
+ */
+function siweSite(req: IncomingMessage): { domain: string; uri: string } | null {
+    const origin = req.headers.origin;
+    if (!origin) return null;
+    return { domain: new URL(origin).host, uri: origin };
 }
+
+const ORIGIN_REQUIRED_DETAIL =
+    "wallet registration must come from the Bitcorn web app (no Origin header was sent)";
 
 function isLowercaseHexAddress(s: unknown): s is string {
     return typeof s === "string" && /^0x[0-9a-f]{40}$/.test(s);
@@ -116,6 +145,9 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
     const member = getLocalMemberPubkey();
     if (!member) return jsonError(res, 503, "node_not_ready", "local LND identity not available yet");
 
+    const site = siweSite(req);
+    if (!site) return jsonError(res, 400, "origin_required", ORIGIN_REQUIRED_DETAIL);
+
     const body = await readJsonBody<ChallengeRequest>(req);
     if (!body || typeof body.wallet_address !== "string") {
         return jsonError(res, 400, "invalid_body", "wallet_address (string) is required");
@@ -132,7 +164,8 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
     const message = buildSiweMessage({
         memberPubkey: member,
         walletAddress,
-        domain: siweDomain(req),
+        domain: site.domain,
+        uri: site.uri,
         chainId,
         nonce,
         issuedAtMs: issuedAt,
@@ -150,6 +183,9 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
 export async function handleWalletRegister(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const member = getLocalMemberPubkey();
     if (!member) return jsonError(res, 503, "node_not_ready");
+
+    const site = siweSite(req);
+    if (!site) return jsonError(res, 400, "origin_required", ORIGIN_REQUIRED_DETAIL);
 
     const body = await readJsonBody<WalletRegisterRequest>(req);
     if (!body || typeof body.message !== "string" || typeof body.signature !== "string") {
@@ -173,7 +209,7 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
     const outcome = await verifySiwe({
         message: body.message,
         signature: body.signature as Hex,
-        expectedDomain: siweDomain(req),
+        expectedDomain: site.domain,
         expectedChainId: readChainId(),
         expectedMemberPubkey: member,
         expectedWalletAddress: stored.walletAddress,

@@ -4,13 +4,10 @@
 import crypto from "crypto";
 import { db } from "../db";
 import {
-  getLoopOutTerms,
   getLoopOutQuote,
   executeLoopOutSwap,
-  getLoopInTerms,
   getLoopInQuote,
   executeLoopInSwap,
-  listLoopSwaps,
   isLoopAvailable,
   type SwapState,
   type SwapInfo,
@@ -180,7 +177,7 @@ export async function initiateLoopIn(params: {
 
 // ─── Terms ───────────────────────────────────────────────────────────────
 
-export { getLoopOutTerms, getLoopInTerms, isLoopAvailable, listLoopSwaps };
+export { isLoopAvailable };
 
 // ─── Fresh on-chain address (for member Loop Out destination) ────────────
 

@@ -115,49 +115,6 @@ export function getChallengeNonce(
     };
 }
 
-/**
- * List a member's non-expired challenges, newest issued_at first. No
- * production caller: the verify path (handleWalletRegister) looks up the
- * exact (member, wallet) pair via getChallengeNonce. Only tests call this.
- *
- * This is a member-scoped lookup so a malicious caller can't substitute
- * another member's nonce. member_pubkey is always the local node's pubkey,
- * never caller-supplied, so a caller cannot reach another member's rows.
- * This is not caller authentication: port 3101 has none, and its
- * reachability depends on deployment (LAN/tailnet; a treasury on the
- * `tunnel` profile also serves a public hostname, whose edge rules decide
- * what passes).
- */
-export function getMemberOutstandingChallenges(
-    memberPubkey: string,
-    nowMs: number = Date.now(),
-    database: Db = defaultDb,
-): SiweChallengeNonceRow[] {
-    const rows = database
-        .prepare(
-            `SELECT id, member_pubkey, wallet_address, nonce, issued_at, expires_at
-             FROM siwe_challenge_nonce
-             WHERE member_pubkey = ? AND expires_at > ?
-             ORDER BY issued_at DESC`,
-        )
-        .all(memberPubkey.toLowerCase(), nowMs) as Array<{
-            id: number;
-            member_pubkey: string;
-            wallet_address: string;
-            nonce: string;
-            issued_at: number;
-            expires_at: number;
-        }>;
-    return rows.map((r) => ({
-        id: r.id,
-        memberPubkey: r.member_pubkey,
-        walletAddress: r.wallet_address,
-        nonce: r.nonce,
-        issuedAt: r.issued_at,
-        expiresAt: r.expires_at,
-    }));
-}
-
 /** Consume (delete) a challenge after successful verification. One-shot use. */
 export function consumeChallengeNonce(
     memberPubkey: string,

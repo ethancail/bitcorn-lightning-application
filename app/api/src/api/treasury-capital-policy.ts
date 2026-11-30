@@ -290,11 +290,3 @@ export function setCapitalPolicy(policy: CapitalPolicyPatch): TreasuryCapitalPol
 
   return getCapitalPolicy();
 }
-
-export function markCapitalPolicyApplied(): TreasuryCapitalPolicy {
-  const now = Date.now();
-  db.prepare(
-    `UPDATE treasury_capital_policy SET last_applied_at = ? WHERE id = 1`
-  ).run(now);
-  return getCapitalPolicy();
-}

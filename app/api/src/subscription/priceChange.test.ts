@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { priceChangePending, priceChangeContent } from "./priceChange";
+import { priceChangePending } from "./priceChange";
 
 describe("priceChangePending", () => {
   it("is false when current price matches the last acknowledged price", () => {
@@ -69,22 +69,5 @@ describe("priceChangePending", () => {
         lastAcknowledgedPrice: 50000,
       }),
     ).toBe(false);
-  });
-});
-
-describe("priceChangeContent", () => {
-  it("renders headline, body, and the current/previous prices", () => {
-    const content = priceChangeContent(60000, 50000);
-    expect(content.currentPrice).toBe(60000);
-    expect(content.previousPrice).toBe(50000);
-    expect(content.headline).toMatch(/price/i);
-    expect(content.body).toContain("60,000");
-    expect(content.body).toContain("50,000");
-  });
-
-  it("tolerates a null previous price", () => {
-    const content = priceChangeContent(50000, null);
-    expect(content.previousPrice).toBeNull();
-    expect(content.body).toContain("50,000");
   });
 });

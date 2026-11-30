@@ -40,8 +40,6 @@ import {
 } from "./api/treasury-fee-policy";
 import { getLiquidityHealth } from "./api/treasury-liquidity-health";
 import {
-  generateExpansionRecommendations,
-  saveExpansionRecommendations,
   createExpansionExecution,
   updateExpansionExecution,
   getExpansionExecution,
@@ -83,7 +81,6 @@ import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
 import {
   MANUAL_METRIC_KEYS,
-  recordSubmission,
   recordCalendarSubmission,
   listValuesForDay,
   summarizeDateRange,
@@ -1958,51 +1955,11 @@ async function dispatchRequest(
           return;
         }
 
-        // ── Legacy mode: no date field, all 8 values required, append-by-now ──
-        const values = parsed?.values;
-        if (!values || typeof values !== "object") {
-          res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "values_required" }));
-          return;
-        }
-        for (const key of MANUAL_METRIC_KEYS) {
-          const v = values[key];
-          if (typeof v !== "number" || !Number.isFinite(v)) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: `invalid_value_for_${key}` }));
-            return;
-          }
-        }
-
-        const submittedAtISO = new Date().toISOString();
-        const submittedAtUnix = Math.floor(Date.parse(submittedAtISO) / 1000);
-
-        const record = recordSubmission(db, values, submittedAtUnix);
-        const workerResult = await postManualInputToWorker(
-          ENV.valuationWorkerUrl,
-          ENV.valuationSubmitHmac,
-          { submitted_at: submittedAtISO, values },
-        );
-        updateSyncStatus(
-          db,
-          record.insertedIds,
-          workerResult.ok ? "confirmed" : "failed",
-          workerResult.ok ? undefined : `status=${workerResult.status} error=${workerResult.error ?? ""}`,
-        );
-
-        if (workerResult.ok) {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, submitted_at: submittedAtISO }));
-        } else {
-          res.writeHead(207, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({
-            ok: false,
-            submitted_at: submittedAtISO,
-            local_saved: true,
-            worker_error: workerResult.error ?? null,
-            worker_status: workerResult.status,
-          }));
-        }
+        // ── No date: refused. The undated shape (every metric, appended at
+        //    "now") had no caller and was removed (code-audit-2 F07); the
+        //    web sends a date on every submission (submitValuationDay). ──
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "date_required" }));
       } catch (err: any) {
         console.error("[valuation-manual]", err);
         res.writeHead(500, { "Content-Type": "application/json" });
@@ -2696,23 +2653,6 @@ async function dispatchRequest(
       const statusCode = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(statusCode, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message ?? "failed_to_fetch_rebalance_executions" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/treasury/expansion/recommendations") {
-    try {
-      const node = getNodeInfo();
-      assertTreasury(node?.node_role);
-      const recommendations = await generateExpansionRecommendations();
-      // Optionally save to DB for audit trail
-      saveExpansionRecommendations(recommendations);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(recommendations));
-    } catch (err: any) {
-      const statusCode = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
-      res.writeHead(statusCode, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "failed_to_generate_recommendations" }));
     }
     return;
   }

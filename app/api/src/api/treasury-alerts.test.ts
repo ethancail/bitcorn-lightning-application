@@ -584,8 +584,8 @@ describe("channel data staleness reaches the alerts surface", () => {
     // THE THRESHOLD ITSELF IS NOT LOSING COVERAGE BY MOVING OFF IT. It is
     // pinned three times over, at every level below this one, all with an
     // INJECTED clock and therefore no two-read problem:
-    //   base/staleness.test.ts        isStaleByThreshold / classifyStaleness,
-    //                                 just-below and exactly-at, both thresholds
+    //   base/staleness.test.ts        classifyStaleness, just-below and
+    //                                 exactly-at, both thresholds
     //   memberStatsFreshness.test.ts  channelDataFreshness "crosses into stale
     //                                 exactly at base/staleness.ts's threshold,
     //                                 not before", plus the 30-minute crossing

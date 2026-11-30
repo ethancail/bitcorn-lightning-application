@@ -18,7 +18,6 @@ import { getHubChannel } from "../lightning/hubChannel";
 import { capacityOf } from "../lightning/capacity";
 import { getLndChainBalance, getLndChainFeeRate } from "../lightning/lnd";
 
-export { effectiveLimits, envLimits, type SwapDirection, type LoopTermsLike } from "./effectiveLimits";
 import { effectiveLimits, envLimits, type SwapDirection, type LoopTermsLike } from "./effectiveLimits";
 
 function dailyUsed(nodePubkey: string, direction: SwapDirection): number {

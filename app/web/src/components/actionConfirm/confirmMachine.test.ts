@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INITIAL_CONFIRM_STATE, isOpen, reduceConfirm, type ConfirmState } from "./confirmMachine";
+import { INITIAL_CONFIRM_STATE, reduceConfirm, type ConfirmState } from "./confirmMachine";
 import { summarizePayInvoice } from "./confirmAction";
 import { classifyConfirmError, MISMATCH_NEXT_STEP } from "./confirmErrors";
 
@@ -9,7 +9,6 @@ const open = (): ConfirmState => reduceConfirm(INITIAL_CONFIRM_STATE, { t: "open
 describe("confirm machine", () => {
   it("starts closed", () => {
     expect(INITIAL_CONFIRM_STATE).toEqual({ step: "closed" });
-    expect(isOpen(INITIAL_CONFIRM_STATE)).toBe(false);
   });
 
   it("open → confirm, with an empty input", () => {

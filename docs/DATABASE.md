@@ -118,7 +118,8 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied
-- `treasury_expansion_recommendations` / `treasury_expansion_executions` — recommendations and per-attempt audit (requested/submitted/succeeded/failed)
+- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
+- `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
 - `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel)
 - `treasury_rebalance_executions` — per-run audit (type, tokens, channels, max_fee, status, payment_hash, fee_paid_sats, error)
