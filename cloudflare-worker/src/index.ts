@@ -10,8 +10,6 @@
 //   GET  /valuation/history   — Daily composite history series (handlers/valuation.ts)
 //   GET  /valuation/inputs    — Per-input snapshot map (handlers/valuation.ts)
 //   POST /valuation/manual    — Treasury-signed manual metric entries (HMAC; handlers/manualInput.ts)
-//   GET  /valuation/manual/day      — Read all 8 metric values for a date (handlers/manualInputQuery.ts)
-//   GET  /valuation/manual/calendar — Per-day completeness summary across a range (handlers/manualInputQuery.ts)
 //   POST /valuation/refresh   — Manually trigger the engine cron (HMAC; handlers/refresh.ts)
 //   GET  /daybreak/edition    — Subscriber-base; Daybreak member read: current edition + held-over status (handlers/daybreak.ts)
 //   POST /daybreak/draft      — Drafting agent (Radar) writes the next due date's draft (bearer secret; handlers/daybreakDraft.ts)
@@ -41,7 +39,6 @@ import {
   handleValuationInputs,
 } from "./handlers/valuation";
 import { handleManualInput } from "./handlers/manualInput";
-import { handleManualInputCalendar, handleManualInputDay } from "./handlers/manualInputQuery";
 import { handleValuationRefresh } from "./handlers/refresh";
 import { handleDaybreakEdition } from "./handlers/daybreak";
 import { handleDaybreakDraft } from "./handlers/daybreakDraft";
@@ -224,12 +221,6 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/valuation/inputs") {
       return withJwtGate(request, env, "full", () => handleValuationInputs(env));
-    }
-    if (request.method === "GET" && url.pathname === "/valuation/manual/day") {
-      return withJwtGate(request, env, "full", () => handleManualInputDay(request, env));
-    }
-    if (request.method === "GET" && url.pathname === "/valuation/manual/calendar") {
-      return withJwtGate(request, env, "full", () => handleManualInputCalendar(request, env));
     }
 
     return new Response("Not found", { status: 404 });

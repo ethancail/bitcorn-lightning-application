@@ -106,4 +106,18 @@ describe("router", () => {
     const res = await worker.fetch(new Request("https://w/valuation/manual"), env, {} as any);
     expect(res.status).toBe(404);
   });
+
+  // GET /valuation/manual/day and /calendar were removed (code-audit-2 F07): no
+  // caller, and the API serves its own from SQLite. A full-scope token with valid
+  // query params proves the 404 is the router's, not the JWT gate's or a validator's.
+  for (const path of [
+    "/valuation/manual/day?date=2026-04-17",
+    "/valuation/manual/calendar?from=2026-04-01&to=2026-04-30",
+  ]) {
+    it(`returns 404 Not found on GET ${path.split("?")[0]} (removed)`, async () => {
+      const res = await worker.fetch(await authedGet(`https://w${path}`), gatedEnv(), {} as any);
+      expect(res.status).toBe(404);
+      expect(await res.text()).toBe("Not found");
+    });
+  }
 });
