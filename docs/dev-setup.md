@@ -156,13 +156,13 @@ In the root `package.json`, add:
 ```json
 {
   "scripts": {
-    "dev:treasury":  "node scripts/harness-slot.mjs run dev:treasury",
-    "dev:memberA":   "node scripts/harness-slot.mjs run dev:memberA",
-    "dev:memberB":   "node scripts/harness-slot.mjs run dev:memberB",
-    "dev:webT":      "node scripts/harness-slot.mjs run dev:webT",
-    "dev:webA":      "node scripts/harness-slot.mjs run dev:webA",
-    "dev:webB":      "node scripts/harness-slot.mjs run dev:webB",
-    "dev:all":       "concurrently -n T,A,B,wT,wA,wB \"npm:dev:treasury\" \"npm:dev:memberA\" \"npm:dev:memberB\" \"npm:dev:webT\" \"npm:dev:webA\" \"npm:dev:webB\""
+    "dev:treasury":  "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:treasury",
+    "dev:memberA":   "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:memberA",
+    "dev:memberB":   "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:memberB",
+    "dev:webT":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webT",
+    "dev:webA":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webA",
+    "dev:webB":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webB",
+    "dev:all":       "node scripts/node-version-check.mjs && concurrently -n T,A,B,wT,wA,wB \"npm:dev:treasury\" \"npm:dev:memberA\" \"npm:dev:memberB\" \"npm:dev:webT\" \"npm:dev:webA\" \"npm:dev:webB\""
   }
 }
 ```
