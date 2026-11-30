@@ -20,7 +20,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccount, useChainId, useConnect, useDisconnect, useSignMessage, useSwitchChain } from "wagmi";
-import { baseSepolia } from "wagmi/chains";
 import {
   stablecoinApi,
   type WalletStatusResponse,
@@ -536,6 +535,3 @@ function WalletTile({
     </button>
   );
 }
-
-// Re-export for parent panel composition + types referenced above.
-export { baseSepolia };

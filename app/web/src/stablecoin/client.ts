@@ -95,7 +95,7 @@ export interface SettlementRow {
    * OPTIONAL ON PURPOSE: an API container that predates this field won't
    * send it. That is a reachable state, not a hypothetical — the web dev
    * server (`npm run dev`, :3200) resolves API_BASE to a SEPARATELY-RUN
-   * API on :3101 (config/api.ts:21), so a new bundle against an older API
+   * API on :3101 (config/api.ts:13-16), so a new bundle against an older API
    * is the normal development configuration. On Umbrel both images are
    * pinned to one version tag, but the documented half-installed recovery
    * (CLAUDE.md § Umbrel Gotchas) pulls them per-service and can leave the

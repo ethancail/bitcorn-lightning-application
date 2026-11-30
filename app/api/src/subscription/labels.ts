@@ -22,12 +22,3 @@ const SUBSCRIPTION_LABEL_PREFIX = "bitcorn:subscription:";
 export function subscriptionLabel(memberPubkey: string): string {
   return `${SUBSCRIPTION_LABEL_PREFIX}${memberPubkey.slice(0, 16)}`;
 }
-
-/**
- * Returns true if the given label looks like a subscription label.
- * Used for safety checks (e.g., refusing to delete subscription rows
- * that have receipts in the LND wallet).
- */
-export function isSubscriptionLabel(label: string | null | undefined): boolean {
-  return typeof label === "string" && label.startsWith(SUBSCRIPTION_LABEL_PREFIX);
-}
