@@ -1,11 +1,6 @@
 import { createHash, createHmac } from "crypto";
 import type { ManualMetricKey } from "./manualInputStore";
 
-export interface LegacySubmissionBody {
-  submitted_at: string;
-  values: Record<ManualMetricKey, number>;
-}
-
 export interface CalendarSubmissionBody {
   submitted_at: string;          // ISO; signed timestamp + audit
   date: string;                  // "YYYY-MM-DD" — what date the data represents
@@ -13,7 +8,7 @@ export interface CalendarSubmissionBody {
   delete?: ManualMetricKey[];
 }
 
-export type SubmissionBody = LegacySubmissionBody | CalendarSubmissionBody;
+export type SubmissionBody = CalendarSubmissionBody;
 
 export interface WorkerPostResult {
   ok: boolean;
@@ -30,8 +25,8 @@ function signHmac(secret: string, timestamp: string, body: string): string {
 }
 
 /**
- * Post any manual-input submission shape (legacy append or calendar
- * upsert/delete) to the Worker. Never throws — returns a structured result.
+ * Post a manual-input submission (a calendar upsert/delete for one date)
+ * to the Worker. Never throws — returns a structured result.
  */
 export async function postManualInputToWorker(
   workerBaseUrl: string,

@@ -83,8 +83,3 @@ export function reduceConfirm(state: ConfirmState, event: ConfirmEvent): Confirm
       return { step: "closed" };
   }
 }
-
-/** True when the modal should be on screen. */
-export function isOpen(state: ConfirmState): boolean {
-  return state.step !== "closed";
-}

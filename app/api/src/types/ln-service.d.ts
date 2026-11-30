@@ -36,18 +36,6 @@ declare module "ln-service" {
     lnd: any;
   }): Promise<WalletInfo>;
 
-  export function getHeight(options: {
-    lnd: any;
-  }): Promise<{ current_block_height: number }>;
-
-  export interface Identity {
-    public_key: string;
-  }
-
-  export function getIdentity(options: {
-    lnd: any;
-  }): Promise<Identity>;
-
   // 👇 ADD THESE
   export interface Peer {
     public_key: string;
@@ -351,36 +339,6 @@ declare module "ln-service" {
     features?: Array<{ bit: number }>;
     routes?: unknown[];
   }): Promise<{ route: Route }>;
-
-  export function payViaRoutes(options: {
-    lnd: any;
-    id: string;
-    routes: Route[];
-  }): Promise<{
-    fee: number;
-    tokens: number;
-    secret: string;
-    id: string;
-    is_confirmed: boolean;
-  }>;
-
-  export function payViaPaymentDetails(options: {
-    lnd: any;
-    destination: string;
-    tokens: number;
-    id?: string;
-    max_fee?: number;
-    outgoing_channel?: string;
-    features?: { type: number; is_required?: boolean }[];
-    messages?: { type: string; value: string }[];
-  }): Promise<{
-    fee: number;
-    fee_mtokens: string;
-    id: string;
-    is_confirmed: boolean;
-    tokens: number;
-    secret: string;
-  }>;
 
   export function getNode(options: {
     lnd: any;

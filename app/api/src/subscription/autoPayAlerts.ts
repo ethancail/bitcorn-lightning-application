@@ -158,16 +158,6 @@ export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType 
 // The guard alerts' causes (pay-from-node spec §4.3, ruled 2026-11-05)
 // ───────────────────────────────────────────────────────────────────────
 
-/** The alert types that are raised once per cause and resolve when their
- *  cause clears, rather than deduping by type and clearing on success. The
- *  two treasury-price-trust types take the same lifecycle (spec §4, §5). */
-export const CAUSE_ALERT_TYPES: AutoPayAlertType[] = [
-  "AUTOPAY_SETTLEMENT_OVERDUE",
-  "AUTOPAY_PRICE_NOT_ACKNOWLEDGED",
-  "AUTOPAY_STATUS_UNVERIFIED",
-  "AUTOPAY_PAY_TARGET_REFUSED",
-];
-
 /**
  * The unverified alert's cause: the verdict (and its reason), within one
  * EPISODE — the time of the last verified status this process saw. A stored
@@ -191,10 +181,6 @@ export function payTargetCauseKey(
   return reason === "deposit_address_changed"
     ? `${reason}|${detail.pinned_address ?? "null"}|${detail.stated_address ?? ""}`
     : `${reason}|${detail.price_sats ?? ""}`;
-}
-
-export function isCauseAlertType(type: string): boolean {
-  return (CAUSE_ALERT_TYPES as string[]).includes(type);
 }
 
 export type PriceAlertReason = "price_above_acknowledged" | "no_acknowledged_price";
@@ -264,18 +250,6 @@ export function causeAlertsToResolve(
     .map((r) => ({ alertId: r.id }));
 }
 
-/** Severity for an alert type, read from the single source of truth. */
-export function severityForAlertType(type: AutoPayAlertType): AutoPayAlertSeverity {
-  return SEVERITY_BY_TYPE[type];
-}
-
-/** True for the four send-failure types (they clear on the next successful
- *  pay); false for AUTOPAY_SUCCEEDED (its lifecycle is time/episode-based) and
- *  for the two guard types (they resolve when their cause clears). */
-export function shouldAutoClear(type: AutoPayAlertType): boolean {
-  return SEND_FAILURE_TYPES.includes(type);
-}
-
 // ───────────────────────────────────────────────────────────────────────
 // decideAutoPayAlert — create-or-dedup (spec §5 lifecycle)
 // ───────────────────────────────────────────────────────────────────────
@@ -312,7 +286,7 @@ export function decideAutoPayAlert(
 
 /**
  * On a successful auto-pay, every active send-failure alert flips to resolved.
- * The AUTOPAY_SUCCEEDED row is NOT a resolution target (shouldAutoClear=false) —
+ * The AUTOPAY_SUCCEEDED row is NOT a resolution target (not in SEND_FAILURE_TYPES) —
  * it is created separately and lives on its own time/episode lifecycle — and
  * neither are the two guard types, which resolve when their cause clears.
  */

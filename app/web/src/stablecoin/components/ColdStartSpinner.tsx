@@ -9,17 +9,13 @@
 // amendment's §10 prescribes revisiting this with chunked-progress UI;
 // for now, simple beats clever.
 
-export default function ColdStartSpinner({
-  message = "Loading settlement history…",
-}: {
-  message?: string;
-}) {
+export default function ColdStartSpinner() {
   return (
     <div className="stablecoin-spinner">
       <div className="sub-pulsing-dots" aria-hidden>
         <span /><span /><span />
       </div>
-      <p className="stablecoin-spinner-text">{message}</p>
+      <p className="stablecoin-spinner-text">Loading settlement history…</p>
     </div>
   );
 }

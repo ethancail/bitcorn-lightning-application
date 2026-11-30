@@ -5,12 +5,6 @@ import {
   findUiConfirmedRoute,
 } from "./actionConfirmation";
 
-export async function checkHealth(): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/health`);
-  if (!res.ok) throw new Error(`Health check failed: ${res.status}`);
-  return res.json();
-}
-
 // ─── Core fetch helper ────────────────────────────────────────────────────
 
 /**
@@ -178,7 +172,6 @@ export const api = {
     apiFetch<RailFeeRevenueResponse>("/api/admin/rail/fee-revenue"),
   getTreasuryInfo: () => apiFetch<TreasuryInfo>("/api/treasury-info"),
   getMemberStats: () => apiFetch<MemberStats>("/api/member/stats"),
-  getNodePreflight: () => apiFetch<PreflightResult>("/api/node/preflight"),
   // fee_rate is required on member open (fee-estimates O2, P16): every option sends one.
   openMemberChannel: (body: { capacity_sats: number; partner_socket?: string; fee_rate: number }) =>
     apiFetch<{ ok: boolean; funding_txid: string | null }>("/api/member/open-channel", {
@@ -187,17 +180,12 @@ export const api = {
     }),
   getTreasuryMetrics: () => apiFetch<TreasuryMetrics>("/api/treasury/metrics"),
   getAlerts: () => apiFetch<TreasuryAlert[]>("/api/treasury/alerts"),
-  getChannelMetrics: () => apiFetch<ChannelMetric[]>("/api/treasury/channel-metrics"),
-  getPeerScores: () => apiFetch<PeerScore[]>("/api/treasury/peers/performance"),
   getLivePeers: () => apiFetch<LivePeer[]>("/api/treasury/peers/live"),
   connectPeer: (body: { pubkey?: string; address?: string; uri?: string }) =>
     apiFetch<{ ok: boolean; pubkey: string; address: string }>("/api/treasury/peers/connect", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  getRotationCandidates: () => apiFetch<RotationCandidate[]>("/api/treasury/rotation/candidates"),
-  getDynamicFeePreview: () => apiFetch<ChannelFeeAdjustment[]>("/api/treasury/fees/dynamic-preview"),
-  applyDynamicFees: () => apiFetch<{ ok: boolean; applied: number }>("/api/treasury/fees/apply-dynamic", { method: "POST", body: "{}" }),
   getCapitalPolicy: () => apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy"),
   setCapitalPolicy: (body: Partial<TreasuryCapitalPolicy>) =>
     apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy", { method: "POST", body: JSON.stringify(body) }),
@@ -206,11 +194,6 @@ export const api = {
     apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy", {
       method: "POST",
       body: JSON.stringify({ base_fee_msat, fee_rate_ppm }),
-    }),
-  previewRotation: (channel_id: string) =>
-    apiFetch<RotationPreviewResult>("/api/treasury/rotation/execute", {
-      method: "POST",
-      body: JSON.stringify({ channel_id, dry_run: true }),
     }),
   getContacts: () => apiFetch<Contact[]>("/api/contacts"),
   createContact: (body: { pubkey: string; name: string; notes?: string; tags?: string[] }) =>
@@ -269,11 +252,6 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ channel_role }),
     }),
-  getMemberLiquidityHistory: (channelId: string, limit?: number) => {
-    const qs = new URLSearchParams({ channelId });
-    if (limit) qs.set("limit", String(limit));
-    return apiFetch<MemberLiquidityHistoryResponse>(`/api/liquidity/history?${qs}`);
-  },
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
@@ -287,9 +265,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  // Recommended peers — READ ONLY. openRecommendedChannel() was removed with
-  // the server route it called; see the tombstone in api/src/index.ts.
-  getRecommendedPeers: () => apiFetch<RecommendedPeer[]>("/api/network/recommended-peers"),
   // Swaps — member
   getSwapLoopOutQuote: (body: { amount_sat: number; destination_address?: string }) =>
     apiFetch<SwapQuoteResponse>("/api/swaps/loop-out/quote", { method: "POST", body: JSON.stringify(body) }),
@@ -325,14 +300,6 @@ export const api = {
   adminGetSwap: (id: string) => apiFetch<SwapDetailResponse>(`/api/admin/swaps/${id}`),
 
   // Valuation manual inputs (treasury-only)
-  getValuationInputStatus: () =>
-    apiFetch<ManualMetricStatusResponse>("/api/valuation/manual/status"),
-  submitValuationInputs: (body: SubmitValuationInputsRequest) =>
-    apiFetch<SubmitValuationInputsResponse>("/api/valuation/manual", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-
   getValuationDay: (date: string) =>
     apiFetch<DayValues>(`/api/valuation/manual/day?date=${encodeURIComponent(date)}`),
 
@@ -598,24 +565,6 @@ export type TreasuryAlert = {
   at: number;
 };
 
-export type ChannelMetric = {
-  channel_id: string;
-  peer_pubkey: string;
-  local_sats: number;
-  remote_sats: number;
-  capacity_sats: number;
-  is_active: boolean;
-  forwarded_volume_sats: number;
-  forwarded_fees_sats: number;
-  fee_per_1k_sats: number;
-  roi_percent: number;
-  liquidity_efficiency_score: number;
-  payback_days: number | null;
-  rebalance_costs_sats: number;
-  net_fees_sats: number;
-  roi_ppm: number;
-};
-
 export type LivePeer = {
   pubkey: string;
   address: string;
@@ -623,45 +572,6 @@ export type LivePeer = {
   bytes_received: number;
   is_inbound: boolean;
   ping_time: number;
-};
-
-export type PeerScore = {
-  peer_pubkey: string;
-  channel_count: number;
-  active_channel_count: number;
-  total_capacity_sats: number;
-  total_local_sats: number;
-  total_forwarded_volume_sats: number;
-  total_forwarded_fees_sats: number;
-  total_rebalance_costs_sats: number;
-  total_net_fees_sats: number;
-  weighted_roi_ppm: number;
-  uptime_ratio: number;
-  peer_score: number;
-};
-
-export type RotationCandidate = {
-  channel_id: string;
-  peer_pubkey: string;
-  capacity_sats: number;
-  local_sats: number;
-  roi_ppm: number;
-  net_fees_sats: number;
-  rebalance_costs_sats: number;
-  forwarded_volume_sats: number;
-  payback_days: number | null;
-  rotation_score: number;
-  reason: string;
-};
-
-export type ChannelFeeAdjustment = {
-  channel_id: string;
-  peer_pubkey: string;
-  health_classification: string;
-  imbalance_ratio: number;
-  base_fee_rate_ppm: number;
-  target_fee_rate_ppm: number;
-  adjustment_factor: number;
 };
 
 export type TreasuryCapitalPolicy = {
@@ -684,17 +594,6 @@ export type TreasuryFeePolicy = {
   fee_rate_ppm: number;
   updated_at: number;
   last_applied_at: number | null;
-};
-
-export type RotationPreviewResult = {
-  ok: boolean;
-  dry_run: boolean;
-  channel_id: string;
-  peer_pubkey: string;
-  capacity_sats: number;
-  local_sats: number;
-  roi_ppm: number;
-  reason: string;
 };
 
 export type NodeBalances = {
@@ -821,31 +720,6 @@ export type MemberStats = {
   lifetime_received_sats?: number;
 };
 
-export type PreflightCheck = {
-  check: string;
-  passed: boolean;
-  message: string;
-  required: boolean;
-};
-
-export type PreflightResult = {
-  checks: PreflightCheck[];
-  all_passed: boolean;
-};
-
-export type RotationDryRunResult = {
-  dry_run: true;
-  would_close: {
-    channel_id: string;
-    peer_pubkey: string;
-    capacity_sats: number;
-    local_sats: number;
-    roi_ppm: number;
-    reason: string;
-    is_force_close: boolean;
-  };
-};
-
 export type CornHistoryEntry = {
   year: number;
   month: number;
@@ -957,14 +831,6 @@ export type PayFromNodeBody = {
   deposit_address: string;
   repeat_acknowledged?: true;
   price_acknowledged?: true;
-};
-
-/** The earlier, uncredited payment a 409 repeat_unacknowledged names. */
-export type PayFromNodeMarker = {
-  id: number;
-  created_at: number; // unix seconds
-  amount_sats: number;
-  txid: string | null;
 };
 
 /** GET /api/subscription/pay-from-node/pending (drive-mode R45, ruling 1):
@@ -1336,39 +1202,12 @@ export type MemberLiquidityStatusResponse = {
 
 export type MemberLoopAlert = { text: string; action: { label: string } };
 
-export type MemberLiquidityHistoryResponse = {
-  history: MemberChannelClassification[];
-};
-
 // ─── Pending channels ─────────────────────────────────────────────────
 
 export type PendingChannel = {
   peer_pubkey: string;
   capacity_sat: number;
   status: string;
-};
-
-// ─── Recommended peers ────────────────────────────────────────────────
-
-export type RecommendedPeerChannel = {
-  channel_id: string;
-  capacity_sat: number;
-  local_balance_sat: number;
-  remote_balance_sat: number;
-  active: boolean;
-};
-
-export type RecommendedPeer = {
-  id: string;
-  label: string;
-  pubkey: string;
-  socket: string;
-  description: string;
-  recommended_channel_size_sat: number;
-  advanced: boolean;
-  connected: boolean;
-  has_channel: boolean;
-  channels: RecommendedPeerChannel[];
 };
 
 // ─── Swap types ───────────────────────────────────────────────────────────
@@ -1586,80 +1425,6 @@ export function normalizeContactPubkey(input: string): string | null {
 }
 
 
-// ─── Named fetch exports (legacy compat) ─────────────────────────────────
-
-export async function fetchNode(): Promise<NodeInfo> {
-  return apiFetch<NodeInfo>("/api/node");
-}
-
-export async function fetchTreasuryMetrics(): Promise<TreasuryMetrics> {
-  return apiFetch<TreasuryMetrics>("/api/treasury/metrics");
-}
-
-export async function fetchFeePolicy(): Promise<TreasuryFeePolicy> {
-  return apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy");
-}
-
-export async function setFeePolicy(fee_rate_ppm: number): Promise<TreasuryFeePolicy> {
-  return apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy", {
-    method: "POST",
-    body: JSON.stringify({ fee_rate_ppm }),
-  });
-}
-
-export async function fetchCapitalPolicy(): Promise<TreasuryCapitalPolicy> {
-  return apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy");
-}
-
-export async function setCapitalPolicy(policy: {
-  min_onchain_reserve_sats?: number;
-  max_deploy_ratio_ppm?: number;
-  max_daily_loss_sats?: number;
-}): Promise<TreasuryCapitalPolicy> {
-  return apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy", {
-    method: "POST",
-    body: JSON.stringify(policy),
-  });
-}
-
-export async function fetchAlerts(): Promise<TreasuryAlert[]> {
-  return apiFetch<TreasuryAlert[]>("/api/treasury/alerts");
-}
-
-export async function fetchChannelMetrics(): Promise<ChannelMetric[]> {
-  return apiFetch<ChannelMetric[]>("/api/treasury/channel-metrics");
-}
-
-export async function fetchPeerScores(): Promise<PeerScore[]> {
-  return apiFetch<PeerScore[]>("/api/treasury/peers/performance");
-}
-
-export async function fetchRotationCandidates(): Promise<RotationCandidate[]> {
-  return apiFetch<RotationCandidate[]>("/api/treasury/rotation/candidates");
-}
-
-export async function executeRotation(params: {
-  channel_id: string;
-  dry_run?: boolean;
-  is_force_close?: boolean;
-}): Promise<RotationDryRunResult | { ok: boolean; status: string; closing_txid: string | null }> {
-  return apiFetch("/api/treasury/rotation/execute", {
-    method: "POST",
-    body: JSON.stringify(params),
-  });
-}
-
-export async function fetchDynamicFeePreview(): Promise<ChannelFeeAdjustment[]> {
-  return apiFetch<ChannelFeeAdjustment[]>("/api/treasury/fees/dynamic-preview");
-}
-
-export async function applyDynamicFees(): Promise<unknown> {
-  return apiFetch("/api/treasury/fees/apply-dynamic", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
-}
-
 // ─── Valuation manual input types (treasury-only) ─────────────────────────
 
 export type ManualMetricKey =
@@ -1672,35 +1437,6 @@ export type ManualMetricKey =
   | "difficulty_ribbon"
   | "miner_outflows"
   | "hodl_waves";
-
-export type ManualMetricStatus = {
-  metric_key: ManualMetricKey;
-  value: number | null;
-  submitted_at: number | null;        // unix seconds
-  worker_sync_status: "pending" | "confirmed" | "failed" | null;
-  worker_sync_error: string | null;
-  worker_sync_at: number | null;
-};
-
-export type ManualMetricStatusResponse = {
-  metrics: ManualMetricStatus[];
-};
-
-export type SubmitValuationInputsRequest = {
-  values: Record<ManualMetricKey, number>;
-};
-
-// 200 on full success, 207 on local-saved-but-worker-failed (apiFetch treats
-// both as success). Distinguish via `ok`.
-export type SubmitValuationInputsResponse =
-  | { ok: true; submitted_at: string }
-  | {
-      ok: false;
-      submitted_at: string;
-      local_saved: true;
-      worker_error: string | null;
-      worker_status: number;
-    };
 
 export interface DayMetricStatus {
   value: number | null;

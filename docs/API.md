@@ -306,7 +306,6 @@ mechanism, not introduced here.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/treasury/expansion/recommendations` | Recommendations derived from liquidity health |
 | POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, is_private? }`) |
 
 **Rebalance executions**

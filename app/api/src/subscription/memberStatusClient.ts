@@ -31,7 +31,6 @@ import {
 } from "./statusSignature";
 
 export type UnverifiedVerdict = "unsigned" | "invalid" | "unverifiable";
-export type TreasurySignatureLabel = "verified" | UnverifiedVerdict;
 
 export type VerifiedStatusResult =
   | {
@@ -60,9 +59,6 @@ export type VerifiedStatusResult =
       httpStatus?: number;
       bytes?: Buffer;
     };
-
-/** Kept for the callers that named the old result type. */
-export type LocalSubscriptionStatusResult = VerifiedStatusResult;
 
 /** The test seam (spec §11.1): LND's verifier, the expected treasury key and
  *  the nonce are injectable. Production passes nothing. */

@@ -26,16 +26,6 @@ import crypto from "crypto";
 /** Header carrying the caller-computed confirmation value. */
 export const CONFIRMATION_HEADER = "x-bitcorn-confirm";
 
-export const CONFIRMATION_REQUIRED = {
-  status: 400 as const,
-  error: "confirmation_required" as const,
-};
-
-export const CONFIRMATION_MISMATCH = {
-  status: 409 as const,
-  error: "confirmation_mismatch" as const,
-};
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Route table — DATA, not control flow.
 // ─────────────────────────────────────────────────────────────────────────────

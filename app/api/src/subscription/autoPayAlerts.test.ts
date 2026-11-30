@@ -2,8 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   SEVERITY_BY_TYPE,
   classifyAutoPayError,
-  severityForAlertType,
-  shouldAutoClear,
+  SEND_FAILURE_TYPES,
   decideAutoPayAlert,
   resolveOnSuccess,
   priceCauseKey,
@@ -86,18 +85,13 @@ describe("the guard alerts' causes (pay-from-node §4.3, ruled 2026-11-05)", () 
   });
 });
 
-describe("SEVERITY_BY_TYPE / severityForAlertType", () => {
+describe("SEVERITY_BY_TYPE", () => {
   it("uses the ('info','warning') domain — SUCCEEDED is info, failures are warning", () => {
     expect(SEVERITY_BY_TYPE.AUTOPAY_SUCCEEDED).toBe("info");
     expect(SEVERITY_BY_TYPE.AUTOPAY_INSUFFICIENT_FUNDS).toBe("warning");
     expect(SEVERITY_BY_TYPE.AUTOPAY_LND_UNAVAILABLE).toBe("warning");
     expect(SEVERITY_BY_TYPE.AUTOPAY_PAYMENT_FAILED).toBe("warning");
     expect(SEVERITY_BY_TYPE.AUTOPAY_FEE_ESTIMATE_FAILED).toBe("warning");
-  });
-
-  it("severityForAlertType reads from the single source of truth", () => {
-    expect(severityForAlertType("AUTOPAY_SUCCEEDED")).toBe("info");
-    expect(severityForAlertType("AUTOPAY_PAYMENT_FAILED")).toBe("warning");
   });
 
   it("never emits 'critical' (auto-pay has a long grace runway)", () => {
@@ -107,21 +101,21 @@ describe("SEVERITY_BY_TYPE / severityForAlertType", () => {
   });
 });
 
-describe("shouldAutoClear", () => {
-  it("is true for the four warning types (clear on next successful pay)", () => {
-    expect(shouldAutoClear("AUTOPAY_INSUFFICIENT_FUNDS")).toBe(true);
-    expect(shouldAutoClear("AUTOPAY_LND_UNAVAILABLE")).toBe(true);
-    expect(shouldAutoClear("AUTOPAY_PAYMENT_FAILED")).toBe(true);
-    expect(shouldAutoClear("AUTOPAY_FEE_ESTIMATE_FAILED")).toBe(true);
+describe("SEND_FAILURE_TYPES (the types resolveOnSuccess clears)", () => {
+  it("holds the four warning types (clear on next successful pay)", () => {
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_INSUFFICIENT_FUNDS")).toBe(true);
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_LND_UNAVAILABLE")).toBe(true);
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_PAYMENT_FAILED")).toBe(true);
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_FEE_ESTIMATE_FAILED")).toBe(true);
   });
 
-  it("is false for AUTOPAY_SUCCEEDED (its lifecycle is time/episode-based, not failure-resolution)", () => {
-    expect(shouldAutoClear("AUTOPAY_SUCCEEDED")).toBe(false);
+  it("excludes AUTOPAY_SUCCEEDED (its lifecycle is time/episode-based, not failure-resolution)", () => {
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_SUCCEEDED")).toBe(false);
   });
 
-  it("is false for the two guard types (they resolve when their cause clears)", () => {
-    expect(shouldAutoClear("AUTOPAY_SETTLEMENT_OVERDUE")).toBe(false);
-    expect(shouldAutoClear("AUTOPAY_PRICE_NOT_ACKNOWLEDGED")).toBe(false);
+  it("excludes the two guard types (they resolve when their cause clears)", () => {
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_SETTLEMENT_OVERDUE")).toBe(false);
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_PRICE_NOT_ACKNOWLEDGED")).toBe(false);
   });
 });
 
@@ -194,7 +188,7 @@ describe("resolveOnSuccess", () => {
     expect(resolutions.map((r) => r.alertId).sort()).toEqual([1, 2]);
   });
 
-  it("does not resolve the AUTOPAY_SUCCEEDED row (shouldAutoClear=false)", () => {
+  it("does not resolve the AUTOPAY_SUCCEEDED row (not in SEND_FAILURE_TYPES)", () => {
     const ids = resolveOnSuccess(rows).map((r) => r.alertId);
     expect(ids).not.toContain(3);
   });
