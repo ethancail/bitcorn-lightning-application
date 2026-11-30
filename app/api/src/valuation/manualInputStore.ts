@@ -24,40 +24,6 @@ export interface LatestPerMetricRow {
   worker_sync_at: number | null;
 }
 
-export interface RecordResult {
-  insertedIds: number[];
-  submittedAt: number;
-}
-
-/**
- * Insert 8 rows (one per metric) as a single atomic submission.
- * Returns the inserted row IDs so the worker-client can update sync status later.
- */
-export function recordSubmission(
-  db: Database.Database,
-  values: Record<ManualMetricKey, number>,
-  submittedAtUnix: number,
-): RecordResult {
-  const createdAt = Math.floor(Date.now() / 1000);
-  const insertedIds: number[] = [];
-  const insert = db.prepare(
-    `INSERT INTO valuation_manual_inputs (metric_key, value, submitted_at, created_at, worker_sync_status)
-     VALUES (?, ?, ?, ?, 'pending')`,
-  );
-  const txn = db.transaction(() => {
-    for (const key of MANUAL_METRIC_KEYS) {
-      const v = values[key];
-      if (typeof v !== "number" || !Number.isFinite(v)) {
-        throw new Error(`invalid value for ${key}: ${v}`);
-      }
-      const info = insert.run(key, v, submittedAtUnix, createdAt);
-      insertedIds.push(Number(info.lastInsertRowid));
-    }
-  });
-  txn();
-  return { insertedIds, submittedAt: submittedAtUnix };
-}
-
 /**
  * Return the most recent row per metric. Used by GET /api/valuation/manual/status.
  */
