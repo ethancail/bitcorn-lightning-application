@@ -9,11 +9,10 @@
 // DB at 083 holding Coinbase rows, which then read 'coinbase' (M2). M2 is the
 // case the negative control (remove the default) turns red.
 //
-// Why one statement per file (M5): db/migrate.ts runs a file whole, with no
-// transaction, and on "duplicate column"/"already exists" marks the WHOLE file
-// applied. A second statement after a swallowed first is skipped for good.
-// M4 shows the one-statement files recover from a crash between exec and the
-// migrations-table insert.
+// The runner (db/migrate.ts): each file runs in one transaction with its
+// record (F03). The 'already exists' skip still marks the whole file applied,
+// so one statement per file (M5) is kept as a safe habit for ADD COLUMN, as
+// DATABASE.md now says.
 //
 // Harness: migrate.transferSettings.test.ts's fresh-runner technique, extended
 // to reopen the SAME database directory with a different migrations directory,
@@ -223,7 +222,7 @@ describe("migrations 084–088 (kraken-autobuy P2)", () => {
     expect(() => cred(2)).toThrow(/CHECK constraint failed/);
   });
 
-  it("M4 a re-boot is a no-op; a crash after exec but before the record (084–088 unrecorded) recovers on the next boot with the schema complete", async () => {
+  it("M4 a re-boot is a no-op; a schema present but unrecorded (only by hand since F03, which commits each file with its record) is skipped and recorded, with the schema complete", async () => {
     const { runMigrations, db } = await loadRunner(tempDir("bitcorn-mig-kraken-rerun-"));
     runMigrations();
     const once = applied(db);
