@@ -40,8 +40,6 @@ import {
 } from "./api/treasury-fee-policy";
 import { getLiquidityHealth } from "./api/treasury-liquidity-health";
 import {
-  generateExpansionRecommendations,
-  saveExpansionRecommendations,
   createExpansionExecution,
   updateExpansionExecution,
   getExpansionExecution,
@@ -2652,23 +2650,6 @@ async function dispatchRequest(
       const statusCode = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(statusCode, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message ?? "failed_to_fetch_rebalance_executions" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/treasury/expansion/recommendations") {
-    try {
-      const node = getNodeInfo();
-      assertTreasury(node?.node_role);
-      const recommendations = await generateExpansionRecommendations();
-      // Optionally save to DB for audit trail
-      saveExpansionRecommendations(recommendations);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(recommendations));
-    } catch (err: any) {
-      const statusCode = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
-      res.writeHead(statusCode, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "failed_to_generate_recommendations" }));
     }
     return;
   }
