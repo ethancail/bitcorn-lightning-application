@@ -188,7 +188,7 @@ describe("resolveOnSuccess", () => {
     expect(resolutions.map((r) => r.alertId).sort()).toEqual([1, 2]);
   });
 
-  it("does not resolve the AUTOPAY_SUCCEEDED row (shouldAutoClear=false)", () => {
+  it("does not resolve the AUTOPAY_SUCCEEDED row (not in SEND_FAILURE_TYPES)", () => {
     const ids = resolveOnSuccess(rows).map((r) => r.alertId);
     expect(ids).not.toContain(3);
   });
