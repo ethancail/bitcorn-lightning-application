@@ -145,8 +145,8 @@ Member-facing surface of the BASE/USDC rail (**pre-mainnet** — currently runs 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration |
-| POST | `/api/stablecoin/wallet` | Register BASE wallet — verifies the signed SIWE message (EOA or ERC-1271 smart wallet) |
+| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration. The message's `domain` is the requesting page's `host[:port]` and its `uri` is the page's origin, both from the `Origin` header — not the API's `Host`, because the wallet compares the domain with the page that asks it to sign. `Origin` is required: 400 `origin_required` without it (no fallback to `Host`) |
+| POST | `/api/stablecoin/wallet` | Register BASE wallet — verifies the signed SIWE message (EOA or ERC-1271 smart wallet). The expected domain is derived from this request's `Origin` the same way as at issue, so both calls must come from the same page origin (otherwise 400 `domain_mismatch`); 400 `origin_required` without `Origin` |
 | GET | `/api/stablecoin/wallet` | Wallet registration status |
 | DELETE | `/api/stablecoin/wallet` | Unlink the registered wallet |
 | GET | `/api/stablecoin/balance` | Cached USDC balance for the registered wallet (from the sync loop) |

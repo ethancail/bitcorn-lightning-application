@@ -41,8 +41,14 @@ export interface BuildMessageInput {
     memberPubkey: string;
     /** EVM wallet address being bound (0x-prefixed, 20 bytes). */
     walletAddress: string;
-    /** Domain that issued the challenge — used as `domain` and `uri` in the message. */
+    /**
+     * The page's authority (host[:port]) — the message's `domain`. The wallet
+     * compares it with the origin of the page requesting the signature, so it
+     * must be the PAGE's, not the API's. See siweSite in handlers.ts.
+     */
     domain: string;
+    /** The page's origin (scheme://host[:port]) — the message's `uri`. */
+    uri: string;
     /** Chain ID the wallet is expected to be on (84532 testnet, 8453 mainnet). */
     chainId: number;
     /** Server-issued nonce. */
@@ -65,7 +71,7 @@ export function buildSiweMessage(input: BuildMessageInput): string {
         domain: input.domain,
         address: toChecksumAddress(input.walletAddress),
         statement: STATEMENT,
-        uri: `https://${input.domain}`,
+        uri: input.uri,
         version: "1",
         chainId: input.chainId,
         nonce: input.nonce,
