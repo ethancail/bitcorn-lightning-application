@@ -165,9 +165,11 @@ function DisconnectedState({ status, onRefresh }: Props) {
             <ul data-testid="kraken-permissions" style={{ marginTop: 4, marginBottom: 4, paddingLeft: 20 }}>
               {KRAKEN_KEY_PERMISSIONS.map((p) => <li key={p}>{p}</li>)}
             </ul>
-            <span className="text-dim" style={{ fontSize: "0.8125rem" }}>
+            {/* F2 (Ethan, 2026-11-30): its own line at every width, never
+                running into the 2FA sentence that follows. */}
+            <span data-testid="kraken-refusal" className="text-dim" style={{ display: "block", fontSize: "0.8125rem" }}>
               Do not give it "Add withdrawal addresses" or "Update withdrawal addresses". A key with either is refused.
-            </span>{" "}
+            </span>
             Don't add 2FA to the key, and leave Key Expiration and the nonce window unset. Restrict it to an IP
             address only if your node has a static IP.{" "}
             <HelpLink href={KRAKEN_HELP.apiKey}>Creating a key</HelpLink>

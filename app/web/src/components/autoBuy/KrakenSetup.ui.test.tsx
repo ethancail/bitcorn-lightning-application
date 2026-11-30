@@ -157,6 +157,17 @@ describe("KrakenCard — not connected", () => {
     expect(perms!.style.paddingLeft).toBe("20px");
   });
 
+  it("W3c the refusal line is a line of its own (F2): a block holding only its sentence; the 2FA sentence follows it, outside it", async () => {
+    await render(<KrakenCard status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
+    const step = host.querySelectorAll('[data-testid="kraken-setup-steps"] > li')[2] as HTMLElement;
+    const refusal = step.querySelector('[data-testid="kraken-refusal"]') as HTMLElement | null;
+    expect(refusal).not.toBeNull();
+    expect(refusal!.style.display).toBe("block");
+    expect(refusal!.textContent?.trim()).toBe('Do not give it "Add withdrawal addresses" or "Update withdrawal addresses". A key with either is refused.');
+    const after = step.textContent!.slice(step.textContent!.indexOf("A key with either is refused.") + "A key with either is refused.".length);
+    expect(after.startsWith("Don't add 2FA to the key"), "the 2FA sentence comes next, outside the refusal").toBe(true);
+  });
+
   it("W4 the server's refusals read plainly, naming the permissions from the structured body", async () => {
     await render(<KrakenCard status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
     await type("Kraken API key", "K");

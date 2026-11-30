@@ -202,6 +202,36 @@ describe("catch-up refusals on Kraken", () => {
     );
     expect(text).not.toContain("Not placed");
   });
+  // F1 (Ethan, 2026-11-30): the modal sits over the toast, so the modal must
+  // say D-P6-4 too. The rejection is shaped as apiFetch shapes it: message and
+  // code are the bare code, which the modal used to show under "The action failed".
+  const modalFailure = (): HTMLElement | null => document.body.querySelector(".dialog-body[role='alert']");
+  const shaped = (code: string, body: Record<string, unknown>) =>
+    Object.assign(new Error(code), { status: 502, code, body: { error: code, ...body } });
+  async function refuseShaped(err: Error): Promise<void> {
+    stub.catchUpAutoBuy.mockRejectedValue(err);
+    await openModal(KRAKEN);
+    await type(document.body.querySelector("#action-confirm-challenge") as HTMLInputElement, "200.00");
+    await click(btn("Buy now")!);
+  }
+  it("F1 the modal's unknown outcome is D-P6-4, not 'The action failed' over the code, and keeps Try again", async () => {
+    await refuseShaped(shaped("order_outcome_unknown", { reason: "fetch failed" }));
+    const f = modalFailure();
+    expect(f, "the modal's failure block").not.toBeNull();
+    expect(f!.querySelector("strong")?.textContent).toBe("Kraken didn't confirm whether this buy went through.");
+    expect(f!.querySelector("p")?.textContent).toBe(
+      "Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in Kraken for the result.",
+    );
+    expect(f!.textContent).not.toContain("The action failed");
+    expect(f!.textContent).not.toContain("order_outcome_unknown");
+    expect(btn("Try again"), "a retry reuses the same cl_ord_id").toBeDefined();
+    expect(btn("Close")).toBeDefined();
+  });
+  it("F1 scope: any other refusal keeps the modal's own failure block", async () => {
+    await refuseShaped(shaped("order_failed", { reason: "EOrder:Insufficient funds" }));
+    expect(modalFailure()!.querySelector("strong")?.textContent).toBe("The action failed");
+    expect(modalFailure()!.textContent).toContain("order_failed");
+  });
   it("the balance refusal names the Kraken balance", async () => {
     const text = await refuse(KRAKEN, {
       error: "insufficient_funds",

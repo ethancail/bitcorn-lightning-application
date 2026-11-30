@@ -8,7 +8,7 @@ import ProviderChoice from "./ProviderChoice";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
-import { classifyConfirmError } from "../actionConfirm/confirmErrors";
+import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
 
 interface Props {
@@ -69,6 +69,18 @@ function fmtSlotDate(sec: number): string {
 }
 
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
+
+/**
+ * D-P6-4: the catch-up's unknown outcome, split so the confirm modal can show
+ * the first sentence as its heading and the rest under it (F1, Ethan
+ * 2026-11-30). The toast joins the two, so both say the same words.
+ */
+function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: string } {
+  return {
+    title: `${exchange} didn't confirm whether this buy went through.`,
+    detail: `Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in ${exchange} for the result.`,
+  };
+}
 
 /**
  * What the member is told when the catch-up refuses.
@@ -177,7 +189,8 @@ function catchUpRefusalMessage(
   // order. The route raises no failed_buy row and claims nothing, and the next
   // run finds the order under the same id or places it, so it is never bought twice.
   if (code === "order_outcome_unknown") {
-    return `${ctx.exchange} didn't confirm whether this buy went through. Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in ${ctx.exchange} for the result.`;
+    const u = outcomeUnknownCopy(ctx.exchange);
+    return `${u.title} ${u.detail}`;
   }
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
@@ -343,6 +356,12 @@ function MissedBuysBlock({
                 ? cls.detail
                 : catchUpRefusalMessage(body, { pausedReason, zone: missed?.zone ?? null, exchange }),
             });
+            // F1: the modal sits over the toast, so it must say the same
+            // thing, not "The action failed" over the bare code. "Try again"
+            // stays: a retry reuses the same cl_ord_id, so it cannot buy twice.
+            if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
+              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
+            }
             throw err;
           }
         }}
