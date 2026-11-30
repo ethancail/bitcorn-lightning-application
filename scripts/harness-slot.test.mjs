@@ -151,14 +151,22 @@ const ADDED_SINCE_BASE = {
   "lock:refresh": "node scripts/lock-refresh.mjs", // 452b992, lockfile arc (develop)
 };
 
-test("H8 wiring: each dev:* script runs this module under its own name, or is unchanged text", () => {
+// Node version check (2026-11-30, fix/node-version-check): every dev:* script
+// but the two teardowns runs scripts/node-version-check.mjs first, so a Node
+// other than .nvmrc's is refused before anything starts. The teardowns stay
+// bare: they start no Node runtime of the app, and are what clears a hung boot.
+const NODE_CHECK = "node scripts/node-version-check.mjs && ";
+const UNCHECKED = new Set(["dev:kill", "dev:loopserver-stop"]);
+
+test("H8 wiring: each dev:* script runs the Node check and then this module under its own name, or is unchanged text", () => {
   const base = scriptsAtBase();
   const now = scriptsNow();
   assert.deepEqual(Object.keys(now), [...Object.keys(base), ...Object.keys(ADDED_SINCE_BASE)], "the set of npm scripts changed");
   for (const [name, text] of Object.entries(now)) {
+    const check = name.startsWith("dev:") && !UNCHECKED.has(name) ? NODE_CHECK : "";
     if (name in ADDED_SINCE_BASE) assert.equal(text, ADDED_SINCE_BASE[name], `${name} differs from its pinned text`);
-    else if (SCRIPTS.includes(name)) assert.equal(text, `node scripts/harness-slot.mjs run ${name}`, name);
-    else if (!name.startsWith("_comment")) assert.equal(text, base[name], `${name} should be unchanged`);
+    else if (SCRIPTS.includes(name)) assert.equal(text, `${check}node scripts/harness-slot.mjs run ${name}`, name);
+    else if (!name.startsWith("_comment")) assert.equal(text, `${check}${base[name]}`, `${name} should be unchanged`);
   }
 });
 

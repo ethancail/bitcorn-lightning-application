@@ -19,6 +19,11 @@
 // Acquire with scripts/harness-slot.mjs lock acquire. The report-only run
 // needs a lock too: it is part of the gate.
 //
+// NODE (2026-11-30): before even the argument check, the CLI refuses, exit 2,
+// under any Node but .nvmrc's, by scripts/node-version-check.mjs's rule: a
+// full version must equal process.version exactly, a major alone must match
+// the major, and a malformed .nvmrc is itself the refusal.
+//
 // The procedure this serves is docs/dev-setup.md § Polar regtest gate. It runs
 // immediately before each gate and again after it, not once per session,
 // because a stale tip can arise while the nodes are up. One run takes about 30
@@ -106,6 +111,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { BITCOIN_NODE, LND_NODE_NAMES, dataDir, parseSlot, preflightLockRefusal, resolveNetwork } from "./harness-slot.mjs";
+import { NVMRC_PATH, checkNodeVersion } from "./node-version-check.mjs";
 
 // The expected set for one Polar network, by its id. Container names embed the
 // id (polar-n<id>-<Node>); the node names are D16's five in every slot.
@@ -821,12 +827,27 @@ async function checkDepositUtxos({ docker, sqlite, copyFile, tmpdir, sleep, repo
 
 // ─── entry point ──────────────────────────────────────────────────────────
 
-// The lock (H14, D11a): the CLI refuses, exit 2, before any check runs, unless
-// HARNESS_HOLDER holds the slot's lock or setup.lock (preflightLockRefusal). It
-// refuses after the argument check, so an unknown flag is still named as one.
+// The Node pin comes first: under the wrong Node nothing else is trusted, the
+// argument check included. Then the lock (H14, D11a): the CLI refuses, exit 2,
+// before any check runs, unless HARNESS_HOLDER holds the slot's lock or
+// setup.lock (preflightLockRefusal). It refuses after the argument check, so an
+// unknown flag is still named as one.
 export async function main(args = process.argv.slice(2), {
   env = process.env, home = os.homedir(), run = runPreflight, err = console.error,
+  version = process.version, readNvmrc = () => fs.readFileSync(NVMRC_PATH, "utf8"),
 } = {}) {
+  let nodeRefusal;
+  try {
+    nodeRefusal = checkNodeVersion({
+      nvmrc: readNvmrc(), version, command: ["node scripts/polar-preflight.mjs", ...args].join(" "),
+    });
+  } catch (error) {
+    nodeRefusal = `node-version-check: ${error.message}`;
+  }
+  if (nodeRefusal) {
+    err(`polar-preflight: ${nodeRefusal}`);
+    return 2;
+  }
   const unknown = args.find((arg) => arg !== "--repair");
   if (unknown !== undefined) {
     err(`polar-preflight: unknown argument ${unknown}; the only flag is --repair`);

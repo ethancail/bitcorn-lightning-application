@@ -5,7 +5,8 @@
 // first on PATH:
 //   ~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/polar-preflight.test.mjs
 // (npx and npm are out: both re-resolve `node` from PATH. A test below fails if
-// the running major differs from .nvmrc.)
+// the running Node does not satisfy .nvmrc by scripts/node-version-check.mjs's
+// rule: a full pin, as today, must equal process.version exactly.)
 //
 // No harness is touched. Every probe is the fake below, and every run asserts:
 //   - no docker call was unplanned. The script reads a rejection as CANNOT-LOOK,
@@ -33,6 +34,7 @@ import {
   runPreflight,
 } from "./polar-preflight.mjs";
 import { acquireLock, lockDir } from "./harness-slot.mjs";
+import { checkNodeVersion } from "./node-version-check.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./polar-preflight.mjs", import.meta.url));
 const ROOT = path.resolve(path.dirname(SCRIPT), "..");
@@ -949,9 +951,79 @@ test("(e) docker endpoint: DOCKER_HOST is reported when set, the context otherwi
 
 // ─── (h) the pin ──────────────────────────────────────────────────────────
 
-test("(h) running under the Node major pinned in .nvmrc", () => {
-  const pinned = fs.readFileSync(path.join(ROOT, ".nvmrc"), "utf8").trim().split(".")[0];
-  assert.equal(process.version.split(".")[0], `v${pinned}`);
+// Tightened 2026-11-30 (fix/node-version-check) from "the Node major" to the
+// shared rule: today's .nvmrc is a full version, so the patch must match too.
+test("(h) running under the Node pinned in .nvmrc (exact when the pin is a full version)", () => {
+  const nvmrc = fs.readFileSync(path.join(ROOT, ".nvmrc"), "utf8");
+  assert.equal(checkNodeVersion({ nvmrc }), null, `process.version ${process.version}, .nvmrc ${nvmrc.trim()}`);
+  console.log(`process.version ${process.version}, .nvmrc ${nvmrc.trim()}`);
+});
+
+// A real Node other than .nvmrc's, for the CLI control. NODE_MISMATCH_BIN
+// overrides the default; a missing binary fails the test, never skips it.
+function mismatchedNode() {
+  const bin = process.env.NODE_MISMATCH_BIN ?? path.join(os.homedir(), ".nvm", "versions", "node", "v20.20.2", "bin", "node");
+  assert.ok(fs.existsSync(bin), `no mismatched Node at ${bin}: nvm install 20.20.2, or set NODE_MISMATCH_BIN`);
+  return bin;
+}
+
+// main() refuses a wrong Node first: before the argument check, the lock and
+// any check. `version` and `readNvmrc` are injected; run is a stub.
+async function mainUnder(version, nvmrc, args = []) {
+  const runs = [];
+  const errors = [];
+  const exitCode = await main(args, {
+    env: { HARNESS_HOLDER: "nobody" }, home: fs.mkdtempSync(path.join(os.tmpdir(), "preflight-node-")),
+    err: (line) => errors.push(line), version, readNvmrc: () => nvmrc,
+    run: async (opts) => { runs.push(opts); return { exitCode: 0 }; },
+  });
+  return { exitCode, runs, stderr: errors.join("\n") };
+}
+
+test("(h) node pin: a mismatched Node is refused, exit 2, one line naming both versions and the fix, before the argument check", async () => {
+  for (const args of [[], ["--repiar"]]) {
+    const r = await mainUnder("v20.20.2", "24.22.3\n", args);
+    assert.equal(r.exitCode, 2);
+    assert.equal(r.stderr.split("\n").length, 1, r.stderr);
+    assert.match(r.stderr, /^polar-preflight: node-version-check: refused — running Node v20\.20\.2, \.nvmrc requires v24\.22\.3; fix: v=\$\(cat [^)]*\.nvmrc\) && PATH="\$HOME\/\.nvm\/versions\/node\/v\$v\/bin:\$PATH" node scripts\/polar-preflight\.mjs/);
+    assert.deepEqual(r.runs, []);
+  }
+  // Another patch of the pinned major is still refused: the rule is exact, not the major.
+  const patch = await mainUnder("v24.22.0", "24.22.3\n");
+  assert.equal(patch.exitCode, 2);
+  assert.match(patch.stderr, /running Node v24\.22\.0, \.nvmrc requires v24\.22\.3/);
+});
+
+test("(h) node pin: the matching Node passes on to the lock, a major-only pin passes any patch, a malformed pin is refused", async () => {
+  // Past the pin, the next refusal is the lock's: proof the Node check passed.
+  for (const [version, nvmrc] of [["v24.22.3", "24.22.3\n"], ["v24.22.0", "24\n"], ["v24.1.9", " 24 "]]) {
+    const r = await mainUnder(version, nvmrc);
+    assert.equal(r.exitCode, 2, `${version} / ${JSON.stringify(nvmrc)}`);
+    assert.match(r.stderr, /^polar-preflight: slot 1 refused: no lock/, `${version} / ${JSON.stringify(nvmrc)}: ${r.stderr}`);
+  }
+  const otherMajor = await mainUnder("v20.20.2", "24\n");
+  assert.match(otherMajor.stderr, /^polar-preflight: node-version-check: refused — running Node v20\.20\.2, \.nvmrc requires v24\.x; fix: v=\$\(cat [^)]*\.nvmrc\) && nvm exec "\$v" node scripts\/polar-preflight\.mjs$/);
+  for (const nvmrc of ["v24.22.3", "lts/*", "24.22", "", "24.22.3.1", "node"]) {
+    const r = await mainUnder("v24.22.3", nvmrc);
+    assert.equal(r.exitCode, 2, JSON.stringify(nvmrc));
+    assert.match(r.stderr, /^polar-preflight: node-version-check: \.nvmrc is malformed: /, JSON.stringify(nvmrc));
+    assert.deepEqual(r.runs, []);
+  }
+});
+
+test("(h) node pin: the CLI under a real Node 20 is refused, exit 2, and calls no docker", () => {
+  const node20 = mismatchedNode();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-node20-"));
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  const log = path.join(home, "stub.log");
+  fs.writeFileSync(path.join(bin, "docker"), '#!/bin/sh\necho "docker $*" >> "$STUB_LOG"\nexit 1\n', { mode: 0o755 });
+  const r = spawnSync(node20, [SCRIPT], { encoding: "utf8", timeout: 60_000, env: { PATH: bin, HOME: home, STUB_LOG: log } });
+  assert.equal(r.error, undefined, `could not run ${node20}: ${r.error}`);
+  console.log(`exit=${r.status} stderr=${r.stderr.trim()}`);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^polar-preflight: node-version-check: refused — running Node v20\./);
+  assert.equal(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "", "", "docker must not be called");
 });
 
 // ─── (i) slots: HARNESS_SLOT picks the Polar network (H10) ─────────────────
