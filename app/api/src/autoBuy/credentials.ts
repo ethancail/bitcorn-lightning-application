@@ -1,7 +1,6 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
   createHmac,
   randomBytes,
 } from "crypto";
@@ -100,10 +99,4 @@ export function decrypt(blob: EncryptedBlob): string {
   } catch {
     throw new Error("credentials_corrupted");
   }
-}
-
-// Helper for debugging — NEVER call this in a running API. Returns a hash of
-// the master key so you can compare across runs without exposing it.
-export function masterKeyFingerprint(): string {
-  return createHash("sha256").update(loadOrCreateMasterKey()).digest("hex").slice(0, 16);
 }

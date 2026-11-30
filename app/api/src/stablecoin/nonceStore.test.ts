@@ -8,7 +8,6 @@ vi.mock("../db", () => ({ db: new Database(":memory:") }));
 import {
     consumeChallengeNonce,
     getChallengeNonce,
-    getMemberOutstandingChallenges,
     MAX_CHALLENGES_PER_MEMBER,
     sweepExpiredChallenges,
     upsertChallengeNonce,
@@ -179,26 +178,6 @@ describe("consumeChallengeNonce", () => {
     });
 });
 
-describe("getMemberOutstandingChallenges", () => {
-    it("returns only non-expired rows for the member", () => {
-        const otherWallet = "0xed503244e4e9bfd30315c9a022150c8302af817b";
-        upsertChallengeNonce(MEMBER, WALLET, "fresh1234567890ab", 2_000_000, 2_001_000, testDb);
-        upsertChallengeNonce(MEMBER, otherWallet, "expired12345678ab", 1_000_000, 1_001_000, testDb);
-        const rows = getMemberOutstandingChallenges(MEMBER, 2_000_500, testDb);
-        expect(rows).toHaveLength(1);
-        expect(rows[0].nonce).toBe("fresh1234567890ab");
-    });
-
-    it("returns rows in descending issued_at order", () => {
-        const otherWallet = "0xed503244e4e9bfd30315c9a022150c8302af817b";
-        upsertChallengeNonce(MEMBER, WALLET, "older123456789012", 2_000_000, 3_000_000, testDb);
-        upsertChallengeNonce(MEMBER, otherWallet, "newer123456789012", 2_500_000, 3_000_000, testDb);
-        const rows = getMemberOutstandingChallenges(MEMBER, 2_750_000, testDb);
-        expect(rows[0].nonce).toBe("newer123456789012");
-        expect(rows[1].nonce).toBe("older123456789012");
-    });
-});
-
 describe("sweepExpiredChallenges", () => {
     it("deletes only expired rows", () => {
         upsertChallengeNonce(MEMBER, WALLET, "fresh1234567890ab", 2_000_000, 3_000_000, testDb);
@@ -212,6 +191,7 @@ describe("sweepExpiredChallenges", () => {
         );
         const removed = sweepExpiredChallenges(2_500_000, testDb);
         expect(removed).toBe(1);
-        expect(getMemberOutstandingChallenges(MEMBER, 2_500_000, testDb)).toHaveLength(1);
+        const left = testDb.prepare("SELECT nonce FROM siwe_challenge_nonce").all() as Array<{ nonce: string }>;
+        expect(left.map((r) => r.nonce)).toEqual(["fresh1234567890ab"]);
     });
 });

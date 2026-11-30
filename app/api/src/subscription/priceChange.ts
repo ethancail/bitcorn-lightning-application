@@ -4,10 +4,8 @@
 // Because the auto-pay amount is server-derived at each fire, a price change
 // propagates automatically; to keep the standing authorization honest, an
 // opted-in member sees a NON-dismissible banner until they acknowledge the
-// new price or opt out. These pure helpers compute the "is the banner due"
-// flag and its copy — no DB, no network (A1 posture, §9).
-
-const SATS = new Intl.NumberFormat("en-US");
+// new price or opt out. This pure helper computes the "is the banner due"
+// flag — no DB, no network (A1 posture, §9).
 
 export interface PriceChangeInput {
   /** From the proxied subscription status: applicable === true. */
@@ -35,25 +33,4 @@ export function priceChangePending(input: PriceChangeInput): boolean {
   if (!input.autoPayEnabled) return false;
   if (input.lastAcknowledgedPrice == null) return true;
   return input.currentPriceSats > input.lastAcknowledgedPrice;
-}
-
-export interface PriceChangeContent {
-  headline: string;
-  body: string;
-  currentPrice: number;
-  previousPrice: number | null;
-}
-
-/** Banner copy for a pending price change (spec §6 suggested copy). */
-export function priceChangeContent(
-  currentPrice: number,
-  lastAck: number | null,
-): PriceChangeContent {
-  const prev = lastAck != null ? `${SATS.format(lastAck)} sats` : "a different amount";
-  return {
-    headline: "Subscription price has changed",
-    body: `Your auto-pay will now charge ${SATS.format(currentPrice)} sats. Previously: ${prev}.`,
-    currentPrice,
-    previousPrice: lastAck,
-  };
 }
