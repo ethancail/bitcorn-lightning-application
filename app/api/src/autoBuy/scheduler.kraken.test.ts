@@ -255,6 +255,29 @@ describe("a Kraken run end to end through runTick (stubbed fetch)", () => {
     expect(sweeps()[0].status).toBe("placed");
   });
 
+  it("R5 hold guard (ruling HE): a Kraken row sweep_assigned inside its 7-day hold (as an older image leaves it) goes back to awaiting_withdraw_hold and is not swept; one past it is swept; a Coinbase row past 72 h is untouched", async () => {
+    const TS = T0 + 20 * 86400; // a sweep day with no buy due
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ?, sweep_day_of_week = ? WHERE id = 1`).run(T0 + 365 * 86400, new Date(TS * 1000).getUTCDay());
+    const ins = db.prepare(
+      `INSERT INTO autobuy_runs (scheduled_for, status, filled_btc, filled_usd, filled_at, created_at, updated_at, provider)
+       VALUES (?, 'sweep_assigned', 0.001, 100, ?, ?, ?, ?)`,
+    );
+    const early = Number(ins.run(TS - 4 * 86400, TS - 4 * 86400, TS - 4 * 86400, TS - 4 * 86400, "kraken").lastInsertRowid);
+    const due = Number(ins.run(TS - 8 * 86400, TS - 8 * 86400, TS - 8 * 86400, TS - 8 * 86400, "kraken").lastInsertRowid);
+    const coinbase = Number(ins.run(TS - 4 * 86400, TS - 4 * 86400, TS - 4 * 86400, TS - 4 * 86400, "coinbase").lastInsertRowid);
+
+    await tickAt(TS);
+
+    const status = (id: number) => runs().find((r) => r.id === id)!.status;
+    expect(status(early)).toBe("awaiting_withdraw_hold");
+    expect(status(due)).toBe("withdraw_placed");
+    expect(status(coinbase)).toBe("sweep_assigned"); // past Coinbase's 72 h: not moved back; not Kraken's to sweep
+    expect(sweeps()).toMatchObject([{ status: "placed", provider: "kraken", btc_amount: 0.001 }]);
+    const create = JSON.parse(calls.find((c) => c.method === "POST" && c.path === "/funding/v1/withdrawals")!.body!);
+    expect(create.amount.asset_amount.amount).toBe("0.00100000");
+    expect(stubs.coinbase).not.toHaveBeenCalled();
+  });
+
   it("R4 every row written on the Kraken path carries provider 'kraken' (skipped rows too)", async () => {
     db.prepare(`UPDATE autobuy_config SET zone_multipliers = ? WHERE id = 1`).run(JSON.stringify({ fair_value: 0 }));
     await tickAt(T0);

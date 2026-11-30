@@ -1115,6 +1115,7 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
 
 // ───────────────────────────────────────────────────────────────────────
 // Step 3: Past-hold buy_filled → awaiting_withdraw_hold → sweep_assigned
+// (and an early sweep_assigned back to awaiting_withdraw_hold, ruling HE)
 // ───────────────────────────────────────────────────────────────────────
 
 async function stepAssignToSweep(db: Database.Database): Promise<void> {
@@ -1123,6 +1124,21 @@ async function stepAssignToSweep(db: Database.Database): Promise<void> {
   // 72 h, Kraken 7 days. Pure DB work, no exchange call.
   for (const provider of ["coinbase", "kraken"] as const) {
     const cutoff = now - holdSecondsFor(provider);
+
+    // HOLD GUARD (ruling HE): a row already sweep_assigned but still inside its
+    // provider's hold goes back to awaiting_withdraw_hold, so the sweep below
+    // never takes it early. An older image (one hold, Coinbase's 72 h, for
+    // every row) assigns Kraken rows after 72 h; after a roll-forward this
+    // returns them to their 7-day hold. A row past its hold is never touched,
+    // so Coinbase behaviour is unchanged.
+    db.prepare(
+      `UPDATE autobuy_runs
+       SET status = 'awaiting_withdraw_hold', updated_at = ?
+       WHERE status = 'sweep_assigned'
+         AND provider = ?
+         AND filled_at IS NOT NULL
+         AND filled_at > ?`,
+    ).run(now, provider, cutoff);
 
     // Rows whose hold has elapsed → sweep_assigned. Covers both buy_filled
     // and awaiting_withdraw_hold states, so a row can skip the intermediate
