@@ -87,12 +87,42 @@ test("anything else in .nvmrc is an error", () => {
 });
 
 test("the refusal is one line: the running Node, the required one, and the checked launch fix", () => {
+  // Exact text, case guard included (Ethan's ruling, 2026-11-24).
   const atRoot = checkNodeVersion({ nvmrc: "24.22.3", version: "v20.20.2", command: "npm run dev:memberA", cwd: ROOT });
   assert.equal(atRoot,
-    'node-version-check: refused — running Node v20.20.2, .nvmrc requires v24.22.3; fix: v=$(cat .nvmrc) && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" npm run dev:memberA');
+    `node-version-check: refused — running Node v20.20.2, .nvmrc requires v24.22.3; fix: v=$(cat .nvmrc) && case $v in ''|*[!0-9.]*) false;; esac && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" npm run dev:memberA`);
   const inApi = checkNodeVersion({ nvmrc: "24.22.3", version: "v20.20.2", command: "npm run dev", cwd: path.join(ROOT, "app", "api") });
-  assert.match(inApi, /fix: v=\$\(cat \.\.\/\.\.\/\.nvmrc\) && /);
+  assert.equal(inApi,
+    `node-version-check: refused — running Node v20.20.2, .nvmrc requires v24.22.3; fix: v=$(cat ../../.nvmrc) && case $v in ''|*[!0-9.]*) false;; esac && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" npm run dev`);
   assert.equal(path.resolve(ROOT, "app", "api", "../../.nvmrc"), NVMRC_PATH);
+});
+
+test("the checked fix, run by sh: a malformed .nvmrc stops the line; the pinned one launches the pinned Node", () => {
+  // The fix's command prints the version of whichever `node` PATH resolves, and
+  // the PATH it starts from holds only a real Node 20. Unchecked, a bad pin puts
+  // a missing directory first and the line silently runs that Node 20; checked,
+  // it exits 1 and runs nothing. A good pin must print the pinned version, not 20.
+  const node20 = mismatchedNode();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-check-sh-"));
+  const fixOf = (refusal) => refusal.slice(refusal.indexOf("; fix: ") + "; fix: ".length);
+  const fix = fixOf(checkNodeVersion({
+    nvmrc: "24.22.3", version: "v20.20.2", command: "node -p process.version",
+    nvmrcPath: path.join(dir, ".nvmrc"), cwd: dir,
+  }));
+  const run = () => spawnSync("/bin/sh", ["-c", fix], {
+    cwd: dir, encoding: "utf8", env: { HOME: os.homedir(), PATH: `${path.dirname(node20)}:/usr/bin:/bin` },
+  });
+  for (const nvmrc of ["", "\n", "v24.22.3\n", "lts/*\n", "24.22.3 \n", "../../x\n"]) {
+    fs.writeFileSync(path.join(dir, ".nvmrc"), nvmrc);
+    const r = run();
+    assert.equal(r.error, undefined, `could not run /bin/sh: ${r.error}`);
+    assert.equal(r.status, 1, `${JSON.stringify(nvmrc)}: status ${r.status}, stdout ${JSON.stringify(r.stdout)}`);
+    assert.equal(r.stdout, "", `${JSON.stringify(nvmrc)}: a node ran`);
+  }
+  fs.writeFileSync(path.join(dir, ".nvmrc"), `${process.versions.node}\n`);
+  const ok = run();
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.trim(), process.version);
 });
 
 test("(h) this suite runs under the Node .nvmrc pins", () => {
@@ -114,7 +144,7 @@ test("CLI: the matching Node exits 0 silently; a real Node 20 exits 1 with exact
   assert.equal(bad.status, 1);
   assert.equal(bad.stdout, "");
   assert.equal(bad.stderr.trimEnd().split("\n").length, 1);
-  assert.match(bad.stderr, /^node-version-check: refused — running Node v20\.\d+\.\d+, \.nvmrc requires v\d+\.\d+\.\d+; fix: v=\$\(cat \.nvmrc\) && PATH=/);
+  assert.match(bad.stderr, /^node-version-check: refused — running Node v20\.\d+\.\d+, \.nvmrc requires v\d+\.\d+\.\d+; fix: v=\$\(cat \.nvmrc\) && case \$v in ''\|\*\[!0-9\.\]\*\) false;; esac && PATH=/);
 });
 
 test("CLI: a copy beside a malformed .nvmrc exits 2; beside a major-only .nvmrc it passes any patch of that major", () => {
@@ -156,7 +186,7 @@ test("entry points under a real Node 20: every wired root script is refused with
     const lines = refusalLines(r.stderr);
     assert.notEqual(r.status, 0, script);
     assert.equal(lines.length, 1, `${script}: ${r.stderr}`);
-    assert.match(lines[0], new RegExp(`running Node v20\\.[^,]+, \\.nvmrc requires v[0-9.]+; fix: v=\\$\\(cat \\.nvmrc\\) && PATH="[^"]+" npm run ${script}$`), script);
+    assert.match(lines[0], new RegExp(`running Node v20\\.[^,]+, \\.nvmrc requires v[0-9.]+; fix: v=\\$\\(cat \\.nvmrc\\) && case \\$v in ''\\|\\*\\[!0-9\\.\\]\\*\\) false;; esac && PATH="[^"]+" npm run ${script}$`), script);
     // harness-slot never ran: no lock refusal, no command, no concurrently.
     assert.doesNotMatch(r.stdout + r.stderr, /refused: no lock|harness-slot|\[[TABw]+\]/, script);
   }
@@ -179,7 +209,7 @@ test("app/api and app/web dev under a real Node 20 are refused before tsx or vit
     const lines = refusalLines(r.stderr);
     assert.equal(r.status, 1, `${dir}: ${r.stderr}`);
     assert.equal(lines.length, 1, `${dir}: ${r.stderr}`);
-    assert.match(lines[0], /fix: v=\$\(cat \.\.\/\.\.\/\.nvmrc\) && PATH="[^"]+" npm run dev$/, dir);
+    assert.match(lines[0], /fix: v=\$\(cat \.\.\/\.\.\/\.nvmrc\) && case \$v in ''\|\*\[!0-9\.\]\*\) false;; esac && PATH="[^"]+" npm run dev$/, dir);
     assert.equal(r.stdout, "", `${dir}: tsx or vite printed ${JSON.stringify(r.stdout)}`);
   }
 });

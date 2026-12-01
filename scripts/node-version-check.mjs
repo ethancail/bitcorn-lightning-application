@@ -16,6 +16,10 @@
 // EXIT CODES: 0 match; 1 mismatch; 2 .nvmrc unreadable or malformed. Either
 // refusal prints exactly one line on stderr: the running Node, the required one
 // and the fix (a launch under the pinned Node, which this check re-verifies).
+// A full pin's fix is the CHECKED PATH form (Ethan's ruling, 2026-11-24): the
+// `case` stops the line when .nvmrc reads empty or not digits-and-dots, where
+// the unchecked form would put a missing directory first on PATH and run
+// whichever `node` comes next.
 //
 // Callers: every dev:* script in the root package.json except dev:kill and
 // dev:loopserver-stop (teardown), app/api's and app/web's `dev`, and
@@ -51,7 +55,7 @@ export function checkNodeVersion({
   if (ok) return null;
   const rel = path.relative(cwd, nvmrcPath) || ".nvmrc";
   const fix = pin.kind === "full"
-    ? `v=$(cat ${rel}) && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" ${command}`
+    ? `v=$(cat ${rel}) && case $v in ''|*[!0-9.]*) false;; esac && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" ${command}`
     : `v=$(cat ${rel}) && nvm exec "$v" ${command}`;
   const required = pin.kind === "full" ? `v${pin.value}` : `v${pin.value}.x`;
   return `node-version-check: refused — running Node ${version}, .nvmrc requires ${required}; fix: ${fix}`;
