@@ -255,7 +255,7 @@ describe("slice 5 (8): the dialogs without the member layout are unchanged", () 
     ["Kevin's treasury open", summarizeTreasuryOpenChannel({ peerPubkey: "02" + "ab".repeat(32), capacitySats: 2_000_000, fee: { label: "Economy", rate: 1 } }), "Type the amount to confirm: 2,000,000"],
     ["Kevin's close", summarizeCloseChannel({ channelId: "842391119757312" }), "Type CLOSE to confirm"],
     ["Payments", summarizePayInvoice({ amountSats: 25_000, destination: "02abcdef1234567890", maxFeeSats: 30 }), "Type the amount to confirm: 25,000"],
-    ["Auto-Buy catch-up", summarizeCatchUp({ intervals: 2, fitsIntervals: 2, fitsUsd: 1100, remainderIntervals: 0 }), "Type 1100.00 to confirm"],
+    ["Auto-Buy catch-up", summarizeCatchUp({ intervals: 2, fitsIntervals: 2, fitsUsd: 1100, remainderIntervals: 0, exchange: "Coinbase", holdLabel: "72-hour" }), "Type 1100.00 to confirm"],
   ];
   for (const [name, summary, prompt] of OTHERS) {
     it(`${name}: no member block, the old prompt, no sats label, the main button first`, async () => {

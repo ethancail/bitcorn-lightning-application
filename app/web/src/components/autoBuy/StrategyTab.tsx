@@ -3,9 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { api, type AutoBuyMissed, type AutoBuyStatus, type AutoBuyZoneMultipliers, type CurrencyPreference, type ValuationCurrent, type ValuationZone } from "../../api/client";
 import HistoryTable from "./HistoryTable";
 import CoinbaseCard from "./CoinbaseCard";
+import KrakenCard from "./KrakenCard";
+import ProviderChoice from "./ProviderChoice";
+import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
-import { classifyConfirmError } from "../actionConfirm/confirmErrors";
+import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
+import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
 
 interface Props {
   status: AutoBuyStatus | null;
@@ -67,6 +71,18 @@ function fmtSlotDate(sec: number): string {
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
 /**
+ * D-P6-4: the catch-up's unknown outcome, split so the confirm modal can show
+ * the first sentence as its heading and the rest under it (F1, Ethan
+ * 2026-11-30). The toast joins the two, so both say the same words.
+ */
+function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: string } {
+  return {
+    title: `${exchange} didn't confirm whether this buy went through.`,
+    detail: `Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in ${exchange} for the result.`,
+  };
+}
+
+/**
  * What the member is told when the catch-up refuses.
  *
  * ⚠ EVERY BRANCH RETURNS COPY ETHAN ACCEPTED. Refusals with no accepted string
@@ -92,7 +108,7 @@ function catchUpRefusalMessage(
       usdc_balance: number | null;
     };
   } | null,
-  ctx: { pausedReason: string | null; zone: string | null },
+  ctx: { pausedReason: string | null; zone: string | null; exchange: ExchangeName },
 ): string {
   const code = body?.error ?? "unknown";
   const tail = "Nothing was bought; the missed intervals are still listed.";
@@ -164,9 +180,17 @@ function catchUpRefusalMessage(
     if (f.considered.length === 1) {
       const currency = f.considered[0];
       const balance = currency === "USD" ? f.usd_balance : f.usdc_balance;
-      return `Not placed: your Coinbase ${currency} balance is ${fmtUsd(balance ?? 0)}, below the ${fmtUsd(f.needed_usd)} needed. Fund the account and try again; nothing was bought and the missed intervals are still listed.`;
+      return `Not placed: your ${ctx.exchange} ${currency} balance is ${fmtUsd(balance ?? 0)}, below the ${fmtUsd(f.needed_usd)} needed. Fund the account and try again; nothing was bought and the missed intervals are still listed.`;
     }
     return `Not placed: neither balance covers the ${fmtUsd(f.needed_usd)} needed — USD ${fmtUsd(f.usd_balance ?? 0)}, USDC ${fmtUsd(f.usdc_balance ?? 0)}. A single buy is paid from one currency, not both. Fund either account and try again; nothing was bought and the missed intervals are still listed.`;
+  }
+
+  // R-unknown (P6, D-P6-4) — NOT "Not placed": the exchange may have taken the
+  // order. The route raises no failed_buy row and claims nothing, and the next
+  // run finds the order under the same id or places it, so it is never bought twice.
+  if (code === "order_outcome_unknown") {
+    const u = outcomeUnknownCopy(ctx.exchange);
+    return `${u.title} ${u.detail}`;
   }
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
@@ -191,8 +215,11 @@ function catchUpRefusalMessage(
  * "0 missed". Three states, and only two of them draw anything.
  */
 function MissedBuysBlock({
-  missed, missedError, pausedReason, frequency, onRefresh,
+  missed, missedError, pausedReason, frequency, exchange, holdSeconds, onRefresh,
 }: {
+  /** The active exchange and its hold, for the confirm body and the refusal copy (P6). */
+  exchange: ExchangeName;
+  holdSeconds: number | undefined;
   missed: AutoBuyMissed | null;
   /**
    * Why the summary could not be computed, or null.
@@ -296,6 +323,8 @@ function MissedBuysBlock({
                     fitsIntervals: fits.intervals,
                     fitsUsd: fits.estimated_usd,
                     remainderIntervals: remainder?.intervals ?? 0,
+                    exchange,
+                    holdLabel: holdLabel(holdSeconds),
                   }));
                 }}
               >
@@ -325,8 +354,14 @@ function MissedBuysBlock({
               // a frame carrying a code the member cannot act on.
               message: cls && cls.kind === "mismatch" && !body?.error
                 ? cls.detail
-                : catchUpRefusalMessage(body, { pausedReason, zone: missed?.zone ?? null }),
+                : catchUpRefusalMessage(body, { pausedReason, zone: missed?.zone ?? null, exchange }),
             });
+            // F1: the modal sits over the toast, so it must say the same
+            // thing, not "The action failed" over the bare code. "Try again"
+            // stays: a retry reuses the same cl_ord_id, so it cannot buy twice.
+            if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
+              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
+            }
             throw err;
           }
         }}
@@ -365,6 +400,8 @@ export default function StrategyTab({ status, valuation, onRefresh, valuationErr
           missedError={status.missed_error}
           pausedReason={cfg.paused_reason}
           frequency={cfg.frequency}
+          exchange={exchangeName(cfg.provider)}
+          holdSeconds={cfg.hold_seconds}
           onRefresh={onRefresh}
         />
       )}
@@ -390,7 +427,11 @@ export default function StrategyTab({ status, valuation, onRefresh, valuationErr
       <MultipliersEditor config={cfg} onSaved={onRefresh} />
 
       <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} />
-      <CoinbaseCard status={status} onRefresh={onRefresh} />
+      {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
+      <ProviderChoice status={status} onRefresh={onRefresh} />
+      {cfg.provider === "kraken"
+        ? <KrakenCard status={status} onRefresh={onRefresh} />
+        : <CoinbaseCard status={status} onRefresh={onRefresh} />}
     </div>
   );
 }
@@ -527,7 +568,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
   if (!cfg) return null;
   const enabled = cfg.enabled;
   const pausedReason = cfg.paused_reason;
-  const canEnable = !!status.credentials && !!cfg.withdraw_address_whitelisted_at && cfg.consecutive_failures < 3;
+  const canEnable = canEnableAutoBuy(status); // the active provider's credentials (kraken-autobuy P4e)
 
   const doEnable = async () => {
     setBusy(true); setToast(null);
@@ -551,7 +592,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
 
   return (
     <>
-      {pausedReason && <PausedBanner reason={pausedReason} />}
+      {pausedReason && <PausedBanner reason={pausedReason} exchange={exchangeName(cfg.provider)} />}
 
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-body" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
@@ -564,7 +605,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
                 ? cfg.next_run_at
                   ? `Next scheduled tick: ${new Date(cfg.next_run_at * 1000).toLocaleString()}`
                   : "No scheduled tick yet"
-                : pausedReason ? `Paused: ${pausedReason}` : "Master switch is off"}
+                : pausedReason ? pausedLine(pausedReason, exchangeName(cfg.provider)) : "Master switch is off"}
             </div>
             {cfg.consecutive_failures > 0 && (
               <div className="warn-mark" style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 2 }}>
@@ -595,8 +636,26 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
   );
 }
 
-function PausedBanner({ reason }: { reason: string }) {
-  const { title, body } = PAUSED_MESSAGES[reason] ?? { title: "Auto-Buy paused", body: `paused_reason=${reason}` };
+/** A pause reason's words on the active exchange, or undefined for a reason with no entry. */
+function pauseCopy(reason: string, exchange: ExchangeName): { title: string; body: string } | undefined {
+  return (exchange === "Kraken" ? KRAKEN_PAUSED_MESSAGES[reason] : undefined) ?? PAUSED_MESSAGES[reason];
+}
+
+/**
+ * The master control's paused line (ruling C1b, P6 capture review): the
+ * banner's title, never the raw code, on both exchanges — "Paused: No Kraken
+ * key". A title that already starts "Paused" is shown as it is, so it never
+ * reads "Paused: Paused …". Only a reason with no entry falls back to its code.
+ */
+function pausedLine(reason: string, exchange: ExchangeName): string {
+  const copy = pauseCopy(reason, exchange);
+  if (!copy) return `Paused: ${reason}`;
+  return copy.title.startsWith("Paused") ? copy.title : `Paused: ${copy.title}`;
+}
+
+function PausedBanner({ reason, exchange }: { reason: string; exchange: ExchangeName }) {
+  const { title, body } = pauseCopy(reason, exchange)
+    ?? { title: "Auto-Buy paused", body: `paused_reason=${reason}` };
   return (
     <div className="alert warning" style={{ marginBottom: 16 }}>
       <span className="alert-icon">⚠</span>
@@ -615,4 +674,14 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   credentials_corrupted:   { title: "Credentials corrupted",       body: "The encrypted key could not be decrypted. Reconnect to repair." },
   address_not_whitelisted: { title: "Withdrawal address not whitelisted", body: "Add the displayed address to Coinbase's allowlist and confirm via the integration panel below." },
   consecutive_failures:    { title: "Auto-paused after 3 failures", body: "Review the purchase history for error messages, then re-enable." },
+  // Ruling C1 (P6 capture review): a switch of exchange pauses Auto-Buy.
+  provider_changed:        { title: "Paused: exchange switched",   body: "Auto-Buy pauses when you switch exchanges. Check the new exchange's setup below, then turn Auto-Buy back on." },
+};
+
+// The three pauses whose cause is the exchange's own setup, worded for Kraken
+// (P6, D-P6-6). The other reasons read the same on either exchange.
+const KRAKEN_PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
+  no_credentials:          { title: "No Kraken key", body: "Connect a Kraken API key in the Kraken panel below." },
+  credentials_invalid:     { title: "Kraken key refused", body: "Kraken rejected the API key. Create a new key with the five permissions and connect it. This also happens if another app uses the same key." },
+  address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below." },
 };

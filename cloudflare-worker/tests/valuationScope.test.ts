@@ -1,7 +1,7 @@
-// Router-level JWT gate enforcement for the five GET /valuation/* endpoints.
+// Router-level JWT gate enforcement for the three GET /valuation/* endpoints.
 //
 // WHY THIS FILE EXISTS. The /valuation/* reads are tier-gated at scope=full
-// (src/index.ts:167-179) — that gate is what makes the valuation engine a paid
+// (src/index.ts:216-224) — that gate is what makes the valuation engine a paid
 // benefit, so it is load-bearing for the whole subscription model. It had ZERO
 // rejection coverage before this file:
 //
@@ -9,8 +9,8 @@
 //     bypassing withJwtGate entirely. No 401, no 403, no scope anywhere in it.
 //   - tests/router.test.ts:46-77 does go through worker.fetch, but carries a
 //     valid full-scope Bearer and says so at its :20-25 — it asserts ROUTING.
-//   - /valuation/manual/day and /valuation/manual/calendar had no test of any
-//     kind, handler-level or router-level.
+//   (GET /valuation/manual/day and /calendar were also covered here until
+//   code-audit-2 F07 removed both routes; router.test.ts pins their 404.)
 //
 // Worth noting how the gap arose, because it is not carelessness: those three
 // router tests were written BEFORE the gate existed, so they were failing 401
@@ -26,15 +26,11 @@
 // HOW "reached the handler" IS PROVEN WITHOUT NETWORK. Each endpoint is called
 // so that a gate-passing request lands on something only the HANDLER can
 // produce, asserted positively rather than as a mere "not 403":
-//   - manual/day + manual/calendar have their own input validators, so a
-//     request missing the required query param answers 400 with a
-//     handler-specific error code (the baseScope trick).
-//   - current/history/inputs have NO input validation — they read KV
-//     unconditionally — so gate-passage is proven instead by their distinctive
-//     empty-KV answers against a mockKV env (404 no_valuation_data, {series:[]},
-//     {}). Same idea, different marker, because those handlers offer no other.
-// Either way the gate-blocked and gate-passed outcomes are impossible to
-// confuse. No RPC, no fetch mock, fully deterministic.
+// current/history/inputs have NO input validation — they read KV
+// unconditionally — so gate-passage is proven by their distinctive empty-KV
+// answers against a mockKV env (404 no_valuation_data, {series:[]}, {}), the
+// marker those handlers offer in place of baseScope's validator trick. The
+// gate-blocked and gate-passed outcomes are impossible to confuse. No RPC, no fetch mock, fully deterministic.
 
 import { beforeAll, describe, expect, it } from "vitest";
 import worker from "../src/index";
@@ -119,22 +115,6 @@ const GATED_ENDPOINTS: GatedEndpoint[] = [
     handlerStatus: 200,
     handlerBody: {},
     handlerNote: "empty-KV answer, handlers/valuation.ts:35",
-  },
-  {
-    // No ?date — the handler's own validator answers.
-    name: "GET /valuation/manual/day",
-    request: () => new Request("https://w/valuation/manual/day"),
-    handlerStatus: 400,
-    handlerError: "invalid_or_missing_date",
-    handlerNote: "own validator, handlers/manualInputQuery.ts:23",
-  },
-  {
-    // No ?from — the handler's own validator answers.
-    name: "GET /valuation/manual/calendar",
-    request: () => new Request("https://w/valuation/manual/calendar"),
-    handlerStatus: 400,
-    handlerError: "invalid_from",
-    handlerNote: "own validator, handlers/manualInputQuery.ts:38",
   },
 ];
 
@@ -293,7 +273,7 @@ describe("gate check ORDER: missing-Bearer is decided before the key is loaded",
 });
 
 describe("the two POST /valuation/* routes are HMAC-gated, NOT JWT-gated", () => {
-  // src/index.ts:78-81 dispatch these BEFORE any withJwtGate call, and
+  // src/index.ts:94-99 dispatch these BEFORE any withJwtGate call, and
   // src/lib/jwt.ts:18-21 states they "bypass this validator entirely".
   //
   // Pinned because moving them under withJwtGate is a plausible tidy-up that

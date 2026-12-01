@@ -2,7 +2,6 @@ import { CORS_HEADERS } from "../lib/cors";
 import { verifyHmac } from "../lib/hmac";
 import type { Env } from "../lib/types";
 import {
-  appendManualSubmission,
   upsertManualEntries,
   MANUAL_METRIC_KEYS,
   type ManualMetricKey,
@@ -36,7 +35,7 @@ export async function handleManualInput(request: Request, env: Env): Promise<Res
 
   let parsed: {
     submitted_at?: string;
-    date?: string;          // NEW: "YYYY-MM-DD" — when present, route to upsert
+    date?: string;          // "YYYY-MM-DD" — required; absent → 400 date_required
     values?: Partial<ManualValues>;
     delete?: ManualMetricKey[];
   };
@@ -87,22 +86,8 @@ export async function handleManualInput(request: Request, env: Env): Promise<Res
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
 
-  // ── Legacy append-by-now path ──
-  if (!parsed.values || typeof parsed.values !== "object") {
-    return deny(400, "values_required");
-  }
-  const values: Partial<ManualValues> = parsed.values;
-  for (const k of MANUAL_METRIC_KEYS) {
-    const v = values[k];
-    if (typeof v !== "number" || !Number.isFinite(v)) {
-      return deny(400, `invalid_value_for_${k}`);
-    }
-  }
-  try {
-    await appendManualSubmission(env.PRICES_CACHE, parsed.submitted_at, values as ManualValues);
-  } catch (err) {
-    console.error("[manualInput] append failed:", err instanceof Error ? err.message : err);
-    return deny(503, "storage_failure");
-  }
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+  // ── No date: refused. The undated shape (every metric, appended at
+  //    "now") had no caller and was removed (code-audit-2 F07); the API
+  //    sends a date on every submission and answers the same code. ──
+  return deny(400, "date_required");
 }

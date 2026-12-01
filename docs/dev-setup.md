@@ -13,6 +13,7 @@ Before starting, you should have:
 - **Docker** installed and running. On Ubuntu 24.04, install via the official Ubuntu instructions (https://docs.docker.com/engine/install/ubuntu/) — do **not** follow the Debian instructions; the repos differ.
 - **Polar** v4.0.0 or later (https://github.com/jamaljsr/polar/releases). On Ubuntu 24.04, the AppImage works but requires `libfuse2t64` (`sudo apt install libfuse2t64`) and one of two sandbox fixes: either disable the AppArmor unprivileged user namespace restriction machine-wide (`echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-apparmor-namespace.conf && sudo sysctl --system`), or launch Polar with `--no-sandbox` (`<the AppImage> --no-sandbox`), which changes nothing system-wide. The OptiPlex runs Polar with `--no-sandbox`; ubuntu-pc has the AppArmor setting (`/etc/sysctl.d/60-apparmor-namespace.conf`, read 2026-11-12).
 - **Node.js** at the exact version in `.nvmrc` (24.22.3), installed through nvm so that `~/.nvm/versions/node/v$(cat .nvmrc)/bin/node` exists. No `package.json` carries an `engines` field; `.nvmrc` is the one pin, and CI reads it (`node-version-file: .nvmrc`).
+  `scripts/node-version-check.mjs` enforces it locally: every root `dev:*` script except the teardowns `dev:kill` and `dev:loopserver-stop`, `app/api`'s and `app/web`'s `dev`, and `scripts/polar-preflight.mjs` refuse to start under any other Node (a full pin must equal `process.version` exactly, a major-only pin matches its major), with one line giving the fix `v=$(cat .nvmrc) && case $v in ''|*[!0-9.]*) false;; esac && PATH="$HOME/.nvm/versions/node/v$v/bin:$PATH" <command>` (for a major-only pin, `v=$(cat .nvmrc) && nvm exec "$v" <command>`). The `case` guard is required wherever a PATH line is built from `.nvmrc` (ruling, 2026-11-24): without it an empty or malformed `.nvmrc` puts a missing directory first on PATH and the command runs under whichever `node` comes next.
 - **Build tools** for `app/api`'s `npm ci`: `python3`, `make` and `g++` (`sudo apt install python3 make g++`). better-sqlite3 13.x loads a binary bundled in the package, but its install script runs `node-gyp rebuild` on every install, and that fails without `python3` or `make` even though it compiles nothing; `g++` is used only by the source-build fallback, when no bundled binary fits the platform. Measured on ubuntu-pc 2026-11-23: with a compiler hidden from `PATH` the rebuild exits 0 (stamp files only, no objects); without `make`, "not found: make"; without `python3`, "find Python".
 - Your user added to the `docker` group (`sudo usermod -aG docker $USER`, then log out / back in).
 
@@ -155,13 +156,13 @@ In the root `package.json`, add:
 ```json
 {
   "scripts": {
-    "dev:treasury":  "node scripts/harness-slot.mjs run dev:treasury",
-    "dev:memberA":   "node scripts/harness-slot.mjs run dev:memberA",
-    "dev:memberB":   "node scripts/harness-slot.mjs run dev:memberB",
-    "dev:webT":      "node scripts/harness-slot.mjs run dev:webT",
-    "dev:webA":      "node scripts/harness-slot.mjs run dev:webA",
-    "dev:webB":      "node scripts/harness-slot.mjs run dev:webB",
-    "dev:all":       "concurrently -n T,A,B,wT,wA,wB \"npm:dev:treasury\" \"npm:dev:memberA\" \"npm:dev:memberB\" \"npm:dev:webT\" \"npm:dev:webA\" \"npm:dev:webB\""
+    "dev:treasury":  "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:treasury",
+    "dev:memberA":   "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:memberA",
+    "dev:memberB":   "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:memberB",
+    "dev:webT":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webT",
+    "dev:webA":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webA",
+    "dev:webB":      "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:webB",
+    "dev:all":       "node scripts/node-version-check.mjs && concurrently -n T,A,B,wT,wA,wB \"npm:dev:treasury\" \"npm:dev:memberA\" \"npm:dev:memberB\" \"npm:dev:webT\" \"npm:dev:webA\" \"npm:dev:webB\""
   }
 }
 ```
@@ -286,6 +287,93 @@ The wrapper takes a slot, starts the command holding it, and lets go when the co
 - **The Stop hook** (`scripts/verify-gate.mjs`) takes a slot for its tsc and vitest by the same admission (limit, memory check, disk floor, worker cap), waiting up to 5 minutes, and hands it to each check as its fd 9, with its token. If none is admitted in time, the hook blocks once with `verification not run: heavy lock held by <holder> since <time> (heavy) and …; run it when the lock frees` (or, when the disk floor kept it out, `verification not run: the filesystem at … has <n> MB free, under the 5120 MB every heavy job needs …`); on the second try it waits at most 10 s more, then lets the session end, unverified. An error taking the lock takes the same path. It never reports a pass for checks that did not run.
 - **Why a slot limit and a memory check, not just fewer workers.** code-audit-2's newer figures (2026-11-20): a full `app/web` suite on ubuntu-pc peaks at about 1,900 MB total at vitest's default worker count (the main process and its workers together), and about 1,052 MB at `VITEST_MAX_WORKERS=2`. A single suite is not the memory risk on this 15 GB machine; unbounded overlapping heavy jobs are. Two may overlap when the snapshot says there is room; a third waits.
 - **Mixed versions while this rolls out.** Slot 0 is the single lock's own file, `heavy.lock`, so a checkout whose `harness-slot.mjs` predates the slots and a checkout after them exclude each other on it: an old-version job occupies slot 0 as far as new code can tell, and new code on slot 0 makes old code wait. What old code does not do is look at `heavy-1.lock`, the memory check or the admission lock, so an old-version job and a new-version job on slot 1 can overlap — two jobs, within the limit — and the new job's memory check still sees slot 0 held. `--exclusive` takes `heavy.lock` too, so it excludes old-version jobs as well.
+
+## Captures
+
+A capture is a screenshot set of the web UI, taken by a Claude Code session launched with `claude-capture`. That session loads two Playwright MCP servers from `~/.bitcorn-dev/playwright/capture-mcp.json`, both pinned at `@playwright/mcp@0.0.83`: `playwright` (Chromium, headed) and `playwright-webkit` (WebKit, headless). The OptiPlex's file has `playwright-webkit` only. A capture is heavy and needs the machine alone: run it under `heavy run --exclusive` ([the heavy lock](#the-heavy-lock-two-heavy-jobs-at-a-time-on-ubuntu-pc-one-on-the-optiplex)).
+
+The capture files are versioned in `scripts/capture/` and copied into `~/.bitcorn-dev/playwright/` on each machine:
+
+| File | What it does |
+|------|--------------|
+| `setup-done.js` | Init script. Sets `localStorage.bitcorn_setup_done` on `localhost:5173`–`5175`, so captures skip the setup wizard. |
+| `theme-probe.js` | Init script. Writes one line, `capture-probe scheme=<light\|dark> data-theme=<…> body-bg=<rgb(…)>`, into an element that is clipped out of sight but stays in the accessibility tree. `browser_snapshot` shows it; screenshots don't. It updates on load, on a `prefers-color-scheme` change and on a `data-theme` change. It has no role and no `aria-live`, and runs on `localhost:5173`–`5175` only. |
+| `scheme-light.json`, `scheme-dark.json` | MCP config files: `{"browser":{"contextOptions":{"colorScheme":"light"}}}` (or `"dark"`). |
+| `add-theme-probe.mjs` | Install helper. Adds `--init-script <theme-probe.js>` after `--init-script …/setup-done.js` in every server of a `capture-mcp.json`. Idempotent. |
+| `prove-color-scheme.mjs` | The proof, without the MCP: WebKit headless against a page it serves itself. |
+
+### Why the scheme is set at launch
+
+The reasons, checked against the `playwright-core` that 0.0.83 runs (`1.64.0-alpha-1790635538000`, `lib/coreBundle.js`):
+
+- **`browser_emulate_media` is page-scoped.** Its handler calls `tab.page.emulateMedia(…)` (`:68058`), so it never reaches a new tab. It was also seen not to survive a navigation when set on a page already loaded dark (kraken-autobuy, 2026-11-30, reproduced). Set on a blank browser before the first load, it held. Its reply is the same either way.
+- **A config file sets it for the whole context.** `PLAYWRIGHT_MCP_CONFIG` names a config file (`:74470`). Its `browser.contextOptions` is passed to `browser.newContext(…)` for the isolated context (`:75625`), and every page falls back to the context's scheme (`:23866`). The CLI flags don't clobber it: `contextOptions` is merged key by key (`:74549`). There is no `--color-scheme` flag in 0.0.83.
+- **With no scheme config, pages are light**, not the desktop's scheme: `contextOptions.colorScheme ?? "light"` (`:23866`). Forgetting the scheme gives a light set that looks right.
+- **Both init scripts stay on the CLI** as repeated `--init-script` flags. A CLI `--init-script` *replaces* a config file's `initScript` list instead of adding to it (`:74542`), so splitting them across the two would silently drop one.
+- **The variable reaches the servers** because Claude Code passes its whole environment to stdio MCP servers. Checked 2026-11-30 on ubuntu-pc with Claude Code 2.1.332: every variable of a running `claude-capture` process was present in its `playwright-mcp` child.
+
+### Install
+
+On **ubuntu-pc**, from a checkout that has `scripts/capture/`:
+
+```bash
+D="$HOME/.bitcorn-dev/playwright"
+cp scripts/capture/setup-done.js scripts/capture/theme-probe.js scripts/capture/scheme-light.json scripts/capture/scheme-dark.json "$D/"
+cp "$D/capture-mcp.json" "$D/capture-mcp.json.bak-$(date +%F)"
+node scripts/capture/add-theme-probe.mjs "$D/capture-mcp.json" "$D/theme-probe.js"
+```
+
+On the **OptiPlex** (`harnessagent`), from the same checkout on ubuntu-pc. A non-interactive ssh has no `node` on PATH (nvm loads only in interactive shells), so the helper runs through nvm's path, and `~` expands on the OptiPlex:
+
+```bash
+N="v$(cat .nvmrc)"
+scp scripts/capture/setup-done.js scripts/capture/theme-probe.js scripts/capture/scheme-light.json scripts/capture/scheme-dark.json harnessagent@bitcorn-harness:.bitcorn-dev/playwright/
+ssh harnessagent@bitcorn-harness 'cp ~/.bitcorn-dev/playwright/capture-mcp.json ~/.bitcorn-dev/playwright/capture-mcp.json.bak-$(date +%F)'
+ssh harnessagent@bitcorn-harness "~/.nvm/versions/node/$N/bin/node --input-type=module - ~/.bitcorn-dev/playwright/capture-mcp.json ~/.bitcorn-dev/playwright/theme-probe.js" < scripts/capture/add-theme-probe.mjs
+```
+
+Then, on each machine, replace the `claude-capture` function in that account's `~/.bashrc` with this one, and open a new shell:
+
+```bash
+claude-capture() {
+  case "$1" in
+    light|dark) ;;
+    *) echo "usage: claude-capture light|dark [claude args…]" >&2; return 2 ;;
+  esac
+  local scheme="$1"; shift
+  PLAYWRIGHT_MCP_CONFIG="$HOME/.bitcorn-dev/playwright/scheme-$scheme.json" \
+    claude --mcp-config "$HOME/.bitcorn-dev/playwright/capture-mcp.json" \
+    --settings '{"enabledPlugins":{"chrome-devtools-mcp@claude-plugins-official":true}}' "$@"
+}
+```
+
+The server names stay `playwright` and `playwright-webkit`, so the `browser_evaluate` and `browser_run_code_unsafe` deny rules in `~/.claude/settings.json` still cover them. A new server name would not be covered until it had deny rules of its own.
+
+### Launch with a scheme
+
+```bash
+claude-capture light      # every page and tab in this session: prefers-color-scheme light
+claude-capture dark
+```
+
+Launch it with Node 24 first on PATH (CLAUDE.md § This machine). A session holds one scheme for both servers, so a light set and a dark set are two sessions. If the function is called without `light` or `dark`, it refuses and starts nothing.
+
+### Rules
+
+- **Never call `browser_emulate_media` during a capture.** It overrides the session's scheme for one page only, and that page's override doesn't carry over to new tabs.
+- **Before shooting, read the probe.** Take a `browser_snapshot` and find the `capture-probe` line. Confirm all three values: `scheme=` is the session's scheme, `data-theme=` matches it, and `body-bg=` is `rgb(250, 247, 242)` for light or `rgb(10, 10, 12)` for dark (`--bg` in `app/web/src/styles.css`). Anything else means the shot is wrong: don't take it.
+- **After any scheme change, check a light/dark pair.** A scheme change means a change to the scheme files, `theme-probe.js`, `capture-mcp.json`, `claude-capture`, or the `@playwright/mcp` version. To check, shoot one state in a light session and in a dark session, read both probe lines, and confirm the two shots differ as light and dark.
+- **The probe line is not app content.** It is the last child of `<body>` on `localhost:5173`–`5175`, with no role, no `aria-live` and no ref. Leave it out of any count or comparison of what a snapshot shows.
+- **Re-prove after changing a capture file** (each run starts a browser, so each takes the heavy lock):
+
+  ```bash
+  node scripts/harness-slot.mjs heavy run -- node scripts/capture/prove-color-scheme.mjs                          # 14 checks, exit 0
+  node scripts/harness-slot.mjs heavy run -- node scripts/capture/prove-color-scheme.mjs --mutant display-none    # must fail: probe gone from the snapshot
+  node scripts/harness-slot.mjs heavy run -- node scripts/capture/prove-color-scheme.mjs --mutant no-scheme       # must fail the DARK checks (falls back to light)
+  node scripts/harness-slot.mjs heavy run -- node scripts/capture/prove-color-scheme.mjs --mutant visible-probe   # must fail P2 (the screenshot check)
+  ```
+
+- **chrome-devtools-mcp's `evaluate_script` is not denied.** `claude-capture` turns on the chrome-devtools-mcp plugin, and the deny list in `~/.claude/settings.json` names only the Playwright servers' tools. Whether to deny it is Ethan's decision, open in the vault's `BACKLOG.md` ("The user-scope Playwright MCP entry, and chrome-devtools' `evaluate_script`").
 
 ## Troubleshooting
 
@@ -429,6 +517,16 @@ It also reads the slot's treasury DB (`~/.bitcorn-dev/treasury/db/bitcorn.sqlite
 The check needs the `sqlite3` CLI on the host; without it, the check reports CANNOT-LOOK. ubuntu-pc has `3.45.1-1ubuntu2.8`. The OptiPlex had none: `3.45.1-1ubuntu2.9` was installed there on 2026-11-13 under the outside-code adoption rule, pinned to that host's own `libsqlite3-0` version. Check a host with `dpkg-query -W sqlite3 libsqlite3-0`.
 
 `--repair` is opt-in and makes exactly two writes, re-checking after each. It mines one block, only when every LND was read and every unsynced LND matches bitcoind's best height and hash; one mismatch and it mines nothing. It runs `lncli connect` by hostname, only for an expected peer missing from Treasury. An unexpected peer stays a FAIL. It never restarts or stops a container or the daemon, never edits the compose file or bitcoind's `settings.json`, and never opens or closes a channel. A mined block advances the regtest chain, and the teardown does not undo it.
+
+### Readiness probes
+
+To wait for a slot's API, probe only routes with no side effects. A probe that mints an address advances the wallet's address index, which the restore does not put back ([Evidence](#evidence)). Source: kraken-autobuy's recon at `develop` 7d13a93 (2026-11-30); each line re-read against the handlers at that commit.
+
+- **SAFE — API up:** `GET /health`. One `SELECT 1`; no role, LND or Worker (`app/api/src/index.ts:565`, the first route in `dispatchRequest`). 200 `{"status":"ok","db":"ok"}`, 500 if the DB fails.
+- **SAFE — Auto-Buy routes live:** `GET /api/autobuy/alerts/badge-count`. One `SELECT` (a `COUNT(*)`) on `autobuy_alerts` after the role read (`index.ts:5182`, `getBadgeCount` in `app/api/src/autoBuy/alertStore.ts:175`). 403 `Node role required` until `lnd_node_info` has a row. The first LND read writes one (`persistNodeInfo`, `app/api/src/lightning/persist.ts:6`), with role `external` until the sync loop classifies the node. So a 200 means the row exists, not that the role is treasury or member.
+- **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
+- **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
+- **NEVER — `GET /api/coinbase/onramp-url`:** mints a new address on every call and asks the Worker for a session token (`index.ts:686`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
 
 ### bitcoind settings.json
 
