@@ -985,7 +985,7 @@ test("(h) node pin: a mismatched Node is refused, exit 2, one line naming both v
     const r = await mainUnder("v20.20.2", "24.22.3\n", args);
     assert.equal(r.exitCode, 2);
     assert.equal(r.stderr.split("\n").length, 1, r.stderr);
-    assert.match(r.stderr, /^polar-preflight: node-version-check: refused — running Node v20\.20\.2, \.nvmrc requires v24\.22\.3; fix: v=\$\(cat [^)]*\.nvmrc\) && PATH="\$HOME\/\.nvm\/versions\/node\/v\$v\/bin:\$PATH" node scripts\/polar-preflight\.mjs/);
+    assert.match(r.stderr, /^polar-preflight: node-version-check: refused — running Node v20\.20\.2, \.nvmrc requires v24\.22\.3; fix: v=\$\(cat [^)]*\.nvmrc\) && case \$v in ''\|\*\[!0-9\.\]\*\) false;; esac && PATH="\$HOME\/\.nvm\/versions\/node\/v\$v\/bin:\$PATH" node scripts\/polar-preflight\.mjs/);
     assert.deepEqual(r.runs, []);
   }
   // Another patch of the pinned major is still refused: the rule is exact, not the major.
