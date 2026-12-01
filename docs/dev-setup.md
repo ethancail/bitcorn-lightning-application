@@ -518,6 +518,16 @@ The check needs the `sqlite3` CLI on the host; without it, the check reports CAN
 
 `--repair` is opt-in and makes exactly two writes, re-checking after each. It mines one block, only when every LND was read and every unsynced LND matches bitcoind's best height and hash; one mismatch and it mines nothing. It runs `lncli connect` by hostname, only for an expected peer missing from Treasury. An unexpected peer stays a FAIL. It never restarts or stops a container or the daemon, never edits the compose file or bitcoind's `settings.json`, and never opens or closes a channel. A mined block advances the regtest chain, and the teardown does not undo it.
 
+### Readiness probes
+
+To wait for a slot's API, probe only routes with no side effects. A probe that mints an address advances the wallet's address index, which the restore does not put back ([Evidence](#evidence)). Source: kraken-autobuy's recon at `develop` 7d13a93 (2026-11-30); each line re-read against the handlers at that commit.
+
+- **SAFE — API up:** `GET /health`. One `SELECT 1`; no role, LND or Worker (`app/api/src/index.ts:565`, the first route in `dispatchRequest`). 200 `{"status":"ok","db":"ok"}`, 500 if the DB fails.
+- **SAFE — Auto-Buy routes live:** `GET /api/autobuy/alerts/badge-count`. One `SELECT` (a `COUNT(*)`) on `autobuy_alerts` after the role read (`index.ts:5182`, `getBadgeCount` in `app/api/src/autoBuy/alertStore.ts:175`). 403 `Node role required` until `lnd_node_info` has a row. The first LND read writes one (`persistNodeInfo`, `app/api/src/lightning/persist.ts:6`), with role `external` until the sync loop classifies the node. So a 200 means the row exists, not that the role is treasury or member.
+- **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
+- **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
+- **NEVER — `GET /api/coinbase/onramp-url`:** mints a new address on every call and asks the Worker for a session token (`index.ts:686`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
+
 ### bitcoind settings.json
 
 *Symptom:* the pre-flight prints `FAIL bitcoind-settings file=<path> empty (0 bytes) repair=docs/dev-setup.md#bitcoind-settingsjson …` (or `does not parse`, `is not a JSON object`, `absent`), and `polar-n<id>-backend1` restart-loops: bitcoind will not start on a `settings.json` it cannot read.
