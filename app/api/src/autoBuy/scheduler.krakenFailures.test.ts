@@ -22,12 +22,11 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   listAccounts: vi.fn(),
   placeMarketBuy: vi.fn(),
   pollOrder: vi.fn(),
@@ -35,7 +34,7 @@ const stubs = vi.hoisted(() => ({
   pollWithdraw: vi.fn(),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -47,6 +46,7 @@ vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8ls
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
+import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
 
 const MIGRATIONS = path.join(__dirname, "../db/migrations");
 const METHOD_ID = "d4ec4d52-b159-428e-ba64-f45455a978a1";
@@ -57,7 +57,8 @@ const WD_ID = "FTVZiTI-e02T84mm87JmibnObWNdnW";
 /** Mon 2030-01-07 12:00:00 UTC. */
 const T0 = 1894017600;
 const MONDAY = 1;
-const PRICE = 99900;
+/** The spot price: tier 1 (ratio about 1.0 to 1.09) across this file's 2030 clock. */
+const PRICE = 400_000;
 
 let db: Database.Database;
 type Call = { method: string; path: string; body: string | undefined };
@@ -148,16 +149,14 @@ beforeEach(() => {
     if (!h) throw new Error(`unrouted ${key}`);
     return h(c);
   }));
-  stubs.getCurrent.mockImplementation(async () => ({
-    ok: true,
-    value: { z_score: -0.4, zone: "fair_value", price_usd: PRICE, updated_at: new Date(Date.now()).toISOString() },
-  }));
+  // powerlaw-dca: a full-scope token for the file's clock; a spot price fetched 30 s ago.
+  seedToken(db, { scope: "full", expiresAtMs: (T0 + 400 * 86400) * 1000 });
+  stubs.getBtcUsd.mockImplementation(() => spotRate(PRICE));
   db.prepare(
     `UPDATE autobuy_config
         SET enabled = 1, provider = 'kraken', base_unit_usd = 100, frequency = 'monthly', consecutive_failures = 0,
             paused_reason = NULL, currency_preference = 'usd_only', withdraw_address = ?, withdraw_address_whitelisted_at = ?,
-            sweep_day_of_week = ?, next_run_at = ?,
-            zone_multipliers = '{"extreme_buy":3,"undervalued":2,"fair_value":1,"elevated":0.5,"overvalued":0.25,"extreme_sell":0}'
+            sweep_day_of_week = ?, next_run_at = ?
       WHERE id = 1`,
   ).run(NODE_ADDRESS, T0 - 86400, (MONDAY + 3) % 7, T0 - 60);
   db.prepare(
@@ -197,11 +196,11 @@ describe("STOP 1 and STOP 2", () => {
   });
 
   it("F2 a buy below the pair minimum is skipped (own status, warning), NEVER rounded up, not a failure, next interval scheduled", async () => {
-    db.prepare(`UPDATE autobuy_config SET base_unit_usd = 5 WHERE id = 1`).run(); // 5 < 0.0001 × 99 900 = 9.99
+    db.prepare(`UPDATE autobuy_config SET base_unit_usd = 5 WHERE id = 1`).run(); // 5 < 0.0001 × 400 000 = 40 (the spot price, R6)
     await tickAt(T0);
     expect(count("POST /0/private/AddOrder")).toBe(0);
-    expect(runs()).toMatchObject([{ status: "skipped_below_minimum", provider: "kraken", intended_buy_usd: 5, error_code: "minimum_usd=9.99" }]);
-    expect(active("AUTOBUY_BUY_BELOW_MINIMUM")).toMatchObject([{ severity: "warning", context: { intended_buy_usd: 5, minimum_usd: 9.99, source: "pre_check" } }]);
+    expect(runs()).toMatchObject([{ status: "skipped_below_minimum", provider: "kraken", intended_buy_usd: 5, error_code: "minimum_usd=40" }]);
+    expect(active("AUTOBUY_BUY_BELOW_MINIMUM")).toMatchObject([{ severity: "warning", context: { intended_buy_usd: 5, minimum_usd: 40, source: "pre_check" } }]);
     expect(config()).toMatchObject({ consecutive_failures: 0, enabled: 1 });
     expect(config().next_run_at).toBeGreaterThan(T0);
   });

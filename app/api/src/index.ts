@@ -92,7 +92,7 @@ import { postManualInputToWorker, postRefreshToWorker } from "./valuation/worker
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, parseZoneMultiplier } from "./autoBuy/scheduler";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision } from "./autoBuy/scheduler";
 import { fundsCoverage, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import {
   getActiveAlerts,
@@ -4615,9 +4615,11 @@ async function dispatchRequest(
         // amount_changed is the replay-ish case and gets 409; every other
         // refusal is a precondition the member can act on, so 409 would
         // misdescribe it. 503 for a dependency that is simply not answering.
+        // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
           result.code === "amount_changed" ? 409
-          : result.code === "valuation_unavailable" || result.code === "account_check_failed" ? 503
+          : result.code === "not_entitled" ? 403
+          : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
           : 400;
         res.writeHead(status, { "Content-Type": "application/json" });
@@ -4631,7 +4633,7 @@ async function dispatchRequest(
           ...(result.actual ? { actual: result.actual } : {}),
           ...(result.cap ? { cap: result.cap } : {}),
           ...(result.funds ? { funds: result.funds } : {}),
-          ...(result.staleness ? { staleness: result.staleness } : {}),
+          ...(result.price ? { price: result.price } : {}),
         }));
       } catch (err: any) {
         console.error("[autobuy-catch-up]", err);
@@ -5057,7 +5059,7 @@ async function dispatchRequest(
         console.warn("[autobuy-status] computeMissedSummary failed:", err);
       }
       // kraken-autobuy P5 (S3, G11, D-P5-5): the persisted balance snapshot and
-      // "buys left", from the DATABASE and the cached valuation only. This poll
+      // "buys left", from the DATABASE and the cached spot price only. This poll
       // must never call the exchange (a call-counting test pins zero). Both come
       // from fundsCoverage, the function the low-funds warning uses.
       let balanceSnapshot: (ReturnType<typeof readKrakenSnapshot> & { stale: boolean }) | null = null;
@@ -5067,8 +5069,8 @@ async function dispatchRequest(
         const nowS = Math.floor(Date.now() / 1000);
         if (snap) {
           balanceSnapshot = { ...snap, stale: isSnapshotStale(snap, nowS) };
-          const val = await getCurrent();
-          if (val.ok) funds = fundsCoverage(snap, cfg.base_unit_usd, parseZoneMultiplier(cfg.zone_multipliers, val.value.zone), nowS);
+          const d = currentDecision();
+          if (d) funds = fundsCoverage(snap, cfg.base_unit_usd, d.multiplier, nowS);
         }
       }
       res.writeHead(200, { "Content-Type": "application/json" });

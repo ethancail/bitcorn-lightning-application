@@ -28,12 +28,14 @@ const DIRS = vi.hoisted(() => {
   return { dbDir, secrets } as { dbDir: string; secrets: string };
 });
 
-const stubs = vi.hoisted(() => ({ getCurrent: vi.fn() }));
+const stubs = vi.hoisted(() => ({ getCurrent: vi.fn(), getBtcUsd: vi.fn() }));
 vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
 }));
 
+import { spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let decrypt: typeof import("./credentials").decrypt;
 let db: Database.Database;
@@ -119,6 +121,8 @@ beforeEach(() => {
      WHERE id = 1`,
   ).run(NODE_ADDRESS);
   stubs.getCurrent.mockResolvedValue({ ok: true, value: { z_score: 0, zone: "fair_value", price_usd: 99900, updated_at: new Date().toISOString() } });
+  // powerlaw-dca: the status route's "buys left" reads the spot price's tier (1x here).
+  stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, Date.now())));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
     const c: Call = { method: init.method ?? "GET", path: u.pathname, search: u.search };

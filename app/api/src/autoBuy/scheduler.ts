@@ -12,7 +12,9 @@ import {
 } from "./currency";
 import type { AlertType, FailureSignal } from "./alerts";
 import { raiseAlert as storeAlert, clearAlerts } from "./alertStore";
-import { getCurrent } from "./valuationClient";
+import { getBtcUsd } from "../price/btcUsdCache";
+import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
+import { entitlementOf } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
 import { holdSecondsFor } from "./hold";
 
@@ -181,14 +183,14 @@ function skipBelowMinimum(
   db: Database.Database,
   cfg: { frequency: string; next_run_at: number | null; base_unit_usd: number },
   multiplier: number,
-  val: { z_score: number; zone: string },
+  d: RunDecision,
   intendedUsd: number,
   minimumUsd: number | null,
   source: "pre_check" | "exchange_refused",
   detail: string | null,
 ): void {
   const reason = minimumUsd !== null ? `minimum_usd=${minimumUsd}` : `exchange_refused:${detail ?? ""}`.slice(0, 200);
-  const runId = insertSkippedRow(db, "skipped_below_minimum", reason, multiplier, val, intendedUsd);
+  const runId = insertSkippedRow(db, "skipped_below_minimum", reason, multiplier, d, intendedUsd);
   raiseAlert(db, {
     type: "AUTOBUY_BUY_BELOW_MINIMUM",
     latestRunId: runId,
@@ -204,7 +206,6 @@ function readConfig(db: Database.Database) {
     enabled: number;
     base_unit_usd: number;
     frequency: string;
-    zone_multipliers: string;
     currency_preference: string;
     withdraw_address: string;
     withdraw_address_whitelisted_at: number | null;
@@ -300,43 +301,67 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     | { id: number } | undefined;
   if (pending) return; // will be handled on the next step's existing path
 
-  // Fetch composite valuation
-  const valResult = await getCurrent();
-  if (!valResult.ok) {
-    console.warn(
-      `[autobuy-scheduler] no valuation data (${valResult.error.kind}); skipping tick`,
-    );
-    return;
-  }
-  const val = valResult.value;
+  // powerlaw-dca R17: the entitlement and spot gates sit AFTER the due and
+  // pending checks, so a tick with nothing due writes nothing.
+  const nowMs = Date.now();
 
-  const freshness = caps.checkValuationFreshness(val.updated_at);
-  if (!freshness.ok) {
-    insertSkippedRow(db, "skipped_stale_data", freshness.reason, null, val);
+  // Entitlement (R2, R18): a skip row, an alert, and the slot advances.
+  const ent = entitlementOf(db, nowMs);
+  if (!ent.entitled) {
+    const runId = insertSkippedRow(db, STATUS_NOT_ENTITLED, ent.reason, null, null);
+    raiseAlert(db, {
+      type: "AUTOBUY_NOT_ENTITLED",
+      latestRunId: runId,
+      context: { reason: ent.reason, scope: ent.scope, expires_at: ent.expires_at },
+    });
+    console.log(`[autobuy-scheduler] skip: not entitled (${ent.reason})`);
     scheduleNext(db, cfg);
     return;
   }
+  clearAlerts(db, "entitled");
 
-  // Resolve multiplier from zone
-  const mult = parseZoneMultiplier(cfg.zone_multipliers, val.zone);
+  // Spot price (R6, R11): none fetched within 15 minutes -> the due buy stays
+  // PENDING. No row, and the cursor is NOT advanced, so the next tick retries.
+  // One alert per outage (R20, an episode type). If the outage outlasts the
+  // next slot, the eventual scheduleNext records the passed-over slot as
+  // skipped_missed_interval and this buy keeps the original slot (R19).
+  const rate = getBtcUsd(nowMs);
+  const spotUsd = usableSpotUsd(rate);
+  if (spotUsd === null) {
+    raiseAlert(db, {
+      type: "AUTOBUY_PRICE_UNAVAILABLE",
+      latestRunId: null,
+      context: { price_age_ms: rate.age_ms, limit_ms: SPOT_MAX_AGE_MS, due_at: cfg.next_run_at, error: rate.last_error },
+    });
+    console.warn(`[autobuy-scheduler] no usable spot price (age_ms=${rate.age_ms}); buy left pending`);
+    return;
+  }
+  clearAlerts(db, "price_ok");
+
+  // Tier (spec §2): the fixed table, never autobuy_config.zone_multipliers.
+  const d = decide(spotUsd, nowMs);
+  const mult = d.multiplier;
   if (mult === 0) {
-    insertSkippedRow(db, "skipped_zero_multiplier", `zone=${val.zone}`, 0, val);
+    insertSkippedRow(db, "skipped_zero_multiplier", `ratio=${d.ratio.toFixed(4)}`, 0, d);
     scheduleNext(db, cfg);
     return;
   }
 
   const intendedUsd = computeIntendedBuy(cfg.base_unit_usd, mult);
 
+  // A cap-hit skip raises an alert (R4).
   const singleCap = caps.checkSingleBuyCap(intendedUsd);
   if (!singleCap.ok) {
-    insertSkippedRow(db, "skipped_cap_hit", singleCap.reason, mult, val, intendedUsd);
+    const runId = insertSkippedRow(db, "skipped_cap_hit", singleCap.reason, mult, d, intendedUsd);
+    raiseCapHitAlert(db, runId, "single", singleCap.reason, intendedUsd, mult);
     scheduleNext(db, cfg);
     return;
   }
 
   const rollingCap = caps.checkRollingCaps(db, intendedUsd);
   if (!rollingCap.ok) {
-    insertSkippedRow(db, "skipped_cap_hit", rollingCap.reason, mult, val, intendedUsd);
+    const runId = insertSkippedRow(db, "skipped_cap_hit", rollingCap.reason, mult, d, intendedUsd);
+    raiseCapHitAlert(db, runId, "rolling", rollingCap.reason, intendedUsd, mult);
     scheduleNext(db, cfg);
     return;
   }
@@ -376,9 +401,10 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // STOP 2: below the exchange's minimum → skipped, never rounded up. Coinbase's
   // minimum is 0 and costs no call. A minimum that cannot be read is no reason
   // to skip: the exchange still refuses a too-small order, which lands below.
-  const minimum = await exchange.buyMinimumUsd(session, val.price_usd);
+  // R6: Kraken's minimum uses the decision price.
+  const minimum = await exchange.buyMinimumUsd(session, spotUsd);
   if (minimum.ok && intendedUsd < minimum.minimumUsd) {
-    skipBelowMinimum(db, cfg, mult, val, intendedUsd, minimum.minimumUsd, "pre_check", null);
+    skipBelowMinimum(db, cfg, mult, d, intendedUsd, minimum.minimumUsd, "pre_check", null);
     return;
   }
 
@@ -402,7 +428,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       preference === "usd_only"  ? `(usd_only) usd=${usdBalance}`
     : preference === "usdc_only" ? `(usdc_only) usdc=${usdcBalance}`
     :                              `(both) usd=${usdBalance} usdc=${usdcBalance}`;
-    const runId = insertSkippedRow(db, "skipped_insufficient_funds", detail, mult, val, intendedUsd, currenciesChecked);
+    const runId = insertSkippedRow(db, "skipped_insufficient_funds", detail, mult, d, intendedUsd, currenciesChecked);
     raiseAlert(db, {
       type: "AUTOBUY_INSUFFICIENT_FUNDS",
       latestRunId: runId,
@@ -428,7 +454,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const placed = await exchange.buy(session, intendedUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
   if (!placed.ok) {
     if (placed.belowMinimum) {
-      skipBelowMinimum(db, cfg, mult, val, intendedUsd, null, "exchange_refused", placed.detail);
+      skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail);
       return;
     }
     if (placed.delivery === "unknown") {
@@ -446,7 +472,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       console.warn(`[autobuy-scheduler] buy outcome unknown; slot held for reconciliation: ${placed.detail}`);
       return;
     }
-    const runId = insertFailedBuyRow(db, placed.detail, mult, val, intendedUsd, null, currenciesChecked);
+    const runId = insertFailedBuyRow(db, placed.detail, mult, d, intendedUsd, null, currenciesChecked);
     raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, runId, null);
     caps.recordFailure(db);
     scheduleNext(db, cfg);
@@ -456,37 +482,72 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider)
-     VALUES (?, ?, ?, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?)`,
+        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
+        ${DECISION_COLUMNS})
+     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    now, val.z_score, val.zone, mult, cfg.base_unit_usd, intendedUsd,
+    now, mult, cfg.base_unit_usd, intendedUsd,
     placed.orderId, currenciesChecked, currency, now, now, session.provider,
+    ...decisionValues(d),
   );
   // Buy placed successfully — clear any active insufficient-funds / order-failed
   // alerts (spec §3). Auth / rate-limit already cleared via the api_ok above.
   clearAlerts(db, "buy");
   snapshotWrittenThisTick = false; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
-  console.log(`[autobuy-scheduler] placed buy order=${placed.orderId} ${currency.toLowerCase()}=${intendedUsd} zone=${val.zone}`);
+  console.log(`[autobuy-scheduler] placed buy order=${placed.orderId} ${currency.toLowerCase()}=${intendedUsd} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
 }
 
-/** The configured multiplier for a zone. Exported for GET /status's "buys left" (P5), which must use the same one. */
-export function parseZoneMultiplier(zoneMultipliersJson: string, zone: string): number {
-  try {
-    const m = JSON.parse(zoneMultipliersJson) as Record<string, number>;
-    const v = m[zone];
-    return typeof v === "number" && Number.isFinite(v) ? v : 0;
-  } catch {
-    return 0;
-  }
+/**
+ * The decision as of `nowMs`: the usable spot price run through the model, or
+ * null when no price was fetched within 15 minutes. For the readers off the
+ * buy path (the missed summary, the low-funds step, GET /status, the Kraken
+ * minimum warning), which must use the same tier the next buy would.
+ */
+export function currentDecision(nowMs: number = Date.now()): Decision | null {
+  const spot = usableSpotUsd(getBtcUsd(nowMs));
+  return spot === null ? null : decide(spot, nowMs);
 }
 
+/**
+ * `skipped_not_entitled`: a due buy the entitlement gate refused (powerlaw-dca
+ * R2). A wire value, like the other statuses: it reaches the history filter and
+ * the web StatusBadge. The `skipped_` prefix keeps it with the declines.
+ */
+const STATUS_NOT_ENTITLED = "skipped_not_entitled";
+
+/** The decision columns migration 090 adds (R10, R14); NULL on rows with no decision. */
+type RunDecision = Pick<Decision, "decision_price_usd" | "model_a" | "model_b" | "fair_value_usd" | "ratio"> | null;
+const DECISION_COLUMNS = "decision_price_usd, model_a, model_b, fair_value_usd, ratio";
+function decisionValues(d: RunDecision): Array<number | null> {
+  return d
+    ? [d.decision_price_usd, d.model_a, d.model_b, d.fair_value_usd, d.ratio]
+    : [null, null, null, null, null];
+}
+
+function raiseCapHitAlert(
+  db: Database.Database,
+  runId: number,
+  cap: "single" | "rolling",
+  reason: string,
+  intendedUsd: number,
+  multiplier: number,
+): void {
+  raiseAlert(db, {
+    type: "AUTOBUY_CAP_HIT",
+    latestRunId: runId,
+    context: { cap, reason, intended_buy_usd: intendedUsd, multiplier },
+  });
+  console.log(`[autobuy-scheduler] skip: ${cap} cap hit (${reason}) need=${intendedUsd}`);
+}
+
+// z_score and zone are written NULL from powerlaw-dca on (S7); the columns stay.
 function insertSkippedRow(
   db: Database.Database,
   status: string,
   reason: string,
   multiplier: number | null,
-  val: { z_score: number; zone: string },
+  d: RunDecision,
   intendedUsd: number | null = null,
   currenciesChecked: string | null = null,
 ): number {
@@ -494,9 +555,9 @@ function insertSkippedRow(
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, error_code, currencies_checked, created_at, updated_at, provider)
-     VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(now, val.z_score, val.zone, multiplier, intendedUsd, status, reason, currenciesChecked, now, now, providerOf(db));
+        status, error_code, currencies_checked, created_at, updated_at, provider, ${DECISION_COLUMNS})
+     VALUES (?, NULL, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(now, multiplier, intendedUsd, status, reason, currenciesChecked, now, now, providerOf(db), ...decisionValues(d));
   return Number(info.lastInsertRowid);
 }
 
@@ -504,7 +565,7 @@ function insertFailedBuyRow(
   db: Database.Database,
   errorMessage: string,
   multiplier: number,
-  val: { z_score: number; zone: string },
+  d: RunDecision,
   intendedUsd: number,
   orderId: string | null,
   currenciesChecked: string | null = null,
@@ -513,9 +574,9 @@ function insertFailedBuyRow(
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, error_message, currencies_checked, created_at, updated_at, provider)
-     VALUES (?, ?, ?, ?, NULL, ?, 'failed_buy', ?, ?, ?, ?, ?, ?)`,
-  ).run(now, val.z_score, val.zone, multiplier, intendedUsd, orderId, errorMessage.slice(0, 500), currenciesChecked, now, now, providerOf(db));
+        status, coinbase_order_id, error_message, currencies_checked, created_at, updated_at, provider, ${DECISION_COLUMNS})
+     VALUES (?, NULL, NULL, ?, NULL, ?, 'failed_buy', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(now, multiplier, intendedUsd, orderId, errorMessage.slice(0, 500), currenciesChecked, now, now, providerOf(db), ...decisionValues(d));
   return Number(info.lastInsertRowid);
 }
 
@@ -598,8 +659,8 @@ function scheduleNext(
  * One row per interval the clamp stepped over (§3 R1).
  *
  * `scheduled_for` is the ORIGINAL slot, not the moment of discovery, so the
- * history shows WHEN the buy was missed. `multiplier`, `z_score` and `zone`
- * are NULL on purpose: the valuation at the missed moment is unknowable
+ * history shows WHEN the buy was missed. `multiplier`, the decision columns
+ * (090) and the old `z_score`/`zone` are NULL on purpose: the price at the missed moment is unknowable
  * retroactively, and a stored number there would be a guess wearing a fact's
  * clothes.
  */
@@ -656,12 +717,14 @@ export type MissedSummary = {
   base_unit_usd: number;
   oldest_slot: number;
   newest_slot: number;
-  /** null when the valuation is unavailable — count and slots still stand. */
+  /** null when no usable spot price — count and slots still stand. */
   multiplier: number | null;
-  zone: string | null;
-  valuation_updated_at: string | null;
+  /** Spot / fair value behind `multiplier`; null with it. */
+  ratio: number | null;
+  /** The spot price behind `multiplier`; null with it. */
+  price_usd: number | null;
   estimated_usd: number | null;
-  /** The portion that fits current rolling headroom. null without a valuation. */
+  /** The portion that fits current rolling headroom. null without a price. */
   fits_now: { intervals: number; estimated_usd: number } | null;
   /**
    * What stays claimable after fits_now. null when nothing is withheld.
@@ -687,7 +750,7 @@ export type MissedSummary = {
  * renders nothing at all in that case: no empty state, no "0 missed".
  *
  * ⚠ Every amount here is an ESTIMATE AT DISPLAY TIME. The order is placed at
- * action time against the valuation and the headroom then, which is why
+ * action time against the spot price and the headroom then, which is why
  * runCatchUp re-derives rather than trusting anything computed here.
  */
 export async function computeMissedSummary(db: Database.Database): Promise<MissedSummary | null> {
@@ -701,19 +764,18 @@ export async function computeMissedSummary(db: Database.Database): Promise<Misse
     oldest_slot: missed[0].scheduled_for,
     newest_slot: missed[missed.length - 1].scheduled_for,
     multiplier: null,
-    zone: null,
-    valuation_updated_at: null,
+    ratio: null,
+    price_usd: null,
     estimated_usd: null,
     fits_now: null,
     remainder: null,
   };
 
-  // A valuation failure DEGRADES this block rather than removing it: the
+  // No usable spot price DEGRADES this block rather than removing it: the
   // member still learns how many intervals were missed and when.
-  const valResult = await getCurrent();
-  if (!valResult.ok) return base;
-  const val = valResult.value;
-  const mult = parseZoneMultiplier(cfg.zone_multipliers, val.zone);
+  const d = currentDecision();
+  if (!d) return base;
+  const mult = d.multiplier;
 
   const unit = computeIntendedBuy(cfg.base_unit_usd, mult);
   // Read BOTH windows rather than the min alone: when the caps withhold a
@@ -726,8 +788,8 @@ export async function computeMissedSummary(db: Database.Database): Promise<Misse
   return {
     ...base,
     multiplier: mult,
-    zone: val.zone,
-    valuation_updated_at: val.updated_at,
+    ratio: d.ratio,
+    price_usd: d.decision_price_usd,
     estimated_usd: roundUsd(missed.length * unit),
     fits_now: { intervals: k, estimated_usd: roundUsd(k * unit) },
     remainder:
@@ -754,8 +816,10 @@ function bindingWindow(h: { d7: caps.WindowHeadroom; d30: caps.WindowHeadroom })
 export type CatchUpRefusalCode =
   | "not_schedulable"
   | "address_not_whitelisted"
-  | "valuation_unavailable"
-  | "valuation_stale"
+  /** powerlaw-dca R12, R22: no full-scope entitlement token. HTTP 403. No row, no alert. */
+  | "not_entitled"
+  /** powerlaw-dca R12, R22: no spot price fetched within 15 minutes. HTTP 503. No row, no alert. */
+  | "price_unavailable"
   | "zero_multiplier"
   | "nothing_to_claim"
   | "rolling_cap_no_headroom"
@@ -779,7 +843,7 @@ export type CatchUpRefusalCode =
  *
  * Which refusal carries which is not uniform, because the refusals are not:
  * `cap` only exists where a rolling window bound, `funds` only where balances
- * were weighed, `staleness` only where an age passed a threshold. An absent
+ * were weighed, `price` only where the spot price was unusable. An absent
  * field is therefore meaningful — it is how the UI tells "more than N hours
  * old" from an unparseable timestamp without a second rule to remember.
  */
@@ -832,11 +896,10 @@ export type CatchUpResult =
         usdc_balance: number | null;
       };
       /**
-       * On valuation_stale: this node's threshold and the age that passed it.
-       * ABSENT on the `invalid_updated_at` sub-reason, which shares the code
-       * and has no age — that absence is the UI's discriminator.
+       * On price_unavailable: the limit, and the age of the price the cache
+       * holds, in whole minutes; null when it holds none.
        */
-      staleness?: { threshold_hours: number; age_hours: number };
+      price?: { age_minutes: number | null; limit_minutes: number };
     };
 
 /**
@@ -857,9 +920,12 @@ export type CatchUpResult =
  * ORDER-OF-OPERATIONS NOTE, reported as a deviation from a literal reading of
  * A5: A5 says "re-derive … refuse 409 … then run the gate sequence", but the
  * D5 correction requires the 409 to compare the FITTING PORTION, which cannot
- * be computed without the valuation (for the multiplier) and the live headroom.
- * So the valuation gates run BEFORE the 409 check. Every gate still refuses
+ * be computed without the spot price (for the tier) and the live headroom.
+ * So the price gates run BEFORE the 409 check. Every gate still refuses
  * with its own reason and places nothing.
+ *
+ * powerlaw-dca R17: canSchedule -> entitlement -> whitelisted -> spot -> tier.
+ * R12/R22: the entitlement and price refusals write no row and raise no alert.
  */
 export async function runCatchUp(
   db: Database.Database,
@@ -868,31 +934,32 @@ export async function runCatchUp(
   const gate = caps.canSchedule(db);
   if (!gate.ok) return { ok: false, code: "not_schedulable", reason: gate.reason };
 
+  const nowMs = Date.now();
+  const ent = entitlementOf(db, nowMs);
+  if (!ent.entitled) return { ok: false, code: "not_entitled", reason: ent.reason };
+
   const cfg = readConfig(db);
   if (!cfg.withdraw_address_whitelisted_at) {
     return { ok: false, code: "address_not_whitelisted", reason: "address_not_whitelisted" };
   }
 
-  const valResult = await getCurrent();
-  if (!valResult.ok) {
-    // Reuse the scheduler's own cause taxonomy rather than inventing a second.
-    return { ok: false, code: "valuation_unavailable", reason: valResult.error.kind };
-  }
-  const val = valResult.value;
-
-  const freshness = caps.checkValuationFreshness(val.updated_at);
-  if (!freshness.ok) {
+  const rate = getBtcUsd(nowMs);
+  const spotUsd = usableSpotUsd(rate);
+  if (spotUsd === null) {
     return {
       ok: false,
-      code: "valuation_stale",
-      reason: freshness.reason,
-      // Undefined on `invalid_updated_at` — see the field's contract above.
-      ...(freshness.staleness ? { staleness: freshness.staleness } : {}),
+      code: "price_unavailable",
+      reason: rate.age_ms === null ? "no_price" : `price_age_ms=${rate.age_ms}`,
+      price: {
+        age_minutes: rate.age_ms === null ? null : Math.floor(rate.age_ms / 60_000),
+        limit_minutes: SPOT_MAX_AGE_MS / 60_000,
+      },
     };
   }
 
-  const mult = parseZoneMultiplier(cfg.zone_multipliers, val.zone);
-  if (mult === 0) return { ok: false, code: "zero_multiplier", reason: `zone=${val.zone}` };
+  const d = decide(spotUsd, nowMs);
+  const mult = d.multiplier;
+  if (mult === 0) return { ok: false, code: "zero_multiplier", reason: `ratio=${d.ratio.toFixed(4)}` };
 
   const missed = readUnclaimedMissed(db);
   if (missed.length === 0) return { ok: false, code: "nothing_to_claim", reason: "no_unclaimed_intervals" };
@@ -921,7 +988,7 @@ export async function runCatchUp(
   const total = roundUsd(k * unit);
 
   // The member confirmed a NUMBER, not a procedure. If the world moved between
-  // display and confirm — a zone flip, a competing spend eating headroom, a
+  // display and confirm — a tier change, a competing spend eating headroom, a
   // concurrent claim — refuse and re-show rather than spend a different amount.
   if (expected.intervals !== k || roundUsd(expected.usd) !== total) {
     return {
@@ -944,7 +1011,7 @@ export async function runCatchUp(
     return { ok: false, code: "account_check_failed", reason: `http_${balances.httpStatus}` };
   }
 
-  const minimum = await exchange.buyMinimumUsd(session, val.price_usd);
+  const minimum = await exchange.buyMinimumUsd(session, spotUsd);
   if (minimum.ok && total < minimum.minimumUsd) {
     return { ok: false, code: "below_minimum", reason: `total=${total};minimum_usd=${minimum.minimumUsd}` };
   }
@@ -989,7 +1056,7 @@ export async function runCatchUp(
     return { ok: false, code: "order_outcome_unknown", reason: placed.detail.slice(0, 200) };
   }
   if (!placed.ok) {
-    const runId = insertFailedBuyRow(db, placed.detail, mult, val, total, null, currenciesChecked);
+    const runId = insertFailedBuyRow(db, placed.detail, mult, d, total, null, currenciesChecked);
     raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, runId, null);
     caps.recordFailure(db);
     return { ok: false, code: "order_failed", reason: placed.detail.slice(0, 200) };
@@ -1002,11 +1069,13 @@ export async function runCatchUp(
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider)
-     VALUES (?, ?, ?, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?)`,
+        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
+        ${DECISION_COLUMNS})
+     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
-    now, val.z_score, val.zone, mult, cfg.base_unit_usd, total,
+    now, mult, cfg.base_unit_usd, total,
     placed.orderId, currenciesChecked, currency, now, now, session.provider,
+    ...decisionValues(d),
   );
   const runId = Number(info.lastInsertRowid);
 
@@ -1415,7 +1484,7 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
  * evaluate the low-funds warning (E3/G3): it fires before a buy is due, when
  * the snapshot's USD covers fewer than 2 next buys at the CURRENT multiplier.
  * Raised once per episode (D-P5-4); cleared by funds_ok when 2+ are covered
- * (D-P5-3). A stale or missing snapshot, or a zone that buys nothing, neither
+ * (D-P5-3). A stale or missing snapshot, no usable spot price, or a tier that buys nothing, neither
  * raises nor clears (D-P5-5). Coinbase: nothing here runs (S3, Coinbase unchanged).
  */
 async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<void> {
@@ -1433,9 +1502,9 @@ async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<vo
     }
   }
 
-  const val = await getCurrent();
-  if (!val.ok) return; // no valuation, no current multiplier: no verdict
-  const multiplier = parseZoneMultiplier(cfg.zone_multipliers, val.value.zone);
+  const d = currentDecision();
+  if (!d) return; // no usable spot price, no current tier: no verdict
+  const multiplier = d.multiplier;
   const coverage = fundsCoverage(readKrakenSnapshot(db), cfg.base_unit_usd, multiplier, nowSec());
   // DEFENSIVE (Ethan's ruling on L5): from a tick, the snapshot read here is
   // always fresh. It was written in this tick, by an earlier step or by the
