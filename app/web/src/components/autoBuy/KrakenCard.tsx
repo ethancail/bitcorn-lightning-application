@@ -18,6 +18,7 @@ import {
   type KrakenAddressStatus,
   type KrakenMinimumWarning,
 } from "../../api/client";
+import { fmtUsd } from "../actionConfirm/confirmAction";
 
 interface Props {
   status: AutoBuyStatus;
@@ -69,9 +70,10 @@ export function fundsText(status: AutoBuyStatus): string {
   const snap = status.balance_snapshot;
   if (!snap) return "No balance read yet. Press Verify.";
   const asOf = `As of ${new Date(snap.read_at * 1000).toLocaleString()}${snap.stale ? " — may be out of date" : ""}.`;
-  if (!f) return `$${snap.usd_available.toFixed(2)} USD available. Buys left can't be worked out without a current Bitcoin price. ${asOf}`;
-  if (f.buys_covered === null) return `$${f.usd_available.toFixed(2)} USD available. Today's tier buys nothing. ${asOf}`;
-  return `About ${f.buys_covered} buy${f.buys_covered === 1 ? "" : "s"} left: $${f.usd_available.toFixed(2)} USD available, next buy $${f.next_buy_usd.toFixed(2)}. ${asOf}`;
+  // Capture review item 4: the page's dollar formatter, with commas.
+  if (!f) return `${fmtUsd(snap.usd_available)} USD available. Buys left can't be worked out without a current Bitcoin price. ${asOf}`;
+  if (f.buys_covered === null) return `${fmtUsd(f.usd_available)} USD available. Today's tier buys nothing. ${asOf}`;
+  return `About ${f.buys_covered} buy${f.buys_covered === 1 ? "" : "s"} left: ${fmtUsd(f.usd_available)} USD available, next buy ${fmtUsd(f.next_buy_usd)}. ${asOf}`;
 }
 
 export function minimumWarningText(w: KrakenMinimumWarning | null): string | null {

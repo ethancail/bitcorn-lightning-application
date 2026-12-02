@@ -52,7 +52,7 @@ const pct = (r: number): number => Math.round(r * 100);
 
 /** The label for a power-law data key, or null for a key that is not one. */
 export function powerLawLabel(key: string): string | null {
-  if (key === "trend") return "Power Law Trend";
+  if (key === "trend") return "Fair value (power law)";
   const m = /^fv_(\d+)$/.exec(key);
   return m ? `${m[1]}% of fair value` : null;
 }

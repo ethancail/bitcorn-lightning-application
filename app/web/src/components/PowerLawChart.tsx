@@ -13,6 +13,7 @@ import ChartTooltip from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import type { AutoBuyModel } from "../api/client";
 import { powerLawLabel, powerLawSeries, powerLawValues } from "./powerLawLines";
+import { fmtUsdWhole } from "../autoBuy/modelView";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -131,7 +132,12 @@ export function PowerLawTooltip({
       date={format(parseISO(point.date), "MMMM d, yyyy")}
       rows={payload
         .filter((entry) => entry.value != null)
-        .map((entry) => ({ name: seriesName(entry.dataKey), value: formatUsd(entry.value!), dot: entry.color }))}
+        .map((entry) => ({
+          name: seriesName(entry.dataKey),
+          // Capture review item 8: a tier line's price in whole dollars.
+          value: entry.dataKey.startsWith("fv_") ? fmtUsdWhole(entry.value!) : formatUsd(entry.value!),
+          dot: entry.color,
+        }))}
     />
   );
 }

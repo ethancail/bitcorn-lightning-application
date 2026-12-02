@@ -70,8 +70,8 @@ afterEach(() => {
   host.remove();
 });
 
-async function render(m: AutoBuyModel | null): Promise<string | null> {
-  await act(async () => { root.render(React.createElement(StrategyTab, { status: STATUS, onRefresh: async () => {}, model: m })); });
+async function render(m: AutoBuyModel | null, status: AutoBuyStatus = STATUS): Promise<string | null> {
+  await act(async () => { root.render(React.createElement(StrategyTab, { status, onRefresh: async () => {}, model: m })); });
   await act(async () => { await Promise.resolve(); });
   return host.querySelector('[data-testid="next-buy-line"]')?.textContent ?? null;
 }
@@ -92,5 +92,19 @@ describe("the next-buy line (copy follow-up item 4)", () => {
 
   it("before the model loads: no line", async () => {
     expect(await render(null)).toBeNull();
+  });
+});
+
+// Ethan's ruling, capture review item 3: an inactive membership pauses the line.
+describe("the next-buy line when the membership is inactive (capture review item 3)", () => {
+  const LAPSED = { ...STATUS, entitlement: { entitled: false, reason: "expired", scope: "full", expires_at: 1 } } as unknown as AutoBuyStatus;
+
+  it("not entitled: paused — membership inactive", async () => {
+    expect(await render(model({}), LAPSED)).toBe("Next buy: paused — membership inactive.");
+  });
+
+  it("not entitled wins over the 0× tier and over a missing model", async () => {
+    expect(await render(model({ ratio: 3.2, multiplier: 0, next_buy_usd: 0 }), LAPSED)).toBe("Next buy: paused — membership inactive.");
+    expect(await render(null, LAPSED)).toBe("Next buy: paused — membership inactive.");
   });
 });

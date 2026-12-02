@@ -69,7 +69,7 @@ describe("the Charts page's power-law lines come from the served model", () => {
   it("the legend names the trend and each served tier boundary; the chart gets the model", async () => {
     stub.getAutoBuyModel.mockResolvedValue(MODEL);
     await renderPage();
-    for (const l of ["BTC Price", "Power Law Trend", "300% of fair value", "200% of fair value", "140% of fair value", "70% of fair value", "50% of fair value"]) {
+    for (const l of ["BTC Price", "Fair value (power law)", "300% of fair value", "200% of fair value", "140% of fair value", "70% of fair value", "50% of fair value"]) {
       expect(legend(), l).toContain(l);
     }
     expect(legend()).not.toContain("Pctl");

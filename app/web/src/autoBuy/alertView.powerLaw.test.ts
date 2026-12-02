@@ -14,19 +14,22 @@ function alert(type: string, context: Record<string, unknown> | null): AutoBuyAl
 describe("AUTOBUY_NOT_ENTITLED", () => {
   it("payment_scope", () => {
     const s = summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "payment_scope", scope: "payment", expires_at: 1 }));
-    expect(s.title).toBe("Buy skipped: membership not active");
-    expect(s.message).toBe(
-      "A scheduled buy was skipped because this node's membership isn't paid: its subscription token covers payments only. " +
-      "Auto-Buy buys again at the next scheduled time after the membership is active.",
-    );
+    // Capture review item 6: the page notice's title and body.
+    expect(s.title).toBe("Auto-Buy paused: membership inactive");
+    expect(s.message).toBe("Pay the monthly membership and buys resume within a few hours.");
     expect(s.icon).toBe("⚠");
   });
   it("no_token and expired name their own cause", () => {
-    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "no_token" })).message).toContain("this node has no subscription token yet");
-    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "expired" })).message).toContain("this node's subscription token expired and hasn't been renewed");
+    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "no_token" })).message).toBe(
+      "This node hasn't received its membership yet. A new node gets it shortly after it starts; if this stays, check the node's membership on the treasury.",
+    );
+    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "expired" })).message).toBe(
+      "This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury.",
+    );
+    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", { reason: "expired" })).title).toBe("Auto-Buy paused: membership inactive");
   });
   it("a null context still reads as a sentence", () => {
-    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", null)).message).toContain("this node's subscription doesn't allow Auto-Buy right now");
+    expect(summarizeAlert(alert("AUTOBUY_NOT_ENTITLED", null)).message).toBe("This node's membership is inactive, so a scheduled buy was skipped.");
   });
 });
 

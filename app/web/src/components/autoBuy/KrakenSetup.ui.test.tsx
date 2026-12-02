@@ -256,6 +256,11 @@ describe("KrakenCard — buys left (P5, G11)", () => {
     expect(requests).toEqual([]); // the card makes no request to show it
   });
 
+  it("capture review item 4: the page's dollars, with commas", async () => {
+    await render(<KrakenCard status={status({ provider: "kraken", kraken: CONNECTED, snapshot: snap(false), funds: funds({ usd_available: 12_345.6, next_buy_usd: 1_500, buys_covered: 8 }) })} onRefresh={vi.fn(async () => {})} />);
+    expect(fundsLine()).toBe(`About 8 buys left: $12,345.60 USD available, next buy $1,500.00. ${asOf(false)}`);
+  });
+
   it("W9 a stale snapshot says so; no snapshot says how to get one; a 0× tier says it buys nothing", async () => {
     await render(<KrakenCard status={status({ provider: "kraken", kraken: CONNECTED, snapshot: snap(true), funds: funds({ stale: true, buys_covered: 3, usd_available: 300 }) })} onRefresh={vi.fn(async () => {})} />);
     expect(fundsLine()).toBe(`About 3 buys left: $300.00 USD available, next buy $100.00. ${asOf(true)}`);

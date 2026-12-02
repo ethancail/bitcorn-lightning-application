@@ -190,34 +190,33 @@ describe("B-degraded's 'notice above' has a referent on the Strategy tab", () =>
 // ─────────────────────────────────────────────────────────────────────────────
 describe("R16: the page says why Auto-Buy is not buying", () => {
   const cases: Array<[string, unknown, string]> = [
-    ["payment_scope", { entitled: false, reason: "payment_scope", scope: "payment", expires_at: NOW * 1000 + 3_600_000 }, "Auto-Buy can't buy: membership not paid"],
-    ["no_token", { entitled: false, reason: "no_token", scope: null, expires_at: null }, "Auto-Buy can't buy: no subscription token"],
-    ["expired", { entitled: false, reason: "expired", scope: "full", expires_at: NOW * 1000 - 3_600_000 }, "Auto-Buy can't buy: subscription token expired"],
+    ["payment_scope", { entitled: false, reason: "payment_scope", scope: "payment", expires_at: NOW * 1000 + 3_600_000 },
+      "Pay the monthly membership and buys resume within a few hours."],
+    ["no_token", { entitled: false, reason: "no_token", scope: null, expires_at: null },
+      "This node hasn't received its membership yet. A new node gets it shortly after it starts; if this stays, check the node's membership on the treasury."],
+    ["expired", { entitled: false, reason: "expired", scope: "full", expires_at: NOW * 1000 - 3_600_000 },
+      "This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury."],
   ];
+  // Capture review item 6: one title for every reason.
+  const TITLE = "Auto-Buy paused: membership inactive";
 
-  for (const [reason, entitlement, title] of cases) {
+  for (const [reason, entitlement, body] of cases) {
     it(`${reason}: the notice names it, on the model tab`, async () => {
       stub.getAutoBuyStatus.mockResolvedValue(statusWith(entitlement));
       stub.getAutoBuyModel.mockResolvedValue(model(true));
       await renderPage();
-      expect(notice("entitlement-notice")).toContain(title);
-      expect(notice("entitlement-notice")).toContain("scheduled buys are skipped");
+      expect(notice("entitlement-notice")).toBe(`⚠${TITLE}${body}`);
+      expect(notice("entitlement-notice")).not.toMatch(/subscription token|not paid/);
     });
   }
-
-  it("payment_scope says what to do: pay the subscription", async () => {
-    stub.getAutoBuyStatus.mockResolvedValue(statusWith(cases[0][1]));
-    await renderPage();
-    expect(notice("entitlement-notice")).toContain("Pay the monthly subscription");
-  });
 
   it("the notice is on every tab, Strategy and Alerts included", async () => {
     stub.getAutoBuyStatus.mockResolvedValue(statusWith(cases[0][1]));
     await renderPage();
     await openTab("DCA Strategy");
-    expect(notice("entitlement-notice")).toContain(cases[0][2]);
+    expect(notice("entitlement-notice")).toContain(TITLE);
     await openTab("Alerts");
-    expect(notice("entitlement-notice")).toContain(cases[0][2]);
+    expect(notice("entitlement-notice")).toContain(TITLE);
   });
 
   it("THE PERMITTING DIRECTION — an entitled node shows no entitlement notice", async () => {
@@ -227,5 +226,81 @@ describe("R16: the page says why Auto-Buy is not buying", () => {
     // Paired with a positive: the page did render.
     expect(host.querySelector("[data-testid='model-display']")).not.toBeNull();
     expect(host.querySelector("[data-testid='entitlement-notice']")).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ethan's ruling, capture review item 5: an alert banner that repeats a page
+// notice on screen is hidden while that notice shows. It stays in the Alerts
+// tab (and its badge).
+// ─────────────────────────────────────────────────────────────────────────────
+describe("item 5: no alert banner repeats a notice on screen", () => {
+  const activeAlert = (id: number, type: string, context: Record<string, unknown>) => ({
+    id, type, severity: "warning", status: "active", consecutive_count: 1, latest_run_id: null,
+    context, created_at: NOW, updated_at: NOW, resolved_at: null, dismissed_at: null,
+  });
+  const NOT_ENTITLED = activeAlert(1, "AUTOBUY_NOT_ENTITLED", { reason: "payment_scope" });
+  const PRICE = activeAlert(2, "AUTOBUY_PRICE_UNAVAILABLE", { price_age_ms: 3_600_000, limit_ms: 900_000, due_at: NOW, error: null });
+  const LAPSED = { entitled: false, reason: "payment_scope", scope: "payment", expires_at: NOW * 1000 + 3_600_000 };
+
+  /** Every `.alert-type` heading on the page, notices and alert banners alike. */
+  const headings = (): string[] => Array.from(host.querySelectorAll(".alert-type")).map((e) => e.textContent ?? "");
+  const count = (title: string): number => headings().filter((h) => h === title).length;
+  const badge = (): string => tabButton("Alerts")?.querySelector(".badge")?.textContent ?? "";
+
+  it("membership: the notice shows, its alert banner does not; the Alerts badge still counts it", async () => {
+    stub.getAutoBuyStatus.mockResolvedValue(statusWith(LAPSED));
+    stub.getAutoBuyModel.mockResolvedValue(model(true));
+    stub.getAutoBuyAlerts.mockResolvedValue([NOT_ENTITLED] as never);
+    await renderPage();
+    expect(notice("entitlement-notice")).toContain("Auto-Buy paused: membership inactive");
+    expect(count("Auto-Buy paused: membership inactive")).toBe(1);
+    expect(badge()).toBe("1");
+  });
+
+  it("NEGATIVE CONTROL — membership: with no notice on screen, the alert banner shows", async () => {
+    stub.getAutoBuyStatus.mockResolvedValue(statusWith(ENTITLED));
+    stub.getAutoBuyModel.mockResolvedValue(model(true));
+    stub.getAutoBuyAlerts.mockResolvedValue([NOT_ENTITLED] as never);
+    await renderPage();
+    expect(host.querySelector("[data-testid='entitlement-notice']")).toBeNull();
+    expect(count("Auto-Buy paused: membership inactive")).toBe(1);
+  });
+
+  it("price: hidden while the price notice shows; back on the Alerts tab, where the notice is not", async () => {
+    stub.getAutoBuyAlerts.mockResolvedValue([PRICE] as never);
+    await renderPage();
+    expect(notice("price-notice")).toContain("Bitcoin price unavailable");
+    expect(count("Buy waiting: no Bitcoin price")).toBe(0);
+    await openTab("DCA Strategy");
+    expect(count("Buy waiting: no Bitcoin price")).toBe(0);
+    await openTab("Alerts");
+    expect(host.querySelector("[data-testid='price-notice']")).toBeNull();
+    expect(count("Buy waiting: no Bitcoin price")).toBe(1);
+  });
+
+  it("NEGATIVE CONTROL — price: a usable price, no notice, the alert banner shows", async () => {
+    stub.getAutoBuyModel.mockResolvedValue(model(true));
+    stub.getAutoBuyAlerts.mockResolvedValue([PRICE] as never);
+    await renderPage();
+    expect(host.querySelector("[data-testid='price-notice']")).toBeNull();
+    expect(count("Buy waiting: no Bitcoin price")).toBe(1);
+  });
+
+  it("a failed model is not the price notice: the price alert still shows beside it", async () => {
+    stub.getAutoBuyModel.mockRejectedValue(Object.assign(new Error("down"), { status: 500 }));
+    stub.getAutoBuyAlerts.mockResolvedValue([PRICE] as never);
+    await renderPage();
+    expect(notice("price-notice")).toContain("Fair-value model unavailable");
+    expect(count("Buy waiting: no Bitcoin price")).toBe(1);
+  });
+
+  it("only the matching type is hidden: other alerts still show beside the notices", async () => {
+    stub.getAutoBuyStatus.mockResolvedValue(statusWith(LAPSED));
+    stub.getAutoBuyAlerts.mockResolvedValue([NOT_ENTITLED, PRICE, activeAlert(3, "AUTOBUY_LOW_FUNDS", { usd_available: 50, next_buy_usd: 100, buys_covered: 0 })] as never);
+    await renderPage();
+    expect(count("Auto-Buy paused: membership inactive")).toBe(1);
+    expect(count("Buy waiting: no Bitcoin price")).toBe(0);
+    expect(headings().some((h) => h.startsWith("Low funds on"))).toBe(true);
   });
 });

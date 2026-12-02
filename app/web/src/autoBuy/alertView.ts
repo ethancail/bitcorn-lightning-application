@@ -8,6 +8,7 @@
 
 import type { AutoBuyAlert } from "../api/client";
 import { exchangeName } from "./exchangeCopy";
+import { MEMBERSHIP_INACTIVE_TITLE, membershipInactiveBody } from "./modelView";
 
 export type BadgeSeverity = "warning" | "critical" | null;
 
@@ -239,21 +240,13 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       };
     }
     // ── powerlaw-dca. ⚠ R25: all three are DRAFT copy for Ethan's review. ──
-    case "AUTOBUY_NOT_ENTITLED": {
-      const reason = ctxStr(ctx, "reason");
-      const why =
-        reason === "payment_scope" ? "this node's membership isn't paid: its subscription token covers payments only"
-        : reason === "no_token" ? "this node has no subscription token yet"
-        : reason === "expired" ? "this node's subscription token expired and hasn't been renewed"
-        : "this node's subscription doesn't allow Auto-Buy right now";
+    case "AUTOBUY_NOT_ENTITLED":
+      // Capture review item 6: the page notice's own title and body.
       return {
-        title: "Buy skipped: membership not active",
-        message:
-          `A scheduled buy was skipped because ${why}. ` +
-          `Auto-Buy buys again at the next scheduled time after the membership is active.`,
+        title: MEMBERSHIP_INACTIVE_TITLE,
+        message: membershipInactiveBody(ctxStr(ctx, "reason")) ?? "This node's membership is inactive, so a scheduled buy was skipped.",
         icon,
       };
-    }
     case "AUTOBUY_PRICE_UNAVAILABLE": {
       const limitMs = ctxNum(ctx, "limit_ms");
       const limit = limitMs != null ? `${Math.round(limitMs / 60_000)} minutes` : "few minutes";

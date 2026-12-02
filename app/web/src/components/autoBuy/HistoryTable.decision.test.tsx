@@ -133,3 +133,49 @@ describe("statuses", () => {
     expect(values).toContain("skipped_stale_data");
   });
 });
+
+// Ethan's rulings from the capture review: item 2, the Reason column's words
+// with the code in the tooltip; item 4, money cells in the page's dollars.
+describe("capture review: the Reason column and the money cells", () => {
+  const reasonCell = (): HTMLElement | null => host.querySelector("tbody td[data-col='reason']");
+
+  it("a mapped code reads words, the raw code in the title", async () => {
+    stub.getAutoBuyHistory.mockResolvedValue({
+      rows: [run({ status: "skipped_cap_hit", error_code: "single_buy_cap:1500>1000", filled_btc: null, filled_usd: null })],
+      total: 1, limit: 25, offset: 0,
+    });
+    await render();
+    expect(reasonCell()?.textContent).toBe("Over the $1,000.00 single-buy limit");
+    expect(reasonCell()?.getAttribute("title")).toBe("single_buy_cap:1500>1000");
+  });
+
+  it("membership: Membership inactive, code in the title", async () => {
+    stub.getAutoBuyHistory.mockResolvedValue({
+      rows: [run({ status: "skipped_not_entitled", error_code: "payment_scope", filled_btc: null, filled_usd: null })],
+      total: 1, limit: 25, offset: 0,
+    });
+    await render();
+    expect(reasonCell()?.textContent).toBe("Membership inactive");
+    expect(reasonCell()?.getAttribute("title")).toBe("payment_scope");
+  });
+
+  it("FALLBACK — an unmapped code is shown as now, with no title", async () => {
+    stub.getAutoBuyHistory.mockResolvedValue({
+      rows: [run({ status: "failed_buy", error_code: "insufficient_funds", filled_btc: null, filled_usd: null })],
+      total: 1, limit: 25, offset: 0,
+    });
+    await render();
+    expect(reasonCell()?.textContent).toBe("insufficient_funds");
+    expect(reasonCell()?.hasAttribute("title")).toBe(false);
+  });
+
+  it("item 4: Intended and Filled USD with commas", async () => {
+    stub.getAutoBuyHistory.mockResolvedValue({
+      rows: [run({ intended_buy_usd: 1234.5, filled_usd: 1234.5 })],
+      total: 1, limit: 25, offset: 0,
+    });
+    await render();
+    expect(cell("intended-usd")).toBe("$1,234.50");
+    expect(cell("filled-usd")).toBe("$1,234.50");
+  });
+});

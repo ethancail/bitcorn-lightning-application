@@ -457,19 +457,19 @@ describe("R-bal · both currencies considered", () => {
 describe("powerlaw-dca refusals", () => {
   it("not_entitled · payment_scope", async () => {
     expect(await refuse({ error: "not_entitled", reason: "payment_scope" })).toContain(
-      "Not placed: Auto-Buy buys only while this node's membership is paid. Nothing was bought; the missed intervals are still listed.",
+      "Not placed: membership inactive. Pay the monthly membership and buys resume within a few hours. Nothing was bought; the missed intervals are still listed.",
     );
   });
 
   it("not_entitled · no_token", async () => {
     expect(await refuse({ error: "not_entitled", reason: "no_token" })).toContain(
-      "Not placed: this node has no subscription token yet. Nothing was bought; the missed intervals are still listed.",
+      "Not placed: membership inactive. This node hasn't received its membership yet. A new node gets it shortly after it starts; if this stays, check the node's membership on the treasury. Nothing was bought; the missed intervals are still listed.",
     );
   });
 
   it("not_entitled · expired", async () => {
     expect(await refuse({ error: "not_entitled", reason: "expired" })).toContain(
-      "Not placed: this node's subscription token has expired. Nothing was bought; the missed intervals are still listed.",
+      "Not placed: membership inactive. This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury. Nothing was bought; the missed intervals are still listed.",
     );
   });
 

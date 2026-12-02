@@ -6,6 +6,7 @@
 // ("Valuation Chart"); whether to rename it is an open question for Ethan.
 //
 // ⚠ R25: every user-facing string here is DRAFT copy for Ethan's review.
+import { useEffect, useState } from "react";
 import type { AutoBuyModel, AutoBuyStatus, AutoBuyTier } from "../../api/client";
 import { fmtUsd } from "../actionConfirm/confirmAction";
 import CapWarningNotice from "./CapWarningNotice";
@@ -15,9 +16,29 @@ import {
   inTier,
   largestMultiplier,
   pctOfFairValue,
+  thisBuyCard,
   tierPriceLabel,
   tierRangeLabel,
+  tierRowLabel,
 } from "../../autoBuy/modelView";
+
+/** Ethan's ruling, capture review item 1: at or under this width, one row per tier. */
+export const NARROW_QUERY = "(max-width: 480px)";
+
+/** Does `query` match now, following changes? False where matchMedia is absent. */
+function useMediaQuery(query: string): boolean {
+  const get = (): boolean => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+  const [matches, setMatches] = useState(get);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia(query);
+    const on = (): void => setMatches(mql.matches);
+    on();
+    mql.addEventListener("change", on);
+    return () => mql.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}
 
 interface Props {
   /** null when the model route failed; the page's notice says so. */
@@ -46,6 +67,7 @@ export default function ValuationTab({ model, status }: Props) {
   const ratio = today.ratio;
   const mult = today.multiplier;
   const base = status?.config?.base_unit_usd ?? null;
+  const thisBuy = thisBuyCard(model, status?.entitlement);
 
   // The tier with the largest multiplier, for the 3× warning: its multiplier
   // and its upper bound both come from the served table.
@@ -76,8 +98,8 @@ export default function ValuationTab({ model, status }: Props) {
         </div>
         <div className="stat-card">
           <div className="stat-label">This buy</div>
-          <div className="stat-value" data-testid="model-next-buy">{today.next_buy_usd != null ? fmtUsd(today.next_buy_usd) : "—"}</div>
-          <div className="stat-sub">{mult != null ? `${fmtMultiplier(mult)} your base amount` : "Tier unknown without a price"}</div>
+          <div className="stat-value" data-testid="model-next-buy">{thisBuy.value}</div>
+          <div className="stat-sub" data-testid="model-next-buy-sub">{thisBuy.sub}</div>
         </div>
       </div>
 
@@ -131,6 +153,26 @@ function TierTable({
   ratio: number | null;
   top: number | null;
 }) {
+  const narrow = useMediaQuery(NARROW_QUERY);
+  if (narrow) {
+    return (
+      <ul data-testid="tier-list" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {tiers.map((t) => {
+          const current = ratio != null && inTier(t, ratio);
+          return (
+            <li
+              key={t.from}
+              aria-current={current ? "true" : undefined}
+              style={{ padding: "8px 0", borderBottom: "1px solid var(--border)", fontWeight: current ? 600 : 400, fontFamily: "var(--mono)" }}
+            >
+              {tierRowLabel(t, thresholds)}
+              {current && <span className="badge badge-blue" style={{ marginLeft: 8 }}>TODAY</span>}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
   return (
     <table className="data-table" data-testid="tier-table" style={{ width: "100%" }}>
       <thead>

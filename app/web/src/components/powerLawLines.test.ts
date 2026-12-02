@@ -61,7 +61,7 @@ describe("powerLawSeries: the trend and one line per served tier boundary", () =
     expect(s.map((x) => x.key)).toEqual(["fv_300", "fv_200", "fv_140", "trend", "fv_70", "fv_50"]);
     expect(s.map((x) => x.label)).toEqual([
       "300% of fair value", "200% of fair value", "140% of fair value",
-      "Power Law Trend",
+      "Fair value (power law)",
       "70% of fair value", "50% of fair value",
     ]);
     expect(s.find((x) => x.key === "trend")).toMatchObject({ ratio: 1, dashed: false, color: "var(--chart-green)" });

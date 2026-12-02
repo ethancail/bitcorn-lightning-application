@@ -10,7 +10,7 @@ import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionCon
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, membershipInactiveBody, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
@@ -122,10 +122,10 @@ function catchUpRefusalMessage(
   // entitlement notice comes from the status poll, which may not have caught
   // up with the gate yet. An unknown reason takes the frame.
   // ⚠ R25: DRAFT copy for Ethan's review.
+  // Capture review item 6: the page notice's own body for the reason.
   if (code === "not_entitled") {
-    if (body?.reason === "payment_scope") return `Not placed: Auto-Buy buys only while this node's membership is paid. ${tail}`;
-    if (body?.reason === "no_token") return `Not placed: this node has no subscription token yet. ${tail}`;
-    if (body?.reason === "expired") return `Not placed: this node's subscription token has expired. ${tail}`;
+    const why = membershipInactiveBody(body?.reason);
+    if (why) return `Not placed: membership inactive. ${why} ${tail}`;
   }
 
   // powerlaw-dca R22 — no spot price fresh enough to decide on (503). Every
@@ -396,8 +396,8 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
 
       {/* powerlaw-dca: the next-buy line, worded from the served model
           (Ethan's ruling, copy follow-up item 4). DRAFT copy (R25). */}
-      {nextBuyLine(model) && (
-        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model)}</p>
+      {nextBuyLine(model, status?.entitlement) && (
+        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model, status?.entitlement)}</p>
       )}
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />

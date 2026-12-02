@@ -131,7 +131,7 @@ describe("chart tooltips (Kevin item 2)", () => {
     const series: Array<[string, string, string]> = [
       ["btc", "BTC Price", "var(--chart-amber)"],
       ["fv_300", "300% of fair value", "var(--chart-red)"],
-      ["trend", "Power Law Trend", "var(--chart-green)"],
+      ["trend", "Fair value (power law)", "var(--chart-green)"],
       ["fv_50", "50% of fair value", "var(--chart-indigo)"],
     ];
     const box = render(
@@ -143,6 +143,11 @@ describe("chart tooltips (Kevin item 2)", () => {
     expectDate(box, LONG_DATE);
     for (const [, name, colour] of series) expectSeries(box, name, colour);
     expect(box.textContent).toContain("$60,000.00");
+    // Capture review item 8: a tier line's price in whole dollars; the price
+    // and the trend keep their cents.
+    expect(box.textContent).toContain("300% of fair value$60,001");
+    expect(box.textContent).not.toContain("$60,001.00");
+    expect(box.textContent).toContain("$60,002.00");
     expectSharedSizing(box);
   });
 

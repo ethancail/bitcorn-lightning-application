@@ -17,9 +17,10 @@ type TabId = "valuation" | "strategy" | "alerts";
  * out — and the Strategy tab's degraded Missed-buys body says "see the notice
  * above", so this IS that notice. R25: DRAFT copy.
  */
-function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { type: string; msg: string } | null {
+function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { kind: "model" | "price"; type: string; msg: string } | null {
   if (modelFailed && !model) {
     return {
+      kind: "model",
       type: "Fair-value model unavailable",
       msg: "This node couldn't load the Auto-Buy model, so today's tier and buy amount can't be shown. Reload the page to try again.",
     };
@@ -27,6 +28,7 @@ function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { type: 
   if (model && !model.today.spot.usable) {
     const limit = model.model.spot_max_age_minutes;
     return {
+      kind: "price",
       type: "Bitcoin price unavailable",
       msg:
         `No Bitcoin price has been fetched in the last ${limit} minutes, so today's tier and buy amount can't be worked out. ` +
@@ -88,6 +90,13 @@ export default function AutoBuy() {
   // R16: a member whose entitlement lapsed must see why Auto-Buy stopped.
   const entitlementBanner = entitlementNotice(status?.entitlement);
   const alertBadge = deriveBadge(alerts);
+  // The price notice shows on these two tabs only (see its gate below).
+  const priceBannerShown = priceBanner != null && (tab === "valuation" || tab === "strategy");
+  // Capture review item 5: an alert that repeats a notice on screen is not
+  // shown twice. It stays in the Alerts tab, and in the tab's badge count.
+  const bannerAlerts = alerts.filter((a) =>
+    !(a.type === "AUTOBUY_NOT_ENTITLED" && entitlementBanner) &&
+    !(a.type === "AUTOBUY_PRICE_UNAVAILABLE" && priceBannerShown && priceBanner?.kind === "price"));
 
   return (
     <div>
@@ -127,7 +136,7 @@ export default function AutoBuy() {
           fix. Widened to the two tabs that can reference it; `alerts` has its
           own banner and does not. (powerlaw-dca: the referent moved from the
           valuation error to the price notice; the gate is unchanged.) */}
-      {priceBanner && (tab === "valuation" || tab === "strategy") && (
+      {priceBannerShown && priceBanner && (
         <div className="alert warning" data-testid="price-notice" style={{ marginBottom: 16 }}>
           <span className="alert-icon">⚠</span>
           <div className="alert-body">
@@ -138,7 +147,7 @@ export default function AutoBuy() {
       )}
 
       {/* Active failure alerts — persistent across all tabs (spec §4b). */}
-      <AutoBuyAlertBanner alerts={alerts} onDismiss={handleDismissAlert} />
+      <AutoBuyAlertBanner alerts={bannerAlerts} onDismiss={handleDismissAlert} />
 
       <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)" }}>
         {(["valuation", "strategy", "alerts"] as TabId[]).map((t) => (

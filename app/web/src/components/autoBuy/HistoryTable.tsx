@@ -2,14 +2,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AutoBuyRun } from "../../api/client";
 import { exchangeName, runHoldLabel } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, pctOfFairValue, runReasonText } from "../../autoBuy/modelView";
+import { fmtUsd } from "../actionConfirm/confirmAction";
 
 // The table's column count, for the colSpan of its one-cell rows.
 const COLUMNS = 11;
 
 /** A decision column's USD: empty, not "—", on a row with no decision (R24). */
 function decisionUsd(n: number | null | undefined): string {
-  return n != null ? `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+  return n != null ? fmtUsd(n) : "";
 }
 
 const PAGE_SIZE = 25;
@@ -179,13 +180,20 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
                   <td data-col="fair-value" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{decisionUsd(r.fair_value_usd)}</td>
                   <td data-col="ratio" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.ratio != null ? pctOfFairValue(r.ratio) : ""}</td>
                   <td data-col="tier" style={{ padding: "8px 12px", textAlign: "right" }}>{r.multiplier != null ? fmtMultiplier(r.multiplier) : "—"}</td>
-                  <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.intended_buy_usd != null ? `$${r.intended_buy_usd.toFixed(2)}` : "—"}</td>
+                  <td data-col="intended-usd" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.intended_buy_usd != null ? fmtUsd(r.intended_buy_usd) : "—"}</td>
                   <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_btc != null ? r.filled_btc.toFixed(8) : "—"}</td>
-                  <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_usd != null ? `$${r.filled_usd.toFixed(2)}` : "—"}</td>
+                  <td data-col="filled-usd" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_usd != null ? fmtUsd(r.filled_usd) : "—"}</td>
                   <td style={{ padding: "8px 12px" }}>{r.currency_used || (r.currencies_checked ? r.currencies_checked : "—")}</td>
-                  <td style={{ padding: "8px 12px", fontSize: "0.75rem", color: "var(--text-dim)" }}>
-                    {r.error_code ?? r.error_message ?? ""}
-                  </td>
+                  {/* Capture review item 2: words for the codes it knows, the raw
+                      code in the tooltip; anything else as stored. */}
+                  {(() => {
+                    const reason = r.error_code ? runReasonText(r.error_code) : { text: r.error_message ?? "", raw: null };
+                    return (
+                      <td data-col="reason" title={reason.raw ?? undefined} style={{ padding: "8px 12px", fontSize: "0.75rem", color: "var(--text-dim)" }}>
+                        {reason.text}
+                      </td>
+                    );
+                  })()}
                 </tr>
               ))}
             </tbody>
