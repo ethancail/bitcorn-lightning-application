@@ -11,50 +11,42 @@ import {
 import { format, parseISO } from "date-fns";
 import ChartTooltip from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
+import type { AutoBuyModel } from "../api/client";
+import { powerLawLabel, powerLawSeries, powerLawValues } from "./powerLawLines";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
 type Period = "1Y" | "5Y" | "All" | "2042";
 
+// powerlaw-dca R23: the data file carries dates and prices only. The trend
+// and tier lines are computed per date from the served model.
 type RawDataPoint = {
   date: string;
   btc: number | null;
-  trend: number;
-  p2_5: number;
-  p16_5: number;
-  p83_5: number;
-  p97_5: number;
 };
 
 type ChartPoint = RawDataPoint & {
   ts: number;
+  /** The power-law lines, keyed "trend" / "fv_<percent>". */
+  [line: string]: number | string | null;
 };
 
 interface PowerLawChartProps {
   period: Period;
   currentPrice: number;
   historicPrices: Map<string, number>;
+  /** GET /api/autobuy/model; null draws the price history alone. */
+  model: AutoBuyModel | null;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
-const LINE_COLORS = {
-  p97_5: "var(--chart-red)",
-  p83_5: "var(--chart-orange)",
-  trend: "var(--chart-green)",
-  p16_5: "var(--chart-blue)",
-  p2_5: "var(--chart-indigo)",
-  btcPrice: "var(--chart-amber)",
-};
+const BTC_COLOR = "var(--chart-amber)";
 
-const BAND_LABELS: Record<string, string> = {
-  btc: "BTC Price",
-  trend: "Power Law Trend",
-  p97_5: "97.5th Percentile",
-  p83_5: "83.5th Percentile",
-  p16_5: "16.5th Percentile",
-  p2_5: "2.5th Percentile",
-};
+/** A series' tooltip name: the price, or a power-law line's label. */
+function seriesName(key: string): string {
+  return key === "btc" ? "BTC Price" : powerLawLabel(key) ?? key;
+}
 
 const BORDER = "var(--border)";
 const TEXT_3 = "var(--text-3)";
@@ -139,22 +131,25 @@ export function PowerLawTooltip({
       date={format(parseISO(point.date), "MMMM d, yyyy")}
       rows={payload
         .filter((entry) => entry.value != null)
-        .map((entry) => ({ name: BAND_LABELS[entry.dataKey] ?? entry.dataKey, value: formatUsd(entry.value!), dot: entry.color }))}
+        .map((entry) => ({ name: seriesName(entry.dataKey), value: formatUsd(entry.value!), dot: entry.color }))}
     />
   );
 }
 
 // ─── Component ───────────────────────────────────────────────────────────
 
-export default function PowerLawChart({ period, currentPrice, historicPrices }: PowerLawChartProps) {
+export default function PowerLawChart({ period, currentPrice, historicPrices, model }: PowerLawChartProps) {
+  const series = useMemo(() => powerLawSeries(model), [model]);
+
   const chartData = useMemo(() => {
     const { start, end } = getDateRange(period);
     const todayStr = new Date().toISOString().slice(0, 10);
 
-    const filtered = (powerLawData as RawDataPoint[])
+    const filtered: ChartPoint[] = (powerLawData as RawDataPoint[])
       .filter((d) => d.date >= start && d.date <= end)
       .map((d) => ({
         ...d,
+        ...powerLawValues(d.date, model, series),
         btc:
           d.btc != null
             ? d.btc
@@ -165,17 +160,11 @@ export default function PowerLawChart({ period, currentPrice, historicPrices }: 
       }));
 
     return downsample(filtered);
-  }, [period, currentPrice, historicPrices]);
+  }, [period, currentPrice, historicPrices, model, series]);
 
   // Compute Y domain from visible data
-  const allValues = chartData.flatMap((d) => [
-    d.btc,
-    d.trend,
-    d.p2_5,
-    d.p16_5,
-    d.p83_5,
-    d.p97_5,
-  ]).filter((v): v is number => v != null && v > 0);
+  const allValues = chartData.flatMap((d) => [d.btc, ...series.map((s) => d[s.key])])
+    .filter((v): v is number => typeof v === "number" && v > 0);
 
   const yMin = Math.max(10, Math.min(...allValues) * 0.5);
   const yMax = Math.max(...allValues) * 2;
@@ -253,65 +242,30 @@ export default function PowerLawChart({ period, currentPrice, historicPrices }: 
         />
         <Tooltip content={<PowerLawTooltip />} />
 
-        {/* Percentile bands (dashed) */}
-        <Line
-          type="monotone"
-          dataKey="p97_5"
-          stroke={LINE_COLORS.p97_5}
-          strokeDasharray="4 2"
-          strokeWidth={1}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
-        <Line
-          type="monotone"
-          dataKey="p83_5"
-          stroke={LINE_COLORS.p83_5}
-          strokeDasharray="4 2"
-          strokeWidth={1}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
-        <Line
-          type="monotone"
-          dataKey="trend"
-          stroke={LINE_COLORS.trend}
-          strokeWidth={2}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
-        <Line
-          type="monotone"
-          dataKey="p16_5"
-          stroke={LINE_COLORS.p16_5}
-          strokeDasharray="4 2"
-          strokeWidth={1}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
-        <Line
-          type="monotone"
-          dataKey="p2_5"
-          stroke={LINE_COLORS.p2_5}
-          strokeDasharray="4 2"
-          strokeWidth={1}
-          dot={false}
-          activeDot={false}
-          isAnimationActive={false}
-        />
+        {/* The power-law trend (solid) and the tier boundaries (dashed), from
+            the served model; none without it. */}
+        {series.map((s) => (
+          <Line
+            key={s.key}
+            type="monotone"
+            dataKey={s.key}
+            stroke={s.color}
+            strokeDasharray={s.dashed ? "4 2" : undefined}
+            strokeWidth={s.dashed ? 1 : 2}
+            dot={false}
+            activeDot={false}
+            isAnimationActive={false}
+          />
+        ))}
 
         {/* Actual BTC price (amber, solid) */}
         <Line
           type="monotone"
           dataKey="btc"
-          stroke={LINE_COLORS.btcPrice}
+          stroke={BTC_COLOR}
           strokeWidth={2}
           dot={false}
-          activeDot={{ r: 3, fill: LINE_COLORS.btcPrice, stroke: "var(--bg)", strokeWidth: 2 }}
+          activeDot={{ r: 3, fill: BTC_COLOR, stroke: "var(--bg)", strokeWidth: 2 }}
           connectNulls={false}
           isAnimationActive={false}
         />

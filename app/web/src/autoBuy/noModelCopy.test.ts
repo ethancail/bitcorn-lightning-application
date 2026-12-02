@@ -56,6 +56,13 @@ describe("S4: the web bundle holds no copy of the model", () => {
     expect(hits).toEqual([]);
   });
 
+  it("power-law-data.json carries dates and prices only — no trend, no bands (R23)", () => {
+    const rows = JSON.parse(readFileSync(join(SRC, "data/power-law-data.json"), "utf8")) as Array<Record<string, unknown>>;
+    expect(rows.length).toBeGreaterThan(1000); // anti-vacuity: the real file
+    const keys = new Set(rows.flatMap((r) => Object.keys(r)));
+    expect([...keys].sort()).toEqual(["btc", "date"]);
+  });
+
   it("no source file carries a tier table", () => {
     const hits = FILES.flatMap((f) =>
       readFileSync(f, "utf8")

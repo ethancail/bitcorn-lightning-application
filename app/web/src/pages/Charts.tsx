@@ -4,6 +4,8 @@ import MovingAveragesChart from "../components/MovingAveragesChart";
 import CornBitcoinChart from "../components/CornBitcoinChart";
 import CornMovingAveragesChart from "../components/CornMovingAveragesChart";
 import PriceTickerStrip from "../components/CommodityPricesPanel";
+import { api, type AutoBuyModel } from "../api/client";
+import { powerLawSeries } from "../components/powerLawLines";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -79,6 +81,18 @@ export default function Charts() {
   const [currentPrice, setCurrentPrice] = useState(0);
   const [historicPrices, setHistoricPrices] = useState<Map<string, number>>(new Map());
   const [loading, setLoading] = useState(true);
+  // powerlaw-dca R23: the trend and tier lines come from the served model.
+  // "failed" draws the price history alone and says so.
+  const [model, setModel] = useState<AutoBuyModel | null>(null);
+  const [modelState, setModelState] = useState<"loading" | "ok" | "failed">("loading");
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getAutoBuyModel()
+      .then((m) => { if (!cancelled) { setModel(m); setModelState("ok"); } })
+      .catch(() => { if (!cancelled) setModelState("failed"); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const spotFetch = fetch(COINBASE_SPOT)
@@ -149,12 +163,21 @@ export default function Charts() {
             </div>
           ) : (
             <div className="power-law-chart-container">
-              <PowerLawChart period={period} currentPrice={currentPrice} historicPrices={historicPrices} />
+              <PowerLawChart period={period} currentPrice={currentPrice} historicPrices={historicPrices} model={model} />
+            </div>
+          )}
+
+          {/* ⚠ R25: DRAFT copy for Ethan's review. */}
+          {modelState === "failed" && (
+            <div className="text-dim" data-testid="power-law-unavailable" style={{ fontSize: "0.8125rem", marginTop: 8 }}>
+              The power-law trend and tier lines aren't shown: this node couldn't load the model. The price history is
+              unaffected.
             </div>
           )}
 
           {/* Legend */}
           <div
+            data-testid="power-law-legend"
             style={{
               display: "flex",
               flexWrap: "wrap",
@@ -166,11 +189,7 @@ export default function Charts() {
           >
             {[
               { color: "var(--chart-amber)", label: "BTC Price", solid: true },
-              { color: "var(--chart-green)", label: "Power Law Trend", solid: true },
-              { color: "var(--chart-red)", label: "97.5th Pctl", solid: false },
-              { color: "var(--chart-orange)", label: "83.5th Pctl", solid: false },
-              { color: "var(--chart-blue)", label: "16.5th Pctl", solid: false },
-              { color: "var(--chart-indigo)", label: "2.5th Pctl", solid: false },
+              ...powerLawSeries(model).map((s) => ({ color: s.color, label: s.label, solid: !s.dashed })),
             ].map((item) => (
               <div key={item.label} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <div
