@@ -130,7 +130,7 @@ export default function Charts() {
       <div className="panel fade-in" style={{ marginBottom: 16 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">⟠</span>Bitcoin Price &amp; Power Law Trend
+            <span className="icon">⟠</span>Bitcoin Price &amp; Fair Value (Power Law)
           </span>
           <div style={{ display: "flex", gap: 4 }}>
             {PERIODS.map((p) => (

@@ -78,7 +78,7 @@ export function fundsText(status: AutoBuyStatus): string {
 
 export function minimumWarningText(w: KrakenMinimumWarning | null): string | null {
   if (!w || !w.below) return null;
-  return `Your smallest buy ($${w.smallest_buy_usd.toFixed(2)}) is below Kraken's minimum (about $${w.minimum_usd.toFixed(2)} at today's price). Those buys will be skipped, not rounded up.`;
+  return `Your smallest buy (${fmtUsd(w.smallest_buy_usd)}) is below Kraken's minimum (about ${fmtUsd(w.minimum_usd)} at today's price). Those buys will be skipped, not rounded up.`;
 }
 
 /** A refusal from the server → plain text (the structured body, never a parsed message). */
@@ -255,7 +255,7 @@ function ConnectedState({ status, onRefresh }: Props) {
         {warning && <NoteBox note={{ kind: "info", text: warning }} />}
         {balances && (
           <p data-testid="kraken-balances" style={{ marginTop: 0, marginBottom: 12, fontFamily: "var(--mono)" }}>
-            USD ${balances.usd.toFixed(2)} · USDC ${balances.usdc.toFixed(2)} · BTC {balances.btc.toFixed(8)}
+            USD {fmtUsd(balances.usd)} · USDC {fmtUsd(balances.usdc)} · BTC {balances.btc.toFixed(8)}
           </p>
         )}
         <div style={{ display: "flex", gap: 12 }}>

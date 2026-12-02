@@ -250,7 +250,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Network Topology graph (SVG hub-and-spoke, zoom/pan, role-colored)
 
 **Charts & commodities**
-- Bitcoin Power Law Trend (log scale, percentile bands, 2042 projection)
+- Bitcoin Price & Fair Value (Power Law): log scale, the fair-value line and one dashed line per buy-tier boundary (% of fair value), all computed from the model `GET /api/autobuy/model` serves; 2042 projection
 - Price ticker strip: BTC (client-side Coinbase spot) + gold + corn + soybeans + wheat (~10-min-delayed front-month futures via Worker `/prices`, KV-cached 10 min)
 - BTC Moving Averages (50/100/200-day)
 - Corn-Bitcoin Price (Bushels/Bitcoin) — bushels per BTC, USDA monthly interpolated to daily

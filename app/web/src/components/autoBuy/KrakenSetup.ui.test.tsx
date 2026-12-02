@@ -14,7 +14,7 @@ import { act } from "react-dom/test-utils";
 import React from "react";
 import type { AutoBuyStatus } from "../../api/client";
 import ProviderChoice from "./ProviderChoice";
-import KrakenCard from "./KrakenCard";
+import KrakenCard, { minimumWarningText } from "./KrakenCard";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 
 type Req = { method: string; path: string; body: unknown };
@@ -210,6 +210,12 @@ describe("KrakenCard — not connected", () => {
     await click(btn("Connect Kraken"));
     expect(text()).toContain("Your smallest buy ($5.00) is below Kraken's minimum (about $9.99 at today's price). Those buys will be skipped, not rounded up.");
   });
+
+  it("the minimum warning's money uses the page's dollars, with commas", () => {
+    expect(minimumWarningText({ below: true, smallest_buy_usd: 1_250, minimum_usd: 1_499.5, price_usd: 99_900 } as never)).toBe(
+      "Your smallest buy ($1,250.00) is below Kraken's minimum (about $1,499.50 at today's price). Those buys will be skipped, not rounded up.",
+    );
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -217,14 +223,14 @@ describe("KrakenCard — connected", () => {
   it("W6 Verify POSTs and shows balances; Disconnect takes two clicks and then DELETEs", async () => {
     const onRefresh = vi.fn(async () => {});
     respond = (r) => r.path.endsWith("/verify")
-      ? { status: 200, body: { ok: true, last_verified_at: 2, address_status: "matched", balances: { usd: 200, usdc: 0, btc: 0.002 }, minimum_warning: null } }
+      ? { status: 200, body: { ok: true, last_verified_at: 2, address_status: "matched", balances: { usd: 12_345.6, usdc: 0, btc: 0.002 }, minimum_warning: null } }
       : { status: 200, body: { ok: true } };
     await render(<KrakenCard status={status({ provider: "kraken", kraken: { connected_at: 1_800_000_000, last_verified_at: null, address_matched: true } })} onRefresh={onRefresh} />);
     expect(host.querySelector('[data-testid="address-state"]')?.textContent).toBe("Your node's address is saved and verified on Kraken.");
 
     await click(btn("Verify"));
     expect(requests[0]).toEqual({ method: "POST", path: "/api/autobuy/kraken/credentials/verify", body: undefined });
-    expect(host.querySelector('[data-testid="kraken-balances"]')?.textContent).toBe("USD $200.00 · USDC $0.00 · BTC 0.00200000");
+    expect(host.querySelector('[data-testid="kraken-balances"]')?.textContent).toBe("USD $12,345.60 · USDC $0.00 · BTC 0.00200000");
 
     await click(btn("Disconnect"));
     expect(requests).toHaveLength(1); // nothing sent on the first click

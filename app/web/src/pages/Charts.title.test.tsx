@@ -23,4 +23,7 @@ it("the corn chart is titled Corn-Bitcoin Price (Bushels/Bitcoin), not Ratio", (
   const titles = [...host.querySelectorAll(".panel-title")].map((t) => t.textContent ?? "");
   expect(titles).toContain("🌽Corn-Bitcoin Price (Bushels/Bitcoin)");
   expect(titles.some((t) => t.includes("Corn-Bitcoin Ratio"))).toBe(false);
+  // The power-law panel names the fair-value line, not a "Power Law Trend".
+  expect(titles).toContain("⟠Bitcoin Price & Fair Value (Power Law)");
+  expect(titles.some((t) => t.includes("Power Law Trend"))).toBe(false);
 });
