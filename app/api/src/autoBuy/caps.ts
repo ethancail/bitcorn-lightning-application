@@ -137,6 +137,47 @@ export function checkBaseUnitCap(proposedUsd: number): CapResult {
   return { ok: true };
 }
 
+const INTERVAL_DAYS: Record<string, number> = { daily: 1, weekly: 7, biweekly: 14, monthly: 30 };
+
+export type CapWarning = {
+  /** The multiplier the warning assumes: the largest tier, 3× (R4). */
+  multiplier: number;
+  /** Each cap a run of buys at that multiplier would exceed. */
+  exceeded: Array<{
+    cap: "single" | "7d" | "30d";
+    cap_usd: number;
+    /** The spend that would meet the cap: one buy, or every buy the window can hold. */
+    spend_usd: number;
+    /** How many buys that spend is: 1 for the single-buy cap. */
+    buys: number;
+  }>;
+};
+
+/**
+ * The setup warning (powerlaw-dca R4, R21): would base × 3 exceed the
+ * single-buy cap, or base × 3 × the buys a rolling window holds at this
+ * frequency exceed that window's cap? Pace-aware, because the tier can sit at
+ * 3× for months. Advisory only: the caps stay the backstop, and a cap-hit
+ * skip raises AUTOBUY_CAP_HIT. Null when no cap would be exceeded. A cap that
+ * is not configured (+Infinity) never appears.
+ */
+export function capWarning(baseUnitUsd: number, frequency: string, multiplier: number): CapWarning | null {
+  const intervalDays = INTERVAL_DAYS[frequency] ?? 7;
+  const perBuy = Math.round(baseUnitUsd * multiplier * 100) / 100;
+  const exceeded: CapWarning["exceeded"] = [];
+  const single = safeCap(ENV.autoBuyMaxSingleBuyUsd);
+  if (perBuy > single) exceeded.push({ cap: "single", cap_usd: single, spend_usd: perBuy, buys: 1 });
+  for (const [cap, days, value] of [
+    ["7d", 7, safeCap(ENV.autoBuyMax7dUsd)],
+    ["30d", 30, safeCap(ENV.autoBuyMax30dUsd)],
+  ] as const) {
+    const buys = Math.ceil(days / intervalDays);
+    const spend = Math.round(perBuy * buys * 100) / 100;
+    if (spend > value) exceeded.push({ cap, cap_usd: value, spend_usd: spend, buys });
+  }
+  return exceeded.length > 0 ? { multiplier, exceeded } : null;
+}
+
 /**
  * The age that made a valuation stale, and the threshold it passed.
  *

@@ -93,7 +93,12 @@ import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/l
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision } from "./autoBuy/scheduler";
-import { fundsCoverage, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
+import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
+import { entitlementOf } from "./autoBuy/entitlement";
+import {
+  DAYS_PER_YEAR, GENESIS_DATE, LARGEST_MULTIPLIER, POWER_LAW_A, POWER_LAW_B, SPOT_MAX_AGE_MS, TIERS,
+  fairValueUsd, tierForRatio, usableSpotUsd,
+} from "./autoBuy/powerLaw";
 import {
   getActiveAlerts,
   getAlertHistory,
@@ -123,12 +128,25 @@ function krakenFailureDetail(f: KrakenFailure): string {
 
 /** The setup-time STOP 2 warning for the node's current settings (D-P4-13): live, never stored. */
 async function krakenMinimumWarning(): Promise<MinimumWarning | null> {
-  const cfg = db.prepare(`SELECT base_unit_usd, zone_multipliers FROM autobuy_config WHERE id = 1`).get() as
-    | { base_unit_usd: number; zone_multipliers: string }
+  const cfg = db.prepare(`SELECT base_unit_usd FROM autobuy_config WHERE id = 1`).get() as
+    | { base_unit_usd: number }
     | undefined;
   if (!cfg) return null;
-  const val = await getCurrent();
-  return minimumBuyWarning(cfg.base_unit_usd, cfg.zone_multipliers, val.ok ? val.value.price_usd : null);
+  // powerlaw-dca R6: the decision price, not the Worker's valuation price.
+  return minimumBuyWarning(cfg.base_unit_usd, usableSpotUsd(getBtcUsd()));
+}
+
+/**
+ * The run columns the status and history routes serve (powerlaw-dca R10, R24):
+ * the tier in `multiplier`, and the decision behind it. `z_score` and `zone`
+ * are no longer served; the columns stay in the database (S7).
+ */
+const RUN_DECISION_SELECT = "multiplier, decision_price_usd, model_a, model_b, fair_value_usd, ratio";
+
+/** The config row as the API serves it: everything but the fixed multipliers (R24). */
+function serveConfigRow<T extends Record<string, unknown>>(row: T): Omit<T, "zone_multipliers"> {
+  const { zone_multipliers: _fixed, ...rest } = row;
+  return rest;
 }
 
 /**
@@ -5025,12 +5043,12 @@ async function dispatchRequest(
       // Each run carries its provider and hold end (kraken-autobuy ruling S2):
       // the hold depends on the provider, so the web never computes it.
       const next = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, status, filled_at, provider
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, intended_buy_usd, status, filled_at, provider
          FROM autobuy_runs WHERE status IN ('scheduled','buy_placed','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')
          ORDER BY scheduled_for ASC LIMIT 10`,
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       const recent = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, filled_btc, filled_usd,
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, intended_buy_usd, filled_btc, filled_usd,
                 status, filled_at, withdraw_txid, error_code, error_message, currencies_checked, currency_used, provider
          FROM autobuy_runs ORDER BY id DESC LIMIT 20`,
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
@@ -5079,7 +5097,6 @@ async function dispatchRequest(
           enabled: cfg.enabled === 1,
           base_unit_usd: cfg.base_unit_usd,
           frequency: cfg.frequency,
-          zone_multipliers: JSON.parse(cfg.zone_multipliers),
           currency_preference: cfg.currency_preference,
           withdraw_address: cfg.withdraw_address,
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
@@ -5092,7 +5109,12 @@ async function dispatchRequest(
           // The active exchange's post-fill withdrawal hold (P6, D-P6-2): the
           // web words "72-hour" or "7-day" from it and never mirrors a constant.
           hold_seconds: holdSecondsFor(activeProvider(db)),
+          // powerlaw-dca R4/R21: would 3× the base exceed a cap at this pace?
+          cap_warning: caps.capWarning(cfg.base_unit_usd, cfg.frequency, LARGEST_MULTIPLIER),
         } : null,
+        // powerlaw-dca R16: the entitlement gate's state, so a lapsed member
+        // sees why Auto-Buy has stopped buying. Read locally, no network call.
+        entitlement: entitlementOf(db, Date.now()),
         credentials: creds ? {
           key_name: creds.key_name,
           connected_at: creds.connected_at,
@@ -5112,6 +5134,54 @@ async function dispatchRequest(
       }));
     } catch (err: any) {
       console.error("[autobuy-status]", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    }
+    return;
+  }
+
+  // powerlaw-dca S4: the one read route for the model. The web reads A, B and
+  // the tiers from here for the Auto-Buy page and the Charts trend, and holds
+  // no copy. Any role (the constants ship in every release); reads the spot
+  // cache and the config only — never the Worker, never an exchange.
+  if (req.method === "GET" && req.url === "/api/autobuy/model") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    try {
+      const nowMs = Date.now();
+      const fv = fairValueUsd(nowMs);
+      const rate = getBtcUsd(nowMs);
+      const spot = usableSpotUsd(rate);
+      const ratio = spot === null ? null : spot / fv;
+      const tier = ratio === null ? null : tierForRatio(ratio);
+      const cfg = db.prepare(`SELECT base_unit_usd FROM autobuy_config WHERE id = 1`).get() as { base_unit_usd: number } | undefined;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        model: {
+          a: POWER_LAW_A,
+          b: POWER_LAW_B,
+          genesis_date: GENESIS_DATE,
+          days_per_year: DAYS_PER_YEAR,
+          spot_max_age_minutes: SPOT_MAX_AGE_MS / 60_000,
+        },
+        tiers: TIERS.map((t) => ({ from: t.from, below: t.below, multiplier: t.multiplier })),
+        today: {
+          date_utc: new Date(nowMs).toISOString().slice(0, 10),
+          fair_value_usd: fv,
+          // Today's dollar threshold for each tier boundary (spec §7).
+          thresholds: TIERS.filter((t) => t.from > 0).map((t) => ({ ratio: t.from, price_usd: t.from * fv })),
+          spot: { usd: rate.usd, fetched_at: rate.fetched_at, age_ms: rate.age_ms, usable: spot !== null },
+          ratio,
+          multiplier: tier,
+          next_buy_usd: tier === null || !cfg ? null : intendedBuyUsd(cfg.base_unit_usd, tier),
+        },
+      }));
+    } catch (err: any) {
+      console.error("[autobuy-model]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "internal_error" }));
     }
@@ -5138,7 +5208,7 @@ async function dispatchRequest(
       }
       params.push(limit, offset);
       const rows = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, base_unit_usd, intended_buy_usd,
                 status, coinbase_order_id, filled_btc, filled_usd, filled_at,
                 withdraw_txid, error_code, error_message, currencies_checked, currency_used,
                 created_at, updated_at, provider
@@ -5272,6 +5342,14 @@ async function dispatchRequest(
         const updates: string[] = [];
         const params: Array<string | number> = [];
 
+        // powerlaw-dca R13: the tiers are fixed (Q4). Any attempt to set
+        // multipliers is refused before any field is validated or written.
+        if (parsed && typeof parsed === "object" && ["zone_multipliers", "multipliers", "tiers"].some((k) => k in parsed)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "multipliers_fixed" }));
+          return;
+        }
+
         if (parsed.base_unit_usd !== undefined) {
           const n = Number(parsed.base_unit_usd);
           if (!Number.isFinite(n) || n <= 0) {
@@ -5296,24 +5374,6 @@ async function dispatchRequest(
           }
           updates.push("frequency = ?");
           params.push(parsed.frequency);
-        }
-        if (parsed.zone_multipliers !== undefined) {
-          const zm = parsed.zone_multipliers;
-          if (!zm || typeof zm !== "object") {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "invalid_zone_multipliers" }));
-            return;
-          }
-          const required = ["extreme_buy", "undervalued", "fair_value", "elevated", "overvalued", "extreme_sell"];
-          for (const k of required) {
-            if (typeof zm[k] !== "number" || !Number.isFinite(zm[k]) || zm[k] < 0) {
-              res.writeHead(400, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ error: `invalid_zone_multiplier:${k}` }));
-              return;
-            }
-          }
-          updates.push("zone_multipliers = ?");
-          params.push(JSON.stringify(zm));
         }
         if (parsed.currency_preference !== undefined) {
           // Defense in depth alongside the DB CHECK constraint (migration 049).
@@ -5348,12 +5408,20 @@ async function dispatchRequest(
 
         params.push(1);
         db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
-        const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get();
+        const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get() as Record<string, unknown> & {
+          base_unit_usd: number; frequency: string;
+        };
         // kraken-autobuy P4d (D-P4-13): with Kraken active, the response also
         // says whether these settings can produce a buy below Kraken's minimum.
         const minimumWarning = activeProvider(db) === "kraken" ? await krakenMinimumWarning() : undefined;
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, config: cfg, ...(minimumWarning !== undefined ? { minimum_warning: minimumWarning } : {}) }));
+        res.end(JSON.stringify({
+          ok: true,
+          config: serveConfigRow(cfg),
+          // powerlaw-dca R4/R21: advisory; null when no cap would be exceeded.
+          cap_warning: caps.capWarning(cfg.base_unit_usd, cfg.frequency, LARGEST_MULTIPLIER),
+          ...(minimumWarning !== undefined ? { minimum_warning: minimumWarning } : {}),
+        }));
       } catch (err: any) {
         console.error("[autobuy-config-patch]", err);
         res.writeHead(500, { "Content-Type": "application/json" });

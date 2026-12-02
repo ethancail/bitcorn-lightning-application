@@ -354,7 +354,8 @@ describe("the balance snapshot on the routes (P5)", () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe("the setup-time STOP 2 warning (D-P4-13)", () => {
-  it("K11 base × the SMALLEST non-zero multiplier vs max(costmin, ordermin × price): below → warned with the figures", async () => {
+  it("K11 base × the SMALLEST buying tier (0.25×) vs max(costmin, ordermin × spot price): below → warned with the figures", async () => {
+    stubs.getBtcUsd.mockImplementation(() => spotRate(99_900)); // the spot price (powerlaw-dca R6)
     db.prepare(`UPDATE autobuy_config SET base_unit_usd = 20 WHERE id = 1`).run(); // 20 × 0.25 = 5 < 9.99
     expect((await save()).body.minimum_warning).toEqual({ below: true, smallest_buy_usd: 5, minimum_usd: 9.99, price_usd: 99900 });
     db.prepare(`UPDATE autobuy_config SET base_unit_usd = 100 WHERE id = 1`).run(); // 25 ≥ 9.99
@@ -362,6 +363,7 @@ describe("the setup-time STOP 2 warning (D-P4-13)", () => {
   });
 
   it("K11b PATCH /config carries the warning only while Kraken is active", async () => {
+    stubs.getBtcUsd.mockImplementation(() => spotRate(99_900));
     const k = await call("PATCH", "/api/autobuy/config", { base_unit_usd: 20 });
     expect(k.status).toBe(200);
     expect(k.body.minimum_warning).toMatchObject({ below: true, smallest_buy_usd: 5 });
@@ -371,10 +373,12 @@ describe("the setup-time STOP 2 warning (D-P4-13)", () => {
     expect(c.body).not.toHaveProperty("minimum_warning");
   });
 
-  it("K11c no price → no warning (null), and the save still succeeds", async () => {
-    stubs.getCurrent.mockResolvedValue({ ok: false, error: { kind: "unavailable" } });
+  it("K11c no usable spot price (none, or fetched over 15 minutes ago) → no warning (null), and the save still succeeds", async () => {
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
     const r = await save();
     expect(r.status).toBe(200);
     expect(r.body.minimum_warning).toBeNull();
+    stubs.getBtcUsd.mockImplementation(() => spotRate(99_900, 15 * 60_000 + 1));
+    expect((await save()).body.minimum_warning).toBeNull();
   });
 });
