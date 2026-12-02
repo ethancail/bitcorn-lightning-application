@@ -126,7 +126,7 @@ describe("CHART: the price chart sits immediately beneath the headline numbers",
   it("with alerts: the alert rows come after the chart (SH7)", async () => {
     await renderWith(metrics(), [
       { type: "DAILY_LOSS_CAP_EXCEEDED", heading: "Daily loss limit reached", severity: "critical", message: "m", data: {}, at: 0 },
-      { type: "VALUATION_MANUAL_STALE", heading: "Valuation inputs need attention", severity: "warning", message: "m", data: {}, at: 0 },
+      { type: "ONCHAIN_RESERVE_BREACHED", heading: "On-chain reserve below its floor", severity: "warning", message: "m", data: {}, at: 0 },
     ]);
     const s = sections();
     const i = s.findIndex((e) => e.classList.contains("headline"));

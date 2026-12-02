@@ -61,13 +61,6 @@
   --chart-cyan:   #06b6d4;
   --chart-violet: #a78bfa;
 
-  /* Valuation and Z ramps keep their own hex values (contrast only);
-     consumers mix them toward --text by these shares (components/rampInk.ts).
-     0% in dark, where every ramp colour already passes; in light, 58% makes
-     text pass 4.5:1 and 44% makes a mark pass 3:1 on --bg…--bg-2. */
-  --ramp-ink:   0%;
-  --ramp-mark:  0%;
-
   /* Round 1, Z1/Z2: ONE font. --font is the UI family; --font-id is the
      monospace for identifiers ONLY (node IDs, pubkeys, txids, addresses,
      invoices, hashes). --sans and --mono both follow --font: --mono is
@@ -1930,9 +1923,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   --chart-indigo: #8b5cf6;
   --chart-cyan:   #0594ad;
   --chart-violet: #926ff9;
-
-  --ramp-ink:   58%;
-  --ramp-mark:  44%;
 
   color: var(--text);
   background: var(--bg);
@@ -3907,8 +3897,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
   flex-direction: column;
   gap: var(--d-gap);
 }
-/* Scoped to the dashboards: .page-header is app-wide (Stablecoin.tsx,
-   ValuationInput.tsx) and keeps its own layout. */
+/* Scoped to the dashboards: .page-header is app-wide (Stablecoin.tsx) and
+   keeps its own layout. */
 .dash-header { display: flex; flex-direction: column; gap: 4px; }
 .dash-header h1 { margin: 0; }
 .dash-notices { display: flex; flex-direction: column; gap: 8px; }

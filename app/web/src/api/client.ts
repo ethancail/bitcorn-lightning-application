@@ -299,22 +299,6 @@ export const api = {
   },
   adminGetSwap: (id: string) => apiFetch<SwapDetailResponse>(`/api/admin/swaps/${id}`),
 
-  // Valuation manual inputs (treasury-only)
-  getValuationDay: (date: string) =>
-    apiFetch<DayValues>(`/api/valuation/manual/day?date=${encodeURIComponent(date)}`),
-
-  getValuationCalendar: (from: string, to: string) =>
-    apiFetch<CalendarSummary>(`/api/valuation/manual/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
-
-  submitValuationDay: (req: DaySubmitRequest) =>
-    apiFetch<DaySubmitResponse>("/api/valuation/manual", { method: "POST", body: JSON.stringify(req) }),
-
-  refreshValuationWorker: () =>
-    apiFetch<{ ok: boolean; worker_status?: number; worker_error?: string | null }>(
-      "/api/valuation/refresh-worker",
-      { method: "POST" },
-    ),
-
   // ─── Coinbase Auto-Buy ───────────────────────────────────────────────
   getAutoBuyStatus: () =>
     apiFetch<AutoBuyStatus>("/api/autobuy/status"),
@@ -424,9 +408,6 @@ export const api = {
   // holds no copy of any of them; every surface that needs one reads this.
   getAutoBuyModel: () =>
     apiFetch<AutoBuyModel>("/api/autobuy/model"),
-
-  getValuationInputs: () =>
-    apiFetch<ValuationInputsResponse>("/api/valuation/inputs"),
 };
 
 // ─── Shared helpers ───────────────────────────────────────────────────────
@@ -1443,51 +1424,6 @@ export function normalizeContactPubkey(input: string): string | null {
 }
 
 
-// ─── Valuation manual input types (treasury-only) ─────────────────────────
-
-export type ManualMetricKey =
-  | "mvrv"
-  | "puell"
-  | "sopr"
-  | "reserve_risk"
-  | "nvt"
-  | "hash_ribbons"
-  | "difficulty_ribbon"
-  | "miner_outflows"
-  | "hodl_waves";
-
-export interface DayMetricStatus {
-  value: number | null;
-  submitted_at: number | null;
-  worker_sync_status: "pending" | "confirmed" | "failed" | null;
-}
-
-export interface DayValues {
-  date: string;
-  metrics: Record<ManualMetricKey, DayMetricStatus>;
-}
-
-export interface CalendarSummary {
-  from: string;
-  to: string;
-  days: Record<string, { filled: number; total: number }>;
-}
-
-export interface DaySubmitRequest {
-  date: string;
-  values?: Partial<Record<ManualMetricKey, number>>;
-  delete?: ManualMetricKey[];
-}
-
-export interface DaySubmitResponse {
-  ok: boolean;
-  date: string;
-  submitted_at: string;
-  local_saved?: boolean;
-  worker_error?: string | null;
-  worker_status?: number;
-}
-
 // ─── Coinbase Auto-Buy ─────────────────────────────────────────────────
 
 export type CurrencyPreference = "usd_only" | "usdc_only" | "usd_preferred" | "usdc_preferred";
@@ -1789,17 +1725,6 @@ export type AutoBuyAlertBadge = {
   active_count: number;
   highest_severity: "warning" | "critical" | null;
 };
-
-export type ValuationInput = {
-  value: number | null;
-  z: number | null;
-  weight: number;
-  updated_at: string | null;
-  category?: string;
-  source?: string;
-};
-
-export type ValuationInputsResponse = Record<string, ValuationInput>;
 
 // ─── Drive-mode P3: automatic-transfer settings (appended at the end of the
 //     file, away from other arcs' hunks). Read-only except the settings PATCH,

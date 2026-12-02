@@ -8,9 +8,6 @@ import { deriveBadge } from "../autoBuy/alertView";
 import { exchangeName, holdLabel } from "../autoBuy/exchangeCopy";
 import { entitlementNotice } from "../autoBuy/modelView";
 
-// Model Inputs tab removed in v1.11.4 — the full input table leaks which
-// metrics the treasury tracks, and this page is visible to member nodes.
-// The table now lives on the treasury-only /valuation-input page instead.
 // "alerts" added in v1.17.9 (Phase 2) — failure-notification history.
 type TabId = "valuation" | "strategy" | "alerts";
 

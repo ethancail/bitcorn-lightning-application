@@ -480,14 +480,26 @@ describe("test 81: phone-first, one column; no autoBuy import, no calendar, no c
     }
   });
 
-  it("ANTI-VACUITY: the same scan over ValuationInput.tsx finds its autoBuy import and todayUtcDate", () => {
-    const src = readFileSync(join(__dirname, "ValuationInput.tsx"), "utf8");
-    expect(AUTOBUY_IMPORT.test(src)).toBe(true);
-    expect(/\btodayUtcDate\b/.test(src)).toBe(true);
+  // ValuationInput.tsx and DayForm.tsx, which this used to read, were deleted
+  // with the valuation-input feature (powerlaw-dca 10/12). The property is the
+  // same: each pattern fires on a source that has the thing. Files still in
+  // the tree witness the two that real sources carry; the four whose only
+  // witnesses were deleted are shown firing on the lines those files held.
+  it("ANTI-VACUITY: the same scan finds an autoBuy import and a clock in files that have them", () => {
     const lookup = Object.fromEntries(FORBIDDEN_SOURCE);
-    expect(lookup["an import from DayForm"].test(src), "ValuationInput imports DayForm").toBe(true);
-    const dayForm = readFileSync(join(__dirname, "..", "components", "valuation", "DayForm.tsx"), "utf8");
-    expect(lookup["DayForm's grid"].test(dayForm), "DayForm carries the grid the scan names").toBe(true);
+    const autoBuyPage = readFileSync(join(__dirname, "AutoBuy.tsx"), "utf8");
+    expect(lookup["an import from components/autoBuy/"].test(autoBuyPage), "AutoBuy.tsx imports from components/autoBuy/").toBe(true);
+    const strategy = readFileSync(join(__dirname, "..", "components", "autoBuy", "StrategyTab.tsx"), "utf8");
+    expect(lookup["a clock-derived date (new Date / Date.now)"].test(strategy), "StrategyTab.tsx reads the clock").toBe(true);
+  });
+
+  it("ANTI-VACUITY: the patterns for the deleted calendar fire on the lines it held", () => {
+    const lookup = Object.fromEntries(FORBIDDEN_SOURCE);
+    expect(lookup["MonthGrid"].test(`import MonthGrid from "../components/valuation/MonthGrid";`)).toBe(true);
+    expect(lookup["YearHeatmap"].test(`import YearHeatmap from "../components/valuation/YearHeatmap";`)).toBe(true);
+    expect(lookup["an import from DayForm"].test(`import DayForm from "../components/valuation/DayForm";`)).toBe(true);
+    expect(lookup["DayForm's grid"].test(`gridTemplateColumns: "2fr 1fr 8rem auto auto"`)).toBe(true);
+    expect(lookup["todayUtcDate"].test(`const today = todayUtcDate();`)).toBe(true);
   });
 });
 

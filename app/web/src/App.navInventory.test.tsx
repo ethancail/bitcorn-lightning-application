@@ -128,7 +128,6 @@ const TREASURY = [
   'a /liquidity "≋Liquidity"',
   'a /swaps "⟲Swaps"',
   `a /auto-buy "📈Auto-Buy" ${AUTOBUY_BADGE}`,
-  'a /valuation-input "◐Valuation Inputs"',
   'a /daybreak-editor "☀Daybreak Editor"',
   'a /admin/members "◆Members"',
   "spacer",
