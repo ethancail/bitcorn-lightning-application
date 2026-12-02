@@ -117,7 +117,7 @@ describe("statuses", () => {
       total: 1, limit: 25, offset: 0,
     });
     await render();
-    expect(host.querySelector("tbody .badge")?.textContent).toBe("NOT ENTITLED");
+    expect(host.querySelector("tbody .badge")?.textContent).toBe("MEMBERSHIP INACTIVE");
     const values = Array.from(host.querySelectorAll("select option")).map((o) => (o as HTMLOptionElement).value);
     expect(values).toContain("skipped_not_entitled");
   });

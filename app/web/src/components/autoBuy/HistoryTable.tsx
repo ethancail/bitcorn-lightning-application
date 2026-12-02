@@ -117,7 +117,7 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
             {/* No longer written (powerlaw-dca); kept so older rows stay findable. */}
             <option value="skipped_stale_data">Skipped (stale)</option>
             {/* powerlaw-dca R2: the entitlement gate refused a due buy. R25: DRAFT label. */}
-            <option value="skipped_not_entitled">Skipped (not entitled)</option>
+            <option value="skipped_not_entitled">Skipped (membership inactive)</option>
             <option value="skipped_zero_multiplier">Skipped (zero)</option>
             <option value="skipped_cap_hit">Skipped (cap)</option>
             <option value="skipped_insufficient_funds">Skipped (funds)</option>
@@ -223,7 +223,7 @@ function StatusBadge({ status }: { status: string }) {
     withdraw_confirmed:      { label: "WITHDRAWN",         cls: "badge-green" },
     skipped_stale_data:      { label: "SKIPPED",           cls: "badge-muted" },
     // powerlaw-dca R2. R25: DRAFT label.
-    skipped_not_entitled:    { label: "NOT ENTITLED",      cls: "badge-muted" },
+    skipped_not_entitled:    { label: "MEMBERSHIP INACTIVE", cls: "badge-muted" },
     skipped_zero_multiplier: { label: "SKIPPED",           cls: "badge-muted" },
     skipped_cap_hit:         { label: "CAP HIT",           cls: "badge-muted" },
     skipped_insufficient_funds:{ label: "LOW FUNDS",       cls: "badge-muted" },

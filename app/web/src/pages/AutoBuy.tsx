@@ -30,7 +30,8 @@ function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { type: 
       type: "Bitcoin price unavailable",
       msg:
         `No Bitcoin price has been fetched in the last ${limit} minutes, so today's tier and buy amount can't be worked out. ` +
-        "A buy that falls due meanwhile waits, and is tried again until a price arrives.",
+        "A buy that falls due meanwhile waits, and is tried again until a price arrives. " +
+        "If the price is still missing when the next buy is due, the waiting buy is recorded as missed, and you can buy it later from the missed-buys block.",
     };
   }
   return null;
@@ -177,7 +178,7 @@ export default function AutoBuy() {
       ) : (
         <>
           {tab === "valuation" && <ValuationTab model={model} status={status} />}
-          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} />}
+          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} />}
           {tab === "alerts" && <AlertsTab />}
         </>
       )}

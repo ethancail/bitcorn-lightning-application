@@ -9,7 +9,7 @@
 // ⚠ R25: every user-facing string in this file is DRAFT copy for Ethan's
 // review.
 
-import type { AutoBuyCapWarning, AutoBuyEntitlement, AutoBuyTier } from "../api/client";
+import type { AutoBuyCapWarning, AutoBuyEntitlement, AutoBuyModel, AutoBuyTier } from "../api/client";
 import { fmtUsd } from "../components/actionConfirm/confirmAction";
 
 /**
@@ -130,4 +130,18 @@ export function capWarningFooter(w: AutoBuyCapWarning): string {
     `When Bitcoin is far below fair value, every buy is ${fmtMultiplier(w.multiplier)} your base amount. ` +
     "A buy that would go over a limit is skipped, not reduced. To stay under the limits, lower your base amount or buy less often."
   );
+}
+
+/**
+ * The Strategy tab's next-buy line (Ethan's ruling on the copy follow-up,
+ * item 4), worded from the served model only. Null while the model has not
+ * loaded or failed: the page's notice covers that case.
+ */
+export function nextBuyLine(model: AutoBuyModel | null): string | null {
+  if (!model) return null;
+  const { spot, ratio, multiplier, next_buy_usd } = model.today;
+  if (!spot.usable || ratio === null || multiplier === null) return "Next buy: waiting for a Bitcoin price.";
+  if (multiplier === 0) return "Next buy: none — at this price the tier is 0×.";
+  if (next_buy_usd === null) return null;
+  return `Next buy: ${fmtUsd(next_buy_usd)} — ${fmtMultiplier(multiplier)} your base amount, Bitcoin at ${pctOfFairValue(ratio)} of fair value.`;
 }

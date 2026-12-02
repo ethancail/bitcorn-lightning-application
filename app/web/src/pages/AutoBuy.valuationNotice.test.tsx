@@ -160,6 +160,10 @@ describe("B-degraded's 'notice above' has a referent on the Strategy tab", () =>
     // …and the thing it points at.
     expect(notice("price-notice")).toContain("Bitcoin price unavailable");
     expect(notice("price-notice")).toContain("No Bitcoin price has been fetched in the last 15 minutes");
+    // Ethan's ruling (copy follow-up, item 3): the clamp's missed slot is named.
+    expect(notice("price-notice")).toContain(
+      "If the price is still missing when the next buy is due, the waiting buy is recorded as missed, and you can buy it later from the missed-buys block.",
+    );
   });
 
   it("the notice is still on the model tab — widening the gate did not move it", async () => {

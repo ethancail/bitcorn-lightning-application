@@ -1,6 +1,6 @@
 // app/web/src/components/autoBuy/StrategyTab.tsx
 import { useEffect, useRef, useState } from "react";
-import { api, type AutoBuyCapWarning, type AutoBuyMissed, type AutoBuyStatus, type CurrencyPreference } from "../../api/client";
+import { api, type AutoBuyCapWarning, type AutoBuyMissed, type AutoBuyModel, type AutoBuyStatus, type CurrencyPreference } from "../../api/client";
 import HistoryTable from "./HistoryTable";
 import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
@@ -10,12 +10,14 @@ import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionCon
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
   status: AutoBuyStatus | null;
   onRefresh: () => Promise<unknown>;
+  /** The served model (GET /api/autobuy/model), for the next-buy line; null until loaded. */
+  model?: AutoBuyModel | null;
 }
 
 // One-line explanation per currency-preference option (spec §6 / §12.3).
@@ -360,7 +362,7 @@ function MissedBuysBlock({
   );
 }
 
-export default function StrategyTab({ status, onRefresh }: Props) {
+export default function StrategyTab({ status, onRefresh, model = null }: Props) {
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -392,8 +394,11 @@ export default function StrategyTab({ status, onRefresh }: Props) {
         />
       )}
 
-      {/* powerlaw-dca: the "At current Z-score" next-buy banner is gone with
-          the zones; today's tier and amount are on the model display. */}
+      {/* powerlaw-dca: the next-buy line, worded from the served model
+          (Ethan's ruling, copy follow-up item 4). DRAFT copy (R25). */}
+      {nextBuyLine(model) && (
+        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model)}</p>
+      )}
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
