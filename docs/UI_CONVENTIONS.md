@@ -12,11 +12,10 @@ Make the UI **seamless, readable, engaging** without breaking real-money flows, 
 
 The recently-shipped work below has been validated end-to-end and should stay intact:
 
-- **`app/web/src/pages/AutoBuy.tsx`** + everything under `app/web/src/components/autoBuy/` — v1.12.0 just shipped semicircle gauge + Zone Definitions + Distribution Stats. The SVG gauge math in `ValuationTab.tsx`'s `SemicircleGauge` is subtle; do not rewrite without reason.
-- **`app/web/src/pages/ValuationInput.tsx`** — operator-critical path; the Model Inputs section at the bottom is intentional (v1.11.4 moved it here from the public Auto-Buy page).
+- **`app/web/src/pages/AutoBuy.tsx`** + everything under `app/web/src/components/autoBuy/` — powerlaw-dca replaced the Z-score gauge, zones and distribution stats with the power-law model display, read from `GET /api/autobuy/model`. The web holds no copy of A, B or the tiers (S4).
 - **`bitcorn-lightning-node/docker-compose.yml`** + **`bitcorn-lightning-node/exports.sh`** — v1.11.3 fixed the Umbrel app lifecycle by routing operator `.env` through `exports.sh` instead of compose's `env_file`. Do not revert, do not remove `exports.sh`.
 - **Auto-Buy real-money paths** — anything in `app/api/src/autoBuy/*` and the routes for `/api/autobuy/*`. Scheduler, Coinbase client, credential vault, caps. These are exercised by production operators and place market orders with real money.
-- **`cloudflare-worker/src/valuation/*`** — just landed the NaN-guard + stats fixes in v1.11.4/v1.12.0. Zone classifier, engine, persist types are stable; don't change shape without a spec.
+- **`cloudflare-worker/src/valuation/*`** — no longer read by nodes on the powerlaw-dca release; kept live for older nodes until a removal date is ruled (S6). `powerLaw*.ts` there is Daybreak's. Don't change shape without a spec.
 
 If you find a genuine bug in any of these, fix it and flag in your PR description. But no speculative rewrites.
 
@@ -48,7 +47,6 @@ Glow variants (`--green-glow`, `--red-glow`, etc.) are 10–12% backgrounds for 
 
 The primary button (`.btn-primary`) is an ink button: `--text` fill, `--bg` word, an amber rule beneath.
 
-Valuation and Z ramps keep their own hex values; render them through `rampInk()` (words) or `rampMark()` (marks) from `components/rampInk.ts`, which darken them in the light theme.
 
 The tests hold these: `colourContrast.test.ts` computes every ruled pairing in both themes; `amberWords.guard.test.ts` fails on any amber word outside a glyph marker (Daybreak's own files are exempt until Daybreak adapts); `capacityText.guard.test.tsx` checks the rendered capacity words.
 
@@ -165,9 +163,8 @@ Placeholder while async data loads. Set a height via inline style:
 | `CornMovingAveragesChart` | Corn MA overlays | Charts |
 | `BitcoinPriceGraph` | Standalone BTC price; immediately beneath the headline numbers | Dashboards |
 | `AlertRow` | A treasury alert as one compact row, detail in `<details>` | Treasury dashboard |
-| `ValuationInputAlertBanner` | "Valuation inputs need attention" row with "Enter now →" | Treasury dashboard |
 
-Under `components/autoBuy/`: `CoinbaseCard`, `HistoryTable`, `InputsTab`, `StrategyTab`, `ValuationTab`. Do not import these outside the Auto-Buy page — they carry page-specific assumptions.
+Under `components/autoBuy/`: `CoinbaseCard`, `HistoryTable`, `StrategyTab`, `ValuationTab`. Do not import these outside the Auto-Buy page — they carry page-specific assumptions.
 
 If you need something similar to an existing component, **import it and pass props**. Don't fork. If props don't cover your case, add a prop before copying the file.
 
@@ -177,14 +174,14 @@ If you need something similar to an existing component, **import it and pass pro
 
 Two shells in `App.tsx`:
 
-- **`AppShell`** (treasury) — wraps treasury dashboard, full rebalance/Swap controls, Valuation Inputs, etc.
+- **`AppShell`** (treasury) — wraps treasury dashboard, full rebalance/Swap controls, etc.
 - **`MemberShell`** (member/spoke) — wraps member dashboard, Refill Channel, Cash Out, etc.
 
 Both have independent `<Routes>` + `navItems` arrays. Changes to one shell must consider whether the same change applies to the other.
 
 **Shared routes** (appear in both shells): `/dashboard`, `/charts`, `/contacts`, `/channels`, `/payments`, `/deposit`, `/settings`, `/auto-buy`.
 
-**Treasury-only**: `/peers`, `/liquidity`, `/swaps`, `/valuation-input`.
+**Treasury-only**: `/peers`, `/liquidity`, `/swaps`.
 
 **Member-only**: `/refill` (merchants), `/cashout` (farmers).
 
@@ -227,7 +224,6 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 | Page | Why polished |
 |---|---|
 | `AutoBuy.tsx` + `components/autoBuy/*` | v1.12.0 gauge + panels, just landed |
-| `ValuationInput.tsx` | v1.11.4 added Model Inputs section |
 | `RefillChannel.tsx` | v1.10.0 Merchant Refill flow, treated as finished |
 | `WithdrawBitcoin.tsx` | v1.9.52-53 Max button + Available card redesign |
 | `Payments.tsx` | v1.9.38 decluttered, v1.9.39 input formatting |

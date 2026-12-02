@@ -38,9 +38,9 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `030_swap_withdrawal_config.sql` | Adds `max_daily_withdrawal_sat`, `min_withdrawal_sat` to advisor config |
 | `031_swap_egress_peers.sql` | Approved external peers for swap egress routing (operator-managed allowlist) |
 | `032_channel_role.sql` | Adds `channel_role` to `member_liquidity_advisor_config` (merchant/farmer/unknown) |
-| `033_valuation_manual_inputs.sql` | Local audit cache for the 8 manually-entered valuation metrics |
+| `033_valuation_manual_inputs.sql` | Local audit cache for the 8 manually-entered valuation metrics. Orphaned since powerlaw-dca removed the manual inputs (R8): nothing reads or writes it; left in place, not dropped |
 | `034_coinbase_autobuy.sql` | Coinbase Auto-Buy: credentials (encrypted), config, runs (state machine), sweeps |
-| `035_valuation_manual_calendar.sql` | Per-day calendar variant of manual valuation inputs (date-keyed upserts) |
+| `035_valuation_manual_calendar.sql` | Per-day calendar variant of manual valuation inputs (date-keyed upserts). Orphaned with `033` since powerlaw-dca |
 | `036_member_subscription.sql` | On-chain monthly subscription: `subscription_policy`, `subscription`, `subscription_payment`, `subscription_pending_attribution` |
 | `037_subscription_first_run_ack.sql` | Adds `first_run_acknowledged_at` to `subscription_policy` — Path B first-run gate |
 | `038_subscription_scope_cleanup.sql` | One-shot cleanup of Stage 2 over-broad backfill — deletes `subscription` (+ sentinel `subscription_payment`) rows for `external_peer` / `unclassified` peers per spec §3.0 |
@@ -95,6 +95,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `087_kraken_credentials.sql` | Kraken auto-buy P2: `kraken_credentials` singleton — `api_key` (plain), `encrypted_secret` + `nonce` (AES-256-GCM, HKDF label `kraken-autobuy`), and the account's `withdraw_method_id` / `withdraw_address_id` |
 | `088_autobuy_balance_snapshot.sql` | Kraken auto-buy P2: `autobuy_balance_snapshot` — one row per provider (upserted, no history): USD/USDC/BTC buying power and `read_at` |
 | `089_kraken_nonce.sql` | Kraken auto-buy P3: `kraken_nonce` singleton — the last nonce issued for the Kraken key (decimal TEXT), saved before each signed request so a restart or a backwards clock never reissues one (`autoBuy/krakenNonce.ts`) |
+| `090_autobuy_runs_power_law.sql` | powerlaw-dca (R10, R14): five nullable REAL columns on `autobuy_runs` recording each run's decision — `decision_price_usd`, `model_a`, `model_b`, `fair_value_usd`, `ratio`. The tier goes in the existing `multiplier`; `z_score` and `zone` stay and are written NULL from this release. Five statements in one file: the runner's per-file transaction (F03) makes that crash-safe, and none of the names pre-exists |
 
 `001` through `070` are contiguous. `071`–`073` are held by unmerged arcs (membership-gating `071`, `072`; pay-from-node `073`), so drive-mode P3 starts at `074`; until those merge the set has that gap, which the runner tolerates (it applies any unapplied filename in sorted order, `migrate.ts`). Always check the other arcs' branches, then allocate the next free number at or above the highest.
 
