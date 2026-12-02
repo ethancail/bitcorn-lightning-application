@@ -21,7 +21,13 @@ export type AlertType =
   /** A withdrawal the exchange parked for approval (Kraken's approval_request_id; G1: a warning). */
   | "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"
   /** The Kraken balance covers fewer than 2 next buys at the current multiplier (P5, E3/G3; D-P5-2: a warning). */
-  | "AUTOBUY_LOW_FUNDS";
+  | "AUTOBUY_LOW_FUNDS"
+  /** A due buy skipped: the node holds no full-scope entitlement token (powerlaw-dca R2, R18). */
+  | "AUTOBUY_NOT_ENTITLED"
+  /** A due buy held pending: no spot price fetched within 15 minutes (powerlaw-dca R6, R11). One per outage (R20). */
+  | "AUTOBUY_PRICE_UNAVAILABLE"
+  /** A due buy skipped by the single-buy or a rolling cap (powerlaw-dca R4). */
+  | "AUTOBUY_CAP_HIT";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -42,7 +48,20 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_BUY_BELOW_MINIMUM: "warning",
   AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL: "warning",
   AUTOBUY_LOW_FUNDS: "warning",
+  AUTOBUY_NOT_ENTITLED: "warning",
+  AUTOBUY_PRICE_UNAVAILABLE: "warning",
+  AUTOBUY_CAP_HIT: "warning",
 };
+
+/**
+ * Types raised at most once per episode (powerlaw-dca R11, R20). An episode
+ * runs from the first raise until a success resolves it (`resolved_at`). A
+ * dismissal hides the alert but does not end the episode, so a later tick of
+ * the same outage raises nothing new; the resolving success stamps
+ * `resolved_at` on the dismissed row too, and the next outage opens a fresh
+ * alert. Every other type keeps the create-after-dismissal rule (§3).
+ */
+export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>(["AUTOBUY_PRICE_UNAVAILABLE"]);
 
 /** The minimal shape of an existing active alert the decision functions need.
  *  The store reads full rows; only these fields drive the create-or-dedup and
@@ -85,7 +104,16 @@ export interface AlertResolution {
 }
 
 /** Success events that auto-clear matching active alerts (spec §3). */
-export type SuccessKind = "buy" | "api_ok" | "sweep" | "approval_decided" | "funds_ok";
+export type SuccessKind =
+  | "buy"
+  | "api_ok"
+  | "sweep"
+  | "approval_decided"
+  | "funds_ok"
+  /** A due tick found a usable spot price (powerlaw-dca R11). */
+  | "price_ok"
+  /** A due tick found a full-scope entitlement token (powerlaw-dca R2). */
+  | "entitled";
 
 // ───────────────────────────────────────────────────────────────────────
 // classifyCoinbaseError
@@ -120,11 +148,15 @@ export function classifyCoinbaseError(httpStatus: number, _errorText: string): C
  *   - if an `active` alert of the same `type` exists → increment it;
  *   - otherwise → create a new active row.
  * A `dismissed` or `resolved` alert of the same type does NOT suppress a new
- * create — a recurrence after dismissal opens a fresh active row (§3).
+ * create — a recurrence after dismissal opens a fresh active row (§3) —
+ * except for EPISODE_TYPES: a dismissed row of that type whose episode is
+ * still open (passed in `activeAlerts` with status 'dismissed', i.e. not yet
+ * resolved) makes the raise a noop (powerlaw-dca R20).
  *
  * Returns `noop` when `signal` is null — the scheduler passes null for the
- * excluded outcomes (skipped_stale_data / skipped_zero_multiplier /
- * skipped_cap_hit / success states), which must raise nothing (§2, §7).
+ * excluded outcomes (skipped_zero_multiplier / success states), which must
+ * raise nothing (§2, §7). A cap-hit skip raises AUTOBUY_CAP_HIT since
+ * powerlaw-dca (R4).
  */
 export function decideAlertForFailure(
   signal: FailureSignal | null,
@@ -136,6 +168,11 @@ export function decideAlertForFailure(
     (a) => a.type === signal.type && a.status === "active",
   );
   const latestRunId = signal.latestRunId ?? null;
+
+  if (!existing && EPISODE_TYPES.has(signal.type)) {
+    const openDismissed = activeAlerts.some((a) => a.type === signal.type && a.status === "dismissed");
+    if (openDismissed) return { action: "noop" };
+  }
 
   if (existing) {
     return {
@@ -163,7 +200,7 @@ export function decideAlertForFailure(
  *  table). Kept separate per type so a `buy` does not clear auth/rate-limit
  *  (those clear on the prior `api_ok` from the same tick's listAccounts). */
 const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
-  buy: ["AUTOBUY_INSUFFICIENT_FUNDS", "AUTOBUY_ORDER_FAILED", "AUTOBUY_BUY_BELOW_MINIMUM"],
+  buy: ["AUTOBUY_INSUFFICIENT_FUNDS", "AUTOBUY_ORDER_FAILED", "AUTOBUY_BUY_BELOW_MINIMUM", "AUTOBUY_CAP_HIT"],
   api_ok: ["AUTOBUY_AUTH_FAILURE", "AUTOBUY_RATE_LIMITED"],
   sweep: ["AUTOBUY_SWEEP_FAILED", "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"],
   // A parked withdrawal resolved either way (granted → confirmed, or refused →
@@ -172,6 +209,9 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   // A fresh snapshot covering 2+ next buys (P5, D-P5-3). A successful buy is
   // not evidence of that, so "buy" does not clear it.
   funds_ok: ["AUTOBUY_LOW_FUNDS"],
+  // powerlaw-dca: the gate that raised each alert passing again.
+  price_ok: ["AUTOBUY_PRICE_UNAVAILABLE"],
+  entitled: ["AUTOBUY_NOT_ENTITLED"],
 };
 
 /**
