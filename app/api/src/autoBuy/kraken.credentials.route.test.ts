@@ -28,8 +28,7 @@ const DIRS = vi.hoisted(() => {
   return { dbDir, secrets } as { dbDir: string; secrets: string };
 });
 
-const stubs = vi.hoisted(() => ({ getCurrent: vi.fn(), getBtcUsd: vi.fn() }));
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+const stubs = vi.hoisted(() => ({ getBtcUsd: vi.fn() }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
@@ -116,11 +115,9 @@ beforeEach(() => {
   db.prepare(`DELETE FROM kraken_credentials`).run();
   db.prepare(
     `UPDATE autobuy_config SET provider = 'kraken', enabled = 0, paused_reason = 'no_credentials', withdraw_address = ?,
-       withdraw_address_whitelisted_at = NULL, base_unit_usd = 100,
-       zone_multipliers = '{"extreme_buy":3,"undervalued":2,"fair_value":1,"elevated":0.5,"overvalued":0.25,"extreme_sell":0}'
+       withdraw_address_whitelisted_at = NULL, base_unit_usd = 100
      WHERE id = 1`,
   ).run(NODE_ADDRESS);
-  stubs.getCurrent.mockResolvedValue({ ok: true, value: { z_score: 0, zone: "fair_value", price_usd: 99900, updated_at: new Date().toISOString() } });
   // powerlaw-dca: the status route's "buys left" reads the spot price's tier (1x here).
   stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, Date.now())));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {

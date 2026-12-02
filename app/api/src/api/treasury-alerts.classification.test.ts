@@ -198,13 +198,22 @@ describe("the alert stays away from peers the classifier places", () => {
     seedChannel(PEER);
     await theAlert("DW8 positive arm");
     db.exec("DELETE FROM lnd_channels");
+    // Anti-vacuity: a reserve floor above the mocked 1e9-sat chain balance
+    // makes the on-chain reserve producer, which runs AFTER the new one, fire.
+    // An empty list would prove nothing. (The witness was VALUATION_MANUAL_STALE
+    // until powerlaw-dca removed that producer with SAGE.)
+    const floor = (db.prepare("SELECT min_onchain_reserve_sats AS f FROM treasury_capital_policy WHERE id = 1").get() as { f: number }).f;
+    db.prepare("UPDATE treasury_capital_policy SET min_onchain_reserve_sats = 2000000000 WHERE id = 1").run();
 
-    const alerts = await getTreasuryAlerts();
+    let alerts;
+    try {
+      alerts = await getTreasuryAlerts();
+    } finally {
+      db.prepare("UPDATE treasury_capital_policy SET min_onchain_reserve_sats = ? WHERE id = 1").run(floor);
+    }
 
     expect(alerts.filter((a) => a.type === NEW_TYPE)).toEqual([]);
-    // Anti-vacuity: a migrated DB has no valuation inputs, so this producer,
-    // which runs after the new one, fires. An empty list would prove nothing.
-    expect(alerts.map((a) => a.type)).toContain("VALUATION_MANUAL_STALE");
+    expect(alerts.map((a) => a.type)).toContain("ONCHAIN_RESERVE_BREACHED");
   });
 });
 

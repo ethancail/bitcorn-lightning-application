@@ -21,7 +21,6 @@ import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-holdend-route-"));
 process.env.DB_DIR = TMP_DB;
 
-vi.mock("./valuationClient", () => ({ getCurrent: vi.fn(async () => null) }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),

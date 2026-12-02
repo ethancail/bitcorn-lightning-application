@@ -79,16 +79,6 @@ import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
-import {
-  MANUAL_METRIC_KEYS,
-  recordCalendarSubmission,
-  listValuesForDay,
-  summarizeDateRange,
-  updateSyncStatus,
-  listLatestPerMetric,
-  type ManualMetricKey,
-} from "./valuation/manualInputStore";
-import { postManualInputToWorker, postRefreshToWorker } from "./valuation/workerClient";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
@@ -162,55 +152,6 @@ function applyKrakenAddress(resolution: AddressResolution): void {
   if (activeProvider(db) === "kraken") {
     db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
       .run(matched ? Math.floor(Date.now() / 1000) : null);
-  }
-}
-import {
-  getCurrent,
-  getHistory,
-  getInputs,
-  type ValuationFetchError,
-} from "./autoBuy/valuationClient";
-
-// Maps a ValuationFetchError to an appropriate HTTP status + body shape
-// for the /api/valuation/* routes. Each Worker-side failure mode gets a
-// distinct status so the frontend can render a tailored message
-// ("subscription tier insufficient" vs "Worker unreachable" vs "not
-// subscribed") instead of the generic "valuation_unavailable" that
-// every cause used to collapse to. Body shape: { error: <kind>,
-// detail?: string } — error code matches the union discriminator
-// 1:1 so the frontend can switch on it directly.
-function mapValuationErrorToHttp(error: ValuationFetchError): {
-  status: number;
-  body: { error: string; detail?: string };
-} {
-  switch (error.kind) {
-    case "scope_insufficient":
-      // 403 — token authenticated but doesn't cover this endpoint's
-      // required scope. Member's subscription tier is below `current`.
-      return { status: 403, body: { error: "scope_insufficient" } };
-    case "auth_missing":
-      // 401 — no Bearer at all. Most likely the node never completed
-      // its first token refresh (no subscription row on treasury, or
-      // treasury was unreachable at every refresh attempt so far).
-      return { status: 401, body: { error: "auth_missing" } };
-    case "auth_invalid":
-      // 401 — token present but failed validation. Transient forms
-      // (expired/bad_signature) self-heal via workerFetch's retry;
-      // a persistent surface means the token is structurally wrong.
-      return { status: 401, body: { error: "auth_invalid", detail: error.detail } };
-    case "upstream_error":
-      // 502 — Worker reached us but its upstream (Coinbase, etc.)
-      // failed. Distinguishes "Worker broken" from "Worker unreachable".
-      return {
-        status: 502,
-        body: { error: "upstream_error", detail: `Worker returned ${error.status}` },
-      };
-    case "worker_unreachable":
-      // 503 — couldn't talk to the Worker at all (DNS, timeout, etc.).
-      return { status: 503, body: { error: "worker_unreachable", detail: error.detail } };
-    case "worker_not_configured":
-      // 503 — operator hasn't set COINBASE_WORKER_URL on this node.
-      return { status: 503, body: { error: "worker_not_configured" } };
   }
 }
 import {
@@ -1868,259 +1809,6 @@ async function dispatchRequest(
     return;
   }
 
-  if (req.method === "POST" && req.url === "/api/valuation/manual") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    if (!ENV.valuationWorkerUrl || !ENV.valuationSubmitHmac) {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_worker_not_configured" }));
-      return;
-    }
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", async () => {
-      try {
-        const parsed = JSON.parse(body || "{}");
-
-        // ── Calendar mode: parsed.date present → upsert/delete for that date ──
-        if (parsed?.date && typeof parsed.date === "string") {
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(parsed.date)) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "invalid_date_format" }));
-            return;
-          }
-          // Reject future dates
-          const todayUtc = new Date().toISOString().slice(0, 10);
-          if (parsed.date > todayUtc) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "future_date_not_allowed" }));
-            return;
-          }
-
-          const upserts: Partial<Record<ManualMetricKey, number>> = {};
-          if (parsed.values && typeof parsed.values === "object") {
-            for (const k of MANUAL_METRIC_KEYS) {
-              const v = parsed.values[k];
-              if (v === undefined) continue;
-              if (typeof v !== "number" || !Number.isFinite(v)) {
-                res.writeHead(400, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ error: `invalid_value_for_${k}` }));
-                return;
-              }
-              upserts[k] = v;
-            }
-          }
-          const deletes: ManualMetricKey[] = [];
-          if (Array.isArray(parsed.delete)) {
-            for (const k of parsed.delete) {
-              if (!MANUAL_METRIC_KEYS.includes(k as ManualMetricKey)) {
-                res.writeHead(400, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ error: `invalid_delete_key_${k}` }));
-                return;
-              }
-              deletes.push(k as ManualMetricKey);
-            }
-          }
-          if (Object.keys(upserts).length === 0 && deletes.length === 0) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "values_or_delete_required" }));
-            return;
-          }
-
-          const submittedAtISO = new Date().toISOString();
-          const submittedAtUnix = Math.floor(Date.parse(submittedAtISO) / 1000);
-
-          // 1. Local audit row(s)
-          const record = recordCalendarSubmission(db, parsed.date, upserts, deletes, submittedAtUnix);
-
-          // 2. Forward to Worker (unified shape)
-          const workerResult = await postManualInputToWorker(
-            ENV.valuationWorkerUrl,
-            ENV.valuationSubmitHmac,
-            { submitted_at: submittedAtISO, date: parsed.date, values: upserts, delete: deletes },
-          );
-
-          // 3. Update sync status only on value rows. Tombstone rows keep their
-          //    `worker_sync_error='deleted'` sentinel intact — that sentinel is what
-          //    listValuesForDay and summarizeDateRange use to skip them.
-          if (record.valueIds.length > 0) {
-            updateSyncStatus(
-              db,
-              record.valueIds,
-              workerResult.ok ? "confirmed" : "failed",
-              workerResult.ok ? undefined : `status=${workerResult.status} error=${workerResult.error ?? ""}`,
-            );
-          }
-
-          if (workerResult.ok) {
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, date: parsed.date, submitted_at: submittedAtISO }));
-          } else {
-            res.writeHead(207, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({
-              ok: false,
-              date: parsed.date,
-              local_saved: true,
-              submitted_at: submittedAtISO,
-              worker_error: workerResult.error ?? null,
-              worker_status: workerResult.status,
-            }));
-          }
-          return;
-        }
-
-        // ── No date: refused. The undated shape (every metric, appended at
-        //    "now") had no caller and was removed (code-audit-2 F07); the
-        //    web sends a date on every submission (submitValuationDay). ──
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "date_required" }));
-      } catch (err: any) {
-        console.error("[valuation-manual]", err);
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "internal_error" }));
-      }
-    });
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/valuation/refresh-worker") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    if (!ENV.valuationWorkerUrl || !ENV.valuationSubmitHmac) {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_worker_not_configured" }));
-      return;
-    }
-    try {
-      const result = await postRefreshToWorker(ENV.valuationWorkerUrl, ENV.valuationSubmitHmac);
-      if (result.ok) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true }));
-      } else {
-        res.writeHead(502, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, worker_status: result.status, worker_error: result.error ?? null }));
-      }
-    } catch (err) {
-      console.error("[valuation-refresh-worker]", err instanceof Error ? err.message : err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/manual/status") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const rows = listLatestPerMetric(db);
-      const byKey = new Map(rows.map((r) => [r.metric_key, r]));
-      const response = MANUAL_METRIC_KEYS.map((key) => {
-        const row = byKey.get(key);
-        return row ? {
-          metric_key: key,
-          value: row.value,
-          submitted_at: row.submitted_at,
-          worker_sync_status: row.worker_sync_status,
-          worker_sync_error: row.worker_sync_error,
-          worker_sync_at: row.worker_sync_at,
-        } : {
-          metric_key: key,
-          value: null,
-          submitted_at: null,
-          worker_sync_status: null,
-          worker_sync_error: null,
-          worker_sync_at: null,
-        };
-      });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ metrics: response }));
-    } catch (err: any) {
-      console.error("[valuation-manual-status]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/manual/day")) {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const u = new URL(req.url, "http://localhost");
-      const date = u.searchParams.get("date");
-      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_or_missing_date" }));
-        return;
-      }
-      const rows = listValuesForDay(db, date);
-      const metrics: Record<string, unknown> = {};
-      for (const k of MANUAL_METRIC_KEYS) {
-        const r = rows[k];
-        metrics[k] = r ? {
-          value: r.value,
-          submitted_at: r.submitted_at,
-          worker_sync_status: r.worker_sync_status,
-        } : { value: null, submitted_at: null, worker_sync_status: null };
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ date, metrics }));
-    } catch (err: any) {
-      console.error("[valuation-manual:day]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/manual/calendar")) {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const u = new URL(req.url, "http://localhost");
-      const from = u.searchParams.get("from");
-      const to = u.searchParams.get("to");
-      if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_from" }));
-        return;
-      }
-      if (!to || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_to" }));
-        return;
-      }
-      const days = summarizeDateRange(db, from, to);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ from, to, days }));
-    } catch (err: any) {
-      console.error("[valuation-manual:calendar]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
   // Commodity prices proxied from Cloudflare Worker (KV-cached).
   // Worker-side: subscriber-base scope — any valid Bearer accepted.
   if (req.method === "GET" && req.url === "/api/commodity-prices") {
@@ -2190,7 +1878,7 @@ async function dispatchRequest(
   }
 
   // Daybreak member read proxied from the Cloudflare Worker (spec §3.4.2).
-  // Worker-side: subscriber-base scope. Guarded the way the valuation reads
+  // Worker-side: subscriber-base scope. Guarded the way the former valuation reads
   // are (assertNonEmpty). Unlike the two proxies above, it KEEPS the Worker's
   // rejection reason — see daybreak/editionClient.ts. No cache.
   // The node-role 403 answers with a code, not assertNonEmpty's sentence
@@ -5054,7 +4742,7 @@ async function dispatchRequest(
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       // Unclaimed passed-over intervals, and what buying them would cost.
       // NULL when there are none — the UI renders nothing at all in that case
-      // (spec §4 A1: no empty state, no "0 missed"). A valuation failure
+      // (spec §4 A1: no empty state, no "0 missed"). No usable spot price
       // degrades this to counts and dates rather than removing it.
       //
       // ⚠ A THROW IS NOT "NOTHING MISSED". This catch used to set `missed =
@@ -5428,84 +5116,6 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "internal_error" }));
       }
     });
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/current") {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const result = await getCurrent();
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-current]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/history")) {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const url = new URL(req.url, "http://localhost");
-      const since = url.searchParams.get("since") ?? undefined;
-      const until = url.searchParams.get("until") ?? undefined;
-      const result = await getHistory(since, until);
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-history]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/inputs") {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const result = await getInputs();
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-inputs]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
     return;
   }
 

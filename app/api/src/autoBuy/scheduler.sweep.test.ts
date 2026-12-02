@@ -9,7 +9,7 @@
 // finding; it is not fixed here.
 //
 // ─── MOCK BOUNDARY ─────────────────────────────────────────────────────────
-// ./coinbaseClient (its five functions), ./valuationClient, ./credentials
+// ./coinbaseClient (its five functions), ../price/btcUsdCache, ./credentials
 // (decrypt, so a case can make it throw) and ../lightning/lnd (as {address},
 // the shape lnd.ts declares). The scheduler, caps, alerts and alertStore are
 // real. vi.mock matches by resolved module, so a later adapter that imports

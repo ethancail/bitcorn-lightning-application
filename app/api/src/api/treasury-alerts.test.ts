@@ -39,8 +39,6 @@ const s = vi.hoisted(() => ({
   dailyLossSats: 0,
   liquidityHealth: [] as any[],
   loopAvailable: { available: true, version: "v0.9" } as any,
-  latestPerMetric: [] as any[],
-  metricKeys: [] as string[],
   // Channel-data freshness fixture, as an AGE in ms rather than an absolute
   // timestamp: Date.now() is real in this suite, so a pinned absolute would
   // drift into staleness as the file's slower cases run. Defaults describe a
@@ -187,11 +185,6 @@ vi.mock("../lightning/channelAcceptor", async (importOriginal) => {
   return { ...actual, getChannelAcceptorHealth: () => ({ ...s.channelGate }) };
 });
 
-vi.mock("../valuation/manualInputStore", () => ({
-  MANUAL_METRIC_KEYS: s.metricKeys,
-  listLatestPerMetric: () => s.latestPerMetric,
-}));
-
 const { getTreasuryAlerts } = await import("./treasury-alerts");
 // The real module: getTreasuryAlerts reads the same in-memory value the sync
 // loop writes. Reset in every beforeEach, so no case inherits a version.
@@ -232,10 +225,6 @@ beforeEach(() => {
   s.dailyLossSats = 0;
   s.liquidityHealth = [];
   s.loopAvailable = { available: true, version: "v0.9" };
-  s.latestPerMetric = [];
-  // In place: the manualInputStore mock captured this array at mock time, so a
-  // reassignment here would leave the module reading the first one forever.
-  s.metricKeys.length = 0;
   s.channelAgeMs = 5_000;
   s.channelRowCount = 3;
   s.nodeInfoAgeMs = 5_000;
@@ -676,7 +665,6 @@ const RULED_HEADINGS: Record<string, string> = {
   SCHEDULER_SIMULATION_MODE: "Rebalance scheduler in simulation mode",
   LOOP_OUT_AVAILABLE: "Loop Out available for critical channels",
   LOOP_NOT_INSTALLED: "Loop unavailable while channels need rebalancing",
-  VALUATION_MANUAL_STALE: "Valuation inputs need attention",
   // Membership-gating pass 10 item 4 (spec T5).
   CHANNEL_GATE_OFFLINE: "Channel gate offline",
   // node-version-alert (R5; spec §(d) treasury heading).
@@ -725,7 +713,6 @@ const SCENARIOS: Record<string, () => void> = {
     s.liquidityHealth = [{ is_active: true, health_classification: "critical" }];
     s.loopAvailable = { available: false, error: "unreachable" };
   },
-  "valuation never entered": () => { s.metricKeys.push("mvrv"); },
   "channel gate stream not open": () => {
     s.channelGate = { applicable: true, stream_open: false, last_predicate_error_at: null };
   },
@@ -739,7 +726,6 @@ function resetState() {
   s.rotationCandidates = []; s.dailyLossSats = 0; s.expansionsToday = 0; s.dailyDeploySats = 0;
   s.env.rebalanceSchedulerEnabled = false; s.env.rebalanceSchedulerDryRun = false;
   s.liquidityHealth = []; s.loopAvailable = { available: true, version: "v0.9" };
-  s.metricKeys.length = 0;
   s.channelPeers = [];
   s.channelGate = { applicable: false, stream_open: false, last_predicate_error_at: null };
   resetLndVersionForTests();
@@ -747,7 +733,8 @@ function resetState() {
 
 describe("SH1/SH2: every alert carries its ruled heading", () => {
   it("the ruled table covers exactly the types the API can emit", () => {
-    expect(emittableTypes().length).toBe(17);
+    // 16 since powerlaw-dca removed VALUATION_MANUAL_STALE with SAGE (R8).
+    expect(emittableTypes().length).toBe(16);
     expect(Object.keys(RULED_HEADINGS).sort()).toEqual(emittableTypes());
   });
 

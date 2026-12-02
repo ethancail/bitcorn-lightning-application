@@ -190,7 +190,8 @@ describe("test 33 — the Daybreak proxy's node-role 403 is a code", () => {
 
   it("scope control: another arc's route on the same assertNonEmpty still returns its existing body", async () => {
     roleState.node = { node_role: "" };
-    const out = await getEdition("/api/valuation/current");
+    // Was /api/valuation/current until powerlaw-dca removed it; the model read uses the same guard.
+    const out = await getEdition("/api/autobuy/model");
     expect(out.status).toBe(403);
     expect(out.body).toEqual({ error: SENTENCE });
   });
