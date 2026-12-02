@@ -150,7 +150,9 @@ export function pairings(file = join(__dirname, "styles.css")): Pairing[] {
     for (const t of Object.keys(T).filter((k) => k.startsWith("--chart-")))
       for (const s of ["--bg", "--bg-1"]) add(`${theme} ${t} as a mark on ${s}`, solid(t), S[s], 3);
     // Valuation ramps, mixed toward --text (components/rampInk.ts).
-    const ramps = [...hexes(read("components/autoBuy/ValuationTab.tsx")), ...hexes(read("components/autoBuy/InputsTab.tsx")), ...hexes(read("components/valuation/YearHeatmap.tsx"))];
+    // powerlaw-dca 9/12: ValuationTab's Z-zone ramp is gone with the zones, so
+    // it is no longer read here.
+    const ramps = [...hexes(read("components/autoBuy/InputsTab.tsx")), ...hexes(read("components/valuation/YearHeatmap.tsx"))];
     for (const c of new Set(ramps)) for (const s of ["--bg", "--bg-1", "--bg-2"]) {
       add(`${theme} ramp ${c} as text on ${s}`, over(resolve(`color-mix(in srgb, ${c}, var(--text) ${T["--ramp-ink"]})`, T), S[s]), S[s], 4.5);
       add(`${theme} ramp ${c} as a mark on ${s}`, over(resolve(`color-mix(in srgb, ${c}, var(--text) ${T["--ramp-mark"]})`, T), S[s]), S[s], 3);
@@ -181,7 +183,12 @@ function mutated(edit: (css: string) => string): string {
 describe("colour round: every token pairing at its ruled ratio, both themes", () => {
   it("covers the ruled pairings", () => {
     // 400 at the colour round (PR 8); a smaller number means a check fell out.
-    expect(pairings().length).toBeGreaterThanOrEqual(400);
+    // 390 since powerlaw-dca 9/12 (402 before it): the Valuation tab's Z-zone
+    // ramp was deleted with the zones. Five of its six colours are still read
+    // from InputsTab; the sixth, #94a3b8, was the tab's alone, and its twelve
+    // pairings (three surfaces × text and mark × two themes) went with it. No
+    // pairing of a colour still on screen was dropped.
+    expect(pairings().length).toBeGreaterThanOrEqual(390);
   });
 
   it("none fails", () => {

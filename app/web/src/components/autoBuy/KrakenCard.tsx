@@ -69,8 +69,8 @@ export function fundsText(status: AutoBuyStatus): string {
   const snap = status.balance_snapshot;
   if (!snap) return "No balance read yet. Press Verify.";
   const asOf = `As of ${new Date(snap.read_at * 1000).toLocaleString()}${snap.stale ? " — may be out of date" : ""}.`;
-  if (!f) return `$${snap.usd_available.toFixed(2)} USD available. Buys left can't be worked out without today's valuation. ${asOf}`;
-  if (f.buys_covered === null) return `$${f.usd_available.toFixed(2)} USD available. The current zone buys nothing. ${asOf}`;
+  if (!f) return `$${snap.usd_available.toFixed(2)} USD available. Buys left can't be worked out without a current Bitcoin price. ${asOf}`;
+  if (f.buys_covered === null) return `$${f.usd_available.toFixed(2)} USD available. Today's tier buys nothing. ${asOf}`;
   return `About ${f.buys_covered} buy${f.buys_covered === 1 ? "" : "s"} left: $${f.usd_available.toFixed(2)} USD available, next buy $${f.next_buy_usd.toFixed(2)}. ${asOf}`;
 }
 
@@ -176,8 +176,9 @@ function DisconnectedState({ status, onRefresh }: Props) {
           </li>
           <li>Paste the API key and private key below and press Connect Kraken. BitCorn checks the key and finds your saved address.</li>
           <li>
-            Set up one recurring ACH deposit in Kraken, covering a full interval of buys at your highest zone
-            multiplier, plus a margin. Each deposit can be withdrawn seven days after it arrives.{" "}
+            {/* powerlaw-dca: the largest tier, not a zone. ⚠ R25: DRAFT copy. */}
+            Set up one recurring ACH deposit in Kraken, covering a full interval of buys at the largest tier
+            (3× your base buy), plus a margin. Each deposit can be withdrawn seven days after it arrives.{" "}
             <HelpLink href={KRAKEN_HELP.recurringAch}>Recurring deposits</HelpLink>
           </li>
         </ol>

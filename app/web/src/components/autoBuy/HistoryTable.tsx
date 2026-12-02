@@ -2,6 +2,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AutoBuyRun } from "../../api/client";
 import { exchangeName, runHoldLabel } from "../../autoBuy/exchangeCopy";
+import { fmtMultiplier, pctOfFairValue } from "../../autoBuy/modelView";
+
+// The table's column count, for the colSpan of its one-cell rows.
+const COLUMNS = 11;
+
+/** A decision column's USD: empty, not "—", on a row with no decision (R24). */
+function decisionUsd(n: number | null | undefined): string {
+  return n != null ? `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "";
+}
 
 const PAGE_SIZE = 25;
 
@@ -105,7 +114,10 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
             <option value="sweep_assigned">Sweep assigned</option>
             <option value="withdraw_placed">Withdraw placed</option>
             <option value="withdraw_confirmed">Withdrawn</option>
+            {/* No longer written (powerlaw-dca); kept so older rows stay findable. */}
             <option value="skipped_stale_data">Skipped (stale)</option>
+            {/* powerlaw-dca R2: the entitlement gate refused a due buy. R25: DRAFT label. */}
+            <option value="skipped_not_entitled">Skipped (not entitled)</option>
             <option value="skipped_zero_multiplier">Skipped (zero)</option>
             <option value="skipped_cap_hit">Skipped (cap)</option>
             <option value="skipped_insufficient_funds">Skipped (funds)</option>
@@ -130,9 +142,13 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
               <tr style={{ textAlign: "left", color: "var(--text-dim)", borderBottom: "1px solid var(--border)" }}>
                 <th style={{ padding: "8px 12px" }}>When</th>
                 <th style={{ padding: "8px 12px" }}>Status</th>
-                <th style={{ padding: "8px 12px" }}>Zone</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Z-Score</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>×</th>
+                {/* powerlaw-dca R24: the decision behind each run. Rows from
+                    before the release have NULLs and show empty cells;
+                    nothing is computed after the fact. R25: DRAFT headers. */}
+                <th style={{ padding: "8px 12px", textAlign: "right" }}>Price</th>
+                <th style={{ padding: "8px 12px", textAlign: "right" }}>Fair value</th>
+                <th style={{ padding: "8px 12px", textAlign: "right" }}>% of fair value</th>
+                <th style={{ padding: "8px 12px", textAlign: "right" }}>Tier</th>
                 <th style={{ padding: "8px 12px", textAlign: "right" }}>Intended USD</th>
                 <th style={{ padding: "8px 12px", textAlign: "right" }}>Filled BTC</th>
                 <th style={{ padding: "8px 12px", textAlign: "right" }}>Filled USD</th>
@@ -142,9 +158,9 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
-                <tr><td colSpan={10} style={{ padding: 16 }}><em className="text-dim">Loading…</em></td></tr>
+                <tr><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">Loading…</em></td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={10} style={{ padding: 16 }}><em className="text-dim">No runs yet.</em></td></tr>
+                <tr><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">No runs yet.</em></td></tr>
               ) : rows.map((r) => (
                 <tr key={r.id} style={{ borderBottom: "1px solid var(--border)" }}>
                   <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>{formatTs(r.scheduled_for)}</td>
@@ -159,9 +175,10 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
                       ) : null;
                     })()}
                   </td>
-                  <td style={{ padding: "8px 12px" }}>{r.zone ?? "—"}</td>
-                  <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.z_score != null ? r.z_score.toFixed(2) : "—"}</td>
-                  <td style={{ padding: "8px 12px", textAlign: "right" }}>{r.multiplier != null ? `${r.multiplier}×` : "—"}</td>
+                  <td data-col="price" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{decisionUsd(r.decision_price_usd)}</td>
+                  <td data-col="fair-value" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{decisionUsd(r.fair_value_usd)}</td>
+                  <td data-col="ratio" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.ratio != null ? pctOfFairValue(r.ratio) : ""}</td>
+                  <td data-col="tier" style={{ padding: "8px 12px", textAlign: "right" }}>{r.multiplier != null ? fmtMultiplier(r.multiplier) : "—"}</td>
                   <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.intended_buy_usd != null ? `$${r.intended_buy_usd.toFixed(2)}` : "—"}</td>
                   <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_btc != null ? r.filled_btc.toFixed(8) : "—"}</td>
                   <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_usd != null ? `$${r.filled_usd.toFixed(2)}` : "—"}</td>
@@ -205,6 +222,8 @@ function StatusBadge({ status }: { status: string }) {
     withdraw_placed:         { label: "WITHDRAWING",       cls: "badge-amber" },
     withdraw_confirmed:      { label: "WITHDRAWN",         cls: "badge-green" },
     skipped_stale_data:      { label: "SKIPPED",           cls: "badge-muted" },
+    // powerlaw-dca R2. R25: DRAFT label.
+    skipped_not_entitled:    { label: "NOT ENTITLED",      cls: "badge-muted" },
     skipped_zero_multiplier: { label: "SKIPPED",           cls: "badge-muted" },
     skipped_cap_hit:         { label: "CAP HIT",           cls: "badge-muted" },
     skipped_insufficient_funds:{ label: "LOW FUNDS",       cls: "badge-muted" },

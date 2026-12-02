@@ -66,7 +66,6 @@ function cfg(over: Record<string, unknown> = {}) {
     enabled: true,
     base_unit_usd: 100,
     frequency: "weekly",
-    zone_multipliers: { extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 },
     currency_preference: "usdc_preferred",
     withdraw_address: "bc1qstub",
     withdraw_address_whitelisted_at: NOW - 10 * WEEK,
@@ -75,19 +74,20 @@ function cfg(over: Record<string, unknown> = {}) {
     paused_reason: null,
     last_run_at: NOW - WEEK,
     next_run_at: NOW + WEEK,
+    cap_warning: null,
     ...over,
   };
 }
 
-/** The whole, nothing withheld: 11 × $100 at 1×. */
+/** The whole, nothing withheld: 11 × $100 at 1×, Bitcoin at 85% of fair value. */
 const MISSED_FULL: AutoBuyMissed = {
   intervals: 11,
   base_unit_usd: 100,
   oldest_slot: NOW - 11 * WEEK,
   newest_slot: NOW - 1 * WEEK,
   multiplier: 1,
-  zone: "fair_value",
-  valuation_updated_at: new Date(NOW * 1000).toISOString(),
+  ratio: 0.85,
+  price_usd: 42500,
   estimated_usd: 1100,
   fits_now: { intervals: 11, estimated_usd: 1100 },
   remainder: null,
@@ -100,22 +100,24 @@ const MISSED_PARTIAL: AutoBuyMissed = {
   remainder: { intervals: 1, estimated_usd: 100, binding_window: "7d" },
 };
 
-/** No valuation: count and slots survive, every amount is null. */
+/** No usable spot price: count and slots survive, every amount is null. */
 const MISSED_DEGRADED: AutoBuyMissed = {
   intervals: 11,
   base_unit_usd: 100,
   oldest_slot: NOW - 11 * WEEK,
   newest_slot: NOW - 1 * WEEK,
   multiplier: null,
-  zone: null,
-  valuation_updated_at: null,
+  ratio: null,
+  price_usd: null,
   estimated_usd: null,
   fits_now: null,
   remainder: null,
 };
 
+const ENTITLED = { entitled: true, scope: "full", expires_at: NOW * 1000 + 86_400_000 };
+
 const status = (missed: AutoBuyMissed | null, over: Record<string, unknown> = {}): AutoBuyStatus =>
-  ({ config: cfg(over), credentials: null, in_flight: [], recent: [], missed, missed_error: null }) as unknown as AutoBuyStatus;
+  ({ config: cfg(over), entitlement: ENTITLED, credentials: null, in_flight: [], recent: [], missed, missed_error: null }) as unknown as AutoBuyStatus;
 
 /**
  * The status-error state: `missed_error` set, `missed` null.
@@ -125,9 +127,8 @@ const status = (missed: AutoBuyMissed | null, over: Record<string, unknown> = {}
  * `missed` at its initialised null, so the two are never both populated.
  */
 const statusWithError = (err: string, over: Record<string, unknown> = {}): AutoBuyStatus =>
-  ({ config: cfg(over), credentials: null, in_flight: [], recent: [], missed: null, missed_error: err }) as unknown as AutoBuyStatus;
+  ({ config: cfg(over), entitlement: ENTITLED, credentials: null, in_flight: [], recent: [], missed: null, missed_error: err }) as unknown as AutoBuyStatus;
 
-const valuation = { z_score: -0.4, zone: "fair_value", price_usd: 60000, updated_at: new Date(NOW * 1000).toISOString() } as any;
 
 // `host` mounts the tab; queries read document.body, because the confirm modal
 // portals there (ruling ll) — a host-scoped "no modal" check would pass vacuously.
@@ -150,11 +151,8 @@ const btn = (text: string): HTMLButtonElement | undefined =>
  * neighbouring panel cannot turn one of these assertions green or red for the
  * wrong reason.
  *
- * ⚠ It was originally introduced for a narrower reason that no longer holds:
- * StrategyTab's summary banner used to render the raw zone token, so a
- * page-wide `not.toContain("fair_value")` failed on copy this arc had not
- * written. Ethan later ruled that banner in, it now renders the label through
- * `zoneLabelFor`, and the page-wide assertion lives in the last describe below.
+ * (It was first introduced because StrategyTab's summary banner rendered a raw
+ * zone token. powerlaw-dca removed the zones and that banner with them.)
  */
 function block(): string {
   const panel = Array.from(document.body.querySelectorAll(".panel")).find(
@@ -194,7 +192,7 @@ afterEach(async () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("the Missed buys block renders real values", () => {
   it("renders the header and B-full verbatim, with the amounts filled in", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     const text = document.body.textContent ?? "";
 
     expect(text).toContain("Missed buys");
@@ -203,22 +201,19 @@ describe("the Missed buys block renders real values", () => {
     expect(text).toContain(
       "11 weekly buys were missed between",
     );
+    // powerlaw-dca: the tier and the ratio behind it (R25: DRAFT copy).
     expect(text).toContain(
-      ". Buying them now would place one order of about $1,100.00 (11 × $100.00 × 1× Fair Value) at today's price. The final amount is set when you confirm.",
+      ". Buying them now would place one order of about $1,100.00 (11 × $100.00 × 1×, Bitcoin at 85% of fair value) at today's price. The final amount is set when you confirm.",
     );
-    // ZONE-LABEL (sixth wave item 8): the LABEL, never the wire token —
-    // asserted over THE BLOCK, for the reason given at `block()`.
-    expect(block()).toContain("Fair Value");
-    expect(block()).not.toContain("fair_value");
   });
 
   it("renders the button (BTN), so the block is actionable — the permitting direction", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     expect(btn("Buy missed intervals")).toBeDefined();
   });
 
   it("renders NOTHING when there are no unclaimed intervals — no empty state, no '0 missed' (A1)", async () => {
-    await render(React.createElement(StrategyTab, { status: status(null), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(null), onRefresh: async () => {} }));
     expect(document.body.textContent ?? "").not.toContain("Missed buys");
     expect(btn("Buy missed intervals")).toBeUndefined();
   });
@@ -226,7 +221,7 @@ describe("the Missed buys block renders real values", () => {
   it("renders the block while enabled = 0 (sixth wave, item 7 — it renders, carrying NS)", async () => {
     await render(React.createElement(StrategyTab, {
       status: status(MISSED_FULL, { enabled: false, paused_reason: "user_paused" }),
-      valuation, onRefresh: async () => {},
+      onRefresh: async () => {},
     }));
     expect(document.body.textContent ?? "").toContain("Missed buys");
   });
@@ -237,7 +232,7 @@ describe("the Missed buys block renders real values", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("the partial offer names the binding window", () => {
   it("renders B-partial with the fitting portion, the remainder, and the 7-day window", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_PARTIAL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_PARTIAL), onRefresh: async () => {} }));
     const text = document.body.textContent ?? "";
 
     expect(text).toContain(
@@ -253,7 +248,7 @@ describe("the partial offer names the binding window", () => {
       ...MISSED_PARTIAL,
       remainder: { intervals: 1, estimated_usd: 100, binding_window: "30d" },
     };
-    await render(React.createElement(StrategyTab, { status: status(thirty), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(thirty), onRefresh: async () => {} }));
     expect(document.body.textContent ?? "").toContain("fit within this 30-day limit");
   });
 });
@@ -261,9 +256,9 @@ describe("the partial offer names the binding window", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // B-degraded — the state the customer's node was actually in.
 // ─────────────────────────────────────────────────────────────────────────────
-describe("the degraded body renders when the valuation is null", () => {
+describe("the degraded body renders without a usable spot price", () => {
   it("states count and dates, claims NO amount and NO cause (B-degraded verbatim)", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_DEGRADED), valuation: null, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_DEGRADED), onRefresh: async () => {} }));
     const text = document.body.textContent ?? "";
 
     expect(text).toContain("Missed buys");
@@ -274,13 +269,13 @@ describe("the degraded body renders when the valuation is null", () => {
   });
 
   it("offers NO button in the degraded state — nothing claims a number the code does not have", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_DEGRADED), valuation: null, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_DEGRADED), onRefresh: async () => {} }));
     expect(btn("Buy missed intervals")).toBeUndefined();
   });
 
   // ⚠ B-degraded's "see the notice above" REFERENT is proven in
   // AutoBuy.valuationNotice.test.tsx, not here. The notice is the PAGE's
-  // banner (AutoBuy.tsx), so rendering StrategyTab alone can never show it —
+  // price notice (AutoBuy.tsx), so rendering StrategyTab alone can never show it —
   // a check written at this level would have been vacuous whichever way the
   // gate was set. The pointer and its referent live on different components
   // and the test that proves they meet has to render both.
@@ -291,7 +286,7 @@ describe("the degraded body renders when the valuation is null", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("the confirm modal's challenge is the two-decimal amount, and it GATES", () => {
   it("shows the FORMATTED amount as a row value and demands the BARE two-decimal target", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     const text = document.body.textContent ?? "";
 
@@ -306,14 +301,14 @@ describe("the confirm modal's challenge is the two-decimal amount, and it GATES"
   });
 
   it("the target is a NON-EMPTY two-decimal form — an empty challenge would pass a weaker test", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     const label = document.body.querySelector("label[for='action-confirm-challenge']");
     expect(label?.textContent).toBe("Type 1100.00 to confirm");
   });
 
   it("GATES: the confirm button is disabled until the exact target is typed", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
 
     const confirm = btn("Buy now")!;
@@ -333,7 +328,7 @@ describe("the confirm modal's challenge is the two-decimal amount, and it GATES"
   });
 
   it("and the gate is load-bearing: no request goes out until the challenge is satisfied", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
 
     const input = document.body.querySelector("#action-confirm-challenge") as HTMLInputElement;
@@ -348,7 +343,7 @@ describe("the confirm modal's challenge is the two-decimal amount, and it GATES"
   });
 
   it("the PARTIAL modal challenges on the fitting portion, not the whole", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_PARTIAL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_PARTIAL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     const text = document.body.textContent ?? "";
 
@@ -374,7 +369,7 @@ const catchUpTarget = (m: AutoBuyMissed): string => (m.fits_now?.estimated_usd ?
 /** Drive the block to a refusal and return the block's text. */
 async function refuse(body: unknown, missed: AutoBuyMissed = MISSED_FULL): Promise<string> {
   stub.catchUpAutoBuy.mockRejectedValue(Object.assign(new Error("refused"), { body }));
-  await render(React.createElement(StrategyTab, { status: status(missed), valuation, onRefresh: async () => {} }));
+  await render(React.createElement(StrategyTab, { status: status(missed), onRefresh: async () => {} }));
   await click(btn("Buy missed intervals")!);
   const input = document.body.querySelector("#action-confirm-challenge") as HTMLInputElement;
   await type(input, catchUpTarget(missed));
@@ -456,12 +451,74 @@ describe("R-bal · both currencies considered", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// powerlaw-dca R22 — the two new refusals, and zero_multiplier's tier wording.
+// ⚠ R25: the strings pinned here are DRAFT copy awaiting Ethan's review.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("powerlaw-dca refusals", () => {
+  it("not_entitled · payment_scope", async () => {
+    expect(await refuse({ error: "not_entitled", reason: "payment_scope" })).toContain(
+      "Not placed: Auto-Buy buys only while this node's membership is paid. Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("not_entitled · no_token", async () => {
+    expect(await refuse({ error: "not_entitled", reason: "no_token" })).toContain(
+      "Not placed: this node has no subscription token yet. Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("not_entitled · expired", async () => {
+    expect(await refuse({ error: "not_entitled", reason: "expired" })).toContain(
+      "Not placed: this node's subscription token has expired. Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("not_entitled with an unknown reason takes the generic frame", async () => {
+    expect(await refuse({ error: "not_entitled", reason: "something_new" })).toContain(
+      "Not placed (not_entitled). Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("price_unavailable words the price's age and the limit from the FIELDS", async () => {
+    expect(await refuse({ error: "price_unavailable", price: { age_minutes: 42, limit_minutes: 15 } })).toContain(
+      "Not placed: the latest Bitcoin price is 42 minutes old, and a buy needs one from the last 15 minutes. Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("price_unavailable with no price ever fetched", async () => {
+    expect(await refuse({ error: "price_unavailable", price: { age_minutes: null, limit_minutes: 15 } })).toContain(
+      "Not placed: no Bitcoin price has been fetched yet, and a buy needs one from the last 15 minutes. Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("price_unavailable WITHOUT the price field takes the generic frame — the branch is guarded", async () => {
+    expect(await refuse({ error: "price_unavailable" })).toContain(
+      "Not placed (price_unavailable). Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+
+  it("zero_multiplier speaks of the tier and fair value, not a zone", async () => {
+    const text = await refuse({ error: "zero_multiplier", reason: "ratio=3.2000" });
+    expect(text).toContain(
+      "Not placed: Bitcoin's price is now so far above fair value that its tier is 0×, so there is nothing to buy. Nothing was bought; the missed intervals are still listed.",
+    );
+    expect(text).not.toContain("zone");
+  });
+
+  it("the retired valuation_stale refusal is no longer worded — it takes the frame", async () => {
+    expect(await refuse({ error: "valuation_stale", staleness: { threshold_hours: 48, age_hours: 50 } })).toContain(
+      "Not placed (valuation_stale). Nothing was bought; the missed intervals are still listed.",
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // The cadence word is READ, not assumed.
 // ─────────────────────────────────────────────────────────────────────────────
 describe("the frequency is interpolated, not hardcoded weekly", () => {
   it("a daily config says daily — and does NOT say weekly", async () => {
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL, { frequency: "daily" }), valuation, onRefresh: async () => {},
+      status: status(MISSED_FULL, { frequency: "daily" }), onRefresh: async () => {},
     }));
     // Assert the WORD, both directions: the positive alone would pass a render
     // that said "daily weekly", the negative alone would pass an empty block.
@@ -471,14 +528,14 @@ describe("the frequency is interpolated, not hardcoded weekly", () => {
 
   it("a monthly config says monthly", async () => {
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL, { frequency: "monthly" }), valuation, onRefresh: async () => {},
+      status: status(MISSED_FULL, { frequency: "monthly" }), onRefresh: async () => {},
     }));
     expect(block()).toContain("11 monthly buys were missed between");
   });
 
   it("the DEGRADED body reads the cadence too — both bodies share one lead", async () => {
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_DEGRADED, { frequency: "biweekly" }), valuation: null, onRefresh: async () => {},
+      status: status(MISSED_DEGRADED, { frequency: "biweekly" }), onRefresh: async () => {},
     }));
     expect(block()).toContain("11 biweekly buys were missed between");
     expect(block()).toContain("The amount can't be calculated right now — see the notice above.");
@@ -517,44 +574,44 @@ const TWO_FIT_OF_THREE: AutoBuyMissed = {
 
 describe("singular and plural both render correctly", () => {
   it("one missed interval: singular noun and verb in the lead", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), onRefresh: async () => {} }));
     expect(block()).toContain("1 weekly buy was missed between");
   });
 
   it("one missed interval: the modal title is singular", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     expect(document.body.textContent ?? "").toContain("Buy 1 missed interval?");
     expect(document.body.textContent ?? "").not.toContain("Buy 1 missed intervals?");
   });
 
   it("many missed intervals: the modal title stays plural — the other direction", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     expect(document.body.textContent ?? "").toContain("Buy 11 missed intervals?");
   });
 
   it("one of three fits: the verb agrees with the ONE, and the remainder is plural", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_FITS_OF_THREE), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(ONE_FITS_OF_THREE), onRefresh: async () => {} }));
     expect(block()).toContain("1 of 3 missed buys fits within this 7-day limit: about $100.00.");
     expect(block()).toContain("2 missed buys (about $200.00) remain and can be bought once the limit frees up.");
   });
 
   it("two of three fit: plural verb, singular remainder — both inflections in one render", async () => {
-    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
     expect(block()).toContain("2 of 3 missed buys fit within this 7-day limit: about $200.00.");
     expect(block()).toContain("1 missed buy (about $100.00) remains and can be bought once the limit frees up.");
   });
 
   it("the partial modal inflects its remainder sentence too", async () => {
-    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     expect(document.body.textContent ?? "").toContain("1 missed buy remains and can be bought once the limit frees up.");
   });
 
   it("the success toast inflects its remainder clause", async () => {
     stub.catchUpAutoBuy.mockResolvedValue({ ok: true, intervals: 2, usd: 200, remainder_intervals: 1 });
-    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
     await click(btn("Buy missed intervals")!);
     const input = document.body.querySelector("#action-confirm-challenge") as HTMLInputElement;
     await type(input, "200.00");
@@ -564,16 +621,18 @@ describe("singular and plural both render correctly", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The zone LABEL, everywhere on this tab — not only inside the block.
+// powerlaw-dca R24: no zone, no Z-score, anywhere on this tab.
 // ─────────────────────────────────────────────────────────────────────────────
-describe("no raw zone token survives anywhere on the Strategy tab", () => {
-  it("the summary banner one panel above the block reads the label too", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), valuation, onRefresh: async () => {} }));
+describe("no zone survives anywhere on the Strategy tab", () => {
+  it("the tab words the tier and the ratio, and nothing of the zones", async () => {
+    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
     const text = document.body.textContent ?? "";
-    expect(text).toContain("Fair Value");
-    // Page-wide now: the block was already correct, the pre-existing summary
-    // banner one panel above it was not.
-    expect(text).not.toContain("fair_value");
+    // Permitting: the tab did render the ratio…
+    expect(text).toContain("85% of fair value");
+    // …and none of the retired vocabulary.
+    for (const gone of ["Fair Value", "fair_value", "Z-score", "Z-Score", "zone", "Zone", "Extreme Buy", "Multipliers"]) {
+      expect(text, gone).not.toContain(gone);
+    }
   });
 });
 
@@ -592,22 +651,22 @@ describe("B-error · the block renders when the summary could not be computed", 
   it("renders the header AND B-error's body when missed_error is set and missed is null", async () => {
     await render(React.createElement(StrategyTab, {
       status: statusWithError("computeMissedSummary failed: boom"),
-      valuation, onRefresh: async () => {},
+      onRefresh: async () => {},
     }));
     expect(block()).toContain("Missed buys");
     expect(block()).toContain("Missed buys can't be shown right now.");
   });
 
   it("asserts NO cause and points at NO notice — deliberately unlike B-degraded", async () => {
-    // B-degraded says "see the notice above" because the page HAS a valuation
-    // banner to point at. Here the cause is a server-side throw with no
+    // B-degraded says "see the notice above" because the page HAS a price
+    // notice to point at. Here the cause is a server-side throw with no
     // member-facing surface, so a pointer would point at nothing — the exact
     // defect the tenth wave found in B-degraded before the banner's gate was
     // widened. Paired with the positive assertion above, so this cannot pass
     // on an empty render.
     const text = await (async () => {
       await render(React.createElement(StrategyTab, {
-        status: statusWithError("boom"), valuation, onRefresh: async () => {},
+        status: statusWithError("boom"), onRefresh: async () => {},
       }));
       return block();
     })();
@@ -621,7 +680,7 @@ describe("B-error · the block renders when the summary could not be computed", 
 
   it("offers no count, no dates, no button and no modal — `missed` is null, so there is nothing else to say", async () => {
     await render(React.createElement(StrategyTab, {
-      status: statusWithError("boom"), valuation, onRefresh: async () => {},
+      status: statusWithError("boom"), onRefresh: async () => {},
     }));
     expect(btn("Buy missed intervals")).toBeUndefined();
     expect(block()).not.toContain("were missed between");
@@ -636,7 +695,7 @@ describe("B-error · the mount change did not break the other two states", () =>
     // that matters — deltas/2026-09-02-farmer-loop-copy-arc-deltas.md, where
     // collapsing a discriminator left every refusal-direction test green.
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL), valuation, onRefresh: async () => {},
+      status: status(MISSED_FULL), onRefresh: async () => {},
     }));
     expect(block()).toContain("11 weekly buys were missed between");
     expect(block()).toContain("Buying them now would place one order of about $1,100.00");
@@ -646,7 +705,7 @@ describe("B-error · the mount change did not break the other two states", () =>
 
   it("the DEGRADED state is still distinct from the error state — three bodies, not two", async () => {
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_DEGRADED), valuation: null, onRefresh: async () => {},
+      status: status(MISSED_DEGRADED), onRefresh: async () => {},
     }));
     expect(block()).toContain("The amount can't be calculated right now — see the notice above.");
     expect(block()).not.toContain("Missed buys can't be shown right now.");
@@ -654,7 +713,7 @@ describe("B-error · the mount change did not break the other two states", () =>
 
   it("nothing missed and no error still renders NOTHING — no empty state, no '0 missed'", async () => {
     await render(React.createElement(StrategyTab, {
-      status: status(null), valuation, onRefresh: async () => {},
+      status: status(null), onRefresh: async () => {},
     }));
     expect(document.body.textContent ?? "").not.toContain("Missed buys");
     expect(block()).toBe("");
@@ -671,7 +730,7 @@ describe("NS still reaches the member after the dead arm is removed", () => {
     }));
     await render(React.createElement(StrategyTab, {
       status: status(MISSED_FULL, { enabled: false, paused_reason: "user_paused" }),
-      valuation, onRefresh: async () => {},
+      onRefresh: async () => {},
     }));
     await click(btn("Buy missed intervals")!);
     const input = document.body.querySelector("#action-confirm-challenge") as HTMLInputElement;
@@ -689,7 +748,7 @@ describe("NS still reaches the member after the dead arm is removed", () => {
       body: { error: "not_schedulable", reason: "env_kill_switch" },
     }));
     await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL, { paused_reason: null }), valuation, onRefresh: async () => {},
+      status: status(MISSED_FULL, { paused_reason: null }), onRefresh: async () => {},
     }));
     await click(btn("Buy missed intervals")!);
     const input = document.body.querySelector("#action-confirm-challenge") as HTMLInputElement;

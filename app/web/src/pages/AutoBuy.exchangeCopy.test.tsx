@@ -9,7 +9,6 @@ import React from "react";
 
 const config = (over: Record<string, unknown>) => ({
   enabled: true, base_unit_usd: 100, frequency: "weekly",
-  zone_multipliers: { extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 },
   currency_preference: "usd_only", withdraw_address: "bc1qstub", withdraw_address_whitelisted_at: 1,
   sweep_day_of_week: 0, consecutive_failures: 0, paused_reason: null, last_run_at: null, next_run_at: null,
   ...over,
@@ -17,7 +16,8 @@ const config = (over: Record<string, unknown>) => ({
 
 const stub = vi.hoisted(() => ({
   getAutoBuyStatus: vi.fn(),
-  getValuationCurrent: vi.fn(),
+  // powerlaw-dca: the model route replaced the valuation read.
+  getAutoBuyModel: vi.fn(),
   getAutoBuyAlerts: vi.fn(async () => []),
   getAutoBuyHistory: vi.fn(async () => ({ rows: [], total: 0, limit: 25, offset: 0 })),
 }));
@@ -37,7 +37,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  stub.getValuationCurrent.mockRejectedValue(Object.assign(new Error("worker unreachable"), { code: "worker_unreachable", status: 502 }));
+  stub.getAutoBuyModel.mockRejectedValue(Object.assign(new Error("down"), { status: 500 }));
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
