@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.43"
+version: "1.18.44"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  Simpler confirmation dialogs and payment window, a fix for pages too wide on phones, safer database updates, safer handling of bad settings, and no more 'suspicious sign-in' warning when you connect a wallet.
+  Auto-Buy can now use Kraken as well as Coinbase, for farms Coinbase Business won't take. For Coinbase users, nothing changes except clearer pause messages.
