@@ -468,6 +468,68 @@ describe("P · parsing the documented responses", () => {
     });
   });
 
+  it("P9b List Funding Withdrawals: the live empty answer {} (E10, 2026-12-03) is an empty page, not bad_response", async () => {
+    // Live, E10: an account with no withdrawals answered HTTP 200 with the body {}.
+    // The schema lists withdrawals and next_cursor with no required: list.
+    responder = () => json({});
+    expect(await krakenListWithdrawals(auth)).toEqual({ ok: true, warnings: [], withdrawals: [], nextCursor: null });
+  });
+
+  it("P9c List Funding Withdrawals: Kraken's documented two-item example (ids, address ids, method ids and the cursor replaced by fixtures)", async () => {
+    const ID_1 = `FTfixA1-${"a".repeat(21)}1`;
+    const ID_2 = `FTfixB2-${"b".repeat(21)}2`;
+    const METHOD_1 = "00000000-0000-4000-8000-000000000001";
+    const METHOD_2 = "00000000-0000-4000-8000-000000000002";
+    const ADDR_1 = "ABFIXT1-AAAAA-BBBBB1";
+    const ADDR_2 = "ABFIXT2-CCCCC-DDDDD2";
+    responder = () => json({
+      withdrawals: [
+        {
+          withdrawal_id: ID_1,
+          amount: { asset: { class: "currency", name: "USDC" }, amount: "4.00000000" },
+          fee: { asset: { class: "currency", name: "USDC" }, amount: "1.00000000" },
+          method_id: METHOD_1,
+          status: "pending",
+          create_time: "2026-08-12T10:10:30Z",
+          address_id: ADDR_1,
+        },
+        {
+          withdrawal_id: ID_2,
+          amount: { asset: { class: "tokenized_asset", name: "TSLAx" }, amount: "1.30000000" },
+          fee: { asset: { class: "tokenized_asset", name: "TSLAx" }, amount: "0.01300000" },
+          method_id: METHOD_2,
+          status: "pending",
+          create_time: "2026-08-12T10:07:04Z",
+          address_id: ADDR_2,
+        },
+      ],
+      next_cursor: "FIXTURE-CURSOR-1",
+    });
+    expect(await krakenListWithdrawals(auth)).toEqual({
+      ok: true, warnings: [], nextCursor: "FIXTURE-CURSOR-1",
+      withdrawals: [
+        { withdrawalId: ID_1, status: "pending", amount: 4, fee: 1, methodId: METHOD_1, addressId: ADDR_1, createTime: "2026-08-12T10:10:30Z", txHash: null },
+        { withdrawalId: ID_2, status: "pending", amount: 1.3, fee: 0.013, methodId: METHOD_2, addressId: ADDR_2, createTime: "2026-08-12T10:07:04Z", txHash: null },
+      ],
+    });
+  });
+
+  it("P9d List Funding Withdrawals fails closed: only the exact {} is an empty page; every other shape without a withdrawals array is bad_response", async () => {
+    const shapes: unknown[] = [
+      { withdrawals: null },
+      { withdrawals: {} },
+      { next_cursor: "C" },
+      { result: { withdrawals: [] } },
+      { error: [] },
+      { withdrawals: [{}] },
+    ];
+    for (const body of shapes) {
+      responder = () => json(body);
+      const r = await krakenListWithdrawals(auth);
+      expect(r, JSON.stringify(body)).toMatchObject({ ok: false, kind: "bad_response", detail: expect.stringMatching(/^missing or malformed: withdrawals/) });
+    }
+  });
+
   it("P10 amounts are fixed-decimal strings, never exponent notation", () => {
     expect(fixedAmount(1e-7, 8)).toBe("0.00000010");
     expect(fixedAmount(0.00000001, 8)).toBe("0.00000001");
