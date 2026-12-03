@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P4a: the Kraken adapter (krakenProvider.ts), exchange.ts's
 // static branch, and the Kraken classifier.
 //
