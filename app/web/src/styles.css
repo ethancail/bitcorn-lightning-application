@@ -1554,6 +1554,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: var(--radius-full); }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+.tab-bar::-webkit-scrollbar { display: none; }
 
 /* ─── Pulse dot ────────────────────────────────────────────────── */
 .pulse-dot {
