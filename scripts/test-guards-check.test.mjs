@@ -220,9 +220,9 @@ const DATA = [
   'const t = tree({ "app/web/src/styles.css": "", "app/web/src/a.test.ts": READER, [`${dir}/styleRules.testutil.ts`]: "" });',
   'const matcher = "toMatchSnapshot";',
   "const re = /styles\\.css|styleRules\\.testutil/;",
-  // A helper that is not an fs read is not a read: the brief's rule counts only the forms in R1-R4.
-  "const helper = cssRules(`font.css`);",
   'const own = readFileSync("app/web/src/styleRules.testutil.ts", "utf8");',
+  'const title = describe("no face is named outside font.css", () => {});',
+  'const offenders = walk(SRC, (n) => n.endsWith(".css"));',
   "const C = () => <>{children}</>;",
   "",
 ].join("\n");
@@ -267,6 +267,29 @@ test("R3: an fs read whose argument names a .css file is a read", () => {
   ]) {
     assert.deepEqual(kindsOf(text), [".css read"], text);
   }
+});
+
+test("R5: a helper read of a .css file is a read: read*, *css*, join and resolve calls", () => {
+  for (const text of [
+    // starts with "read" (logoTheme, fonts.guard)
+    'style.textContent = read("styles.css");',
+    "const raw = readCss(`font.css`);",
+    // contains "css"
+    'const rules = cssRules("src/styles.css");',
+    'const sheet = loadCSS("./font.css");',
+    // join (colourContrast, rootSize)
+    'export function pairings(file = join(__dirname, "styles.css")) {}',
+    'const f = path.join(dir, "planted.css");',
+    // resolve
+    'const f = resolve(__dirname, "../styles.css");',
+    'const f = path.resolve("font.css");',
+  ]) {
+    assert.deepEqual(kindsOf(text), [".css read"], text);
+  }
+  // fonts.guard's form: one string inside two read calls is one read.
+  assert.deepEqual(kindsOf('const hits = facesNamed(read(join(SRC, "font.css")));'), [".css read"]);
+  // A styleRules.testutil string in a helper read is not an import.
+  assert.deepEqual(kindsOf('const src = read("styleRules.testutil.ts");'), []);
 });
 
 test("R4: a snapshot matcher named in code is a read, every matcher", () => {

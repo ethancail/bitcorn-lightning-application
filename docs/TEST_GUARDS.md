@@ -46,14 +46,18 @@ checklist below, which is what a capture reviewer reads before looking at the sc
   - an import of `styleRules.testutil`: the specifier of an `import`, `export … from`, `require()` or
     `import()`;
   - a `.css` file read: the specifier of one of those imports (`?raw` and other `?` suffixes included),
-    or a string in the arguments of an fs read call (`readFile`, `readFileSync`, `createReadStream`,
-    `open`, `openSync`).
+    or a string anywhere in the arguments of
+    - an fs read call: `readFile`, `readFileSync`, `createReadStream`, `open`, `openSync`;
+    - a helper read (ruled 2026-12-03, workflow-app arc chat): a call whose name starts with `read`
+      (`read("styles.css")`), contains `css` in any case (`cssRules(…)`, `loadCSS(…)`), or is `join` or
+      `resolve` (`path.join` and `path.resolve` included, so `join(__dirname, "styles.css")` counts).
 
 The checker tokenizes the file, so it tells a read from data. The same names sitting in an array, an
 object, a fixture text, a regex or any other call are data and pass. A read counts when the line of its
-string, or of the loader or reader's name, is an added line. **Not seen:** a `.css` path handed to a
-local helper (`read("styles.css")`) or held in a variable and read elsewhere (`const f = join(dir,
-"x.css"); readFileSync(f)`). **Fail-closed:** a file the tokenizer cannot parse (an unterminated string,
+string, or of the loader or reader's name, is an added line. **Not seen:** a `.css` path that only a
+variable carries into the read (`const f = "x.css"; load(f)`), or one built without a `.css` literal.
+**Seen though not a read:** a `.css` label passed to a `*css*` helper that reads nothing
+(`cssSizes(rules, "planted.css")`). **Fail-closed:** a file the tokenizer cannot parse (an unterminated string,
 template, comment or regex, or unbalanced brackets, as an apostrophe in JSX text can cause) is scanned
 line by line instead, and every match on an added line counts, whether data or read.
 - an untagged test file is not in `scripts/test-guards-frozen.txt`;

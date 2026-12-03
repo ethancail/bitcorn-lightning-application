@@ -77,8 +77,9 @@ export function parseFrozen(text) {
 
 // What a test READS, told from what it merely holds as DATA. A string naming a .css file or
 // styleRules.testutil counts only as the specifier of an import, export-from, require() or import(),
-// or (for .css) inside the arguments of an fs read call; a snapshot matcher counts wherever it is named
-// in code. The same string sitting in an array, an object, a fixture text or any other call is data.
+// or (for .css) inside the arguments of an fs read call or a helper read (cssReader); a snapshot matcher
+// counts wherever it is named in code. The same string sitting in an array, an object, a fixture text or
+// any other call is data.
 // Fail-closed: a file the tokenizer cannot parse falls back to FALLBACK_PATTERNS, where every match on
 // an added line counts as a read.
 const SNAPSHOT_MATCHERS = new Set([
@@ -90,6 +91,14 @@ const SNAPSHOT_MATCHERS = new Set([
 ]);
 const MODULE_LOADERS = new Set(["require", "import"]);
 const FS_READS = new Set(["readFile", "readFileSync", "createReadStream", "open", "openSync"]);
+// Helper reads too (ruled 2026-12-03, workflow-app arc chat): a call whose name starts with "read",
+// contains "css", or is join or resolve (path.join and path.resolve included).
+const READ_PREFIX = /^read/;
+const CSS_NAME = /css/i;
+const PATH_BUILDERS = new Set(["join", "resolve"]);
+function cssReader(name) {
+  return FS_READS.has(name) || READ_PREFIX.test(name) || CSS_NAME.test(name) || PATH_BUILDERS.has(name);
+}
 const STYLE_RULES_SPEC = /styleRules\.testutil(\.[cm]?[jt]sx?)?$/;
 const CSS_SPEC = /\.css(\?[\w&=-]*)?$/;
 const KIND_STYLE = "styleRules.testutil import";
@@ -276,9 +285,10 @@ export function readSites(toks) {
       if (kind) add(kind, k, toks[k - 1].line);
       continue;
     }
-    // require(…) · import(…) · readFileSync(…) and the other fs reads: every string in the arguments.
+    // require(…) · import(…) · readFileSync(…), the other fs reads and the helper reads: every string
+    // in the arguments.
     const loader = tk.t === "name" && MODULE_LOADERS.has(tk.v);
-    const reader = tk.t === "name" && FS_READS.has(tk.v);
+    const reader = tk.t === "name" && cssReader(tk.v);
     if ((loader || reader) && toks[k + 1]?.t === "punct" && toks[k + 1].v === "(") {
       const end = closeParen(toks, k + 1);
       for (let a = k + 2; a < end; a++) {
