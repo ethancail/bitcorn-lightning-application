@@ -149,7 +149,7 @@ export default function AutoBuy() {
       {/* Active failure alerts — persistent across all tabs (spec §4b). */}
       <AutoBuyAlertBanner alerts={bannerAlerts} onDismiss={handleDismissAlert} />
 
-      <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)" }}>
+      <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)", overflowX: "auto" }}>
         {(["valuation", "strategy", "alerts"] as TabId[]).map((t) => (
           <button
             key={t}
@@ -167,6 +167,8 @@ export default function AutoBuy() {
               display: "flex",
               alignItems: "center",
               gap: 6,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             {t === "valuation" ? "Valuation Chart" : t === "strategy" ? "DCA Strategy" : "Alerts"}

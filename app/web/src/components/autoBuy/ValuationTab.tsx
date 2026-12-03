@@ -14,6 +14,7 @@ import {
   boundPct,
   fmtMultiplier,
   inTier,
+  isMembershipInactive,
   largestMultiplier,
   pctOfFairValue,
   thisBuyCard,
@@ -106,7 +107,9 @@ export default function ValuationTab({ model, status }: Props) {
       {ratio != null && mult != null && (
         <p data-testid="model-sentence" style={{ marginTop: 0, marginBottom: 16 }}>
           Bitcoin is at {pctOfFairValue(ratio)} of fair value.{" "}
-          {mult === 0
+          {isMembershipInactive(status?.entitlement)
+            ? "Auto-Buy is paused while the membership is inactive."
+            : mult === 0
             ? "At this tier Auto-Buy buys nothing."
             : today.next_buy_usd != null
               ? `Each buy is ${fmtMultiplier(mult)} your base amount: ${fmtUsd(today.next_buy_usd)}.`

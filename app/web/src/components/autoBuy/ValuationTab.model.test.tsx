@@ -245,6 +245,17 @@ describe("item 3: an inactive membership pauses the This-buy card", () => {
     expect(byId("model-next-buy")).toBe("Paused");
   });
 
+  it("not entitled: no buy amount in the model sentence or the This-buy card", async () => {
+    await render(model(50_000, { next_buy_usd: 1234 }), { ...status(), entitlement: LAPSED } as unknown as AutoBuyStatus);
+    const sentence = byId("model-sentence");
+    expect(sentence).toContain("Auto-Buy is paused while the membership is inactive.");
+    for (const shown of [sentence, byId("model-next-buy"), byId("model-next-buy-sub")]) {
+      expect(shown).not.toContain("$");
+      expect(shown).not.toContain("1,234");
+      expect(shown).not.toContain("base amount");
+    }
+  });
+
   it("NEGATIVE CONTROL — entitled: the served amount and tier", async () => {
     await render(model(50_000));
     expect(byId("model-next-buy")).toBe("$100.00");
