@@ -1,3 +1,4 @@
+// guards: money, protocol
 // kraken-autobuy P4c: the Kraken path's failure behaviour, through the REAL
 // runTick / runCatchUp, exchange.ts, krakenProvider.ts and krakenClient.ts.
 // Stubbed: global fetch (Kraken, routed by path, overridable per case), the

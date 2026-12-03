@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Route-level tests for GET /api/daybreak/edition — the member-reachable proxy
 // in front of the Worker's GET /daybreak/edition (spec §3.4.2, first tests 31 and 33,
 // bitcorn-research specs/2026-09-21-bitcorn-daybreak-spec.md).

@@ -1,3 +1,4 @@
+// guards: trust
 // The entitlement read (powerlaw-dca R2, R18): full scope, more than 60 s to
 // expiry, from the injected db, with no network call.
 //

@@ -1,3 +1,4 @@
+// guards: consent-text
 // The Auto-Buy page's two notices (powerlaw-dca): the PRICE notice, which is
 // what B-degraded's "see the notice above" points at, and the R16 ENTITLEMENT
 // notice, which tells a lapsed member why Auto-Buy is not buying.

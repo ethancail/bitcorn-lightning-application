@@ -1,3 +1,4 @@
+// guards: integrity
 // powerlaw-dca R11/R20: one AUTOBUY_PRICE_UNAVAILABLE per outage episode,
 // bounded by resolved_at, including across a dismissal. The other new types
 // keep the store's create-after-dismissal rule.

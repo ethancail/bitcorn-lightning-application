@@ -1,3 +1,4 @@
+// guards: money, protocol
 // Wiring coverage for getTreasuryAlerts()'s LND-fault path.
 //
 // ⚠ THIS FILE WAS WRITTEN AGAINST THE UNMODIFIED FUNCTION FIRST, TO PIN THE

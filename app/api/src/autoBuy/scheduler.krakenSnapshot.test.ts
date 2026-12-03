@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P5: the balance snapshot and the low-funds warning, through
 // the REAL runTick, exchange.ts, krakenProvider.ts and krakenClient.ts.
 // Stubbed: global fetch (Kraken, routed by path, overridable), the valuation,

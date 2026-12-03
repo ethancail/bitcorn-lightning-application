@@ -1,3 +1,4 @@
+// guards: integrity
 // The Daybreak Editor, rendered — spec §3.4.5 (bitcorn-research,
 // specs/2026-09-21-bitcorn-daybreak-spec.md), first tests 80, 81, 82, 85, 86
 // and the screen halves of 73 and 76.

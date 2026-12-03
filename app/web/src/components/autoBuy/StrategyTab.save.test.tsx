@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // powerlaw-dca R13: the Strategy form saves the base amount, the schedule and
 // the currency preference — and NO multipliers. The API refuses a body that
 // carries zone_multipliers (400 multipliers_fixed), so a form that still sent

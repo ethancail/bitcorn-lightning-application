@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P2: HistoryTable shows the hold end the API reports per run
 // (spec §3 P2, ruling S2), not a web mirror of the scheduler's constant.
 //

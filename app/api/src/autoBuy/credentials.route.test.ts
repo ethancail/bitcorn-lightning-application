@@ -1,3 +1,4 @@
+// guards: trust
 // P0 Suite C — characterization of the credential routes (index.ts
 // POST/DELETE /api/autobuy/credentials, POST /api/autobuy/credentials/verify)
 // and the /enable counter reset (S6), driven through the real handleRequest.

@@ -1,3 +1,4 @@
+// guards: money
 // P0 Suite B — characterization of the scheduler's hold, sweep and withdraw
 // poll (scheduler.ts:951-1156), the failure-counter reset site (:1120), and the
 // silent paths (S5).

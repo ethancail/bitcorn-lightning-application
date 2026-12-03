@@ -1,3 +1,4 @@
+// guards: money
 // powerlaw-dca routes: GET /api/autobuy/model (S4), PATCH /api/autobuy/config
 // refusing multipliers (R13, spec §9 item 4) with the pace-aware cap warning
 // (R4, R21), and what status and history serve (R16, R24).

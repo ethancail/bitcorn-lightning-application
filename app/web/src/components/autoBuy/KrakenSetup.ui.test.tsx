@@ -1,3 +1,4 @@
+// guards: consent-text, trust
 // kraken-autobuy P4e: the provider choice, the Kraken card, and the enable gate.
 //
 // The REAL api functions in client.ts run, against a stubbed global fetch: no

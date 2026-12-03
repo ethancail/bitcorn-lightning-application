@@ -1,3 +1,4 @@
+// guards: money
 // powerlaw-dca spec §2 and §9 item 1: Cael's five vectors, the check value
 // and the five tier boundaries, each asserted exactly.
 //

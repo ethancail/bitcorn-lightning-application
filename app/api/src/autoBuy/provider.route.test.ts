@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // kraken-autobuy P4b: POST /api/autobuy/provider (the switch and D2's drain
 // guard, rulings D-P4-2/-4/-7; the key removal on a switch to Kraken, ruling
 // RB1) and POST /api/autobuy/enable on the ACTIVE

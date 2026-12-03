@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P6: each alert's Kraken text, as Ethan approved it (E4, with
 // his edits (a)–(c)), pinned verbatim. An alert raised on Kraken carries
 // provider "kraken" in its context (D-P6-1); one without a provider is

@@ -1,3 +1,4 @@
+// guards: integrity
 // kraken-autobuy P2, migrations 084–088 (Slice 1 spec §3 P2; rulings S1–S4).
 //
 //   084 autobuy_config.provider     085 autobuy_runs.provider

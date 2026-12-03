@@ -1,3 +1,4 @@
+// guards: consent-text
 // The Strategy tab's next-buy line (Ethan's ruling, copy follow-up item 4):
 // worded from the served model, in three states — a buy, no usable price, and
 // the 0× tier. Nothing renders before the model loads (the page's notice

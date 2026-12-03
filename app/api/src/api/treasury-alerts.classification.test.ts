@@ -1,3 +1,4 @@
+// guards: trust
 // The treasury classification alert — every channel peer the server classifier
 // calls `unclassified` (bitcorn-research
 // specs/2026-10-30-subscription-guard-classification-alert-spec.md §5, with the

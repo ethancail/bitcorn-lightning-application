@@ -1,3 +1,4 @@
+// guards: money, trust
 // powerlaw-dca gates on the SCHEDULED path (spec §3, §9 items 1 and 3;
 // rulings R2, R4, R6, R17, R18). Execute-now and catch-up are in
 // catchup.route.test.ts; R11's pending/clamp behaviour is in

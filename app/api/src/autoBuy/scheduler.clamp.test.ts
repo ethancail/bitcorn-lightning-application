@@ -1,3 +1,4 @@
+// guards: money
 // Controls for the scheduleNext clamp and the passed-over-interval record.
 //
 // Authority: bitcorn-research/specs/2026-09-14-autobuy-scheduler-catchup-clamp-spec.md

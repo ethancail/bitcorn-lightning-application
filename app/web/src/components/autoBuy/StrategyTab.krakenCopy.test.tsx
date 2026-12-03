@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P6: StrategyTab's copy names the ACTIVE exchange and its hold
 // (D-P6-2, D-P6-4, D-P6-6), as Ethan approved it, and Coinbase's wording is
 // unchanged. The harness follows StrategyTab.missedBlock.test.tsx: createRoot

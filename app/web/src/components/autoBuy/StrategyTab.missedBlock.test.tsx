@@ -1,3 +1,4 @@
+// guards: consent-text, trust
 // Controls for the "Missed buys" block — spec §4 A1–A3 and §5's accepted strings.
 //
 // Authority: bitcorn-research/specs/2026-09-14-autobuy-scheduler-catchup-clamp-spec.md

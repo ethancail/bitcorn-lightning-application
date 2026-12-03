@@ -1,3 +1,4 @@
+// guards: consent-text
 // powerlaw-dca R24: the history table shows each run's DECISION — the price,
 // fair value, ratio and tier behind it. Rows written before the release carry
 // NULLs there and show empty cells: nothing is computed after the fact. Lean

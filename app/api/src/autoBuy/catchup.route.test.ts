@@ -1,3 +1,4 @@
+// guards: money, trust
 // Controls for POST /api/autobuy/catch-up, driven through the real exported
 // handleRequest — spec §7 K-3 leg 2, K-4 (all legs), K-5.
 //

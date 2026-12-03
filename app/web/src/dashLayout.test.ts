@@ -50,7 +50,7 @@ describe("the dashboard column", () => {
   });
 
   it(".page-header keeps its own layout: the dashboards' header rule is scoped", () => {
-    // .page-header is app-wide (Stablecoin.tsx).
+    // .page-header is app-wide (Stablecoin.tsx, ValuationInput.tsx's row header).
     for (const r of RULES) {
       if (r.selectors.includes(".page-header")) expect(r.decls["flex-direction"], `line ${r.line}`).toBeUndefined();
     }

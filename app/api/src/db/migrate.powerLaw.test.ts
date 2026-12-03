@@ -1,3 +1,4 @@
+// guards: integrity
 // powerlaw-dca, migration 090 (spec §4; rulings R10, R14).
 //
 // P1 a fresh DB has the five nullable REAL columns, and 090 is recorded once.

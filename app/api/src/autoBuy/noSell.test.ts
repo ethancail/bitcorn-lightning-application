@@ -1,3 +1,4 @@
+// guards: money, protocol
 // powerlaw-dca spec §9 item 2: no Auto-Buy code path can sell.
 //
 // The strategy buys more below fair value and less above it; at 3.0× or more

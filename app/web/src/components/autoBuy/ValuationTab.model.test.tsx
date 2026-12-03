@@ -1,3 +1,4 @@
+// guards: consent-text
 // powerlaw-dca S4: the model display renders from the SERVED model. Two
 // different served models must render two different sets of figures — a
 // display holding its own copy of the fair value, a threshold or a tier would

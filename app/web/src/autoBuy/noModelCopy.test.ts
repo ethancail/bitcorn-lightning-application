@@ -1,3 +1,4 @@
+// guards: integrity
 // powerlaw-dca S4, FORBIDDING: the web bundle holds no copy of the model. A
 // and B, the tier table and the thresholds are served by GET /api/autobuy/model;
 // a copy here would drift from the API's the first 1 January the model is

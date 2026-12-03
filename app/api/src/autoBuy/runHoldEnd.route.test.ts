@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P2: every run the API returns carries its provider and its
 // hold end (ruling S2), on GET /api/autobuy/history and on GET
 // /api/autobuy/status's `recent` and `in_flight`.

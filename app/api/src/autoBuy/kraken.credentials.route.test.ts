@@ -1,3 +1,4 @@
+// guards: trust, money
 // kraken-autobuy P4d: the Kraken credential routes (POST, DELETE, verify) and
 // the setup-time STOP 2 warning, through the real handleRequest against a
 // temp-dir DB built by the migration runner, with real credential encryption.

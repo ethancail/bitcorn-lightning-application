@@ -1,3 +1,4 @@
+// guards: consent-text
 // Ethan's ruling, capture review item 2: the history table's Reason column
 // reads words, with the stored code kept for the cell's tooltip. The codes are
 // the API's own (app/api/src/autoBuy/caps.ts, entitlement.ts). Lean rule

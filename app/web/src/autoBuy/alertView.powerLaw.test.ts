@@ -1,3 +1,4 @@
+// guards: consent-text
 // powerlaw-dca: the new Auto-Buy alert types, from their stored context. Lean
 // rule (Ethan, 2026-12-03): only the money text and the null-context fallback
 // are pinned here; titles and wording are not.

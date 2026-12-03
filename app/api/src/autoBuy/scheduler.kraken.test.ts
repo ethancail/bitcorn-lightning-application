@@ -1,3 +1,4 @@
+// guards: money, protocol
 // kraken-autobuy P4b done-when: "with stubs, a Kraken run goes buy → fill →
 // hold → sweep → withdraw poll". Driven through the REAL runTick, exchange.ts,
 // krakenProvider.ts and krakenClient.ts; only global fetch (Kraken), the
