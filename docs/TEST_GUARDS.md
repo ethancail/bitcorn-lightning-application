@@ -40,18 +40,28 @@ checklist below, which is what a capture reviewer reads before looking at the sc
 `Test guards` is red when:
 
 - a test file the PR adds or modifies does not start with a `// guards:` line, or names an unknown key;
-- a file **not** tagged `consent-text` gains, in the PR's added lines:
-  - a snapshot assertion (`toMatchSnapshot`, `toMatchInlineSnapshot`, `toMatchFileSnapshot`, or the
-    `toThrowErrorMatching…Snapshot` pair);
-  - an import of `styleRules.testutil`;
-  - a string literal naming a `.css` file — the way a test reads one, whether by `readFileSync`, a `?raw`
-    import or a helper (a path built with no `.css` literal in the PR's lines is not seen);
+- a file **not** tagged `consent-text` gains, in the PR's added lines, a **read** (not data):
+  - a snapshot matcher named in code (`toMatchSnapshot`, `toMatchInlineSnapshot`, `toMatchFileSnapshot`,
+    or the `toThrowErrorMatching…Snapshot` pair);
+  - an import of `styleRules.testutil`: the specifier of an `import`, `export … from`, `require()` or
+    `import()`;
+  - a `.css` file read: the specifier of one of those imports (`?raw` and other `?` suffixes included),
+    or a string in the arguments of an fs read call (`readFile`, `readFileSync`, `createReadStream`,
+    `open`, `openSync`).
+
+The checker tokenizes the file, so it tells a read from data. The same names sitting in an array, an
+object, a fixture text, a regex or any other call are data and pass. A read counts when the line of its
+string, or of the loader or reader's name, is an added line. **Not seen:** a `.css` path handed to a
+local helper (`read("styles.css")`) or held in a variable and read elsewhere (`const f = join(dir,
+"x.css"); readFileSync(f)`). **Fail-closed:** a file the tokenizer cannot parse (an unterminated string,
+template, comment or regex, or unbalanced brackets, as an apostrophe in JSX text can cause) is scanned
+line by line instead, and every match on an added line counts, whether data or read.
 - an untagged test file is not in `scripts/test-guards-frozen.txt`;
 - the frozen file lists a path that is not an untagged test file (tagged, deleted or renamed — take it
   out), lists one twice, or gains a path that the PR's base did not list. **The frozen file may only
   shrink.**
 
-Comment lines (starting `//`, `/*` or `*`) are not scanned for the three patterns. Test files are every
+Comments are not scanned for reads (in the line-by-line fallback, lines starting `//`, `/*` or `*`). Test files are every
 tracked `*.test.*` / `*.spec.*` with a `js`, `ts`, `jsx`, `tsx`, `mjs`, `cjs`, `mts` or `cts` extension.
 
 ### The frozen file
