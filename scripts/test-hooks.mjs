@@ -489,7 +489,9 @@ try {
       'if [ -n "$STUB_SLEEP" ]; then sleep "$STUB_SLEEP"; echo "end $1" >> "$STUB_LOG"; fi',
       'case "$1" in',
       '  tsc)    [ -n "$STUB_TSC_OUT" ] && cat "$STUB_TSC_OUT"; exit "${STUB_TSC_EXIT:-0}" ;;',
-      '  vitest) [ -n "$STUB_VITEST_OUT" ] && cat "$STUB_VITEST_OUT"; exit "${STUB_VITEST_EXIT:-0}" ;;',
+      // `vitest related` (the gate's selection) answers from its own fixture when one is set.
+      '  vitest) if [ "$2" = related ] && [ -n "$STUB_RELATED_OUT" ]; then cat "$STUB_RELATED_OUT"; exit "${STUB_RELATED_EXIT:-0}"; fi',
+      '          [ -n "$STUB_VITEST_OUT" ] && cat "$STUB_VITEST_OUT"; exit "${STUB_VITEST_EXIT:-0}" ;;',
       "  *) exit 0 ;;",
       "esac",
       "",
@@ -523,6 +525,19 @@ try {
   fs.copyFileSync(GATE_SRC, path.join(FX, "scripts", "verify-gate.mjs"));
   // The gate imports the heavy lock from its sibling (A4).
   fs.copyFileSync(path.join(ROOT, "scripts", "harness-slot.mjs"), path.join(FX, "scripts", "harness-slot.mjs"));
+  // ... and its test selection, with the fixture's own read declarations: one test reading data.txt.
+  const SELECT_SRC = path.join(ROOT, "scripts", "verify-gate-select.mjs");
+  const SELECT_FX = path.join(FX, "scripts", "verify-gate-select.mjs");
+  fs.copyFileSync(SELECT_SRC, SELECT_FX);
+  fs.writeFileSync(
+    path.join(FX, "scripts", "verify-gate-reads.json"),
+    JSON.stringify({ reads: { "app/web/src/reader.test.ts": ["app/web/src/data.txt"] } }),
+  );
+  fs.writeFileSync(path.join(FX, "app", "web", "src", "data.txt"), "data\n");
+  fs.writeFileSync(path.join(FX, "app", "web", "src", "reader.test.ts"), 'const d = readFileSync(join(__dirname, "data.txt"), "utf8");\n');
+  fs.writeFileSync(path.join(FX, "app", "web", "package.json"), "{}\n");
+  fs.writeFileSync(OUT.vitestNone = path.join(TMP, "vitest-none.txt"), "include: src/**/*.test.ts\nNo test files found, exiting with code 0\n");
+  fs.writeFileSync(OUT.relatedBroken = path.join(TMP, "related-broken.txt"), "TypeError: something inside vitest broke\n");
   const HEAVY_HOME = path.join(TMP, "heavy-home");
   // ubuntu-pc's limit is 2: slots heavy and heavy-1.
   const HEAVY_LOCK = path.join(HEAVY_HOME, ".bitcorn-dev", "locks", "heavy.lock");
@@ -543,10 +558,13 @@ try {
   git("add", "-A");
   git("-c", "user.email=test@test", "-c", "user.name=test", "commit", "-q", "-m", "fixture");
 
+  // dirty: "api" | "web" (that side's src/x.ts), or a fixture-relative path to append to.
   function prepareGate(dirty) {
     git("checkout", "--", ".");
+    git("clean", "-fdq", "--", "app");
     if (fs.existsSync(STUB_LOG)) fs.unlinkSync(STUB_LOG);
-    if (dirty) fs.appendFileSync(path.join(FX, "app", dirty, "src", "x.ts"), "// dirty\n");
+    if (dirty === "api" || dirty === "web") fs.appendFileSync(path.join(FX, "app", dirty, "src", "x.ts"), "// dirty\n");
+    else if (dirty) fs.appendFileSync(path.join(FX, dirty), "// dirty\n");
   }
   const gateEnv = (env, brokenRunner) => ({
     PATH: brokenRunner ? GITONLY : STUBBIN + path.delimiter + process.env.PATH,
@@ -561,8 +579,10 @@ try {
     GIT_CONFIG_SYSTEM: "/dev/null",
     ...env,
   });
-  function runGate({ dirty = null, stdin = "{}", env = {}, brokenRunner = false } = {}) {
+  // setup: runs after prepareGate, to shape the working tree further (add or delete a file).
+  function runGate({ dirty = null, stdin = "{}", env = {}, brokenRunner = false, setup = null } = {}) {
     prepareGate(dirty);
+    if (setup) setup();
     const r = spawnSync(process.execPath, [path.join(FX, "scripts", "verify-gate.mjs")], {
       cwd: FX,
       encoding: "utf8",
@@ -634,6 +654,63 @@ try {
   r = runGate({ dirty: "api", brokenRunner: true });
   check("gate 8: broken runner env allows (exit 0)", r.status === 0, r.out);
   check("gate 8: warns NOT VERIFIED instead of blocking", r.out.includes("NOT VERIFIED") && r.out.includes("could not run"), r.out);
+
+  // ── Test selection (verify-gate-select.mjs) ──────────────────────────────
+  const stubLog = () => (fs.existsSync(STUB_LOG) ? fs.readFileSync(STUB_LOG, "utf8") : "");
+  const vitestCalls = () => stubLog().split("\n").filter((l) => l.startsWith("--no-install vitest"));
+
+  // 15. one changed file → tsc, then `vitest related` on just that file
+  r = runGate({ dirty: "api", env: { STUB_VITEST_OUT: OUT.vitestGreen } });
+  check("gate 15: one-file change → PASS (exit 0)", r.status === 0 && r.out.includes("PASS"), r.out);
+  check("gate 15: vitest ran related to that file only", JSON.stringify(vitestCalls()) === '["--no-install vitest related --run ./src/x.ts"]', stubLog());
+  check("gate 15: tsc still ran", stubLog().includes("--no-install tsc --noEmit"), stubLog());
+  check("gate 15: the verdict names the selection", /api vitest \[related to 1 input\(s\); 3 test file\(s\)\]/.test(r.out), r.out);
+
+  // 16. a shared file (package.json) → the full suite, naming why
+  r = runGate({ dirty: "app/web/package.json", env: { STUB_VITEST_OUT: OUT.vitestGreen } });
+  check("gate 16: shared file → full `vitest run`", JSON.stringify(vitestCalls()) === '["--no-install vitest run"]', stubLog());
+  check("gate 16: the verdict says why", r.status === 0 && r.out.includes("full: shared file changed: package.json (dependencies)"), r.out);
+
+  // 17. a file a test reads (declared) → that reader runs with the change
+  r = runGate({ dirty: "app/web/src/data.txt", env: { STUB_VITEST_OUT: OUT.vitestGreen } });
+  check("gate 17: a declared read reruns its reader",
+    JSON.stringify(vitestCalls()) === '["--no-install vitest related --run ./src/data.txt ./src/reader.test.ts"]', stubLog());
+
+  // 18. nothing related → "No test files found" (exit 0) is a pass, not could-not-run
+  r = runGate({ dirty: "web", env: { STUB_RELATED_OUT: OUT.vitestNone } });
+  check("gate 18: nothing related → PASS (exit 0)", r.status === 0 && r.out.includes("PASS") && !r.out.includes("NOT VERIFIED"), r.out);
+  check("gate 18: says 0 test files ran", /web vitest \[related to 1 input\(s\); 0 test file\(s\)\]/.test(r.out), r.out);
+
+  // 19. related cannot select → fail closed to the full suite, whose verdict stands
+  r = runGate({ dirty: "web", env: { STUB_RELATED_OUT: OUT.relatedBroken, STUB_RELATED_EXIT: "1", STUB_VITEST_OUT: OUT.vitestFail, STUB_VITEST_EXIT: "1" } });
+  check("gate 19: a failed selection runs the full suite next",
+    JSON.stringify(vitestCalls()) === '["--no-install vitest related --run ./src/x.ts","--no-install vitest run"]', stubLog());
+  check("gate 19: the full suite's failure blocks (exit 2)", r.status === 2 && r.out.includes("vitest FAILED") && r.out.includes("ran the full suite instead"), r.out);
+  r = runGate({ dirty: "web", env: { STUB_RELATED_OUT: OUT.relatedBroken, STUB_RELATED_EXIT: "1", STUB_VITEST_OUT: OUT.vitestGreen } });
+  check("gate 19: ... and its pass passes, labelled", r.status === 0 && r.out.includes("full: related could not select"), r.out);
+
+  // 20. a test-side file reading an undeclared file → the full suite, naming it
+  r = runGate({
+    dirty: "web",
+    env: { STUB_VITEST_OUT: OUT.vitestGreen },
+    setup: () => fs.writeFileSync(path.join(FX, "app", "web", "src", "sneaky.test.ts"), 'readFileSync(join(__dirname, "data.txt"));\n'),
+  });
+  check("gate 20: an undeclared read → full `vitest run`", JSON.stringify(vitestCalls()) === '["--no-install vitest run"]', stubLog());
+  check("gate 20: the verdict names the undeclared read", r.status === 0 && r.out.includes("full: undeclared read: app/web/src/sneaky.test.ts"), r.out);
+
+  // 21. a deleted file → the full suite
+  r = runGate({ env: { STUB_VITEST_OUT: OUT.vitestGreen }, setup: () => fs.unlinkSync(path.join(FX, "app", "api", "src", "x.ts")) });
+  check("gate 21: a deletion → full `vitest run`", JSON.stringify(vitestCalls()) === '["--no-install vitest run"]' && r.out.includes("full: deleted: app/api/src/x.ts"), r.out + stubLog());
+
+  // 22. the selector missing → the full suite (a selector failure never narrows a run)
+  // (In setup: prepareGate's checkout would restore it, the fixture commits scripts/.)
+  try {
+    r = runGate({ dirty: "api", env: { STUB_VITEST_OUT: OUT.vitestGreen }, setup: () => fs.renameSync(SELECT_FX, SELECT_FX + ".away") });
+  } finally {
+    if (fs.existsSync(SELECT_FX + ".away")) fs.renameSync(SELECT_FX + ".away", SELECT_FX);
+  }
+  check("gate 22: selector missing → full `vitest run`", JSON.stringify(vitestCalls()) === '["--no-install vitest run"]' && r.out.includes("full: selector could not load"), r.out + stubLog());
+  prepareGate(null);
 
   // ── A4: the heavy lock ───────────────────────────────────────────────────
   // A "held" lock is held by the kernel for a process that is NOT the gate's
