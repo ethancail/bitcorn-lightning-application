@@ -1,0 +1,82 @@
+# Test guards — what earns a test here
+
+Ruled by Ethan, workflow-app arc chat, 2026-12-03 ("yes to the stricter version"). Enforced in CI by the
+`Test guards` job in `.github/workflows/pr-checks.yml`, which runs `scripts/test-guards-check.mjs`.
+
+## The approved list
+
+A test earns its place only by guarding one of these. The table between the two markers is read by the
+checker; it is the single list of valid keys. Adding, removing or renaming a key is a ruling, not an edit.
+
+<!-- guard-keys:start -->
+| Key | Guards |
+|-----|--------|
+| `money` | Amounts, fees, balances, limits and reserves: what moves, how much, and whether it may. |
+| `trust` | Auth, origin, confirmation and lane checks: who may do a thing and whether they agreed to it. |
+| `integrity` | Migrations, sync and ledgers: stored state stays correct and consistent. |
+| `protocol` | LND, Loop, the stablecoin rail and the Worker's scopes: what we send to or accept from another system. |
+| `consent-text` | Text that carries money or consent meaning: a fee shown equals the fee proposed; "Nothing was sent". |
+<!-- guard-keys:end -->
+
+## The rule
+
+1. **No copy, colour, CSS, layout or snapshot tests, ruled or not, unless they are `consent-text`.** A
+   ruling on wording or layout is honoured by the code and checked at capture, not pinned by a test.
+2. **Test one behaviour once, at the lowest layer that can see it.** A pure function's rule is tested on
+   the function, not again through the page that renders it.
+3. **Every test file a PR adds or modifies starts with a header line naming what it guards:**
+
+   ```ts
+   // guards: money, trust
+   ```
+
+   The first line, exactly `// guards: ` then one or more keys from the list above, separated by commas.
+
+A copy or layout scar that happened once does not become a test. It exits as a line in the capture
+checklist below, which is what a capture reviewer reads before looking at the screens.
+
+## What the CI job checks
+
+`Test guards` is red when:
+
+- a test file the PR adds or modifies does not start with a `// guards:` line, or names an unknown key;
+- a file **not** tagged `consent-text` gains, in the PR's added lines:
+  - a snapshot assertion (`toMatchSnapshot`, `toMatchInlineSnapshot`, `toMatchFileSnapshot`, or the
+    `toThrowErrorMatching…Snapshot` pair);
+  - an import of `styleRules.testutil`;
+  - a string literal naming a `.css` file — the way a test reads one, whether by `readFileSync`, a `?raw`
+    import or a helper (a path built with no `.css` literal in the PR's lines is not seen);
+- an untagged test file is not in `scripts/test-guards-frozen.txt`;
+- the frozen file lists a path that is not an untagged test file (tagged, deleted or renamed — take it
+  out), lists one twice, or gains a path that the PR's base did not list. **The frozen file may only
+  shrink.**
+
+Comment lines (starting `//`, `/*` or `*`) are not scanned for the three patterns. Test files are every
+tracked `*.test.*` / `*.spec.*` with a `js`, `ts`, `jsx`, `tsx`, `mjs`, `cjs`, `mts` or `cts` extension.
+
+### The frozen file
+
+`scripts/test-guards-frozen.txt` lists the test files that existed untagged when the rule was ruled. They
+may stay untagged while nobody touches them. Modifying one means tagging it, and the job then requires
+removing its line. No existing test was deleted to adopt the rule.
+
+### The escape hatch
+
+The `tests-unguarded-ok` label is Ethan's. With it on the PR the job passes, but prints every violation
+as a warning so the exception stays on the record (`gh pr list --label tests-unguarded-ok` finds them).
+The job reads the PR's labels when it runs, so after adding the label, re-run the job. The label does not
+cover a check that could not run (a git or read failure): that stays red.
+
+### Running it locally
+
+```bash
+node --test scripts/test-guards-check.test.mjs          # the fixtures and controls
+node scripts/test-guards-check.mjs --base origin/develop --head HEAD
+```
+
+## Capture checklist
+
+One line per one-off copy, colour, CSS or layout scar: the screen, the state, and what to look at. A
+capture reviewer reads this before the screens. Newest first.
+
+- (none yet)

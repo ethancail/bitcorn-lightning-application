@@ -245,6 +245,7 @@ See `docs/LOOP_SETUP.md` for the full gotcha list. Highlights that bite regularl
 - Read the relevant doc before making changes — `docs/` is current as of this CLAUDE.md rewrite
 - Don't add features, refactor, or "improve" code beyond what was asked
 - Don't add speculative error handling for scenarios that can't happen
+- **Tests guard money, trust, integrity, protocol or consent-text — nothing else** (`docs/TEST_GUARDS.md`, enforced by CI's `Test guards` job): no copy, colour, CSS, layout or snapshot tests, ruled or not, unless consent-text; test one behaviour once, at the lowest layer; every test file a PR adds or modifies starts `// guards: <key>`. A one-off copy or layout scar exits as a capture-checklist line, not a test.
 - **The vault is read-only to Claude Code:** read `bitcorn-research`; never write, commit or push there. Content for it goes in your report.
 - **Rulings are reported, not prompted:** for a question only Ethan can settle, finish what doesn't depend on it, then stop and report options plus a recommendation. A terminal-prompt selection is not a ruling.
 - **Verify `[RELAYED]` premises first:** confirm each named rule, file or entry exists and measure the gap before building; if the premise fails, keep the guardrail and say so.
