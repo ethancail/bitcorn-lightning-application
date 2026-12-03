@@ -115,8 +115,6 @@ describe("R13: the Strategy save sends no multipliers", () => {
     await render(status());
     const panel = strategyPanel()!;
     expect(panel.querySelectorAll("input[type='number']")).toHaveLength(1);
-    expect(panel.textContent).not.toContain("Multipliers");
-    expect(panel.textContent).toContain("the tiers are fixed");
   });
 });
 

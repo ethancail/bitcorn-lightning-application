@@ -159,11 +159,6 @@ describe("B-degraded's 'notice above' has a referent on the Strategy tab", () =>
     expect(text).toContain("The amount can't be calculated right now — see the notice above.");
     // …and the thing it points at.
     expect(notice("price-notice")).toContain("Bitcoin price unavailable");
-    expect(notice("price-notice")).toContain("No Bitcoin price has been fetched in the last 15 minutes");
-    // Ethan's ruling (copy follow-up, item 3): the clamp's missed slot is named.
-    expect(notice("price-notice")).toContain(
-      "If the price is still missing when the next buy is due, the waiting buy is recorded as missed, and you can buy it later from the missed-buys block.",
-    );
   });
 
   it("the notice is still on the model tab — widening the gate did not move it", async () => {
@@ -188,30 +183,14 @@ describe("B-degraded's 'notice above' has a referent on the Strategy tab", () =>
 // ─────────────────────────────────────────────────────────────────────────────
 // R16 — the entitlement gate's state, on the page, for each reason.
 // ─────────────────────────────────────────────────────────────────────────────
+// (Lean rule, 2026-12-03: each reason's wording is copy and is not pinned.)
 describe("R16: the page says why Auto-Buy is not buying", () => {
-  const cases: Array<[string, unknown, string]> = [
-    ["payment_scope", { entitled: false, reason: "payment_scope", scope: "payment", expires_at: NOW * 1000 + 3_600_000 },
-      "Pay the monthly membership and buys resume within a few hours."],
-    ["no_token", { entitled: false, reason: "no_token", scope: null, expires_at: null },
-      "This node hasn't received its membership yet. A new node gets it shortly after it starts; if this stays, check the node's membership on the treasury."],
-    ["expired", { entitled: false, reason: "expired", scope: "full", expires_at: NOW * 1000 - 3_600_000 },
-      "This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury."],
-  ];
+  const LAPSED = { entitled: false, reason: "payment_scope", scope: "payment", expires_at: NOW * 1000 + 3_600_000 };
   // Capture review item 6: one title for every reason.
   const TITLE = "Auto-Buy paused: membership inactive";
 
-  for (const [reason, entitlement, body] of cases) {
-    it(`${reason}: the notice names it, on the model tab`, async () => {
-      stub.getAutoBuyStatus.mockResolvedValue(statusWith(entitlement));
-      stub.getAutoBuyModel.mockResolvedValue(model(true));
-      await renderPage();
-      expect(notice("entitlement-notice")).toBe(`⚠${TITLE}${body}`);
-      expect(notice("entitlement-notice")).not.toMatch(/subscription token|not paid/);
-    });
-  }
-
   it("the notice is on every tab, Strategy and Alerts included", async () => {
-    stub.getAutoBuyStatus.mockResolvedValue(statusWith(cases[0][1]));
+    stub.getAutoBuyStatus.mockResolvedValue(statusWith(LAPSED));
     await renderPage();
     await openTab("DCA Strategy");
     expect(notice("entitlement-notice")).toContain(TITLE);

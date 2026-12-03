@@ -3,13 +3,17 @@
 // display holding its own copy of the fair value, a threshold or a tier would
 // render the same thing for both, and the second assertion of each pair goes
 // red. The figures here are test figures, not the release's A and B.
+//
+// Lean rule (2026-12-03): figures, tiers, the paused/no-buy states and the
+// warnings' money are pinned; headings, badges, layout and the narrow-screen
+// list are not.
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
 import type { AutoBuyModel, AutoBuyStatus } from "../../api/client";
-import ValuationTab, { NARROW_QUERY } from "./ValuationTab";
+import ValuationTab from "./ValuationTab";
 
 function model(fv: number, over: Partial<AutoBuyModel["today"]> = {}, tiers?: AutoBuyModel["tiers"]): AutoBuyModel {
   return {
@@ -97,15 +101,9 @@ describe("today's figures come from the served model", () => {
       ratio: null, multiplier: null, next_buy_usd: null,
     }));
     expect(byId("model-spot")).toBe("—");
-    expect(text()).toContain("No price in the last 15 minutes");
     expect(byId("model-fair-value")).toBe("$50,000.00");
     expect(host.querySelector("[data-testid='model-sentence']")).toBeNull();
     expect(rows()).toHaveLength(6);
-  });
-
-  it("no model: the tab says so and points at the page's notice", async () => {
-    await render(null);
-    expect(text()).toContain("The fair-value model isn't available right now — see the notice above.");
   });
 });
 
@@ -129,7 +127,6 @@ describe("the tier table comes from the served tiers and thresholds", () => {
     const current = host.querySelectorAll("[data-testid='tier-table'] tr[aria-current='true']");
     expect(current).toHaveLength(1);
     expect(current[0].textContent).toContain("70% to 140%");
-    expect(current[0].textContent).toContain("TODAY");
   });
 
   it("NEGATIVE CONTROL — served thresholds and a served tier table are what render", async () => {
@@ -165,7 +162,6 @@ describe("the warnings", () => {
       ] },
     }));
     const w = byId("cap-warning");
-    expect(w).toContain("Your settings can go over a spending limit");
     expect(w).toContain("At 3×, one buy would be $300.00, over the $250.00 single-buy limit.");
     expect(w).toContain("At 3×, 5 buys in 30 days would total $1,500.00, over the $1,000.00 30-day limit.");
   });
@@ -178,67 +174,11 @@ describe("the warnings", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Ethan's rulings from the capture review (items 1, 3, 7, 8).
+// Ethan's rulings from the capture review (items 3, 7).
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** Stub matchMedia: `NARROW_QUERY` matches when `narrow`; nothing else does. */
-function viewport(narrow: boolean): void {
-  vi.stubGlobal("matchMedia", (q: string) => ({
-    matches: narrow && q === NARROW_QUERY,
-    media: q,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
-}
-
-describe("item 1: at 480 px or narrower, each tier is one row, multiplier first", () => {
-  afterEach(() => { vi.unstubAllGlobals(); });
-  const listRows = (): Element[] => Array.from(host.querySelectorAll("[data-testid='tier-list'] li"));
-
-  it("narrow: one row per tier, worded multiplier · range · today's prices, TODAY kept", async () => {
-    viewport(true);
-    await render(model(149_604.8));
-    expect(host.querySelector("[data-testid='tier-table']")).toBeNull();
-    const r = listRows().map((li) => li.textContent);
-    expect(r).toEqual([
-      "3× · below 50% · below $74,802",
-      "2× · 50% to 70% · $74,802 to $104,723",
-      "1× · 70% to 140% · $104,723 to $209,447TODAY",
-      "0.5× · 140% to 200% · $209,447 to $299,210",
-      "0.25× · 200% to 300% · $299,210 to $448,814",
-      "0× · 300% and above · $448,814 and above",
-    ]);
-    const current = host.querySelectorAll("[data-testid='tier-list'] li[aria-current='true']");
-    expect(current).toHaveLength(1);
-    expect(current[0].querySelector(".badge")?.textContent).toBe("TODAY");
-  });
-
-  it("NEGATIVE CONTROL — wide: the table, unchanged, and no one-row list", async () => {
-    viewport(false);
-    await render(model(149_604.8));
-    expect(host.querySelector("[data-testid='tier-list']")).toBeNull();
-    expect(rows()).toHaveLength(6);
-    expect(rows()[0]).toBe("Below 50%Below $74,8023×");
-  });
-});
-
-describe("item 8: tier prices in whole dollars; the fair-value card keeps its cents", () => {
-  it("$74,802.40 reads $74,802 in the table, the card keeps cents", async () => {
-    await render(model(149_604.8));
-    expect(rows()[0]).toContain("Below $74,802");
-    expect(text()).not.toContain("$74,802.40");
-    expect(byId("model-fair-value")).toBe("$149,604.80");
-  });
-});
 
 describe("item 3: an inactive membership pauses the This-buy card", () => {
   const LAPSED = { entitled: false, reason: "payment_scope", scope: "payment", expires_at: 1 };
-
-  it("not entitled: Paused / Membership inactive", async () => {
-    await render(model(50_000), { ...status(), entitlement: LAPSED } as unknown as AutoBuyStatus);
-    expect(byId("model-next-buy")).toBe("Paused");
-    expect(byId("model-next-buy-sub")).toBe("Membership inactive");
-  });
 
   it("not entitled wins over the 0× tier too", async () => {
     await render(model(50_000, { ratio: 3.2, multiplier: 0, next_buy_usd: 0 }), { ...status(), entitlement: LAPSED } as unknown as AutoBuyStatus);

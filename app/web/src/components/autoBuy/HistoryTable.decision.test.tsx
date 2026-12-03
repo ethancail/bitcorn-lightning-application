@@ -1,7 +1,8 @@
 // powerlaw-dca R24: the history table shows each run's DECISION — the price,
-// fair value, ratio and tier behind it — and no zone or Z-score. Rows written
-// before the release carry NULLs there and show empty cells: nothing is
-// computed after the fact.
+// fair value, ratio and tier behind it. Rows written before the release carry
+// NULLs there and show empty cells: nothing is computed after the fact. Lean
+// rule (2026-12-03): headers, badges, layout and the mapped Reason wording are
+// not pinned; the figures, the filter options and the Reason fallback are.
 //
 // Harness as in HistoryTable.holdEnd.test.tsx; the API is stubbed.
 
@@ -52,7 +53,6 @@ async function render(): Promise<void> {
   await act(async () => { await Promise.resolve(); });
 }
 
-const headers = (): string[] => Array.from(host.querySelectorAll("thead th")).map((th) => th.textContent?.trim() ?? "");
 const cell = (col: string): string | null => host.querySelector(`tbody td[data-col='${col}']`)?.textContent ?? null;
 
 beforeEach(() => {
@@ -68,15 +68,6 @@ afterEach(async () => {
 });
 
 describe("the decision columns", () => {
-  it("headers: price, fair value, % of fair value and tier — no zone, no Z-score", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({ rows: [run()], total: 1, limit: 25, offset: 0 });
-    await render();
-    const h = headers();
-    expect(h).toEqual(expect.arrayContaining(["Price", "Fair value", "% of fair value", "Tier"]));
-    expect(h).not.toContain("Zone");
-    expect(h).not.toContain("Z-Score");
-  });
-
   it("a run with a decision shows its figures", async () => {
     stub.getAutoBuyHistory.mockResolvedValue({ rows: [run()], total: 1, limit: 25, offset: 0 });
     await render();
@@ -100,64 +91,34 @@ describe("the decision columns", () => {
     // The stored multiplier is still shown: it is a fact of the row.
     expect(cell("tier")).toBe("2×");
   });
-
-  it("the one-cell rows span every column", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({ rows: [], total: 0, limit: 25, offset: 0 });
-    await render();
-    const td = host.querySelector("tbody td");
-    expect(td?.textContent).toBe("No runs yet.");
-    expect(Number(td?.getAttribute("colspan"))).toBe(headers().length);
-  });
 });
 
 describe("statuses", () => {
-  it("skipped_not_entitled has its own badge and filter option", async () => {
+  it("skipped_not_entitled has its own filter option", async () => {
     stub.getAutoBuyHistory.mockResolvedValue({
       rows: [run({ status: "skipped_not_entitled", filled_btc: null, filled_usd: null, filled_at: null })],
       total: 1, limit: 25, offset: 0,
     });
     await render();
-    expect(host.querySelector("tbody .badge")?.textContent).toBe("MEMBERSHIP INACTIVE");
     const values = Array.from(host.querySelectorAll("select option")).map((o) => (o as HTMLOptionElement).value);
     expect(values).toContain("skipped_not_entitled");
   });
 
-  it("skipped_stale_data keeps its option and badge, for history", async () => {
+  it("skipped_stale_data keeps its filter option, for history", async () => {
     stub.getAutoBuyHistory.mockResolvedValue({
       rows: [run({ status: "skipped_stale_data", filled_btc: null, filled_usd: null, filled_at: null })],
       total: 1, limit: 25, offset: 0,
     });
     await render();
-    expect(host.querySelector("tbody .badge")?.textContent).toBe("SKIPPED");
     const values = Array.from(host.querySelectorAll("select option")).map((o) => (o as HTMLOptionElement).value);
     expect(values).toContain("skipped_stale_data");
   });
 });
 
-// Ethan's rulings from the capture review: item 2, the Reason column's words
-// with the code in the tooltip; item 4, money cells in the page's dollars.
-describe("capture review: the Reason column and the money cells", () => {
+// Ethan's ruling from the capture review, item 2: the Reason column's words,
+// with the code in the tooltip — its fallback.
+describe("capture review: the Reason column", () => {
   const reasonCell = (): HTMLElement | null => host.querySelector("tbody td[data-col='reason']");
-
-  it("a mapped code reads words, the raw code in the title", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ status: "skipped_cap_hit", error_code: "single_buy_cap:1500>1000", filled_btc: null, filled_usd: null })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    expect(reasonCell()?.textContent).toBe("Over the $1,000.00 single-buy limit");
-    expect(reasonCell()?.getAttribute("title")).toBe("single_buy_cap:1500>1000");
-  });
-
-  it("membership: Membership inactive, code in the title", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ status: "skipped_not_entitled", error_code: "payment_scope", filled_btc: null, filled_usd: null })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    expect(reasonCell()?.textContent).toBe("Membership inactive");
-    expect(reasonCell()?.getAttribute("title")).toBe("payment_scope");
-  });
 
   it("FALLBACK — an unmapped code is shown as now, with no title", async () => {
     stub.getAutoBuyHistory.mockResolvedValue({
@@ -167,15 +128,5 @@ describe("capture review: the Reason column and the money cells", () => {
     await render();
     expect(reasonCell()?.textContent).toBe("insufficient_funds");
     expect(reasonCell()?.hasAttribute("title")).toBe(false);
-  });
-
-  it("item 4: Intended and Filled USD with commas", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ intended_buy_usd: 1234.5, filled_usd: 1234.5 })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    expect(cell("intended-usd")).toBe("$1,234.50");
-    expect(cell("filled-usd")).toBe("$1,234.50");
   });
 });

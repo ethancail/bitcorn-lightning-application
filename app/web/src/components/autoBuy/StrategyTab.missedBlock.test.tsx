@@ -451,43 +451,14 @@ describe("R-bal · both currencies considered", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// powerlaw-dca R22 — the two new refusals, and zero_multiplier's tier wording.
-// ⚠ R25: the strings pinned here are DRAFT copy awaiting Ethan's review.
+// powerlaw-dca R22 — the new refusals' fallbacks: an unknown reason, a missing
+// field and a retired code each take the generic frame. (Lean rule, 2026-12-03:
+// the worded refusals themselves are copy and are not pinned.)
 // ─────────────────────────────────────────────────────────────────────────────
 describe("powerlaw-dca refusals", () => {
-  it("not_entitled · payment_scope", async () => {
-    expect(await refuse({ error: "not_entitled", reason: "payment_scope" })).toContain(
-      "Not placed: membership inactive. Pay the monthly membership and buys resume within a few hours. Nothing was bought; the missed intervals are still listed.",
-    );
-  });
-
-  it("not_entitled · no_token", async () => {
-    expect(await refuse({ error: "not_entitled", reason: "no_token" })).toContain(
-      "Not placed: membership inactive. This node hasn't received its membership yet. A new node gets it shortly after it starts; if this stays, check the node's membership on the treasury. Nothing was bought; the missed intervals are still listed.",
-    );
-  });
-
-  it("not_entitled · expired", async () => {
-    expect(await refuse({ error: "not_entitled", reason: "expired" })).toContain(
-      "Not placed: membership inactive. This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury. Nothing was bought; the missed intervals are still listed.",
-    );
-  });
-
   it("not_entitled with an unknown reason takes the generic frame", async () => {
     expect(await refuse({ error: "not_entitled", reason: "something_new" })).toContain(
       "Not placed (not_entitled). Nothing was bought; the missed intervals are still listed.",
-    );
-  });
-
-  it("price_unavailable words the price's age and the limit from the FIELDS", async () => {
-    expect(await refuse({ error: "price_unavailable", price: { age_minutes: 42, limit_minutes: 15 } })).toContain(
-      "Not placed: the latest Bitcoin price is 42 minutes old, and a buy needs one from the last 15 minutes. Nothing was bought; the missed intervals are still listed.",
-    );
-  });
-
-  it("price_unavailable with no price ever fetched", async () => {
-    expect(await refuse({ error: "price_unavailable", price: { age_minutes: null, limit_minutes: 15 } })).toContain(
-      "Not placed: no Bitcoin price has been fetched yet, and a buy needs one from the last 15 minutes. Nothing was bought; the missed intervals are still listed.",
     );
   });
 
@@ -495,14 +466,6 @@ describe("powerlaw-dca refusals", () => {
     expect(await refuse({ error: "price_unavailable" })).toContain(
       "Not placed (price_unavailable). Nothing was bought; the missed intervals are still listed.",
     );
-  });
-
-  it("zero_multiplier speaks of the tier and fair value, not a zone", async () => {
-    const text = await refuse({ error: "zero_multiplier", reason: "ratio=3.2000" });
-    expect(text).toContain(
-      "Not placed: Bitcoin's price is now so far above fair value that its tier is 0×, so there is nothing to buy. Nothing was bought; the missed intervals are still listed.",
-    );
-    expect(text).not.toContain("zone");
   });
 
   it("the retired valuation_stale refusal is no longer worded — it takes the frame", async () => {

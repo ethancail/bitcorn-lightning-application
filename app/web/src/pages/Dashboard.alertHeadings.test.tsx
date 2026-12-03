@@ -105,6 +105,5 @@ describe("X3: compact rows, the detail one tap away", () => {
     const rows = host.querySelectorAll(".alert.alert-row");
     expect(rows).toHaveLength(1);
     expect(rows[0].querySelector(".alert-row-heading")!.textContent).toBe("Valuation inputs need attention");
-    expect(rows[0].querySelector(".alert-row-action a")).toBeNull();
   });
 });

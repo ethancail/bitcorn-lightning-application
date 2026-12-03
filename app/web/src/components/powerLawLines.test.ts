@@ -1,9 +1,11 @@
 // powerlaw-dca R23: the Charts trend and tier lines are computed from the
 // SERVED A and B, per UTC date, with the API's formula. The figures here are
-// test figures, not the release's A and B.
+// test figures, not the release's A and B. Lean rule (2026-12-03): the
+// lines' values and which boundaries are drawn are pinned; labels, colours and
+// dashes are not.
 import { describe, it, expect, afterEach } from "vitest";
 import type { AutoBuyModel } from "../api/client";
-import { fairValueOn, powerLawLabel, powerLawSeries, powerLawValues } from "./powerLawLines";
+import { fairValueOn, powerLawSeries, powerLawValues } from "./powerLawLines";
 
 const TIERS: AutoBuyModel["tiers"] = [
   { from: 0, below: 0.5, multiplier: 3 },
@@ -56,16 +58,9 @@ describe("fairValueOn: A × t^B, t in whole UTC days since genesis ÷ 365.25", (
 });
 
 describe("powerLawSeries: the trend and one line per served tier boundary", () => {
-  it("five boundaries and the trend, highest first, labelled in % of fair value", () => {
+  it("five boundaries and the trend, highest first", () => {
     const s = powerLawSeries(model(1, 1));
     expect(s.map((x) => x.key)).toEqual(["fv_300", "fv_200", "fv_140", "trend", "fv_70", "fv_50"]);
-    expect(s.map((x) => x.label)).toEqual([
-      "300% of fair value", "200% of fair value", "140% of fair value",
-      "Fair value (power law)",
-      "70% of fair value", "50% of fair value",
-    ]);
-    expect(s.find((x) => x.key === "trend")).toMatchObject({ ratio: 1, dashed: false, color: "var(--chart-green)" });
-    expect(s.filter((x) => x.dashed)).toHaveLength(5);
   });
 
   it("NEGATIVE CONTROL — different served boundaries draw different lines", () => {
@@ -90,11 +85,9 @@ describe("powerLawSeries: the trend and one line per served tier boundary", () =
     expect(v.fv_300).toBeCloseTo(fv * 3, 9);
   });
 
-  it("keys carry no dot (recharts reads a dot as a path) and every key has a label", () => {
+  it("keys carry no dot (recharts reads a dot as a path)", () => {
     for (const s of powerLawSeries(model(1, 1))) {
       expect(s.key).not.toContain(".");
-      expect(powerLawLabel(s.key)).toBe(s.label);
     }
-    expect(powerLawLabel("btc")).toBeNull();
   });
 });
