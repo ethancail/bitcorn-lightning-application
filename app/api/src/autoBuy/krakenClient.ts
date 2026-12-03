@@ -678,9 +678,16 @@ export async function krakenListWithdrawals(
   const query: Array<[string, string]> = opts.cursor ? [["cursor", opts.cursor]] : [...BTC_ASSET_QUERY, ["limit", String(limit)]];
   const r = await fundingCall(auth, "GET", "/funding/v1/withdrawals", query);
   return parsed(r, statusOf(r), ({ value }) => {
-    if (!Array.isArray(value.withdrawals)) throw new Bad("withdrawals");
+    // An account with no withdrawals answers HTTP 200 with the body {} (live, E10,
+    // 2026-12-03). The schema lists withdrawals and next_cursor with no required:
+    // list, and next_cursor is "omitted when there are no more results"
+    // (docs.kraken.com/api-reference/funding-beta/list-funding-withdrawals). ONLY
+    // the exact empty object reads as an empty page; any other body without a
+    // withdrawals array stays bad_response.
+    const list = Object.keys(value).length === 0 ? [] : value.withdrawals;
+    if (!Array.isArray(list)) throw new Bad("withdrawals");
     return {
-      withdrawals: value.withdrawals.map((w: Record<string, unknown>, i: number) => {
+      withdrawals: list.map((w: Record<string, unknown>, i: number) => {
         const amt = w?.amount === undefined ? null : fundingAmount(w.amount, `withdrawals[${i}].amount`);
         const fee = w?.fee === undefined ? null : fundingAmount(w.fee, `withdrawals[${i}].fee`);
         return {
