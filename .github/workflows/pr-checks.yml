@@ -834,6 +834,71 @@ jobs:
           echo "No leftover conflict markers."
           # END conflict-marker gate
 
+  test-guards:
+    name: Test guards
+    runs-on: ubuntu-24.04
+    # docs/TEST_GUARDS.md, ruled 2026-12-03: a test earns its place only by guarding money, trust,
+    # integrity, protocol or consent-text. Every test file a PR adds or modifies must start with
+    # `// guards: <key>[, <key>]`; a file not tagged consent-text may not gain a snapshot, a
+    # styleRules.testutil import or a .css read; untagged files live in scripts/test-guards-frozen.txt,
+    # which may only shrink. The doc lists every check; scripts/test-guards-check.mjs is the checker.
+    #
+    # ESCAPE HATCH: the `tests-unguarded-ok` label (Ethan's). The job then passes but prints every
+    # violation as a warning. Labels are read LIVE from the API, not from the event payload, because a
+    # re-run reuses the payload of the event that started it: add the label, then re-run this job. They
+    # are read only when there are violations, so a clean PR does not depend on that API call.
+    #
+    # NOT YET a ruleset-required context. Making it one is Ethan's step, and its `name:` is then pinned
+    # by exact string like the others: renaming it becomes a two-part change (this file AND ruleset
+    # 20756755).
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The checker diffs from merge-base(base, head) and compares the frozen file at the base, so
+          # it needs history and both SHAs, not the default depth-1 merge commit.
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - name: Fixture PR diffs (the checker's own controls)
+        run: node --test scripts/test-guards-check.test.mjs
+      - name: Every added or modified test names what it guards
+        env:
+          # Explicit SHAs, as in version-bump below. HEAD is the synthetic merge commit (the tree that
+          # merging this PR produces), which the whole-tree checks read as --subject.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Exit codes: 0 pass, 1 violations, 2 could not run. No pipelines, so each status read below
+          # is the checker's own. The first run's output is held back when there are violations: under
+          # the label its ::error:: lines would annotate a passing job, so the second run prints instead.
+          OUT=$(mktemp)
+          set +e
+          node scripts/test-guards-check.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --subject HEAD > "$OUT" 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -ne 1 ]; then cat "$OUT"; exit "$RC"; fi
+
+          echo "Violations found. Reading this PR's labels for tests-unguarded-ok ..."
+          set +e
+          LABELS=$(gh api "repos/$REPO/issues/$PR/labels" --jq '[.[].name]')
+          GH_RC=$?
+          set -e
+          if [ "$GH_RC" -ne 0 ] || [ -z "$LABELS" ]; then
+            cat "$OUT"
+            echo "::error::Could not read this PR's labels (gh exited $GH_RC). The violations above stand."
+            exit 1
+          fi
+          echo "labels: $LABELS"
+          node scripts/test-guards-check.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --subject HEAD --labels-json "$LABELS"
+
   version-bump:
     name: Version bumped (PRs to main only)
     runs-on: ubuntu-24.04

@@ -33,7 +33,7 @@ For each candidate, walk the ladder and stop at the first rung that fits:
 
 | Rung | Promote to | When |
 |---|---|---|
-| 1 | A test | The failure is mechanically detectable. Strongest: it fails loudly, forever, unprompted. |
+| 1 | A test | The failure is mechanically detectable **and** on a listed guard: money, trust, integrity, protocol or consent-text (`docs/TEST_GUARDS.md`). For those the strongest exit: it fails loudly, forever, unprompted. A copy, colour, CSS or layout lesson never lands here, however testable: it exits as a capture-checklist line (`docs/TEST_GUARDS.md` § Capture checklist). |
 | 2 | A gate or hook | Detectable, but not as a per-assertion test (a Stop-hook check, a deny rule). |
 | 3 | A line in an existing skill | A recurring judgment call inside a workflow that skill already owns. |
 | 4 | A CLAUDE.md rule | Repo policy rather than workflow judgment. |
@@ -49,8 +49,9 @@ now — write the test, edit the skill, add the rule — then log an entry point
 `[RECORDED]` entry or get dropped. Only a pattern seen more than once earns an edit to a skill or to
 CLAUDE.md — a skill that accumulates every one-off stops being read, and then it enforces nothing.
 
-Tests and code comments (rungs 1, 2, 5) are exempt: they are local and cost nothing to carry, so a
-single occurrence is reason enough.
+Gates and code comments (rungs 2, 5) are exempt: they are local and cost nothing to carry, so a
+single occurrence is reason enough. A test (rung 1) is exempt only when the lesson is on a listed guard
+(`docs/TEST_GUARDS.md`). A one-off copy or layout scar exits as a capture-checklist line, not a test.
 
 ## Write the entry
 
@@ -69,7 +70,8 @@ tree for the normal commit path.
 
 ## Red flags — the retro is failing
 
-- A mechanically testable lesson with disposition `[RECORDED]`
+- A mechanically testable lesson on a listed guard (`docs/TEST_GUARDS.md`) with disposition `[RECORDED]`
+- A copy, colour, CSS or layout lesson promoted to a test instead of a capture-checklist line
 - A skill or CLAUDE.md edit justified by a single occurrence
 - A lesson written as a resolution ("be more careful with…") instead of a rule that fires on its own
 - Re-running builds or tests to "confirm" — a retro reflects; verifying was the previous step's job

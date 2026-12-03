@@ -48,9 +48,17 @@
 // lower it and the hook is killed mid-wait.
 // Test-only: VERIFY_GATE_HEAVY_WAIT_S shortens the wait, announced when set.
 //
-// WHAT RUNS (scoped to the side that changed, for speed):
-//   app/api dirty → npx --no-install tsc --noEmit && npx --no-install vitest run   (in app/api)
-//   app/web dirty → npx --no-install tsc --noEmit && npx --no-install vitest run   (in app/web)
+// WHAT RUNS (scoped to the side that changed, and within it to the tests the change affects):
+//   app/api dirty → npx --no-install tsc --noEmit, then vitest   (in app/api)
+//   app/web dirty → npx --no-install tsc --noEmit, then vitest   (in app/web)
+//   vitest is `vitest related --run <inputs>`: the changed files, plus every module whose declared
+//   reads (scripts/verify-gate-reads.json) match a changed file. It is the FULL `vitest run` when a
+//   shared file changed (package.json, lockfile, tsconfig*, vitest/vite config, test setup), a file
+//   was deleted or renamed, the declarations are unusable or a test-side file reads a file it does
+//   not declare, or `related` could not select. scripts/verify-gate-select.mjs has the rules;
+//   `node scripts/verify-gate.mjs --plan` prints the selection without running anything. A side that
+//   is clean but holds a declared reader of a changed file runs that vitest selection without tsc.
+//   CI's full runs (pr-checks.yml) are unchanged: this selection is the local gate's only.
 //   `vite build` is deliberately NOT run here (adds ~5-20s per Stop and
 //   tsc catches the type breakage) — the full build stays a release check.
 //
@@ -65,6 +73,7 @@
 // Documented in CLAUDE.md § Build & Dev.
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -142,17 +151,78 @@ function checkTsc(pkgDir, baseline) {
   };
 }
 
-function checkVitest(pkgDir) {
-  const res = run("npx", ["--no-install", "vitest", "run"], path.join(ROOT, pkgDir));
+// sel: { vitest: "full" } or { vitest: "related", inputs: [package-relative paths] }.
+function checkVitest(pkgDir, sel) {
+  const related = sel.vitest === "related";
+  // "./" so a file named like a flag ("--x") is still a path to vitest.
+  const args = related ? ["--no-install", "vitest", "related", "--run", ...sel.inputs.map((i) => `./${i}`)] : ["--no-install", "vitest", "run"];
+  const res = run("npx", args, path.join(ROOT, pkgDir));
   if (res.error) return { state: "unavailable", detail: `vitest could not run: ${res.error.message}` };
   const out = (res.stdout || "") + (res.stderr || "");
   const ran = out.includes("Test Files");
+  if (!ran && related) {
+    // `related` exits 0 with "No test files found" when nothing imports or declares a read of the change.
+    if (res.status === 0 && out.includes("No test files found")) {
+      return { state: "ok", detail: "no test is related to the change", files: 0 };
+    }
+    // Anything else is a selection that did not happen: fail closed to the whole suite.
+    const full = checkVitest(pkgDir, { vitest: "full" });
+    return { ...full, label: "full: related could not select", detail: `vitest related exited ${res.status} without a test summary; ran the full suite instead:\n${out.slice(-300)}\n${full.detail}` };
+  }
   if (!ran) {
     return { state: "unavailable", detail: `vitest exited ${res.status} without a test summary:\n${out.slice(-400)}` };
   }
-  if (res.status === 0) return { state: "ok", detail: "vitest green" };
+  const files = Number(/Test Files\s+(?:.*\()?(\d+)\)?/.exec(out)?.[1] ?? NaN);
+  if (res.status === 0) return { state: "ok", detail: "vitest green", files };
   const tail = out.split("\n").filter((l) => l.trim()).slice(-25).join("\n");
-  return { state: "fail", detail: `vitest FAILED:\n${tail}` };
+  return { state: "fail", detail: `vitest FAILED:\n${tail}`, files };
+}
+
+// The selection plan per package (verify-gate-select.mjs), or a full-suite plan for each dirty side
+// when the selector itself cannot load or throws: a selector failure never narrows a run.
+// statusZ: `git status --porcelain -z --untracked-files=all` output for WATCHED_PATHS.
+async function selectPlan(statusZ) {
+  // Crude dirtiness, used only when the selector cannot: any entry naming the side's directory.
+  const dirty = (pkg) => statusZ.split("\0").some((p) => p.includes(pkg + "/"));
+  const fullPlan = (why) =>
+    Object.fromEntries(
+      WATCHED_PATHS.map((pkg) => [pkg, { tsc: dirty(pkg), vitest: dirty(pkg) ? "full" : "none", inputs: [], reasons: dirty(pkg) ? [why] : [], readers: {} }]),
+    );
+  let sel;
+  try {
+    sel = await import("./verify-gate-select.mjs");
+  } catch (error) {
+    return fullPlan(`selector could not load: ${error.message}`);
+  }
+  try {
+    const entries = sel.parsePorcelainZ(statusZ);
+    const reads = sel.loadReads(ROOT);
+    const staticProblems = {};
+    const setupFiles = {};
+    if (!(reads instanceof Error)) {
+      const ls = run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...WATCHED_PATHS], ROOT);
+      if (ls.error || ls.status !== 0) return fullPlan("git ls-files failed, so the read declarations could not be checked");
+      const files = ls.stdout.split("\0").filter(Boolean);
+      const textOf = (f) => {
+        try {
+          return readFileSync(path.join(ROOT, f), "utf8");
+        } catch {
+          return null;
+        }
+      };
+      for (const pkg of WATCHED_PATHS) staticProblems[pkg] = sel.staticCheck({ root: ROOT, pkg, files, reads, textOf });
+    }
+    for (const pkg of WATCHED_PATHS) {
+      try {
+        setupFiles[pkg] = sel.setupFilesOf(readFileSync(path.join(ROOT, pkg, "vitest.config.ts"), "utf8"));
+      } catch {
+        setupFiles[pkg] = [];
+      }
+    }
+    return sel.plan({ entries, reads, staticProblems, setupFiles });
+  } catch (error) {
+    return fullPlan(`selection failed: ${error.message}`);
+  }
 }
 
 const main = async () => {
@@ -166,15 +236,18 @@ const main = async () => {
     hook = JSON.parse((await readStdin()) || "{}");
   } catch {}
 
-  const status = run("git", ["status", "--porcelain", "--", ...WATCHED_PATHS], ROOT);
+  // -z and every untracked FILE (not just its directory), so the selector sees exact paths.
+  const status = run("git", ["status", "--porcelain", "-z", "--untracked-files=all", "--", ...WATCHED_PATHS], ROOT);
   if (status.error || status.status !== 0) {
     console.error("[verify-gate] WARN: git status failed — allowing stop (cannot determine changes).");
     process.exit(0);
   }
-  const lines = status.stdout.split("\n").filter((l) => l.trim());
-  const apiDirty = lines.some((l) => l.includes("app/api/"));
-  const webDirty = lines.some((l) => l.includes("app/web/"));
-  if (!apiDirty && !webDirty) {
+  if (process.argv.includes("--plan")) {
+    // Debugging and the selection controls: the plan, nothing locked, nothing run.
+    console.log(JSON.stringify(await selectPlan(status.stdout), null, 2));
+    process.exit(0);
+  }
+  if (status.stdout.split("\0").every((p) => p === "")) {
     // Never block — but never claim a pass either. This branch cannot tell a
     // genuinely clean turn from one whose work landed outside WATCHED_PATHS
     // (another repo, or cloudflare-worker/ | .github/ | docs/ in this one), so
@@ -188,6 +261,7 @@ const main = async () => {
     process.exit(0);
   }
 
+  const selection = await selectPlan(status.stdout);
   const hold = await takeHeavy(hook);
   if (!hold.ok) {
     // A4: blocks once; stop_hook_active lets the session end with the warning. Never a pass.
@@ -200,7 +274,7 @@ const main = async () => {
   }
   let code;
   try {
-    code = runChecks(apiDirty, webDirty, hook);
+    code = runChecks(selection, hook);
   } finally {
     hold.release();
   }
@@ -283,17 +357,22 @@ async function takeHeavy(hook) {
   }
 }
 
-// The checks themselves, unchanged in substance: prints the verdict and returns the exit code.
-function runChecks(apiDirty, webDirty, hook) {
+// The checks themselves: tsc for each dirty side, then that side's vitest selection. Prints the
+// verdict and returns the exit code.
+function runChecks(selection, hook) {
   const t0 = Date.now();
   const results = [];
-  if (apiDirty) {
-    results.push(["api tsc", checkTsc("app/api", [])]);
-    results.push(["api vitest", checkVitest("app/api")]);
-  }
-  if (webDirty) {
-    results.push(["web tsc", checkTsc("app/web", WEB_TSC_BASELINE)]);
-    results.push(["web vitest", checkVitest("app/web")]);
+  for (const [pkg, name, baseline] of [["app/api", "api", []], ["app/web", "web", WEB_TSC_BASELINE]]) {
+    const p = selection[pkg];
+    if (p.tsc) results.push([`${name} tsc`, checkTsc(pkg, baseline)]);
+    if (p.vitest === "none") continue;
+    const r = checkVitest(pkg, p);
+    const what =
+      r.label ??
+      (p.vitest === "full"
+        ? `full: ${p.reasons[0]}${p.reasons.length > 1 ? ` (+${p.reasons.length - 1} more)` : ""}`
+        : `related to ${p.inputs.length} input(s)`);
+    results.push([`${name} vitest [${what}; ${Number.isNaN(r.files) || r.files === undefined ? "?" : r.files} test file(s)]`, r]);
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
 

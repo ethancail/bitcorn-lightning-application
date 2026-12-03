@@ -286,6 +286,30 @@ describe("KD · withdrawal", () => {
     expect(await kraken.getWithdrawal(session(), "FTc-3")).toMatchObject({ ok: true, withdrawal: { state: "failed" } });
     expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
   });
+
+  it("KD7 getWithdrawal: the live empty listing {} (E10) → pending; a malformed listing → failure, NEVER pending", async () => {
+    routes[LIST] = () => json({});
+    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
+    routes[LIST] = () => json({ next_cursor: "C" });
+    const r = await kraken.getWithdrawal(session(), "FTzz-9");
+    expect(r).toMatchObject({ ok: false });
+    expect(r).not.toHaveProperty("withdrawal");
+  });
+
+  it("KD8 after an ambiguous create: a malformed listing → unknown; {} → STILL unknown (an empty list does not prove the create never happened); one create each", async () => {
+    routes["GET /funding/v1/fees/:id"] = () => json(QUOTE);
+    routes[CREATE] = hang;
+    routes[LIST] = () => json({ error: [] });
+    expect(await kraken.withdraw(session(), NODE_ADDRESS, 0.00123456)).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(paths().filter((p) => p === CREATE)).toHaveLength(1);
+    expect(paths()).toContain(LIST);
+
+    calls = [];
+    routes[LIST] = () => json({});
+    expect(await kraken.withdraw(session(), NODE_ADDRESS, 0.00123456)).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(paths().filter((p) => p === CREATE)).toHaveLength(1);
+    expect(paths()).toContain(LIST);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

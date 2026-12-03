@@ -99,10 +99,16 @@ own pins. Nothing outside the sandbox and that cache is written.
 Tests the two agent-safety mechanisms so a future edit (or Claude Code update)
 that weakens them is caught mechanically:
 
-- **verify-gate.mjs (Stop hook):** 14 behavioral cases from its decision table,
+- **verify-gate.mjs (Stop hook):** 22 behavioral cases from its decision table,
   driven against a throwaway fixture git repo in a temp dir with a stub `npx`
   on `PATH` — no real tsc/vitest runs, so the whole suite takes seconds. Exit
   codes are read from `spawnSync().status` directly (no pipes to mask them).
+  Cases 15–22 cover test selection (`verify-gate-select.mjs`, whose own unit
+  controls are `node --test scripts/verify-gate-select.test.mjs`): one file →
+  `vitest related` on it; a shared file, a deletion, an undeclared read or a
+  missing selector → the full `vitest run`; a declared read reruns its
+  reader; "No test files found" is a pass; a `related` that cannot select
+  falls back to the full suite, whose verdict stands.
   Cases 9–14 cover the heavy lock (A4) — both slots held → "verification not
   run"; one slot held → the gate takes the other with `VITEST_MAX_WORKERS=3`
   (11b) — in a scratch lock home (`HARNESS_HEAVY_TEST_HOME`) with a fake

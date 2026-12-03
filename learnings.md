@@ -3,8 +3,10 @@
 Scars, newest first. One failure per entry: what happened, what it generalizes to, and where the
 enforcement actually lives.
 
-**The rule this file exists to serve:** every failure exits as a test, a gate, or a gotcha-line —
-never as an apology. Add entries with `/retro` at the end of a session that produced one.
+**The rule this file exists to serve:** every failure exits as a test, a gate, a gotcha-line, or a
+capture-checklist line — never as an apology. A test only for a failure on a listed guard (money,
+trust, integrity, protocol, consent-text); a one-off copy or layout scar exits as a capture-checklist
+line (`docs/TEST_GUARDS.md`). Add entries with `/retro` at the end of a session that produced one.
 
 **Disposition tags:**
 
