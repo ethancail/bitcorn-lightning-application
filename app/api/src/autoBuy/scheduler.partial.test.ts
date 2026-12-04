@@ -54,7 +54,7 @@ const TXID = "OU22CG-KLAF2-FWUDD7";
 const T0 = 1894017600;
 
 let db: Database.Database;
-let kr: { usd: string; usdc: string; pairs: "ok" | "fail"; costmin: string; filled: boolean };
+let kr: { usd: string; usdc: string; pairs: "ok" | "fail"; costmin: string; filled: boolean; addOrder: "ok" | "below_minimum" };
 let krCalls: Array<{ path: string; body: string | undefined }>;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -71,7 +71,10 @@ function krakenFetch(url: string, init: RequestInit = {}): Response {
       return kr.pairs === "fail" ? json({}, 503) : ok0({ XXBTZUSD: { altname: "XBTUSD", ordermin: "0", costmin: kr.costmin } });
     case "POST /0/private/OpenOrders": return ok0({ open: {} });
     case "POST /0/private/ClosedOrders": return ok0({ closed: {}, count: 0 });
-    case "POST /0/private/AddOrder": return ok0({ descr: { order: "buy" }, txid: [TXID] });
+    case "POST /0/private/AddOrder":
+      return kr.addOrder === "below_minimum"
+        ? json({ error: ["EOrder:Cost minimum not met"], result: {} })
+        : ok0({ descr: { order: "buy" }, txid: [TXID] });
     case "POST /0/private/QueryOrders":
       return ok0({ [TXID]: kr.filled
         ? { status: "closed", vol_exec: "0.0005", cost: "49.60", fee: "0.39", opentm: T0, closetm: T0 + 30 }
@@ -155,7 +158,7 @@ beforeEach(() => {
   cbBalances(10_000);
   stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "cb-order-1" });
   stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "cb-order-1", status: "OPEN", filled_size: "0", filled_value: "0" } });
-  kr = { usd: "1000", usdc: "0", pairs: "ok", costmin: "10", filled: false };
+  kr = { usd: "1000", usdc: "0", pairs: "ok", costmin: "10", filled: false, addOrder: "ok" };
   krCalls = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => krakenFetch(url, init)));
 });
@@ -265,6 +268,19 @@ describe("R47: base × tier below the minimum is BELOW_MINIMUM, whatever the fun
     expect(alertsOf("AUTOBUY_INSUFFICIENT_FUNDS")).toEqual([]);
     expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
     expect(krAddOrders()).toEqual([]);
+  });
+});
+
+describe("R54: Kraken refuses a partial as below its minimum after our check passed", () => {
+  it("M2 the row keeps base × tier (R40); the BELOW_MINIMUM alert names the refused partial, $49.60", async () => {
+    setup("kraken");
+    kr.usd = "50";
+    kr.addOrder = "below_minimum";
+    await tick();
+    expect(krAddOrders().map((f) => f.get("volume"))).toEqual(["49.60"]);
+    expect(runs()).toMatchObject([{ status: "skipped_below_minimum", intended_buy_usd: 100 }]);
+    expect(ctx(alertsOf("AUTOBUY_BUY_BELOW_MINIMUM")[0])).toMatchObject({ intended_buy_usd: 49.6, source: "exchange_refused" });
+    expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toEqual([]);
   });
 });
 

@@ -189,15 +189,22 @@ function skipBelowMinimum(
   minimumUsd: number | null,
   source: "pre_check" | "exchange_refused",
   detail: string | null,
+  /**
+   * The amount the exchange was asked for, when it differs from base × tier:
+   * a partial the exchange refused (powerlaw-dca R54). The ALERT names this
+   * amount, so the member reads the buy that was actually refused; the ROW keeps
+   * base × tier as its intended amount (R40).
+   */
+  orderedUsd: number = intendedUsd,
 ): void {
   const reason = minimumUsd !== null ? `minimum_usd=${minimumUsd}` : `exchange_refused:${detail ?? ""}`.slice(0, 200);
   const runId = insertSkippedRow(db, "skipped_below_minimum", reason, multiplier, d, intendedUsd);
   raiseAlert(db, {
     type: "AUTOBUY_BUY_BELOW_MINIMUM",
     latestRunId: runId,
-    context: { intended_buy_usd: intendedUsd, minimum_usd: minimumUsd, source, error: detail },
+    context: { intended_buy_usd: orderedUsd, minimum_usd: minimumUsd, source, error: detail },
   });
-  console.log(`[autobuy-scheduler] skip: buy ${intendedUsd} below the exchange minimum ${minimumUsd ?? "(refused)"}`);
+  console.log(`[autobuy-scheduler] skip: buy ${orderedUsd} below the exchange minimum ${minimumUsd ?? "(refused)"}`);
   scheduleNext(db, cfg);
 }
 
@@ -473,7 +480,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
   if (!placed.ok) {
     if (placed.belowMinimum) {
-      skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail);
+      skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail, orderUsd);
       return;
     }
     if (placed.delivery === "unknown") {
