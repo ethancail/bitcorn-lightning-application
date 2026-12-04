@@ -37,6 +37,8 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  // powerlaw-dca R36: the public product minimum (a $1 quote_min_size).
+  getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,

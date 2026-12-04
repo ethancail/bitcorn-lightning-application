@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import {
+  getPublicProductMinimum,
   listAccounts,
   placeMarketBuy,
   placeWithdraw,
@@ -174,17 +175,28 @@ export async function getWithdrawal(
   };
 }
 
-// ── kraken-autobuy P4a: the members Kraken needed. None makes a call, so no
-// Coinbase path changes.
+// ── kraken-autobuy P4a: the members Kraken needed.
 
 /** The scheduler's own sweep minimum, unchanged (SWEEP_MIN_BTC). Coinbase publishes none the node reads. */
 export async function withdrawalMinimumBtc(_s: ExchangeSession): Promise<ExchangeResult<{ minimumBtc: number }>> {
   return { ok: true, minimumBtc: 0.0001 };
 }
 
-/** No buy minimum is enforced on the Coinbase path (STOP 2 is Kraken's). */
+/** R36: the floor used for a product whose minimum could not be read. */
+export const COINBASE_BUY_MINIMUM_FALLBACK_USD = 1;
+
+/**
+ * The buy minimum (powerlaw-dca R36), read live from Coinbase's public product
+ * data: `quote_min_size` for BTC-USD and BTC-USDC, the larger of the two, since
+ * the currency is chosen after this is read. A product whose minimum cannot be
+ * read counts as COINBASE_BUY_MINIMUM_FALLBACK_USD. So this always answers, and
+ * R50 (an unreadable minimum stops a partial) never applies to Coinbase.
+ * Public and unsigned: no credentials leave the node.
+ */
 export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Promise<ExchangeResult<{ minimumUsd: number }>> {
-  return { ok: true, minimumUsd: 0 };
+  const reads = await Promise.all((["USD", "USDC"] as const).map((c) => getPublicProductMinimum(c)));
+  const minimums = reads.map((r) => (r.ok ? r.quoteMinSize : COINBASE_BUY_MINIMUM_FALLBACK_USD));
+  return { ok: true, minimumUsd: Math.max(...minimums) };
 }
 
 /**
