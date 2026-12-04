@@ -61,7 +61,29 @@ jobs:
         # proxies, never binds beyond loopback, is unreachable from a member build (outside this
         # image's build context, absent from both composes), fails every write closed, and never logs
         # a header. In this job because T3 guards what the API image can contain.
-        run: node --test scripts/worker-stub.test.mjs
+        #
+        # FLOOR: `node --test` exits 0 on a file that holds zero tests, so the exit code alone would
+        # pass a gutted file. The step also requires at least MIN_PASS tests PASSED, read from the TAP
+        # summary: a dropped, skipped or todo'd test fails it, and no `# pass` line at all is a
+        # could-not-run, which is a failure, not a pass. Adding a test means raising MIN_PASS in the
+        # same commit; removing one on purpose means lowering it.
+        env:
+          MIN_PASS: "5"
+        run: |
+          set -o pipefail
+          rm -f /tmp/worker-stub.tap
+          # Exit code NOT discarded: a failing test fails the step here, before the floor.
+          node --test --test-reporter=tap scripts/worker-stub.test.mjs | tee /tmp/worker-stub.tap
+          PASS=$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' /tmp/worker-stub.tap | tail -n 1)
+          if [ -z "$PASS" ]; then
+            echo "::error::Worker stub tests printed no '# pass' summary: they could not run. This is a failure, not a pass."
+            exit 1
+          fi
+          echo "Worker stub tests: $PASS passed (floor: $MIN_PASS)"
+          if [ "$PASS" -lt "$MIN_PASS" ]; then
+            echo "::error::Only $PASS Worker stub test(s) passed; expected at least $MIN_PASS. A gutted, skipped or dropped test is a FAILURE, not a pass."
+            exit 1
+          fi
       - name: Tests (collection floor)
         working-directory: app/api
         # ⚠ FLOOR, NOT A CEILING. This suite must pass at ZERO failures, and the
