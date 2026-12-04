@@ -137,52 +137,46 @@ export function checkBaseUnitCap(proposedUsd: number): CapResult {
   return { ok: true };
 }
 
-/**
- * The age that made a valuation stale, and the threshold it passed.
- *
- * ⚠ WHY THIS IS A WIDER RETURN THAN `CapResult`, AND ONLY HERE. These two
- * numbers are MEMBER-FACING: the catch-up refusal tells the farmer how old the
- * valuation is against *this node's* limit, and `AUTOBUY_STALE_DATA_MAX_HOURS`
- * is env-tunable — so a UI that hardcodes 48 is false on a tuned node, and a UI
- * that scrapes them back out of `reason` breaks silently the day anyone edits
- * that text. Widening the shared `CapResult` would push an optional field onto
- * four other cap functions that have no use for it; widening this one does not.
- *
- * `staleness` is present ONLY on the stale arm. `invalid_updated_at` — an
- * unparseable timestamp — is a different fault with no age to report, and its
- * ABSENCE here is the discriminator the UI uses to route it to the generic
- * frame instead of the "more than N hours old" string. Structural, so nobody
- * has to remember a rule.
- */
-export type FreshnessResult =
-  | { ok: true }
-  | { ok: false; reason: string; staleness?: { threshold_hours: number; age_hours: number } };
+const INTERVAL_DAYS: Record<string, number> = { daily: 1, weekly: 7, biweekly: 14, monthly: 30 };
+
+export type CapWarning = {
+  /** The multiplier the warning assumes: the largest tier, 3× (R4). */
+  multiplier: number;
+  /** Each cap a run of buys at that multiplier would exceed. */
+  exceeded: Array<{
+    cap: "single" | "7d" | "30d";
+    cap_usd: number;
+    /** The spend that would meet the cap: one buy, or every buy the window can hold. */
+    spend_usd: number;
+    /** How many buys that spend is: 1 for the single-buy cap. */
+    buys: number;
+  }>;
+};
 
 /**
- * Is the Worker's composite valuation fresh enough? updatedAtISO is the
- * updated_at field from /valuation/current. Stale threshold lives in env.
+ * The setup warning (powerlaw-dca R4, R21): would base × 3 exceed the
+ * single-buy cap, or base × 3 × the buys a rolling window holds at this
+ * frequency exceed that window's cap? Pace-aware, because the tier can sit at
+ * 3× for months. Advisory only: the caps stay the backstop, and a cap-hit
+ * skip raises AUTOBUY_CAP_HIT. Null when no cap would be exceeded. A cap that
+ * is not configured (+Infinity) never appears.
  */
-export function checkValuationFreshness(updatedAtISO: string): FreshnessResult {
-  const updatedAt = Date.parse(updatedAtISO);
-  if (!Number.isFinite(updatedAt)) {
-    return { ok: false, reason: "invalid_updated_at" };
+export function capWarning(baseUnitUsd: number, frequency: string, multiplier: number): CapWarning | null {
+  const intervalDays = INTERVAL_DAYS[frequency] ?? 7;
+  const perBuy = Math.round(baseUnitUsd * multiplier * 100) / 100;
+  const exceeded: CapWarning["exceeded"] = [];
+  const single = safeCap(ENV.autoBuyMaxSingleBuyUsd);
+  if (perBuy > single) exceeded.push({ cap: "single", cap_usd: single, spend_usd: perBuy, buys: 1 });
+  for (const [cap, days, value] of [
+    ["7d", 7, safeCap(ENV.autoBuyMax7dUsd)],
+    ["30d", 30, safeCap(ENV.autoBuyMax30dUsd)],
+  ] as const) {
+    const buys = Math.ceil(days / intervalDays);
+    const spend = Math.round(perBuy * buys * 100) / 100;
+    if (spend > value) exceeded.push({ cap, cap_usd: value, spend_usd: spend, buys });
   }
-  const ageHours = (Date.now() - updatedAt) / (1000 * 60 * 60);
-  const threshold = safeCap(ENV.autoBuyStaleDataMaxHours);
-  if (ageHours > threshold) {
-    // threshold is necessarily FINITE here: safeCap maps an unset or <= 0 env
-    // var to +Infinity, and `ageHours > Infinity` is never true — so this arm
-    // is unreachable with an unconfigured threshold and the field never has to
-    // carry Infinity (which JSON.stringify would silently render as null).
-    return {
-      ok: false,
-      reason: `stale_data:${ageHours.toFixed(1)}h>${threshold}h`,
-      staleness: { threshold_hours: threshold, age_hours: Math.round(ageHours * 10) / 10 },
-    };
-  }
-  return { ok: true };
+  return exceeded.length > 0 ? { multiplier, exceeded } : null;
 }
-
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
  * hit. Returns the new count.

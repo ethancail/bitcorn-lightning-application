@@ -3,7 +3,6 @@ import { api, type TreasuryMetrics, type TreasuryAlert, type NodeBalances } from
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import SubscriptionRevenuePanel from "../components/SubscriptionRevenuePanel";
 import RailFeeRevenuePanel from "../components/RailFeeRevenuePanel";
-import ValuationInputAlertBanner from "../components/ValuationInputAlertBanner";
 import AlertRow from "../components/AlertRow";
 import StaleMarker from "../components/StaleMarker";
 import {
@@ -102,12 +101,8 @@ export default function Dashboard() {
   // (fees ÷ capital deployed), which this tile used to round to 0.
   const yieldPer1m = Math.round(cap?.revenue_per_1m_sats_deployed ?? 0);
 
-  // Filter out VALUATION_MANUAL_STALE — it has its own dedicated banner with a
-  // "Enter now →" link, so skipping it from the generic list avoids double-render.
   const activeAlerts = alerts.filter(
-    (a) =>
-      (a.severity === "critical" || a.severity === "warning") &&
-      a.type !== "VALUATION_MANUAL_STALE",
+    (a) => a.severity === "critical" || a.severity === "warning",
   );
 
   return (
@@ -183,7 +178,6 @@ export default function Dashboard() {
       {/* ── SH7: the alert rows sit below the chart. X3: compact one-line
           rows, the detail one tap away; the valuation banner takes the same
           row, with its "Enter now →" action. ── */}
-      <ValuationInputAlertBanner alerts={alerts} />
       {activeAlerts.length > 0 && (
         <div className="dash-notices">
           {activeAlerts.map((a, i) => (

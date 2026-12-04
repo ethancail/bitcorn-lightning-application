@@ -42,6 +42,8 @@ Fund Node button (browser)
 | GET | `/valuation/inputs` | Per-input snapshot map |
 | POST | `/valuation/manual` | Treasury-signed manual metric entries (HMAC); body `{ submitted_at, date, values?, delete? }`, upserted per date. No `date` → 400 `date_required` |
 | POST | `/valuation/refresh` | Manually trigger the valuation engine cron (HMAC) |
+
+> **The `/valuation/*` routes are no longer called by nodes on the powerlaw-dca release or later.** Auto-Buy now decides on each node from a fixed power-law model and a Coinbase spot price (`app/api/src/autoBuy/powerLaw.ts`). The Worker side (these routes, the valuation cron, the HMAC secret and the KV keys) stays live for nodes that have not updated, until a removal date is ruled.
 | GET | `/daybreak/edition` | Daybreak member read — subscriber-base (any subscriber token): current edition + held-over status. Worker-owned fields rebuilt by allowlist (reason codes, never detail); an available Z carries the `bands` stamped at intake from KV key `daybreak_powerlaw_bands_v1` (table + classification, or unavailable with a reason; never read at request time — shape in `docs/API.md` § Daybreak; the key is seeded by the operator, not by code); a store or KV failure is 503 `daybreak_read_failed`. No cache |
 | POST | `/daybreak/draft` | Daybreak drafting-agent write (Radar) — **bearer secret** `DAYBREAK_DRAFT_SECRET` in `Authorization: Bearer`, compared in constant time and checked BEFORE the body is read; not JWT-gated, not HMAC. Body `{ date, sections }`, capped at 32 KiB. Writes ONLY `daybreak:<date>:draft`, via intake, and only when `date` is the next due date (the earliest due date whose 6:00 AM Central is strictly after now). Sections are validated against the section-key contract and rejected otherwise. Intake fetches the corn and Bitcoin closes from Yahoo through `src/daybreak/yahooCloses.ts` (see § Price Sources) and computes the Z from them. When it cannot, the Z is unavailable with one of intake's reason codes: `params_unavailable` if the power-law params are unseeded, `fetch_failed` for any Yahoo failure (429 included), or `future_dated_close` / `stale_close` / `computation_failed` (listed in `docs/API.md` § Daybreak). Codes only: 200 `{ date, z: { status, reason? } }`; 503 `daybreak_draft_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` / `invalid_date` / `invalid_sections` / `unknown_section` / `invalid_section` / `invalid_link` (the last four and `invalid_body` may carry `field`); 422 `not_next_due_date`; 503 `daybreak_draft_write_failed` |
 | GET | `/daybreak/editor` | Daybreak CMS read — **bearer secret** `DAYBREAK_EDITOR_SECRET` in `Authorization: Bearer` (constant time; not JWT-gated, not HMAC; `DAYBREAK_DRAFT_SECRET` and member JWTs are refused), checked before any KV read. Called only by the treasury API's proxy. Takes no date: returns both editable editions, `{ next, recent }` — `next` is N, the next due date (the earliest due date whose 6:00 AM Central is strictly after now), and `recent` is P, the most recent due date (the latest at or before now), published or not. Each is `{ date, published, content }` with the working copy, else the draft, its Worker-owned block rebuilt by the member read's allowlist (`sanitizeEditionContent`); or `{ date, published, code: "no_draft" }`. `published` is yes/no, never a time. Codes only: 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 503 `daybreak_editor_failed` |
@@ -78,9 +80,7 @@ Required in the API container (`docker-compose.yml`):
 
 - `COINBASE_APP_ID` — Coinbase Developer Platform Project ID. **Not a secret** — embedded in the Onramp URL visible to users. If unset, `GET /api/coinbase/onramp-url` returns 503.
 - `COINBASE_WORKER_URL` — URL of the Cloudflare Worker (e.g. `https://bitcorn-onramp.ethancail.workers.dev`). If unset, returns 503.
-- `VALUATION_SUBMIT_HMAC` — shared HMAC secret between the treasury API and the Worker for the `POST /valuation/manual` endpoint. **Sensitive** — never commit. Set via `bitcorn-lightning-node/.env` (see `.env.example` in that directory). If unset, `POST /api/valuation/manual` returns 503.
-- `VALUATION_WORKER_URL` — optional override; defaults to `COINBASE_WORKER_URL` (both endpoints live on the same Worker today).
-- `DAYBREAK_EDITOR_SECRET` — **treasury only.** The bearer secret the treasury API's three proxies (`GET /api/daybreak/editor`, `POST /api/daybreak/editor/save`, `POST /api/daybreak/editor/publish`) send to the Worker's `/daybreak/editor*` routes, at `COINBASE_WORKER_URL`; the SAME value as the Worker's `DAYBREAK_EDITOR_SECRET` above. **Sensitive** — never commit. Set in the treasury's `bitcorn-lightning-node/.env` exactly as `VALUATION_SUBMIT_HMAC` is below (`openssl rand -hex 32`, then `npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET` with the same value, then restart the app). The compose line ships empty to every node; it is never set on a member node. If unset, each proxy returns 503 `editor_not_configured`.
+- `DAYBREAK_EDITOR_SECRET` — **treasury only.** The bearer secret the treasury API's three proxies (`GET /api/daybreak/editor`, `POST /api/daybreak/editor/save`, `POST /api/daybreak/editor/publish`) send to the Worker's `/daybreak/editor*` routes, at `COINBASE_WORKER_URL`; the SAME value as the Worker's `DAYBREAK_EDITOR_SECRET` above. **Sensitive** — never commit. Set in the treasury's `bitcorn-lightning-node/.env` as shown below (`openssl rand -hex 32`, then `npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET` with the same value, then restart the app). The compose line ships empty to every node; it is never set on a member node. If unset, each proxy returns 503 `editor_not_configured`.
 
 ### Setting the operator secret (Umbrel install)
 
@@ -92,13 +92,13 @@ openssl rand -hex 32   # copy the output
 
 # 2. Put it on the Umbrel node
 sudo nano /home/umbrel/umbrel/app-data/bitcorn-lightning-node/.env
-# Add a line:  VALUATION_SUBMIT_HMAC=<hex from step 1>
+# Add a line:  DAYBREAK_EDITOR_SECRET=<hex from step 1>   (treasury only)
 # Save and exit.
 
 # 3. Put the SAME value on the Worker
 cd cloudflare-worker
 npm ci
-npx --no-install wrangler secret put VALUATION_SUBMIT_HMAC
+npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET
 # paste the hex, Ctrl-D
 npx --no-install wrangler deploy
 
@@ -106,7 +106,7 @@ npx --no-install wrangler deploy
 sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node
 ```
 
-After restart, the treasury-only `/valuation-input` page (sidebar link) works end-to-end: values save locally, HMAC-sign, POST to the Worker, land in KV key `valuation_manual_v1`, and feed the composite Z-score used by Auto-Buy.
+After restart, the treasury's Daybreak Editor page can load. (Until powerlaw-dca this section set `VALUATION_SUBMIT_HMAC` for the treasury's manual valuation inputs; the node no longer reads it.)
 
 ## Redeploying the Worker
 

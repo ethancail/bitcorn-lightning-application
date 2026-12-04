@@ -1,3 +1,4 @@
+// guards: money
 // Controls for the scheduleNext clamp and the passed-over-interval record.
 //
 // Authority: bitcorn-research/specs/2026-09-14-autobuy-scheduler-catchup-clamp-spec.md
@@ -33,12 +34,11 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   listAccounts: vi.fn(),
   placeMarketBuy: vi.fn(),
   pollOrder: vi.fn(),
@@ -46,7 +46,7 @@ const stubs = vi.hoisted(() => ({
   pollWithdraw: vi.fn(),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -62,6 +62,7 @@ vi.mock("../lightning/lnd", () => ({
 }));
 
 import { runTick } from "./scheduler";
+import { applyPowerLawGateMigrations, seedFullToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
 const MIG = (f: string) => fs.readFileSync(path.join(__dirname, "../db/migrations", f), "utf8");
 
@@ -116,15 +117,11 @@ beforeEach(() => {
   db.exec(MIG("084_autobuy_config_provider.sql"));
   db.exec(MIG("085_autobuy_runs_provider.sql"));
   db.exec(MIG("086_autobuy_sweeps_provider.sql"));
+  applyPowerLawGateMigrations(db);
+  seedFullToken(db, NOW * 1000);
 
-  stubs.getCurrent.mockResolvedValue({
-    ok: true,
-    value: {
-      z_score: -0.4,
-      zone: "fair_value",
-      updated_at: new Date(NOW * 1000).toISOString(),
-    },
-  });
+  // A spot price fetched 30 s ago, in the 1x tier.
+  stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, NOW * 1000)));
   stubs.listAccounts.mockResolvedValue({
     ok: true,
     data: { accounts: [{ currency: "USDC", available_balance: { value: "100000" } }] },
@@ -270,19 +267,111 @@ describe("K-3 leg 1 · the non-stale paths are unchanged — the scheduler still
     expect(cursor()).toBe(NOW + WEEK);
   });
 
-  it("the clamp does not smuggle past a skip: a stale cursor on a stale valuation still skips, and still records", async () => {
+  it("the clamp does not smuggle past a skip: a stale cursor on a zero tier still skips, and still records", async () => {
     // The buy path must be REACHED and DECLINED on its own terms. If the clamp
     // short-circuited the tick, this would show zero rows of either kind.
-    stubs.getCurrent.mockResolvedValue({
-      ok: true,
-      value: { z_score: -0.4, zone: "fair_value", updated_at: new Date((NOW - 30 * 86400) * 1000).toISOString() },
-    });
+    // (Was the stale-valuation skip; that gate went with SAGE, powerlaw-dca.)
+    stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(0, NOW * 1000)));
     seedConfig({ next_run_at: NOW - 3 * WEEK });
     await runTick(db);
 
-    expect(rowsOf("skipped_stale_data")).toHaveLength(1);
+    expect(rowsOf("skipped_zero_multiplier")).toHaveLength(1);
     expect(rowsOf("buy_placed")).toHaveLength(0);
     expect(rowsOf("skipped_missed_interval")).toHaveLength(2);
     expect(cursor()).toBe(NOW + WEEK);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// powerlaw-dca R11/R19/R20: no usable spot price leaves the due buy PENDING —
+// no row, cursor held, one alert per outage — and the existing clamp records
+// the passed-over slot if the outage outlasts the next one.
+//
+// Negative controls (run by hand, each restored): scheduleNext on a missing
+// price → the "cursor held" legs go red; raise the alert outside the episode
+// rule (a fresh row per tick) → the one-alert leg goes red.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("R11 · an unavailable spot price leaves the due buy pending", () => {
+  const alertsOf = (type: string) =>
+    db.prepare(`SELECT * FROM autobuy_alerts WHERE type = ? ORDER BY id`).all(type) as any[];
+  const allRuns = () => db.prepare(`SELECT * FROM autobuy_runs`).all() as any[];
+
+  it("no price, and a price 15:00.001 old: no row, cursor held, no order, one alert across three ticks", async () => {
+    seedConfig({ next_run_at: NOW - 60 });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+    await runTick(db);
+    stubs.getBtcUsd.mockImplementation(() => spotRate(90_000, 15 * 60_000 + 1));
+    await runTick(db);
+    await runTick(db);
+
+    expect(allRuns()).toHaveLength(0);
+    expect(cursor()).toBe(NOW - 60);
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+    expect(stubs.listAccounts).not.toHaveBeenCalled();
+    const alerts = alertsOf("AUTOBUY_PRICE_UNAVAILABLE");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].status).toBe("active");
+  });
+
+  it("price back before the next slot: one buy on the original slot, no missed row, the alert resolved", async () => {
+    seedConfig({ next_run_at: NOW - 60 });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+    await runTick(db);
+
+    vi.setSystemTime((NOW + 3600) * 1000);
+    stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, (NOW + 3600) * 1000)));
+    await runTick(db);
+
+    expect(rowsOf("buy_placed")).toHaveLength(1);
+    expect(rowsOf("skipped_missed_interval")).toHaveLength(0);
+    expect(cursor()).toBe(NOW + 3600 + WEEK); // the clamp re-phases from now (§1.5)
+    expect(alertsOf("AUTOBUY_PRICE_UNAVAILABLE")[0].status).toBe("resolved");
+  });
+
+  it("price back after the next slot: one buy, and the passed-over slot becomes skipped_missed_interval (R19)", async () => {
+    seedConfig({ next_run_at: NOW - 60 });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+    await runTick(db);
+
+    const later = NOW + WEEK + 3600;
+    vi.setSystemTime(later * 1000);
+    seedFullToken(db, later * 1000);
+    await runTick(db);
+    expect(allRuns()).toHaveLength(0); // still pending through the next slot
+
+    stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, later * 1000)));
+    await runTick(db);
+
+    expect(rowsOf("buy_placed")).toHaveLength(1);
+    const missed = rowsOf("skipped_missed_interval");
+    expect(missed).toHaveLength(1);
+    expect(missed[0].scheduled_for).toBe(NOW - 60 + WEEK);
+    expect(cursor()).toBe(later + WEEK);
+    expect(alertsOf("AUTOBUY_PRICE_UNAVAILABLE")).toHaveLength(1);
+  });
+
+  it("a dismissed alert is not re-raised by later ticks of the same outage (R20)", async () => {
+    seedConfig({ next_run_at: NOW - 60 });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+    await runTick(db);
+    db.prepare(`UPDATE autobuy_alerts SET status = 'dismissed', dismissed_at = ? WHERE type = 'AUTOBUY_PRICE_UNAVAILABLE'`).run(NOW);
+    await runTick(db);
+    await runTick(db);
+    expect(alertsOf("AUTOBUY_PRICE_UNAVAILABLE")).toHaveLength(1);
+    expect(alertsOf("AUTOBUY_PRICE_UNAVAILABLE")[0].status).toBe("dismissed");
+  });
+
+  it("a usable price writes the decision on the row: price, A, B, fair value, ratio, tier; Z columns NULL", async () => {
+    seedConfig({ next_run_at: NOW - 60 });
+    await runTick(db);
+    const [row] = rowsOf("buy_placed");
+    expect(row.decision_price_usd).toBe(spotForMultiplier(1, NOW * 1000));
+    expect(row.model_a).toBe(0.012756);
+    expect(row.model_b).toBe(5.6413);
+    expect(row.fair_value_usd).toBeGreaterThan(0);
+    expect(row.ratio).toBeCloseTo(1.0, 4);
+    expect(row.multiplier).toBe(1);
+    expect(row.z_score).toBeNull();
+    expect(row.zone).toBeNull();
   });
 });

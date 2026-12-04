@@ -1,3 +1,4 @@
+// guards: trust
 // P0 Suite C — characterization of the credential routes (index.ts
 // POST/DELETE /api/autobuy/credentials, POST /api/autobuy/credentials/verify)
 // and the /enable counter reset (S6), driven through the real handleRequest.
@@ -15,7 +16,7 @@
 // because credentials.ts:20 reads it at module load.
 //
 // ─── MOCK BOUNDARY ─────────────────────────────────────────────────────────
-// ./coinbaseClient and ./valuationClient only. ./credentials is NOT mocked:
+// ./coinbaseClient and ../price/btcUsdCache only. ./credentials is NOT mocked:
 // storage goes through real AES-256-GCM with a real master key in the temp
 // SECRETS_DIR — the route half of D3+.
 //
@@ -43,7 +44,6 @@ process.env.DB_DIR = TMP_DB;
 process.env.SECRETS_DIR = TMP_SECRETS;
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
   listAccounts: vi.fn(),
   placeMarketBuy: vi.fn(),
   pollOrder: vi.fn(),
@@ -51,7 +51,7 @@ const stubs = vi.hoisted(() => ({
   pollWithdraw: vi.fn(),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,

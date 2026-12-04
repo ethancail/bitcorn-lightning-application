@@ -124,13 +124,15 @@ describe("chart tooltips (Kevin item 2)", () => {
     expectSharedSizing(box);
   });
 
-  it("Power Law: every band named in a text colour with its line's dot", () => {
+  it("Power Law: every line named in a text colour with its line's dot", () => {
     const point = { date: POINT_DATE };
+    // powerlaw-dca R23: the percentile bands became tier lines at multiples
+    // of fair value (R25: DRAFT labels).
     const series: Array<[string, string, string]> = [
       ["btc", "BTC Price", "var(--chart-amber)"],
-      ["p97_5", "97.5th Percentile", "var(--chart-red)"],
-      ["trend", "Power Law Trend", "var(--chart-green)"],
-      ["p2_5", "2.5th Percentile", "var(--chart-indigo)"],
+      ["fv_300", "300% of fair value", "var(--chart-red)"],
+      ["trend", "Fair value (power law)", "var(--chart-green)"],
+      ["fv_50", "50% of fair value", "var(--chart-indigo)"],
     ];
     const box = render(
       <PowerLawTooltip

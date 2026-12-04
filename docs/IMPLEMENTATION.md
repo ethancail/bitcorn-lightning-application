@@ -98,7 +98,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/config/api.ts` | `API_BASE` constant |
 | `app/web/src/styles.css` | Full design system |
 | `app/web/src/components/BitcoinPriceGraph.tsx` | BTC/USD price graph (recharts AreaChart, Coinbase public API). On all three dashboards it sits immediately beneath the headline numbers (CHART). It measures its plot and fits the time labels to the width (X5); the plot is `--d-chart-h` (480px) tall, `--d-chart-h-ph` (240px) on a phone (X5a, K4) |
-| `app/web/src/components/AlertRow.tsx` | X3: a treasury alert as one compact row — icon, the server's heading (SH1), the detail in a closed `<details>`, an optional action. Used by the treasury dashboard and `ValuationInputAlertBanner` |
+| `app/web/src/components/AlertRow.tsx` | X3: a treasury alert as one compact row — icon, the server's heading (SH1), the detail in a closed `<details>`, an optional action. Used by the treasury dashboard |
 | `app/web/src/components/pendingPayment.ts` | Drive-mode R45: `pendingPaymentView()` — whether "payment sent, waiting for confirmation" shows (hidden once a **verified** status shows the credit: the marker's txid, or a later `paid_through`; never on an unverified one) — and `pendingPaymentCopy()`, its words (sats only; "may have sent" with no txid) |
 | `app/web/src/components/usePendingPayment.ts` | Drive-mode R45: polls the pending route while enabled (the Settings panel every 15 s while applicable; the dashboard banner every 60 s while a tier banner shows); fail-silent, keeps the last answer |
 | `app/web/src/components/subscriptionBannerSlot.ts` | J9/J9a: the member dashboard's slot for the subscription banner — `top` for `routing_lapsed`/`close_due`, `info` otherwise |

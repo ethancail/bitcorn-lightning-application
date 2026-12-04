@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P5: the balance snapshot and the low-funds warning, through
 // the REAL runTick, exchange.ts, krakenProvider.ts and krakenClient.ts.
 // Stubbed: global fetch (Kraken, routed by path, overridable), the valuation,
@@ -11,7 +12,7 @@
 //   L2 the CURRENT multiplier decides (2× warns, 0.25× does not)
 //   L3 USD only: USDC never counts on Kraken
 //   L4 once per episode, cleared by funds_ok when 2+ are covered
-//   L5 never from a stale snapshot; never in a zone that buys nothing
+//   L5 never from a stale snapshot; never in a tier that buys nothing, nor without a spot price
 //
 // ONE database for the file: krakenNonceSource binds to the first DB it is
 // given (scheduler.kraken.test.ts; P4b control B6).
@@ -26,12 +27,11 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   // Records any Coinbase call and answers with a plain failure, never a throw
   // (P6, P7's tightening): a snapshot step that wrongly ran on Coinbase then
   // fails S4's `not.toHaveBeenCalled()` assertion cleanly, instead of
@@ -39,7 +39,7 @@ const stubs = vi.hoisted(() => ({
   coinbase: vi.fn(async () => ({ ok: false, status: 503, error: "coinbase stub: not expected to be called" })),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.coinbase, placeMarketBuy: stubs.coinbase, pollOrder: stubs.coinbase,
   placeWithdraw: stubs.coinbase, pollWithdraw: stubs.coinbase,
@@ -48,6 +48,7 @@ vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8ls
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
 import { runTick } from "./scheduler";
+import { spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
 const MIGRATIONS = path.join(__dirname, "../db/migrations");
 const METHOD_ID = "d4ec4d52-b159-428e-ba64-f45455a978a1";
@@ -55,12 +56,12 @@ const ADDRESS_ID = "ABR6SXP-SF6CY-VJMONY";
 const WD_ID = "FTVZiTI-e02T84mm87JmibnObWNdnW";
 /** Mon 2030-01-07 12:00:00 UTC. */
 const T0 = 1894017600;
-const MULTIPLIERS = { extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 };
 
 let db: Database.Database;
 let calls: string[];
 let balance: { usd: string; usdc: string; btc: string };
-let zone: string;
+/** The tier the stubbed spot price lands in (powerlaw-dca); null = no usable price. */
+let tier: number | null;
 let balanceFails: boolean;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -100,7 +101,7 @@ beforeEach(() => {
   for (const t of ["autobuy_runs", "autobuy_sweeps", "autobuy_alerts", "autobuy_balance_snapshot", "kraken_credentials"]) db.prepare(`DELETE FROM ${t}`).run();
   calls = [];
   balance = { usd: "1000", usdc: "0", btc: "0" };
-  zone = "fair_value";
+  tier = 1;
   balanceFails = false;
   stubs.coinbase.mockClear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -118,18 +119,15 @@ beforeEach(() => {
         throw new Error(`unrouted ${key}`);
     }
   }));
-  stubs.getCurrent.mockImplementation(async () => ({
-    ok: true,
-    value: { z_score: 0, zone, price_usd: 99900, updated_at: new Date(Date.now()).toISOString() },
-  }));
+  stubs.getBtcUsd.mockImplementation(() => (tier === null ? spotRate(null, null) : spotRate(spotForMultiplier(tier, Date.now()))));
   // Enabled Kraken node, nothing due: no buy for a year, no sweep day this week.
   db.prepare(
     `UPDATE autobuy_config
         SET enabled = 1, provider = 'kraken', base_unit_usd = 100, frequency = 'monthly', consecutive_failures = 0,
             paused_reason = NULL, currency_preference = 'usd_only', withdraw_address = 'bcrt1qnode',
-            withdraw_address_whitelisted_at = 1, sweep_day_of_week = 4, next_run_at = ?, zone_multipliers = ?
+            withdraw_address_whitelisted_at = 1, sweep_day_of_week = 4, next_run_at = ?
       WHERE id = 1`,
-  ).run(T0 + 365 * 86400, JSON.stringify(MULTIPLIERS));
+  ).run(T0 + 365 * 86400);
   db.prepare(
     `INSERT INTO kraken_credentials (id, api_key, encrypted_secret, nonce, connected_at, withdraw_method_id, withdraw_address_id)
      VALUES (1, 'PUBLIC-KEY', x'00', x'00', 1, ?, ?)`,
@@ -201,13 +199,13 @@ describe("the low-funds warning (E3, G3)", () => {
 
   it("L2 the CURRENT multiplier decides: $300 at 2× (next $200) warns; $60 at 0.25× (next $25) does not", async () => {
     balance = { usd: "300", usdc: "0", btc: "0" };
-    zone = "undervalued";
+    tier = 2;
     await tickAt(T0);
     expect(lowFunds()).toMatchObject([{ context: { next_buy_usd: 200, buys_covered: 1, multiplier: 2 } }]);
 
     db.prepare(`DELETE FROM autobuy_alerts`).run();
     balance = { usd: "60", usdc: "0", btc: "0" };
-    zone = "overvalued";
+    tier = 0.25;
     await tickAt(T0 + 900);
     expect(lowFunds()).toEqual([]);
   });
@@ -236,9 +234,16 @@ describe("the low-funds warning (E3, G3)", () => {
     expect(JSON.parse(rl.context_json)).toMatchObject({ source: "balance_snapshot" });
   });
 
-  it("L5b a zone that buys nothing (multiplier 0) neither warns nor clears", async () => {
+  it("L5b a tier that buys nothing (multiplier 0) neither warns nor clears", async () => {
     balance = { usd: "1", usdc: "0", btc: "0" };
-    zone = "extreme_sell";
+    tier = 0;
+    await tickAt(T0);
+    expect(lowFunds()).toEqual([]);
+  });
+
+  it("L5c no usable spot price (powerlaw-dca): no current tier, so neither warns nor clears", async () => {
+    balance = { usd: "1", usdc: "0", btc: "0" };
+    tier = null;
     await tickAt(T0);
     expect(lowFunds()).toEqual([]);
   });

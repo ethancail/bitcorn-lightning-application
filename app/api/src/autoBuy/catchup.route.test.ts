@@ -1,3 +1,4 @@
+// guards: money, trust
 // Controls for POST /api/autobuy/catch-up, driven through the real exported
 // handleRequest — spec §7 K-3 leg 2, K-4 (all legs), K-5.
 //
@@ -36,13 +37,12 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 process.env.DB_DIR = TMP_DB;
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   listAccounts: vi.fn(),
   placeMarketBuy: vi.fn(),
   pollOrder: vi.fn(),
@@ -50,7 +50,7 @@ const stubs = vi.hoisted(() => ({
   pollWithdraw: vi.fn(),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -69,6 +69,7 @@ vi.mock("./credentials", () => ({
 // path. It is imported dynamically in beforeAll, beside ../index, for that
 // reason alone — the same ordering the sibling *.route.test.ts files rely on.
 import { CONFIRMATION_HEADER } from "../utils/action-confirmation";
+import { seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let runTick: (db: Database.Database) => Promise<void>;
@@ -173,6 +174,8 @@ function reset(over: Record<string, unknown> = {}): void {
        (id, key_name, encrypted_private_key, nonce, connected_at)
      VALUES (1, 'stub-key', ?, ?, ?)`,
   ).run(Buffer.from("x"), Buffer.from("y"), NOW - WEEK);
+  // powerlaw-dca: a full-scope token with two hours left.
+  seedToken(db, { scope: "full", expiresAtMs: Date.now() + 2 * 3_600_000 });
 }
 
 /** n unclaimed passed-over intervals, oldest first. */
@@ -206,10 +209,8 @@ const buysPlaced = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  stubs.getCurrent.mockResolvedValue({
-    ok: true,
-    value: { z_score: -0.4, zone: "fair_value", updated_at: new Date().toISOString() },
-  });
+  // A spot price fetched 30 s ago, in the 1x tier.
+  stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, Date.now())));
   stubs.listAccounts.mockResolvedValue({
     ok: true,
     data: { accounts: [{ currency: "USDC", available_balance: { value: "100000" } }] },
@@ -349,16 +350,13 @@ describe("K-4 · the caps, as D4 and D5 left them", () => {
 // K-5 — the world moved between display and confirm (§4 A5).
 // ─────────────────────────────────────────────────────────────────────────────
 describe("K-5 · the member confirmed a NUMBER, not a procedure", () => {
-  it("a zone flip between display and confirm -> 409, nothing placed; the re-derived amount then places", async () => {
+  it("a tier change between display and confirm -> 409, nothing placed; the re-derived amount then places", async () => {
     reset();
     seedMissed(11);
 
-    // Displayed at 1x fair_value: 11 x $100 = $1,100. Now the zone flips to
-    // elevated (0.5x) and the same confirmation describes a stale amount.
-    stubs.getCurrent.mockResolvedValue({
-      ok: true,
-      value: { z_score: 1.2, zone: "elevated", updated_at: new Date().toISOString() },
-    });
+    // Displayed at the 1x tier: 11 x $100 = $1,100. Now the price moves into
+    // the 0.5x tier and the same confirmation describes a stale amount.
+    stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(0.5, Date.now())));
 
     const stale = await catchUp(11, 1100);
     expect(stale.status).toBe(409);
@@ -483,43 +481,78 @@ describe("wire additions · the member-facing numbers are fields, not substrings
     expect(r.body?.funds?.needed_usd).toBe(1000);
   });
 
-  it("valuation_stale carries `staleness` with THIS NODE'S threshold, not a hardcoded 48", async () => {
+  // powerlaw-dca R12/R22: the price and entitlement gates refuse with the
+  // reason, write NO row and raise NO alert. Negative control (run by hand,
+  // restored): insert a skip row on the price refusal -> the no-row legs go red.
+  const runCount = () => (db.prepare(`SELECT COUNT(*) AS n FROM autobuy_runs`).get() as { n: number }).n;
+  const alertCount = () => (db.prepare(`SELECT COUNT(*) AS n FROM autobuy_alerts`).get() as { n: number }).n;
+
+  it("price_unavailable: a price 15:00.001 old -> 503 with `price`, no row, no alert, no exchange call", async () => {
     reset();
     seedMissed(2);
-    stubs.getCurrent.mockResolvedValue({
-      ok: true,
-      value: {
-        z_score: -0.4,
-        zone: "fair_value",
-        updated_at: new Date(Date.now() - 100 * 3600 * 1000).toISOString(),
-      },
-    });
+    const rowsBefore = runCount();
+    stubs.getBtcUsd.mockImplementation(() => spotRate(90_000, 15 * 60_000 + 1));
 
     const r = await catchUp(2, 200);
 
-    expect(r.body?.error).toBe("valuation_stale");
-    expect(r.body?.staleness?.threshold_hours).toBe(48); // AUTOBUY_STALE_DATA_MAX_HOURS in this fixture
-    expect(r.body?.staleness?.age_hours).toBeGreaterThan(99);
-    expect(typeof r.body?.staleness?.threshold_hours).toBe("number");
+    expect(r.status).toBe(503);
+    expect(r.body?.error).toBe("price_unavailable");
+    expect(r.body?.price).toEqual({ age_minutes: 15, limit_minutes: 15 });
+    expect(runCount()).toBe(rowsBefore);
+    expect(alertCount()).toBe(0);
+    expect(unclaimed()).toHaveLength(2);
+    expect(stubs.listAccounts).not.toHaveBeenCalled();
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
   });
 
-  it("…and `staleness` is ABSENT on invalid_updated_at — the absence is the discriminator", async () => {
-    // Same refusal CODE, different fault, no age to report. A UI that rendered
-    // "more than {threshold} hours old" here would be describing a fault that
-    // has no threshold. The field's absence routes it to the generic frame
-    // without anyone having to remember a rule.
+  it("…and with no price at all, `price.age_minutes` is null", async () => {
     reset();
     seedMissed(2);
-    stubs.getCurrent.mockResolvedValue({
-      ok: true,
-      value: { z_score: -0.4, zone: "fair_value", updated_at: "not-a-timestamp" },
-    });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
 
     const r = await catchUp(2, 200);
 
-    expect(r.body?.error).toBe("valuation_stale");
-    expect(r.body?.reason).toBe("invalid_updated_at");
-    expect(r.body?.staleness).toBeUndefined();
+    expect(r.status).toBe(503);
+    expect(r.body?.price).toEqual({ age_minutes: null, limit_minutes: 15 });
+  });
+
+  it("not_entitled: a payment-scope token -> 403, no row, no alert, no exchange call", async () => {
+    reset();
+    seedMissed(2);
+    seedToken(db, { scope: "payment", expiresAtMs: Date.now() + 2 * 3_600_000 });
+    const rowsBefore = runCount();
+
+    const r = await catchUp(2, 200);
+
+    expect(r.status).toBe(403);
+    expect(r.body?.error).toBe("not_entitled");
+    expect(r.body?.reason).toBe("payment_scope");
+    expect(runCount()).toBe(rowsBefore);
+    expect(alertCount()).toBe(0);
+    expect(stubs.listAccounts).not.toHaveBeenCalled();
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+  });
+
+  it("R17 order: entitlement is checked before the whitelisted flag and the price", async () => {
+    reset({ withdraw_address_whitelisted_at: null });
+    seedMissed(2);
+    seedToken(db, { scope: "full", expiresAtMs: Date.now() + 59_000 });
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+
+    const r = await catchUp(2, 200);
+
+    expect(r.body?.error).toBe("not_entitled");
+    expect(r.body?.reason).toBe("expired");
+  });
+
+  it("R17 order: the whitelisted flag is checked before the price", async () => {
+    reset({ withdraw_address_whitelisted_at: null });
+    seedMissed(2);
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+
+    const r = await catchUp(2, 200);
+
+    expect(r.body?.error).toBe("address_not_whitelisted");
   });
 
   it("status `missed.remainder` carries binding_window — nested, so it cannot exist when nothing bound", async () => {
@@ -556,13 +589,13 @@ describe("status · a computeMissedSummary failure is distinguishable from an em
   it("a throw sets missed_error and leaves missed null", async () => {
     reset();
     seedMissed(4);
-    stubs.getCurrent.mockRejectedValue(new Error("valuation client exploded"));
+    stubs.getBtcUsd.mockImplementation(() => { throw new Error("spot cache exploded"); });
 
     const r = await call("GET", "/api/autobuy/status", undefined);
 
     expect(r.status).toBe(200);
     expect(r.body?.missed).toBeNull();
-    expect(r.body?.missed_error).toContain("valuation client exploded");
+    expect(r.body?.missed_error).toContain("spot cache exploded");
   });
 
   it("genuinely nothing missed leaves BOTH null — the two states differ on the wire", async () => {
@@ -572,5 +605,43 @@ describe("status · a computeMissedSummary failure is distinguishable from an em
 
     expect(r.body?.missed).toBeNull();
     expect(r.body?.missed_error).toBeNull();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// powerlaw-dca §9 item 3: execute-now runs the scheduled path's gates. It sets
+// the cursor to now and runs one tick (index.ts), so it meets the entitlement
+// gate (a skip row and an alert) and the spot gate (pending, an alert, no row).
+// ─────────────────────────────────────────────────────────────────────────────
+describe("execute-now · the entitlement and spot gates apply", () => {
+  const execNow = () => call("POST", "/api/autobuy/execute-now", undefined);
+  const allRuns = () => db.prepare(`SELECT * FROM autobuy_runs ORDER BY id`).all() as any[];
+  const alertsOf = (type: string) => db.prepare(`SELECT * FROM autobuy_alerts WHERE type = ?`).all(type) as any[];
+
+  it("with a full token and a usable price it buys", async () => {
+    reset();
+    await execNow();
+    expect(allRuns().map((r) => r.status)).toEqual(["buy_placed"]);
+    expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
+  });
+
+  it("not entitled: a skipped_not_entitled row and AUTOBUY_NOT_ENTITLED, no order", async () => {
+    reset();
+    seedToken(db, { scope: "payment", expiresAtMs: Date.now() + 2 * 3_600_000 });
+    await execNow();
+    expect(allRuns()).toMatchObject([{ status: "skipped_not_entitled", error_code: "payment_scope" }]);
+    expect(alertsOf("AUTOBUY_NOT_ENTITLED")).toHaveLength(1);
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+  });
+
+  it("no usable price: no row, AUTOBUY_PRICE_UNAVAILABLE, no order, the buy left pending", async () => {
+    reset();
+    stubs.getBtcUsd.mockImplementation(() => spotRate(null, null));
+    await execNow();
+    expect(allRuns()).toEqual([]);
+    expect(alertsOf("AUTOBUY_PRICE_UNAVAILABLE")).toHaveLength(1);
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+    const cfg = db.prepare(`SELECT next_run_at FROM autobuy_config WHERE id = 1`).get() as { next_run_at: number };
+    expect(cfg.next_run_at).toBeLessThanOrEqual(Math.floor(Date.now() / 1000)); // still due
   });
 });

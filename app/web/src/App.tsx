@@ -17,7 +17,6 @@ import WithdrawBitcoin from "./pages/WithdrawBitcoin";
 import SwapOperations from "./pages/SwapOperations";
 import RefillChannel from "./pages/RefillChannel";
 import Peers from "./pages/Peers";
-import ValuationInput from "./pages/ValuationInput";
 import AutoBuy from "./pages/AutoBuy";
 import SubscriptionPanel from "./components/SubscriptionPanel";
 import ErrorState from "./components/ErrorState";
@@ -436,7 +435,6 @@ function TreasurySidebar({ open, onClose }: { open: boolean; onClose: () => void
     { to: "/liquidity", icon: "≋", label: "Liquidity" },
     { to: "/swaps", icon: "⟲", label: "Swaps" },
     { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
-    { to: "/valuation-input", icon: "◐", label: "Valuation Inputs" },
     // The Daybreak CMS (spec §3.4.5): treasury shell only — never in MemberSidebar.
     { to: "/daybreak-editor", icon: "☀", label: EDITOR_NAV_LABEL },
     { to: "/admin/members", icon: "◆", label: "Members" },
@@ -473,7 +471,6 @@ function AppShell() {
           <Route path="/deposit" element={<DepositBitcoin />} />
           <Route path="/swaps" element={<SwapOperations />} />
           <Route path="/auto-buy" element={<AutoBuy />} />
-          <Route path="/valuation-input" element={<ValuationInput />} />
           <Route path="/daybreak-editor" element={<DaybreakEditor />} />
           <Route path="/settings" element={<SettingsPage isTreasury />} />
           <Route path="/admin/members" element={<AdminMembers />} />

@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // kraken-autobuy P4b: POST /api/autobuy/provider (the switch and D2's drain
 // guard, rulings D-P4-2/-4/-7; the key removal on a switch to Kraken, ruling
 // RB1) and POST /api/autobuy/enable on the ACTIVE
@@ -19,7 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-provider-route-"));
 process.env.DB_DIR = TMP_DB;
 
-vi.mock("./valuationClient", () => ({ getCurrent: vi.fn(async () => ({ ok: false, error: { kind: "unavailable" } })) }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
 }));

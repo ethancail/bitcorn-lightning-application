@@ -4,6 +4,8 @@ Written 2026-04-24 for a fresh Claude session continuing work on the Coinbase au
 
 Read this end-to-end before making any edits. Verify against current code if the date is >1 week old.
 
+> **Superseded in part (powerlaw-dca, 2026-12).** The valuation engine this handoff describes (SAGE: the Worker's Z-score composite, the zones, the editable zone multipliers, the treasury's manual valuation inputs and the `VALUATION_SUBMIT_HMAC` secret) no longer drives Auto-Buy. Each node now decides from a fixed power-law model: fair value = A × t^B from the UTC date, the ratio of a Coinbase spot price no older than 15 minutes to it, and a fixed tier table (3×, 2×, 1×, 0.5×, 0.25×, 0×). The scheduler also requires a full-scope entitlement token. The node's `/api/valuation/*` routes, the manual-input page and `VALUATION_MANUAL_STALE` are removed; the Worker side stays live until a removal date is ruled. Current behaviour: `docs/AUTOBUY_OPERATOR_GUIDE.md`, `docs/API.md` (Auto-Buy), `app/api/src/autoBuy/powerLaw.ts`. The rest of this document is kept as history.
+
 ---
 
 ## TL;DR — where we are right now
@@ -300,8 +302,7 @@ Operator workflow that works:
 - If stuck: force-pull the images via `sudo docker pull` + restart via `sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node`
 - Operator secrets go in `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/.env` (survives updates, loaded via `exports.sh` at service start)
 
-Existing operator secrets in `.env`:
-- `VALUATION_SUBMIT_HMAC` — 64-char hex, matches the value set on the Worker. Used for signing manual valuation submissions.
+Existing operator secrets in `.env`: `VALUATION_SUBMIT_HMAC` was one until powerlaw-dca removed the manual valuation inputs; the API no longer reads it, and the compose file no longer passes it. Current secrets are listed in `bitcorn-lightning-node/.env.example`.
 
 The auto-buy caps (`AUTOBUY_MAX_SINGLE_BUY_USD`, `AUTOBUY_MAX_7D_USD`, `AUTOBUY_MAX_30D_USD`) cannot be set here: a `.env` value reaches the API container only through a `${VAR:-}` line in `docker-compose.yml`, and there is none for them. They are fixed code defaults (`app/api/src/config/env.ts`).
 
@@ -332,7 +333,7 @@ A: No. Industry standard is operator keeps USD in exchange wallet. We added a "r
 **Q: What if the operator's Execute Now fails?**
 A: Check in order:
 1. `sudo docker logs bitcorn-lightning-node-api-1 --tail 50 | grep autobuy` — see the actual error
-2. `sudo docker exec bitcorn-lightning-node-api-1 printenv VALUATION_SUBMIT_HMAC | wc -c` — if 0 or 1, `.env` isn't loading (should be 65)
+2. (Historical: this step checked `VALUATION_SUBMIT_HMAC`, which no longer exists.) A skipped run's `error_code` and the Auto-Buy alerts name the gate that stopped it: entitlement, spot price, tier, caps or funds
 3. `GET /api/autobuy/status` → `paused_reason` field tells you which safety rail tripped
 4. Coinbase.com → Settings → Activity → see if the order went through their side at all
 

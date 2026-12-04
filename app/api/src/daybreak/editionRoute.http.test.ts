@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Route-level tests for GET /api/daybreak/edition — the member-reachable proxy
 // in front of the Worker's GET /daybreak/edition (spec §3.4.2, first tests 31 and 33,
 // bitcorn-research specs/2026-09-21-bitcorn-daybreak-spec.md).
@@ -190,7 +191,8 @@ describe("test 33 — the Daybreak proxy's node-role 403 is a code", () => {
 
   it("scope control: another arc's route on the same assertNonEmpty still returns its existing body", async () => {
     roleState.node = { node_role: "" };
-    const out = await getEdition("/api/valuation/current");
+    // Was /api/valuation/current until powerlaw-dca removed it; the model read uses the same guard.
+    const out = await getEdition("/api/autobuy/model");
     expect(out.status).toBe(403);
     expect(out.body).toEqual({ error: SENTENCE });
   });

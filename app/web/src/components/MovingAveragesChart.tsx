@@ -16,14 +16,10 @@ import powerLawData from "../data/power-law-data.json";
 
 type MAPeriod = "1M" | "1Y" | "5Y" | "10Y";
 
+// power-law-data.json carries dates and prices only (powerlaw-dca R23).
 type RawDataPoint = {
   date: string;
   btc: number | null;
-  trend: number;
-  p2_5: number;
-  p16_5: number;
-  p83_5: number;
-  p97_5: number;
 };
 
 type ChartPoint = {

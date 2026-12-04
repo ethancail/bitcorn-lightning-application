@@ -1,3 +1,4 @@
+// guards: money, protocol
 // kraken-autobuy P4b done-when: "with stubs, a Kraken run goes buy → fill →
 // hold → sweep → withdraw poll". Driven through the REAL runTick, exchange.ts,
 // krakenProvider.ts and krakenClient.ts; only global fetch (Kraken), the
@@ -16,16 +17,15 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   coinbase: vi.fn(() => { throw new Error("Coinbase client called on the Kraken path"); }),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.coinbase,
   placeMarketBuy: stubs.coinbase,
@@ -38,6 +38,7 @@ vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8ls
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
 import { clientOrderIdFor, runTick } from "./scheduler";
+import { seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
 const MIGRATIONS = path.join(__dirname, "../db/migrations");
 const METHOD_ID = "d4ec4d52-b159-428e-ba64-f45455a978a1";
@@ -128,15 +129,14 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   for (const t of ["autobuy_runs", "autobuy_sweeps", "autobuy_alerts", "kraken_credentials"]) db.prepare(`DELETE FROM ${t}`).run();
-  db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0, paused_reason = NULL, zone_multipliers = ? WHERE id = 1`)
-    .run(JSON.stringify({ extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 }));
+  db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0, paused_reason = NULL WHERE id = 1`).run();
   calls = [];
   state = { orderStatus: "open", withdrawalStatus: "pending" };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => krakenFetch(url, init)));
-  stubs.getCurrent.mockImplementation(async () => ({
-    ok: true,
-    value: { z_score: -0.4, zone: "fair_value", price_usd: 99900, updated_at: new Date(Date.now()).toISOString() },
-  }));
+  // powerlaw-dca: a full-scope token for the whole file's clock, and a spot
+  // price fetched 30 s ago in the 1x tier on each tick's UTC date.
+  seedToken(db, { scope: "full", expiresAtMs: (T0 + 400 * 86400) * 1000 });
+  stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, Date.now())));
   db.prepare(
     `UPDATE autobuy_config
         SET enabled = 1, provider = 'kraken', base_unit_usd = 100, frequency = 'monthly',
@@ -279,7 +279,7 @@ describe("a Kraken run end to end through runTick (stubbed fetch)", () => {
   });
 
   it("R4 every row written on the Kraken path carries provider 'kraken' (skipped rows too)", async () => {
-    db.prepare(`UPDATE autobuy_config SET zone_multipliers = ? WHERE id = 1`).run(JSON.stringify({ fair_value: 0 }));
+    stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(0, Date.now()))); // ratio >= 3.0: tier 0
     await tickAt(T0);
     expect(runs()).toMatchObject([{ status: "skipped_zero_multiplier", provider: "kraken" }]);
   });

@@ -157,8 +157,8 @@ export default function Contacts() {
   //
   // Query string rather than router state, for two reasons: it is the
   // convention this app already uses for exactly this (RefillChannel and
-  // WithdrawBitcoin take ?amount=, MemberDashboard ?upgrade_capacity=,
-  // ValuationInput ?date=/?view=), and unlike router state it survives a
+  // WithdrawBitcoin take ?amount=, MemberDashboard ?upgrade_capacity=), and
+  // unlike router state it survives a
   // reload and a pasted link.
   //
   // ⚠ Pubkey ONLY. Prefilling Name or Notes is out of scope, and prefilling a

@@ -51,11 +51,15 @@ Still on the Auto-Buy page, open the **DCA Strategy** tab. The **Strategy** pane
 
 - **Base unit (USD)** — amount per buy. Use `$2` for the first smoke test.
 - **Frequency** — `Daily` for testing.
-- **Zone Buy Multipliers** — how much the base unit is scaled in each valuation zone.
+- **Currency** — which balance the buy spends, where the exchange offers a choice.
 
 Click **Save Strategy**.
 
-**The safety caps are not configurable.** The single-buy, rolling 7-day and rolling 30-day caps are fixed code defaults in this release; `app/api/src/config/env.ts` is the source of truth for their values. They cannot be changed from the UI or from the Umbrel `.env` — the node's `docker-compose.yml` does not pass them into the API container, so a value set in `.env` has no effect. What you control is the pace above: base unit, frequency and zone multipliers. For a small first test, keep the base unit small.
+**How each buy's amount is chosen (fixed).** At each due buy the node takes Coinbase's BTC spot price (it must have been fetched within the last 15 minutes), divides it by the power-law fair value for that UTC date, and picks a fixed multiplier for the ratio: below 0.5 → 3×, 0.5 to 0.7 → 2×, 0.7 to 1.4 → 1×, 1.4 to 2.0 → 0.5×, 2.0 to 3.0 → 0.25×, 3.0 or above → no buy. The buy is base × multiplier. The tiers are not editable: the backtest covers only these. Because 3× can last for months, keep up to 3 × base available for each buy; when you save, the page warns if 3× at your frequency would run into a safety cap.
+
+**When a due buy does not happen.** Without an active subscription (a full-scope entitlement on this node) the buy is skipped and recorded, with an alert. Without a spot price fetched in the last 15 minutes the buy waits and is retried every 15 minutes, with one alert for the outage; if the price is still missing when the next buy is due, the earlier buy is recorded as missed and can be bought later from the missed-buys block.
+
+**The safety caps are not configurable.** The single-buy, rolling 7-day and rolling 30-day caps are fixed code defaults in this release; `app/api/src/config/env.ts` is the source of truth for their values. They cannot be changed from the UI or from the Umbrel `.env` — the node's `docker-compose.yml` does not pass them into the API container, so a value set in `.env` has no effect. What you control is the pace above: base unit and frequency. For a small first test, keep the base unit small.
 
 **To turn auto-buy off**, click **Pause** in the master control at the top of the DCA Strategy tab. That stops the scheduler from placing new buys until you click **Enable** again. Editing `.env` does not turn it off: `AUTOBUY_ENABLED` is set to the literal `"true"` in the node's `docker-compose.yml`, not read from `.env`.
 
@@ -98,7 +102,7 @@ This section is also the exact setup a farm follows for its Kraken API key. Krak
 - **USD only.** Kraken buys are paid from USD. USDC on Kraken is shown on the Kraken card but never used, and a USDC currency preference buys with USD.
 - **A 7-day hold** before each buy is swept to your node, matching the hold Kraken puts on ACH deposits. The history shows "Kraken 7-day hold ends …".
 - **Minimums.** A buy below Kraken's minimum is skipped (badge **BELOW MIN**) and an alert says so; it is never rounded up. A sweep below Kraken's minimum withdrawal waits for the next sweep day. The node reads both minimums from Kraken at runtime.
-- **A low-funds warning** when your USD balance covers fewer than 2 of your next buys at the current zone. While Auto-Buy is enabled, the node reads the Kraken balance once per scheduler tick (about every 15 minutes).
+- **A low-funds warning** when your USD balance covers fewer than 2 of your next buys at the current tier. While Auto-Buy is enabled, the node reads the Kraken balance once per scheduler tick (about every 15 minutes).
 - **Withdrawals can wait for approval** (see [below](#withdrawals-waiting-for-approval)).
 
 ### Step K1 — Unlock Kraken's Global Settings Lock, if it's on
@@ -148,7 +152,7 @@ On the same screen:
 
 ### Step K6 — Schedule one recurring ACH deposit
 
-In Kraken, set up one recurring ACH deposit from your bank. Set the deposit to cover a full interval of buys at your highest zone multiplier, plus a margin — for example, weekly $100 base buys with the default 3× Extreme Buy zone means at least $300 a week. [Recurring ACH deposits](https://support.kraken.com/articles/recurring-ach-deposits)
+In Kraken, set up one recurring ACH deposit from your bank. Set the deposit to cover a full interval of buys at the highest tier, 3×, plus a margin — for example, weekly $100 base buys means at least $300 a week. [Recurring ACH deposits](https://support.kraken.com/articles/recurring-ach-deposits)
 
 - **Each deposit can be withdrawn seven days after it arrives**, and the hold covers BTC bought with that money, up to the deposit's amount. Auto-Buy's 7-day hold counts from each buy, which comes after the deposit, so it outlasts Kraken's.
 - Kraken limits ACH by state; check Kraken's ACH page for your state.
@@ -156,9 +160,9 @@ In Kraken, set up one recurring ACH deposit from your bank. Set the deposit to c
 
 ### Step K7 — Pick a base buy that clears Kraken's minimum
 
-Kraken's minimum order changes without notice, so the node reads it live. When you save a key or press Verify, the Kraken panel warns if your smallest non-zero buy (base × the smallest zone multiplier) is below the minimum at today's price. As a starting point, a **base buy of at least $50** keeps the smallest zone buy (0.25×) at about $12.50. [Minimum order sizes](https://support.kraken.com/articles/205893708-minimum-order-size-volume-for-trading), [Cost minimum](https://support.kraken.com/articles/12425041458708-cost-minimum-for-trading)
+Kraken's minimum order changes without notice, so the node reads it live. When you save a key or press Verify, the Kraken panel warns if your smallest buy (base × 0.25, the smallest tier that buys) is below the minimum at today's spot price. As a starting point, a **base buy of at least $50** keeps the smallest buy (0.25×) at about $12.50. [Minimum order sizes](https://support.kraken.com/articles/205893708-minimum-order-size-volume-for-trading), [Cost minimum](https://support.kraken.com/articles/12425041458708-cost-minimum-for-trading)
 
-Then set the frequency and zone multipliers as in [Step 4](#step-4--configure-strategy), and click **Enable** in the master control.
+Then set the frequency as in [Step 4](#step-4--configure-strategy), and click **Enable** in the master control.
 
 ### Withdrawals waiting for approval
 
@@ -172,7 +176,7 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 | "This key is missing: …" on Connect | One of the five not granted | Create a new key with all five |
 | "Save your node's address … then press Verify here." | The address isn't saved in Kraken yet | Step K3, then press Verify |
 | "… saved on Kraken but not verified yet" | Kraken's confirmation not done | Confirm it in Kraken, then press Verify |
-| **BELOW MIN** rows and "Buy skipped: below Kraken's minimum" | Base × multiplier under Kraken's minimum | Raise the base buy or that zone's multiplier (Step K7) |
+| **BELOW MIN** rows and "Buy skipped: below Kraken's minimum" | Base × the tier's multiplier under Kraken's minimum | Raise the base buy (Step K7) |
 | "Low funds on Kraken" | USD covers fewer than 2 next buys | Add USD, or raise the recurring deposit (Step K6) |
 | "Auto-Buy paused: Kraken key refused" | Key deleted, changed, or used by another app | Create a new key and connect it |
 | "Paused: exchange switched" | The exchange was switched | Set up the new exchange, then turn Auto-Buy back on |

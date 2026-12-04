@@ -1,6 +1,6 @@
 // app/web/src/components/autoBuy/StrategyTab.tsx
 import { useEffect, useRef, useState } from "react";
-import { api, type AutoBuyMissed, type AutoBuyStatus, type AutoBuyZoneMultipliers, type CurrencyPreference, type ValuationCurrent, type ValuationZone } from "../../api/client";
+import { api, type AutoBuyCapWarning, type AutoBuyMissed, type AutoBuyModel, type AutoBuyStatus, type CurrencyPreference } from "../../api/client";
 import HistoryTable from "./HistoryTable";
 import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
@@ -10,17 +10,14 @@ import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionCon
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
+import { fmtMultiplier, membershipInactiveBody, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
+import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
   status: AutoBuyStatus | null;
-  valuation: ValuationCurrent | null;
   onRefresh: () => Promise<unknown>;
-  /**
-   * The page's valuation fetch error, forwarded so the Missed-buys block can
-   * check that B-degraded's "see the notice above" has a referent ON THIS TAB.
-   * The banner itself is the page's; this prop is only the fact of it.
-   */
-  valuationError?: { code?: string } | null;
+  /** The served model (GET /api/autobuy/model), for the next-buy line; null until loaded. */
+  model?: AutoBuyModel | null;
 }
 
 // One-line explanation per currency-preference option (spec §6 / §12.3).
@@ -31,38 +28,13 @@ const CURRENCY_PREF_HELP: Record<CurrencyPreference, string> = {
   usdc_preferred: "Spends whichever balance covers the buy, trying USDC first.",
 };
 
-const ZONE_ORDER: Array<{ key: keyof AutoBuyZoneMultipliers; label: string }> = [
-  { key: "extreme_buy",  label: "Extreme Buy"  },
-  { key: "undervalued",  label: "Undervalued"  },
-  { key: "fair_value",   label: "Fair Value"   },
-  { key: "elevated",     label: "Elevated"     },
-  { key: "overvalued",   label: "Overvalued"   },
-  { key: "extreme_sell", label: "Extreme Sell" },
-];
-
-/**
- * Zone token → the label the page already shows.
- *
- * ⚠ ZONE_ORDER is one of TWO component-local zone-label maps in this app; the
- * other is `ZONE_BANDS` / `zoneLabel()` in ValuationTab.tsx, whose own comment
- * says "Kept in sync manually". This function is a lookup over the map that is
- * already in this file — deliberately NOT a third copy. Lifting one of the two
- * to a shared home is a real cleanup and a different arc's: they are keyed by
- * different types (`keyof AutoBuyZoneMultipliers` here, `ValuationZone` there)
- * and ValuationTab's carries thresholds and colours mirroring the Worker, so
- * merging means deciding where THOSE live.
- */
-function zoneLabelFor(zone: string): string {
-  return ZONE_ORDER.find((z) => z.key === zone)?.label ?? zone;
-}
-
 /**
  * A missed slot's date. Date only, no time (DATE-FMT).
  *
  * Same call as HistoryTable's own slot dates, so a missed interval reads
  * identically in the block and in the history row that records it. That helper
- * is component-local there; this is the same one-liner rather than an import,
- * and lifting both is the same class of question as the zone maps above.
+ * is component-local there; this is the same one-liner rather than an import;
+ * lifting both into a shared home is a cleanup for another change.
  */
 function fmtSlotDate(sec: number): string {
   return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -85,7 +57,9 @@ function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: st
 /**
  * What the member is told when the catch-up refuses.
  *
- * ⚠ EVERY BRANCH RETURNS COPY ETHAN ACCEPTED. Refusals with no accepted string
+ * ⚠ EVERY BRANCH RETURNS COPY ETHAN ACCEPTED — except powerlaw-dca's three
+ * (not_entitled, price_unavailable, and zero_multiplier's tier wording), which
+ * are DRAFTS awaiting his review (R25). Refusals with no accepted string
  * take the accepted GENERIC FRAME carrying the code verbatim — deliberately,
  * because inventing prose here is the one thing the spec forbids outright, and
  * a code a member can quote in a report beats a sentence nobody signed off.
@@ -99,7 +73,8 @@ function catchUpRefusalMessage(
     error?: string;
     reason?: string;
     cap?: { window: "7d" | "30d"; cap_usd: number; headroom_usd: number; unit_usd: number };
-    staleness?: { threshold_hours: number; age_hours: number };
+    /** powerlaw-dca R22: on `price_unavailable` only. */
+    price?: { age_minutes: number | null; limit_minutes: number };
     actual?: { intervals: number; usd: number };
     funds?: {
       needed_usd: number;
@@ -108,7 +83,7 @@ function catchUpRefusalMessage(
       usdc_balance: number | null;
     };
   } | null,
-  ctx: { pausedReason: string | null; zone: string | null; exchange: ExchangeName },
+  ctx: { pausedReason: string | null; exchange: ExchangeName },
 ): string {
   const code = body?.error ?? "unknown";
   const tail = "Nothing was bought; the missed intervals are still listed.";
@@ -142,16 +117,31 @@ function catchUpRefusalMessage(
     return `Not placed: this ${label} limit of ${fmtUsd(cap_usd)} has ${fmtUsd(headroom_usd)} left — less than one missed buy (${fmtUsd(unit_usd)}). ${tail}`;
   }
 
-  // R-stale — this node's threshold, not a hardcoded 48. The field's ABSENCE
-  // is what routes `invalid_updated_at` (same code, no age) to the frame.
-  if (code === "valuation_stale" && body?.staleness) {
-    return `Not placed: the valuation is more than ${body.staleness.threshold_hours} hours old. ${tail}`;
+  // powerlaw-dca R22 — the entitlement gate refused (403). The gate's own
+  // reason picks the sentence. No "see the notice above": the page's
+  // entitlement notice comes from the status poll, which may not have caught
+  // up with the gate yet. An unknown reason takes the frame.
+  // ⚠ R25: DRAFT copy for Ethan's review.
+  // Capture review item 6: the page notice's own body for the reason.
+  if (code === "not_entitled") {
+    const why = membershipInactiveBody(body?.reason);
+    if (why) return `Not placed: membership inactive. ${why} ${tail}`;
   }
 
-  // R-zero — the zone LABEL, never the wire token.
+  // powerlaw-dca R22 — no spot price fresh enough to decide on (503). Every
+  // figure is a FIELD; without `price` the frame carries the code.
+  // ⚠ R25: DRAFT copy for Ethan's review.
+  if (code === "price_unavailable" && body?.price) {
+    const { age_minutes, limit_minutes } = body.price;
+    return age_minutes === null
+      ? `Not placed: no Bitcoin price has been fetched yet, and a buy needs one from the last ${limit_minutes} minutes. ${tail}`
+      : `Not placed: the latest Bitcoin price is ${age_minutes} minutes old, and a buy needs one from the last ${limit_minutes} minutes. ${tail}`;
+  }
+
+  // R-zero — the tier, not a zone (powerlaw-dca). `reason` is for logs and is
+  // not parsed. ⚠ R25: DRAFT copy for Ethan's review.
   if (code === "zero_multiplier") {
-    const token = body?.reason?.startsWith("zone=") ? body.reason.slice(5) : ctx.zone ?? "";
-    return `Not placed: the current zone (${zoneLabelFor(token)}) has a 0× multiplier, so there is nothing to buy. ${tail}`;
+    return `Not placed: Bitcoin's price is now so far above fair value that its tier is 0×, so there is nothing to buy. ${tail}`;
   }
 
   // R-409 — the ROUTE's 409. The middleware's confirmation_mismatch is a
@@ -253,7 +243,7 @@ function MissedBuysBlock({
 
   // DEGRADED: count and dates are known, no amount is. Claim nothing else —
   // the row carries no cause, so the block asserts none and points at the
-  // page's valuation notice, which renders on this tab.
+  // page's price notice, which renders on this tab.
   const degraded = !!missed && (missed.estimated_usd === null || missed.fits_now === null);
 
   const fits = missed?.fits_now ?? null;
@@ -304,7 +294,9 @@ function MissedBuysBlock({
               {/* Reached only when `missed` is non-null AND not degraded —
                   both narrowed above, but TypeScript cannot carry that through
                   the ternary, hence the explicit reads. */}
-              {lead}. Buying them now would place one order of about {fmtUsd(missed!.estimated_usd!)} ({n} × {fmtUsd(missed!.base_unit_usd)} × {missed!.multiplier}× {zoneLabelFor(missed!.zone ?? "")}) at today's price. The final amount is set when you confirm.
+              {/* powerlaw-dca: the tier and the ratio behind it, never a
+                  zone. ⚠ R25: DRAFT copy for Ethan's review. */}
+              {lead}. Buying them now would place one order of about {fmtUsd(missed!.estimated_usd!)} ({n} × {fmtUsd(missed!.base_unit_usd)} × {fmtMultiplier(missed!.multiplier!)}{missed!.ratio != null ? `, Bitcoin at ${pctOfFairValue(missed!.ratio)} of fair value` : ""}) at today's price. The final amount is set when you confirm.
             </p>
 
             {remainder && fits && (
@@ -354,7 +346,7 @@ function MissedBuysBlock({
               // a frame carrying a code the member cannot act on.
               message: cls && cls.kind === "mismatch" && !body?.error
                 ? cls.detail
-                : catchUpRefusalMessage(body, { pausedReason, zone: missed?.zone ?? null, exchange }),
+                : catchUpRefusalMessage(body, { pausedReason, exchange }),
             });
             // F1: the modal sits over the toast, so it must say the same
             // thing, not "The action failed" over the bare code. "Try again"
@@ -370,7 +362,7 @@ function MissedBuysBlock({
   );
 }
 
-export default function StrategyTab({ status, valuation, onRefresh, valuationError }: Props) {
+export default function StrategyTab({ status, onRefresh, model = null }: Props) {
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -379,10 +371,6 @@ export default function StrategyTab({ status, valuation, onRefresh, valuationErr
     );
   }
   const cfg = status.config;
-
-  // Next-buy banner
-  const currentMultiplier = valuation ? cfg.zone_multipliers[valuation.zone as ValuationZone] ?? 0 : 0;
-  const nextBuyUsd = Math.round(cfg.base_unit_usd * currentMultiplier * 100) / 100;
 
   return (
     <div>
@@ -406,25 +394,13 @@ export default function StrategyTab({ status, valuation, onRefresh, valuationErr
         />
       )}
 
-      {/* Summary banner */}
-      <div className="panel" style={{ marginBottom: 16, background: "var(--panel)", borderLeft: `4px solid ${nextBuyUsd > 0 ? "var(--green)" : "var(--text-dim)"}` }}>
-        <div className="panel-body">
-          <div style={{ fontSize: "0.875rem", color: "var(--text-dim)", marginBottom: 4 }}>At current Z-score</div>
-          <div style={{ fontSize: "1.25rem" }}>
-            {valuation ? (
-              // The LABEL, not the wire token: a member should not read
-              // `fair_value` in prose one panel above a block that says
-              // "Fair Value". Same helper, no third map.
-              <>If base = <strong>${cfg.base_unit_usd.toFixed(2)}</strong> the next buy is <strong>${nextBuyUsd.toFixed(2)}</strong> (zone: {zoneLabelFor(valuation.zone)}, {currentMultiplier}×)</>
-            ) : (
-              <em className="text-dim">Valuation not loaded — next-buy calculation unavailable.</em>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Multipliers editor */}
-      <MultipliersEditor config={cfg} onSaved={onRefresh} />
+      {/* powerlaw-dca: the next-buy line, worded from the served model
+          (Ethan's ruling, copy follow-up item 4). DRAFT copy (R25). */}
+      {nextBuyLine(model, status?.entitlement) && (
+        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model, status?.entitlement)}</p>
+      )}
+      {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
+      <StrategyEditor config={cfg} onSaved={onRefresh} />
 
       <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
@@ -436,13 +412,15 @@ export default function StrategyTab({ status, valuation, onRefresh, valuationErr
   );
 }
 
-function MultipliersEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus["config"]>; onSaved: () => Promise<unknown> }) {
+function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus["config"]>; onSaved: () => Promise<unknown> }) {
   const [baseUnit, setBaseUnit] = useState(String(config.base_unit_usd));
   const [frequency, setFrequency] = useState(config.frequency);
-  const [mult, setMult] = useState<AutoBuyZoneMultipliers>(config.zone_multipliers);
   const [currencyPref, setCurrencyPref] = useState<CurrencyPreference>(config.currency_preference);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  // The save response's cap warning (R4/R21). `undefined` until a save, when
+  // the status poll's warning shows instead.
+  const [savedCapWarning, setSavedCapWarning] = useState<AutoBuyCapWarning | null | undefined>(undefined);
 
   // Only sync from server when the user has NO unsaved edits. A background
   // 30s poll tick can re-render with a fresh `config` object reference; without
@@ -454,35 +432,31 @@ function MultipliersEditor({ config, onSaved }: { config: NonNullable<AutoBuySta
     const localMatchesApplied = applied
       ? String(applied.base_unit_usd) === baseUnit
         && applied.frequency === frequency
-        && JSON.stringify(applied.zone_multipliers) === JSON.stringify(mult)
         && applied.currency_preference === currencyPref
       : true; // first mount: no local edits yet
 
     if (localMatchesApplied) {
       setBaseUnit(String(config.base_unit_usd));
       setFrequency(config.frequency);
-      setMult(config.zone_multipliers);
       setCurrencyPref(config.currency_preference);
       lastAppliedRef.current = config;
     }
     // else: preserve the user's unsaved edits, ignore this server update
-  }, [config, baseUnit, frequency, mult, currencyPref]);
+  }, [config, baseUnit, frequency, currencyPref]);
 
   const handleSave = async () => {
     setSaving(true); setToast(null);
     try {
       const base = Number(baseUnit);
       if (!Number.isFinite(base) || base <= 0) { setToast({ kind: "error", message: "Base unit must be a positive number." }); setSaving(false); return; }
-      for (const { key, label } of ZONE_ORDER) {
-        const v = mult[key];
-        if (!Number.isFinite(v) || v < 0) { setToast({ kind: "error", message: `${label} multiplier must be ≥ 0.` }); setSaving(false); return; }
-      }
-      await api.patchAutoBuyConfig({
+      // R13: no multipliers in the body — the tiers are fixed, and the API
+      // refuses a body carrying them (400 multipliers_fixed).
+      const res = await api.patchAutoBuyConfig({
         base_unit_usd: base,
         frequency,
-        zone_multipliers: mult,
         currency_preference: currencyPref,
       });
+      setSavedCapWarning(res.cap_warning ?? null);
       setToast({ kind: "success", message: "Saved." });
       await onSaved();
     } catch (err) {
@@ -502,6 +476,8 @@ function MultipliersEditor({ config, onSaved }: { config: NonNullable<AutoBuySta
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
+
+        <CapWarningNotice warning={savedCapWarning !== undefined ? savedCapWarning : config.cap_warning} />
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -538,20 +514,10 @@ function MultipliersEditor({ config, onSaved }: { config: NonNullable<AutoBuySta
           </div>
         </div>
 
-        <div style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginBottom: 8, textTransform: "uppercase", letterSpacing: "0.05em" }}>Zone Buy Multipliers</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 16 }}>
-          {ZONE_ORDER.map(({ key, label }) => (
-            <label key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span className="text-dim" style={{ fontSize: "0.75rem" }}>{label}</span>
-              <input
-                type="number"
-                step="0.25"
-                min="0"
-                value={mult[key]}
-                onChange={(e) => setMult({ ...mult, [key]: Number(e.target.value) })}
-              />
-            </label>
-          ))}
+        {/* R13 / Q4: the multipliers are the model's fixed tiers.
+            ⚠ R25: DRAFT copy for Ethan's review. */}
+        <div className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+          Each buy is your base amount times the tier for today's price; the tiers are fixed and listed on the Valuation Chart tab.
         </div>
 
         <button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Strategy"}</button>

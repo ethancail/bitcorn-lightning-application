@@ -132,17 +132,6 @@ export const ENV = {
     // set via docker-compose env when the rail ships to mainnet.
     baseRpcUrl: process.env.BASE_RPC_URL || "",
 
-    // --- Valuation manual input (treasury → Worker HMAC-signed submissions) ---
-    // Base URL of the Cloudflare Worker that accepts POST /valuation/manual.
-    // Defaults to COINBASE_WORKER_URL since both endpoints live on the same
-    // Worker; override if they ever split. If unset, POST /api/valuation/manual
-    // returns 503 valuation_worker_not_configured.
-    valuationWorkerUrl: process.env.VALUATION_WORKER_URL || process.env.COINBASE_WORKER_URL || "",
-    // Shared HMAC secret between this treasury API and the Worker. Must match
-    // the VALUATION_SUBMIT_HMAC set on the Worker via `wrangler secret put`.
-    // If unset, POST /api/valuation/manual returns 503.
-    valuationSubmitHmac: process.env.VALUATION_SUBMIT_HMAC || "",
-
     // --- Daybreak editor (treasury → Worker bearer secret, spec §3.4.5 R3) ---
     // Sent as `Authorization: Bearer` by the three /api/daybreak/editor*
     // proxies to the Worker's /daybreak/editor* routes, at COINBASE_WORKER_URL.
@@ -167,9 +156,6 @@ export const ENV = {
     // Max base_unit the user can set via PATCH /api/autobuy/config.
     // Prevents a UI typo from setting $1,000,000 as the base.
     autoBuyBaseUnitMaxUsd: Number(process.env.AUTOBUY_BASE_UNIT_MAX_USD ?? "500"),
-    // If the Worker's /valuation/current.updated_at is older than this many
-    // hours, the scheduler refuses to buy (row → skipped_stale_data).
-    autoBuyStaleDataMaxHours: Number(process.env.AUTOBUY_STALE_DATA_MAX_HOURS ?? "48"),
     // Auto-pause after N consecutive failed_buy or failed_withdraw transitions.
     // Operator must click Resume to re-enable. Reset on any successful sweep.
     autoBuyFailurePauseThreshold: Number(process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD ?? "3"),
