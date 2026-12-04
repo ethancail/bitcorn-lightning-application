@@ -2,7 +2,7 @@
 // powerlaw-dca R32 follow-up: decideFundedBuy, the rule that sizes a due buy
 // from the balances (R34–R37, R45, R49, R50). Pure; no exchange, no DB.
 import { describe, expect, it } from "vitest";
-import { decideFundedBuy, floorToCent, orderableUsd, shortUsd } from "./partialBuy";
+import { decideFundedBuy, floorToCent, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
 
 const KRAKEN_FEE = 0.008; // the figure krakenProvider.policy carries
 const base = { intendedUsd: 100, preference: "usd_only" as const, usdBalance: 0, usdcBalance: 0, feeRoom: KRAKEN_FEE, minimumUsd: 10 };
@@ -70,6 +70,15 @@ describe("the cent arithmetic", () => {
     expect(floorToCent(1.239)).toBe(1.23);
     expect(floorToCent(-5)).toBe(0);
     expect(floorToCent(Number.NaN)).toBe(0);
+  });
+
+  it("C3 neededWithFeeRoom rounds UP, and what it names is always enough (R53)", () => {
+    expect(neededWithFeeRoom(200, 0.008)).toBe(201.6);
+    expect(neededWithFeeRoom(200, 0.012)).toBe(202.4);
+    expect(neededWithFeeRoom(33.33, 0.012)).toBe(33.73); // 33.72996 → up, not to the nearest
+    for (const [usd, fee] of [[200, 0.008], [33.33, 0.012], [0.01, 0.012], [999.99, 0.008]]) {
+      expect(orderableUsd(neededWithFeeRoom(usd, fee), fee)).toBeGreaterThanOrEqual(usd);
+    }
   });
 
   it("C2 shortUsd is Y − X to the cent (R45)", () => {

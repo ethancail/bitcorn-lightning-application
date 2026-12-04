@@ -44,7 +44,7 @@ vi.mock("./coinbaseClient", () => ({
 vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==" }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
-import { runTick } from "./scheduler";
+import { runCatchUp, runTick } from "./scheduler";
 import { raiseAlert } from "./alertStore";
 import { seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
@@ -336,6 +336,46 @@ describe("R38, R48: which alerts a partial clears, and what clears the partial a
     cbBalances(10_000);
     await tick();
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toMatchObject([{ status: "resolved" }]);
+  });
+});
+
+describe("R53: catch-up weighs the same fee room, and refuses rather than send an order the fee would sink", () => {
+  /** Two unclaimed missed intervals at the 1x tier: a $200 catch-up. */
+  function seedMissed(provider: "coinbase" | "kraken"): void {
+    const now = Math.floor(Date.now() / 1000);
+    const ins = db.prepare(
+      `INSERT INTO autobuy_runs (scheduled_for, base_unit_usd, intended_buy_usd, status, error_code, created_at, updated_at, provider)
+       VALUES (?, 100, 100, 'skipped_missed_interval', 'clamped_past_interval', ?, ?, ?)`,
+    );
+    for (const i of [2, 1]) ins.run(now - i * 7 * 86400, now, now, provider);
+  }
+
+  it("K1 Kraken: $200 USD against a $200 catch-up → insufficient_funds, $201.60 needed, NO AddOrder", async () => {
+    setup("kraken");
+    seedMissed("kraken");
+    kr.usd = "200";
+    const r = await runCatchUp(db, { intervals: 2, usd: 200 });
+    expect(r).toMatchObject({ ok: false, code: "insufficient_funds", funds: { needed_usd: 201.6, considered: ["USD"], usd_balance: 200 } });
+    expect(krAddOrders()).toEqual([]);
+    expect(krCalls.map((c) => c.path)).toContain("POST /0/private/BalanceEx"); // weighed, not skipped early
+  });
+
+  it("K2 Kraken contrast: $201.60 USD covers it → one AddOrder for the full 200.00, no partial", async () => {
+    setup("kraken");
+    seedMissed("kraken");
+    kr.usd = "201.60";
+    const r = await runCatchUp(db, { intervals: 2, usd: 200 });
+    expect(r).toMatchObject({ ok: true, usd: 200, intervals: 2 });
+    expect(krAddOrders().map((f) => f.get("volume"))).toEqual(["200.00"]);
+  });
+
+  it("K3 Coinbase: $200 USD against a $200 catch-up → refused, $202.40 needed, no order", async () => {
+    setup("coinbase");
+    seedMissed("coinbase");
+    cbBalances(200);
+    const r = await runCatchUp(db, { intervals: 2, usd: 200 });
+    expect(r).toMatchObject({ ok: false, code: "insufficient_funds", funds: { needed_usd: 202.4 } });
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
   });
 });
 

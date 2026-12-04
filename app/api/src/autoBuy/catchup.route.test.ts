@@ -447,7 +447,7 @@ describe("wire additions · the member-facing numbers are fields, not substrings
     expect(r.status).toBe(400);
     expect(r.body?.error).toBe("insufficient_funds");
     expect(r.body?.funds).toEqual({
-      needed_usd: 200,
+      needed_usd: 202.4, // the $200 total plus Coinbase's 1.20% fee room (R53)
       considered: ["USD"],
       usd_balance: 0,
       usdc_balance: null,
@@ -480,7 +480,7 @@ describe("wire additions · the member-facing numbers are fields, not substrings
     expect(r.body?.funds?.considered).toEqual(["USD", "USDC"]);
     expect(r.body?.funds?.usd_balance).toBe(600);
     expect(r.body?.funds?.usdc_balance).toBe(600);
-    expect(r.body?.funds?.needed_usd).toBe(1000);
+    expect(r.body?.funds?.needed_usd).toBe(1012); // $1,000 plus the 1.20% fee room (R53)
   });
 
   // powerlaw-dca R12/R22: the price and entitlement gates refuse with the

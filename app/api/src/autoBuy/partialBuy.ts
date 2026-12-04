@@ -37,6 +37,14 @@ export function orderableUsd(balance: number, feeRoom: number): number {
   return floorToCent(balance / (1 + feeRoom));
 }
 
+/**
+ * The balance that covers `usd` plus the fee room, rounded UP to the cent
+ * (R53): the "needed" figure a refusal shows. orderableUsd of it is >= usd.
+ */
+export function neededWithFeeRoom(usd: number, feeRoom: number): number {
+  return Math.ceil(usd * (1 + feeRoom) * 100 - 1e-6) / 100;
+}
+
 /** The amount a partial leaves unbought: Z = Y − X (R45), to the cent. */
 export function shortUsd(intendedUsd: number, orderedUsd: number): number {
   return Math.round((intendedUsd - orderedUsd) * 100) / 100;

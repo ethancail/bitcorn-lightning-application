@@ -201,7 +201,10 @@ export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Pro
 
 /**
  * Coinbase's fee room (powerlaw-dca R35, R49): 1.20%, treated as ON TOP of the
- * order until a real-account check says otherwise. ⚠ NOT SETTLED BY THE DOCS:
+ * order. ⚠ PROVISIONAL (R52): it stays 1.20%, on top, until R35's real-account
+ * check reads what a quote_size market buy actually debits; that check may set
+ * it to 0 (fee inside the quote) or to the account's real rate. Provisional
+ * because the docs do not settle it:
  *
  * · Advanced Trade (the API this adapter uses) does not say whether a
  *   quote_size market buy's fee comes out of quote_size. Its order record carries

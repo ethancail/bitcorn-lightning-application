@@ -16,7 +16,7 @@ import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
-import { decideFundedBuy, shortUsd } from "./partialBuy";
+import { decideFundedBuy, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
 const TICK_INTERVAL_MS = 15 * 60 * 1000;
@@ -927,6 +927,9 @@ export type CatchUpResult =
       /**
        * On insufficient_funds: what was needed, which currencies the member's
        * `currency_preference` actually WEIGHED, and their balances.
+       * `needed_usd` is the total PLUS the provider's fee room, to the cent up
+       * (powerlaw-dca R53): the balance that would have been enough, so "your
+       * balance is below the $X needed" stays true.
        *
        * ⚠ A balance is `null` when that currency was NOT considered — not 0.
        * Under `usd_only` naming a USDC balance would be misleading ("your USDC
@@ -1071,19 +1074,29 @@ export async function runCatchUp(
   const usdBalance = balances.balances.usd;
   const usdcBalance = balances.balances.usdc;
 
-  const preference = (exchange.policy(session).usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
+  const pol = exchange.policy(session);
+  const preference = (pol.usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
   const currenciesChecked = currenciesCheckedFor(preference);
-  const currency = selectCurrency(preference, usdBalance, usdcBalance, total);
+  // powerlaw-dca R53: a balance covers the total only if it also covers the
+  // provider's fee room (R35, R49), so a catch-up never sends an order the
+  // exchange refuses for its fee. No partial here (R41): short is a refusal.
+  const currency = selectCurrency(
+    preference,
+    orderableUsd(usdBalance, pol.buyFeeRoom),
+    orderableUsd(usdcBalance, pol.buyFeeRoom),
+    total,
+  );
   if (!currency) {
     // Only the currencies the preference actually weighed appear as numbers;
     // the other is null, not 0. See the `funds` contract on CatchUpResult.
     const considered = currenciesChecked.split(",") as Array<"USD" | "USDC">;
+    const needed = neededWithFeeRoom(total, pol.buyFeeRoom);
     return {
       ok: false,
       code: "insufficient_funds",
-      reason: `usd_balance=${usdBalance};usdc_balance=${usdcBalance};need=${total}`,
+      reason: `usd_balance=${usdBalance};usdc_balance=${usdcBalance};need=${needed}`,
       funds: {
-        needed_usd: total,
+        needed_usd: needed,
         considered,
         usd_balance: considered.includes("USD") ? usdBalance : null,
         usdc_balance: considered.includes("USDC") ? usdcBalance : null,
