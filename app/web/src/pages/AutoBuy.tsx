@@ -112,7 +112,7 @@ export default function AutoBuy() {
             // here; R46: this does not wait on the switchover wording. The
             // strategy phrase is Cael's (relayed 2026-12-04) and may be adjusted
             // before the PR.
-            return `Buys bitcoin on ${ex ?? "your exchange"} on a schedule, SAGE 2.0 — now based on the power law instead of on-chain indicators. ` +
+            return `Buys bitcoin on ${ex ?? "your exchange"} on a schedule using SAGE 2.0, now based on the power law instead of on-chain indicators. ` +
               `Each buy waits out ${ex ? `${ex}'s` : "the exchange's"} ${len ? `${len} ` : ""}withdrawal hold, ` +
               `then goes to your node's on-chain wallet on the weekly sweep.`;
           })()}
