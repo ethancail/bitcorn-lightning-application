@@ -64,7 +64,12 @@ export function statusText(status: string, failureReason: string | null): string
     // drive-mode P2 item 7: the member-facing sentence, never loopd's raw code
     // (which stays in Technical details).
     // R33 finding 9: a temporary failure is not final, so it says so.
-    case "failed": return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out")}`;
+    // loop-out-errors fix-up: Bitcorn can't confirm how a loop_failed
+    // withdrawal ended (loopd may resume it), so it is not headed "failed";
+    // its sentence is the heading, once.
+    case "failed":
+      if (failureReason === "loop_failed") return loopFailureSentence(failureReason, "loop_out");
+      return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out")}`;
     default: return statusBadge(status).label;
   }
 }

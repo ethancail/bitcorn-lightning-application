@@ -20,6 +20,8 @@ import type http from "http";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRMATION_HEADER, deriveConfirmation, findConfirmedRoute } from "../utils/action-confirmation";
 import { loopAlertFor } from "../memberAdvisor/loopAlert";
+// Which site's sentence a body carries, not its wording (checked at capture).
+import { LOOP_FAILED_SENTENCE } from "./loopCallError";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-member-loop-out-errors-test-"));
 process.env.DB_DIR = path.join(TMP, "db");
@@ -205,7 +207,7 @@ describe("member Loop Out quote: a Loop failure is a code and a sentence, the da
     expect(r.status).toBe(502);
     expect(r.body).toEqual({
       error: "loop_failed",
-      detail: "Bitcorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
+      detail: LOOP_FAILED_SENTENCE.quote,
     });
     expect(logged()).toContain(SENTINEL);
   });
@@ -245,7 +247,7 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     expect(r.status).toBe(502);
     expect(r.body).toEqual({
       error: "loop_failed",
-      detail: "Bitcorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
+      detail: LOOP_FAILED_SENTENCE.quote,
     });
     expect(logged()).toContain(SENTINEL);
     expect(s.loop.executeLoopOutSwap).not.toHaveBeenCalled();
@@ -259,7 +261,7 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     expect(r.status).toBe(502);
     expect(r.body).toEqual({
       error: "loop_failed",
-      detail: "The withdrawal didn't complete. Check Recent withdrawals before you try again.",
+      detail: LOOP_FAILED_SENTENCE.loop_out,
     });
     expect(logged()).toContain(SENTINEL);
     const row = db.prepare("SELECT status, failure_reason FROM swap_requests WHERE id = ?").get(q.id) as any;
@@ -346,15 +348,21 @@ describe("swap history and detail (R8, R20–R22): known failure values pass, an
     expect(stored.failure_reason).toContain(SENTINEL);
   });
 
-  it("a loop server's message on a started swap is not passed to a member either", async () => {
+  it("a loop server's message on a started swap: absent on a member node, raw on the treasury node", async () => {
     const q = await quoted();
     s.loop.executeLoopOutSwap.mockResolvedValueOnce({ swap_hash: "h2", id: "h2", server_message: SENTINEL });
     expect((await execute(q)).status).toBe(200);
+    const initiated = (body: any) =>
+      JSON.parse(body.events.find((e: any) => e.event_type === "swap_initiated").event_json);
+
     const member = await request("GET", `/api/swaps/${q.id}`);
     expect(member.raw).not.toContain(SENTINEL);
+    expect(initiated(member.body)).not.toHaveProperty("server_message");
+    expect(initiated(member.body)).toHaveProperty("provider_swap_id", "h2"); // the rest of the event stays
+
     s.node = { pubkey: OTHER, node_role: "treasury" };
     const treasury = await request("GET", `/api/swaps/${q.id}`);
-    expect(treasury.raw).toContain(SENTINEL);
+    expect(initiated(treasury.body)).toHaveProperty("server_message", SENTINEL);
   });
 
   it("treasury node (R20): the raw daemon text is returned unchanged, in history, detail and events", async () => {

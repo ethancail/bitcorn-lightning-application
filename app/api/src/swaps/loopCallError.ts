@@ -35,9 +35,10 @@ export async function loopCall<T>(site: LoopCallSite, call: () => Promise<T>): P
 }
 
 /** The member's sentence for each site, under `error: "loop_failed"`, 502
- *  (loop-out-errors R9, R10, R17). The LoopOut one claims nothing about
- *  whether loopd started the swap (R2). */
+ *  (loop-out-errors R9, R10, R17; the LoopOut one by the 2026-12-04 fix-up).
+ *  The LoopOut one claims nothing about whether loopd started the swap (R2):
+ *  loopd may have persisted it before the call failed, and resumes it. */
 export const LOOP_FAILED_SENTENCE: Record<LoopCallSite, string> = {
   quote: "Bitcorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
-  loop_out: "The withdrawal didn't complete. Check Recent withdrawals before you try again.",
+  loop_out: "Bitcorn couldn't confirm this withdrawal. Check Recent withdrawals before you try again.",
 };

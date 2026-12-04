@@ -27,9 +27,14 @@
 //
 // ─── THE EVENTS THAT CAN CARRY DAEMON TEXT (ruling (b)) ────────────────────
 //
-//   initiation_failed.error         — the initiation catch's err.message
-//   status_changed.failure_reason   — updateSwapStatus, beside the column
-//   swap_initiated.server_message   — the Loop server's message, via loopd
+//   initiation_failed.error         — the initiation catch's err.message:
+//                                     known value or loop_failed
+//   status_changed.failure_reason   — updateSwapStatus, beside the column:
+//                                     known value or loop_failed
+//   swap_initiated.server_message   — the Loop server's message, via loopd,
+//                                     on a swap that STARTED: omitted, since
+//                                     loop_failed would misstate it (the
+//                                     2026-12-04 fix-up)
 //
 // Every other event payload holds Bitcorn's own codes, amounts, pubkeys or
 // loopd's SwapState enum name.
@@ -58,9 +63,14 @@ export const KNOWN_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "miner_fee_unknown",
 ]);
 
+/** Fields sent as a known value or loop_failed. */
 const DAEMON_TEXT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   initiation_failed: ["error"],
   status_changed: ["failure_reason"],
+};
+
+/** Fields a member node does not send at all. */
+const OMITTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
   swap_initiated: ["server_message"],
 };
 
@@ -83,13 +93,15 @@ export function memberSwapEvents<E extends { event_type: string; event_json: str
 ): E[] {
   if (swap.swap_type !== "loop_out") return events;
   return events.map((e) => {
-    const fields = DAEMON_TEXT_FIELDS[e.event_type];
-    if (!fields) return e;
+    const mapped = DAEMON_TEXT_FIELDS[e.event_type];
+    const omitted = OMITTED_FIELDS[e.event_type];
+    if (!mapped && !omitted) return e;
     const data = JSON.parse(e.event_json) as Record<string, unknown>;
-    for (const f of fields) {
+    for (const f of mapped ?? []) {
       const v = data[f];
       if (typeof v === "string") data[f] = forMember(v);
     }
+    for (const f of omitted ?? []) delete data[f];
     return { ...e, event_json: JSON.stringify(data) };
   });
 }

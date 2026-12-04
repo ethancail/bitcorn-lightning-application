@@ -124,7 +124,7 @@ function bitcorn(reason: string, noun: string): string | null {
     case "Loop state: FAILED":
       return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
     case "loop_failed":
-      return `This ${noun} didn't complete.`;
+      return `Bitcorn couldn't confirm this ${noun}.`;
   }
   return null;
 }
