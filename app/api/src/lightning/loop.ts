@@ -132,6 +132,7 @@ function rpcCall<T>(
  */
 export type LoopUnavailableReason = "credentials_absent" | "unreachable";
 
+// unavailableReason is API-internal: see the ⚠ on memberAdvisor/loopAvailability.ts's LoopAvailability (2026-09-02 D2(b)).
 export type LoopAvailability = {
   available: boolean;
   version?: string;

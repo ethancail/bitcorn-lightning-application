@@ -16,6 +16,9 @@ import {
   type SwapRequest,
 } from "./swapService";
 import { SwapRefusalError } from "./swapRefusal";
+import { LoopCallError, LOOP_FAILED_SENTENCE } from "./loopCallError";
+import { loopOutUnavailableSentence } from "./loopOutUnavailable";
+import { memberSwapEvents, memberSwapRequest } from "./memberFailureReason";
 import { ceilingsFor } from "./swapCeilings";
 import {
   checkMemberLoopOutPolicy,
@@ -56,6 +59,13 @@ async function initiateOrRefuse(
   }
 }
 
+/** A member Loop Out route's answer to a failed Loop call (loop-out-errors
+ *  R9, R10): a code and a sentence; the daemon text to the log only (R5). */
+function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
+  console.error(`[swaps] member Loop Out ${route}: Loop call failed (${e.site}):`, e.message);
+  json(res, 502, { error: "loop_failed", detail: LOOP_FAILED_SENTENCE[e.site] });
+}
+
 function parseBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
     let body = "";
@@ -79,23 +89,39 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
 
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
 
+  // Loop down (paths 1–2) or its terms failing (path 3): one code, and
+  // loopAlertFor's sentence from the check already made (loop-out-errors R1,
+  // R11). The daemon text goes to the log only (R5).
   const loopStatus = await isLoopAvailable();
-  if (!loopStatus.available) return json(res, 503, { error: "loop_unavailable", detail: loopStatus.error });
+  if (!loopStatus.available) {
+    console.error("[swaps] member Loop Out quote: Loop unavailable:", loopStatus.error);
+    return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
+  }
 
   // Phase 1: the pre-quote policy, before any swap_requests row or loopd quote
   // exists (drive-mode P1 item 7) — the shape Loop In already has.
   const preCheck = await checkMemberLoopOutPolicy({ nodePubkey: node.pubkey, amountSat });
   if (!preCheck.ok) {
-    const status = preCheck.code === "loop_unavailable" ? 503 : 429;
-    return json(res, status, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code });
+    if (preCheck.code === "loop_unavailable") {
+      console.error("[swaps] member Loop Out quote: Loop Out terms unavailable:", preCheck.reason);
+      return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
+    }
+    return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code });
   }
 
-  const { swapRequest, quote } = await createLoopOutQuote({
-    nodePubkey: node.pubkey,
-    role: node.node_role === "treasury" ? "treasury" : "member",
-    amountSat,
-    destinationAddress,
-  });
+  let created: Awaited<ReturnType<typeof createLoopOutQuote>>;
+  try {
+    created = await createLoopOutQuote({
+      nodePubkey: node.pubkey,
+      role: node.node_role === "treasury" ? "treasury" : "member",
+      amountSat,
+      destinationAddress,
+    });
+  } catch (e) {
+    if (e instanceof LoopCallError) return answerLoopFailed(res, "quote", e);
+    throw e;
+  }
+  const { swapRequest, quote } = created;
 
   // Phase 2: the fee phase (advisory — the quote is already created)
   // The policy's fee is swap + miner, without the prepay: the prepay is an
@@ -145,9 +171,27 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
     quotedFeeSat: existing.quoted_fee_sat ?? 0,
     excludeSwapRequestId: existing.id, // drive-mode P3, R26(1): not its own row twice
   });
-  if (!policy.ok) return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
+  if (!policy.ok) {
+    if (policy.code === "loop_unavailable") {
+      // 503, as the quote route (R3). This route has no daemon check of its
+      // own, so it makes one, here only, to pick the sentence (R11).
+      const loopStatus = await isLoopAvailable();
+      console.error(
+        "[swaps] member Loop Out execute: Loop unavailable:",
+        loopStatus.available ? policy.reason : loopStatus.error
+      );
+      return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
+    }
+    return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
+  }
 
-  const result = await initiateOrRefuse(res, swapRequestId, destinationAddress, body);
+  let result: SwapRequest | null;
+  try {
+    result = await initiateOrRefuse(res, swapRequestId, destinationAddress, body);
+  } catch (e) {
+    if (e instanceof LoopCallError) return answerLoopFailed(res, "execute", e);
+    throw e;
+  }
   if (!result) return;
   json(res, 200, { swap_request: result, execution: getSwapExecution(swapRequestId) });
 }
@@ -258,7 +302,16 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
   // drive-mode P2 item 14 (D2.6): a completed swap's fee summary and its parts,
   // from the poller's stored costs; null otherwise (swapReceipt.ts).
   const receipt = receiptFor(swap, events);
-  json(res, 200, { swap_request: swap, execution, events, receipt });
+  if (node.node_role === "treasury") {
+    return json(res, 200, { swap_request: swap, execution, events, receipt });
+  }
+  // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
+  json(res, 200, {
+    swap_request: memberSwapRequest(swap),
+    execution,
+    events: memberSwapEvents(swap, events),
+    receipt,
+  });
 }
 
 export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise<void> {
@@ -268,12 +321,14 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
   const url = new URL(req.url ?? "", "http://localhost");
   const limit = Number(url.searchParams.get("limit")) || 20;
 
+  const treasury = node.node_role === "treasury";
   const swaps = listSwapRequests({
-    nodePubkey: node.node_role === "treasury" ? undefined : node.pubkey,
+    nodePubkey: treasury ? undefined : node.pubkey,
     limit,
   });
 
-  json(res, 200, { swaps });
+  // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
+  json(res, 200, { swaps: treasury ? swaps : swaps.map(memberSwapRequest) });
 }
 
 /** GET /api/swaps/limits — the effective member swap limits per direction

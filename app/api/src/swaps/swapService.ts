@@ -17,6 +17,7 @@ import {
   type PricedLoopInQuote,
 } from "./loopProvider";
 import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
+import { loopCall } from "./loopCallError";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
 
@@ -73,7 +74,7 @@ export async function createLoopOutQuote(params: {
   destinationAddress?: string;
   channelId?: string;
 }): Promise<{ swapRequest: SwapRequest; quote: LoopOutQuoteResult }> {
-  const quote = await quoteLoopOut(params.amountSat);
+  const quote = await loopCall("quote", () => quoteLoopOut(params.amountSat));
   const now = Date.now();
   const id = crypto.randomUUID();
   const expiresAt = now + ENV.swapQuoteExpirySec * 1000;
@@ -274,7 +275,7 @@ export async function initiateSwap(
       const dest = updatedReq.destination_address;
       if (!dest) throw new Error("Destination address required for Loop Out");
 
-      const result = await initiateLoopOut({
+      const result = await loopCall("loop_out", () => initiateLoopOut({
         amountSat: updatedReq.amount_sat,
         destinationAddress: dest,
         // Ceilings are the stored quote's components, with no margin (F1, F3).
@@ -284,7 +285,7 @@ export async function initiateSwap(
         maxPrepay: updatedReq.quoted_prepay_sat!,
         confTarget: ENV.loopConfTarget,
         channelIds: updatedReq.channel_id ? [updatedReq.channel_id] : undefined,
-      });
+      }));
 
       db.prepare(`
         INSERT INTO swap_executions
@@ -406,7 +407,7 @@ async function assertLoopInPrechecks(req: SwapRequest): Promise<void> {
 async function assertLoopOutPrechecks(req: SwapRequest): Promise<void> {
   const refuse = refuser(req.id);
 
-  const fresh = await quoteLoopOut(req.amount_sat);
+  const fresh = await loopCall("quote", () => quoteLoopOut(req.amount_sat));
   const quotedMinerFee = req.quoted_miner_fee_sat!;
   if (minerFeeExceedsMargin(fresh.miner_fee_sat, quotedMinerFee)) {
     throw refuse(
