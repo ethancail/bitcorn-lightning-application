@@ -167,6 +167,9 @@ function DisconnectedState({ status, onRefresh }: Props) {
             <ul data-testid="kraken-permissions" style={{ marginTop: 4, marginBottom: 4, paddingLeft: 20 }}>
               {KRAKEN_KEY_PERMISSIONS.map((p) => <li key={p}>{p}</li>)}
             </ul>
+            {/* powerlaw-dca R31/R43: why the key may withdraw, and where to.
+                ⚠ R25: DRAFT copy. */}
+            Withdraw Funds lets Auto-Buy send your bitcoin to your node, and only to the address you saved in step 2.{" "}
             {/* F2 (Ethan, 2026-11-30): its own line at every width, never
                 running into the 2FA sentence that follows. */}
             <span data-testid="kraken-refusal" className="text-dim" style={{ display: "block", fontSize: "0.8125rem" }}>
@@ -176,7 +179,11 @@ function DisconnectedState({ status, onRefresh }: Props) {
             address only if your node has a static IP.{" "}
             <HelpLink href={KRAKEN_HELP.apiKey}>Creating a key</HelpLink>
           </li>
-          <li>Paste the API key and private key below and press Connect Kraken. BitCorn checks the key and finds your saved address.</li>
+          <li>
+            Paste the API key and private key below and press Connect Kraken. BitCorn checks the key and finds your saved address.
+            {/* powerlaw-dca R44 (R7's hardening). ⚠ R25: DRAFT copy. */}
+            {" "}Once it's connected, turn the Global Settings Lock back on. To replace the key later, unlock it first.
+          </li>
           <li>
             {/* powerlaw-dca: the largest tier, not a zone. ⚠ R25: DRAFT copy. */}
             Set up one recurring ACH deposit in Kraken, covering a full interval of buys at the largest tier

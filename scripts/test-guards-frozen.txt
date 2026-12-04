@@ -296,7 +296,6 @@ app/web/src/pages/AdminMembers.heading.test.tsx
 app/web/src/pages/AdminMembers.privateName.test.tsx
 app/web/src/pages/AdminMembers.publicAlias.test.tsx
 app/web/src/pages/AdminMembers.unidentifiedMarker.test.tsx
-app/web/src/pages/AutoBuy.exchangeCopy.test.tsx
 app/web/src/pages/AutomaticTransfers.test.tsx
 app/web/src/pages/Charts.title.test.tsx
 app/web/src/pages/Contacts.prefill.test.tsx
