@@ -627,6 +627,20 @@ describe("execute-now · the entitlement and spot gates apply", () => {
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
   });
 
+  it("short of funds: the same partial as the scheduled path (powerlaw-dca R32 follow-up)", async () => {
+    reset(); // usdc_preferred
+    stubs.listAccounts.mockResolvedValue({
+      ok: true,
+      data: { accounts: [{ currency: "USD", available_balance: { value: "20" } }, { currency: "USDC", available_balance: { value: "50" } }] },
+    });
+    await execNow();
+    // The larger allowed balance (R37), less Coinbase's 1.20% fee room: floor(50 ÷ 1.012) = 49.40.
+    expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([49.4, "USDC"]);
+    expect(allRuns()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: "partial_funds:ordered=49.40" }]);
+    expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toHaveLength(1);
+  });
+
   it("not entitled: a skipped_not_entitled row and AUTOBUY_NOT_ENTITLED, no order", async () => {
     reset();
     seedToken(db, { scope: "payment", expiresAtMs: Date.now() + 2 * 3_600_000 });

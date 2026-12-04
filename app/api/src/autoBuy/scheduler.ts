@@ -16,6 +16,7 @@ import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
+import { decideFundedBuy, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
 const TICK_INTERVAL_MS = 15 * 60 * 1000;
@@ -398,10 +399,13 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // Clear any active auth / rate-limit alerts (spec §3 aggressive api_ok clear).
   clearAlerts(db, "api_ok");
 
-  // STOP 2: below the exchange's minimum → skipped, never rounded up. Coinbase's
-  // minimum is 0 and costs no call. A minimum that cannot be read is no reason
-  // to skip: the exchange still refuses a too-small order, which lands below.
-  // R6: Kraken's minimum uses the decision price.
+  // STOP 2: base × tier below the exchange's minimum → skipped, never rounded up.
+  // powerlaw-dca R47: this check on the FULL amount runs first and raises
+  // BUY_BELOW_MINIMUM, as before the partial-buy rule existed. A minimum that
+  // cannot be read is no reason to skip a full buy: the exchange still refuses a
+  // too-small order, which lands below. (Coinbase's is read live with a $1.00
+  // fallback, R36, so only Kraken's can be unreadable.) R6: Kraken's minimum uses
+  // the decision price.
   const minimum = await exchange.buyMinimumUsd(session, spotUsd);
   if (minimum.ok && intendedUsd < minimum.minimumUsd) {
     skipBelowMinimum(db, cfg, mult, d, intendedUsd, minimum.minimumUsd, "pre_check", null);
@@ -409,17 +413,29 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   }
 
   // Both USD and USDC balances (an absent or unreadable one reads 0, in the
-  // adapter). selectCurrency (§2) then picks which to spend, bounded by the
-  // configured preference. E9 (ruling D-P4-8): a provider that cannot buy with
-  // USDC buys USD, whatever the preference says.
+  // adapter). E9 (ruling D-P4-8): a provider that cannot buy with USDC buys USD,
+  // whatever the preference says. decideFundedBuy (powerlaw-dca R32 follow-up)
+  // then sizes the order: base × tier when the balances cover it plus the
+  // provider's fee room (R35, R49), otherwise a partial of what one allowed
+  // balance can buy (R37, R45), or nothing (R36, R39, R50).
   const usdBalance = balances.balances.usd;
   const usdcBalance = balances.balances.usdc;
 
-  const preference = (exchange.policy(session).usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
+  const pol = exchange.policy(session);
+  const preference = (pol.usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
   const currenciesChecked = currenciesCheckedFor(preference);
-  const currency = selectCurrency(preference, usdBalance, usdcBalance, intendedUsd);
-  if (!currency) {
-    // Shortfall in the selected currency/currencies — skip, place no order (§7).
+  const funded = decideFundedBuy({
+    intendedUsd,
+    preference,
+    usdBalance,
+    usdcBalance,
+    feeRoom: pol.buyFeeRoom,
+    minimumUsd: minimum.ok ? minimum.minimumUsd : null,
+  });
+  if (funded.kind === "skip") {
+    // Shortfall: nothing at or above the minimum is affordable — skip, place no
+    // order (§7). R39: the minimum the partial was weighed against rides in the
+    // alert; null when it could not be read (R50).
     const detail =
       preference === "usd_only"  ? `usd_balance=${usdBalance}`
     : preference === "usdc_only" ? `usdc_balance=${usdcBalance}`
@@ -437,12 +453,15 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
         usd_balance: usdBalance,
         usdc_balance: usdcBalance,
         intended_buy_usd: intendedUsd,
+        minimum_usd: funded.minimumUsd,
       },
     });
-    console.log(`[autobuy-scheduler] skip: insufficient funds ${scope} need=${intendedUsd}`);
+    console.log(`[autobuy-scheduler] skip: insufficient funds ${scope} need=${intendedUsd} orderable=${funded.orderableUsd} minimum=${funded.minimumUsd ?? "unreadable"}`);
     scheduleNext(db, cfg);
     return;
   }
+  const currency = funded.currency;
+  const orderUsd = funded.usd; // never more than base × tier (R45)
 
   // All checks pass — place the buy in the selected currency.
   // TODO: v1 known limitation — if the buy returns a network-level error
@@ -451,7 +470,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // Future: reconcile by querying Coinbase for recent autobuy-prefixed orders
   // before re-placing. For v1 we accept this low-probability edge; operators
   // have per-buy + rolling caps as the outer containment.
-  const placed = await exchange.buy(session, intendedUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
+  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
   if (!placed.ok) {
     if (placed.belowMinimum) {
       skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail);
@@ -479,23 +498,56 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     return;
   }
 
-  db.prepare(
+  // R40, recording without a migration: intended_buy_usd stays base × tier; a
+  // partial carries its ordered amount in error_code; filled_usd (at the poll)
+  // is the actual.
+  const partial = funded.kind === "partial";
+  const runInfo = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
+        status, coinbase_order_id, error_code, currencies_checked, currency_used, created_at, updated_at, provider,
         ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     now, mult, cfg.base_unit_usd, intendedUsd,
-    placed.orderId, currenciesChecked, currency, now, now, session.provider,
+    placed.orderId, partial ? partialReasonCode(orderUsd) : null, currenciesChecked, currency, now, now, session.provider,
     ...decisionValues(d),
   );
   // Buy placed successfully — clear any active insufficient-funds / order-failed
   // alerts (spec §3). Auth / rate-limit already cleared via the api_ok above.
+  // R48: a partial is a buy for this clear too.
   clearAlerts(db, "buy");
+  if (funded.kind === "partial") {
+    // R38, R45: one alert per partial, deduped by the shared rule (a second
+    // partial while one is active increments it). Raised after the `buy` clear,
+    // which does not list this type anyway.
+    raiseAlert(db, {
+      type: "AUTOBUY_PARTIAL_BUY",
+      latestRunId: Number(runInfo.lastInsertRowid),
+      context: {
+        intended_buy_usd: intendedUsd,
+        ordered_usd: orderUsd,
+        short_usd: shortUsd(intendedUsd, orderUsd),
+        available_usd: funded.availableUsd,
+        currency,
+        multiplier: mult,
+      },
+    });
+  } else {
+    clearAlerts(db, "full_buy"); // R38: only a full buy ends the partial-buy alert
+  }
   snapshotWrittenThisTick = false; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
-  console.log(`[autobuy-scheduler] placed buy order=${placed.orderId} ${currency.toLowerCase()}=${intendedUsd} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+  console.log(`[autobuy-scheduler] placed ${partial ? "PARTIAL " : ""}buy order=${placed.orderId} ${currency.toLowerCase()}=${orderUsd}${partial ? ` of ${intendedUsd}` : ""} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+}
+
+/**
+ * The reason code a partial buy's run row carries (R40): the ordered amount, to
+ * the cent. The web's runReasonText reads it; it is a wire value, like the
+ * other codes the Reason column shows.
+ */
+export function partialReasonCode(orderedUsd: number): string {
+  return `partial_funds:ordered=${orderedUsd.toFixed(2)}`;
 }
 
 /**
