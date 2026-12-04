@@ -25,9 +25,7 @@ app/api/src/autoBuy/credentials.test.ts
 app/api/src/autoBuy/currency.test.ts
 app/api/src/autoBuy/exchangeBoundary.test.ts
 app/api/src/autoBuy/hold.test.ts
-app/api/src/autoBuy/krakenClient.test.ts
 app/api/src/autoBuy/krakenNonce.test.ts
-app/api/src/autoBuy/krakenProvider.test.ts
 app/api/src/base/staleness.test.ts
 app/api/src/base/store.test.ts
 app/api/src/base/sync.test.ts

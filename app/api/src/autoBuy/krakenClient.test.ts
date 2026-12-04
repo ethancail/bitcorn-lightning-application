@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P3: the hand-written Kraken client, against fetch mocks of the
 // documented shapes only. No call leaves the process: global fetch is stubbed
 // for every case (spec §3 P3).
