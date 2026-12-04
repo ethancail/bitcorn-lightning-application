@@ -210,6 +210,9 @@ export function runReasonText(code: string | null | undefined): { text: string; 
   }
   const single = /^single_buy_cap:[^>]*>(\d+(?:\.\d+)?)$/.exec(code);
   if (single) return { text: `Over the ${fmtUsd(Number(single[1]))} single-buy limit`, raw: code };
+  // powerlaw-dca R40: a partial buy's row carries the amount ordered.
+  const partial = /^partial_funds:ordered=(\d+(?:\.\d+)?)$/.exec(code);
+  if (partial) return { text: `Partial buy: ${fmtUsd(Number(partial[1]))} ordered`, raw: code };
   if (/^7d_cap:/.test(code)) return { text: "Over the 7-day limit", raw: code };
   if (/^30d_cap:/.test(code)) return { text: "Over the 30-day limit", raw: code };
   return { text: code, raw: null };
