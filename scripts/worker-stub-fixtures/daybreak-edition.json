@@ -1,0 +1,31 @@
+{
+  "state": "current",
+  "dueDate": "2026-12-04",
+  "edition": {
+    "date": "2026-12-04",
+    "content": {
+      "lead": "Fixture edition. Served by the dev harness's Worker stub (scripts/worker-stub.mjs), not by Daybreak. Nothing here is market commentary.",
+      "kevinsRead": "Fixture text for the read section.\n\nA second paragraph, so paragraph splitting shows.",
+      "insideAgriculture": "Fixture text for the agriculture section.",
+      "worthReading": { "title": "Fixture link", "note": "A fixture note.", "link": "https://example.com/" },
+      "closer": "End of the fixture edition.",
+      "workerOwned": {
+        "z": {
+          "status": "available",
+          "value": 0.42,
+          "corn": { "date": "2026-12-03", "close": 4.4125, "fetchedAt": "stamped-at-serve-time" },
+          "btc": { "date": "2026-12-03", "close": 95000, "fetchedAt": "stamped-at-serve-time" },
+          "bands": {
+            "status": "available",
+            "index": 1,
+            "table": [
+              { "lower": null, "upper": -1, "label": "Fixture below" },
+              { "lower": -1, "upper": 1, "label": "Fixture centre" },
+              { "lower": 1, "upper": null, "label": "Fixture above" }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

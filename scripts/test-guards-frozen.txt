@@ -420,7 +420,6 @@ cloudflare-worker/tests/valuation/zones.test.ts
 cloudflare-worker/tests/valuation/zscore.test.ts
 cloudflare-worker/tests/valuationScope.test.ts
 scripts/harness-slot-heavy.test.mjs
-scripts/harness-slot.test.mjs
 scripts/lock-age-check.test.mjs
 scripts/lock-refresh.test.mjs
 scripts/node-version-check.test.mjs

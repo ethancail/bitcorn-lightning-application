@@ -877,6 +877,7 @@ Everything above is **slot 1**, the default. A slot is one complete harness (thr
 | loopserver (host side, `127.0.0.1`) | 11009 | + 100(N−1) | 11109 |
 | loopd RPC | 11010, 11020, 11030 | each + 100(N−1) | 11110, 11120, 11130 |
 | loopd REST | 8801–8803 | each + 100(N−1) | 8901–8903 |
+| Worker stub (`127.0.0.1`, only with `HARNESS_WORKER_STUB=1`) | 8790 | + 100(N−1) | 8890 |
 | Data directories | `~/.bitcorn-dev/<role>` | `~/.bitcorn-dev/slot-N/<role>` | `~/.bitcorn-dev/slot-2/<role>` |
 | loopserver container | `bitcorn-loopserver` | `bitcorn-loopserver-N` | `bitcorn-loopserver-2` |
 | Polar network | id 1 (`bitcorn-dev`) | the one named `bitcorn-dev-N` | `bitcorn-dev-2` |
@@ -914,6 +915,24 @@ node scripts/harness-slot.mjs lock release --slot 2 --holder <arc>
 `HARNESS_SLOT=2 node scripts/harness-slot.mjs command <script>` prints what any script would run. `dev:kill` acts only on its slot's ports and never on loopserver's. The pre-flight prints a `slot` line first for slot N, and its Polar-GUI check stays host-wide in every slot. On the OptiPlex (7.6 GiB RAM) on 2026-11-12, two complete slots ran in parallel and both pre-flights passed; available memory (`free -h`'s available column) bottomed out at 3.0 GiB. That is the stop line, the 3 GiB available-memory stop rule in the app repo's `CLAUDE.md`, applied on both machines, so it works there with no margin. Running two slots at once on ubuntu-pc has not been tried.
 
 The module's tests run by hand, nothing runs them automatically: `~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/harness-slot.test.mjs`.
+
+### The Worker stub
+
+A slot's APIs cannot reach the production Cloudflare Worker, and should not: on ubuntu-pc slot 1's env files name a `wrangler dev` Worker (`:8787`, `:9999`) that is not running, and on the OptiPlex no slot sets `COINBASE_WORKER_URL` at all. So commodity prices, corn history, Daybreak and treasury-info answer their designed 503s in every gate and capture. `scripts/worker-stub.mjs` stands in for the Worker's four read routes, on loopback, from fixed fixtures (`scripts/worker-stub-fixtures/`). Rulings: workflow-app arc chat, 2026-12-04.
+
+**Opt-in per run.** Set `HARNESS_WORKER_STUB=1` for every command of the run; a gate records it in its `common.sh`. With it, each slot's three APIs get `COINBASE_WORKER_URL=http://127.0.0.1:<8790 + 100(N−1)>` injected (it wins over the env files, as every injected value does), `dev:kill` clears the stub's port too, and `dev:workerStub` starts the stub on it. Without it, nothing changes: every command line is byte-identical to the scripts without the stub, and `dev:workerStub` is refused. Any other value is refused.
+
+```bash
+export HARNESS_HOLDER=<arc> HARNESS_WORKER_STUB=1
+npm run dev:workerStub      # in its own terminal, beside dev:all; it logs each request
+npm run dev:all
+```
+
+**What it serves**, GET only: `/prices` (`updated_at` stamped when served), `/prices/corn-history`, `/daybreak/edition` (a "Fixture edition", its Z closes' `fetchedAt` stamped when served) and `/treasury-info` (every field null, so the members' JWT trust key stays unset, as it is with no Worker). Everything else is 404 `not_stubbed`: Onramp's `POST /`, the Daybreak editor and draft routes, `/valuation/*`, `/fees` (asked on mainnet only, so never by a slot) and `/base/*`. The editor and Onramp routes still answer 503 before they reach it (no `DAYBREAK_EDITOR_SECRET` or `COINBASE_APP_ID` on a slot).
+
+**The BASE loop.** A Worker URL is also the API's switch for the BASE sync loop (`app/api/src/index.ts`, `startBaseSyncLoop`). With the stub on, the loop runs, gets 404 for `/base/*` every 60 s, and records each failed attempt in the slot's own DB; that is accepted (ruling 4). **A rail gate runs with the stub off.**
+
+**What it never does**, each guarded by `scripts/worker-stub.test.mjs` (run in CI's API job): proxy anything (its only imports are `node:fs`, `node:http`, `node:path`, `node:url`), listen anywhere but `127.0.0.1` (the host is a constant; no argument changes it), answer a write, or log a header (each request logs its method, path and status only; the `Authorization` header carries the slot's JWT). It cannot reach a member node: it lives in `scripts/`, outside the API image's build context (`./app/api`), and both composes pin the production Worker URL.
 
 ## When to use this vs the real test nodes
 

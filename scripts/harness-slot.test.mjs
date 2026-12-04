@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// guards: trust
 // harness-slot.test.mjs — node:test suite for scripts/harness-slot.mjs.
 //
 // Run the pinned Node 24 binary (.nvmrc) by its path, not whatever `node` is
@@ -35,6 +35,8 @@ import {
   forceReleaseLock,
   injectedEnv,
   killPorts,
+  parseWorkerStub,
+  workerStubPort,
   lockDir,
   lockMain,
   lockRefusal,
@@ -43,6 +45,7 @@ import {
   parseSlot,
   readLock,
   releaseLock,
+  RESERVED_PORTS,
   resolveNetwork,
   ROLES,
   scriptCommand,
@@ -85,6 +88,7 @@ const NET2 = {
 };
 const NETWORKS = { version: "3.0.0", networks: [NET1, NET2] };
 const ctx = (slot, networks = NETWORKS) => ({ home: HOME, network: () => resolveNetwork(slot, networks) });
+const stubCtx = (slot) => ({ ...ctx(slot), workerStub: true }); // HARNESS_WORKER_STUB=1
 const withNode = (net, from, to) => ({
   ...net,
   nodes: { ...net.nodes, lightning: net.nodes.lightning.map((n) => (n.name === from ? { ...n, name: to } : n)) },
@@ -137,7 +141,8 @@ const withListenHost = (text) => {
 test(`H8 pin: with the slot unset, every slot-1 command line is byte-identical to ${BASE}, the API lines plus R2's host`, () => {
   const base = scriptsAtBase();
   // dev:loopserver follows H9 and dev:kill follows H11; both are pinned below.
-  const pinned = SCRIPTS.filter((s) => s !== "dev:loopserver" && s !== "dev:kill");
+  // dev:workerStub is new since BASE, and refused without its switch (pinned below).
+  const pinned = SCRIPTS.filter((s) => s !== "dev:loopserver" && s !== "dev:kill" && s !== "dev:workerStub");
   const api = new Set(ROLES.map((r) => r.api));
   for (const script of pinned) {
     const expected = api.has(script) ? withListenHost(base[script]) : base[script];
@@ -149,6 +154,8 @@ test(`H8 pin: with the slot unset, every slot-1 command line is byte-identical t
 // the commit that added it. Anything else new still fails "the set changed".
 const ADDED_SINCE_BASE = {
   "lock:refresh": "node scripts/lock-refresh.mjs", // 452b992, lockfile arc (develop)
+  // workflow-app worker stub (2026-12-04): runs scripts/worker-stub.mjs through this module.
+  "dev:workerStub": "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:workerStub",
 };
 
 // Node version check (2026-11-30, fix/node-version-check): every dev:* script
@@ -173,8 +180,11 @@ test("H8 wiring: each dev:* script runs the Node check and then this module unde
 test("H8: no command passes dotenv-cli -o, which would let the env file override the slot's values", () => {
   for (const slot of [1, 2]) {
     for (const s of SCRIPTS) {
-      const command = scriptCommand(s, slot, ctx(slot));
-      assert.doesNotMatch(command, /\bdotenv\b[^&;|]*\s(-o|--override)\b/, `${s} slot ${slot}`);
+      for (const c of [ctx(slot), stubCtx(slot)]) {
+        if (s === "dev:workerStub" && !c.workerStub) continue; // refused without the switch
+        const command = scriptCommand(s, slot, c);
+        assert.doesNotMatch(command, /\bdotenv\b[^&;|]*\s(-o|--override)\b/, `${s} slot ${slot}${c.workerStub ? " (stub on)" : ""}`);
+      }
     }
   }
 });
@@ -313,7 +323,8 @@ test("R2: every slot's API environment injects API_LISTEN_HOST=127.0.0.1, slot 1
       assert.match(scriptCommand(r.api, slot, c), / API_LISTEN_HOST=127\.0\.0\.1 dotenv -e /, `${r.api} slot ${slot}: command line`);
     }
     for (const s of SCRIPTS.filter((s) => !ROLES.some((r) => r.api === s))) {
-      assert.doesNotMatch(scriptCommand(s, slot, c), /API_LISTEN_HOST/, `${s} slot ${slot}`);
+      const sc = s === "dev:workerStub" ? { ...c, workerStub: true } : c; // refused without its switch
+      assert.doesNotMatch(scriptCommand(s, slot, sc), /API_LISTEN_HOST/, `${s} slot ${slot}`);
     }
   }
 });
@@ -607,7 +618,7 @@ function sandbox() {
   const bin = path.join(home, "bin");
   fs.mkdirSync(bin);
   const stub = '#!/bin/sh\necho "${0##*/} $*" >> "$STUB_LOG"\nexit 0\n'; // no basename: PATH has only the stubs
-  for (const name of ["docker", "npm", "dotenv", "lsof"]) fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
+  for (const name of ["docker", "npm", "dotenv", "lsof", "node"]) fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
   for (const [name, target] of [["sh", "/usr/bin/sh"], ["xargs", "/usr/bin/xargs"], ["kill", "/usr/bin/kill"]]) {
     fs.symlinkSync(target, path.join(bin, name));
   }
@@ -683,9 +694,11 @@ test("H14 enforcement: with the matching HARNESS_HOLDER, every script runs its c
     "dev:loopd-A": /^loopd --network=regtest --loopdir=.*\/member-a\/loopd /m,
     "dev:loopserver-stop": /^docker stop bitcorn-loopserver$/m,
     "dev:kill": /^lsof /m,
+    "dev:workerStub": /^node scripts\/worker-stub\.mjs --port 8790$/m,
   };
   for (const script of ACTING) {
-    const r = run(["run", script], { HARNESS_HOLDER: "harness-host" });
+    // dev:workerStub runs only with its switch on; every other script runs as it did without it.
+    const r = run(["run", script], { HARNESS_HOLDER: "harness-host", ...(script === "dev:workerStub" && { HARNESS_WORKER_STUB: "1" }) });
     assert.equal(r.status, 0, `${script}: exit ${r.status}, stderr ${r.stderr}`);
     assert.notEqual(r.ran, "", `${script} ran nothing`);
     if (expect[script]) assert.match(r.ran, expect[script], script);
@@ -706,6 +719,73 @@ test("R2 end to end: the API process's environment carries API_LISTEN_HOST=127.0
       assert.match(res.ran, /^dotenv API_LISTEN_HOST=127\.0\.0\.1 -e /m, `${r.api} slot ${slot}: ${res.ran}`);
     }
   }
+});
+
+// ─── the Worker stub switch (workflow-app rulings, 2026-12-04) ────────────
+
+test("Worker stub, off: no slot's API is given a Worker URL, dev:kill keeps its ports, and dev:workerStub is refused", () => {
+  for (const slot of [1, 2]) {
+    for (const i of ROLES.keys()) {
+      assert.ok(!("COINBASE_WORKER_URL" in injectedEnv(slot, i, ctx(slot))), `slot ${slot} ${ROLES[i].role}`);
+    }
+    assert.ok(!killPorts(slot).includes(workerStubPort(slot)), `slot ${slot} kill list`);
+    assert.throws(() => scriptCommand("dev:workerStub", slot, ctx(slot)), /runs only with HARNESS_WORKER_STUB=1/);
+  }
+});
+
+test("Worker stub, on: every slot's API gets exactly the loopback stub URL and nothing else changes; dev:kill clears the stub", () => {
+  for (const [slot, port] of [[1, 8790], [2, 8890]]) {
+    for (const i of ROLES.keys()) {
+      assert.deepEqual(injectedEnv(slot, i, stubCtx(slot)),
+        { ...injectedEnv(slot, i, ctx(slot)), COINBASE_WORKER_URL: `http://127.0.0.1:${port}` }, `slot ${slot} ${ROLES[i].role}`);
+      assert.match(scriptCommand(ROLES[i].api, slot, stubCtx(slot)),
+        new RegExp(` COINBASE_WORKER_URL=http://127\\.0\\.0\\.1:${port} dotenv -e `), `slot ${slot} ${ROLES[i].api}`);
+    }
+    assert.deepEqual(killPorts(slot, true), [...killPorts(slot), port], `slot ${slot} kill list`);
+    assert.equal(scriptCommand("dev:workerStub", slot, stubCtx(slot)), `node scripts/worker-stub.mjs --port ${port}`);
+  }
+});
+
+test("Worker stub port: 8790 + 100(N-1), never reserved, never another slot's port, slots 1 to 40", () => {
+  const taken = new Map();
+  for (let slot = 1; slot <= 40; slot++) {
+    const port = workerStubPort(slot);
+    assert.equal(port, 8790 + 100 * (slot - 1));
+    assert.ok(!RESERVED_PORTS.has(port), `slot ${slot}: ${port} reserved`);
+    if (slot === 21) continue; // slotPorts(21) is refused for 13009 (pinned above)
+    for (const p of killPorts(slot)) taken.set(p, slot);
+  }
+  for (let slot = 1; slot <= 40; slot++) {
+    assert.ok(!taken.has(workerStubPort(slot)), `slot ${slot}'s stub port ${workerStubPort(slot)} is slot ${taken.get(workerStubPort(slot))}'s`);
+  }
+});
+
+test("Worker stub switch values: unset or empty is off, 1 is on, anything else is refused", () => {
+  assert.equal(parseWorkerStub(undefined), false);
+  assert.equal(parseWorkerStub(""), false);
+  assert.equal(parseWorkerStub("1"), true);
+  for (const v of ["0", "true", "yes", " 1", "1 "]) {
+    assert.throws(() => parseWorkerStub(v), /HARNESS_WORKER_STUB must be 1 or unset/, JSON.stringify(v));
+  }
+});
+
+test("Worker stub end to end: with the switch on, the API process's environment carries the stub URL; off, the env file's value stands", () => {
+  const { home, run } = sandbox();
+  fs.writeFileSync(path.join(home, "bin", "dotenv"),
+    '#!/bin/sh\necho "dotenv COINBASE_WORKER_URL=${COINBASE_WORKER_URL-<unset>} $*" >> "$STUB_LOG"\nexit 0\n', { mode: 0o755 });
+  take(home, 1);
+  for (const r of ROLES) {
+    const on = run(["run", r.api], { HARNESS_HOLDER: "harness-host", HARNESS_WORKER_STUB: "1" });
+    assert.equal(on.status, 0, `${r.api} on: ${on.stderr}`);
+    assert.match(on.ran, /^dotenv COINBASE_WORKER_URL=http:\/\/127\.0\.0\.1:8790 -e /m, `${r.api} on: ${on.ran}`);
+    const off = run(["run", r.api], { HARNESS_HOLDER: "harness-host" });
+    assert.equal(off.status, 0, `${r.api} off: ${off.stderr}`);
+    assert.match(off.ran, /^dotenv COINBASE_WORKER_URL=<unset> -e /m, `${r.api} off: ${off.ran}`);
+  }
+  const bad = run(["run", "dev:treasury"], { HARNESS_HOLDER: "harness-host", HARNESS_WORKER_STUB: "true" });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /HARNESS_WORKER_STUB must be 1 or unset/);
+  assert.equal(bad.ran, "", "a refused switch value starts nothing");
 });
 
 test("H14 read-only needs no lock: command, lock status and dev:kill --print", () => {

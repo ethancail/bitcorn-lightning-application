@@ -1,0 +1,6 @@
+{
+  "gold": { "price": 2650.5, "unit": "$/oz", "label": "Gold", "updated_at": "stamped-at-serve-time" },
+  "corn": { "price": 4.4125, "unit": "$/bu", "label": "Corn", "updated_at": "stamped-at-serve-time" },
+  "soybeans": { "price": 10.0575, "unit": "$/bu", "label": "Soybeans", "updated_at": "stamped-at-serve-time" },
+  "wheat": { "price": 5.5025, "unit": "$/bu", "label": "Wheat", "updated_at": "stamped-at-serve-time" }
+}
