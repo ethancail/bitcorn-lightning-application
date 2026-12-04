@@ -187,7 +187,31 @@ export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Pro
   return { ok: true, minimumUsd: 0 };
 }
 
+/**
+ * Coinbase's fee room (powerlaw-dca R35, R49): 1.20%, treated as ON TOP of the
+ * order until a real-account check says otherwise. ⚠ NOT SETTLED BY THE DOCS:
+ *
+ * · Advanced Trade (the API this adapter uses) does not say whether a
+ *   quote_size market buy's fee comes out of quote_size. Its order record carries
+ *   a per-order flag instead, `size_inclusive_of_fees` ("Whether the order size
+ *   includes fees"), and `total_value_after_fees` = "filled_value + total_fees for
+ *   buy orders",
+ *   https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/get-order
+ *   (read 2026-12-04).
+ * · Coinbase Prime, a different product, says a quote buy's fee "is deducted
+ *   directly from the specified quote amount",
+ *   https://docs.cdp.coinbase.com/prime/concepts/trading/trading-fees (read 2026-12-04).
+ * · The figure: Coinbase's tier table (https://www.coinbase.com/advanced-fees)
+ *   is behind a sign-in. 1.20% is the lowest tier's ($0–$1K) taker fee as
+ *   relayed by a third party, https://bitbo.io/buy/kraken-coinbase-fees/
+ *   (read 2026-12-04).
+ * Treating it as on top is the safe direction: at worst about 1% of a short
+ * balance stays unspent. Treating it as 0 when it is on top would send an order
+ * the exchange refuses, a failed buy counted toward the pause.
+ */
+const COINBASE_BUY_FEE_ROOM = 0.012;
+
 /** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; buys are not reconciled. */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: false, snapshotBalances: false };
+  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: false, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM };
 }

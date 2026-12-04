@@ -88,12 +88,17 @@ export interface ExchangeSession {
  *   reconcileBuys       buys carry a client order id and are reconciled by it
  *   snapshotBalances    balances are persisted each tick and drive the low-funds
  *                       warning (P5, ruling S3: the Kraken path only)
+ *   buyFeeRoom          the fraction a buy sets aside for the exchange's fee
+ *                       (powerlaw-dca R35, R49): the fee when it is charged on top
+ *                       of the order, 0 when it comes out of the quote amount.
+ *                       Each adapter records its figure and source.
  */
 export interface ProviderPolicy {
   alertOnSilentPaths: boolean;
   usdcBuys: boolean;
   reconcileBuys: boolean;
   snapshotBalances: boolean;
+  buyFeeRoom: number;
 }
 
 export type OpenSessionResult =
