@@ -227,7 +227,6 @@ app/web/src/components/actionConfirm/ActionConfirmModal.portal.test.tsx
 app/web/src/components/actionConfirm/confirmAction.test.ts
 app/web/src/components/actionConfirm/confirmMachine.test.ts
 app/web/src/components/actionConfirm/memberLayout.test.tsx
-app/web/src/components/actionConfirm/memberSwapError.test.ts
 app/web/src/components/actionConfirm/wiring.test.ts
 app/web/src/components/aliasInputState.test.ts
 app/web/src/components/amount/Amount.test.tsx
