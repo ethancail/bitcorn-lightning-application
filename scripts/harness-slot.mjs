@@ -41,6 +41,14 @@
 //                    does not override a variable already set, so the injected
 //                    values win; the scripts must never pass it -o.
 //
+// THE WORKER STUB (opt-in per run; workflow-app rulings, 2026-12-04): with
+// HARNESS_WORKER_STUB=1 in the environment (a gate records it in its
+// common.sh), every slot's API also gets COINBASE_WORKER_URL=
+// http://127.0.0.1:<8790 + 100(N-1)> injected, dev:kill clears that port too,
+// and dev:workerStub starts scripts/worker-stub.mjs on it. Unset, nothing
+// changes: every command line is byte-identical to the scripts without it, and
+// dev:workerStub is refused. Any value but 1 is refused.
+//
 // Refused: a computed port equal to a reserved one (3109, 13009), so slot 21 is
 // an error; a Polar network whose node names are not D16's five.
 //
@@ -106,6 +114,21 @@ export function slotPorts(slot) {
   return ports;
 }
 
+// The Worker stub's port, apart from slotPorts so that every value it returns
+// stays as it was without the switch.
+export function workerStubPort(slot) {
+  const port = 8790 + 100 * (slot - 1);
+  assertNoReserved([port], slot);
+  return port;
+}
+
+// HARNESS_WORKER_STUB: unset or empty is off, "1" is on, anything else is refused.
+export function parseWorkerStub(raw) {
+  if (raw === undefined || raw === "") return false;
+  if (raw === "1") return true;
+  throw new Error(`HARNESS_WORKER_STUB must be 1 or unset, got ${JSON.stringify(raw)}`);
+}
+
 // The command lines are shell text, so a home directory outside this set is
 // refused rather than quoted: quoting would change slot 1's text.
 function checkHome(home) {
@@ -167,10 +190,16 @@ export const SLOT_N_SETTINGS = { BITCOIN_NETWORK: "regtest", LOOP_GRPC_HOST: "12
 // there means production's bind, so the harness is its single statement.
 export const ALL_SLOT_SETTINGS = { API_LISTEN_HOST: "127.0.0.1" };
 
+// With the Worker stub switched on (ctx.workerStub), the slot's APIs read the
+// stub, on loopback, instead of whatever their env files name.
+const workerStubEnv = (slot, ctx) =>
+  ctx.workerStub ? { COINBASE_WORKER_URL: `http://127.0.0.1:${workerStubPort(slot)}` } : {};
+
 // Slot 1: ALL_SLOT_SETTINGS only (R2 supersedes D15 for that value). Slot N:
 // its computed values, SLOT_N_SETTINGS and ALL_SLOT_SETTINGS, over its own files.
+// Either way, the stub's URL when the switch is on.
 export function injectedEnv(slot, roleIndex, ctx) {
-  if (slot === 1) return { ...ALL_SLOT_SETTINGS };
+  if (slot === 1) return { ...ALL_SLOT_SETTINGS, ...workerStubEnv(slot, ctx) };
   const { role, node } = ROLES[roleIndex];
   const ports = slotPorts(slot);
   const network = ctx.network();
@@ -186,6 +215,7 @@ export function injectedEnv(slot, roleIndex, ctx) {
     LOOP_MACAROON_PATH: `${dir}/loopd/regtest/loop.macaroon`,
     ...SLOT_N_SETTINGS,
     ...ALL_SLOT_SETTINGS,
+    ...workerStubEnv(slot, ctx),
   };
 }
 
@@ -256,10 +286,11 @@ const loopserverStopCommand = (slot) =>
 
 // H11: the slot's API, web, loopd RPC and loopd REST ports. Not loopserver's:
 // under D13 its port is held by Docker's root-owned proxy, which this cannot
-// see or kill; dev:loopserver-stop stops it.
-export function killPorts(slot) {
+// see or kill; dev:loopserver-stop stops it. The Worker stub's port too, when
+// the run has the switch on.
+export function killPorts(slot, workerStub = false) {
   const p = slotPorts(slot);
-  return [...p.api, ...p.web, ...p.loopdRpc, ...p.loopdRest];
+  return [...p.api, ...p.web, ...p.loopdRpc, ...p.loopdRest, ...(workerStub ? [workerStubPort(slot)] : [])];
 }
 
 // H15: listening sockets only. `lsof -i:<port>` also matches a connection whose
@@ -268,8 +299,8 @@ export function killPorts(slot) {
 // --print uses the same selection, so it lists exactly what a real run kills.
 const listenerPids = (ports) => `lsof -t -nP -iTCP:${ports} -sTCP:LISTEN`;
 
-function killCommand(slot, print) {
-  const ports = killPorts(slot).join(",");
+function killCommand(slot, print, workerStub) {
+  const ports = killPorts(slot, workerStub).join(",");
   if (print) return `${listenerPids(ports)} || echo 'no listener on slot ${slot} ports'`;
   return `${listenerPids(ports)} | xargs -r kill -9 2>/dev/null; ` +
     "echo 'dev ports cleared (incl loopd; stop loopserver with npm run dev:loopserver-stop)'";
@@ -281,7 +312,15 @@ export const SCRIPTS = [
   "dev:kill",
   "dev:loopserver", "dev:loopd-T", "dev:loopd-A", "dev:loopd-B",
   "dev:loopserver-stop",
+  "dev:workerStub",
 ];
+
+function workerStubCommand(slot, ctx) {
+  if (!ctx.workerStub) {
+    throw new Error("dev:workerStub runs only with HARNESS_WORKER_STUB=1, the switch that also points the slot's APIs at it");
+  }
+  return `node scripts/worker-stub.mjs --port ${workerStubPort(slot)}`;
+}
 
 const quote = (arg) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
 
@@ -306,8 +345,9 @@ export function scriptCommand(script, slot, ctx, args = []) {
   const roleIndex = ROLES.findIndex((r) => r.api === script || `dev:web${r.key}` === script || `dev:loopd-${r.key}` === script);
   let command;
   if (script === "dev:kill") {
-    return killCommand(slot, args.includes("--print"));
-  } else if (script === "dev:loopserver") command = loopserverCommand(slot, ctx);
+    return killCommand(slot, args.includes("--print"), ctx.workerStub);
+  } else if (script === "dev:workerStub") command = workerStubCommand(slot, ctx);
+  else if (script === "dev:loopserver") command = loopserverCommand(slot, ctx);
   else if (script === "dev:loopserver-stop") command = loopserverStopCommand(slot);
   else if (script.startsWith("dev:web") && roleIndex >= 0) command = webCommand(slot, roleIndex);
   else if (script.startsWith("dev:loopd-") && roleIndex >= 0) command = loopdCommand(slot, roleIndex, ctx);
@@ -2259,11 +2299,12 @@ export async function heavyMain(args, env, { out = console.log, err = console.er
 
 // ─── entry point ──────────────────────────────────────────────────────────
 
-export function liveContext(slot, home = os.homedir()) {
+export function liveContext(slot, home = os.homedir(), workerStub = false) {
   let cached;
   const file = path.join(home, ".polar", "networks", "networks.json");
   return {
     home,
+    workerStub,
     network: () => (cached ??= resolveNetwork(slot, JSON.parse(fs.readFileSync(file, "utf8")))),
   };
 }
@@ -2492,13 +2533,14 @@ export function main(argv, env, { home = os.homedir(), shell = spawnShell, out =
   let command;
   try {
     const slot = parseSlot(env.HARNESS_SLOT);
+    const workerStub = parseWorkerStub(env.HARNESS_WORKER_STUB);
     checkScript(script, args);
     // H14 enforcement, before the command is even built.
     if (sub === "run" && !isReadOnlyRun(script, args)) {
       const refusal = lockRefusal(slot, env.HARNESS_HOLDER, home);
       if (refusal) throw new Error(refusal);
     }
-    command = scriptCommand(script, slot, liveContext(slot, home), args);
+    command = scriptCommand(script, slot, liveContext(slot, home, workerStub), args);
   } catch (error) {
     err(`harness-slot: ${error.message}`);
     return 2;

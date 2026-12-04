@@ -55,6 +55,13 @@ jobs:
       - name: Typecheck
         working-directory: app/api
         run: npx --no-install tsc --noEmit
+      - name: Worker stub guards (scripts/worker-stub.test.mjs)
+        # The dev harness's loopback Worker stub (workflow-app rulings, 2026-12-04, ruling 6: a step in
+        # an existing job, no job renamed). Node built-ins only, from the repo root: the stub never
+        # proxies, never binds beyond loopback, is unreachable from a member build (outside this
+        # image's build context, absent from both composes), fails every write closed, and never logs
+        # a header. In this job because T3 guards what the API image can contain.
+        run: node --test scripts/worker-stub.test.mjs
       - name: Tests (collection floor)
         working-directory: app/api
         # ⚠ FLOOR, NOT A CEILING. This suite must pass at ZERO failures, and the
