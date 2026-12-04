@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { main, parseHeader, parseKeys, KEYS_DOC, FROZEN_FILE } from "./test-guards-check.mjs";
+import { addedLineNumbers, forbiddenReads, main, parseHeader, parseKeys, KEYS_DOC, FROZEN_FILE } from "./test-guards-check.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DOC = readFileSync(join(ROOT, KEYS_DOC), "utf8");
@@ -34,17 +34,13 @@ function put(dir, files) {
   }
 }
 
-// The tokens the checker hunts for are assembled from parts, so this file never holds them literally:
-// it is itself a test file the "Test guards" job scans, and its fixtures are data, not assertions.
-const S = (...parts) => parts.join("");
-const SNAP = S("toMatch", "Snapshot");
-const STYLE_RULES = S("styleRules", ".testutil");
-const CSS = S(".c", "ss");
+// This file is itself a test file the "Test guards" job scans. Its fixtures hold the snapshot matcher,
+// styleRules.testutil and .css names literally, as strings: data, which the checker must pass.
 
 const FROZEN_HEAD = "# frozen\n";
 const OLD = "app/web/src/old.test.tsx";
 const OLD2 = "app/api/src/old2.test.ts";
-const OLD_TEXT = `import { it } from "vitest";\nit("old", () => {\n  expect(x()).${SNAP}();\n});\n`;
+const OLD_TEXT = 'import { it } from "vitest";\nit("old", () => {\n  expect(x()).toMatchSnapshot();\n});\n';
 const OLD2_TEXT = 'it("old2", () => {});\n';
 
 /**
@@ -162,36 +158,24 @@ test("G1 (green control): tagging a frozen file and removing its line passes", (
 });
 
 test("C6: a new snapshot assertion in a file not tagged consent-text is red", () => {
-  const r = run({ "app/web/src/a.test.tsx": tagged("money", `it('x', () => { expect(r).${SNAP}(); });\n`) });
+  const r = run({ "app/web/src/a.test.tsx": tagged("money", "it('x', () => { expect(r).toMatchSnapshot(); });\n") });
   assert.equal(r.code, 1, r.out);
   assert.match(errors(r.out).join("\n"), /a\.test\.tsx: new snapshot in a file not tagged consent-text/);
 });
 
-test("C6b: inline and error snapshots count as snapshots", () => {
-  for (const call of [S("toMatch", "InlineSnapshot(`x`)"), S("toThrowErrorMatching", "Snapshot()"), S("toMatch", "FileSnapshot('f')")]) {
-    const r = run({ "app/web/src/a.test.tsx": tagged("money", `expect(r).${call};\n`) });
-    assert.equal(r.code, 1, `${call}\n${r.out}`);
-    assert.match(errors(r.out).join("\n"), /new snapshot/);
-  }
-});
-
 test("G2 (green control): the same snapshot in a consent-text file passes", () => {
-  const r = run({ "app/web/src/a.test.tsx": tagged("money, consent-text", `expect(r).${SNAP}();\n`) });
+  const r = run({ "app/web/src/a.test.tsx": tagged("money, consent-text", "expect(r).toMatchSnapshot();\n") });
   assert.equal(r.code, 0, r.out);
 });
 
 test("C7: a new styleRules.testutil import in a file not tagged consent-text is red", () => {
-  const r = run({ "app/web/src/a.test.ts": tagged("trust", `import { declsFor } from "./${STYLE_RULES}";\n`) });
+  const r = run({ "app/web/src/a.test.ts": tagged("trust", 'import { declsFor } from "./styleRules.testutil";\n') });
   assert.equal(r.code, 1, r.out);
   assert.match(errors(r.out).join("\n"), /new styleRules\.testutil import/);
 });
 
-test("C8: a new readFileSync of a .css file is red; so are a ?raw import and a helper read", () => {
-  for (const line of [
-    `const css = readFileSync(join(__dirname, "styles${CSS}"), "utf8");`,
-    `import css from './styles${CSS}?raw';`,
-    `const css = read(\`font${CSS}\`);`,
-  ]) {
+test("C8: a new readFileSync of a .css file is red, and so is a ?raw import", () => {
+  for (const line of ['const css = readFileSync(join(__dirname, "styles.css"), "utf8");', "import css from './styles.css?raw';"]) {
     const r = run({ "app/web/src/a.test.ts": tagged("protocol", `${line}\n`) });
     assert.equal(r.code, 1, `${line}\n${r.out}`);
     assert.match(errors(r.out).join("\n"), /new \.css read/);
@@ -211,9 +195,137 @@ test("G4 (green control): only ADDED lines count — a modified file keeping an 
   assert.equal(r.code, 0, r.out);
 });
 
-test("G5 (green control): comment lines are not scanned", () => {
-  const r = run({ "app/web/src/a.test.ts": tagged("money", `// no ${SNAP} here, no styles${CSS}\n * see "styles${CSS}"\n`) });
+test("G5 (green control): comments are not scanned", () => {
+  const body = '// import css from "./styles.css?raw"; expect(r).toMatchSnapshot();\n/* readFileSync("styles.css") */\nconst x = 1; // require("./styleRules.testutil")\n';
+  const r = run({ "app/web/src/a.test.ts": tagged("money", body) });
   assert.equal(r.code, 0, r.out);
+});
+
+// --- Data, not reads. The rules below are checked on forbiddenReads, the lowest layer that sees them;
+// D1 and U1 also run end to end, since the release range turned on them.
+
+const everyLine = (text) => new Set(text.split("\n").map((_, i) => i + 1));
+const kindsOf = (text, added = everyLine(text)) => forbiddenReads(text, added).map((h) => h.kind);
+
+// The strings the old line scan read as CSS tests (scripts/verify-gate-select.test.mjs, #466), and
+// more like them: every one sits in an array, an object, a fixture text, a regex or a non-read call.
+const DATA = [
+  "const READS = {",
+  '  "app/web/src/colourContrast.test.ts": ["app/web/src/styles.css"],',
+  '  "app/web/src/styleRules.testutil.ts": ["app/web/src/font.css", "app/web/src/styles.css?raw"],',
+  "};",
+  'const p = plan({ entries: [mod("app/web/src/styles.css")], reads: READS });',
+  "const READER = 'import { readFileSync } from \"node:fs\";\\nconst css = readFileSync(join(__dirname, \"styles.css\"), \"utf8\");\\n';",
+  'const RAW = `import css from "./styles.css?raw";\\nexpect(css).toMatchSnapshot();\\n`;',
+  'const t = tree({ "app/web/src/styles.css": "", "app/web/src/a.test.ts": READER, [`${dir}/styleRules.testutil.ts`]: "" });',
+  'const matcher = "toMatchSnapshot";',
+  "const re = /styles\\.css|styleRules\\.testutil/;",
+  'const own = readFileSync("app/web/src/styleRules.testutil.ts", "utf8");',
+  'const title = describe("no face is named outside font.css", () => {});',
+  'const offenders = walk(SRC, (n) => n.endsWith(".css"));',
+  "const C = () => <>{children}</>;",
+  "",
+].join("\n");
+
+test("D1 (green control): the strings held only as data pass, end to end", () => {
+  assert.deepEqual(forbiddenReads(DATA, everyLine(DATA)), []);
+  const r = run({ "scripts/data.test.mjs": tagged("integrity", DATA) });
+  assert.equal(r.code, 0, r.out);
+});
+
+test("R1: importing styleRules.testutil is a read, in every import form", () => {
+  for (const line of [
+    'import { declsFor } from "./styleRules.testutil";',
+    "import '../styleRules.testutil.ts';",
+    'export { declsFor } from "../styleRules.testutil";',
+    'const s = require("./styleRules.testutil");',
+    'const s = await import("./styleRules.testutil");',
+  ]) {
+    assert.deepEqual(kindsOf(line), ["styleRules.testutil import"], line);
+  }
+});
+
+test("R2: importing a .css file is a read, ?raw included, in every import form", () => {
+  for (const line of [
+    'import "./styles.css";',
+    'import css from "./styles.css?raw";',
+    'const css = require("./styles.css");',
+    "const css = await import(`./${name}.css`);",
+    'const s = `${require("./styles.css")}`;',
+  ]) {
+    assert.deepEqual(kindsOf(line), [".css read"], line);
+  }
+});
+
+test("R3: an fs read whose argument names a .css file is a read", () => {
+  for (const text of [
+    'const css = readFileSync(join(__dirname, "styles.css"), "utf8");',
+    'const css = await fs.promises.readFile(`${dir}/font.css`, "utf8");',
+    'const s = createReadStream(new URL("./styles.css", import.meta.url));',
+    'const fd = openSync("styles.css");',
+    'const css = readFileSync(\n  "styles.css",\n  "utf8",\n);',
+  ]) {
+    assert.deepEqual(kindsOf(text), [".css read"], text);
+  }
+});
+
+test("R5: a helper read of a .css file is a read: read*, *css*, join and resolve calls", () => {
+  for (const text of [
+    // starts with "read" (logoTheme, fonts.guard)
+    'style.textContent = read("styles.css");',
+    "const raw = readCss(`font.css`);",
+    // contains "css"
+    'const rules = cssRules("src/styles.css");',
+    'const sheet = loadCSS("./font.css");',
+    // join (colourContrast, rootSize)
+    'export function pairings(file = join(__dirname, "styles.css")) {}',
+    'const f = path.join(dir, "planted.css");',
+    // resolve
+    'const f = resolve(__dirname, "../styles.css");',
+    'const f = path.resolve("font.css");',
+  ]) {
+    assert.deepEqual(kindsOf(text), [".css read"], text);
+  }
+  // fonts.guard's form: one string inside two read calls is one read.
+  assert.deepEqual(kindsOf('const hits = facesNamed(read(join(SRC, "font.css")));'), [".css read"]);
+  // A styleRules.testutil string in a helper read is not an import.
+  assert.deepEqual(kindsOf('const src = read("styleRules.testutil.ts");'), []);
+});
+
+test("R4: a snapshot matcher named in code is a read, every matcher", () => {
+  for (const line of [
+    "expect(r).toMatchSnapshot();",
+    "expect(r).toMatchInlineSnapshot(`x`);",
+    "await expect(r).toMatchFileSnapshot('f');",
+    "expect(f).toThrowErrorMatchingSnapshot();",
+    "expect(f).toThrowErrorMatchingInlineSnapshot();",
+  ]) {
+    assert.deepEqual(kindsOf(line), ["snapshot"], line);
+  }
+});
+
+test("A1: a read counts when its string's line or its loader's line is added, not otherwise", () => {
+  const text = 'it("x", () => {});\nconst css = readFileSync(\n  "styles.css",\n);\n';
+  assert.deepEqual(kindsOf(text, new Set([1])), []);
+  assert.deepEqual(kindsOf(text, new Set([2])), [".css read"]);
+  assert.deepEqual(kindsOf(text, new Set([3])), [".css read"]);
+  const diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,0 +2,2 @@\n+a\n+b\n@@ -5 +7 @@\n-c\n+d\n\\ No newline at end of file\n";
+  assert.deepEqual([...addedLineNumbers(diff)], [2, 3, 7]);
+});
+
+test("U1: a file the checker cannot parse counts every match as a read, end to end", () => {
+  for (const text of [
+    'const d = ["styles.css"];\nconst s = \'unterminated;\n',
+    'const d = ["styles.css"];\nfoo(];\n',
+    'const d = ["styles.css"];\nconst x = `open template\n',
+  ]) {
+    const hits = forbiddenReads(text, everyLine(text));
+    assert.deepEqual(hits.map((h) => h.kind), [".css read"], text);
+    assert.ok(hits[0].unparsed, text);
+  }
+  const r = run({ "app/web/src/a.test.ts": tagged("money", 'const d = ["styles.css"];\nconst s = \'unterminated;\n') });
+  assert.equal(r.code, 1, r.out);
+  assert.match(errors(r.out).join("\n"), /new \.css read .*could not parse the file — unterminated string on line 3 — so every match counts/);
 });
 
 test("C9: adding a path to the frozen file is red, even for an untagged file listed there", () => {
@@ -264,7 +376,7 @@ test("C14: .spec, .mjs and scripts/ test files are test files too", () => {
 });
 
 test("L1: the tests-unguarded-ok label passes the job but lists every violation", () => {
-  const r = run({ "app/api/src/new.test.ts": "x\n", "app/web/src/a.test.ts": tagged("money", `expect(r).${SNAP}();\n`) }, { labels: ["bug", "tests-unguarded-ok"] });
+  const r = run({ "app/api/src/new.test.ts": "x\n", "app/web/src/a.test.ts": tagged("money", "expect(r).toMatchSnapshot();\n") }, { labels: ["bug", "tests-unguarded-ok"] });
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(errors(r.out), []);
   assert.match(r.out, /::warning::app\/api\/src\/new\.test\.ts: added or modified without/);

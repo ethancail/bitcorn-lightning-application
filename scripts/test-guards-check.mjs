@@ -75,30 +75,270 @@ export function parseFrozen(text) {
     .filter((l) => l !== "" && !l.startsWith("#"));
 }
 
-const PATTERNS = [
-  { kind: "snapshot", re: /\b(toMatchSnapshot|toMatchInlineSnapshot|toMatchFileSnapshot|toThrowErrorMatchingSnapshot|toThrowErrorMatchingInlineSnapshot)\b/ },
-  { kind: "styleRules.testutil import", re: /["'`][^"'`\n]*styleRules\.testutil(\.[cm]?[jt]sx?)?["'`]/ },
-  { kind: ".css read", re: /["'`][^"'`\n]*\.css(\?raw)?["'`]/ },
+// What a test READS, told from what it merely holds as DATA. A string naming a .css file or
+// styleRules.testutil counts only as the specifier of an import, export-from, require() or import(),
+// or (for .css) inside the arguments of an fs read call or a helper read (cssReader); a snapshot matcher
+// counts wherever it is named in code. The same string sitting in an array, an object, a fixture text or
+// any other call is data.
+// Fail-closed: a file the tokenizer cannot parse falls back to FALLBACK_PATTERNS, where every match on
+// an added line counts as a read.
+const SNAPSHOT_MATCHERS = new Set([
+  "toMatchSnapshot",
+  "toMatchInlineSnapshot",
+  "toMatchFileSnapshot",
+  "toThrowErrorMatchingSnapshot",
+  "toThrowErrorMatchingInlineSnapshot",
+]);
+const MODULE_LOADERS = new Set(["require", "import"]);
+const FS_READS = new Set(["readFile", "readFileSync", "createReadStream", "open", "openSync"]);
+// Helper reads too (ruled 2026-12-03, workflow-app arc chat): a call whose name starts with "read",
+// contains "css", or is join or resolve (path.join and path.resolve included).
+const READ_PREFIX = /^read/;
+const CSS_NAME = /css/i;
+const PATH_BUILDERS = new Set(["join", "resolve"]);
+function cssReader(name) {
+  return FS_READS.has(name) || READ_PREFIX.test(name) || CSS_NAME.test(name) || PATH_BUILDERS.has(name);
+}
+const STYLE_RULES_SPEC = /styleRules\.testutil(\.[cm]?[jt]sx?)?$/;
+const CSS_SPEC = /\.css(\?[\w&=-]*)?$/;
+const KIND_STYLE = "styleRules.testutil import";
+const KIND_CSS = ".css read";
+const KIND_SNAPSHOT = "snapshot";
+
+const FALLBACK_PATTERNS = [
+  { kind: KIND_SNAPSHOT, re: new RegExp(`\\b(${[...SNAPSHOT_MATCHERS].join("|")})\\b`) },
+  { kind: KIND_STYLE, re: /["'`][^"'`\n]*styleRules\.testutil(\.[cm]?[jt]sx?)?["'`]/ },
+  { kind: KIND_CSS, re: /["'`][^"'`\n]*\.css(\?[\w&=-]*)?["'`]/ },
 ];
 
-/** The forbidden patterns in a file's added lines. Comment lines are skipped. */
-export function forbiddenAdds(addedLines) {
+export class Unparseable extends Error {}
+
+// After one of these words a "/" starts a regex literal; after any other name it is division.
+const BEFORE_EXPR = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+const CLOSERS = { ")": "(", "]": "[", "}": "{" };
+
+/**
+ * Tokens of a JS/TS source: { t: "name" | "str" | "num" | "re" | "punct", v, line, endLine }. A template
+ * literal yields one "str" per quasi; comments and whitespace are dropped. Throws Unparseable on an
+ * unterminated string, template, comment or regex, or on unbalanced brackets: the caller then counts
+ * every match as a read. (JSX text is not modelled; an apostrophe in it usually ends as Unparseable.)
+ */
+export function tokenize(src) {
+  const toks = [];
+  const stack = []; // "(" "[" "{" or "${" for an open template expression
+  const n = src.length;
+  let i = 0;
+  let line = 1;
+  const push = (t, v, startLine) => toks.push({ t, v, line: startLine, endLine: line });
+
+  // A template quasi from i (just past "`" or the "}" closing "${"): emits it, leaves i past "`" or "${".
+  const quasi = () => {
+    const start = i;
+    const startLine = line;
+    for (;;) {
+      if (i >= n) throw new Unparseable(`unterminated template literal from line ${startLine}`);
+      const c = src[i];
+      if (c === "\\") {
+        if (src[i + 1] === "\n") line++;
+        i += 2;
+      } else if (c === "`") {
+        push("str", src.slice(start, i), startLine);
+        i++;
+        return;
+      } else if (c === "$" && src[i + 1] === "{") {
+        push("str", src.slice(start, i), startLine);
+        stack.push("${");
+        i += 2;
+        return;
+      } else {
+        if (c === "\n") line++;
+        i++;
+      }
+    }
+  };
+
+  const regexAllowed = () => {
+    const p = toks[toks.length - 1];
+    if (!p) return true;
+    if (p.t === "name") return BEFORE_EXPR.has(p.v);
+    if (p.t !== "punct") return false;
+    // "</" is a JSX closing tag, not "<" then a regex.
+    return p.v !== ")" && p.v !== "]" && p.v !== "}" && p.v !== "<";
+  };
+
+  if (src.startsWith("#!")) while (i < n && src[i] !== "\n") i++;
+  while (i < n) {
+    const c = src[i];
+    if (c === "\n") {
+      line++;
+      i++;
+    } else if (/\s/.test(c)) {
+      i++;
+    } else if (c === "/" && src[i + 1] === "/") {
+      while (i < n && src[i] !== "\n") i++;
+    } else if (c === "/" && src[i + 1] === "*") {
+      const end = src.indexOf("*/", i + 2);
+      if (end < 0) throw new Unparseable(`unterminated block comment on line ${line}`);
+      for (let k = i; k < end; k++) if (src[k] === "\n") line++;
+      i = end + 2;
+    } else if (c === '"' || c === "'") {
+      const startLine = line;
+      let k = i + 1;
+      for (;;) {
+        if (k >= n || src[k] === "\n") throw new Unparseable(`unterminated string on line ${startLine}`);
+        if (src[k] === "\\") {
+          if (src[k + 1] === "\n") line++;
+          k += 2;
+        } else if (src[k] === c) break;
+        else k++;
+      }
+      push("str", src.slice(i + 1, k), startLine);
+      i = k + 1;
+    } else if (c === "`") {
+      i++;
+      quasi();
+    } else if (c === "/" && regexAllowed()) {
+      const startLine = line;
+      let k = i + 1;
+      let inClass = false;
+      for (;;) {
+        if (k >= n || src[k] === "\n") throw new Unparseable(`unterminated regex on line ${startLine}`);
+        if (src[k] === "\\") k += 2;
+        else if (src[k] === "[") (inClass = true), k++;
+        else if (src[k] === "]") (inClass = false), k++;
+        else if (src[k] === "/" && !inClass) break;
+        else k++;
+      }
+      k++;
+      while (k < n && /[\w$]/.test(src[k])) k++;
+      push("re", src.slice(i, k), startLine);
+      i = k;
+    } else if (/[A-Za-z_$\u0080-￿]/.test(c)) {
+      let k = i + 1;
+      while (k < n && /[\w$\u0080-￿]/.test(src[k])) k++;
+      push("name", src.slice(i, k), line);
+      i = k;
+    } else if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(src[i + 1] ?? ""))) {
+      let k = i + 1;
+      while (k < n && /[\w.]/.test(src[k])) k++;
+      push("num", src.slice(i, k), line);
+      i = k;
+    } else if (c === "(" || c === "[" || c === "{") {
+      stack.push(c);
+      push("punct", c, line);
+      i++;
+    } else if (c === ")" || c === "]" || c === "}") {
+      const top = stack.pop();
+      if (c === "}" && top === "${") {
+        i++;
+        quasi();
+        continue;
+      }
+      if (top !== CLOSERS[c]) throw new Unparseable(`unbalanced "${c}" on line ${line}`);
+      push("punct", c, line);
+      i++;
+    } else {
+      push("punct", c, line);
+      i++;
+    }
+  }
+  if (stack.length) throw new Unparseable(`unclosed "${stack[stack.length - 1]}" at end of file`);
+  return toks;
+}
+
+/** The index of the ")" closing the "(" at toks[open]. */
+function closeParen(toks, open) {
+  let depth = 0;
+  for (let k = open; k < toks.length; k++) {
+    if (toks[k].t !== "punct") continue;
+    if (toks[k].v === "(") depth++;
+    else if (toks[k].v === ")" && --depth === 0) return k;
+  }
+  throw new Unparseable(`no ")" closing the "(" on line ${toks[open].line}`); // unreachable after tokenize
+}
+
+/**
+ * The reads in a tokenized file: [{ kind, lines }], where `lines` are the source lines that make up the
+ * read (the string's last line, and the loader's or reader's name). Throws Unparseable.
+ */
+export function readSites(toks) {
+  const sites = [];
+  const seen = new Set();
+  const add = (kind, strIdx, extraLine) => {
+    const key = `${kind}\0${strIdx}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const lines = [toks[strIdx].endLine];
+    if (extraLine !== undefined) lines.push(extraLine);
+    sites.push({ kind, lines });
+  };
+  const specKind = (v) => (STYLE_RULES_SPEC.test(v) ? KIND_STYLE : CSS_SPEC.test(v) ? KIND_CSS : null);
+  for (let k = 0; k < toks.length; k++) {
+    const tk = toks[k];
+    if (tk.t === "name" && SNAPSHOT_MATCHERS.has(tk.v)) {
+      add(KIND_SNAPSHOT, k);
+      continue;
+    }
+    // import x from "s" · import "s" · export … from "s"
+    if (tk.t === "str" && k > 0 && toks[k - 1].t === "name" && (toks[k - 1].v === "from" || toks[k - 1].v === "import")) {
+      const kind = specKind(tk.v);
+      if (kind) add(kind, k, toks[k - 1].line);
+      continue;
+    }
+    // require(…) · import(…) · readFileSync(…), the other fs reads and the helper reads: every string
+    // in the arguments.
+    const loader = tk.t === "name" && MODULE_LOADERS.has(tk.v);
+    const reader = tk.t === "name" && cssReader(tk.v);
+    if ((loader || reader) && toks[k + 1]?.t === "punct" && toks[k + 1].v === "(") {
+      const end = closeParen(toks, k + 1);
+      for (let a = k + 2; a < end; a++) {
+        if (toks[a].t !== "str") continue;
+        const kind = specKind(toks[a].v);
+        if (kind === KIND_CSS || (kind === KIND_STYLE && loader)) add(kind, a, tk.line);
+      }
+    }
+  }
+  return sites;
+}
+
+/**
+ * The forbidden reads on a file's added lines: [{ kind, line, unparsed? }], `line` the source text.
+ * A file that cannot be tokenized is scanned line by line instead, where every match counts.
+ */
+export function forbiddenReads(text, added) {
+  const src = text.split("\n");
+  const at = (n) => (src[n - 1] ?? "").trim();
+  let sites;
+  try {
+    sites = readSites(tokenize(text));
+  } catch (e) {
+    if (!(e instanceof Unparseable)) throw e;
+    const hits = [];
+    for (const n of [...added].sort((a, b) => a - b)) {
+      const t = at(n);
+      if (t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) continue;
+      for (const p of FALLBACK_PATTERNS) if (p.re.test(src[n - 1])) hits.push({ kind: p.kind, line: t, unparsed: e.message });
+    }
+    return hits;
+  }
   const hits = [];
-  for (const line of addedLines) {
-    const t = line.trim();
-    if (t.startsWith("//") || t.startsWith("/*") || t.startsWith("*")) continue;
-    for (const p of PATTERNS) if (p.re.test(line)) hits.push({ kind: p.kind, line: t });
+  for (const s of sites) {
+    const n = s.lines.find((l) => added.has(l));
+    if (n !== undefined) hits.push({ kind: s.kind, line: at(s.lines[0]) });
   }
   return hits;
 }
 
-/** The added lines of a single-file `git diff -U0`: "+" lines after the first hunk header. */
-export function addedLines(diffText) {
-  const out = [];
-  let inHunk = false;
+/** The new-side line numbers a single-file `git diff -U0` adds, read from its hunk headers. */
+export function addedLineNumbers(diffText) {
+  const out = new Set();
+  let next = null;
   for (const line of diffText.split("\n")) {
-    if (line.startsWith("@@")) inHunk = true;
-    else if (inHunk && line.startsWith("+")) out.push(line.slice(1));
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (h) next = Number(h[1]);
+    else if (next === null || line.startsWith("\\")) continue;
+    else if (line.startsWith("+")) out.add(next++);
+    else if (line.startsWith(" ")) next++;
   }
   return out;
 }
@@ -205,8 +445,9 @@ export function check({ cwd, base, head, subject = head }) {
     else if (header.problem) violations.push({ file, reason: header.problem });
     if (header.keys?.includes(CONSENT_KEY)) continue;
     const diff = git(cwd, ["diff", "-U0", "-M", "--no-color", "--no-ext-diff", mb, head, "--", file]);
-    for (const hit of forbiddenAdds(addedLines(diff))) {
-      violations.push({ file, reason: `new ${hit.kind} in a file not tagged ${CONSENT_KEY}: ${hit.line}` });
+    for (const hit of forbiddenReads(changedTexts.get(file), addedLineNumbers(diff))) {
+      const why = hit.unparsed ? ` (could not parse the file — ${hit.unparsed} — so every match counts)` : "";
+      violations.push({ file, reason: `new ${hit.kind} in a file not tagged ${CONSENT_KEY}: ${hit.line}${why}` });
     }
   }
 
