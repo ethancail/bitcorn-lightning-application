@@ -111,8 +111,11 @@ export const MISMATCH_NEXT_STEP =
   "If the dashboard was just updated, reload the page. If it keeps happening, the API and web versions differ — check them in Settings.";
 
 /**
- * The swap refusals a member can meet before a swap starts (loop-fee-ceilings).
- * Each arrives as 409 { error: <code>, detail: <plain sentence> }.
+ * The swap errors whose detail is a member sentence, so a member page shows
+ * the sentence alone. Each arrives as { error: <code>, detail: <plain sentence> }:
+ * the refusals before a swap starts as 409 (loop-fee-ceilings); the member Loop
+ * Out routes' Loop failures as 503 loop_unavailable and 502 loop_failed
+ * (loop-out-errors R1, R9).
  */
 export const SWAP_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "requote_required",
@@ -124,6 +127,8 @@ export const SWAP_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "swap_in_progress",
   "swap_not_executable",
   "quote_expired",
+  "loop_unavailable",
+  "loop_failed",
 ]);
 
 /**
