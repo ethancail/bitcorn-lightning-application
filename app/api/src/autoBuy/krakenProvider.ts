@@ -347,7 +347,25 @@ export async function buyMinimumUsd(_s: ExchangeSession, priceUsd: number): Prom
   return { ok: true, minimumUsd: Math.max(res.pair.costmin ?? 0, res.pair.ordermin * priceUsd) };
 }
 
+/**
+ * Kraken's fee room (powerlaw-dca R35, R49): 0.80%, charged ON TOP of the order.
+ *
+ * · The figure: the Tier 1 ($0+ 30-day volume) spot taker fee, the highest
+ *   lowest-tier taker fee Kraken publishes, at https://www.kraken.com/pro/fees
+ *   (read 2026-12-04: "Tier 1 … Spot 0.40% maker, 0.80% taker"). Kraken's own
+ *   explainer agrees: "The fee ranges from -0.02% (maker) to 0.80% (taker) of
+ *   the total cost (value) of the order",
+ *   https://support.kraken.com/articles/201893638-how-trading-fees-work-on-kraken
+ *   (read 2026-12-04).
+ * · On top: the fee is a percentage of the order's cost, paid in the quote
+ *   currency by default on a buy ("fciq … default if buying",
+ *   https://docs.kraken.com/api-reference/trading/add-order, read 2026-12-04), and a
+ *   viqc market buy's volume IS that cost. So USD debited = cost + fee, which is
+ *   how getOrder above already reports a fill. A real-account check follows (R35).
+ */
+const KRAKEN_BUY_FEE_ROOM = 0.008;
+
 /** Kraken alerts where Coinbase is silent (S5), buys USD only (E9), reconciles buys by cl_ord_id, and keeps a balance snapshot (S3). */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true };
+  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: KRAKEN_BUY_FEE_ROOM };
 }

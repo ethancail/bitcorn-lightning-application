@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import {
+  getPublicProductMinimum,
   listAccounts,
   placeMarketBuy,
   placeWithdraw,
@@ -174,20 +175,58 @@ export async function getWithdrawal(
   };
 }
 
-// ── kraken-autobuy P4a: the members Kraken needed. None makes a call, so no
-// Coinbase path changes.
+// ── kraken-autobuy P4a: the members Kraken needed.
 
 /** The scheduler's own sweep minimum, unchanged (SWEEP_MIN_BTC). Coinbase publishes none the node reads. */
 export async function withdrawalMinimumBtc(_s: ExchangeSession): Promise<ExchangeResult<{ minimumBtc: number }>> {
   return { ok: true, minimumBtc: 0.0001 };
 }
 
-/** No buy minimum is enforced on the Coinbase path (STOP 2 is Kraken's). */
+/** R36: the floor used for a product whose minimum could not be read. */
+export const COINBASE_BUY_MINIMUM_FALLBACK_USD = 1;
+
+/**
+ * The buy minimum (powerlaw-dca R36), read live from Coinbase's public product
+ * data: `quote_min_size` for BTC-USD and BTC-USDC, the larger of the two, since
+ * the currency is chosen after this is read. A product whose minimum cannot be
+ * read counts as COINBASE_BUY_MINIMUM_FALLBACK_USD. So this always answers, and
+ * R50 (an unreadable minimum stops a partial) never applies to Coinbase.
+ * Public and unsigned: no credentials leave the node.
+ */
 export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Promise<ExchangeResult<{ minimumUsd: number }>> {
-  return { ok: true, minimumUsd: 0 };
+  const reads = await Promise.all((["USD", "USDC"] as const).map((c) => getPublicProductMinimum(c)));
+  const minimums = reads.map((r) => (r.ok ? r.quoteMinSize : COINBASE_BUY_MINIMUM_FALLBACK_USD));
+  return { ok: true, minimumUsd: Math.max(...minimums) };
 }
+
+/**
+ * Coinbase's fee room (powerlaw-dca R35, R49): 1.20%, treated as ON TOP of the
+ * order. ⚠ PROVISIONAL (R52): it stays 1.20%, on top, until R35's real-account
+ * check reads what a quote_size market buy actually debits; that check may set
+ * it to 0 (fee inside the quote) or to the account's real rate. Provisional
+ * because the docs do not settle it:
+ *
+ * · Advanced Trade (the API this adapter uses) does not say whether a
+ *   quote_size market buy's fee comes out of quote_size. Its order record carries
+ *   a per-order flag instead, `size_inclusive_of_fees` ("Whether the order size
+ *   includes fees"), and `total_value_after_fees` = "filled_value + total_fees for
+ *   buy orders",
+ *   https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/orders/get-order
+ *   (read 2026-12-04).
+ * · Coinbase Prime, a different product, says a quote buy's fee "is deducted
+ *   directly from the specified quote amount",
+ *   https://docs.cdp.coinbase.com/prime/concepts/trading/trading-fees (read 2026-12-04).
+ * · The figure: Coinbase's tier table (https://www.coinbase.com/advanced-fees)
+ *   is behind a sign-in. 1.20% is the lowest tier's ($0–$1K) taker fee as
+ *   relayed by a third party, https://bitbo.io/buy/kraken-coinbase-fees/
+ *   (read 2026-12-04).
+ * Treating it as on top is the safe direction: at worst about 1% of a short
+ * balance stays unspent. Treating it as 0 when it is on top would send an order
+ * the exchange refuses, a failed buy counted toward the pause.
+ */
+const COINBASE_BUY_FEE_ROOM = 0.012;
 
 /** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; buys are not reconciled. */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: false, snapshotBalances: false };
+  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: false, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM };
 }

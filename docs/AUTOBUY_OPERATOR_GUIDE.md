@@ -22,7 +22,7 @@ A checklist for wiring up Auto-Buy on a BitCorn Lightning node: on Coinbase (Ste
    - **Trade** (place buy orders)
    - **Transfer** (withdraw BTC)
 
-   A key missing **Transfer** passes save-time verification but fails silently 72h later at the sweep step.
+   A key missing **Transfer** passes save-time verification but fails silently 72h later at the sweep step. Auto-Buy uses Transfer only to send your bitcoin to your node's own address; [Step 3](#step-3--whitelist-the-deposit-address-on-coinbase) adds that address to Coinbase's withdrawal allowlist.
 6. **IP allowlist** — optional. If you have a static home IP, add it (`curl ifconfig.me` from your Umbrel host). Most residential ISPs rotate; leave blank for unattended operation. JWT signing is the real auth boundary.
 7. Click **Create**. Coinbase downloads a JSON file. Keep it — you can't re-download it.
 
@@ -57,6 +57,8 @@ Click **Save Strategy**.
 
 **How each buy's amount is chosen (fixed).** At each due buy the node takes Coinbase's BTC spot price (it must have been fetched within the last 15 minutes), divides it by the power-law fair value for that UTC date, and picks a fixed multiplier for the ratio: below 0.5 → 3×, 0.5 to 0.7 → 2×, 0.7 to 1.4 → 1×, 1.4 to 2.0 → 0.5×, 2.0 to 3.0 → 0.25×, 3.0 or above → no buy. The buy is base × multiplier. The tiers are not editable: the backtest covers only these. Because 3× can last for months, keep up to 3 × base available for each buy; when you save, the page warns if 3× at your frequency would run into a safety cap.
 
+**When the funds are short: partial buys.** If the balance can't cover the buy, Auto-Buy buys what it can instead of skipping. The order is the balance less room for the exchange's fee (Kraken 0.80%; Coinbase 1.20%, provisional until checked on a real account), rounded down to the cent, and never more than base × multiplier. So a full buy needs a little more than the buy itself: about $100.80 on Kraken or $101.20 on Coinbase for a $100 buy. A partial is placed only if it reaches the exchange's minimum (Coinbase's is read from Coinbase, $1.00 if it can't be read; Kraken's from Kraken, and if Kraken's can't be read no partial is placed). Below the minimum, or with nothing to spend, the buy is skipped (**LOW FUNDS** in the history) with an "insufficient funds" alert. Each partial raises a "Partial buy" alert, "bought $X of $Y; $Z short", which stays until a full buy goes through; the history keeps the intended amount, shows the filled amount, and gives the reason "Partial buy: $X ordered". The safety caps weigh the full amount: a buy over a cap is skipped, even if a partial would fit. Catching up missed buys is never partial: short of funds (fee room included), it is refused.
+
 **When a due buy does not happen.** Without an active subscription (a full-scope entitlement on this node) the buy is skipped and recorded, with an alert. Without a spot price fetched in the last 15 minutes the buy waits and is retried every 15 minutes, with one alert for the outage; if the price is still missing when the next buy is due, the earlier buy is recorded as missed and can be bought later from the missed-buys block.
 
 **The safety caps are not configurable.** The single-buy, rolling 7-day and rolling 30-day caps are fixed code defaults in this release; `app/api/src/config/env.ts` is the source of truth for their values. They cannot be changed from the UI or from the Umbrel `.env` — the node's `docker-compose.yml` does not pass them into the API container, so a value set in `.env` has no effect. What you control is the pace above: base unit and frequency. For a small first test, keep the base unit small.
@@ -86,7 +88,9 @@ Click **Save Strategy**.
 |---|---|---|
 | `key_name_and_private_key_required` on Save | Ed25519 key (default) | Recreate as ECDSA |
 | `verification_failed` on Save | Missing View permission, or wrong key type | Regenerate key with View + Trade + Transfer, ECDSA |
-| `failed_buy` row in history | Missing Trade permission, or USD wallet empty | Check permissions; deposit USD via coinbase.com |
+| `failed_buy` row in history | Missing Trade permission | Check permissions |
+| "Partial buy" alert, "bought $X of $Y; $Z short" | The balance covered only part of the buy (fee room included) | Deposit USD (or USDC) via coinbase.com |
+| **LOW FUNDS** row and "insufficient funds" alert | Not even the exchange's minimum was affordable | Deposit USD (or USDC) via coinbase.com |
 | `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active | Re-verify Step 3, wait the hold |
 | `paused_reason: no_credentials` | DB row missing or `master.key` rotated | Re-paste the CDP JSON |
 | Scheduler auto-paused after 3 fails | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` tripped | Diagnose underlying error, re-enable |
@@ -136,7 +140,7 @@ Grant **exactly these five permissions**:
 - **Query Closed Orders & Trades**
 - **Create & Modify Orders** (called **Modify Orders** on some screens)
 
-**Never grant Add Withdrawal Addresses or Update Withdrawal Addresses** (the second appears only on Organization keys). The node refuses a key that holds either, or that lacks any of the five: the node must never be able to change where a withdrawal goes. [Withdrawal addresses API permission](https://support.kraken.com/articles/withdrawal-addresses-api-permission)
+**Never grant Add Withdrawal Addresses or Update Withdrawal Addresses** (the second appears only on Organization keys). The node refuses a key that holds either, or that lacks any of the five: the node must never be able to change where a withdrawal goes. [Withdrawal addresses API permission](https://support.kraken.com/articles/withdrawal-addresses-api-permission) **Withdraw Funds** lets Auto-Buy send your bitcoin to your node, and only to the address you saved in [Step K3](#step-k3--save-your-nodes-address-in-kraken).
 
 On the same screen:
 
@@ -149,6 +153,7 @@ On the same screen:
 
 1. In the **Kraken** panel, paste the **API key** and the **private key** from Kraken, then click **Connect Kraken**. The node checks the key's permissions with Kraken before it stores anything, then looks your node's address up among the addresses saved in Kraken.
 2. It should say "Connected. Your node's address is saved and verified on Kraken." If it says the address isn't saved or isn't verified yet, finish [Step K3](#step-k3--save-your-nodes-address-in-kraken), then press **Verify**.
+3. If you unlocked the Global Settings Lock in [Step K1](#step-k1--unlock-krakens-global-settings-lock-if-its-on), turn it back on now. To replace the key later, unlock it first (it blocks adding API keys).
 
 ### Step K6 — Schedule one recurring ACH deposit
 
@@ -177,6 +182,7 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 | "Save your node's address … then press Verify here." | The address isn't saved in Kraken yet | Step K3, then press Verify |
 | "… saved on Kraken but not verified yet" | Kraken's confirmation not done | Confirm it in Kraken, then press Verify |
 | **BELOW MIN** rows and "Buy skipped: below Kraken's minimum" | Base × the tier's multiplier under Kraken's minimum | Raise the base buy (Step K7) |
+| "Partial buy" alert, or **LOW FUNDS** rows | USD covered only part of the buy, or not even Kraken's minimum ([partial buys](#step-4--configure-strategy)) | Add USD, or raise the recurring deposit (Step K6) |
 | "Low funds on Kraken" | USD covers fewer than 2 next buys | Add USD, or raise the recurring deposit (Step K6) |
 | "Auto-Buy paused: Kraken key refused" | Key deleted, changed, or used by another app | Create a new key and connect it |
 | "Paused: exchange switched" | The exchange was switched | Set up the new exchange, then turn Auto-Buy back on |

@@ -19,6 +19,8 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_NOT_ENTITLED: "Membership inactive",
   AUTOBUY_PRICE_UNAVAILABLE: "Price unavailable",
   AUTOBUY_CAP_HIT: "Cap hit",
+  // powerlaw-dca R32 follow-up (R25: draft label).
+  AUTOBUY_PARTIAL_BUY: "Partial buy",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {

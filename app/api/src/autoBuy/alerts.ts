@@ -27,7 +27,9 @@ export type AlertType =
   /** A due buy held pending: no spot price fetched within 15 minutes (powerlaw-dca R6, R11). One per outage (R20). */
   | "AUTOBUY_PRICE_UNAVAILABLE"
   /** A due buy skipped by the single-buy or a rolling cap (powerlaw-dca R4). */
-  | "AUTOBUY_CAP_HIT";
+  | "AUTOBUY_CAP_HIT"
+  /** A due buy placed for less than base × tier because the funds were short (powerlaw-dca R32, R38, R45). */
+  | "AUTOBUY_PARTIAL_BUY";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -51,6 +53,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_NOT_ENTITLED: "warning",
   AUTOBUY_PRICE_UNAVAILABLE: "warning",
   AUTOBUY_CAP_HIT: "warning",
+  AUTOBUY_PARTIAL_BUY: "warning",
 };
 
 /**
@@ -113,7 +116,13 @@ export type SuccessKind =
   /** A due tick found a usable spot price (powerlaw-dca R11). */
   | "price_ok"
   /** A due tick found a full-scope entitlement token (powerlaw-dca R2). */
-  | "entitled";
+  | "entitled"
+  /**
+   * A scheduled buy placed for the whole base × tier (powerlaw-dca R38). A
+   * partial is a "buy" for the clears R48 names, but only a full buy ends the
+   * partial-buy alert, so it has its own kind.
+   */
+  | "full_buy";
 
 // ───────────────────────────────────────────────────────────────────────
 // classifyCoinbaseError
@@ -212,6 +221,10 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   // powerlaw-dca: the gate that raised each alert passing again.
   price_ok: ["AUTOBUY_PRICE_UNAVAILABLE"],
   entitled: ["AUTOBUY_NOT_ENTITLED"],
+  // R38: AUTOBUY_PARTIAL_BUY is NOT in `buy` above. A partial calls the `buy`
+  // clear (R48), and the fill poll calls it again, so listing it there would
+  // resolve a partial's own alert the moment it was raised.
+  full_buy: ["AUTOBUY_PARTIAL_BUY"],
 };
 
 /**

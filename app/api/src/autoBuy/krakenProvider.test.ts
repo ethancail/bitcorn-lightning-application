@@ -330,7 +330,7 @@ describe("KE · minimums and policy", () => {
   });
 
   it("KE3 policy: Kraken alerts on Coinbase's silent paths, buys USD only, reconciles buys, keeps a balance snapshot (P5)", () => {
-    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true });
+    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: 0.008 });
   });
 });
 

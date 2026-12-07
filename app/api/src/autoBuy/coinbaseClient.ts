@@ -130,6 +130,49 @@ export async function listAccounts(creds: CoinbaseCredentials) {
 }
 
 /**
+ * A product's smallest quote-currency order (powerlaw-dca R36), from Coinbase's
+ * PUBLIC product data: GET /api/v3/brokerage/market/products/{product_id},
+ * unauthenticated, field `quote_min_size`
+ * (https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/public/get-public-product,
+ * read 2026-12-04). No credentials are sent. A failure of any kind, including a
+ * missing or unparseable field, is `ok: false`; the caller decides the fallback.
+ */
+export async function getPublicProductMinimum(
+  currency: "USD" | "USDC",
+): Promise<{ ok: true; quoteMinSize: number } | { ok: false; status: number; error: string }> {
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${BASE_URL}/api/v3/brokerage/market/products/${productIdFor(currency)}`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    if (!res.ok) return { ok: false, status: res.status, error: text.slice(0, 500) };
+    let raw: unknown;
+    try {
+      raw = (JSON.parse(text) as { quote_min_size?: unknown }).quote_min_size;
+    } catch {
+      return { ok: false, status: res.status, error: `non_json_response: ${text.slice(0, 200)}` };
+    }
+    const quoteMinSize = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+    if (!Number.isFinite(quoteMinSize) || quoteMinSize < 0) {
+      return { ok: false, status: res.status, error: `unparseable_quote_min_size: ${String(raw).slice(0, 50)}` };
+    }
+    return { ok: true, quoteMinSize };
+  } catch (err) {
+    const isAbort = err instanceof Error && (err.name === "AbortError" || err.message.includes("abort"));
+    return {
+      ok: false,
+      status: 0,
+      error: isAbort ? `timeout_after_${REQUEST_TIMEOUT_MS}ms` : err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+/**
  * Place a market BUY order for the given quote amount (quote_size), spending
  * the named currency. `currency` selects the product_id through productIdFor
  * (currency.ts) — "USD" → "BTC-USD", "USDC" → "BTC-USDC" — and is chosen

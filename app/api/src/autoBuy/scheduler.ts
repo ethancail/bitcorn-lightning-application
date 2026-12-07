@@ -16,6 +16,7 @@ import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
+import { decideFundedBuy, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
 const TICK_INTERVAL_MS = 15 * 60 * 1000;
@@ -188,15 +189,22 @@ function skipBelowMinimum(
   minimumUsd: number | null,
   source: "pre_check" | "exchange_refused",
   detail: string | null,
+  /**
+   * The amount the exchange was asked for, when it differs from base × tier:
+   * a partial the exchange refused (powerlaw-dca R54). The ALERT names this
+   * amount, so the member reads the buy that was actually refused; the ROW keeps
+   * base × tier as its intended amount (R40).
+   */
+  orderedUsd: number = intendedUsd,
 ): void {
   const reason = minimumUsd !== null ? `minimum_usd=${minimumUsd}` : `exchange_refused:${detail ?? ""}`.slice(0, 200);
   const runId = insertSkippedRow(db, "skipped_below_minimum", reason, multiplier, d, intendedUsd);
   raiseAlert(db, {
     type: "AUTOBUY_BUY_BELOW_MINIMUM",
     latestRunId: runId,
-    context: { intended_buy_usd: intendedUsd, minimum_usd: minimumUsd, source, error: detail },
+    context: { intended_buy_usd: orderedUsd, minimum_usd: minimumUsd, source, error: detail },
   });
-  console.log(`[autobuy-scheduler] skip: buy ${intendedUsd} below the exchange minimum ${minimumUsd ?? "(refused)"}`);
+  console.log(`[autobuy-scheduler] skip: buy ${orderedUsd} below the exchange minimum ${minimumUsd ?? "(refused)"}`);
   scheduleNext(db, cfg);
 }
 
@@ -398,10 +406,13 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // Clear any active auth / rate-limit alerts (spec §3 aggressive api_ok clear).
   clearAlerts(db, "api_ok");
 
-  // STOP 2: below the exchange's minimum → skipped, never rounded up. Coinbase's
-  // minimum is 0 and costs no call. A minimum that cannot be read is no reason
-  // to skip: the exchange still refuses a too-small order, which lands below.
-  // R6: Kraken's minimum uses the decision price.
+  // STOP 2: base × tier below the exchange's minimum → skipped, never rounded up.
+  // powerlaw-dca R47: this check on the FULL amount runs first and raises
+  // BUY_BELOW_MINIMUM, as before the partial-buy rule existed. A minimum that
+  // cannot be read is no reason to skip a full buy: the exchange still refuses a
+  // too-small order, which lands below. (Coinbase's is read live with a $1.00
+  // fallback, R36, so only Kraken's can be unreadable.) R6: Kraken's minimum uses
+  // the decision price.
   const minimum = await exchange.buyMinimumUsd(session, spotUsd);
   if (minimum.ok && intendedUsd < minimum.minimumUsd) {
     skipBelowMinimum(db, cfg, mult, d, intendedUsd, minimum.minimumUsd, "pre_check", null);
@@ -409,17 +420,29 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   }
 
   // Both USD and USDC balances (an absent or unreadable one reads 0, in the
-  // adapter). selectCurrency (§2) then picks which to spend, bounded by the
-  // configured preference. E9 (ruling D-P4-8): a provider that cannot buy with
-  // USDC buys USD, whatever the preference says.
+  // adapter). E9 (ruling D-P4-8): a provider that cannot buy with USDC buys USD,
+  // whatever the preference says. decideFundedBuy (powerlaw-dca R32 follow-up)
+  // then sizes the order: base × tier when the balances cover it plus the
+  // provider's fee room (R35, R49), otherwise a partial of what one allowed
+  // balance can buy (R37, R45), or nothing (R36, R39, R50).
   const usdBalance = balances.balances.usd;
   const usdcBalance = balances.balances.usdc;
 
-  const preference = (exchange.policy(session).usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
+  const pol = exchange.policy(session);
+  const preference = (pol.usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
   const currenciesChecked = currenciesCheckedFor(preference);
-  const currency = selectCurrency(preference, usdBalance, usdcBalance, intendedUsd);
-  if (!currency) {
-    // Shortfall in the selected currency/currencies — skip, place no order (§7).
+  const funded = decideFundedBuy({
+    intendedUsd,
+    preference,
+    usdBalance,
+    usdcBalance,
+    feeRoom: pol.buyFeeRoom,
+    minimumUsd: minimum.ok ? minimum.minimumUsd : null,
+  });
+  if (funded.kind === "skip") {
+    // Shortfall: nothing at or above the minimum is affordable — skip, place no
+    // order (§7). R39: the minimum the partial was weighed against rides in the
+    // alert; null when it could not be read (R50).
     const detail =
       preference === "usd_only"  ? `usd_balance=${usdBalance}`
     : preference === "usdc_only" ? `usdc_balance=${usdcBalance}`
@@ -437,12 +460,15 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
         usd_balance: usdBalance,
         usdc_balance: usdcBalance,
         intended_buy_usd: intendedUsd,
+        minimum_usd: funded.minimumUsd,
       },
     });
-    console.log(`[autobuy-scheduler] skip: insufficient funds ${scope} need=${intendedUsd}`);
+    console.log(`[autobuy-scheduler] skip: insufficient funds ${scope} need=${intendedUsd} orderable=${funded.orderableUsd} minimum=${funded.minimumUsd ?? "unreadable"}`);
     scheduleNext(db, cfg);
     return;
   }
+  const currency = funded.currency;
+  const orderUsd = funded.usd; // never more than base × tier (R45)
 
   // All checks pass — place the buy in the selected currency.
   // TODO: v1 known limitation — if the buy returns a network-level error
@@ -451,10 +477,10 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // Future: reconcile by querying Coinbase for recent autobuy-prefixed orders
   // before re-placing. For v1 we accept this low-probability edge; operators
   // have per-buy + rolling caps as the outer containment.
-  const placed = await exchange.buy(session, intendedUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
+  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", cfg.next_run_at ?? now));
   if (!placed.ok) {
     if (placed.belowMinimum) {
-      skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail);
+      skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail, orderUsd);
       return;
     }
     if (placed.delivery === "unknown") {
@@ -479,23 +505,56 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     return;
   }
 
-  db.prepare(
+  // R40, recording without a migration: intended_buy_usd stays base × tier; a
+  // partial carries its ordered amount in error_code; filled_usd (at the poll)
+  // is the actual.
+  const partial = funded.kind === "partial";
+  const runInfo = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
+        status, coinbase_order_id, error_code, currencies_checked, currency_used, created_at, updated_at, provider,
         ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     now, mult, cfg.base_unit_usd, intendedUsd,
-    placed.orderId, currenciesChecked, currency, now, now, session.provider,
+    placed.orderId, partial ? partialReasonCode(orderUsd) : null, currenciesChecked, currency, now, now, session.provider,
     ...decisionValues(d),
   );
   // Buy placed successfully — clear any active insufficient-funds / order-failed
   // alerts (spec §3). Auth / rate-limit already cleared via the api_ok above.
+  // R48: a partial is a buy for this clear too.
   clearAlerts(db, "buy");
+  if (funded.kind === "partial") {
+    // R38, R45: one alert per partial, deduped by the shared rule (a second
+    // partial while one is active increments it). Raised after the `buy` clear,
+    // which does not list this type anyway.
+    raiseAlert(db, {
+      type: "AUTOBUY_PARTIAL_BUY",
+      latestRunId: Number(runInfo.lastInsertRowid),
+      context: {
+        intended_buy_usd: intendedUsd,
+        ordered_usd: orderUsd,
+        short_usd: shortUsd(intendedUsd, orderUsd),
+        available_usd: funded.availableUsd,
+        currency,
+        multiplier: mult,
+      },
+    });
+  } else {
+    clearAlerts(db, "full_buy"); // R38: only a full buy ends the partial-buy alert
+  }
   snapshotWrittenThisTick = false; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
-  console.log(`[autobuy-scheduler] placed buy order=${placed.orderId} ${currency.toLowerCase()}=${intendedUsd} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+  console.log(`[autobuy-scheduler] placed ${partial ? "PARTIAL " : ""}buy order=${placed.orderId} ${currency.toLowerCase()}=${orderUsd}${partial ? ` of ${intendedUsd}` : ""} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+}
+
+/**
+ * The reason code a partial buy's run row carries (R40): the ordered amount, to
+ * the cent. The web's runReasonText reads it; it is a wire value, like the
+ * other codes the Reason column shows.
+ */
+export function partialReasonCode(orderedUsd: number): string {
+  return `partial_funds:ordered=${orderedUsd.toFixed(2)}`;
 }
 
 /**
@@ -875,6 +934,9 @@ export type CatchUpResult =
       /**
        * On insufficient_funds: what was needed, which currencies the member's
        * `currency_preference` actually WEIGHED, and their balances.
+       * `needed_usd` is the total PLUS the provider's fee room, to the cent up
+       * (powerlaw-dca R53): the balance that would have been enough, so "your
+       * balance is below the $X needed" stays true.
        *
        * ⚠ A balance is `null` when that currency was NOT considered — not 0.
        * Under `usd_only` naming a USDC balance would be misleading ("your USDC
@@ -1019,19 +1081,29 @@ export async function runCatchUp(
   const usdBalance = balances.balances.usd;
   const usdcBalance = balances.balances.usdc;
 
-  const preference = (exchange.policy(session).usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
+  const pol = exchange.policy(session);
+  const preference = (pol.usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference;
   const currenciesChecked = currenciesCheckedFor(preference);
-  const currency = selectCurrency(preference, usdBalance, usdcBalance, total);
+  // powerlaw-dca R53: a balance covers the total only if it also covers the
+  // provider's fee room (R35, R49), so a catch-up never sends an order the
+  // exchange refuses for its fee. No partial here (R41): short is a refusal.
+  const currency = selectCurrency(
+    preference,
+    orderableUsd(usdBalance, pol.buyFeeRoom),
+    orderableUsd(usdcBalance, pol.buyFeeRoom),
+    total,
+  );
   if (!currency) {
     // Only the currencies the preference actually weighed appear as numbers;
     // the other is null, not 0. See the `funds` contract on CatchUpResult.
     const considered = currenciesChecked.split(",") as Array<"USD" | "USDC">;
+    const needed = neededWithFeeRoom(total, pol.buyFeeRoom);
     return {
       ok: false,
       code: "insufficient_funds",
-      reason: `usd_balance=${usdBalance};usdc_balance=${usdcBalance};need=${total}`,
+      reason: `usd_balance=${usdBalance};usdc_balance=${usdcBalance};need=${needed}`,
       funds: {
-        needed_usd: total,
+        needed_usd: needed,
         considered,
         usd_balance: considered.includes("USD") ? usdBalance : null,
         usdc_balance: considered.includes("USDC") ? usdcBalance : null,

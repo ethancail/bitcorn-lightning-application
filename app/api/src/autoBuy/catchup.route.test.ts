@@ -52,6 +52,8 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  // powerlaw-dca R36: the public product minimum (a $1 quote_min_size).
+  getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,
@@ -445,7 +447,7 @@ describe("wire additions · the member-facing numbers are fields, not substrings
     expect(r.status).toBe(400);
     expect(r.body?.error).toBe("insufficient_funds");
     expect(r.body?.funds).toEqual({
-      needed_usd: 200,
+      needed_usd: 202.4, // the $200 total plus Coinbase's 1.20% fee room (R53)
       considered: ["USD"],
       usd_balance: 0,
       usdc_balance: null,
@@ -478,7 +480,7 @@ describe("wire additions · the member-facing numbers are fields, not substrings
     expect(r.body?.funds?.considered).toEqual(["USD", "USDC"]);
     expect(r.body?.funds?.usd_balance).toBe(600);
     expect(r.body?.funds?.usdc_balance).toBe(600);
-    expect(r.body?.funds?.needed_usd).toBe(1000);
+    expect(r.body?.funds?.needed_usd).toBe(1012); // $1,000 plus the 1.20% fee room (R53)
   });
 
   // powerlaw-dca R12/R22: the price and entitlement gates refuse with the
@@ -623,6 +625,20 @@ describe("execute-now · the entitlement and spot gates apply", () => {
     await execNow();
     expect(allRuns().map((r) => r.status)).toEqual(["buy_placed"]);
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
+  });
+
+  it("short of funds: the same partial as the scheduled path (powerlaw-dca R32 follow-up)", async () => {
+    reset(); // usdc_preferred
+    stubs.listAccounts.mockResolvedValue({
+      ok: true,
+      data: { accounts: [{ currency: "USD", available_balance: { value: "20" } }, { currency: "USDC", available_balance: { value: "50" } }] },
+    });
+    await execNow();
+    // The larger allowed balance (R37), less Coinbase's 1.20% fee room: floor(50 ÷ 1.012) = 49.40.
+    expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([49.4, "USDC"]);
+    expect(allRuns()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: "partial_funds:ordered=49.40" }]);
+    expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toHaveLength(1);
   });
 
   it("not entitled: a skipped_not_entitled row and AUTOBUY_NOT_ENTITLED, no order", async () => {

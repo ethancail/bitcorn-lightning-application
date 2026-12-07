@@ -4,6 +4,8 @@ Written 2026-04-24 for a fresh Claude session continuing work on the Coinbase au
 
 Read this end-to-end before making any edits. Verify against current code if the date is >1 week old.
 
+> **Two SAGEs (powerlaw-dca R33, R42).** Members now see the power-law strategy named **"SAGE 2.0"** (in the Auto-Buy page header only). Every "SAGE" in this document is **the old SAGE**, the retired Worker Z-score composite of on-chain indicators; SAGE 2.0 shares its name and nothing else. Code names are unchanged.
+
 > **Superseded in part (powerlaw-dca, 2026-12).** The valuation engine this handoff describes (SAGE: the Worker's Z-score composite, the zones, the editable zone multipliers, the treasury's manual valuation inputs and the `VALUATION_SUBMIT_HMAC` secret) no longer drives Auto-Buy. Each node now decides from a fixed power-law model: fair value = A × t^B from the UTC date, the ratio of a Coinbase spot price no older than 15 minutes to it, and a fixed tier table (3×, 2×, 1×, 0.5×, 0.25×, 0×). The scheduler also requires a full-scope entitlement token. The node's `/api/valuation/*` routes, the manual-input page and `VALUATION_MANUAL_STALE` are removed; the Worker side stays live until a removal date is ruled. Current behaviour: `docs/AUTOBUY_OPERATOR_GUIDE.md`, `docs/API.md` (Auto-Buy), `app/api/src/autoBuy/powerLaw.ts`. The rest of this document is kept as history.
 
 ---

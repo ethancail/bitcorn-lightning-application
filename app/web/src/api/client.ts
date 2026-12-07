@@ -1705,7 +1705,9 @@ export type AutoBuyAlertType =
   // powerlaw-dca
   | "AUTOBUY_NOT_ENTITLED"
   | "AUTOBUY_PRICE_UNAVAILABLE"
-  | "AUTOBUY_CAP_HIT";
+  | "AUTOBUY_CAP_HIT"
+  // powerlaw-dca R32 follow-up (R38)
+  | "AUTOBUY_PARTIAL_BUY";
 
 export type AutoBuyAlert = {
   id: number;

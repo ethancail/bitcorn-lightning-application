@@ -1,6 +1,12 @@
+// guards: consent-text
 // kraken-autobuy P6 (D-P6-2): the page header names the active exchange and
 // its hold, from /status, as Ethan approved it. Harness as in
 // AutoBuy.valuationNotice.test.tsx; the API is stubbed.
+//
+// Pinned: only what tells the member where their money is and how long it is
+// held — the exchange, its hold, the sweep to the node. The strategy phrase
+// (powerlaw-dca R42, Cael's wording) is draft copy and is checked at capture,
+// not here (docs/TEST_GUARDS.md rule 1).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -60,14 +66,14 @@ const status = (over: Record<string, unknown>) =>
 
 describe("the Auto-Buy header (P6)", () => {
   it("Kraken: names Kraken and its 7-day hold", async () => {
-    expect(await header(status({ provider: "kraken", hold_seconds: 7 * 86400 }))).toBe(
-      "Buys bitcoin on Kraken on a schedule, sized by the current valuation zone. Each buy waits out Kraken's 7-day withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.",
-    );
+    const h = await header(status({ provider: "kraken", hold_seconds: 7 * 86400 }));
+    expect(h.startsWith("Buys bitcoin on Kraken on a schedule")).toBe(true);
+    expect(h).toContain("Each buy waits out Kraken's 7-day withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.");
   });
   it("Coinbase: names Coinbase and its 72-hour hold", async () => {
-    expect(await header(status({ provider: "coinbase", hold_seconds: 72 * 3600 }))).toBe(
-      "Buys bitcoin on Coinbase on a schedule, sized by the current valuation zone. Each buy waits out Coinbase's 72-hour withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.",
-    );
+    const h = await header(status({ provider: "coinbase", hold_seconds: 72 * 3600 }));
+    expect(h.startsWith("Buys bitcoin on Coinbase on a schedule")).toBe(true);
+    expect(h).toContain("Each buy waits out Coinbase's 72-hour withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.");
   });
   it("before a status arrives, it names no exchange", async () => {
     stub.getAutoBuyStatus.mockRejectedValue(new Error("down"));
