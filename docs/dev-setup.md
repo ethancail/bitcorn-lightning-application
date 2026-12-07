@@ -528,6 +528,40 @@ To wait for a slot's API, probe only routes with no side effects. A probe that m
 - **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
 - **NEVER — `GET /api/coinbase/onramp-url`:** mints a new address on every call and asks the Worker for a session token (`index.ts:686`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
 
+### Auto-Buy in a gate
+
+The API refuses every scheduled Auto-Buy tick unless `AUTOBUY_ENABLED=true` is in its process environment. `autoBuyEnabled: process.env.AUTOBUY_ENABLED === "true",` is read once, when the API starts (`app/api/src/config/env.ts:148`). Then `if (!ENV.autoBuyEnabled) return { ok: false, reason: "env_kill_switch" };` (`app/api/src/autoBuy/caps.ts:27`) runs first in each tick, which returns silently on it, writing no row, no alert and no log line (`app/api/src/autoBuy/scheduler.ts:286`). Catch-up refuses on it with `not_schedulable` (`scheduler.ts:934`). The dev env files deliberately do not set it (Ethan's ruling, via the arc chat). A gate that exercises Auto-Buy exports it in its `common.sh` before starting the APIs. That reaches the API because `run` starts the script's shell with the caller's environment (`scripts/harness-slot.mjs:2313`), and dotenv-cli never overrides a variable already set (`scripts/harness-slot.mjs:40-42`). This was checked on 2026-12-07 with the locked dotenv-cli 11.1.0: an exported `true`, run against an env file that set `false`, arrived as `true`. Record the evidence from the running API, not from the shell:
+
+```bash
+export AUTOBUY_ENABLED=true   # in common.sh, before any dev:* script
+# Evidence, once the APIs are up (slot 1's treasury API listens on 3101):
+tr '\0' '\n' < /proc/$(lsof -t -nP -iTCP:3101 -sTCP:LISTEN)/environ | grep '^AUTOBUY_ENABLED='
+```
+
+### Stopping a slot's processes
+
+Never use `pkill -f`: its pattern is also in the command line of the shell running it, so it matches that shell too. Stop processes by exact PID, taken from `lsof` on the slot's listening ports (what `npm run dev:kill` does; `node scripts/harness-slot.mjs command dev:kill --print` lists the ports) or recorded at start. Killing only the listener leaves the API's `tsx watch` wrapper running (`app/api/package.json:9`). Once its child has died from a signal, the wrapper no longer exits on SIGTERM: it relays the signal to the dead child, prints `Process didn't exit in 5s. Force killing...`, and stays up. This was seen on 2026-12-07 under the locked tsx 4.23.15, on a throwaway script, not the API. With its child alive, the wrapper did exit on SIGTERM. So SIGKILL each listener's whole process group, then confirm the ports are free. The API has no SIGTERM handler (`grep -rn SIGTERM app/api/src` finds none), so SIGKILL loses nothing. Start the APIs with `setsid npm run dev:all … &`. Neither npm nor concurrently gives its children a group of their own, so without `setsid`, a background job from a non-interactive gate shell joins that shell's group. The snippet refuses to kill that group:
+
+```bash
+P=3101,3102,3103,5173,5174,5175   # slot 1's APIs and web; slot N: dev:kill --print
+me=$(ps -o pgid= -p $$ | tr -d ' ')
+for g in $(lsof -t -nP -iTCP:$P -sTCP:LISTEN | xargs -r ps -o pgid= -p | tr -d ' ' | sort -u); do
+  if [ "$g" = "$me" ]; then echo "group $g is this shell's: not killed"; else kill -KILL -- "-$g"; fi
+done
+lsof -nP -iTCP:$P -sTCP:LISTEN || echo "ports free"
+```
+
+### Reading a backup
+
+Never open a slot's SQLite backup in place, with any tool, `sqlite3 -readonly` included: an open of a WAL-mode DB writes its `-shm`, and the restore verifies the backup by sha256. This was seen on 2026-12-07 with sqlite3 3.45.1, on a scratch backup taken with its `-wal` and `-shm`: one `-readonly` `SELECT` changed the `-shm`'s sha256 and left the other two files alone. Copy the main file and its `-wal` if present (not the `-shm`, which SQLite rebuilds) into a fresh temp directory, and read the copy. Re-verify the backup's hashes after any inspection:
+
+```bash
+B=<backup dir>; T=$(mktemp -d)
+cp "$B/bitcorn.sqlite" "$T/"; if [ -e "$B/bitcorn.sqlite-wal" ]; then cp "$B/bitcorn.sqlite-wal" "$T/"; fi
+sqlite3 -readonly "$T/bitcorn.sqlite" "<query>"; rm -rf "$T"
+sha256sum -c <the backup's sha256 list>   # every line OK, or the backup is no longer the one recorded
+```
+
 ### bitcoind settings.json
 
 *Symptom:* the pre-flight prints `FAIL bitcoind-settings file=<path> empty (0 bytes) repair=docs/dev-setup.md#bitcoind-settingsjson …` (or `does not parse`, `is not a JSON object`, `absent`), and `polar-n<id>-backend1` restart-loops: bitcoind will not start on a `settings.json` it cannot read.
