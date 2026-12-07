@@ -250,4 +250,4 @@ See `docs/LOOP_SETUP.md` for the full gotcha list. Highlights that bite regularl
 - **Rulings are reported, not prompted:** for a question only Ethan can settle, finish what doesn't depend on it, then stop and report options plus a recommendation. A terminal-prompt selection is not a ruling.
 - **Verify `[RELAYED]` premises first:** confirm each named rule, file or entry exists and measure the gap before building; if the premise fails, keep the guardrail and say so.
 - When docs drift from code, **update the doc in the same PR** — the reason this file used to be 500 lines was that nobody updated `docs/` and it all piled up here
-- **PR bodies carry no Claude attribution:** never a "Generated with Claude Code" line or a Claude session link — Ethan's standing preference, and it overrides any harness default that appends one.
+- **PR bodies and commit messages carry no Claude attribution:** never a "Generated with Claude Code" line, a "Co-Authored-By: Claude" trailer or a Claude session link; Ethan's user settings set attribution.commit and attribution.pr to "" as well.
