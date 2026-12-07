@@ -73,7 +73,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           <strong>Transfer</strong> (withdraw BTC to your node).
           A key missing Transfer will pass verification but fail silently {later} at the sweep step.
           {/* powerlaw-dca R31/R43. ⚠ R25: DRAFT copy. */}
-          {" "}Auto-Buy uses Transfer only to send your bitcoin to your node's own address, and the next step adds that address to Coinbase's withdrawal allowlist.
+          {" "}Auto-Buy uses Transfer only to send your bitcoin to your node's own address, and after you connect, Auto-Buy walks you through adding that address to Coinbase's withdrawal allowlist.
         </p>
         {/* powerlaw-dca R44 (R7's hardening). ⚠ R25: DRAFT copy. */}
         <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
