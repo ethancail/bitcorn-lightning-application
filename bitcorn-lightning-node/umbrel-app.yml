@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.46"
+version: "1.18.47"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  Auto-Buy now uses SAGE 2.0, based on bitcoin's long-run power-law trend, to decide how much to buy each week — more when bitcoin is cheap against its trend, less when it's expensive. It never sells. If your exchange balance runs short, it buys what's there and tells you what was short.
+  Withdraw now shows a plain explanation when Loop isn't available, instead of technical error text.
