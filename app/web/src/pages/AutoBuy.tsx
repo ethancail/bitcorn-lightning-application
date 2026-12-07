@@ -1,127 +1,69 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AutoBuyStatus, type ValuationCurrent, type AutoBuyAlert } from "../api/client";
+import { api, type AutoBuyStatus, type AutoBuyModel, type AutoBuyAlert } from "../api/client";
 import ValuationTab from "../components/autoBuy/ValuationTab";
 import StrategyTab from "../components/autoBuy/StrategyTab";
 import AlertsTab from "../components/autoBuy/AlertsTab";
 import AutoBuyAlertBanner from "../components/autoBuy/AutoBuyAlertBanner";
 import { deriveBadge } from "../autoBuy/alertView";
 import { exchangeName, holdLabel } from "../autoBuy/exchangeCopy";
+import { entitlementNotice } from "../autoBuy/modelView";
 
-// Model Inputs tab removed in v1.11.4 — the full input table leaks which
-// metrics the treasury tracks, and this page is visible to member nodes.
-// The table now lives on the treasury-only /valuation-input page instead.
 // "alerts" added in v1.17.9 (Phase 2) — failure-notification history.
 type TabId = "valuation" | "strategy" | "alerts";
 
-// Shape of a structured error from the /api/valuation/* routes — apiFetch
-// attaches { code, status, detail } to the Error it throws. `code` matches
-// the API's error-kind discriminator (scope_insufficient / auth_missing /
-// auth_invalid / upstream_error / worker_unreachable / worker_not_configured).
-interface ApiError extends Error {
-  code?: string;
-  status?: number;
-  detail?: string;
-}
-
-// Maps the API's structured error code to a user-facing banner. Each
-// branch describes WHY the call failed and what the user can do, not
-// the underlying HTTP plumbing — error_kinds collapse into one of
-// three operator intents (subscription tier, infra setup, transient).
-function describeValuationError(err: ApiError | null): {
-  type: string;
-  msg: string;
-  severity: "warning" | "info";
-} | null {
-  if (!err) return null;
-  switch (err.code) {
-    case "scope_insufficient":
-      return {
-        type: "Subscription tier insufficient",
-        msg:
-          "Valuation reads require an active subscription. Your token has payment-scope " +
-          "only, which authorizes Coinbase Onramp but not the Auto-Buy composite model. " +
-          "Pay the monthly subscription to restore full-scope access.",
-        severity: "warning",
-      };
-    case "auth_missing":
-      return {
-        type: "Not subscribed",
-        msg:
-          "This node has no subscription token cached. If you've just installed, the first " +
-          "refresh runs ~10s after boot — try reloading shortly. If the issue persists, " +
-          "your subscription row may not have been allocated yet on the treasury.",
-        severity: "info",
-      };
-    case "auth_invalid":
-      return {
-        type: "Subscription token issue",
-        msg:
-          `Your subscription token failed validation (${err.detail ?? "unknown reason"}). ` +
-          "Transient signature or expiry failures self-heal on the next refresh; persistent " +
-          "errors indicate a treasury key mismatch — contact your operator.",
-        severity: "warning",
-      };
-    case "upstream_error":
-      return {
-        type: "Worker upstream error",
-        msg:
-          `The Coinbase Worker is reachable but its upstream returned an error ` +
-          `(${err.detail ?? "unknown"}). Usually transient; the scheduler will retry on the ` +
-          `next tick.`,
-        severity: "warning",
-      };
-    case "worker_unreachable":
-      return {
-        type: "Worker unreachable",
-        msg:
-          "Couldn't reach the Coinbase Worker over the network. Check your node's outbound " +
-          "connectivity and that the Worker is deployed at COINBASE_WORKER_URL.",
-        severity: "warning",
-      };
-    case "worker_not_configured":
-      return {
-        type: "Worker not configured",
-        msg:
-          "COINBASE_WORKER_URL is not set on this node. Your operator needs to configure it " +
-          "via the Umbrel app settings or env_file.",
-        severity: "warning",
-      };
-    default:
-      // Fallback for unmapped errors — preserves prior generic-banner UX
-      // when the API returns a status we haven't taught the UI about yet.
-      return {
-        type: "Valuation unavailable",
-        msg:
-          `Worker returned no data (${err.code ?? "unknown"}). The scheduler will refuse to ` +
-          `buy if no fresh valuation is available.`,
-        severity: "warning",
-      };
+/**
+ * The page's price notice (powerlaw-dca), or null. Without the model, or
+ * without a usable spot price, today's tier and buy amount cannot be worked
+ * out — and the Strategy tab's degraded Missed-buys body says "see the notice
+ * above", so this IS that notice. R25: DRAFT copy.
+ */
+function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { kind: "model" | "price"; type: string; msg: string } | null {
+  if (modelFailed && !model) {
+    return {
+      kind: "model",
+      type: "Fair-value model unavailable",
+      msg: "This node couldn't load the Auto-Buy model, so today's tier and buy amount can't be shown. Reload the page to try again.",
+    };
   }
+  if (model && !model.today.spot.usable) {
+    const limit = model.model.spot_max_age_minutes;
+    return {
+      kind: "price",
+      type: "Bitcoin price unavailable",
+      msg:
+        `No Bitcoin price has been fetched in the last ${limit} minutes, so today's tier and buy amount can't be worked out. ` +
+        "A buy that falls due meanwhile waits, and is tried again until a price arrives. " +
+        "If the price is still missing when the next buy is due, the waiting buy is recorded as missed, and you can buy it later from the missed-buys block.",
+    };
+  }
+  return null;
 }
 
 export default function AutoBuy() {
   const [tab, setTab] = useState<TabId>("valuation");
   const [status, setStatus] = useState<AutoBuyStatus | null>(null);
-  const [valuation, setValuation] = useState<ValuationCurrent | null>(null);
+  const [model, setModel] = useState<AutoBuyModel | null>(null);
   const [loading, setLoading] = useState(true);
-  const [valuationError, setValuationError] = useState<ApiError | null>(null);
+  const [modelFailed, setModelFailed] = useState(false);
   const [alerts, setAlerts] = useState<AutoBuyAlert[]>([]);
 
   const refresh = useCallback(() => {
     return Promise.allSettled([
       api.getAutoBuyStatus(),
-      api.getValuationCurrent(),
+      api.getAutoBuyModel(),
       api.getAutoBuyAlerts(),
-    ]).then(([sR, vR, aR]) => {
+    ]).then(([sR, mR, aR]) => {
       if (sR.status === "fulfilled") setStatus(sR.value);
-      if (vR.status === "fulfilled") {
-        setValuation(vR.value);
-        setValuationError(null);
+      // powerlaw-dca S4: the model route replaces the valuation read. A failed
+      // poll keeps the last model it had rather than blanking the display.
+      if (mR.status === "fulfilled") {
+        setModel(mR.value);
+        setModelFailed(false);
       } else {
-        setValuationError(vR.reason as ApiError);
+        setModelFailed(true);
       }
       // Active-alert fetch is best-effort — a failure here must not blank the
-      // page or surface as the valuation error banner.
+      // page or surface as the price notice.
       if (aR.status === "fulfilled") setAlerts(aR.value);
     });
   }, []);
@@ -144,8 +86,17 @@ export default function AutoBuy() {
     }
   }, []);
 
-  const errorBanner = describeValuationError(valuationError);
+  const priceBanner = priceNotice(model, modelFailed);
+  // R16: a member whose entitlement lapsed must see why Auto-Buy stopped.
+  const entitlementBanner = entitlementNotice(status?.entitlement);
   const alertBadge = deriveBadge(alerts);
+  // The price notice shows on these two tabs only (see its gate below).
+  const priceBannerShown = priceBanner != null && (tab === "valuation" || tab === "strategy");
+  // Capture review item 5: an alert that repeats a notice on screen is not
+  // shown twice. It stays in the Alerts tab, and in the tab's badge count.
+  const bannerAlerts = alerts.filter((a) =>
+    !(a.type === "AUTOBUY_NOT_ENTITLED" && entitlementBanner) &&
+    !(a.type === "AUTOBUY_PRICE_UNAVAILABLE" && priceBannerShown && priceBanner?.kind === "price"));
 
   return (
     <div>
@@ -157,12 +108,28 @@ export default function AutoBuy() {
           {(() => {
             const ex = status?.config ? exchangeName(status.config.provider) : null;
             const len = holdLabel(status?.config?.hold_seconds);
-            return `Buys bitcoin on ${ex ?? "your exchange"} on a schedule, sized by the current valuation zone. ` +
+            // powerlaw-dca R33/R42: "SAGE 2.0" names the strategy here and only
+            // here; R46: this does not wait on the switchover wording. The
+            // strategy phrase is Cael's (relayed 2026-12-04) and may be adjusted
+            // before the PR.
+            return `Buys bitcoin on ${ex ?? "your exchange"} on a schedule using SAGE 2.0, now based on the power law instead of on-chain indicators. ` +
               `Each buy waits out ${ex ? `${ex}'s` : "the exchange's"} ${len ? `${len} ` : ""}withdrawal hold, ` +
               `then goes to your node's on-chain wallet on the weekly sweep.`;
           })()}
         </p>
       </div>
+
+      {/* R16: on every tab. Whatever tab a lapsed member opens, the page
+          says why Auto-Buy is not buying. */}
+      {entitlementBanner && (
+        <div className="alert warning" data-testid="entitlement-notice" style={{ marginBottom: 16 }}>
+          <span className="alert-icon">⚠</span>
+          <div className="alert-body">
+            <div className="alert-type">{entitlementBanner.title}</div>
+            <div className="alert-msg">{entitlementBanner.message}</div>
+          </div>
+        </div>
+      )}
 
       {/* ⚠ The gate is `valuation` OR `strategy`, not `valuation` alone.
           The Strategy tab's Missed-buys block renders a degraded body that says
@@ -170,21 +137,22 @@ export default function AutoBuy() {
           IS that notice. Gated to the valuation tab, that sentence pointed at
           nothing, which is the same defect class the Auto-Buy arc exists to
           fix. Widened to the two tabs that can reference it; `alerts` has its
-          own banner and does not. */}
-      {errorBanner && (tab === "valuation" || tab === "strategy") && (
-        <div className={`alert ${errorBanner.severity}`} style={{ marginBottom: 16 }}>
-          <span className="alert-icon">{errorBanner.severity === "warning" ? "⚠" : "ⓘ"}</span>
+          own banner and does not. (powerlaw-dca: the referent moved from the
+          valuation error to the price notice; the gate is unchanged.) */}
+      {priceBannerShown && priceBanner && (
+        <div className="alert warning" data-testid="price-notice" style={{ marginBottom: 16 }}>
+          <span className="alert-icon">⚠</span>
           <div className="alert-body">
-            <div className="alert-type">{errorBanner.type}</div>
-            <div className="alert-msg">{errorBanner.msg}</div>
+            <div className="alert-type">{priceBanner.type}</div>
+            <div className="alert-msg">{priceBanner.msg}</div>
           </div>
         </div>
       )}
 
       {/* Active failure alerts — persistent across all tabs (spec §4b). */}
-      <AutoBuyAlertBanner alerts={alerts} onDismiss={handleDismissAlert} />
+      <AutoBuyAlertBanner alerts={bannerAlerts} onDismiss={handleDismissAlert} />
 
-      <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)" }}>
+      <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" }}>
         {(["valuation", "strategy", "alerts"] as TabId[]).map((t) => (
           <button
             key={t}
@@ -202,6 +170,8 @@ export default function AutoBuy() {
               display: "flex",
               alignItems: "center",
               gap: 6,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             {t === "valuation" ? "Valuation Chart" : t === "strategy" ? "DCA Strategy" : "Alerts"}
@@ -221,8 +191,8 @@ export default function AutoBuy() {
         <div className="loading-shimmer" style={{ height: 320, borderRadius: 6 }} />
       ) : (
         <>
-          {tab === "valuation" && <ValuationTab valuation={valuation} />}
-          {tab === "strategy" && <StrategyTab status={status} valuation={valuation} onRefresh={refresh} valuationError={valuationError} />}
+          {tab === "valuation" && <ValuationTab model={model} status={status} />}
+          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} />}
           {tab === "alerts" && <AlertsTab />}
         </>
       )}

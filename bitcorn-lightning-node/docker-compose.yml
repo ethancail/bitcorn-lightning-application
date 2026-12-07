@@ -1,6 +1,6 @@
 services:
   api:
-    image: ghcr.io/ethancail/bitcorn-lightning-application/api:1.18.45
+    image: ghcr.io/ethancail/bitcorn-lightning-application/api:1.18.46
     restart: unless-stopped
     ports:
       - "3101:3101"
@@ -11,13 +11,13 @@ services:
       # loopd service below. loopd derives BOTH credentials from --loopdir, so
       # the cert and the macaroon now sit together at .loop/<network>/.
       - ${APP_DATA_DIR}/litd:/loop-data:ro
-    # Operator secrets (VALUATION_SUBMIT_HMAC) are loaded from `.env` next to
-    # this file via `exports.sh` (sibling file). We use exports.sh instead of
-    # compose's `env_file` directive because under umbreld's legacy-compat
-    # invocation, relative env_file paths resolve against the fragment compose
-    # file's directory (not ours), so `.env` can't be found. exports.sh runs
-    # before docker compose and exports .env vars to the shell, which compose
-    # then picks up via `${VAR:-}` interpolation below.
+    # Operator secrets (DAYBREAK_EDITOR_SECRET, the BASE values) are loaded from
+    # `.env` next to this file via `exports.sh` (sibling file). We use
+    # exports.sh instead of compose's `env_file` directive because under
+    # umbreld's legacy-compat invocation, relative env_file paths resolve
+    # against the fragment compose file's directory (not ours), so `.env` can't
+    # be found. exports.sh runs before docker compose and exports .env vars to
+    # the shell, which compose then picks up via `${VAR:-}` interpolation below.
     environment:
       BITCOIN_NETWORK: ${BITCOIN_NETWORK:-mainnet}
       # LND TLS cert SANs include 10.21.21.9 but NOT Docker DNS names.
@@ -38,19 +38,10 @@ services:
       LOOP_GRPC_PORT: "11010"
       LOOP_TLS_CERT_PATH: "/loop-data/.loop/mainnet/tls.cert"
       LOOP_MACAROON_PATH: "/loop-data/.loop/mainnet/loop.macaroon"
-      # Valuation manual-input submission — shared HMAC with the Cloudflare Worker.
-      # Set this in a `.env` file next to docker-compose.yml (loaded via
-      # exports.sh, not compose's env_file; gitignored repo-wide). Generate a
-      # fresh secret per install with:
-      #   openssl rand -hex 32
-      # Put the SAME value on the Worker via:
-      #   cd cloudflare-worker && npm ci && npx --no-install wrangler secret put VALUATION_SUBMIT_HMAC
-      # If unset, POST /api/valuation/manual returns 503 valuation_worker_not_configured.
-      # See .env.example in this directory for the template.
-      VALUATION_SUBMIT_HMAC: "${VALUATION_SUBMIT_HMAC:-}"
       # Daybreak editor — the treasury API's bearer secret for the Worker's
-      # /daybreak/editor routes (the CMS). Set it in the TREASURY's `.env` only,
-      # same mechanism as VALUATION_SUBMIT_HMAC above; generate with
+      # /daybreak/editor routes (the CMS). Set it in the TREASURY's `.env` only
+      # (a `.env` file next to this one, loaded via exports.sh — see the header
+      # above; gitignored repo-wide); generate with
       #   openssl rand -hex 32
       # and put the SAME value on the Worker via:
       #   cd cloudflare-worker && npm ci && npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET
@@ -59,12 +50,9 @@ services:
       # Never hand the value to a member node. If unset, the /api/daybreak/editor*
       # proxies return 503 editor_not_configured.
       DAYBREAK_EDITOR_SECRET: "${DAYBREAK_EDITOR_SECRET:-}"
-      # Optional — defaults to COINBASE_WORKER_URL above. Only override if the
-      # valuation endpoint ever lives on a different Worker than the Onramp one.
-      VALUATION_WORKER_URL: "${VALUATION_WORKER_URL:-}"
       # BASE rail (stablecoin) — chain selection + SIWE verification RPC.
       # Set in `.env` next to this file (loaded via exports.sh, same as
-      # VALUATION_SUBMIT_HMAC above). See .env.example for the template.
+      # DAYBREAK_EDITOR_SECRET above). See .env.example for the template.
       #
       # ⚠ THIS BLOCK USED TO SAY "mainnet values are set via .env at deploy day,
       # never hardcoded here." THAT INSTRUCTION CREATED A FLEET-WIDE BUG, and it
@@ -161,7 +149,7 @@ services:
   # The asymmetry favours the current copy meanwhile: a needless restart costs
   # a minute, a missing instruction leaves a farmer with dead Loop.
   loopd:
-    image: ghcr.io/ethancail/bitcorn-lightning-application/loopd:1.18.45
+    image: ghcr.io/ethancail/bitcorn-lightning-application/loopd:1.18.46
     restart: unless-stopped
     volumes:
       - ${APP_LIGHTNING_NODE_DATA_DIR}:/lnd:ro
@@ -204,7 +192,7 @@ services:
       - umbrel
 
   web:
-    image: ghcr.io/ethancail/bitcorn-lightning-application/web:1.18.45
+    image: ghcr.io/ethancail/bitcorn-lightning-application/web:1.18.46
     restart: unless-stopped
     ports:
       - "3200:3200"

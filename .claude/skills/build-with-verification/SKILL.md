@@ -10,6 +10,15 @@ allowed-tools: Read, Edit, Write, Grep, Glob, Bash(npx tsc:*), Bash(npx vitest:*
 
 No unrequested features, refactors, "improvements," or speculative error handling (CLAUDE.md Working Style). Adjacent work you notice goes in the report as a note, not in the diff.
 
+## What earns a test
+
+`docs/TEST_GUARDS.md` is the rule; CI's `Test guards` job enforces it.
+
+- A test earns its place only by guarding one of: `money`, `trust` (auth, origin, confirmation, lane checks), `integrity` (migrations, sync, ledgers), `protocol` (LND, Loop, the rail, the Worker's scopes), `consent-text` (text carrying money or consent meaning: the fee shown equals the fee proposed; "Nothing was sent").
+- No copy, colour, CSS, layout or snapshot tests, ruled or not, unless `consent-text`. Check a ruled wording or layout at capture; a one-off copy or layout scar goes on the capture checklist, not into a test.
+- Test one behaviour once, at the lowest layer that can see it.
+- Every test file you add or modify starts with `// guards: <key>[, <key>]`. Touching a file listed in `scripts/test-guards-frozen.txt` means tagging it and deleting its line there.
+
 ## Verify for real — evidence, not assertions
 
 A check counts only if the command ACTUALLY RAN, you READ its output, and the report shows it. "Should pass," "looks clean," and green runs from before your latest edit are not verification.

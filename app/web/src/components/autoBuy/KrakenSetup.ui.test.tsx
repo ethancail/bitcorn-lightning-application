@@ -1,3 +1,4 @@
+// guards: consent-text, trust
 // kraken-autobuy P4e: the provider choice, the Kraken card, and the enable gate.
 //
 // The REAL api functions in client.ts run, against a stubbed global fetch: no
@@ -35,12 +36,13 @@ function status(over: {
   return {
     config: {
       enabled: false, base_unit_usd: 100, frequency: "weekly",
-      zone_multipliers: { extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 },
       currency_preference: "usd_only", withdraw_address: NODE_ADDRESS,
       withdraw_address_whitelisted_at: over.whitelisted === false ? null : 1_800_000_000,
       sweep_day_of_week: 0, consecutive_failures: over.failures ?? 0, paused_reason: null,
       last_run_at: null, next_run_at: null, provider: over.provider ?? "coinbase",
+      cap_warning: null,
     },
+    entitlement: { entitled: true, scope: "full", expires_at: 1_900_000_000_000 },
     credentials: over.coinbase ? { key_name: "k", connected_at: 1, last_verified_at: null } : null,
     kraken_credentials: over.kraken ?? null,
     balance_snapshot: over.snapshot ?? null,
@@ -255,7 +257,7 @@ describe("KrakenCard — buys left (P5, G11)", () => {
     expect(requests).toEqual([]); // the card makes no request to show it
   });
 
-  it("W9 a stale snapshot says so; no snapshot says how to get one; a zero zone says it buys nothing", async () => {
+  it("W9 a stale snapshot says so; no snapshot says how to get one; a 0× tier says it buys nothing", async () => {
     await render(<KrakenCard status={status({ provider: "kraken", kraken: CONNECTED, snapshot: snap(true), funds: funds({ stale: true, buys_covered: 3, usd_available: 300 }) })} onRefresh={vi.fn(async () => {})} />);
     expect(fundsLine()).toBe(`About 3 buys left: $300.00 USD available, next buy $100.00. ${asOf(true)}`);
 
@@ -263,12 +265,14 @@ describe("KrakenCard — buys left (P5, G11)", () => {
     expect(fundsLine()).toBe("No balance read yet. Press Verify.");
 
     await render(<KrakenCard status={status({ provider: "kraken", kraken: CONNECTED, snapshot: snap(false), funds: funds({ buys_covered: null, next_buy_usd: 0, multiplier: 0 }) })} onRefresh={vi.fn(async () => {})} />);
-    expect(fundsLine()).toBe(`$150.00 USD available. The current zone buys nothing. ${asOf(false)}`);
+    // powerlaw-dca: the tier, not a zone (R25: DRAFT copy).
+    expect(fundsLine()).toBe(`$150.00 USD available. Today's tier buys nothing. ${asOf(false)}`);
   });
 
-  it("W10 a snapshot without a valuation shows the USD, and says buys left needs today's valuation", async () => {
+  it("W10 a snapshot without a usable price shows the USD, and says buys left needs a current price", async () => {
     await render(<KrakenCard status={status({ provider: "kraken", kraken: CONNECTED, snapshot: snap(false) })} onRefresh={vi.fn(async () => {})} />);
-    expect(fundsLine()).toBe(`$150.00 USD available. Buys left can't be worked out without today's valuation. ${asOf(false)}`);
+    // powerlaw-dca: `funds` is null without a usable spot price (R25: DRAFT copy).
+    expect(fundsLine()).toBe(`$150.00 USD available. Buys left can't be worked out without a current Bitcoin price. ${asOf(false)}`);
   });
 });
 

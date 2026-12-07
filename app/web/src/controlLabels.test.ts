@@ -7,13 +7,12 @@
 // text, so a new unnamed <input>, <select> or <textarea> anywhere fails here,
 // named by file:line.
 //
-// OWNERS' LIST: two controls sit in files PR 2 may not edit. They are listed
-// for their owners, unedited (PR 2 ruling 6), and pinned by exact count — so
-// the day either is fixed, this list must shrink with it.
-//   - components/valuation/DayForm.tsx — the metric input. V8 lets PR 2 edit
-//     the valuation files for proven native-chrome residue only; a label is not
-//     residue.
+// OWNERS' LIST: a control in a file PR 2 may not edit. It is listed for its
+// owner, unedited (PR 2 ruling 6), and pinned by exact count — so the day it
+// is fixed, this list must shrink with it.
 //   - pages/DaybreakEditor.tsx — the edition textarea. Daybreak's file.
+// (components/valuation/DayForm.tsx's metric input was the other entry; the
+// file was deleted with the valuation-input feature, powerlaw-dca 10/12.)
 
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -22,7 +21,6 @@ import { join, relative } from "node:path";
 const SRC = __dirname;
 
 const OWNERS_LIST: Record<string, number> = {
-  "components/valuation/DayForm.tsx": 1,
   "pages/DaybreakEditor.tsx": 1,
 };
 

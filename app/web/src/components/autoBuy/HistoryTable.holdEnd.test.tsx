@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P2: HistoryTable shows the hold end the API reports per run
 // (spec §3 P2, ruling S2), not a web mirror of the scheduler's constant.
 //
@@ -42,9 +43,12 @@ function run(over: Partial<AutoBuyRun> = {}): AutoBuyRun {
   return {
     id: 7,
     scheduled_for: FILLED_AT - 600,
-    z_score: -0.4,
-    zone: "fair_value",
     multiplier: 1,
+    decision_price_usd: 42500,
+    model_a: 1,
+    model_b: 1,
+    fair_value_usd: 50000,
+    ratio: 0.85,
     base_unit_usd: 100,
     intended_buy_usd: 100,
     status: "awaiting_withdraw_hold",

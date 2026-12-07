@@ -48,7 +48,7 @@ Role is derived from identity + treasury channel state — not bearer tokens.
 
 ## Daybreak Endpoint (proxied from Worker)
 
-Guard: `assertNonEmpty(node_role)` — the same guard as the valuation reads; 403 when the node has no role yet. It authenticates no caller. The Worker call carries this node's own entitlement token (`workerFetch`); the Worker route is subscriber-base scope. No cache.
+Guard: `assertNonEmpty(node_role)` — the same guard as the Auto-Buy reads; 403 when the node has no role yet. It authenticates no caller. The Worker call carries this node's own entitlement token (`workerFetch`); the Worker route is subscriber-base scope. No cache.
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -102,6 +102,20 @@ Save and publish bodies are capped by the proxy at 32 KiB, the Worker's own cap;
 | 502 | `{ "error": "upstream_error", "status": <n> }` | Any other Worker non-OK, or a refusal whose `error` is not a code |
 | 502 | `{ "error": "invalid_worker_response" }` | Worker 200 with a non-JSON body |
 | 503 | `{ "error": "worker_unreachable" }` | Network failure reaching the Worker |
+
+## Auto-Buy: the power-law model (powerlaw-dca)
+
+The Auto-Buy routes are not yet listed in full in this file (pre-existing drift). What powerlaw-dca changed:
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/autobuy/model` | The one read route for the model (S4). Guard `assertNonEmpty(node_role)`. `{ model: { a, b, genesis_date, days_per_year, spot_max_age_minutes }, tiers: [{ from, below, multiplier }], today: { date_utc, fair_value_usd, thresholds: [{ ratio, price_usd }], spot: { usd, fetched_at, age_ms, usable }, ratio, multiplier, next_buy_usd } }`. Reads the spot cache and config only |
+| GET | `/api/autobuy/status` | No longer serves `config.zone_multipliers`; runs carry `multiplier` (the tier) and `decision_price_usd`, `model_a`, `model_b`, `fair_value_usd`, `ratio`, not `z_score`/`zone`. Adds `config.cap_warning` (below) and `entitlement` (`{ entitled, reason?, scope, expires_at }`, read locally). `missed` serves `ratio` and `price_usd` for the old `zone` and `valuation_updated_at` |
+| GET | `/api/autobuy/history` | Rows as in status |
+| PATCH | `/api/autobuy/config` | A body containing `zone_multipliers` (or `multipliers`, `tiers`) → 400 `multipliers_fixed`, nothing written (R13). Response adds `cap_warning`: `null`, or `{ multiplier: 3, exceeded: [{ cap: "single" \| "7d" \| "30d", cap_usd, spend_usd, buys }] }` — 3 × base against the single-buy cap, and 3 × base × the buys a rolling window holds at the frequency against that window's cap (R4, R21) |
+| POST | `/api/autobuy/catch-up` | `valuation_unavailable` and `valuation_stale` (with `staleness`) are gone. New refusals, each with no row and no alert (R12, R22): `not_entitled` 403 (`reason`: `no_token` \| `payment_scope` \| `expired`), `price_unavailable` 503 with `price: { age_minutes, limit_minutes: 15 }` |
+
+The buy decision makes no Worker call. Gates, in order (R17): enabled → whitelisted → due → pending row → **entitlement** (a full-scope token in `subscription_local_token`, more than 60 s from expiry; else `skipped_not_entitled` + `AUTOBUY_NOT_ENTITLED`) → **spot** (Coinbase spot fetched ≤ 15 min ago; else the buy stays pending, one `AUTOBUY_PRICE_UNAVAILABLE` per outage) → **tier** (0 → `skipped_zero_multiplier`) → caps on base × tier (a hit raises `AUTOBUY_CAP_HIT`; a partial never slips under a cap, R34) → credentials → balances → **minimum** on base × tier (Kraken's from AssetPairs, priced at the spot; Coinbase's `quote_min_size` for BTC-USD and BTC-USDC from its public product data, $1.00 when unreadable; below it → `skipped_below_minimum` + `AUTOBUY_BUY_BELOW_MINIMUM`, R47) → **funds** (`autoBuy/partialBuy.ts`): a full buy of base × tier when one allowed balance covers it plus the exchange's fee room (Kraken 0.80%, Coinbase 1.20% provisional; R35, R49, R52); otherwise a **partial** of floor-to-cent(balance ÷ (1 + fee room)) from the larger allowed balance (R37), placed if at or above the minimum, recorded with `intended_buy_usd` = base × tier and `error_code` `partial_funds:ordered=X.XX` (R40), raising `AUTOBUY_PARTIAL_BUY` ("bought $X of $Y; $Z short", cleared only by a later full buy, R38, R45); otherwise `skipped_insufficient_funds` + `AUTOBUY_INSUFFICIENT_FUNDS` with `minimum_usd` in its context (null when Kraken's minimum could not be read, in which case no partial is placed, R39, R50) → buy. Execute-now runs the same path. Catch-up never buys a partial (R41); its funds check uses the same fee room, and an `insufficient_funds` refusal's `funds.needed_usd` is the total plus that fee room, rounded up to the cent (R53). The `/api/valuation/*` routes are removed.
 
 ## Member Endpoints
 
@@ -185,7 +199,7 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `DAILY_LOSS_CAP_NEAR` · `DAILY_EXPANSION_LIMIT_REACHED` · `DAILY_DEPLOY_LIMIT_NEAR` ·
 `ONCHAIN_RESERVE_BREACHED` · `ONCHAIN_RESERVE_NEAR` · `SCHEDULER_SIMULATION_MODE` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
-`VALUATION_MANUAL_STALE` · `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
+`CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
 `LND_VERSION_OUTDATED`
 

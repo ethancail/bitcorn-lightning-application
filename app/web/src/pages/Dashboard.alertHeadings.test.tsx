@@ -1,8 +1,8 @@
 // SH1: the treasury dashboard's alert rows print the heading the API sends,
 // fall back to "Treasury alert" without one, and never print the raw type.
 // X3 (PR 6): each alert is one compact row (AlertRow.tsx) whose detail is one
-// tap away, in a closed native <details>; the valuation banner is the same
-// row, with its action.
+// tap away, in a closed native <details>. (The valuation-input banner that
+// shared the row is gone with its feature, powerlaw-dca 10/12.)
 //
 // The panels beside the alert list are stubbed out; only the list is under test.
 
@@ -96,20 +96,14 @@ describe("X3: compact rows, the detail one tap away", () => {
     expect(details.querySelector(".alert-row-detail")!.textContent).toBe("the alert's detail");
   });
 
-  it("the valuation banner is a row too: the server's heading, its detail folded, \"Enter now\" beside", async () => {
+  it("an alert type with no banner of its own is an ordinary row — none is filtered out", async () => {
+    // The dashboard used to drop VALUATION_MANUAL_STALE from this list because
+    // its own banner rendered it. Both are gone (powerlaw-dca 10/12); every
+    // critical or warning alert the API sends is a row here — the old type
+    // included, should a node still running an older API send it.
     await renderWith([alert("VALUATION_MANUAL_STALE", "Valuation inputs need attention")]);
     const rows = host.querySelectorAll(".alert.alert-row");
     expect(rows).toHaveLength(1);
     expect(rows[0].querySelector(".alert-row-heading")!.textContent).toBe("Valuation inputs need attention");
-    expect(rows[0].querySelector("details .alert-row-detail")!.textContent).toBe("the alert's detail");
-    const link = rows[0].querySelector(".alert-row-action a")!;
-    expect(link.textContent).toBe("Enter now →");
-    expect(link.getAttribute("href")).toBe("/valuation-input");
-  });
-
-  it("the valuation banner falls back to its own wording when no heading arrives", async () => {
-    const headings = await renderWith([alert("VALUATION_MANUAL_STALE")]);
-    expect(headings).toEqual(["Valuation inputs need attention"]);
-    expect(host.textContent).not.toContain("VALUATION_MANUAL_STALE");
   });
 });

@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P6: StrategyTab's copy names the ACTIVE exchange and its hold
 // (D-P6-2, D-P6-4, D-P6-6), as Ethan approved it, and Coinbase's wording is
 // unchanged. The harness follows StrategyTab.missedBlock.test.tsx: createRoot
@@ -41,7 +42,6 @@ function cfg(over: Record<string, unknown> = {}) {
     enabled: true,
     base_unit_usd: 100,
     frequency: "weekly",
-    zone_multipliers: { extreme_buy: 3, undervalued: 2, fair_value: 1, elevated: 0.5, overvalued: 0.25, extreme_sell: 0 },
     currency_preference: "usd_only",
     withdraw_address: "bc1qstub",
     withdraw_address_whitelisted_at: NOW - 10 * WEEK,
@@ -50,6 +50,7 @@ function cfg(over: Record<string, unknown> = {}) {
     paused_reason: null,
     last_run_at: NOW - WEEK,
     next_run_at: NOW + WEEK,
+    cap_warning: null,
     ...over,
   };
 }
@@ -60,17 +61,16 @@ const MISSED: AutoBuyMissed = {
   oldest_slot: NOW - 2 * WEEK,
   newest_slot: NOW - 1 * WEEK,
   multiplier: 1,
-  zone: "fair_value",
-  valuation_updated_at: new Date(NOW * 1000).toISOString(),
+  ratio: 0.85,
+  price_usd: 42500,
   estimated_usd: 200,
   fits_now: { intervals: 2, estimated_usd: 200 },
   remainder: null,
 };
 
 const status = (over: Record<string, unknown>, missed: AutoBuyMissed | null = MISSED): AutoBuyStatus =>
-  ({ config: cfg(over), credentials: null, in_flight: [], recent: [], missed, missed_error: null }) as unknown as AutoBuyStatus;
+  ({ config: cfg(over), entitlement: { entitled: true, scope: "full", expires_at: NOW * 1000 + 86_400_000 }, credentials: null, in_flight: [], recent: [], missed, missed_error: null }) as unknown as AutoBuyStatus;
 
-const valuation = { z_score: -0.4, zone: "fair_value", price_usd: 60000, updated_at: new Date(NOW * 1000).toISOString() } as any;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -101,7 +101,7 @@ const pageText = () => document.body.textContent ?? "";
 
 /** Open the catch-up modal and return its text. */
 async function openModal(over: Record<string, unknown>): Promise<string> {
-  await render(React.createElement(StrategyTab, { status: status(over), valuation, onRefresh: async () => {} }));
+  await render(React.createElement(StrategyTab, { status: status(over), onRefresh: async () => {} }));
   await click(btn("Buy missed intervals")!);
   return pageText();
 }
@@ -135,19 +135,19 @@ describe("the pause banner names the active exchange (D-P6-6)", () => {
   ];
   for (const [reason, title, body] of cases) {
     it(`Kraken, ${reason}`, async () => {
-      await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: reason }, null), valuation, onRefresh: async () => {} }));
+      await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: reason }, null), onRefresh: async () => {} }));
       expect(pageText()).toContain(title);
       expect(pageText()).toContain(body);
       expect(pageText()).not.toContain("Coinbase");
     });
   }
   it("Coinbase keeps its own wording", async () => {
-    await render(React.createElement(StrategyTab, { status: status({ ...COINBASE, enabled: false, paused_reason: "no_credentials" }, null), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status({ ...COINBASE, enabled: false, paused_reason: "no_credentials" }, null), onRefresh: async () => {} }));
     expect(pageText()).toContain("No Coinbase credentials");
     expect(pageText()).not.toContain("No Kraken key");
   });
   it("a reason worded the same on both reads as before on Kraken", async () => {
-    await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: "user_paused" }, null), valuation, onRefresh: async () => {} }));
+    await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: "user_paused" }, null), onRefresh: async () => {} }));
     expect(pageText()).toContain("Paused by operator");
   });
 });
@@ -158,7 +158,7 @@ function masterLine(): string | null {
   return el?.textContent ?? null;
 }
 const paused = (exchange: Record<string, unknown>, reason: string) =>
-  React.createElement(StrategyTab, { status: status({ ...exchange, enabled: false, paused_reason: reason }, null), valuation, onRefresh: async () => {} });
+  React.createElement(StrategyTab, { status: status({ ...exchange, enabled: false, paused_reason: reason }, null), onRefresh: async () => {} });
 
 describe("the master control names the pause in words, never the code (ruling C1b)", () => {
   it("Kraken: the Kraken banner's title", async () => {

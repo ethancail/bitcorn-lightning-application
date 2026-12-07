@@ -1,0 +1,365 @@
+{
+  "$comment": [
+    "Files a module reads that no import connects it to: readFileSync, ?raw, directory walks, child processes.",
+    "scripts/verify-gate.mjs reruns every test importing a module whose globs match a changed file.",
+    "Globs are repo-relative (path.matchesGlob). Bootstrapped 2026-12-03 from a traced full run of both suites;",
+    "the static check in scripts/verify-gate-select.mjs refuses a test-side reader with no entry, or a named file its globs miss."
+  ],
+  "reads": {
+    "app/api/src/api/channelDataStaleness.test.ts": [
+      "app/api/src/lightning/sync.ts"
+    ],
+    "app/api/src/api/memberStatsCertExpiry.http.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
+    ],
+    "app/api/src/api/memberStatsNodeUpdate.http.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
+    ],
+    "app/api/src/api/treasury-alerts.test.ts": [
+      "app/api/src/api/channelDataStaleness.ts",
+      "app/api/src/api/lndFaultAlerts.ts",
+      "app/api/src/api/treasury-alerts.ts",
+      "app/api/src/lightning/channelAcceptor.ts",
+      "app/api/src/lightning/lndVersion.ts"
+    ],
+    "app/api/src/autoBuy/alertStore.test.ts": [
+      "app/api/src/db/migrations/050_autobuy_alerts.sql"
+    ],
+    "app/api/src/autoBuy/coinbaseProvider.test.ts": [
+      "app/api/src/db/migrations/034_coinbase_autobuy.sql"
+    ],
+    "app/api/src/autoBuy/credentials.labels.test.ts": [],
+    "app/api/src/autoBuy/credentials.route.test.ts": [],
+    "app/api/src/autoBuy/credentials.test.ts": [],
+    "app/api/src/autoBuy/exchangeBoundary.test.ts": [
+      "app/api/src/autoBuy/scheduler.ts"
+    ],
+    "app/api/src/autoBuy/krakenClient.test.ts": [
+      "app/api/src/autoBuy/krakenClient.ts"
+    ],
+    "app/api/src/autoBuy/krakenNonce.test.ts": [
+      "app/api/src/db/migrations/089_kraken_nonce.sql"
+    ],
+    "app/api/src/autoBuy/krakenProvider.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/provider.route.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/autoBuy/scheduler.clamp.test.ts": [
+      "app/api/src/db/migrations/034_coinbase_autobuy.sql",
+      "app/api/src/db/migrations/049_currency_adaptive_autobuy.sql",
+      "app/api/src/db/migrations/050_autobuy_alerts.sql",
+      "app/api/src/db/migrations/054_autobuy_missed_interval_claim.sql",
+      "app/api/src/db/migrations/084_autobuy_config_provider.sql",
+      "app/api/src/db/migrations/085_autobuy_runs_provider.sql",
+      "app/api/src/db/migrations/086_autobuy_sweeps_provider.sql"
+    ],
+    "app/api/src/autoBuy/scheduler.kraken.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/scheduler.krakenFailures.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/scheduler.krakenSnapshot.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/scheduler.sweep.test.ts": [
+      "app/api/src/db/migrations/034_coinbase_autobuy.sql",
+      "app/api/src/db/migrations/049_currency_adaptive_autobuy.sql",
+      "app/api/src/db/migrations/050_autobuy_alerts.sql",
+      "app/api/src/db/migrations/054_autobuy_missed_interval_claim.sql",
+      "app/api/src/db/migrations/084_autobuy_config_provider.sql",
+      "app/api/src/db/migrations/085_autobuy_runs_provider.sql",
+      "app/api/src/db/migrations/086_autobuy_sweeps_provider.sql"
+    ],
+    "app/api/src/base/store.test.ts": [
+      "app/api/src/db/migrations/043_member_base_wallet.sql",
+      "app/api/src/db/migrations/044_base_sync_cursor.sql",
+      "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
+      "app/api/src/db/migrations/046_base_settlement_event.sql",
+      "app/api/src/db/migrations/047_base_contract_state_cache.sql",
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+    ],
+    "app/api/src/base/sync.test.ts": [
+      "app/api/src/db/migrations/043_member_base_wallet.sql",
+      "app/api/src/db/migrations/044_base_sync_cursor.sql",
+      "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
+      "app/api/src/db/migrations/046_base_settlement_event.sql",
+      "app/api/src/db/migrations/047_base_contract_state_cache.sql",
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+    ],
+    "app/api/src/config/ports.listenHost.test.ts": [
+      "app/api/src/index.ts"
+    ],
+    "app/api/src/db/migrate.krakenAutobuy.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.memberProfileName.test.ts": [
+      "app/api/src/db/migrations/051_member_profile.sql",
+      "app/api/src/db/migrations/052_subscription_autopay.sql",
+      "app/api/src/db/migrations/055_member_profile_bitcorn_name.sql",
+      "app/api/src/db/migrations/056_member_profile_bitcorn_name_set_at.sql"
+    ],
+    "app/api/src/db/migrate.transaction.test.ts": [
+      "app/api/src/db/**",
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.transferSettings.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/fees/feeEstimates.test.ts": [
+      "cloudflare-worker/tests/fixtures/mempool-blocks-20261117T182010Z.json"
+    ],
+    "app/api/src/index.crossSite.test.ts": [
+      "app/api/src/index.ts"
+    ],
+    "app/api/src/lightning/bypassSites.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/lightning/certExpiry.p2.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
+    ],
+    "app/api/src/lightning/certExpiry.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
+    ],
+    "app/api/src/lightning/certExpiryCheck.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
+    ],
+    "app/api/src/lightning/heldCalls.test.ts": [
+      "app/api/src/lightning/lnd.ts",
+      "app/api/src/lightning/pay.ts"
+    ],
+    "app/api/src/lightning/lnd.certRebuild.test.ts": [
+      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt",
+      "app/api/src/lightning/__fixtures__/lnd-tls-b.crt"
+    ],
+    "app/api/src/lightning/loop.ts": [
+      "app/api/proto/lnrpc/lightning.proto",
+      "app/api/proto/looprpc/client.proto",
+      "app/api/proto/swapserverrpc/common.proto"
+    ],
+    "app/api/src/lightning/loopProto.vendored.test.ts": [
+      "app/api/proto/lnrpc/lightning.proto",
+      "app/api/proto/looprpc/client.proto",
+      "app/api/proto/swapserverrpc/common.proto"
+    ],
+    "app/api/src/memberAdvisor/liquidityAdvisorRoutes.test.ts": [
+      "app/api/src/db/migrations/002_channels.sql",
+      "app/api/src/db/migrations/027_member_liquidity_advisor.sql",
+      "app/api/src/db/migrations/028_advisor_min_channel_capacity.sql",
+      "app/api/src/db/migrations/032_channel_role.sql"
+    ],
+    "app/api/src/stablecoin/feeRevenue.test.ts": [
+      "app/api/src/db/migrations/043_member_base_wallet.sql",
+      "app/api/src/db/migrations/044_base_sync_cursor.sql",
+      "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
+      "app/api/src/db/migrations/046_base_settlement_event.sql",
+      "app/api/src/db/migrations/047_base_contract_state_cache.sql",
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+    ],
+    "app/api/src/stablecoin/nonceStore.test.ts": [
+      "app/api/src/db/migrations/043_member_base_wallet.sql",
+      "app/api/src/db/migrations/048_siwe_challenge_nonce.sql"
+    ],
+    "app/api/src/stablecoin/siweCallSites.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/subscription/autoPayAlertStore.test.ts": [
+      "app/api/src/db/migrations/051_member_profile.sql",
+      "app/api/src/db/migrations/052_subscription_autopay.sql"
+    ],
+    "app/api/src/subscription/challengeGrammar.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/subscription/depositAddressPin.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/subscription/detector.confirmationTime.test.ts": [],
+    "app/api/src/subscription/keypairLog.network.test.ts": [
+      "app/api/src/subscription/__fixtures__/keypair-log-mainnet.json"
+    ],
+    "app/api/src/subscription/priceCap.test.ts": [
+      "app/api/src/**",
+      "docs/API.md"
+    ],
+    "app/api/src/subscription/revenueHandler.test.ts": [
+      "app/api/src/db/migrations/036_member_subscription.sql"
+    ],
+    "app/api/src/subscription/treasuryReadReplay.test.ts": [
+      "scripts/treasury-read.sh"
+    ],
+    "app/api/src/transfers/noFeePercent.test.ts": [
+      "app/api/src/**"
+    ],
+    "app/api/src/utils/action-confirmation.coverage.test.ts": [
+      "app/api/**"
+    ],
+    "app/api/src/vitestRunGuards.test.ts": [
+      "app/api/src/vitestRunGuards.fixture.test.ts",
+      "app/api/vitest.config.ts"
+    ],
+    "app/web/src/App.treasuryCapacity.test.tsx": [
+      "app/web/src/App.tsx"
+    ],
+    "app/web/src/App.tsx": [
+      "app/web/src/assets/bitcorn-logo-light.svg",
+      "app/web/src/assets/bitcorn-logo.svg",
+      "app/web/src/font.css",
+      "app/web/src/styles.css"
+    ],
+    "app/web/src/amberWords.guard.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/api/swapExecuteBody.test.ts": [
+      "app/web/src/pages/RefillChannel.tsx",
+      "app/web/src/pages/SwapOperations.tsx",
+      "app/web/src/pages/WithdrawBitcoin.tsx"
+    ],
+    "app/web/src/buttonStates.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/colourContrast.test.ts": [
+      "app/web/src/components/autoBuy/InputsTab.tsx",
+      "app/web/src/components/autoBuy/ValuationTab.tsx",
+      "app/web/src/components/valuation/MonthGrid.tsx",
+      "app/web/src/components/valuation/YearHeatmap.tsx",
+      "app/web/src/styles.css"
+    ],
+    "app/web/src/components/CornBitcoinChart.tsx": [
+      "app/web/src/data/power-law-data.json"
+    ],
+    "app/web/src/components/CornMovingAveragesChart.tsx": [
+      "app/web/src/data/power-law-data.json"
+    ],
+    "app/web/src/components/MovingAveragesChart.tsx": [
+      "app/web/src/data/power-law-data.json"
+    ],
+    "app/web/src/components/PowerLawChart.tsx": [
+      "app/web/src/data/power-law-data.json"
+    ],
+    "app/web/src/components/SubscriptionPanel.p2.test.tsx": [
+      "app/web/src/components/AutoPaySection.tsx",
+      "app/web/src/components/MemberSubscriptionBanner.tsx",
+      "app/web/src/components/PayFromNodeModal.tsx",
+      "app/web/src/components/SubscriptionPanel.tsx",
+      "app/web/src/components/membership/membershipDescriptor.ts",
+      "app/web/src/components/subscriptionBanner.ts"
+    ],
+    "app/web/src/components/actionConfirm/memberSwapError.test.ts": [
+      "app/web/src/pages/RefillChannel.tsx",
+      "app/web/src/pages/WithdrawBitcoin.tsx"
+    ],
+    "app/web/src/components/actionConfirm/wiring.test.ts": [
+      "app/web/src/App.tsx",
+      "app/web/src/components/PayFromNodeModal.tsx",
+      "app/web/src/components/autoBuy/StrategyTab.tsx",
+      "app/web/src/components/firstRun/useConnectToHub.ts",
+      "app/web/src/pages/Payments.tsx",
+      "app/web/src/pages/RefillChannel.tsx",
+      "app/web/src/pages/SwapOperations.tsx",
+      "app/web/src/pages/WithdrawBitcoin.tsx"
+    ],
+    "app/web/src/components/chartTooltip.test.tsx": [
+      "app/web/src/components/BitcoinPriceGraph.tsx",
+      "app/web/src/components/CornBitcoinChart.tsx",
+      "app/web/src/components/CornMovingAveragesChart.tsx",
+      "app/web/src/components/MovingAveragesChart.tsx",
+      "app/web/src/components/PowerLawChart.tsx"
+    ],
+    "app/web/src/components/firstRun/ConnectToHub.activateMembership.test.tsx": [
+      "app/web/src/components/firstRun/ConnectToHub.tsx",
+      "app/web/src/components/firstRun/connectToHubDescriptor.ts",
+      "app/web/src/components/firstRun/useConnectToHub.ts"
+    ],
+    "app/web/src/components/priceChartFormat.test.ts": [
+      "app/web/src/components/BitcoinPriceGraph.tsx"
+    ],
+    "app/web/src/confirmInput.test.ts": [
+      "app/web/src/App.tsx",
+      "app/web/src/components/actionConfirm/ActionConfirmModal.tsx",
+      "app/web/src/pages/SwapOperations.tsx"
+    ],
+    "app/web/src/controlLabels.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/daybreak/daybreakCopy.test.ts": [
+      "app/web/src/components/certExpiryNotice.test.ts"
+    ],
+    "app/web/src/daybreak/noBandTable.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/daybreakEditor/editorCopy.test.ts": [
+      "app/web/src/components/certExpiryNotice.test.ts",
+      "app/web/src/daybreak/daybreakCopy.test.ts"
+    ],
+    "app/web/src/deadDashboardCss.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/fonts.guard.test.ts": [
+      "app/web/src/**",
+      "app/web/index.html"
+    ],
+    "app/web/src/identifiers.guard.test.tsx": [
+      "app/web/src/**"
+    ],
+    "app/web/src/inputZoom.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/localCopy.guard.test.tsx": [
+      "app/web/src/pages/**",
+      "app/web/src/components/withdraw/withdrawDescriptor.ts"
+    ],
+    "app/web/src/logoCrop.test.ts": [
+      "app/web/src/assets/bitcorn-logo-light.svg",
+      "app/web/src/assets/bitcorn-logo.svg"
+    ],
+    "app/web/src/logoTheme.test.ts": [
+      "app/web/src/assets/bitcorn-logo-light.svg",
+      "app/web/src/assets/bitcorn-logo.svg",
+      "app/web/src/styles.css"
+    ],
+    "app/web/src/noFeePercent.static.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/pages/DaybreakEditor.test.tsx": [
+      "app/web/src/daybreakEditor/**",
+      "app/web/src/components/valuation/DayForm.tsx",
+      "app/web/src/pages/DaybreakEditor.tsx",
+      "app/web/src/pages/ValuationInput.tsx"
+    ],
+    "app/web/src/phoneTables.css.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/rootSize.test.ts": [
+      "app/web/src/styles.css"
+    ],
+    "app/web/src/sentenceCase.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/styleRules.testutil.ts": [
+      "app/web/src/font.css",
+      "app/web/src/styles.css"
+    ],
+    "app/web/src/swapStatusLabels.test.tsx": [
+      "app/web/src/pages/RefillChannel.tsx",
+      "app/web/src/pages/WithdrawBitcoin.tsx"
+    ],
+    "app/web/src/testSetup/environmentMatch.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/testSetup/vitestRunGuards.test.ts": [
+      "app/web/src/testSetup/vitestRunGuards.fixture.test.ts",
+      "app/web/vitest.config.ts"
+    ],
+    "app/web/src/typeFloor.test.ts": [
+      "app/web/src/**"
+    ],
+    "app/web/src/typeShrink.test.ts": [
+      "app/web/src/styles.css"
+    ]
+  }
+}

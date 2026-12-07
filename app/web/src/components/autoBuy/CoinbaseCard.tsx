@@ -72,6 +72,13 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           <strong>Trade</strong> (place buy orders), and{" "}
           <strong>Transfer</strong> (withdraw BTC to your node).
           A key missing Transfer will pass verification but fail silently {later} at the sweep step.
+          {/* powerlaw-dca R31/R43. ⚠ R25: DRAFT copy. */}
+          {" "}Auto-Buy uses Transfer only to send your bitcoin to your node's own address, and after you connect, Auto-Buy walks you through adding that address to Coinbase's withdrawal allowlist.
+        </p>
+        {/* powerlaw-dca R44 (R7's hardening). ⚠ R25: DRAFT copy. */}
+        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
+          Optional: under <strong>IP allowlist</strong>, restrict the key to your node's IP address, but only if your
+          node has a static IP. If the IP changes, the key stops working.
         </p>
         <textarea
           aria-label="Coinbase API key (JSON)"

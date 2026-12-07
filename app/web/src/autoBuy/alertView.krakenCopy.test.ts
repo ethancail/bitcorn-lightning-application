@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P6: each alert's Kraken text, as Ethan approved it (E4, with
 // his edits (a)–(c)), pinned verbatim. An alert raised on Kraken carries
 // provider "kraken" in its context (D-P6-1); one without a provider is
@@ -20,7 +21,7 @@ describe("the three Kraken-only alert types", () => {
     const s = summarizeAlert(alert("AUTOBUY_BUY_BELOW_MINIMUM", { ...K, intended_buy_usd: 5, minimum_usd: 9.99 }));
     expect(s.title).toBe("Buy skipped: below Kraken's minimum");
     expect(s.message).toBe(
-      "Auto-Buy skipped a $5.00 buy because Kraken's minimum is about $9.99. Buys are never rounded up. To buy in this zone, raise your base buy or this zone's multiplier.",
+      "Auto-Buy skipped a $5.00 buy because Kraken's minimum is about $9.99. Buys are never rounded up. To buy at this tier, raise your base buy.",
     );
   });
   it("AUTOBUY_BUY_BELOW_MINIMUM: every amount to two decimals (ruling C2; the capture read \"$5.6\")", () => {
@@ -43,7 +44,7 @@ describe("the three Kraken-only alert types", () => {
     const s = summarizeAlert(alert("AUTOBUY_LOW_FUNDS", { ...K, usd_available: 150, next_buy_usd: 100, buys_covered: 1 }));
     expect(s.title).toBe("Low funds on Kraken");
     expect(s.message).toBe(
-      "$150.00 USD covers 1 of your next buys ($100.00 each at the current zone). Add USD to Kraken, or raise your recurring deposit, to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
+      "$150.00 USD covers 1 of your next buys ($100.00 each at today's tier). Add USD to Kraken, or raise your recurring deposit, to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
     );
   });
 });

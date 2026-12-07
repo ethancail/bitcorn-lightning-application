@@ -1,3 +1,4 @@
+// guards: money
 // P0 Suite B — characterization of the scheduler's hold, sweep and withdraw
 // poll (scheduler.ts:951-1156), the failure-counter reset site (:1120), and the
 // silent paths (S5).
@@ -9,7 +10,7 @@
 // finding; it is not fixed here.
 //
 // ─── MOCK BOUNDARY ─────────────────────────────────────────────────────────
-// ./coinbaseClient (its five functions), ./valuationClient, ./credentials
+// ./coinbaseClient (its five functions), ../price/btcUsdCache, ./credentials
 // (decrypt, so a case can make it throw) and ../lightning/lnd (as {address},
 // the shape lnd.ts declares). The scheduler, caps, alerts and alertStore are
 // real. vi.mock matches by resolved module, so a later adapter that imports
@@ -39,12 +40,11 @@ vi.hoisted(() => {
   process.env.AUTOBUY_MAX_SINGLE_BUY_USD = "1000";
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
-  process.env.AUTOBUY_STALE_DATA_MAX_HOURS = "48";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "3";
 });
 
 const stubs = vi.hoisted(() => ({
-  getCurrent: vi.fn(),
+  getBtcUsd: vi.fn(),
   listAccounts: vi.fn(),
   placeMarketBuy: vi.fn(),
   pollOrder: vi.fn(),
@@ -54,7 +54,7 @@ const stubs = vi.hoisted(() => ({
   createLndChainAddress: vi.fn(),
 }));
 
-vi.mock("./valuationClient", () => ({ getCurrent: stubs.getCurrent }));
+vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -69,6 +69,7 @@ type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
 let db: Database.Database;
 
+import { applyPowerLawGateMigrations, seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 const MIG = (f: string) => fs.readFileSync(path.join(__dirname, "../db/migrations", f), "utf8");
 
 const HOUR = 3600;
@@ -206,12 +207,13 @@ beforeEach(async () => {
   db.exec(MIG("084_autobuy_config_provider.sql"));
   db.exec(MIG("085_autobuy_runs_provider.sql"));
   db.exec(MIG("086_autobuy_sweeps_provider.sql"));
+  // powerlaw-dca: the gates' tables, a full-scope token for the year, and a
+  // spot price fetched 30 s ago in the 1x tier.
+  applyPowerLawGateMigrations(db);
+  seedToken(db, { scope: "full", expiresAtMs: Date.now() + 365 * 86_400_000 });
 
   stubs.decrypt.mockReturnValue(PEM);
-  stubs.getCurrent.mockResolvedValue({
-    ok: true,
-    value: { z_score: -0.4, zone: "fair_value", updated_at: new Date(nowSec() * 1000).toISOString() },
-  });
+  stubs.getBtcUsd.mockImplementation(() => spotRate(spotForMultiplier(1, Date.now())));
   stubs.listAccounts.mockResolvedValue(ACCOUNTS);
   stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "order-x" });
   stubs.pollOrder.mockResolvedValue({ ok: true, order: { status: "OPEN" } });

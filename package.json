@@ -18,7 +18,8 @@
     "dev:loopd-A": "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:loopd-A",
     "dev:loopd-B": "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:loopd-B",
     "dev:loopserver-stop": "node scripts/harness-slot.mjs run dev:loopserver-stop",
-    "lock:refresh": "node scripts/lock-refresh.mjs"
+    "lock:refresh": "node scripts/lock-refresh.mjs",
+    "dev:workerStub": "node scripts/node-version-check.mjs && node scripts/harness-slot.mjs run dev:workerStub"
   },
   "devDependencies": {
     "concurrently": "9.2.5",

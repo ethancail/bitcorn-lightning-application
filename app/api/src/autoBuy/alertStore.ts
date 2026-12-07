@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import {
+  EPISODE_TYPES,
   decideAlertForFailure,
   updateAlertOnSuccess,
   mergeContext,
@@ -72,6 +73,18 @@ function listActiveAlertRows(db: Database.Database): ActiveAlertRow[] {
     .all() as ActiveAlertRow[];
 }
 
+/** Dismissed rows of EPISODE_TYPES whose episode is still open (resolved_at IS NULL). */
+function listOpenDismissedEpisodeRows(db: Database.Database): ActiveAlertRow[] {
+  const types = [...EPISODE_TYPES];
+  if (types.length === 0) return [];
+  return db
+    .prepare(
+      `SELECT id, type, status, consecutive_count FROM autobuy_alerts
+       WHERE status = 'dismissed' AND resolved_at IS NULL AND type IN (${types.map(() => "?").join(", ")})`,
+    )
+    .all(...types) as ActiveAlertRow[];
+}
+
 // ───────────────────────────────────────────────────────────────────────
 // Write paths — called from the scheduler
 // ───────────────────────────────────────────────────────────────────────
@@ -84,7 +97,7 @@ function listActiveAlertRows(db: Database.Database): ActiveAlertRow[] {
  */
 export function raiseAlert(db: Database.Database, signal: FailureSignal | null): void {
   try {
-    const active = listActiveAlertRows(db);
+    const active = [...listActiveAlertRows(db), ...listOpenDismissedEpisodeRows(db)];
     const intent = decideAlertForFailure(signal, active);
     const now = nowSec();
 
@@ -130,13 +143,26 @@ export function clearAlerts(db: Database.Database, successKind: SuccessKind): vo
   try {
     const active = listActiveAlertRows(db);
     const resolutions = updateAlertOnSuccess(successKind, active);
-    if (resolutions.length === 0) return;
     const now = nowSec();
     const stmt = db.prepare(
       `UPDATE autobuy_alerts SET status = 'resolved', resolved_at = ?, updated_at = ?
        WHERE id = ? AND status = 'active'`,
     );
     for (const r of resolutions) stmt.run(now, now, r.alertId);
+    // Close an episode a dismissal left open (powerlaw-dca R20): the row stays
+    // 'dismissed', and its resolved_at ends the episode.
+    const openDismissed = listOpenDismissedEpisodeRows(db);
+    if (openDismissed.length > 0) {
+      const closing = updateAlertOnSuccess(
+        successKind,
+        openDismissed.map((r) => ({ ...r, status: "active" })),
+      );
+      const close = db.prepare(
+        `UPDATE autobuy_alerts SET resolved_at = ?, updated_at = ?
+         WHERE id = ? AND status = 'dismissed' AND resolved_at IS NULL`,
+      );
+      for (const r of closing) close.run(now, now, r.alertId);
+    }
   } catch (err) {
     console.error("[autobuy-alerts] clearAlerts failed:", err instanceof Error ? err.message : err);
   }

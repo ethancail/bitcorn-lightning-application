@@ -8,6 +8,7 @@
 
 import type { AutoBuyAlert } from "../api/client";
 import { exchangeName } from "./exchangeCopy";
+import { MEMBERSHIP_INACTIVE_TITLE, membershipInactiveBody } from "./modelView";
 
 export type BadgeSeverity = "warning" | "critical" | null;
 
@@ -108,6 +109,24 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
     case "AUTOBUY_INSUFFICIENT_FUNDS": {
       const need = (kraken ? fmtUsd2 : fmtUsd)(ctxNum(ctx, "intended_buy_usd"));
       const checked = ctxStr(ctx, "currencies_checked") ?? "your selected currency";
+      // powerlaw-dca R39, R50: since partial buys, this alert means not even a
+      // partial at the exchange's minimum was affordable. `minimum_usd` is a
+      // number (the minimum weighed), null (it could not be read, R50), or
+      // absent (an alert raised before partial buys: the original wording).
+      // ⚠ R25: DRAFT copy for Ethan's review.
+      if (ctx && "minimum_usd" in ctx) {
+        const min = ctxNum(ctx, "minimum_usd");
+        return {
+          title: "Auto-Buy skipped — insufficient funds",
+          message:
+            (min != null
+              ? `There wasn't enough to buy even ${ex}'s ${fmtUsd2(min)} minimum (checked ${checked}), so the ${fmtUsd2(ctxNum(ctx, "intended_buy_usd"))} buy was skipped. `
+              : `There wasn't enough for the ${fmtUsd2(ctxNum(ctx, "intended_buy_usd"))} buy (checked ${checked}), and ${ex}'s minimum couldn't be read, so no smaller buy was placed. `) +
+            `Add funds or adjust your currency preference.` +
+            (kraken ? " USDC isn't used for Kraken buys." : ""),
+          icon,
+        };
+      }
       return {
         title: "Auto-Buy skipped — insufficient funds",
         message:
@@ -211,7 +230,9 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         title: `Buy skipped: below ${ex}'s minimum`,
         message:
           `Auto-Buy skipped a ${fmtUsd2(usd)} buy because ${min != null ? `${ex}'s minimum is about ${fmtUsd2(min)}` : `it is below ${ex}'s minimum`}. ` +
-          `Buys are never rounded up. To buy in this zone, raise your base buy or this zone's multiplier.`,
+          // powerlaw-dca: the tiers are fixed, so the base is the only lever.
+          // ⚠ R25: DRAFT copy for Ethan's review.
+          `Buys are never rounded up. To buy at this tier, raise your base buy.`,
         icon,
       };
     }
@@ -230,8 +251,60 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       return {
         title: `Low funds on ${ex}`,
         message:
-          `${fmtUsd2(usd)} USD covers ${n ?? "fewer than 2"} of your next buys (${fmtUsd2(next)} each at the current zone). ` +
+          // ⚠ R25: "today's tier" is DRAFT copy (powerlaw-dca).
+          `${fmtUsd2(usd)} USD covers ${n ?? "fewer than 2"} of your next buys (${fmtUsd2(next)} each at today's tier). ` +
           `Add USD to ${ex}, or raise your recurring deposit, to keep Auto-Buy buying. USDC isn't used for ${ex} buys.`,
+        icon,
+      };
+    }
+    // ── powerlaw-dca. ⚠ R25: all three are DRAFT copy for Ethan's review. ──
+    case "AUTOBUY_NOT_ENTITLED":
+      // Capture review item 6: the page notice's own title and body.
+      return {
+        title: MEMBERSHIP_INACTIVE_TITLE,
+        message: membershipInactiveBody(ctxStr(ctx, "reason")) ?? "This node's membership is inactive, so a scheduled buy was skipped.",
+        icon,
+      };
+    case "AUTOBUY_PRICE_UNAVAILABLE": {
+      const limitMs = ctxNum(ctx, "limit_ms");
+      const limit = limitMs != null ? `${Math.round(limitMs / 60_000)} minutes` : "few minutes";
+      const err = ctxStr(ctx, "error");
+      return {
+        title: "Buy waiting: no Bitcoin price",
+        message:
+          `A scheduled buy is due, but no Bitcoin price has been fetched in the last ${limit}` +
+          `${err ? ` (last error: ${err})` : ""}. ` +
+          `The buy waits and is tried again until a price arrives.`,
+        icon,
+      };
+    }
+    case "AUTOBUY_CAP_HIT": {
+      const usd = fmtUsd2(ctxNum(ctx, "intended_buy_usd"));
+      const m = ctxNum(ctx, "multiplier");
+      const at = m != null ? ` at ${m}×` : "";
+      const which = ctxStr(ctx, "cap") === "single"
+        ? "it is over the single-buy limit"
+        : "it would go over a 7-day or 30-day spending limit";
+      return {
+        title: "Buy skipped: over a spending limit",
+        message:
+          `A ${usd} buy${at} was skipped because ${which}. ` +
+          `A buy over a limit is skipped, not reduced. To stay under the limits, lower your base buy.`,
+        icon,
+      };
+    }
+    case "AUTOBUY_PARTIAL_BUY": {
+      // powerlaw-dca R45: "bought $X of $Y; $Z short", Z = Y − X, all to the
+      // cent. The API sends ordered, intended and short; nothing is recomputed.
+      // ⚠ R25: DRAFT copy (title and the sentence after the money text).
+      const available = ctxNum(ctx, "available_usd");
+      const currency = ctxStr(ctx, "currency") ?? "";
+      return {
+        title: "Partial buy: funds were short",
+        message:
+          `Auto-Buy bought ${fmtUsd2(ctxNum(ctx, "ordered_usd"))} of ${fmtUsd2(ctxNum(ctx, "intended_buy_usd"))}; ${fmtUsd2(ctxNum(ctx, "short_usd"))} short. ` +
+          (available != null ? `Your ${ex} ${currency ? `${currency} ` : ""}balance was ${fmtUsd2(available)}. ` : "") +
+          `Add funds to buy the full amount next time.`,
         icon,
       };
     }

@@ -299,22 +299,6 @@ export const api = {
   },
   adminGetSwap: (id: string) => apiFetch<SwapDetailResponse>(`/api/admin/swaps/${id}`),
 
-  // Valuation manual inputs (treasury-only)
-  getValuationDay: (date: string) =>
-    apiFetch<DayValues>(`/api/valuation/manual/day?date=${encodeURIComponent(date)}`),
-
-  getValuationCalendar: (from: string, to: string) =>
-    apiFetch<CalendarSummary>(`/api/valuation/manual/calendar?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
-
-  submitValuationDay: (req: DaySubmitRequest) =>
-    apiFetch<DaySubmitResponse>("/api/valuation/manual", { method: "POST", body: JSON.stringify(req) }),
-
-  refreshValuationWorker: () =>
-    apiFetch<{ ok: boolean; worker_status?: number; worker_error?: string | null }>(
-      "/api/valuation/refresh-worker",
-      { method: "POST" },
-    ),
-
   // ─── Coinbase Auto-Buy ───────────────────────────────────────────────
   getAutoBuyStatus: () =>
     apiFetch<AutoBuyStatus>("/api/autobuy/status"),
@@ -342,15 +326,22 @@ export const api = {
     );
   },
 
+  // powerlaw-dca R13: the tiers are fixed, so the body carries no multipliers;
+  // the API refuses one that does with 400 `multipliers_fixed`.
   patchAutoBuyConfig: (body: {
     base_unit_usd?: number;
     frequency?: AutoBuyConfig["frequency"];
-    zone_multipliers?: AutoBuyZoneMultipliers;
     currency_preference?: CurrencyPreference;
     sweep_day_of_week?: number;
     whitelist_confirmed?: boolean;
   }) =>
-    apiFetch<{ ok: true; config: unknown }>("/api/autobuy/config", {
+    apiFetch<{
+      ok: true;
+      config: unknown;
+      /** Would 3× the base exceed a cap at this pace? null when not. */
+      cap_warning: AutoBuyCapWarning | null;
+      minimum_warning?: KrakenMinimumWarning | null;
+    }>("/api/autobuy/config", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -413,21 +404,10 @@ export const api = {
   verifyKrakenCredentials: () =>
     apiFetch<KrakenCredentialsVerified>("/api/autobuy/kraken/credentials/verify", { method: "POST" }),
 
-  getValuationCurrent: () =>
-    apiFetch<ValuationCurrent>("/api/valuation/current"),
-
-  getValuationHistory: (opts?: { since?: string; until?: string }) => {
-    const qs = new URLSearchParams();
-    if (opts?.since) qs.set("since", opts.since);
-    if (opts?.until) qs.set("until", opts.until);
-    const q = qs.toString();
-    return apiFetch<{ series: Array<{ date: string; z_score: number; zone: string; price_usd?: number }> }>(
-      `/api/valuation/history${q ? `?${q}` : ""}`,
-    );
-  },
-
-  getValuationInputs: () =>
-    apiFetch<ValuationInputsResponse>("/api/valuation/inputs"),
+  // powerlaw-dca S4: the model's A, B and tiers, and today's figures. The web
+  // holds no copy of any of them; every surface that needs one reads this.
+  getAutoBuyModel: () =>
+    apiFetch<AutoBuyModel>("/api/autobuy/model"),
 };
 
 // ─── Shared helpers ───────────────────────────────────────────────────────
@@ -1444,69 +1424,65 @@ export function normalizeContactPubkey(input: string): string | null {
 }
 
 
-// ─── Valuation manual input types (treasury-only) ─────────────────────────
-
-export type ManualMetricKey =
-  | "mvrv"
-  | "puell"
-  | "sopr"
-  | "reserve_risk"
-  | "nvt"
-  | "hash_ribbons"
-  | "difficulty_ribbon"
-  | "miner_outflows"
-  | "hodl_waves";
-
-export interface DayMetricStatus {
-  value: number | null;
-  submitted_at: number | null;
-  worker_sync_status: "pending" | "confirmed" | "failed" | null;
-}
-
-export interface DayValues {
-  date: string;
-  metrics: Record<ManualMetricKey, DayMetricStatus>;
-}
-
-export interface CalendarSummary {
-  from: string;
-  to: string;
-  days: Record<string, { filled: number; total: number }>;
-}
-
-export interface DaySubmitRequest {
-  date: string;
-  values?: Partial<Record<ManualMetricKey, number>>;
-  delete?: ManualMetricKey[];
-}
-
-export interface DaySubmitResponse {
-  ok: boolean;
-  date: string;
-  submitted_at: string;
-  local_saved?: boolean;
-  worker_error?: string | null;
-  worker_status?: number;
-}
-
 // ─── Coinbase Auto-Buy ─────────────────────────────────────────────────
 
-export type AutoBuyZoneMultipliers = {
-  extreme_buy: number;
-  undervalued: number;
-  fair_value: number;
-  elevated: number;
-  overvalued: number;
-  extreme_sell: number;
+export type CurrencyPreference = "usd_only" | "usdc_only" | "usd_preferred" | "usdc_preferred";
+
+/**
+ * powerlaw-dca R4/R21: would buys at the largest tier exceed a cap at this
+ * pace? `multiplier` is the tier the API assumed (3×); each entry is one cap
+ * that `buys` buys at that tier would go over. Advisory: the caps themselves
+ * skip the buy.
+ */
+export type AutoBuyCapWarning = {
+  multiplier: number;
+  exceeded: Array<{ cap: "single" | "7d" | "30d"; cap_usd: number; spend_usd: number; buys: number }>;
 };
 
-export type CurrencyPreference = "usd_only" | "usdc_only" | "usd_preferred" | "usdc_preferred";
+/**
+ * powerlaw-dca R16: the entitlement gate's state. Buys run only while the node
+ * holds a full-scope token. `expires_at` is in MILLISECONDS.
+ */
+export type AutoBuyEntitlement =
+  | { entitled: true; scope: "full"; expires_at: number }
+  | {
+      entitled: false;
+      reason: "no_token" | "payment_scope" | "expired";
+      scope: "full" | "payment" | null;
+      expires_at: number | null;
+    };
+
+/** One fixed tier: ratio in [from, below); `below` null for the last. */
+export type AutoBuyTier = { from: number; below: number | null; multiplier: number };
+
+/** GET /api/autobuy/model (powerlaw-dca S4). */
+export type AutoBuyModel = {
+  model: {
+    a: number;
+    b: number;
+    genesis_date: string;
+    days_per_year: number;
+    spot_max_age_minutes: number;
+  };
+  tiers: AutoBuyTier[];
+  today: {
+    date_utc: string;
+    fair_value_usd: number;
+    /** Today's dollar price at each tier boundary. */
+    thresholds: Array<{ ratio: number; price_usd: number }>;
+    /** `fetched_at` and `age_ms` in milliseconds. */
+    spot: { usd: number | null; fetched_at: number | null; age_ms: number | null; usable: boolean };
+    /** null without a usable spot price, as are the two below. */
+    ratio: number | null;
+    multiplier: number | null;
+    next_buy_usd: number | null;
+  };
+};
 
 export type AutoBuyConfig = {
   enabled: boolean;
   base_unit_usd: number;
   frequency: "daily" | "weekly" | "biweekly" | "monthly";
-  zone_multipliers: AutoBuyZoneMultipliers;
   currency_preference: CurrencyPreference;
   withdraw_address: string;
   withdraw_address_whitelisted_at: number | null;
@@ -1523,6 +1499,8 @@ export type AutoBuyConfig = {
    * from this, never from a web constant. Absent from an API older than P6.
    */
   hold_seconds?: number;
+  /** powerlaw-dca R4/R21; null when no cap would be exceeded. */
+  cap_warning: AutoBuyCapWarning | null;
 };
 
 export type AutoBuyCredentialsInfo = {
@@ -1587,7 +1565,7 @@ export type KrakenFundsCoverage = {
   usd_available: number;
   next_buy_usd: number;
   multiplier: number;
-  /** null when the current zone buys nothing. */
+  /** null when today's tier buys nothing. */
   buys_covered: number | null;
   read_at: number;
   stale: boolean;
@@ -1596,9 +1574,18 @@ export type KrakenFundsCoverage = {
 export type AutoBuyRun = {
   id: number;
   scheduled_for: number;
-  z_score: number | null;
-  zone: string | null;
+  /** The tier's multiplier (powerlaw-dca); a zone multiplier on older rows. */
   multiplier: number | null;
+  /**
+   * The decision behind the run (powerlaw-dca R10, R14). NULL on rows written
+   * before the release and on rows with no decision; never computed after the
+   * fact.
+   */
+  decision_price_usd: number | null;
+  model_a: number | null;
+  model_b: number | null;
+  fair_value_usd: number | null;
+  ratio: number | null;
   base_unit_usd: number | null;
   intended_buy_usd: number | null;
   status: string;
@@ -1631,11 +1618,11 @@ export type AutoBuyRun = {
  * Unclaimed passed-over intervals and what buying them would cost.
  *
  * ⚠ Every amount here is an ESTIMATE AT DISPLAY TIME — it depends on a
- * valuation that changes. POST /api/autobuy/catch-up re-derives and answers
+ * spot price that changes. POST /api/autobuy/catch-up re-derives and answers
  * 409 `catch_up_amount_changed` if the figures moved.
  *
- * `multiplier` / `zone` / `estimated_usd` / `fits_now` are null when the
- * valuation is unavailable: the count and the dates still stand.
+ * `multiplier` / `ratio` / `price_usd` / `estimated_usd` / `fits_now` are null
+ * without a usable spot price: the count and the dates still stand.
  */
 export type AutoBuyMissed = {
   intervals: number;
@@ -1643,8 +1630,10 @@ export type AutoBuyMissed = {
   oldest_slot: number;
   newest_slot: number;
   multiplier: number | null;
-  zone: string | null;
-  valuation_updated_at: string | null;
+  /** Spot ÷ fair value behind `multiplier`. */
+  ratio: number | null;
+  /** The spot price behind `multiplier`. */
+  price_usd: number | null;
   estimated_usd: number | null;
   /** The portion that fits the current rolling headroom. */
   fits_now: { intervals: number; estimated_usd: number } | null;
@@ -1678,8 +1667,10 @@ export type AutoBuyStatus = {
   kraken_credentials: KrakenCredentialsInfo | null;
   /** kraken-autobuy P5: null unless Kraken is active and a balance has been read. */
   balance_snapshot: KrakenBalanceSnapshot | null;
-  /** kraken-autobuy P5: null without a snapshot or a valuation. */
+  /** kraken-autobuy P5: null without a snapshot or a usable spot price. */
   funds: KrakenFundsCoverage | null;
+  /** powerlaw-dca R16: why Auto-Buy is or is not allowed to buy. */
+  entitlement: AutoBuyEntitlement;
   in_flight: AutoBuyRun[];
   recent: AutoBuyRun[];
   /**
@@ -1707,7 +1698,16 @@ export type AutoBuyAlertType =
   | "AUTOBUY_AUTH_FAILURE"
   | "AUTOBUY_RATE_LIMITED"
   | "AUTOBUY_ORDER_FAILED"
-  | "AUTOBUY_SWEEP_FAILED";
+  | "AUTOBUY_SWEEP_FAILED"
+  | "AUTOBUY_BUY_BELOW_MINIMUM"
+  | "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"
+  | "AUTOBUY_LOW_FUNDS"
+  // powerlaw-dca
+  | "AUTOBUY_NOT_ENTITLED"
+  | "AUTOBUY_PRICE_UNAVAILABLE"
+  | "AUTOBUY_CAP_HIT"
+  // powerlaw-dca R32 follow-up (R38)
+  | "AUTOBUY_PARTIAL_BUY";
 
 export type AutoBuyAlert = {
   id: number;
@@ -1727,39 +1727,6 @@ export type AutoBuyAlertBadge = {
   active_count: number;
   highest_severity: "warning" | "critical" | null;
 };
-
-export type ValuationZone = "extreme_buy" | "undervalued" | "fair_value" | "elevated" | "overvalued" | "extreme_sell";
-
-export type ValuationDistributionStats = {
-  mean: number;
-  std_dev: number;
-  min_z: number;
-  max_z: number;
-  min_z_date: string; // ISO yyyy-mm-dd
-  max_z_date: string;
-  n: number;
-};
-
-export type ValuationCurrent = {
-  z_score: number;
-  zone: ValuationZone;
-  updated_at: string;
-  price_usd?: number;
-  // Populated after the first cron run with ≥1 historical datapoint. Drives
-  // the Distribution Statistics panel + historical percentile hero card.
-  stats?: ValuationDistributionStats;
-};
-
-export type ValuationInput = {
-  value: number | null;
-  z: number | null;
-  weight: number;
-  updated_at: string | null;
-  category?: string;
-  source?: string;
-};
-
-export type ValuationInputsResponse = Record<string, ValuationInput>;
 
 // ─── Drive-mode P3: automatic-transfer settings (appended at the end of the
 //     file, away from other arcs' hunks). Read-only except the settings PATCH,

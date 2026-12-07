@@ -1,3 +1,4 @@
+// guards: integrity
 // kraken-autobuy P2, migrations 084–088 (Slice 1 spec §3 P2; rulings S1–S4).
 //
 //   084 autobuy_config.provider     085 autobuy_runs.provider
@@ -179,7 +180,8 @@ describe("migrations 084–088 (kraken-autobuy P2)", () => {
     for (const t of PROVIDER_TABLES) {
       const after = dump(db, t);
       expect(after.map((r) => r.provider), t).toEqual(before[t].map(() => "coinbase"));
-      expect(after.map(({ provider, ...rest }) => rest), t).toEqual(before[t]);
+      // Later migrations (090 on) may add columns; every column the row had at 083 is unchanged.
+      expect(after.map((r, i) => Object.fromEntries(Object.keys(before[t][i]).map((k) => [k, r[k]]))), t).toEqual(before[t]);
     }
     expect(dump(db, "coinbase_credentials")).toEqual(before.coinbase_credentials);
     // 001–083 were not re-run; 084–088 were applied once each.
@@ -311,7 +313,8 @@ describe("migration 089 (kraken-autobuy P3)", () => {
     expect(dump(db, "autobuy_balance_snapshot")).toEqual(before.snap);
     const after = applied(db);
     expect(after.slice(0, before.applied.length)).toEqual(before.applied);
-    expect(after.slice(before.applied.length).map((r) => r.id)).toEqual([NONCE_FILE]);
+    // Later migrations (090 on) may follow; 089 comes first (as M2 does for 084–088).
+    expect(after.slice(before.applied.length, before.applied.length + 1).map((r) => r.id)).toEqual([NONCE_FILE]);
     upgraded.runMigrations();
     expect(applied(db)).toEqual(after);
   });

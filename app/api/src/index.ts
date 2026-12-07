@@ -79,21 +79,16 @@ import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
-import {
-  MANUAL_METRIC_KEYS,
-  recordCalendarSubmission,
-  listValuesForDay,
-  summarizeDateRange,
-  updateSyncStatus,
-  listLatestPerMetric,
-  type ManualMetricKey,
-} from "./valuation/manualInputStore";
-import { postManualInputToWorker, postRefreshToWorker } from "./valuation/workerClient";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, parseZoneMultiplier } from "./autoBuy/scheduler";
-import { fundsCoverage, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision } from "./autoBuy/scheduler";
+import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
+import { entitlementOf } from "./autoBuy/entitlement";
+import {
+  DAYS_PER_YEAR, GENESIS_DATE, LARGEST_MULTIPLIER, POWER_LAW_A, POWER_LAW_B, SPOT_MAX_AGE_MS, TIERS,
+  fairValueUsd, tierForRatio, usableSpotUsd,
+} from "./autoBuy/powerLaw";
 import {
   getActiveAlerts,
   getAlertHistory,
@@ -123,12 +118,25 @@ function krakenFailureDetail(f: KrakenFailure): string {
 
 /** The setup-time STOP 2 warning for the node's current settings (D-P4-13): live, never stored. */
 async function krakenMinimumWarning(): Promise<MinimumWarning | null> {
-  const cfg = db.prepare(`SELECT base_unit_usd, zone_multipliers FROM autobuy_config WHERE id = 1`).get() as
-    | { base_unit_usd: number; zone_multipliers: string }
+  const cfg = db.prepare(`SELECT base_unit_usd FROM autobuy_config WHERE id = 1`).get() as
+    | { base_unit_usd: number }
     | undefined;
   if (!cfg) return null;
-  const val = await getCurrent();
-  return minimumBuyWarning(cfg.base_unit_usd, cfg.zone_multipliers, val.ok ? val.value.price_usd : null);
+  // powerlaw-dca R6: the decision price, not the Worker's valuation price.
+  return minimumBuyWarning(cfg.base_unit_usd, usableSpotUsd(getBtcUsd()));
+}
+
+/**
+ * The run columns the status and history routes serve (powerlaw-dca R10, R24):
+ * the tier in `multiplier`, and the decision behind it. `z_score` and `zone`
+ * are no longer served; the columns stay in the database (S7).
+ */
+const RUN_DECISION_SELECT = "multiplier, decision_price_usd, model_a, model_b, fair_value_usd, ratio";
+
+/** The config row as the API serves it: everything but the fixed multipliers (R24). */
+function serveConfigRow<T extends Record<string, unknown>>(row: T): Omit<T, "zone_multipliers"> {
+  const { zone_multipliers: _fixed, ...rest } = row;
+  return rest;
 }
 
 /**
@@ -144,55 +152,6 @@ function applyKrakenAddress(resolution: AddressResolution): void {
   if (activeProvider(db) === "kraken") {
     db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
       .run(matched ? Math.floor(Date.now() / 1000) : null);
-  }
-}
-import {
-  getCurrent,
-  getHistory,
-  getInputs,
-  type ValuationFetchError,
-} from "./autoBuy/valuationClient";
-
-// Maps a ValuationFetchError to an appropriate HTTP status + body shape
-// for the /api/valuation/* routes. Each Worker-side failure mode gets a
-// distinct status so the frontend can render a tailored message
-// ("subscription tier insufficient" vs "Worker unreachable" vs "not
-// subscribed") instead of the generic "valuation_unavailable" that
-// every cause used to collapse to. Body shape: { error: <kind>,
-// detail?: string } — error code matches the union discriminator
-// 1:1 so the frontend can switch on it directly.
-function mapValuationErrorToHttp(error: ValuationFetchError): {
-  status: number;
-  body: { error: string; detail?: string };
-} {
-  switch (error.kind) {
-    case "scope_insufficient":
-      // 403 — token authenticated but doesn't cover this endpoint's
-      // required scope. Member's subscription tier is below `current`.
-      return { status: 403, body: { error: "scope_insufficient" } };
-    case "auth_missing":
-      // 401 — no Bearer at all. Most likely the node never completed
-      // its first token refresh (no subscription row on treasury, or
-      // treasury was unreachable at every refresh attempt so far).
-      return { status: 401, body: { error: "auth_missing" } };
-    case "auth_invalid":
-      // 401 — token present but failed validation. Transient forms
-      // (expired/bad_signature) self-heal via workerFetch's retry;
-      // a persistent surface means the token is structurally wrong.
-      return { status: 401, body: { error: "auth_invalid", detail: error.detail } };
-    case "upstream_error":
-      // 502 — Worker reached us but its upstream (Coinbase, etc.)
-      // failed. Distinguishes "Worker broken" from "Worker unreachable".
-      return {
-        status: 502,
-        body: { error: "upstream_error", detail: `Worker returned ${error.status}` },
-      };
-    case "worker_unreachable":
-      // 503 — couldn't talk to the Worker at all (DNS, timeout, etc.).
-      return { status: 503, body: { error: "worker_unreachable", detail: error.detail } };
-    case "worker_not_configured":
-      // 503 — operator hasn't set COINBASE_WORKER_URL on this node.
-      return { status: 503, body: { error: "worker_not_configured" } };
   }
 }
 import {
@@ -1850,259 +1809,6 @@ async function dispatchRequest(
     return;
   }
 
-  if (req.method === "POST" && req.url === "/api/valuation/manual") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    if (!ENV.valuationWorkerUrl || !ENV.valuationSubmitHmac) {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_worker_not_configured" }));
-      return;
-    }
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", async () => {
-      try {
-        const parsed = JSON.parse(body || "{}");
-
-        // ── Calendar mode: parsed.date present → upsert/delete for that date ──
-        if (parsed?.date && typeof parsed.date === "string") {
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(parsed.date)) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "invalid_date_format" }));
-            return;
-          }
-          // Reject future dates
-          const todayUtc = new Date().toISOString().slice(0, 10);
-          if (parsed.date > todayUtc) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "future_date_not_allowed" }));
-            return;
-          }
-
-          const upserts: Partial<Record<ManualMetricKey, number>> = {};
-          if (parsed.values && typeof parsed.values === "object") {
-            for (const k of MANUAL_METRIC_KEYS) {
-              const v = parsed.values[k];
-              if (v === undefined) continue;
-              if (typeof v !== "number" || !Number.isFinite(v)) {
-                res.writeHead(400, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ error: `invalid_value_for_${k}` }));
-                return;
-              }
-              upserts[k] = v;
-            }
-          }
-          const deletes: ManualMetricKey[] = [];
-          if (Array.isArray(parsed.delete)) {
-            for (const k of parsed.delete) {
-              if (!MANUAL_METRIC_KEYS.includes(k as ManualMetricKey)) {
-                res.writeHead(400, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ error: `invalid_delete_key_${k}` }));
-                return;
-              }
-              deletes.push(k as ManualMetricKey);
-            }
-          }
-          if (Object.keys(upserts).length === 0 && deletes.length === 0) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "values_or_delete_required" }));
-            return;
-          }
-
-          const submittedAtISO = new Date().toISOString();
-          const submittedAtUnix = Math.floor(Date.parse(submittedAtISO) / 1000);
-
-          // 1. Local audit row(s)
-          const record = recordCalendarSubmission(db, parsed.date, upserts, deletes, submittedAtUnix);
-
-          // 2. Forward to Worker (unified shape)
-          const workerResult = await postManualInputToWorker(
-            ENV.valuationWorkerUrl,
-            ENV.valuationSubmitHmac,
-            { submitted_at: submittedAtISO, date: parsed.date, values: upserts, delete: deletes },
-          );
-
-          // 3. Update sync status only on value rows. Tombstone rows keep their
-          //    `worker_sync_error='deleted'` sentinel intact — that sentinel is what
-          //    listValuesForDay and summarizeDateRange use to skip them.
-          if (record.valueIds.length > 0) {
-            updateSyncStatus(
-              db,
-              record.valueIds,
-              workerResult.ok ? "confirmed" : "failed",
-              workerResult.ok ? undefined : `status=${workerResult.status} error=${workerResult.error ?? ""}`,
-            );
-          }
-
-          if (workerResult.ok) {
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, date: parsed.date, submitted_at: submittedAtISO }));
-          } else {
-            res.writeHead(207, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({
-              ok: false,
-              date: parsed.date,
-              local_saved: true,
-              submitted_at: submittedAtISO,
-              worker_error: workerResult.error ?? null,
-              worker_status: workerResult.status,
-            }));
-          }
-          return;
-        }
-
-        // ── No date: refused. The undated shape (every metric, appended at
-        //    "now") had no caller and was removed (code-audit-2 F07); the
-        //    web sends a date on every submission (submitValuationDay). ──
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "date_required" }));
-      } catch (err: any) {
-        console.error("[valuation-manual]", err);
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "internal_error" }));
-      }
-    });
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/valuation/refresh-worker") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    if (!ENV.valuationWorkerUrl || !ENV.valuationSubmitHmac) {
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_worker_not_configured" }));
-      return;
-    }
-    try {
-      const result = await postRefreshToWorker(ENV.valuationWorkerUrl, ENV.valuationSubmitHmac);
-      if (result.ok) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true }));
-      } else {
-        res.writeHead(502, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, worker_status: result.status, worker_error: result.error ?? null }));
-      }
-    } catch (err) {
-      console.error("[valuation-refresh-worker]", err instanceof Error ? err.message : err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/manual/status") {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const rows = listLatestPerMetric(db);
-      const byKey = new Map(rows.map((r) => [r.metric_key, r]));
-      const response = MANUAL_METRIC_KEYS.map((key) => {
-        const row = byKey.get(key);
-        return row ? {
-          metric_key: key,
-          value: row.value,
-          submitted_at: row.submitted_at,
-          worker_sync_status: row.worker_sync_status,
-          worker_sync_error: row.worker_sync_error,
-          worker_sync_at: row.worker_sync_at,
-        } : {
-          metric_key: key,
-          value: null,
-          submitted_at: null,
-          worker_sync_status: null,
-          worker_sync_error: null,
-          worker_sync_at: null,
-        };
-      });
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ metrics: response }));
-    } catch (err: any) {
-      console.error("[valuation-manual-status]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/manual/day")) {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const u = new URL(req.url, "http://localhost");
-      const date = u.searchParams.get("date");
-      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_or_missing_date" }));
-        return;
-      }
-      const rows = listValuesForDay(db, date);
-      const metrics: Record<string, unknown> = {};
-      for (const k of MANUAL_METRIC_KEYS) {
-        const r = rows[k];
-        metrics[k] = r ? {
-          value: r.value,
-          submitted_at: r.submitted_at,
-          worker_sync_status: r.worker_sync_status,
-        } : { value: null, submitted_at: null, worker_sync_status: null };
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ date, metrics }));
-    } catch (err: any) {
-      console.error("[valuation-manual:day]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/manual/calendar")) {
-    const node = getNodeInfo();
-    try { assertTreasury(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const u = new URL(req.url, "http://localhost");
-      const from = u.searchParams.get("from");
-      const to = u.searchParams.get("to");
-      if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_from" }));
-        return;
-      }
-      if (!to || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "invalid_to" }));
-        return;
-      }
-      const days = summarizeDateRange(db, from, to);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ from, to, days }));
-    } catch (err: any) {
-      console.error("[valuation-manual:calendar]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
-    return;
-  }
-
   // Commodity prices proxied from Cloudflare Worker (KV-cached).
   // Worker-side: subscriber-base scope — any valid Bearer accepted.
   if (req.method === "GET" && req.url === "/api/commodity-prices") {
@@ -2172,7 +1878,7 @@ async function dispatchRequest(
   }
 
   // Daybreak member read proxied from the Cloudflare Worker (spec §3.4.2).
-  // Worker-side: subscriber-base scope. Guarded the way the valuation reads
+  // Worker-side: subscriber-base scope. Guarded the way the former valuation reads
   // are (assertNonEmpty). Unlike the two proxies above, it KEEPS the Worker's
   // rejection reason — see daybreak/editionClient.ts. No cache.
   // The node-role 403 answers with a code, not assertNonEmpty's sentence
@@ -4615,9 +4321,11 @@ async function dispatchRequest(
         // amount_changed is the replay-ish case and gets 409; every other
         // refusal is a precondition the member can act on, so 409 would
         // misdescribe it. 503 for a dependency that is simply not answering.
+        // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
           result.code === "amount_changed" ? 409
-          : result.code === "valuation_unavailable" || result.code === "account_check_failed" ? 503
+          : result.code === "not_entitled" ? 403
+          : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
           : 400;
         res.writeHead(status, { "Content-Type": "application/json" });
@@ -4631,7 +4339,7 @@ async function dispatchRequest(
           ...(result.actual ? { actual: result.actual } : {}),
           ...(result.cap ? { cap: result.cap } : {}),
           ...(result.funds ? { funds: result.funds } : {}),
-          ...(result.staleness ? { staleness: result.staleness } : {}),
+          ...(result.price ? { price: result.price } : {}),
         }));
       } catch (err: any) {
         console.error("[autobuy-catch-up]", err);
@@ -5023,18 +4731,18 @@ async function dispatchRequest(
       // Each run carries its provider and hold end (kraken-autobuy ruling S2):
       // the hold depends on the provider, so the web never computes it.
       const next = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, status, filled_at, provider
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, intended_buy_usd, status, filled_at, provider
          FROM autobuy_runs WHERE status IN ('scheduled','buy_placed','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')
          ORDER BY scheduled_for ASC LIMIT 10`,
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       const recent = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, intended_buy_usd, filled_btc, filled_usd,
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, intended_buy_usd, filled_btc, filled_usd,
                 status, filled_at, withdraw_txid, error_code, error_message, currencies_checked, currency_used, provider
          FROM autobuy_runs ORDER BY id DESC LIMIT 20`,
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       // Unclaimed passed-over intervals, and what buying them would cost.
       // NULL when there are none — the UI renders nothing at all in that case
-      // (spec §4 A1: no empty state, no "0 missed"). A valuation failure
+      // (spec §4 A1: no empty state, no "0 missed"). No usable spot price
       // degrades this to counts and dates rather than removing it.
       //
       // ⚠ A THROW IS NOT "NOTHING MISSED". This catch used to set `missed =
@@ -5057,7 +4765,7 @@ async function dispatchRequest(
         console.warn("[autobuy-status] computeMissedSummary failed:", err);
       }
       // kraken-autobuy P5 (S3, G11, D-P5-5): the persisted balance snapshot and
-      // "buys left", from the DATABASE and the cached valuation only. This poll
+      // "buys left", from the DATABASE and the cached spot price only. This poll
       // must never call the exchange (a call-counting test pins zero). Both come
       // from fundsCoverage, the function the low-funds warning uses.
       let balanceSnapshot: (ReturnType<typeof readKrakenSnapshot> & { stale: boolean }) | null = null;
@@ -5067,8 +4775,8 @@ async function dispatchRequest(
         const nowS = Math.floor(Date.now() / 1000);
         if (snap) {
           balanceSnapshot = { ...snap, stale: isSnapshotStale(snap, nowS) };
-          const val = await getCurrent();
-          if (val.ok) funds = fundsCoverage(snap, cfg.base_unit_usd, parseZoneMultiplier(cfg.zone_multipliers, val.value.zone), nowS);
+          const d = currentDecision();
+          if (d) funds = fundsCoverage(snap, cfg.base_unit_usd, d.multiplier, nowS);
         }
       }
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -5077,7 +4785,6 @@ async function dispatchRequest(
           enabled: cfg.enabled === 1,
           base_unit_usd: cfg.base_unit_usd,
           frequency: cfg.frequency,
-          zone_multipliers: JSON.parse(cfg.zone_multipliers),
           currency_preference: cfg.currency_preference,
           withdraw_address: cfg.withdraw_address,
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
@@ -5090,7 +4797,12 @@ async function dispatchRequest(
           // The active exchange's post-fill withdrawal hold (P6, D-P6-2): the
           // web words "72-hour" or "7-day" from it and never mirrors a constant.
           hold_seconds: holdSecondsFor(activeProvider(db)),
+          // powerlaw-dca R4/R21: would 3× the base exceed a cap at this pace?
+          cap_warning: caps.capWarning(cfg.base_unit_usd, cfg.frequency, LARGEST_MULTIPLIER),
         } : null,
+        // powerlaw-dca R16: the entitlement gate's state, so a lapsed member
+        // sees why Auto-Buy has stopped buying. Read locally, no network call.
+        entitlement: entitlementOf(db, Date.now()),
         credentials: creds ? {
           key_name: creds.key_name,
           connected_at: creds.connected_at,
@@ -5110,6 +4822,54 @@ async function dispatchRequest(
       }));
     } catch (err: any) {
       console.error("[autobuy-status]", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal_error" }));
+    }
+    return;
+  }
+
+  // powerlaw-dca S4: the one read route for the model. The web reads A, B and
+  // the tiers from here for the Auto-Buy page and the Charts trend, and holds
+  // no copy. Any role (the constants ship in every release); reads the spot
+  // cache and the config only — never the Worker, never an exchange.
+  if (req.method === "GET" && req.url === "/api/autobuy/model") {
+    const node = getNodeInfo();
+    try { assertNonEmpty(node?.node_role); } catch (err: any) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err?.message }));
+      return;
+    }
+    try {
+      const nowMs = Date.now();
+      const fv = fairValueUsd(nowMs);
+      const rate = getBtcUsd(nowMs);
+      const spot = usableSpotUsd(rate);
+      const ratio = spot === null ? null : spot / fv;
+      const tier = ratio === null ? null : tierForRatio(ratio);
+      const cfg = db.prepare(`SELECT base_unit_usd FROM autobuy_config WHERE id = 1`).get() as { base_unit_usd: number } | undefined;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        model: {
+          a: POWER_LAW_A,
+          b: POWER_LAW_B,
+          genesis_date: GENESIS_DATE,
+          days_per_year: DAYS_PER_YEAR,
+          spot_max_age_minutes: SPOT_MAX_AGE_MS / 60_000,
+        },
+        tiers: TIERS.map((t) => ({ from: t.from, below: t.below, multiplier: t.multiplier })),
+        today: {
+          date_utc: new Date(nowMs).toISOString().slice(0, 10),
+          fair_value_usd: fv,
+          // Today's dollar threshold for each tier boundary (spec §7).
+          thresholds: TIERS.filter((t) => t.from > 0).map((t) => ({ ratio: t.from, price_usd: t.from * fv })),
+          spot: { usd: rate.usd, fetched_at: rate.fetched_at, age_ms: rate.age_ms, usable: spot !== null },
+          ratio,
+          multiplier: tier,
+          next_buy_usd: tier === null || !cfg ? null : intendedBuyUsd(cfg.base_unit_usd, tier),
+        },
+      }));
+    } catch (err: any) {
+      console.error("[autobuy-model]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "internal_error" }));
     }
@@ -5136,7 +4896,7 @@ async function dispatchRequest(
       }
       params.push(limit, offset);
       const rows = (db.prepare(
-        `SELECT id, scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
+        `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, base_unit_usd, intended_buy_usd,
                 status, coinbase_order_id, filled_btc, filled_usd, filled_at,
                 withdraw_txid, error_code, error_message, currencies_checked, currency_used,
                 created_at, updated_at, provider
@@ -5270,6 +5030,14 @@ async function dispatchRequest(
         const updates: string[] = [];
         const params: Array<string | number> = [];
 
+        // powerlaw-dca R13: the tiers are fixed (Q4). Any attempt to set
+        // multipliers is refused before any field is validated or written.
+        if (parsed && typeof parsed === "object" && ["zone_multipliers", "multipliers", "tiers"].some((k) => k in parsed)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "multipliers_fixed" }));
+          return;
+        }
+
         if (parsed.base_unit_usd !== undefined) {
           const n = Number(parsed.base_unit_usd);
           if (!Number.isFinite(n) || n <= 0) {
@@ -5294,24 +5062,6 @@ async function dispatchRequest(
           }
           updates.push("frequency = ?");
           params.push(parsed.frequency);
-        }
-        if (parsed.zone_multipliers !== undefined) {
-          const zm = parsed.zone_multipliers;
-          if (!zm || typeof zm !== "object") {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "invalid_zone_multipliers" }));
-            return;
-          }
-          const required = ["extreme_buy", "undervalued", "fair_value", "elevated", "overvalued", "extreme_sell"];
-          for (const k of required) {
-            if (typeof zm[k] !== "number" || !Number.isFinite(zm[k]) || zm[k] < 0) {
-              res.writeHead(400, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ error: `invalid_zone_multiplier:${k}` }));
-              return;
-            }
-          }
-          updates.push("zone_multipliers = ?");
-          params.push(JSON.stringify(zm));
         }
         if (parsed.currency_preference !== undefined) {
           // Defense in depth alongside the DB CHECK constraint (migration 049).
@@ -5346,96 +5096,26 @@ async function dispatchRequest(
 
         params.push(1);
         db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
-        const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get();
+        const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get() as Record<string, unknown> & {
+          base_unit_usd: number; frequency: string;
+        };
         // kraken-autobuy P4d (D-P4-13): with Kraken active, the response also
         // says whether these settings can produce a buy below Kraken's minimum.
         const minimumWarning = activeProvider(db) === "kraken" ? await krakenMinimumWarning() : undefined;
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, config: cfg, ...(minimumWarning !== undefined ? { minimum_warning: minimumWarning } : {}) }));
+        res.end(JSON.stringify({
+          ok: true,
+          config: serveConfigRow(cfg),
+          // powerlaw-dca R4/R21: advisory; null when no cap would be exceeded.
+          cap_warning: caps.capWarning(cfg.base_unit_usd, cfg.frequency, LARGEST_MULTIPLIER),
+          ...(minimumWarning !== undefined ? { minimum_warning: minimumWarning } : {}),
+        }));
       } catch (err: any) {
         console.error("[autobuy-config-patch]", err);
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "internal_error" }));
       }
     });
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/current") {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const result = await getCurrent();
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-current]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url?.startsWith("/api/valuation/history")) {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const url = new URL(req.url, "http://localhost");
-      const since = url.searchParams.get("since") ?? undefined;
-      const until = url.searchParams.get("until") ?? undefined;
-      const result = await getHistory(since, until);
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-history]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
-    return;
-  }
-
-  if (req.method === "GET" && req.url === "/api/valuation/inputs") {
-    const node = getNodeInfo();
-    try { assertNonEmpty(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message }));
-      return;
-    }
-    try {
-      const result = await getInputs();
-      if (!result.ok) {
-        const mapped = mapValuationErrorToHttp(result.error);
-        res.writeHead(mapped.status, { "Content-Type": "application/json" });
-        res.end(JSON.stringify(mapped.body));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result.value));
-    } catch (err: any) {
-      console.error("[valuation-inputs]", err);
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "valuation_unavailable" }));
-    }
     return;
   }
 

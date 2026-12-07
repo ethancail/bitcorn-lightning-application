@@ -6,6 +6,7 @@ import {
   type KrakenAuth,
   type KrakenFailure,
 } from "./krakenClient";
+import { SMALLEST_BUYING_MULTIPLIER } from "./powerLaw";
 
 // Setting up a Kraken key (kraken-autobuy P4d): the checks the credential
 // routes run before storing a key, and the setup-time STOP 2 warning. Reads
@@ -109,7 +110,7 @@ export async function resolveKrakenWithdrawAddress(
 export interface MinimumWarning {
   /** True when the smallest buy the farm's settings can produce is below Kraken's minimum at this price. */
   below: boolean;
-  /** base × the smallest non-zero zone multiplier. */
+  /** base × the smallest tier that still buys (0.25×, powerlaw-dca spec §2). */
   smallest_buy_usd: number;
   /** max(costmin, ordermin × price), from public AssetPairs. */
   minimum_usd: number;
@@ -117,31 +118,20 @@ export interface MinimumWarning {
 }
 
 /**
- * The setup-time STOP 2 warning (ruling D-P4-13): is base × the smallest
- * non-zero multiplier below the pair's minimum at the current price? Computed
- * live for the response that asks; never stored, so GET /status makes no
- * Kraken call. Null when an input is unavailable (no price, no pair data, no
- * non-zero multiplier): the warning is advisory, and the buy-time skip still
- * applies.
+ * The setup-time STOP 2 warning (ruling D-P4-13): is base × the smallest tier
+ * that still buys (0.25×) below the pair's minimum at the current spot price
+ * (R6)? Computed live for the response that asks; never stored, so GET /status
+ * makes no Kraken call. Null when an input is unavailable (no usable price, no
+ * pair data): the warning is advisory, and the buy-time skip still applies.
  */
 export async function minimumBuyWarning(
   baseUnitUsd: number,
-  zoneMultipliersJson: string,
   priceUsd: number | null,
 ): Promise<MinimumWarning | null> {
   if (priceUsd === null || !Number.isFinite(priceUsd) || priceUsd <= 0) return null;
-  let multipliers: number[];
-  try {
-    multipliers = Object.values(JSON.parse(zoneMultipliersJson) as Record<string, unknown>)
-      .map(Number)
-      .filter((m) => Number.isFinite(m) && m > 0);
-  } catch {
-    return null;
-  }
-  if (multipliers.length === 0) return null;
   const pair = await krakenGetAssetPair();
   if (!pair.ok) return null;
-  const smallest = Math.round(baseUnitUsd * Math.min(...multipliers) * 100) / 100;
+  const smallest = Math.round(baseUnitUsd * SMALLEST_BUYING_MULTIPLIER * 100) / 100;
   const minimum = Math.max(pair.pair.costmin ?? 0, pair.pair.ordermin * priceUsd);
   return { below: smallest < minimum, smallest_buy_usd: smallest, minimum_usd: Math.round(minimum * 100) / 100, price_usd: priceUsd };
 }

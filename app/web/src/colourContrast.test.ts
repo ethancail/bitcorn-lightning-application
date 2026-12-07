@@ -90,8 +90,6 @@ function lum([r, g, b]: Rgb): number {
 }
 const ratio = (a: Rgb, b: Rgb) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 
-const read = (rel: string) => readFileSync(join(__dirname, rel), "utf8");
-const hexes = (src: string) => [...new Set(src.match(/#[0-9a-fA-F]{6}\b/g) ?? [])];
 
 type Pairing = { name: string; ratio: number; need: number };
 
@@ -149,19 +147,6 @@ export function pairings(file = join(__dirname, "styles.css")): Pairing[] {
     for (const f of ["--green", "--red"]) add(`${theme} toast word (--bg) on ${f}`, solid("--bg"), solid(f), 4.5);
     for (const t of Object.keys(T).filter((k) => k.startsWith("--chart-")))
       for (const s of ["--bg", "--bg-1"]) add(`${theme} ${t} as a mark on ${s}`, solid(t), S[s], 3);
-    // Valuation ramps, mixed toward --text (components/rampInk.ts).
-    const ramps = [...hexes(read("components/autoBuy/ValuationTab.tsx")), ...hexes(read("components/autoBuy/InputsTab.tsx")), ...hexes(read("components/valuation/YearHeatmap.tsx"))];
-    for (const c of new Set(ramps)) for (const s of ["--bg", "--bg-1", "--bg-2"]) {
-      add(`${theme} ramp ${c} as text on ${s}`, over(resolve(`color-mix(in srgb, ${c}, var(--text) ${T["--ramp-ink"]})`, T), S[s]), S[s], 4.5);
-      add(`${theme} ramp ${c} as a mark on ${s}`, over(resolve(`color-mix(in srgb, ${c}, var(--text) ${T["--ramp-mark"]})`, T), S[s]), S[s], 3);
-    }
-    // The calendar's per-day count over its completeness tints (MonthGrid).
-    const mg = read("components/valuation/MonthGrid.tsx");
-    const countColour = mg.match(/fontSize: "0\.6875rem", color: "(var\(--[a-z0-9-]+\))"/)![1];
-    for (const t of mg.match(/rgba\([^)]*\)/g) ?? []) {
-      const cell = over(resolve(t, T), S["--bg-1"]);
-      add(`${theme} calendar count on ${t}`, over(resolve(countColour, T), cell), cell, 4.5);
-    }
   }
   return out;
 }
@@ -181,7 +166,15 @@ function mutated(edit: (css: string) => string): string {
 describe("colour round: every token pairing at its ruled ratio, both themes", () => {
   it("covers the ruled pairings", () => {
     // 400 at the colour round (PR 8); a smaller number means a check fell out.
-    expect(pairings().length).toBeGreaterThanOrEqual(400);
+    // 390 after powerlaw-dca 9/12 (402 before it): the Valuation tab's Z-zone
+    // ramp went with the zones, and #94a3b8, the one ramp colour no other file
+    // used, took its twelve pairings with it.
+    // 286 after powerlaw-dca 10/12 (104 fewer): the valuation-input feature was
+    // deleted, and with it every remaining ramp colour (InputsTab, YearHeatmap)
+    // and the calendar's per-day count over its tints (MonthGrid). Nothing on
+    // screen uses a ramp any more, so rampInk.ts and the --ramp-* tokens went
+    // too. No pairing of a colour still on screen was dropped.
+    expect(pairings().length).toBeGreaterThanOrEqual(286);
   });
 
   it("none fails", () => {
