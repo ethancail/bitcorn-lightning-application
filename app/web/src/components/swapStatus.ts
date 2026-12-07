@@ -40,10 +40,19 @@ export function statusBadge(status: string): { label: string; cls: string } {
  * loopin.go:566-571); the poller still stores it as "failed" — display only.
  * A new label, so Top Up's history threshold was re-measured for it (R34):
  * styles.css X4c and phoneTables.css.test.ts hold the readings.
+ *
+ * A loop_failed row (loop-out-errors, 2026-12-07) reads "Unverified": the
+ * LoopOut call failed, but loopd may have persisted the swap and resumed it,
+ * so Bitcorn can't say it failed (loopFailureCopy.ts's "couldn't confirm").
+ * 10 characters in a monospaced badge, under "Not finished"'s 12, so R34's
+ * measured threshold holds without re-measuring.
  */
 export function memberSwapBadge(status: string, failureReason: string | null): { label: string; cls: string } {
   if (status === "failed" && failureReason === "FAILURE_REASON_TEMPORARY") {
     return { label: "Not finished", cls: "badge-amber" };
+  }
+  if (status === "failed" && failureReason === "loop_failed") {
+    return { label: "Unverified", cls: "badge-amber" };
   }
   return statusBadge(status);
 }

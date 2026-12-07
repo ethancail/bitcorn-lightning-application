@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, fmtSats, swapExecuteBody, transfersApi, type SwapOptions } from "../api/client";
 import { NO_PRICE_LIMIT_SENTENCE, OVER_LIMIT_SENTENCE, reasonText } from "../components/OptionCards";
@@ -64,7 +64,12 @@ export function statusText(status: string, failureReason: string | null): string
     // drive-mode P2 item 7: the member-facing sentence, never loopd's raw code
     // (which stays in Technical details).
     // R33 finding 9: a temporary failure is not final, so it says so.
-    case "failed": return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out")}`;
+    // loop-out-errors fix-up: Bitcorn can't confirm how a loop_failed
+    // withdrawal ended (loopd may resume it), so it is not headed "failed";
+    // its sentence is the heading, once.
+    case "failed":
+      if (failureReason === "loop_failed") return loopFailureSentence(failureReason, "loop_out");
+      return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out")}`;
     default: return statusBadge(status).label;
   }
 }
@@ -217,7 +222,12 @@ export default function WithdrawBitcoin() {
   // R5: "Withdraw the most now" over the fee limit waits for this tick (UI
   // only; no request body changes).
   const [allowOnce, setAllowOnce] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // The error, with the API's code when it came from one: loop-out-errors R15
+  // reads the code (shownError, below).
+  const [error, setErrorState] = useState<{ text: string; code: string | null } | null>(null);
+  const setError = useCallback((text: string | null, code: string | null = null) => {
+    setErrorState(text == null ? null : { text, code });
+  }, []);
 
   // ─── Quote state ──────────────────────────────────────────────────────
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
@@ -499,7 +509,7 @@ export default function WithdrawBitcoin() {
       setQuoteResp(resp);
       setStage("quoted");
     } catch (e: any) {
-      setError(memberSwapErrorText(e, "Failed to get quote"));
+      setError(memberSwapErrorText(e, "Failed to get quote"), typeof e?.code === "string" ? e.code : null);
       setStage("form");
     }
   }
@@ -542,7 +552,7 @@ export default function WithdrawBitcoin() {
     } catch (e: any) {
       setStage("quoted");
       if (classifyConfirmError(e)) throw e;
-      setError(memberSwapErrorText(e, "Failed to initiate withdrawal"));
+      setError(memberSwapErrorText(e, "Failed to initiate withdrawal"), typeof e?.code === "string" ? e.code : null);
     }
   }
 
@@ -596,6 +606,10 @@ export default function WithdrawBitcoin() {
     : options?.trigger_sats != null ? COPY.trigger(inlineAmount(options.trigger_sats, usd, true), inlineAmount(minShown, usd))
     : COPY.leastOnly(inlineAmount(minShown, usd));
   const formStage = stage === "form" || stage === "quoting";
+  // loop-out-errors R15: while the loop_out banner says Loop is unavailable,
+  // a loop_unavailable error would say it again, so it is not shown.
+  const shownError =
+    error && !(error.code === "loop_unavailable" && advisor?.loopAlert?.loop_out) ? error.text : null;
 
   return (
     <div>
@@ -721,7 +735,7 @@ export default function WithdrawBitcoin() {
                     </button>
                   </div>
                 )}
-                {error && <div className="withdraw-error">{error}</div>}
+                {shownError && <div className="withdraw-error">{shownError}</div>}
                 <button
                   className="btn btn-primary"
                   style={{ width: "100%" }}
@@ -802,7 +816,7 @@ export default function WithdrawBitcoin() {
               </div>
             )}
 
-            {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+            {shownError && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{shownError}</div>}
 
             <div style={{ display: "flex", gap: 8 }}>
               <button

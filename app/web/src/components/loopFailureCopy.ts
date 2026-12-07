@@ -1,8 +1,13 @@
 // The member-facing sentence for a swap's failure_reason (drive-mode P2 item
 // 7; R18(12)). P1 stores loopd's raw code (swapPoller.ts); this is what a
 // member reads instead. Each sentence says what happened, where the money is,
-// and what to do (C6). The raw value stays in Technical details. Pure data,
+// and what to do (C6). The value itself stays in Technical details. Pure data,
 // the autoPayAlertContent pattern (subscriptionBanner.ts).
+//
+// On a member node the API sends a loop-out row's value only when it is one
+// of the values listed below; anything else arrives as "loop_failed"
+// (loop-out-errors R8, R22; app/api/src/swaps/memberFailureReason.ts holds
+// the API's list). Loop In rows arrive as stored.
 //
 // ─── WHERE THE MONEY IS: CHECKED AGAINST LOOPD'S SOURCE ─────────────────────
 //
@@ -43,13 +48,17 @@
 //     abandoning risks funds "if an abandoned swap would wait on a timeout
 //     sweep by the client".
 // Bitcorn's own values:
-//   "Quote expired" — swapPoller.ts:13-20, only rows never executed.
-//   "interrupted" — swapPoller.ts:118-130: Bitcorn cannot tell whether loopd
+//   "Quote expired" — swapPoller.ts:13-26, only rows never executed.
+//   "interrupted" — swapPoller.ts:128-155: Bitcorn cannot tell whether loopd
 //     started the swap; one it started "still runs in loopd".
 //   requote_required, fee_rate_over_quote, miner_fee_unknown —
-//     swapService.ts:200-252, refused before any money-moving loopd call.
-//   "Loop state: <STATE>" (swapPoller.ts:96) and any other error text
-//     (swapService.ts:323-326, around the loopd call itself): no money claim.
+//     swapService.ts:205-260, refused before any money-moving loopd call.
+//   "Loop state: FAILED" (swapPoller.ts:104; FAILED is the only state that
+//     reaches it): no money claim.
+//   "loop_failed" — the API's code for any other value on a member node,
+//     such as the error text around the loopd call itself
+//     (swapService.ts:327-330): no money claim; loopd may have started the
+//     swap (loop-out-errors R2).
 
 export type SwapDirection = "loop_out" | "loop_in";
 
@@ -112,9 +121,10 @@ function bitcorn(reason: string, noun: string): string | null {
       return "Bitcoin network fees went up after this quote, so nothing was sent. Get a new quote.";
     case "miner_fee_unknown":
       return "Your node couldn't estimate the Bitcoin network fee, so nothing was sent. Try again in a few minutes.";
-  }
-  if (reason.startsWith("Loop state: ")) {
-    return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
+    case "Loop state: FAILED":
+      return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
+    case "loop_failed":
+      return `Bitcorn couldn't confirm this ${noun}.`;
   }
   return null;
 }
