@@ -1366,6 +1366,21 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   // fails. Coinbase's is SWEEP_MIN_BTC itself (no call).
   const minimum = await exchange.withdrawalMinimumBtc(session);
   if (!minimum.ok) {
+    if (minimum.noWithdrawMethods) {
+      // The account lists no BTC withdrawal method (Ethan, 2026-12-09: pause).
+      // Nothing is sent; the runs stay sweep_assigned. Clearing the whitelist
+      // stops buys and sweeps and makes /enable refuse until a Verify finds a
+      // method again (applyKrakenAddress sets it back on a match).
+      db.prepare(
+        `UPDATE autobuy_config SET enabled = 0, paused_reason = 'kraken_no_withdraw_methods', withdraw_address_whitelisted_at = NULL WHERE id = 1`,
+      ).run();
+      raiseAlert(db, {
+        type: "AUTOBUY_WITHDRAWALS_UNAVAILABLE",
+        latestRunId: null,
+        context: { source: "withdrawal_minimum", btc_amount: totalRow.total },
+      });
+      return;
+    }
     if (exchange.policy(session).alertOnSilentPaths) {
       raiseSilentPathAlert(db, minimum.errorClass, minimum.httpStatus, minimum.detail, "withdrawal_minimum");
     }

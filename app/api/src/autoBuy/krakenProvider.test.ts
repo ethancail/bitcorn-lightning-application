@@ -186,6 +186,19 @@ describe("KB · buy, idempotent by client order id", () => {
     expect(await kraken.buy(session(), 0.4, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, belowMinimum: true });
   });
 
+  it("KB7 an AddOrder answered 2xx but unreadable (bad_response) is NOT a refusal: looked up — found → success; not found → delivery unknown; never placed twice", async () => {
+    routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
+    routes["POST /0/private/ClosedOrders"] = [() => ok0({ closed: {}, count: 0 }), () => ok0({ closed: { [TXID]: ORDER }, count: 1 })];
+    routes[ADD] = () => ok0({ descr: { order: "buy 25.00 XBTUSD @ market" } }); // no txid
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(paths().filter((p) => p === ADD)).toHaveLength(1);
+
+    calls = [];
+    routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: {}, count: 0 });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(paths().filter((p) => p === ADD)).toHaveLength(1);
+  });
+
   it("KB6 the pre-placement lookup failing sends nothing (not_sent)", async () => {
     routes["POST /0/private/OpenOrders"] = () => err0("EAPI:Rate limit exceeded");
     expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "not_sent", errorClass: "rate_limit" });
@@ -314,7 +327,41 @@ describe("KD · withdrawal", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+describe("KD9 · an unreadable create answer", () => {
+  const CREATE = "POST /funding/v1/withdrawals";
+  const LIST = "GET /funding/v1/withdrawals";
+
+  it("KD9 a create answered 2xx but unreadable (bad_response) is NOT a refusal: checked in the list — listed → success; not listed → unknown; NEVER sent twice", async () => {
+    const listed = { withdrawal_id: "FTlisted-x", amount: { asset: {}, amount: "0.00121456" }, fee: { asset: {}, amount: "0.00002" }, method_id: METHOD_ID, status: "pending", create_time: new Date().toISOString(), address_id: ADDRESS_ID };
+    routes["GET /funding/v1/fees/:id"] = () => json(QUOTE);
+    routes[CREATE] = () => json({ withdrawal_id: "FTlisted-x" }); // no amounts
+    routes[LIST] = () => json({ withdrawals: [listed] });
+    expect(await kraken.withdraw(session(), NODE_ADDRESS, 0.00123456)).toEqual({ ok: true, withdrawalId: "FTlisted-x" });
+    expect(paths().filter((p) => p === CREATE)).toHaveLength(1);
+
+    calls = [];
+    routes[LIST] = () => json({});
+    const r = await kraken.withdraw(session(), NODE_ADDRESS, 0.00123456);
+    expect(r).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(paths().filter((p) => p === CREATE)).toHaveLength(1);
+    expect(paths()).toContain(LIST);
+  });
+});
+
 describe("KE · minimums and policy", () => {
+  it("KE1b STOP 1 with no withdrawal method ({} or []): a failure marked noWithdrawMethods, NEVER a minimum", async () => {
+    for (const body of [{}, { methods: [] }]) {
+      routes["GET /funding/v1/methods/withdraw"] = () => json(body);
+      const r = await kraken.withdrawalMinimumBtc(session());
+      expect(r, JSON.stringify(body)).toEqual({ ok: false, errorClass: "other", httpStatus: 200, detail: "kraken_no_withdraw_methods", noWithdrawMethods: true });
+    }
+    routes["GET /funding/v1/methods/withdraw"] = () => json({ methods: null });
+    const malformed = await kraken.withdrawalMinimumBtc(session());
+    expect(malformed).toMatchObject({ ok: false });
+    expect(malformed).not.toHaveProperty("noWithdrawMethods");
+    expect(malformed).not.toHaveProperty("minimumBtc");
+  });
+
   it("KE1 STOP 1: the larger of 0.0001 and the method's minimum_amount", async () => {
     const methods = (min: string) => () => json({ methods: [{ method_id: OTHER_METHOD, minimum_amount: "0.5", fees: {} }, { method_id: METHOD_ID, minimum_amount: min, fees: {} }] });
     routes["GET /funding/v1/methods/withdraw"] = methods("0.000218");

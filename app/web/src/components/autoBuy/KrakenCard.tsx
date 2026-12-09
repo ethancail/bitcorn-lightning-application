@@ -40,7 +40,12 @@ export const KRAKEN_KEY_PERMISSIONS = [
   "Create & Modify Orders (called Modify Orders on some screens)",
 ];
 
-/** Kraken's own pages behind each setup step (read 2026-11-24). */
+/**
+ * Kraken's own pages behind each setup step (read 2026-11-24). settingsLock
+ * re-read 2026-12-09 for the unlock period the card quotes: "Depending on the
+ * unlock period you choose (1 to 29 days; the default is 3 days), a GSL unlock
+ * without a Master Key takes at least that long".
+ */
 const KRAKEN_HELP = {
   settingsLock: "https://support.kraken.com/articles/201396877-what-is-the-global-settings-lock-gsl-",
   apiKey: "https://support.kraken.com/articles/how-to-create-an-api-key-on-kraken-pro",
@@ -59,6 +64,18 @@ export function addressStatusText(status: KrakenAddressStatus): string {
     case "not_found": return "Save your node's address (below) as a Bitcoin withdrawal address in Kraken, then press Verify here.";
     case "node_address_missing": return "Your node has no withdrawal address yet. Reload this page to create one.";
   }
+}
+
+/**
+ * The connected card's standing address line. The status route knows only
+ * whether the address matched; why it didn't comes from the last Verify. With
+ * no Verify yet, the line names neither cause (Ethan, 2026-12-09: it used to
+ * show the not_found text for an address that was saved but not verified).
+ */
+export function connectedAddressText(matched: boolean, lastStatus: KrakenAddressStatus | null): string {
+  if (matched) return addressStatusText("matched");
+  if (lastStatus && lastStatus !== "matched") return addressStatusText(lastStatus);
+  return "Your node's address isn't saved and verified on Kraken yet. Save it in Kraken (Withdraw → Bitcoin → BTC - Bitcoin) and confirm it, then press Verify.";
 }
 
 /**
@@ -82,10 +99,15 @@ export function minimumWarningText(w: KrakenMinimumWarning | null): string | nul
 }
 
 /** A refusal from the server → plain text (the structured body, never a parsed message). */
-export function krakenErrorText(err: unknown): string {
+export function krakenErrorText(err: unknown, action: "connect" | "verify" = "connect"): string {
   const e = err as { body?: { error?: string; extra?: string[]; missing?: string[]; detail?: string } };
   const b = e?.body;
   switch (b?.error) {
+    // Ethan, 2026-12-09: Kraken lists no BTC withdrawal method for the account.
+    case "no_withdraw_methods":
+      return action === "verify"
+        ? "Your Kraken account can't withdraw bitcoin right now. In Kraken, open Withdraw → Bitcoin and finish any verification Kraken asks for, then press Verify. Auto-Buy won't buy or withdraw until then."
+        : "Your Kraken account can't withdraw bitcoin yet. In Kraken, open Withdraw → Bitcoin and finish any verification Kraken asks for, then connect again. Nothing was saved.";
     case "key_permissions_too_broad":
       return `This key has permissions it must not have: ${(b.extra ?? []).join(", ")}. Create a key with only the five permissions listed.`;
     case "key_permissions_missing":
@@ -157,10 +179,20 @@ function DisconnectedState({ status, onRefresh }: Props) {
             The five permissions sit inside the create-the-key step (S2), and
             that list is indented inside the card at every width (S3). */}
         <ol data-testid="kraken-setup-steps" style={{ marginTop: 0, marginBottom: 12, paddingLeft: 20 }}>
-          <li>If Kraken's Global Settings Lock is on, unlock it first. <HelpLink href={KRAKEN_HELP.settingsLock}>About the lock</HelpLink></li>
+          {/* Ethan, 2026-12-09 (9a): the prerequisite comes before the key. */}
           <li>
-            Save your node's address (below) in Kraken: Withdraw → Bitcoin → Add new withdrawal address, with a
-            unique label, and confirm it. <HelpLink href={KRAKEN_HELP.address}>Adding an address</HelpLink>
+            Your Kraken account must be approved for bitcoin withdrawals: every buy ends with a withdrawal to your
+            node. In Kraken, open Withdraw → Bitcoin and check it offers BTC - Bitcoin before you connect.
+          </li>
+          <li>
+            If Kraken's Global Settings Lock is on, unlock it first: it blocks new API keys and withdrawal addresses.
+            Without a Master Key, unlocking takes 1 to 29 days (3 by default), so start early.{" "}
+            <HelpLink href={KRAKEN_HELP.settingsLock}>About the lock</HelpLink>
+          </li>
+          <li>
+            Save your node's address (below) in Kraken: Withdraw → Bitcoin → BTC - Bitcoin (not Custody Transfer or
+            Lightning) → Add new withdrawal address, with a unique label, and confirm it. Kraken may email a
+            confirmation link that expires after an hour. <HelpLink href={KRAKEN_HELP.address}>Adding an address</HelpLink>
           </li>
           <li>
             In Kraken, go to Settings → API → Create API key, with exactly these permissions:
@@ -169,13 +201,13 @@ function DisconnectedState({ status, onRefresh }: Props) {
             </ul>
             {/* powerlaw-dca R31/R43: why the key may withdraw, and where to.
                 ⚠ R25: DRAFT copy. */}
-            Withdraw Funds lets Auto-Buy send your bitcoin to your node, and only to the address you saved in step 2.{" "}
+            Withdraw Funds lets Auto-Buy send your bitcoin to your node, and only to the address you saved in step 3.{" "}
             {/* F2 (Ethan, 2026-11-30): its own line at every width, never
                 running into the 2FA sentence that follows. */}
             <span data-testid="kraken-refusal" className="text-dim" style={{ display: "block", fontSize: "0.8125rem" }}>
               Do not give it "Add withdrawal addresses" or "Update withdrawal addresses". A key with either is refused.
             </span>
-            Don't add 2FA to the key, and leave Key Expiration and the nonce window unset. Restrict it to an IP
+            Don't add 2FA to the key (the node can't enter a code), and leave Key Expiration and the nonce window unset. Restrict it to an IP
             address only if your node has a static IP.{" "}
             <HelpLink href={KRAKEN_HELP.apiKey}>Creating a key</HelpLink>
           </li>
@@ -189,6 +221,9 @@ function DisconnectedState({ status, onRefresh }: Props) {
             Set up one recurring ACH deposit in Kraken, covering a full interval of buys at the largest tier
             (3× your base buy), plus a margin. Each deposit can be withdrawn seven days after it arrives.{" "}
             <HelpLink href={KRAKEN_HELP.recurringAch}>Recurring deposits</HelpLink>
+            {/* 9c: the withdrawal minimum (read live; no figure on the card). */}
+            {" "}Kraken won't send less than its withdrawal minimum, so smaller buys wait on Kraken and go to your node
+            together once they add up.
           </li>
         </ol>
         <NodeAddress address={status.config?.withdraw_address ?? ""} />
@@ -217,17 +252,22 @@ function ConnectedState({ status, onRefresh }: Props) {
   const [warning, setWarning] = useState<string | null>(null);
   const [balances, setBalances] = useState<{ usd: number; usdc: number; btc: number } | null>(null);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [lastStatus, setLastStatus] = useState<KrakenAddressStatus | null>(null);
 
   const verify = async () => {
     setBusy(true); setNote(null); setWarning(null);
     try {
       const r = await api.verifyKrakenCredentials();
       setBalances(r.balances);
+      setLastStatus(r.address_status);
       setNote({ kind: r.address_status === "matched" ? "success" : "info", text: `Key checked. ${addressStatusText(r.address_status)}` });
       setWarning(minimumWarningText(r.minimum_warning));
       await onRefresh();
     } catch (err) {
-      setNote({ kind: "error", text: krakenErrorText(err) });
+      setLastStatus(null);
+      setNote({ kind: "error", text: krakenErrorText(err, "verify") });
+      // A refused Verify can clear the match on the server (no_withdraw_methods).
+      await onRefresh().catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -254,7 +294,7 @@ function ConnectedState({ status, onRefresh }: Props) {
           Kraken key connected {new Date(creds.connected_at * 1000).toLocaleDateString()}.
         </p>
         <p data-testid="address-state" style={{ marginTop: 0, marginBottom: 12 }}>
-          {creds.address_matched ? addressStatusText("matched") : addressStatusText("not_found")}
+          {connectedAddressText(creds.address_matched, lastStatus)}
         </p>
         {!creds.address_matched && <NodeAddress address={status.config?.withdraw_address ?? ""} />}
         <p data-testid="kraken-funds" style={{ marginTop: 0, marginBottom: 12 }}>{fundsText(status)}</p>

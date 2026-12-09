@@ -9,7 +9,7 @@ import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
-import { exchangeName, holdLabel, type ExchangeName } from "../../autoBuy/exchangeCopy";
+import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, membershipInactiveBody, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
@@ -495,24 +495,30 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
           </label>
         </div>
 
-        <div style={{ marginBottom: 16 }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span className="text-dim" style={{ fontSize: "0.75rem" }}>Currency Preference</span>
-            <select
-              value={currencyPref}
-              onChange={(e) => setCurrencyPref(e.target.value as CurrencyPreference)}
-              title={CURRENCY_PREF_HELP[currencyPref]}
-            >
-              <option value="usd_only">USD only</option>
-              <option value="usdc_only">USDC only</option>
-              <option value="usd_preferred">Both, USD first</option>
-              <option value="usdc_preferred">Both, USDC first</option>
-            </select>
-          </label>
-          <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>
-            {CURRENCY_PREF_HELP[currencyPref]}
+        {currencyChoiceOffered(config.provider) ? (
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <span className="text-dim" style={{ fontSize: "0.75rem" }}>Currency Preference</span>
+              <select
+                value={currencyPref}
+                onChange={(e) => setCurrencyPref(e.target.value as CurrencyPreference)}
+                title={CURRENCY_PREF_HELP[currencyPref]}
+              >
+                <option value="usd_only">USD only</option>
+                <option value="usdc_only">USDC only</option>
+                <option value="usd_preferred">Both, USD first</option>
+                <option value="usdc_preferred">Both, USDC first</option>
+              </select>
+            </label>
+            <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>
+              {CURRENCY_PREF_HELP[currencyPref]}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div data-testid="kraken-currency-line" className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+            {KRAKEN_CURRENCY_LINE}
+          </div>
+        )}
 
         {/* R13 / Q4: the multipliers are the model's fixed tiers.
             ⚠ R25: DRAFT copy for Ethan's review. */}
@@ -644,10 +650,12 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   provider_changed:        { title: "Paused: exchange switched",   body: "Auto-Buy pauses when you switch exchanges. Check the new exchange's setup below, then turn Auto-Buy back on." },
 };
 
-// The three pauses whose cause is the exchange's own setup, worded for Kraken
+// The pauses whose cause is the exchange's own setup, worded for Kraken
 // (P6, D-P6-6). The other reasons read the same on either exchange.
 const KRAKEN_PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   no_credentials:          { title: "No Kraken key", body: "Connect a Kraken API key in the Kraken panel below." },
   credentials_invalid:     { title: "Kraken key refused", body: "Kraken rejected the API key. Create a new key with the five permissions and connect it. This also happens if another app uses the same key." },
   address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below." },
+  // Ethan, 2026-12-09: the sweep found no BTC withdrawal method and paused.
+  kraken_no_withdraw_methods: { title: "Kraken can't withdraw bitcoin right now", body: "Nothing was sent; your bitcoin is still on Kraken. In Kraken, open Withdraw → Bitcoin and finish what it asks, then press Verify below and turn Auto-Buy back on." },
 };

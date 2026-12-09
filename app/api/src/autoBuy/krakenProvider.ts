@@ -162,11 +162,13 @@ function localFail(detail: string, delivery: "not_sent"): ExchangeFailure {
 
 /**
  * Could an outflow call that failed this way still have taken effect? No
- * response, a 5xx, or Kraken's own service/internal errors: yes. A definite
- * refusal (any other E-code, a 4xx): no.
+ * response, a 5xx, or Kraken's own service/internal errors: yes. An answer the
+ * client could not read (bad_response: a 2xx without the fields it needs) is
+ * not a refusal either, so it is looked up too, never recorded as refused
+ * (Ethan, 2026-12-09). A definite refusal (any other E-code, a 4xx): no.
  */
 function ambiguous(f: KrakenFailure): boolean {
-  if (f.kind === "timeout" || f.kind === "network") return true;
+  if (f.kind === "timeout" || f.kind === "network" || f.kind === "bad_response") return true;
   if (f.kind === "http_error") return f.httpStatus === 0 || f.httpStatus >= 500;
   if (f.kind === "api_error") return f.errors.some((e) => e.startsWith("EService:") || e.startsWith("EGeneral:Internal error"));
   return false;
@@ -335,6 +337,8 @@ export async function withdrawalMinimumBtc(s: ExchangeSession): Promise<Exchange
   if (!methodId) return localFail("kraken_withdraw_address_unresolved", "not_sent");
   const res = await krakenListWithdrawMethods(auth);
   if (!res.ok) return fail(res);
+  // No method at all: the account can't withdraw bitcoin. Never a minimum.
+  if (res.methods.length === 0) return { ok: false, errorClass: "other", httpStatus: 200, detail: "kraken_no_withdraw_methods", noWithdrawMethods: true };
   const method = res.methods.find((m) => m.methodId === methodId);
   if (!method) return { ok: false, errorClass: "other", httpStatus: 200, detail: `kraken_withdraw_method_not_listed: ${methodId}` };
   return { ok: true, minimumBtc: Math.max(SWEEP_FLOOR_BTC, method.minimumAmount ?? 0) };
