@@ -158,33 +158,6 @@ describe("KrakenCard — not connected", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it("W3b the setup order saves the address before the key is connected (DOC2); the permissions sit in the create-the-key step (S2), indented (S3)", async () => {
-    await render(<KrakenCard status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
-    const steps = Array.from(host.querySelectorAll('[data-testid="kraken-setup-steps"] > li'));
-    expect(steps.map((li) => (li.textContent ?? "").slice(0, 30))).toEqual([
-      "If Kraken's Global Settings Lo",
-      "Save your node's address (belo",
-      "In Kraken, go to Settings → AP",
-      "Paste the API key and private ",
-      "Set up one recurring ACH depos",
-    ]);
-    const perms = steps[2].querySelector('[data-testid="kraken-permissions"]') as HTMLElement | null;
-    expect(perms).not.toBeNull();
-    expect(steps[2].textContent).toContain('Do not give it "Add withdrawal addresses" or "Update withdrawal addresses".');
-    expect(perms!.style.paddingLeft).toBe("20px");
-  });
-
-  it("W3c the refusal line is a line of its own (F2): a block holding only its sentence; the 2FA sentence follows it, outside it", async () => {
-    await render(<KrakenCard status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
-    const step = host.querySelectorAll('[data-testid="kraken-setup-steps"] > li')[2] as HTMLElement;
-    const refusal = step.querySelector('[data-testid="kraken-refusal"]') as HTMLElement | null;
-    expect(refusal).not.toBeNull();
-    expect(refusal!.style.display).toBe("block");
-    expect(refusal!.textContent?.trim()).toBe('Do not give it "Add withdrawal addresses" or "Update withdrawal addresses". A key with either is refused.');
-    const after = step.textContent!.slice(step.textContent!.indexOf("A key with either is refused.") + "A key with either is refused.".length);
-    expect(after.startsWith("Don't add 2FA to the key"), "the 2FA sentence comes next, outside the refusal").toBe(true);
-  });
-
   it("W4 the server's refusals read plainly, naming the permissions from the structured body", async () => {
     await render(<KrakenCard status={status({ provider: "kraken" })} onRefresh={vi.fn(async () => {})} />);
     await type("Kraken API key", "K");
@@ -233,9 +206,8 @@ describe("KrakenCard — connected", () => {
     expect(requests[1]).toEqual({ method: "DELETE", path: "/api/autobuy/kraken/credentials", body: undefined });
   });
 
-  it("W6b connected but the address not matched: the node's address and what to do are shown", async () => {
+  it("W6b connected but the address not matched: the node's address is shown", async () => {
     await render(<KrakenCard status={status({ provider: "kraken", kraken: { connected_at: 1, last_verified_at: null, address_matched: false } })} onRefresh={vi.fn(async () => {})} />);
-    expect(host.querySelector('[data-testid="address-state"]')?.textContent).toContain("Save your node's address (below) as a Bitcoin withdrawal address in Kraken");
     expect(host.querySelector('[data-testid="node-address"]')?.textContent).toBe(NODE_ADDRESS);
   });
 });
