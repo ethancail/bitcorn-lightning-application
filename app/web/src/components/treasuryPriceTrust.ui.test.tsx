@@ -1,3 +1,4 @@
+// guards: trust, money
 // treasury-price-trust on screen (bitcorn-research specs/2026-11-10-treasury-
 // price-trust-spec.md §4 R3/R8, §8): the Settings panel's S1–S6 notice and
 // disabled pay button, the pay modal's quote refusal with no confirm, and the

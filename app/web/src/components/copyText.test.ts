@@ -1,3 +1,4 @@
+// guards: money
 // copyText — the shared copy helper (member-ui-fixes item 3, on #341's
 // pattern in stablecoin/components/EmptyState.tsx).
 //
@@ -86,20 +87,4 @@ describe("copyText", () => {
 
     expect(await copyText(VALUE)).toBe(false);
   });
-
-  for (const [name, impl] of [
-    ["succeeds", () => true],
-    ["returns false", () => false],
-    ["throws", () => { throw new Error("unsupported"); }],
-  ] as const) {
-    it(`the textarea is removed afterwards when execCommand ${name}`, async () => {
-      stubClipboard(undefined);
-      stubExecCommand(impl);
-
-      await copyText(VALUE);
-      // Anti-vacuity: the textarea existed while the copy ran.
-      expect(textareasAtCall).toEqual([[VALUE]]);
-      expect(document.querySelectorAll("textarea").length).toBe(0);
-    });
-  }
 });

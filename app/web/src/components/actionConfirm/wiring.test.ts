@@ -1,3 +1,4 @@
+// guards: trust
 // EVERY capital call site still has a confirmation step in front of it.
 //
 // An architectural invariant tested by scanning source, like
