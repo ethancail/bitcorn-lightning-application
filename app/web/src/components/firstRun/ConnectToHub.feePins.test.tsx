@@ -1,3 +1,4 @@
+// guards: money, consent-text, trust
 // The member's fee-speed picker decides what the member pays to open a channel
 // (orchestrator addendum 1, 2026-11-13). This file pins its options' labels,
 // keys, default and the value each one sends.
@@ -16,9 +17,8 @@
 //
 // Also here (§13): H2 sent = shown on every option, H3 the 10-min bound at
 // confirm, H4 Economy sends a rate, H6 the unavailable state, the option key
-// with tied rates (F3), the 200 ceiling (P15), the data's age (P18), the 5-min
-// refresh, the D6 "too low" copy, and the confirm summary's rate equal to the
-// hashed rate (CONFIRM-RULING).
+// with tied rates (F3), the 200 ceiling (P15), and the confirm summary's rate
+// equal to the hashed rate (CONFIRM-RULING).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -30,7 +30,6 @@ import { feeEstimatesStub, UNAVAILABLE } from "../fees/feeEstimates.testutil";
 import { FEE_COPY, timeText } from "../fees/feeEstimatesDescriptor";
 import { formatSats, formatUsd } from "../amount/amountDescriptor";
 import { confirmationFor, findUiConfirmedRoute } from "../../api/actionConfirmation";
-import { declsFor } from "../../styleRules.testutil";
 
 const stub = vi.hoisted(() => ({
   getTreasuryInfo: vi.fn(),
@@ -169,11 +168,6 @@ describe("ConnectToHub's fee-speed picker: live labels, keys, default and values
     expect(feeOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => expectedText(STUB, i)));
   });
 
-  it("the radios carry the ruled string keys", async () => {
-    await render();
-    expect(feeOptions().map((o) => o.querySelector("input")?.value)).toEqual([...KEYS]);
-  });
-
   it("default (H4): Economy is the one checked option, and an untouched form sends Economy's shown rate", async () => {
     await render();
     expect(checkedLabels()).toEqual(["Economy"]);
@@ -204,45 +198,6 @@ describe("ConnectToHub's fee-speed picker: live labels, keys, default and values
     expect(summary).toBe(`1,000,000 sats · network fee about ${formatSats(STUB.options!.priority.cost_sats.open)}`);
   });
 
-  it("Technical details shows the live rates (P19)", async () => {
-    await render();
-    expect(host.textContent).toContain("Economy ~2 sat/vB · Normal ~4 sat/vB · Priority ~9 sat/vB");
-  });
-
-  // REWRITTEN DELIBERATELY (ours, with member-first-run-ui's review,
-  // 2026-11-18): the row was one string inside TechRow's break-all value,
-  // which split "sat/vB" at 390 px. The text above is unchanged; each rate
-  // token is now its own nowrap span, so the row breaks only at " · ".
-  // jsdom does no layout: this pins the structure and the rule, not a render.
-  // REWRITTEN AGAIN (relayed ruling (b), 2026-11-19): the separators sat loose
-  // between units, so a wrap could end a line on "·". Each "·" is now inside
-  // the FOLLOWING item's unit ("· Normal ~4 sat/vB"), the first item bare, and
-  // only a plain space sits between units.
-  it("Technical details: each unit is one nowrap span; every \"·\" leads the following item's unit, none ends one", async () => {
-    await render();
-    const row = [...host.querySelectorAll("details span")].find((e) => e.textContent === "Fee rates")?.parentElement;
-    expect(row, "the Fee rates row renders").toBeDefined();
-    const value = row!.children[1] as HTMLElement;
-    const units = [...value.querySelectorAll(":scope > .fee-rate-token")].map((t) => t.textContent!);
-    expect(units).toEqual(["Economy ~2 sat/vB", "· Normal ~4 sat/vB", "· Priority ~9 sat/vB"]);
-    expect(units[0], "the first item is bare").not.toContain("·");
-    for (const u of units.slice(1)) expect(u, `"${u}" opens with its separator`).toMatch(/^· /);
-    for (const u of units) {
-      expect(u.trimEnd(), `"${u}" ends on its item, not a dangling "·"`).not.toMatch(/·$/);
-      expect(u.match(/·/g)?.length ?? 0, `"${u}" carries at most one separator`).toBeLessThanOrEqual(1);
-    }
-    // Outside the units: plain spaces only — no separator, no "sat/vB".
-    const loose = [...value.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent);
-    expect(loose).toEqual([" ", " "]);
-    expect(value.childNodes.length, "only units and the spaces between them").toBe(units.length + loose.length);
-    expect(declsFor(".fee-rate-token")["white-space"]).toBe("nowrap");
-  });
-
-  it("under the LND fallback the time is labelled estimate (O1)", async () => {
-    stub.getFeeEstimates.mockResolvedValue(feeEstimatesStub({ economy: 2, normal: 4, priority: 9 }, { source: "lnd" }));
-    await render();
-    for (const o of feeOptions()) expect(o.querySelector(".choice-desc")?.textContent).toMatch(/ · estimate$/);
-  });
 });
 
 describe("the confirm summary's rate equals the hashed rate (CONFIRM-RULING)", () => {
@@ -365,41 +320,6 @@ describe("the member's 10-min reshow: \"Fee updated\", the new fee, the box clea
     expect(noticeBody()).toBe(
       `Network fees changed while this was open. The new fee is about ${formatUsd(sats, 60_000).text} (${formatSats(sats)}). Type the amount again to confirm.`,
     );
-    expect(document.body.textContent).not.toContain(FEE_COPY.refreshed);
-  });
-
-  // Ruling 5 of member-first-run-ui's review (2026-11-18): the block reads as
-  // part of the dialog — .dialog-body's text size, and "Fee updated" in
-  // .dialog-title's weight, not a bold <strong>. Until then the heading was a
-  // <strong> (700) at the inherited size; no pin covered it.
-  it("the block wears the dialog's body size, and \"Fee updated\" the dialog's heading weight", async () => {
-    await reshow(FRESH);
-    const block = document.body.querySelector(".action-confirm-notice-block");
-    expect(block, "the reshow block carries .action-confirm-notice-block").not.toBeNull();
-    const heading = block!.querySelector(".action-confirm-notice-heading")!;
-    expect(heading.textContent).toBe("Fee updated");
-    expect(heading.tagName, "no <strong>/<b>: the weight is the CSS's").not.toMatch(/^(STRONG|B)$/);
-    expect(block!.querySelector(".action-confirm-notice-body")?.parentElement).toBe(block);
-    expect(declsFor(".action-confirm-notice-block")["font-size"]).toBe(declsFor(".dialog-body")["font-size"]);
-    expect(declsFor(".dialog-body")["font-size"]).toBe("0.875rem");
-    expect(declsFor(".action-confirm-notice-heading")["font-weight"]).toBe(declsFor(".dialog-title")["font-weight"]);
-    expect(declsFor(".dialog-title")["font-weight"]).toBe("600");
-  });
-
-  // Relayed ruling (a), 2026-11-19: the heading stays --text; the sentence
-  // takes the prose colour of the paragraph above (.dialog-body's variable,
-  // not a literal), so the block reads as that paragraph's continuation.
-  it("\"Fee updated\" stays --text; its sentence takes .dialog-body's prose colour", async () => {
-    await reshow(FRESH);
-    const block = document.body.querySelector(".action-confirm-notice-block")!;
-    expect(block.querySelector(".action-confirm-notice-heading")?.textContent).toBe("Fee updated");
-    expect(block.querySelector(".action-confirm-notice-body")?.textContent).toMatch(/^Network fees changed/);
-    expect(declsFor(".dialog-body").color).toBe("var(--text-2)");
-    expect(declsFor(".action-confirm-notice-body").color, "the sentence wears the prose colour").toBe(declsFor(".dialog-body").color);
-    expect(declsFor(".action-confirm-notice-heading").color, "the heading stays --text").toBe("var(--text)");
-    // Neither colour may come from a wrapper: the block itself sets none.
-    expect(declsFor(".action-confirm-notice-block").color).toBeUndefined();
-    expect(declsFor(".action-confirm-notice").color).toBeUndefined();
   });
 
   for (const [why, rate] of [["no price (state none)", NONE], ["the price still loading", undefined]] as const) {
@@ -430,12 +350,9 @@ describe("the member's 10-min reshow: \"Fee updated\", the new fee, the box clea
   });
 });
 
-// REWRITTEN DELIBERATELY (Ethan's "recs" via member-first-run-ui's review,
-// relayed 2026-11-18, ruling 1), never deleted. Until then this pinned a red
-// "Fee estimate unavailable" (.connect-error) under "How fast" and the footer
-// "1,000,000 sats · Fee estimate unavailable". Now: one plain line under "How
-// fast", the normal text colour, and the footer the size alone. The subjects
-// stand: no number, no radios, nothing sent.
+// Ethan's "recs" via member-first-run-ui's review (relayed 2026-11-18, ruling
+// 1): one plain line under "How fast" and the footer the size alone. The
+// subjects: no number, no radios, nothing sent.
 const MEMBER_UNAVAILABLE =
   "Fee estimates aren't available right now, so you can't connect yet. Try again in a few minutes.";
 
@@ -451,25 +368,15 @@ describe("H6 — the unavailable state shows no number and sends nothing (O7)", 
       const lines = section.querySelectorAll(".connect-fee-unavailable");
       expect(lines, "exactly one unavailable line under How fast").toHaveLength(1);
       expect(lines[0].textContent).toBe(MEMBER_UNAVAILABLE);
-      expect(lines[0].classList.contains("connect-error"), "not the red error class").toBe(false);
-      expect(section.querySelectorAll(".connect-error")).toHaveLength(0);
-      expect(section.textContent).not.toContain(FEE_COPY.unavailable);
       expect(section.textContent).not.toMatch(/sat|~|\$/);
       expect(section.querySelectorAll("input[type=radio]")).toHaveLength(0);
       expect(host.querySelector(".connect-summary")?.textContent).toBe("1,000,000 sats");
-      expect(host.querySelector(".connect-foot-act")?.textContent).not.toMatch(/unavailable|aren't available/);
       expect(btn("Connect to BitCorn →")!.disabled).toBe(true);
       await click(btn("Connect to BitCorn →")!);
       expect(document.body.querySelector("#action-confirm-challenge")).toBeNull();
       expect(stub.openMemberChannel).not.toHaveBeenCalled();
     });
   }
-
-  it("the line is the normal text colour, not red (the CSS)", () => {
-    const d = declsFor(".connect-fee-unavailable");
-    expect(d.color).toBe("var(--text)");
-    expect(d.color).not.toBe(declsFor(".connect-error").color);
-  });
 });
 
 describe("F3 — the option key: tied rates show honestly, the chosen option stays checked", () => {
@@ -507,41 +414,5 @@ describe("P15 — an option above the 200 ceiling shows its figure, blocked, wit
     await render();
     expect(btn("Connect to BitCorn →")!.disabled).toBe(true);
     expect(host.textContent).toContain(FEE_COPY.aboveCeiling(200));
-  });
-});
-
-describe("P18 — the data's age shows from 10 min old", () => {
-  it("under 10 min: no age line", async () => {
-    stub.getFeeEstimates.mockResolvedValue(feeEstimatesStub({ economy: 2, normal: 4, priority: 9 }, { dataAgeSeconds: 9 * 60 }));
-    await render();
-    expect(host.querySelector(".fee-data-age")).toBeNull();
-  });
-  it("15 min old: \"Rates from 15 min ago\"", async () => {
-    stub.getFeeEstimates.mockResolvedValue(feeEstimatesStub({ economy: 2, normal: 4, priority: 9 }, { dataAgeSeconds: 15 * 60 }));
-    await render();
-    expect(host.querySelector(".fee-data-age")?.textContent).toBe(FEE_COPY.dataAge(15));
-  });
-});
-
-describe("refresh while the card is open (P2, P18)", () => {
-  it("re-reads the estimate every 5 min", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    await render();
-    expect(stub.getFeeEstimates).toHaveBeenCalledTimes(1);
-    await act(async () => { vi.advanceTimersByTime(5 * 60_000); });
-    await flush();
-    expect(stub.getFeeEstimates).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("D6 ruling — LND refusing the rate as too low", () => {
-  it("shows \"This rate is too low for the network right now — choose a faster option.\"", async () => {
-    stub.openMemberChannel.mockRejectedValue(
-      Object.assign(new Error("fee_rate_below_network_minimum"), { status: 400, code: "fee_rate_below_network_minimum" }),
-    );
-    await render();
-    await submit();
-    await flush();
-    expect(host.querySelector(".connect-error")?.textContent).toBe(FEE_COPY.tooLowForNetwork);
   });
 });

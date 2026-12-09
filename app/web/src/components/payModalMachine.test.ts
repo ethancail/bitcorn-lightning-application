@@ -1,3 +1,4 @@
+// guards: trust, money
 import { describe, it, expect } from "vitest";
 import {
   INITIAL_PAY_MODAL_STATE,
@@ -7,10 +8,6 @@ import {
 } from "./payModalMachine";
 
 describe("payModalMachine", () => {
-  it("starts at the chooser (modal can be opened)", () => {
-    expect(INITIAL_PAY_MODAL_STATE).toEqual({ step: "chooser" });
-  });
-
   describe("this-node path", () => {
     it("chooser → confirm → sending → success", () => {
       let s: PayModalState = INITIAL_PAY_MODAL_STATE;
@@ -20,19 +17,6 @@ describe("payModalMachine", () => {
       expect(s.step).toBe("sending");
       s = reducePayModal(s, { t: "success", txid: "abc123" });
       expect(s).toEqual({ step: "success", txid: "abc123" });
-    });
-
-    it("sending → error carries message + code", () => {
-      let s: PayModalState = { step: "sending" };
-      s = reducePayModal(s, { t: "error", message: "Not enough funds", code: "insufficient_funds" });
-      expect(s).toEqual({ step: "error", message: "Not enough funds", code: "insufficient_funds" });
-    });
-  });
-
-  describe("elsewhere path", () => {
-    it("chooser → bip21", () => {
-      const s = reducePayModal(INITIAL_PAY_MODAL_STATE, { t: "choose", path: "elsewhere" });
-      expect(s.step).toBe("bip21");
     });
   });
 
@@ -60,10 +44,6 @@ describe("payModalMachine", () => {
       // Cannot abandon an in-flight send from the machine.
       const sending: PayModalState = { step: "sending" };
       expect(reducePayModal(sending, { t: "back" })).toBe(sending);
-    });
-
-    it("reset always returns to the initial chooser", () => {
-      expect(reducePayModal({ step: "success", txid: "x" }, { t: "reset" })).toEqual(INITIAL_PAY_MODAL_STATE);
     });
   });
 

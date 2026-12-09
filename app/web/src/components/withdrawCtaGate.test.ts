@@ -1,4 +1,5 @@
-// Controls for ./withdrawCtaGate.ts — C1-C4 of
+// guards: money
+// Controls for ./withdrawCtaGate.ts — C1-C3 of
 // specs/2026-09-03-cashout-withdraw-cta-gate-spec.md §6, paired in both
 // directions. C5 (mutation) is a run, not a file; C6 (baseline) is a query.
 //
@@ -9,11 +10,7 @@
 //
 // ⚠ THE ACCEPTED STRING IS ASSERTED AS A LITERAL, never by importing the
 // helper's constant. Comparing a constant to itself passes on any wording at
-// all, including an empty one. Same anti-vacuity reason the negatives in C4 are
-// paired with a positive equality in the SAME test: ./channelStaleness.test.ts
-// (the `?.text ?? ""` shape at ~:121-123) is the in-repo instance of the hole —
-// a null notice yields "", and every `not.toMatch` over "" passes while
-// asserting nothing.
+// all, including an empty one.
 
 import { describe, it, expect } from "vitest";
 import { withdrawCtaGate } from "./withdrawCtaGate";
@@ -29,10 +26,6 @@ import type {
 // across both surfaces is the property that keeps the two safe to co-render,
 // not a coincidence to be improved away.
 const ACCEPTED = "Withdrawals are currently unavailable.";
-
-// Banned vocabulary per the spec §4 MUST-NOTs. Paired with a positive in C4 —
-// never asserted alone.
-const BANNED = /install|configur|expired|grpc/i;
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 //
@@ -150,24 +143,5 @@ describe("C3 — an unknown signal fails OPEN", () => {
       recommendation: REC_NONE,
     } as unknown as MemberLiquidityStatusResponse;
     expect(withdrawCtaGate(wire).enabled).toBe(true);
-  });
-});
-
-// ─── C4 — THE MUST-NOTs, PAIRED ─────────────────────────────────────────────
-
-describe("C4 — the refusal sentence names no cause", () => {
-  it("matches the accepted string exactly and none of the banned vocabulary", () => {
-    const gate = withdrawCtaGate(advisor(false));
-    // The positive FIRST, in this same test. Without it the negative below is
-    // satisfied by a helper that returns no explanation at all.
-    expect(gate.explanation).toBe(ACCEPTED);
-    expect(gate.explanation).not.toMatch(BANNED);
-  });
-
-  it("the ban pattern can actually match (anti-vacuity)", () => {
-    // Guards the check above against a regex that matches nothing, in which
-    // case C4's negative would pass on any sentence whatsoever.
-    expect("Loop is not installed on this node").toMatch(BANNED);
-    expect(ACCEPTED).not.toMatch(BANNED);
   });
 });

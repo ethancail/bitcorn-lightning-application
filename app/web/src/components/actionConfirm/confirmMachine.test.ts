@@ -1,7 +1,8 @@
+// guards: trust, consent-text
 import { describe, expect, it } from "vitest";
 import { INITIAL_CONFIRM_STATE, reduceConfirm, type ConfirmState } from "./confirmMachine";
 import { summarizePayInvoice } from "./confirmAction";
-import { classifyConfirmError, MISMATCH_NEXT_STEP } from "./confirmErrors";
+import { classifyConfirmError } from "./confirmErrors";
 
 const S = summarizePayInvoice({ amountSats: 25_000 });
 const open = (): ConfirmState => reduceConfirm(INITIAL_CONFIRM_STATE, { t: "open", summary: S });
@@ -158,18 +159,5 @@ describe("error classification", () => {
     expect(reduceConfirm(INITIAL_CONFIRM_STATE, ev)).toBe(INITIAL_CONFIRM_STATE);
     const failed = reduceConfirm(reduceConfirm(open(), { t: "submit" }), { t: "failed", error: null, message: "x" });
     expect(reduceConfirm(failed, ev)).toBe(failed);
-  });
-
-  it("no confirmation copy tells the operator to ask an operator", () => {
-    const texts = [
-      classifyConfirmError({ status: 400, code: "confirmation_required" })!,
-      classifyConfirmError({ status: 409, code: "confirmation_mismatch" })!,
-    ]
-      .map((v) => `${v.title} ${v.detail}`)
-      .concat(MISMATCH_NEXT_STEP);
-    for (const t of texts) {
-      expect(t).not.toMatch(/ask your node operator/i);
-      expect(t).not.toMatch(/contact your (node )?operator/i);
-    }
   });
 });

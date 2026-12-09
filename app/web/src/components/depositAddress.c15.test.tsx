@@ -1,3 +1,4 @@
+// guards: trust, money
 // C15 (treasury-price-trust; finding 8.1, ruled into this arc by Ethan,
 // 2026-11-10): the subscription deposit address — and anything derived from
 // it: its QR, its BIP-21 URI, its copy button, its tooltip — renders ONLY for a

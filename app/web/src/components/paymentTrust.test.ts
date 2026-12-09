@@ -1,3 +1,4 @@
+// guards: trust, consent-text
 // S1–S6, pure (bitcorn-research specs/2026-11-10-treasury-price-trust-spec.md
 // §8). The copy is the spec's DRAFT, pinned here so a change to it is a
 // deliberate edit seen at review — it is approved at the screenshot gate (G3),
