@@ -1,3 +1,4 @@
+// guards: integrity
 // FIXTURE — exists only for vitestRunGuards.test.ts. DO NOT EDIT.
 //
 // vitestRunGuards.test.ts spawns a real `vitest run` on this file and asserts
