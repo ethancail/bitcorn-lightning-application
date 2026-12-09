@@ -12,6 +12,7 @@ import {
   summarizeOpenMemberChannel,
   summarizePayInvoice,
   summarizeTreasuryOpenChannel,
+  truncId,
   type ActionSummary,
 } from "./confirmAction";
 
@@ -163,6 +164,23 @@ describe("every summary is usable", () => {
     expect(s.irreversible).toBeUndefined();
     expect(JSON.stringify(s)).not.toMatch(/address/i);
     expect(s.member?.finalLine).toEqual({ kind: "cant_undo" });
+  });
+});
+
+// Ruling 2 (2026-12-09): the confirm dialog's Peer, Channel and To identifiers
+// keep both ends checkable (trust).
+describe("truncId", () => {
+  it("keeps both ends checkable", () => {
+    expect(truncId("0123456789abcdef0123456789abcdef")).toBe("01234567…89abcdef");
+  });
+
+  it("leaves short ids alone", () => {
+    expect(truncId("842391119757312", 8)).toBe("842391119757312");
+  });
+
+  it("does not crash on empty input", () => {
+    // fmtSats/truncPubkey have crashed on undefined here before (CLAUDE.md).
+    expect(truncId("")).toBe("—");
   });
 });
 

@@ -218,11 +218,9 @@ app/web/src/components/subscriptionBannerSlot.test.ts
 app/web/src/components/subscriptionPayMessages.test.ts
 app/web/src/components/subscriptionRevenueView.test.ts
 app/web/src/daybreak/DaybreakGauge.test.tsx
-app/web/src/daybreak/daybreakCopy.test.ts
 app/web/src/daybreak/daybreakView.test.ts
 app/web/src/daybreak/noBandTable.test.ts
 app/web/src/daybreak/useDaybreakEdition.test.tsx
-app/web/src/daybreakEditor/editorCopy.test.ts
 app/web/src/pages/AdminMembers.heading.test.tsx
 app/web/src/pages/AdminMembers.privateName.test.tsx
 app/web/src/pages/AdminMembers.publicAlias.test.tsx
