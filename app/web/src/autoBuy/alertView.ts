@@ -308,6 +308,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         icon,
       };
     }
+    case "AUTOBUY_WITHDRAWALS_UNAVAILABLE":
+      // The sweep found no BTC withdrawal method on the account (Ethan,
+      // 2026-12-09: pause). Consent text: nothing was sent; the BTC stays put.
+      return {
+        title: `${ex} can't withdraw bitcoin right now`,
+        message:
+          `${ex} shows no bitcoin withdrawal method for your account, so Auto-Buy didn't send anything and has paused. ` +
+          `${btc != null ? `Your ${btc} BTC is` : "Your bitcoin is"} still on ${ex}. ` +
+          `In ${ex}, open Withdraw → Bitcoin and finish what it asks, then press Verify and turn Auto-Buy back on.`,
+        icon,
+      };
     default:
       return {
         title: alert.type,

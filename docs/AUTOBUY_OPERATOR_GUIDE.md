@@ -103,15 +103,19 @@ This section is also the exact setup a farm follows for its Kraken API key. Krak
 
 ### What's different on Kraken
 
-- **USD only.** Kraken buys are paid from USD. USDC on Kraken is shown on the Kraken card but never used, and a USDC currency preference buys with USD.
+- **USD only.** Kraken buys are paid from USD. USDC on Kraken is shown on the Kraken card but never used, so the strategy panel offers no currency choice on Kraken; it says "Kraken buys are paid from your USD balance. USDC on Kraken is never spent."
 - **A 7-day hold** before each buy is swept to your node, matching the hold Kraken puts on ACH deposits. The history shows "Kraken 7-day hold ends …".
-- **Minimums.** A buy below Kraken's minimum is skipped (badge **BELOW MIN**) and an alert says so; it is never rounded up. A sweep below Kraken's minimum withdrawal waits for the next sweep day. The node reads both minimums from Kraken at runtime.
+- **Minimums.** A buy below Kraken's minimum is skipped (badge **BELOW MIN**) and an alert says so; it is never rounded up. Kraken won't send less than its minimum withdrawal (read live; it was 0.000224 BTC in December 2026), so small buys wait on Kraken and go to your node together once they add up: a sweep below the minimum waits for the next sweep day. The node reads both minimums from Kraken at runtime.
 - **A low-funds warning** when your USD balance covers fewer than 2 of your next buys at the current tier. While Auto-Buy is enabled, the node reads the Kraken balance once per scheduler tick (about every 15 minutes).
 - **Withdrawals can wait for approval** (see [below](#withdrawals-waiting-for-approval)).
 
+### Before you start — the account must be able to withdraw bitcoin
+
+Every buy ends with a withdrawal to your node, so the Kraken account must be approved for bitcoin withdrawals. In Kraken, open **Withdraw** → **Bitcoin** and check it offers **BTC - Bitcoin**. If it doesn't, finish whatever verification Kraken asks for first. Until then, connecting the key is refused: "Your Kraken account can't withdraw bitcoin yet. … Nothing was saved."
+
 ### Step K1 — Unlock Kraken's Global Settings Lock, if it's on
 
-The lock blocks adding API keys and withdrawal addresses. Unlocking takes 1 to 29 days (3 by default), so start it first. [What is the Global Settings Lock?](https://support.kraken.com/articles/201396877-what-is-the-global-settings-lock-gsl-)
+The lock blocks adding API keys and withdrawal addresses. Without a Master Key, unlocking takes 1 to 29 days (3 by default), and Kraken Support can't shorten it, so start it first. [What is the Global Settings Lock?](https://support.kraken.com/articles/201396877-what-is-the-global-settings-lock-gsl-)
 
 ### Step K2 — Choose Kraken and copy your node's address
 
@@ -122,7 +126,7 @@ The lock blocks adding API keys and withdrawal addresses. Unlocking takes 1 to 2
 
 Save the address before you create the key, so connecting the key finds it in one go. The node can't add the address itself (it never holds Add Withdrawal Addresses), so you save it in Kraken:
 
-1. In Kraken: **Withdraw** → **Bitcoin** → **Add new withdrawal address**.
+1. In Kraken: **Withdraw** → **Bitcoin** → **BTC - Bitcoin** (not Custody Transfer or Lightning) → **Add new withdrawal address**.
 2. Paste the address from the Kraken panel and give it a unique label.
 3. Confirm it. From a device Kraken doesn't trust, Kraken emails a confirmation link that is valid for one hour. [Adding and confirming a withdrawal address](https://support.kraken.com/articles/360000672863-adding-and-confirming-a-new-cryptocurrency-withdrawal-address)
 
@@ -144,7 +148,7 @@ Grant **exactly these five permissions**:
 
 On the same screen:
 
-- **Don't add 2FA to the key.** The node's client doesn't support it.
+- **Don't add 2FA to the key.** The node can't enter a code.
 - **Leave Key Expiration unset**, or the key stops working on its date.
 - **Leave the nonce window unset.** The node sends every request from one serialized nonce, so it needs no window. [Authentication](https://docs.kraken.com/exchange/guides/rest/authentication)
 - **IP address restriction only if your node has a static IP.** If the node's IP changes, the key stops working.
@@ -177,6 +181,8 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| "Your Kraken account can't withdraw bitcoin yet" on Connect, or "… right now" on Verify | Kraken lists no bitcoin withdrawal method for the account (not approved for bitcoin withdrawals yet). Nothing is saved; on Verify, the address match is cleared | In Kraken, open Withdraw → Bitcoin and finish what it asks ([Before you start](#before-you-start--the-account-must-be-able-to-withdraw-bitcoin)), then connect again or press Verify |
+| "Kraken can't withdraw bitcoin right now" alert, and Auto-Buy paused | A sweep found no bitcoin withdrawal method on the account. Nothing was sent; the bitcoin stays on Kraken | The same, then press **Verify** and turn Auto-Buy back on |
 | "This key has permissions it must not have" on Connect | Add or Update Withdrawal Addresses granted | Create a new key with only the five (Step K4) |
 | "This key is missing: …" on Connect | One of the five not granted | Create a new key with all five |
 | "Save your node's address … then press Verify here." | The address isn't saved in Kraken yet | Step K3, then press Verify |

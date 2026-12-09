@@ -49,6 +49,23 @@ describe("the three Kraken-only alert types", () => {
   });
 });
 
+describe("no BTC withdrawal method on the account (Ethan, 2026-12-09: pause; consent text)", () => {
+  it("AUTOBUY_WITHDRAWALS_UNAVAILABLE says nothing was sent and the BTC is still on Kraken, with the amount", () => {
+    const s = summarizeAlert(alert("AUTOBUY_WITHDRAWALS_UNAVAILABLE", { ...K, source: "withdrawal_minimum", btc_amount: 0.0003 }, { severity: "critical" }));
+    expect(s.title).toBe("Kraken can't withdraw bitcoin right now");
+    expect(s.message).toBe(
+      "Kraken shows no bitcoin withdrawal method for your account, so Auto-Buy didn't send anything and has paused. Your 0.0003 BTC is still on Kraken. In Kraken, open Withdraw → Bitcoin and finish what it asks, then press Verify and turn Auto-Buy back on.",
+    );
+    expect(s.icon).toBe("✕");
+  });
+  it("without an amount it still says the bitcoin is on Kraken, never that anything was sent", () => {
+    const s = summarizeAlert(alert("AUTOBUY_WITHDRAWALS_UNAVAILABLE", { ...K }));
+    expect(s.message).toContain("Auto-Buy didn't send anything");
+    expect(s.message).toContain("Your bitcoin is still on Kraken.");
+    expect(s.message).not.toMatch(/\bwas sent\b|\bwithdrawn\b|\bsent to your node\b/);
+  });
+});
+
 describe("unknown outcomes and the too-short hold (G6, D-P6-3)", () => {
   it("ORDER_FAILED outcome_unknown names the buy and never says it failed", () => {
     const s = summarizeAlert(alert("AUTOBUY_ORDER_FAILED", { ...K, error_code: "outcome_unknown", intended_buy_usd: 100 }));

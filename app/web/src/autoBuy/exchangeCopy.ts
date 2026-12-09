@@ -31,6 +31,18 @@ export function holdDuration(seconds: number | null | undefined): string | null 
   return `${n} ${unit}${n === "1" ? "" : "s"}`;
 }
 
+/**
+ * Kraken buys are paid from USD whatever the currency preference says (E9;
+ * policy usdcBuys false), so the preference is not offered there: this line
+ * stands in its place (Ethan, 2026-12-09). Consent text: what money is spent.
+ */
+export const KRAKEN_CURRENCY_LINE = "Kraken buys are paid from your USD balance. USDC on Kraken is never spent.";
+
+/** Whether the exchange lets the farm choose which balance a buy spends. */
+export function currencyChoiceOffered(provider: AutoBuyProvider | string | null | undefined): boolean {
+  return exchangeName(provider) !== "Kraken";
+}
+
 /** A run's hold length, from the API's hold end and the run's fill time. */
 export function runHoldLabel(run: { filled_at?: number | null; hold_ends_at: number | null }): string | null {
   if (run.hold_ends_at == null || run.filled_at == null) return null;
