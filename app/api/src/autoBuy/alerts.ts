@@ -29,7 +29,9 @@ export type AlertType =
   /** A due buy skipped by the single-buy or a rolling cap (powerlaw-dca R4). */
   | "AUTOBUY_CAP_HIT"
   /** A due buy placed for less than base × tier because the funds were short (powerlaw-dca R32, R38, R45). */
-  | "AUTOBUY_PARTIAL_BUY";
+  | "AUTOBUY_PARTIAL_BUY"
+  /** The sweep found no BTC withdrawal method on the account (Kraken): nothing sent, Auto-Buy paused. */
+  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -54,6 +56,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_PRICE_UNAVAILABLE: "warning",
   AUTOBUY_CAP_HIT: "warning",
   AUTOBUY_PARTIAL_BUY: "warning",
+  AUTOBUY_WITHDRAWALS_UNAVAILABLE: "critical",
 };
 
 /**
@@ -211,7 +214,7 @@ export function decideAlertForFailure(
 const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   buy: ["AUTOBUY_INSUFFICIENT_FUNDS", "AUTOBUY_ORDER_FAILED", "AUTOBUY_BUY_BELOW_MINIMUM", "AUTOBUY_CAP_HIT"],
   api_ok: ["AUTOBUY_AUTH_FAILURE", "AUTOBUY_RATE_LIMITED"],
-  sweep: ["AUTOBUY_SWEEP_FAILED", "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"],
+  sweep: ["AUTOBUY_SWEEP_FAILED", "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL", "AUTOBUY_WITHDRAWALS_UNAVAILABLE"],
   // A parked withdrawal resolved either way (granted → confirmed, or refused →
   // failed): the "awaiting approval" alert no longer describes anything.
   approval_decided: ["AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"],

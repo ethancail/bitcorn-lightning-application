@@ -454,6 +454,39 @@ describe("P · parsing the documented responses", () => {
     expect(await krakenQuoteWithdrawalFee(auth, { methodId: METHOD_ID, btcAmount: 0.00123456, feeIncluded: true })).toEqual({ ok: true, warnings: [], fee: 0.00002, grossAmount: 0.00123456, netAmount: 0.00121456, feeToken: "TOKEN-1" });
   });
 
+  it("P7b List Funding Methods: an account with no BTC withdrawal method — the empty answer {} is no methods, not bad_response", async () => {
+    // RECONSTRUCTED, not yet seen live: LongView's Connect failed with
+    // "missing or malformed: methods" (2026-12-09). The schema lists methods
+    // and next_cursor with no required: list, and List Funding Withdrawals
+    // answered an empty listing with {} (live, E10). Swap for the live shape,
+    // labelled, once BitCorn's account shows one (.claude/kraken-shape).
+    responder = () => json({});
+    expect(await krakenListWithdrawMethods(auth)).toEqual({ ok: true, warnings: [], methods: [], nextCursor: null });
+  });
+
+  it("P7c List Funding Methods: an empty methods array is no methods too", async () => {
+    responder = () => json({ methods: [] });
+    expect(await krakenListWithdrawMethods(auth)).toEqual({ ok: true, warnings: [], methods: [], nextCursor: null });
+  });
+
+  it("P7d List Funding Methods fails closed: only the exact {} reads as no methods; every other shape without a methods array is bad_response", async () => {
+    const shapes: unknown[] = [
+      { methods: null },
+      { methods: {} },
+      { methods: "BTC" },
+      { next_cursor: "C" },
+      { Methods: [] },
+      { result: { methods: [] } },
+      { error: [] },
+      { methods: [{ method_name: "Bitcoin" }] },
+    ];
+    for (const body of shapes) {
+      responder = () => json(body);
+      const r = await krakenListWithdrawMethods(auth);
+      expect(r, JSON.stringify(body)).toMatchObject({ ok: false, kind: "bad_response", detail: expect.stringMatching(/^missing or malformed: methods/) });
+    }
+  });
+
   it("P8 Create Funding Withdrawal: wrapped amounts; approval_request_id surfaced when Kraken parks it", async () => {
     responder = () => json(WD_RESPONSE);
     expect(await krakenCreateWithdrawal(auth, WITHDRAW)).toEqual({ ok: true, warnings: [], withdrawalId: WD_RESPONSE.withdrawal_id, approvalRequestId: null, netAmount: 0.00121456, grossAmount: 0.00123456, fee: 0.00002 });

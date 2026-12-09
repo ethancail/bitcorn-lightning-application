@@ -52,6 +52,8 @@ let calls: Call[];
 let state: {
   permissions: string[];
   keyInfo?: () => Response;
+  /** Replaces List Funding Methods' answer (the account's own shape). */
+  methodsBody?: () => Response;
   methods: string[];
   addresses: Record<string, Array<{ address_id: string; verified: boolean; address: string }>>;
 };
@@ -127,7 +129,7 @@ beforeEach(() => {
     calls.push(c);
     switch (`${c.method} ${c.path}`) {
       case "POST /0/private/GetApiKeyInfo": return state.keyInfo ? state.keyInfo() : ok0({ permissions: state.permissions, api_key_name: "farm" });
-      case "GET /funding/v1/methods/withdraw": return json({ methods: state.methods.map((m) => ({ method_id: m, fees: {} })) });
+      case "GET /funding/v1/methods/withdraw": return state.methodsBody ? state.methodsBody() : json({ methods: state.methods.map((m) => ({ method_id: m, fees: {} })) });
       case "GET /funding/v1/addresses": {
         const m = u.searchParams.get("scope[method_id]")!;
         return json({ addresses: (state.addresses[m] ?? []).map((a) => ({ ...a, scope: { method_id: m }, address_details: { crypto: { address: a.address } } })) });
@@ -219,6 +221,17 @@ describe("POST /api/autobuy/kraken/credentials", () => {
     expect(credsRow()).toBeUndefined();
   });
 
+  it("K7b an account with no BTC withdrawal method ({} — reconstructed, see krakenClient P7b): 409 no_withdraw_methods, nothing stored, no address read, never not_found", async () => {
+    state.methodsBody = () => json({});
+    expect(await save()).toEqual({ status: 409, body: { error: "no_withdraw_methods" } });
+    expect(credsRow()).toBeUndefined();
+    expect(paths()).toEqual(["POST /0/private/GetApiKeyInfo", "GET /funding/v1/methods/withdraw"]);
+    expect(config()).toMatchObject({ withdraw_address_whitelisted_at: null, paused_reason: "no_credentials" });
+    state.methodsBody = () => json({ methods: [] });
+    expect((await save()).body).toEqual({ error: "no_withdraw_methods" });
+    expect(credsRow()).toBeUndefined();
+  });
+
   it("K8 with Coinbase active, saving a Kraken key leaves the config (whitelist, pause) untouched", async () => {
     db.prepare(`UPDATE autobuy_config SET provider = 'coinbase', withdraw_address_whitelisted_at = 1234, paused_reason = 'no_credentials' WHERE id = 1`).run();
     expect((await save()).status).toBe(200);
@@ -246,6 +259,17 @@ describe("verify and delete", () => {
     expect(await call("POST", "/api/autobuy/kraken/credentials/verify")).toEqual({
       status: 400, body: { ok: false, error: "key_permissions_too_broad", extra: ["add-withdraw-address"] },
     });
+  });
+
+  it("K9d verify after a match, when the account now lists no BTC withdrawal method: 409 no_withdraw_methods, the match and the whitelist cleared, /enable refuses", async () => {
+    await save();
+    expect(credsRow()).toMatchObject({ withdraw_address_id: ADDRESS_ID });
+    expect(typeof config().withdraw_address_whitelisted_at).toBe("number");
+    state.methodsBody = () => json({});
+    expect(await call("POST", "/api/autobuy/kraken/credentials/verify")).toEqual({ status: 409, body: { ok: false, error: "no_withdraw_methods" } });
+    expect(credsRow()).toMatchObject({ withdraw_method_id: null, withdraw_address_id: null });
+    expect(config().withdraw_address_whitelisted_at).toBeNull();
+    expect(await call("POST", "/api/autobuy/enable")).toEqual({ status: 400, body: { error: "address_not_whitelisted" } });
   });
 
   it("K9c verify with an unreadable secret → 500 credentials_corrupted", async () => {

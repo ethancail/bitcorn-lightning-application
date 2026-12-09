@@ -533,9 +533,18 @@ export async function krakenListWithdrawMethods(
   // "Do not provide other request parameters with a cursor."
   const r = await fundingCall(auth, "GET", "/funding/v1/methods/withdraw", cursor ? [["cursor", cursor]] : BTC_ASSET_QUERY);
   return parsed(r, statusOf(r), ({ value }) => {
-    if (!Array.isArray(value.methods)) throw new Bad("methods");
+    // The 200 schema lists methods and next_cursor with no required: list
+    // (docs.kraken.com/openapi/spot-rest.yaml, listFundingMethodsV1, read
+    // 2026-12-09), like List Funding Withdrawals, which answered {} when empty
+    // (live, E10). The {} here is reconstructed from that until a live empty
+    // methods answer is seen. ONLY the exact empty object reads as no methods;
+    // any other body without a methods array stays bad_response. No methods is
+    // never "no minimum" and never an address to use: callers treat it as
+    // withdrawals unavailable on the account.
+    const list = Object.keys(value).length === 0 ? [] : value.methods;
+    if (!Array.isArray(list)) throw new Bad("methods");
     return {
-      methods: value.methods.map((m: Record<string, unknown>, i: number) => ({
+      methods: list.map((m: Record<string, unknown>, i: number) => ({
         methodId: need(str(m?.method_id), `methods[${i}].method_id`),
         methodName: str(m?.method_name),
         minimumAmount: num(m?.minimum_amount),
