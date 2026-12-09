@@ -535,10 +535,10 @@ export async function krakenListWithdrawMethods(
   return parsed(r, statusOf(r), ({ value }) => {
     // The 200 schema lists methods and next_cursor with no required: list
     // (docs.kraken.com/openapi/spot-rest.yaml, listFundingMethodsV1, read
-    // 2026-12-09), like List Funding Withdrawals, which answered {} when empty
-    // (live, E10). The {} here is reconstructed from that until a live empty
-    // methods answer is seen. ONLY the exact empty object reads as no methods;
-    // any other body without a methods array stays bad_response. No methods is
+    // 2026-12-09), and an empty list is answered with HTTP 200 and the body {}
+    // (live, BitCorn's account, AAPLx, KFEE and JPY, 2026-12-09), as List
+    // Funding Withdrawals is (live, E10). ONLY the exact empty object reads as
+    // no methods; any other body without a methods array stays bad_response. No methods is
     // never "no minimum" and never an address to use: callers treat it as
     // withdrawals unavailable on the account.
     const list = Object.keys(value).length === 0 ? [] : value.methods;

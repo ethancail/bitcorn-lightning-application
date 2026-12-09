@@ -221,7 +221,7 @@ describe("POST /api/autobuy/kraken/credentials", () => {
     expect(credsRow()).toBeUndefined();
   });
 
-  it("K7b an account with no BTC withdrawal method ({} — reconstructed, see krakenClient P7b): 409 no_withdraw_methods, nothing stored, no address read, never not_found", async () => {
+  it("K7b an account with no BTC withdrawal method ({} — live, see krakenClient P7b): 409 no_withdraw_methods, nothing stored, no address read, never not_found", async () => {
     state.methodsBody = () => json({});
     expect(await save()).toEqual({ status: 409, body: { error: "no_withdraw_methods" } });
     expect(credsRow()).toBeUndefined();

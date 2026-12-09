@@ -454,13 +454,13 @@ describe("P · parsing the documented responses", () => {
     expect(await krakenQuoteWithdrawalFee(auth, { methodId: METHOD_ID, btcAmount: 0.00123456, feeIncluded: true })).toEqual({ ok: true, warnings: [], fee: 0.00002, grossAmount: 0.00123456, netAmount: 0.00121456, feeToken: "TOKEN-1" });
   });
 
-  it("P7b List Funding Methods: an account with no BTC withdrawal method — the empty answer {} is no methods, not bad_response", async () => {
-    // RECONSTRUCTED, not yet seen live: LongView's Connect failed with
-    // "missing or malformed: methods" (2026-12-09). The schema lists methods
-    // and next_cursor with no required: list, and List Funding Withdrawals
-    // answered an empty listing with {} (live, E10). Swap for the live shape,
-    // labelled, once BitCorn's account shows one (.claude/kraken-shape).
-    responder = () => json({});
+  it("P7b List Funding Methods: an account with no BTC withdrawal method — the live empty answer {} (2026-12-09) is no methods, not bad_response", async () => {
+    // LIVE — BitCorn's account, empty withdraw-methods list for AAPLx, 2026-12-09.
+    // HTTP 200 with the 2-byte body {}; KFEE and JPY answered the same, the
+    // BTC control answered a methods array. The v1.18.47 parser read this as
+    // bad_response "missing or malformed: methods", LongView's Connect error.
+    const LIVE_EMPTY_METHODS = "{}";
+    responder = () => new Response(LIVE_EMPTY_METHODS, { status: 200 });
     expect(await krakenListWithdrawMethods(auth)).toEqual({ ok: true, warnings: [], methods: [], nextCursor: null });
   });
 
