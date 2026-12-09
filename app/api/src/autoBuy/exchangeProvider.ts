@@ -44,6 +44,8 @@ export interface ExchangeFailure {
   delivery?: "not_sent" | "unknown";
   /** Set when the exchange refused a buy for being below its minimum (Kraken; P4c skips it, STOP 2). */
   belowMinimum?: boolean;
+  /** Set when the exchange lists no BTC withdrawal method for the account (Kraken): the sweep pauses Auto-Buy. */
+  noWithdrawMethods?: boolean;
 }
 
 export type ExchangeResult<T> = ({ ok: true } & T) | ExchangeFailure;

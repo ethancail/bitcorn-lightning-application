@@ -196,6 +196,28 @@ describe("STOP 1 and STOP 2", () => {
     expect(sweeps()).toMatchObject([{ status: "placed", provider: "kraken" }]);
   });
 
+  it("F1b the sweep finds no BTC withdrawal method ({}): nothing sent, rows untouched, Auto-Buy PAUSED (kraken_no_withdraw_methods), whitelist cleared, one critical alert; no further buy or sweep", async () => {
+    sweepDayOnly();
+    seedAssigned(0.0003);
+    overrides["GET /funding/v1/methods/withdraw"] = () => json({});
+    await tickAt(T0);
+    expect(count(`GET /funding/v1/fees/${METHOD_ID}`)).toBe(0);
+    expect(count("POST /funding/v1/withdrawals")).toBe(0);
+    expect(runs()[0].status).toBe("sweep_assigned");
+    expect(sweeps()).toEqual([]);
+    expect(config()).toMatchObject({ enabled: 0, paused_reason: "kraken_no_withdraw_methods" });
+    expect((db.prepare(`SELECT withdraw_address_whitelisted_at AS w FROM autobuy_config WHERE id = 1`).get() as any).w).toBeNull();
+    expect(alerts()).toEqual([{ type: "AUTOBUY_WITHDRAWALS_UNAVAILABLE", severity: "critical", status: "active", context: { source: "withdrawal_minimum", btc_amount: 0.0003, provider: "kraken" } }]);
+    expect(active("AUTOBUY_RATE_LIMITED")).toEqual([]);
+
+    calls = [];
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(T0 - 60); // a buy would be due
+    await tickAt(T0 + 900);
+    expect(count("POST /0/private/AddOrder")).toBe(0);
+    expect(count("GET /funding/v1/methods/withdraw")).toBe(0);
+    expect(count("POST /funding/v1/withdrawals")).toBe(0);
+  });
+
   it("F2 a buy below the pair minimum is skipped (own status, warning), NEVER rounded up, not a failure, next interval scheduled", async () => {
     db.prepare(`UPDATE autobuy_config SET base_unit_usd = 5 WHERE id = 1`).run(); // 5 < 0.0001 × 400 000 = 40 (the spot price, R6)
     await tickAt(T0);

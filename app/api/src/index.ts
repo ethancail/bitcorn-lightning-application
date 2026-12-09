@@ -4560,6 +4560,13 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "ambiguous_withdraw_method", method_ids: address.resolution.methodIds }));
           return;
         }
+        // The account lists no BTC withdrawal method (not approved for bitcoin
+        // withdrawals). Every buy ends with a withdrawal, so nothing is stored.
+        if (address.resolution.status === "no_withdraw_methods") {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "no_withdraw_methods" }));
+          return;
+        }
 
         const { ciphertext, nonce } = encrypt(secret, "kraken-autobuy");
         const now = Math.floor(Date.now() / 1000);
@@ -4668,6 +4675,14 @@ async function dispatchRequest(
       if (address.resolution.status === "ambiguous") {
         res.writeHead(409, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: "ambiguous_withdraw_method", method_ids: address.resolution.methodIds }));
+        return;
+      }
+      if (address.resolution.status === "no_withdraw_methods") {
+        // Clears an earlier match: /enable and the sweep gate on it, so nothing
+        // buys or sweeps until a Verify finds a method again.
+        applyKrakenAddress(address.resolution);
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "no_withdraw_methods" }));
         return;
       }
       applyKrakenAddress(address.resolution);

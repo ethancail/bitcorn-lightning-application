@@ -61,11 +61,14 @@ export async function verifyKrakenKey(
  *   not_verified  listed, but not yet verified on Kraken
  *   not_found     not listed (the farm adds it in Kraken's UI; the node cannot)
  *   node_address_missing  the node has no withdraw_address yet
+ *   no_withdraw_methods   Kraken lists no BTC withdrawal method for the account
+ *                 (not approved for bitcoin withdrawals): refused, never read
+ *                 as not_found, which would send the farm to save an address
  */
 export type AddressResolution =
   | { status: "matched"; methodId: string; addressId: string }
   | { status: "ambiguous"; methodIds: string[] }
-  | { status: "not_verified" | "not_found" | "node_address_missing" };
+  | { status: "not_verified" | "not_found" | "node_address_missing" | "no_withdraw_methods" };
 
 const MAX_PAGES = 5;
 
@@ -84,6 +87,7 @@ export async function resolveKrakenWithdrawAddress(
     if (!res.nextCursor) break;
     cursor = res.nextCursor;
   }
+  if (methodIds.length === 0) return { ok: true, resolution: { status: "no_withdraw_methods" } };
 
   const matched: Array<{ methodId: string; addressId: string }> = [];
   let unverified = false;
