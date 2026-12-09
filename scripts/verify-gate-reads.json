@@ -22,6 +22,9 @@
       "app/api/src/lightning/channelAcceptor.ts",
       "app/api/src/lightning/lndVersion.ts"
     ],
+    "app/api/src/autoBuy/alertStore.episode.test.ts": [
+      "app/api/src/db/migrations/050_autobuy_alerts.sql"
+    ],
     "app/api/src/autoBuy/alertStore.test.ts": [
       "app/api/src/db/migrations/050_autobuy_alerts.sql"
     ],
@@ -43,6 +46,9 @@
     "app/api/src/autoBuy/krakenProvider.test.ts": [
       "app/api/src/db/migrations/**"
     ],
+    "app/api/src/autoBuy/noSell.test.ts": [
+      "app/api/src/autoBuy/*.ts"
+    ],
     "app/api/src/autoBuy/provider.route.test.ts": [
       "app/api/src/**"
     ],
@@ -63,6 +69,18 @@
     ],
     "app/api/src/autoBuy/scheduler.krakenSnapshot.test.ts": [
       "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/scheduler.partial.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/autoBuy/scheduler.powerLaw.test.ts": [
+      "app/api/src/db/migrations/034_coinbase_autobuy.sql",
+      "app/api/src/db/migrations/049_currency_adaptive_autobuy.sql",
+      "app/api/src/db/migrations/050_autobuy_alerts.sql",
+      "app/api/src/db/migrations/054_autobuy_missed_interval_claim.sql",
+      "app/api/src/db/migrations/084_autobuy_config_provider.sql",
+      "app/api/src/db/migrations/085_autobuy_runs_provider.sql",
+      "app/api/src/db/migrations/086_autobuy_sweeps_provider.sql"
     ],
     "app/api/src/autoBuy/scheduler.sweep.test.ts": [
       "app/api/src/db/migrations/034_coinbase_autobuy.sql",
@@ -100,6 +118,9 @@
       "app/api/src/db/migrations/052_subscription_autopay.sql",
       "app/api/src/db/migrations/055_member_profile_bitcorn_name.sql",
       "app/api/src/db/migrations/056_member_profile_bitcorn_name_set_at.sql"
+    ],
+    "app/api/src/db/migrate.powerLaw.test.ts": [
+      "app/api/src/db/migrations/**"
     ],
     "app/api/src/db/migrate.transaction.test.ts": [
       "app/api/src/db/**",
@@ -219,6 +240,10 @@
       "app/web/src/pages/SwapOperations.tsx",
       "app/web/src/pages/WithdrawBitcoin.tsx"
     ],
+    "app/web/src/autoBuy/noModelCopy.test.ts": [
+      "app/api/src/autoBuy/powerLaw.ts",
+      "app/web/src/**"
+    ],
     "app/web/src/buttonStates.test.ts": [
       "app/web/src/**"
     ],
@@ -326,8 +351,10 @@
       "app/web/src/**"
     ],
     "app/web/src/pages/DaybreakEditor.test.tsx": [
-      "app/web/src/daybreakEditor/**",
+      "app/web/src/components/autoBuy/StrategyTab.tsx",
       "app/web/src/components/valuation/DayForm.tsx",
+      "app/web/src/daybreakEditor/**",
+      "app/web/src/pages/AutoBuy.tsx",
       "app/web/src/pages/DaybreakEditor.tsx",
       "app/web/src/pages/ValuationInput.tsx"
     ],
