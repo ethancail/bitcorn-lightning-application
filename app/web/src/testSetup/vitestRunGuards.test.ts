@@ -1,3 +1,4 @@
+// guards: integrity
 // Control for vitest.config.ts's worker and no-tests-ran rules (code-audit-2
 // "vitest worker conflict and no-tests-ran", ruled 2026-11-24). See the
 // config's VITEST_MAX_WORKERS and NO TESTS RAN notes.

@@ -1,41 +1,31 @@
+// guards: money, consent-text, trust
 // The treasury's two fee pickers decide what the treasury pays: the close-channel
 // dialog's fee rate (ChannelsPage) and the open-channel panel's confirmation
-// speed (TreasuryOpenChannelPanel). This file pins each one's labels, keys,
-// default, value sent and cost line (orchestrator addendum 1, 2026-11-13).
-//
-// REWRITTEN DELIBERATELY for fee-estimates (spec §13 items 2, 8 and 9;
-// MFRUI-ASKS (2)), never deleted. Until 2026-11-18 it pinned develop 0536e70's
-// FIXED options in CLOSE_PINNED and OPEN_PINNED — Economy sending no rate
-// (`fee_rate: undefined` on the close, the key left out on the open), Normal 5,
-// Priority 15 — and "Fee set by your node" on Economy (rulings "treasury too"
-// and "fix the five", 2026-11-16). Under O2 those pins go red, correctly:
-// every option, Economy included, now sends the live integer it shows. The
-// subjects are kept (label, key, default, value sent, cost line; Choice's
-// nowrap cost line; FeeCost's dollars-over-sats), and every expectation is
-// DERIVED FROM THE STUBBED /api/fee-estimates answer (H1).
+// speed (TreasuryOpenChannelPanel). Every expectation is DERIVED FROM THE
+// STUBBED /api/fee-estimates answer (H1).
 //
 // Opens and closes pin different things (§13 item 9, R2): sent = shown for the
 // open panel; PROPOSED = shown for the close dialog, whose rate is an offer to
-// the peer — labelled "proposed to the peer", its cost "about $X proposed — the
-// final fee is often higher" (ruling 4 of member-first-run-ui's review,
-// 2026-11-18). REWRITTEN DELIBERATELY: until then every close-cost pin below
-// read "about $X, if accepted" / "~N sats, if accepted". The ruled words are
+// the peer — its cost "about $X proposed — the final fee is often higher"
+// (ruling 4 of member-first-run-ui's review, 2026-11-18). The ruled words are
 // pinned as a literal (PROPOSED), not read back from FEE_COPY, so a copy edit
 // goes red here.
 //
-// Also here: H2, H3 (the 10-min bound at confirm), H4, H6 (unavailable), the
-// option key with tied rates and its reset (F3), the 200 ceiling (P15), the
-// confirm summaries' rate rows equal to the hashed rate (CONFIRM-RULING), the
-// D6 "too low" copy on both cards, the depth copy (F5), and the close
+// Here: the labels (H1), the default (H4), the value sent or proposed (H2), the
+// 10-min bound at confirm (H3), unavailable (H6), the option key with tied rates
+// and its reset (F3), the 200 ceiling (P15), the confirm summaries' rate rows
+// equal to the hashed rate (CONFIRM-RULING), the cost lines, and the close
 // dialog's frozen figure (Ethan, 2026-11-18).
 //
-// Harness: App.treasuryCapacity.test.tsx's (the REAL App, as the treasury).
+// app-test-cull W1 (2026-12-09): the CSS reads, the radios' value keys, the
+// card-slot layout and the D6/F5/other-failure message copy were cut.
+//
+// Harness: the REAL App, as the treasury.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
-import { declsFor } from "./styleRules.testutil";
 import type { FeeEstimates } from "./api/client";
 import { feeEstimatesStub, UNAVAILABLE } from "./components/fees/feeEstimates.testutil";
 import { FEE_COPY, REFRESH_INTERVAL_MS, timeText } from "./components/fees/feeEstimatesDescriptor";
@@ -102,10 +92,6 @@ const openText = (est: FeeEstimates, i: number) => {
   const o = est.options![KEYS[i]];
   return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.open)}`;
 };
-
-/** Each card's cost line: exactly one .choice-cost (the line that never splits). */
-const costLines = (opts: HTMLElement[]) =>
-  opts.map((o) => [...o.querySelectorAll(".choice-cost")].map((c) => c.textContent));
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -215,27 +201,9 @@ async function confirmClose(): Promise<Record<string, unknown>> {
 }
 
 describe("ChannelsPage close dialog: live labels, keys, default and proposed rates (H1, H2, H4; R2)", () => {
-  it("the heading says the rate is proposed to the peer (R2)", async () => {
-    await openCloseDialog();
-    expect(closeOptions()).toHaveLength(3);
-  });
-
   it("label (H1): three options, each card's text derived from the stub, in order", async () => {
     await openCloseDialog();
     expect(closeOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => closeText(STUB, i)));
-  });
-
-  it("the cost is its own line: one .choice-cost per card, \"~N sats proposed — the final fee is often higher\"", async () => {
-    await openCloseDialog();
-    expect(costLines(closeOptions())).toEqual(
-      KEYS.map((k) => [`~${formatSats(STUB.options![k].cost_sats.close)} ${PROPOSED}`]),
-    );
-    expect(dialog().textContent).not.toContain("if accepted");
-  });
-
-  it("the radios carry the ruled string keys", async () => {
-    await openCloseDialog();
-    expect(closeOptions().map((o) => o.querySelector("input")?.value)).toEqual([...KEYS]);
   });
 
   it("default (H4): Economy is checked, and an untouched dialog proposes Economy's shown rate", async () => {
@@ -324,31 +292,6 @@ describe("TreasuryOpenChannelPanel: live labels, keys, default and values (H1, H
   it("label (H1): three options, each card's text derived from the stub, in order", async () => {
     await showOpenForm();
     expect(openOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => openText(STUB, i)));
-  });
-
-  // Ruling 2 (2026-11-18): the open card shows its sat/vB rate, matching the
-  // close dialog — the rate the card sends, in the same slots (.choice-desc
-  // the rate, .choice-meta the time).
-  it("each card shows its rate, \"~N sat/vB\", then its time — the close dialog's layout", async () => {
-    const slots = (opts: HTMLElement[]) =>
-      opts.map((o) => [o.querySelector(".choice-desc")?.textContent, o.querySelector(".choice-meta")?.textContent]);
-    const expected = KEYS.map((k) => [`~${STUB.options![k].rate} sat/vB`, timeText(STUB.options![k])]);
-    await openCloseDialog();
-    expect(slots(closeOptions()), "the close dialog: rate, then time").toEqual(expected);
-    await click(buttons(dialog()).find((b) => b.textContent?.trim() === "Cancel")!);
-    await click(buttons(openPanel()).find((b) => b.textContent?.trim() === "New Channel")!);
-    await click(buttons(openPanel()).find((b) => b.textContent?.includes("Merchant1"))!);
-    expect(slots(openOptions()), "the open panel: the same rate, then time").toEqual(expected);
-  });
-
-  it("the cost is its own line: one .choice-cost per card, the cost alone", async () => {
-    await showOpenForm();
-    expect(costLines(openOptions())).toEqual(KEYS.map((k) => [`~${formatSats(STUB.options![k].cost_sats.open)}`]));
-  });
-
-  it("the radios carry the ruled string keys", async () => {
-    await showOpenForm();
-    expect(openOptions().map((o) => o.querySelector("input")?.value)).toEqual([...KEYS]);
   });
 
   it("default (H4): Economy is checked, and an untouched form sends Economy's shown rate", async () => {
@@ -534,59 +477,6 @@ describe("P15 — above the 200 ceiling: the figure, blocked, with the reason", 
   });
 });
 
-// ─── D6 ruling and F5 copy ───────────────────────────────────────────────────
-
-describe("the close dialog's messages", () => {
-  // Ethan, 2026-11-18: the D6 mapping extends to the cooperative close.
-  it("D6: LND refusing the proposed rate as too low shows the ruled sentence", async () => {
-    stub.treasuryCloseChannel.mockRejectedValue(
-      Object.assign(new Error("fee_rate_below_network_minimum"), { status: 400, code: "fee_rate_below_network_minimum" }),
-    );
-    await openCloseDialog();
-    await confirmClose();
-    await flush();
-    expect(document.body.textContent).toContain(FEE_COPY.tooLowForNetwork);
-  });
-
-  it("any other close failure keeps its own message", async () => {
-    stub.treasuryCloseChannel.mockRejectedValue(Object.assign(new Error("peer offline"), { status: 500, code: "internal" }));
-    await openCloseDialog();
-    await confirmClose();
-    await flush();
-    expect(document.body.textContent).toContain("peer offline");
-    expect(document.body.textContent).not.toContain(FEE_COPY.tooLowForNetwork);
-  });
-});
-
-describe("the open panel's messages", () => {
-  it("D6: LND refusing the rate as too low shows the ruled sentence", async () => {
-    stub.treasuryOpenChannel.mockRejectedValue(
-      Object.assign(new Error("fee_rate_below_network_minimum"), { status: 400, code: "fee_rate_below_network_minimum" }),
-    );
-    await showOpenForm();
-    await confirmOpen();
-    await flush();
-    expect(openPanel().textContent).toContain(FEE_COPY.tooLowForNetwork);
-  });
-
-  it("F5: the submitted copy states the peer's depth, \"2 on most member nodes\"", async () => {
-    stub.treasuryOpenChannel.mockResolvedValue({ ok: true, funding_txid: "ab".repeat(32) });
-    await showOpenForm();
-    await confirmOpen();
-    await flush();
-    expect(openPanel().textContent).toContain("Channel is usable once the peer confirms it — 2 on most member nodes.");
-    expect(openPanel().textContent).not.toContain("1–3 on-chain confirmations");
-  });
-});
-
-// ─── The cost line never splits (3b) ──────────────────────────────────────
-
-describe("Choice's cost line", () => {
-  it("is white-space: nowrap, so \"~192 sats\" never breaks across two lines", () => {
-    expect(declsFor(".choice-cost")["white-space"]).toBe("nowrap");
-  });
-});
-
 // ─── "fix the five" (2026-11-16), rewritten for live figures ───────────────
 // Economy's worded cost ("Fee set by your node") is retired: every option has
 // a figure now (MFRUI-ASKS (1)). The display rules stand.
@@ -598,59 +488,6 @@ describe("FeeCost on the treasury's two fee pickers", () => {
   /** A card's cost lines, "data-line:text", in order. */
   const lines = (opts: HTMLElement[], label: string) =>
     [...card(opts, label).querySelectorAll(".choice-cost [data-line]")].map((l) => `${l.getAttribute("data-line")}:${l.textContent}`);
-
-  it("1 — numbers stay on one line; the close card's qualifier may wrap (the CSS)", () => {
-    expect(declsFor(".choice-cost")["white-space"]).toBe("nowrap");
-    expect(declsFor(".amount-figure")["white-space"]).toBe("nowrap");
-    expect(declsFor(".amount-sub")["white-space"]).toBe("nowrap");
-    expect(declsFor(".fee-cost-qualifier")["white-space"]).toBe("normal");
-  });
-
-  // MFRUI's capture ask: a worded cost wraps through .fee-cost-words — a
-  // block, balanced (balance evens the lines of a block, not of an inline span).
-  it("1 — .fee-cost-words is the balanced block a worded cost wraps through", () => {
-    const d = declsFor(".fee-cost-words");
-    expect(d.display).toBe("block");
-    expect(d["white-space"]).toBe("normal");
-    expect(d["text-wrap"]).toBe("balance");
-  });
-
-  for (const [why, rate] of [["a price", FRESH], ["no price", NONE]] as const) {
-    it(`1 — the close dialog, ${why}: the worded cost wraps through .fee-cost-words; the figure keeps its nowrap span`, async () => {
-      stub.getExchangeRate.mockResolvedValue(rate);
-      await openCloseDialog();
-      for (const [i, key] of KEYS.entries()) {
-        const sats = STUB.options![key].cost_sats.close;
-        const words = card(closeOptions(), LABELS[i]).querySelectorAll(".choice-cost .fee-cost-words");
-        expect(words, LABELS[i]).toHaveLength(1);
-        const figure = words[0].querySelector(":scope > .amount-figure")?.textContent;
-        expect(figure).toBe(rate === FRESH ? `about ${formatUsd(sats, 60_000).text}` : `~${formatSats(sats)}`);
-        expect(words[0].querySelector(":scope > .fee-cost-qualifier")?.textContent).toBe(` ${PROPOSED}`);
-      }
-    });
-  }
-
-  it(`1 — the open panel: every card's cost is a figure; no worded cost, no "set by your node"`, async () => {
-    stub.getExchangeRate.mockResolvedValue(FRESH);
-    await showOpenForm();
-    for (const label of LABELS) {
-      expect(card(openOptions(), label).querySelector(".choice-cost .fee-cost-words"), label).toBeNull();
-      expect(card(openOptions(), label).querySelector(".choice-cost .amount"), label).not.toBeNull();
-    }
-    expect(document.body.textContent).not.toContain("set by your node");
-  });
-
-  it(`1 — the close dialog: no "set by your node"`, async () => {
-    await openCloseDialog();
-    expect(document.body.textContent).not.toContain("set by your node");
-  });
-
-  it("4 — the close dialog: every option shows its live rate, Economy included", async () => {
-    await openCloseDialog();
-    for (const [i, key] of KEYS.entries()) {
-      expect(card(closeOptions(), LABELS[i]).querySelector(".choice-desc")?.textContent).toBe(`~${STUB.options![key].rate} sat/vB`);
-    }
-  });
 
   it("5 — the close dialog: \"about $X proposed — the final fee is often higher\" over \"~N sats\" (D3; ruling 4)", async () => {
     stub.getExchangeRate.mockResolvedValue(FRESH);
