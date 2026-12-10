@@ -134,6 +134,24 @@ const repeatRefusal = () => refusal(409, { error: "repeat_unacknowledged", marke
 const priceRefusal = (acknowledged: number | null) =>
   refusal(409, { error: "price_above_acknowledged", price_sats: PRICE, acknowledged_price_sats: acknowledged });
 
+const NONE = { usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" };
+const NONE_SENTENCE = "The bitcoin price isn't available right now, so amounts are shown in sats.";
+
+// Restored by Ethan's W2 ruling (2), 2026-12-10, the one R7 no-price test kept:
+// W1 cut api/rate.test.ts on the grounds that this file covers the no-price note.
+describe("R7: the confirm step with no price", () => {
+  it("the amount and the fee in sats alone, no dollar figure, and the no-price sentence", async () => {
+    stub.getExchangeRate.mockResolvedValue(NONE);
+    await mountInCard();
+    await toConfirm();
+    const [amount, , fee] = [...document.querySelectorAll(".sub-pay-preview dd")];
+    expect(lines(amount)).toEqual(["sats:42,000 sats"]);
+    expect(lines(fee)).toEqual(["sats:~1,234 sats"]);
+    expect(document.querySelector(".sub-pay-preview")!.textContent).not.toContain("$");
+    expect(cardText()).toContain(NONE_SENTENCE);
+  });
+});
+
 describe("R7: past amounts in sats only", () => {
   it("repeat_ack: the payment already sent is in sats, with no dollar figure", async () => {
     await mountInCard();
@@ -276,5 +294,16 @@ describe("slice 5 (6): the payment window's wording", () => {
     await toConfirm();
     expect(cardText()).toContain("Sends an on-chain payment from your node's wallet to your membership address.");
     expect(cardText()).toContain(`The exact network fee is set when it sends. ${CONFIRMS}`);
+  });
+
+  // Restored by Ethan's W2 ruling (1), 2026-12-10: the step that says money moved.
+  it("success says when it lands in the ruled words", async () => {
+    stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
+    await mountInCard();
+    await toConfirm();
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    await flush();
+    expect(document.querySelector(".dialog-title")?.textContent).toBe("Payment sent");
+    expect(cardText()).toContain(`Your payment is broadcasting. ${CONFIRMS}`);
   });
 });

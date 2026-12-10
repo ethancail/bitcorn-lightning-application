@@ -36,10 +36,14 @@ describe("topEarners", () => {
 });
 
 describe("buildRevenueLookup", () => {
+  // Ethan's W2 ruling, 2026-12-10: the row's pubkey is mixed-case, so the test
+  // proves the lowercasing. AdminMembers reads the map with
+  // revenue.get(pubkey.toLowerCase()).
   it("keys by lowercased pubkey so mixed-case channel pubkeys still join", () => {
-    const map = buildRevenueLookup([revenue(PK_A, 50_000)]);
-    expect(map.get(PK_A.toUpperCase().toLowerCase())).toBeDefined();
-    expect(map.get(PK_A)?.total_sats).toBe(50_000);
+    const PK_MIXED = "02" + "aB".repeat(32);
+    const map = buildRevenueLookup([revenue(PK_MIXED, 50_000)]);
+    expect(map.get(PK_MIXED.toLowerCase())?.total_sats).toBe(50_000);
+    expect(map.get(PK_MIXED.toUpperCase().toLowerCase())?.total_sats).toBe(50_000);
     expect(map.get(PK_B)).toBeUndefined();
   });
 });

@@ -42,6 +42,24 @@ describe("item 11, D2.4: the warning before hosted services pause", () => {
     expect(d.actionLabel).toBe("Renew $30.00");
   });
 
+  it("at P minus 8 days: nothing", () => {
+    expect(bannerFor(status("current"), P - 8 * DAY, RATE).render).toBe(false);
+  });
+
+  it("one day before P: nothing (the warning starts at P, R27(11))", () => {
+    expect(bannerFor(status("current"), P - DAY, RATE).render).toBe(false);
+  });
+
+  it("the last moment before the pause: still the warning", () => {
+    expect(bannerFor(status("current"), WORKER_UNTIL - 1, RATE).headline).toBe(`Hosted services pause on ${date(WORKER_UNTIL)}`);
+  });
+
+  it("past worker_until the server's tier is worker_lapsed: the paused banner, not the warning", () => {
+    const d = bannerFor(status("worker_lapsed"), WORKER_UNTIL + DAY, RATE);
+    expect(d.headline).toBe("Action needed: hosted services lapsed");
+    expect(d.headline).not.toContain("pause on");
+  });
+
   it("no rate: the sats alone", () => {
     const d = bannerFor(status("current"), P, null);
     expect(d.body).toBe("Renew for 50,000 sats before then to keep them running.");

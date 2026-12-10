@@ -102,7 +102,22 @@ describe("priceChangeBannerFor — non-dismissible price-change banner", () => {
   });
 });
 
-describe("autoPayAlertContent — the settlement-overdue alert", () => {
+describe("autoPayAlertContent — what a member is told about a failed or held payment", () => {
+  // Restored by Ethan's W2 ruling (4), 2026-12-10: a blank alert about a failed
+  // payment would tell the member nothing.
+  it("gives every failure type a non-empty headline + body", () => {
+    for (const t of [
+      "AUTOPAY_INSUFFICIENT_FUNDS",
+      "AUTOPAY_LND_UNAVAILABLE",
+      "AUTOPAY_PAYMENT_FAILED",
+      "AUTOPAY_FEE_ESTIMATE_FAILED",
+    ] as const) {
+      const c = autoPayAlertContent(t);
+      expect(c.headline.length).toBeGreaterThan(0);
+      expect(c.body.length).toBeGreaterThan(0);
+    }
+  });
+
   // G3 rulings R5 and R6 (2026-11-06), pinned as literals: the body must not
   // promise that confirming resolves it, since a confirmed payment under
   // tolerance is never credited.
