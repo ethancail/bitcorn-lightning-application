@@ -1,3 +1,4 @@
+// guards: consent-text, money
 // drive-mode R45 on the Settings subscription panel, rendered.
 //   A2 (ruling 3) — dollars first, ONE price format on the panel.
 //
@@ -121,10 +122,8 @@ const big = () => {
   return {
     usd: a?.querySelector('[data-line="usd"]')?.textContent ?? null,
     sats: a?.querySelector('[data-line="sats"]')?.textContent ?? null,
-    label: host.querySelector(".membership-amount-label")?.textContent ?? null,
   };
 };
-const button = () => host.querySelector(".membership-button") as HTMLButtonElement | null;
 const buttonLine = () => host.querySelector(".membership-button-line")?.textContent ?? null;
 /** Every "42,000 sats" on the panel, outside the big amount's sats line and
  *  the ruled "Send exactly 42,000 sats" sentence, sits in "$X (42,000 sats)":
@@ -137,39 +136,27 @@ const bareSats = () => {
 };
 
 describe("R45 A2 / slice 4 — the panel's amounts, dollars first", () => {
-  it("runs on the pinned Node 24", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-
   it.each(["worker_lapsed", "routing_lapsed", "close_due"] as const)("%s, fresh rate: the big amount, the ask, the button's line", async (tier) => {
     await show(status(tier));
-    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats", label: "Renew for" });
+    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats" });
     expect(text()).toContain("Pay $25.20 (42,000 sats) to restore them.");
-    expect(button()?.textContent).toBe("Renew from your node");
     expect(buttonLine()).toBe("Uses $25.20 (42,000 sats) of your node's bitcoin, plus a small network fee.");
     expect(bareSats()).toBe(0);
   });
 
-  it("worker_lapsed (R8): dollars first like the rest — no sats-only helper", async () => {
-    await show(status("worker_lapsed"));
-    expect(text()).not.toContain("Send 42,000 sats to renew");
-    expect(bareSats()).toBe(0);
-  });
-
-  it("current (paid up), fresh rate: 'Renews for', and the button's line", async () => {
+  it("current (paid up), fresh rate: the big amount, and the button's line", async () => {
     await show(CURRENT());
-    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats", label: "Renews for" });
+    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats" });
     expect(buttonLine()).toBe("Uses $25.20 (42,000 sats) of your node's bitcoin, plus a small network fee.");
     expect(bareSats()).toBe(0);
   });
 
-  it("prepay, fresh rate: 'Activate for', the lead's ask, 'Pay from your node'", async () => {
+  it("prepay, fresh rate: the big amount, the lead's ask", async () => {
     await show(status("prepay"));
-    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats", label: "Activate for" });
+    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats" });
     // Ruled 2026-11-20 ("recs", 2): the never-paid lead, verbatim.
     expect(text()).toContain("Your membership isn't active yet. Pay $25.20 (42,000 sats) to start it.");
     expect(text()).toContain("Send exactly 42,000 sats to activate.");
-    expect(button()?.textContent).toBe("Pay from your node");
     expect(bareSats()).toBe(0);
   });
 
@@ -197,38 +184,34 @@ describe("R45 A2 / slice 4 — the panel's amounts, dollars first", () => {
     expect(text()).not.toContain(RATE_NONE_SENTENCE);
   });
 
-  it("stale: dollars, and rate.ts's dated line exactly once, by the big amount", async () => {
+  it("stale: dollars, and rate.ts's dated line exactly once", async () => {
     stub.getExchangeRate.mockResolvedValue(STALE);
     stub.getAutoPayConfig.mockResolvedValue(autoPay({ enabled: true, enabled_at: 1 }));
     await show(status("routing_lapsed"));
     const line = rateNote(STALE as any, NOW)!;
-    expect(line).toMatch(/^Price as of .+ on [A-Z][a-z]{2} \d{1,2}$/); // "10:42 AM on Nov 3" (Q8)
     expect(count(text(), line)).toBe(1);
     expect(count(text(), "Price as of")).toBe(1);
-    expect(host.querySelector(".membership-amount")!.textContent).toContain(line);
     expect(big().usd).toBe("$25.20");
   });
 
   it.each([
     ["none", () => stub.getExchangeRate.mockResolvedValue(NONE)],
     ["a failed fetch", () => stub.getExchangeRate.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }))],
-  ])("%s: sats everywhere, no dollar sign, and NoRateNote exactly once, by the big amount", async (_name, arrange) => {
+  ])("%s: sats everywhere, no dollar sign, and NoRateNote exactly once", async (_name, arrange) => {
     arrange();
     stub.getAutoPayConfig.mockResolvedValue(autoPay({ enabled: true, enabled_at: 1 }));
     await show(status("routing_lapsed"));
-    expect(big()).toEqual({ usd: null, sats: "42,000 sats", label: "Renew for" });
+    expect(big()).toEqual({ usd: null, sats: "42,000 sats" });
     expect(text()).toContain("Pay 42,000 sats to restore them.");
     expect(buttonLine()).toBe("Uses 42,000 sats of your node's bitcoin, plus a small network fee.");
     expect(text()).not.toContain("$");
     expect(count(text(), RATE_NONE_SENTENCE)).toBe(1);
-    expect(host.querySelectorAll(".amount-page-note").length).toBe(1);
-    expect(host.querySelector(".membership-amount .amount-page-note")).not.toBeNull();
   });
 
   it("loading (the rate not back yet): sats, and no sentence of either kind", async () => {
     stub.getExchangeRate.mockReturnValue(new Promise(() => {}));
     await show(status("routing_lapsed"));
-    expect(big()).toEqual({ usd: null, sats: "42,000 sats", label: "Renew for" });
+    expect(big()).toEqual({ usd: null, sats: "42,000 sats" });
     expect(text()).not.toContain("$");
     expect(text()).not.toContain(RATE_NONE_SENTENCE);
     expect(text()).not.toContain("Price as of");

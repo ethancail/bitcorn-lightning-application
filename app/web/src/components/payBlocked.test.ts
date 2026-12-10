@@ -1,3 +1,4 @@
+// guards: trust, money
 // payBlocked's truth table (treasury-price-trust; exported for drive-mode R45).
 //
 // Every trust state blocks; both labels absent blocks — the behaviour this

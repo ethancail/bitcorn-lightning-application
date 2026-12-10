@@ -1,3 +1,4 @@
+// guards: trust, consent-text
 // G3 findings 1–3 (treasury-price-trust; ruled by Ethan 2026-11-11): while
 // payBlocked(status) holds (paymentTrust.ts), no surface asks for a payment
 // the node won't make. Hidden, with no new copy:
