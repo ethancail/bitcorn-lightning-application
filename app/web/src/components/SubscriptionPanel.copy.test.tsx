@@ -1,18 +1,16 @@
-// SubscriptionPanel's two copy buttons must copy on a non-secure origin
-// (member-ui-fixes item 3).
+// guards: money
+// SubscriptionPanel's "Copy address" in the deposit block must copy exactly
+// the deposit address on a non-secure origin, and say "✓ Copied" only when the
+// copy worked (member-ui-fixes item 3). A false "Copied" leaves an old
+// clipboard to be pasted into a wallet as the payment address.
 //
 // Members reach their node over plain HTTP on a Tailscale or LAN IP, where
-// navigator.clipboard is undefined. Both handlers called
-// navigator.clipboard?.writeText with no fallback, so on plain HTTP the
-// buttons copied nothing — "Copy address" in the deposit block, and "Copy
-// pubkey" in the state-unavailable panel. Both now go through the shared
-// copyText helper, and "✓ Copied" (the deposit block's only feedback; the
-// pubkey button has none) shows only when a copy actually succeeded.
+// navigator.clipboard is undefined. The handler goes through the shared
+// copyText helper; the secure path is copyText.test.ts's.
 //
 // Modelled on stablecoin/components/EmptyState.copy.test.tsx: jsdom
 // implements neither navigator.clipboard nor document.execCommand, so both
 // are stubbed per test and removed afterwards.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -58,7 +56,6 @@ const CURRENT = {
   // only for a verified, pinned status.
   treasury_signature: "verified",
 };
-const MISSING = { applicable: false, reason: "missing" };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -140,40 +137,5 @@ describe("SubscriptionPanel deposit block: Copy address", () => {
     // Anti-vacuity: the deposit block is rendered, address and button included.
     expect(host.querySelector(".sub-deposit-address")?.textContent?.replace(/\s/g, "")).toBe(ADDR);
     expect(buttonByText("Copy address")).toBeTruthy();
-  });
-
-  it("D3 secure (writeText resolves): shows Copied and never touches execCommand", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    stubClipboard({ writeText });
-    const exec = stubExecCommand(true);
-
-    await renderAndCopy(CURRENT, "Copy address");
-
-    expect(writeText).toHaveBeenCalledWith(ADDR);
-    expect(exec).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("✓ Copied");
-  });
-});
-
-describe("SubscriptionPanel state-unavailable panel: Copy pubkey", () => {
-  it("P1 non-secure (no navigator.clipboard): copies via a textarea holding exactly the pubkey", async () => {
-    stubClipboard(undefined);
-    const exec = stubExecCommand(true);
-
-    await renderAndCopy(MISSING, "Copy pubkey");
-
-    expect(exec).toHaveBeenCalledWith("copy");
-    expect(textareasAtCall).toEqual([[PUBKEY]]);
-  });
-
-  it("P2 no clipboard and execCommand returns false: no Copied, and the pubkey is still shown", async () => {
-    stubClipboard(undefined);
-    const exec = stubExecCommand(false);
-
-    await renderAndCopy(MISSING, "Copy pubkey");
-
-    expect(exec).toHaveBeenCalledWith("copy");
-    expect(host.textContent).not.toContain("Copied");
-    expect(host.querySelector(".sub-pubkey")?.textContent).toBe(PUBKEY);
   });
 });

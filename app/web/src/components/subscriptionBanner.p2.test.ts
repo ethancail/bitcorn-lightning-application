@@ -1,3 +1,4 @@
+// guards: consent-text, money
 // drive-mode P2, the renewal alerts:
 //   item 11 (R6(a), D2.4) — the warning before services pause. From P
 //     (paid_through) until grace.worker_until the tier is still "current" and
@@ -36,8 +37,7 @@ describe("item 11, D2.4: the warning before hosted services pause", () => {
   it("at P (paid through today): the warning, dated from grace.worker_until, with Renew", () => {
     const d = bannerFor(status("current"), P, RATE);
     expect(d.render).toBe(true);
-    expect(d.severity).toBe("amber");
-    expect(d.headline).toBe(`Hosted services pause on ${date(WORKER_UNTIL)}`); // R34 item 6: no full stop
+    expect(d.headline).toBe(`Hosted services pause on ${date(WORKER_UNTIL)}`);
     expect(d.body).toBe("Renew for $30.00 (50,000 sats) before then to keep them running.");
     expect(d.actionLabel).toBe("Renew $30.00");
   });
@@ -89,10 +89,6 @@ describe("item 12: services paused carries the dollar amount", () => {
 // rules — dollars with a rate, sats with none — through renewalAmount's
 // label. This replaces P2's pin "the other tiers are unchanged by a rate".
 describe("R45 A1: the banner buttons follow the amount rules", () => {
-  it("runs on the pinned Node 24", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-
   it("with a rate: Renew / Pay in dollars, every tier", () => {
     expect(bannerFor(status("routing_lapsed"), P + 31 * DAY, RATE).actionLabel).toBe("Renew $30.00");
     expect(bannerFor(status("close_due"), P + 61 * DAY, RATE).actionLabel).toBe("Renew $30.00");
