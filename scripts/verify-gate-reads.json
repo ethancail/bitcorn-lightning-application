@@ -352,11 +352,9 @@
     ],
     "app/web/src/pages/DaybreakEditor.test.tsx": [
       "app/web/src/components/autoBuy/StrategyTab.tsx",
-      "app/web/src/components/valuation/DayForm.tsx",
       "app/web/src/daybreakEditor/**",
       "app/web/src/pages/AutoBuy.tsx",
-      "app/web/src/pages/DaybreakEditor.tsx",
-      "app/web/src/pages/ValuationInput.tsx"
+      "app/web/src/pages/DaybreakEditor.tsx"
     ],
     "app/web/src/phoneTables.css.test.ts": [
       "app/web/src/**"
