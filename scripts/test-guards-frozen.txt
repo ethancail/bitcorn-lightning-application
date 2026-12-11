@@ -212,7 +212,6 @@ app/web/src/pages/MemberDashboard.costsUsd.test.tsx
 app/web/src/pages/MemberDashboard.figures.test.tsx
 app/web/src/pages/MemberDashboard.headline.test.tsx
 app/web/src/pages/MemberDashboard.totalInactive.test.tsx
-app/web/src/pages/MemberDashboard.withdrawConnection.test.tsx
 app/web/src/pages/Payments.capacity.test.tsx
 app/web/src/pages/Payments.direction.test.tsx
 app/web/src/pages/Payments.feeState.test.tsx
