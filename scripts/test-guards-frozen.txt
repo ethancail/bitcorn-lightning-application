@@ -207,11 +207,6 @@ app/web/src/pages/Dashboard.alertHeadings.test.tsx
 app/web/src/pages/Dashboard.headline.test.tsx
 app/web/src/pages/Dashboard.negative.test.tsx
 app/web/src/pages/Daybreak.test.tsx
-app/web/src/pages/MemberDashboard.connectToHub.states.test.tsx
-app/web/src/pages/MemberDashboard.costsUsd.test.tsx
-app/web/src/pages/MemberDashboard.figures.test.tsx
-app/web/src/pages/MemberDashboard.headline.test.tsx
-app/web/src/pages/MemberDashboard.totalInactive.test.tsx
 app/web/src/pages/Payments.capacity.test.tsx
 app/web/src/pages/Payments.direction.test.tsx
 app/web/src/pages/Payments.feeState.test.tsx

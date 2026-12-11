@@ -1,10 +1,11 @@
+// guards: money
 // Drive-mode P3 (BACKLOG §2 "Your Node's Total leaves out an inactive
 // channel", owned by drive-mode): a member's Total counts the local balance
 // of inactive channels (/api/node/balances lightning_inactive_sats), on Your
 // Node and in the merchant headline (R40(6)). The API's total_sats stays
 // active-only for the treasury dashboard, so the member page adds it.
 //
-// Harness: MemberDashboard.alerts.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
