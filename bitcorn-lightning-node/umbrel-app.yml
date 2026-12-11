@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.47"
+version: "1.18.48"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  Withdraw now shows a plain explanation when Loop isn't available, instead of technical error text.
+  Kraken Auto-Buy now tells you plainly when your Kraken account isn't approved for bitcoin withdrawals yet, and handles unclear buy and withdrawal answers from Kraken more safely. Coinbase users see no change.
