@@ -183,8 +183,6 @@ app/api/src/utils/routeRemoval.pins.test.ts
 app/api/src/vitestRunGuards.fixture.test.ts
 app/api/src/vitestRunGuards.test.ts
 cloudflare-worker/tests/handlers/manualInput.test.ts
-cloudflare-worker/tests/inputs/registry.test.ts
-cloudflare-worker/tests/valuation/composite.test.ts
 scripts/harness-slot-heavy.test.mjs
 scripts/lock-age-check.test.mjs
 scripts/lock-refresh.test.mjs
