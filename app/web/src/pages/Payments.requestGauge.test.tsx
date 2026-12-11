@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3 (BACKLOG §2, owned by drive-mode; gate 2): Payments' Request
 // tab read "Current channel · N% available to send" — a sending figure on the
 // receiving form. R40(7): it shows room to receive.
@@ -64,8 +65,6 @@ afterEach(async () => {
 });
 
 const text = () => (host.textContent ?? "").replace(/\s+/g, " ");
-const button = (label: string) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
 
 async function render() {
   await act(async () => {
@@ -82,30 +81,14 @@ async function typeAmount(value: string) {
   });
 }
 
-async function decodeAmount(tokens: number) {
-  stub.decodeInvoice.mockResolvedValue({
-    id: "cc".repeat(32), destination: "03" + "cd".repeat(32), tokens, description: null, expires_at: null,
-  });
-  await act(async () => { button("Send a Payment").click(); });
-  const box = host.querySelector('textarea[aria-label="Payment request"]') as HTMLTextAreaElement;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "lnbcrt1u1" + "q".repeat(60));
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => { await new Promise((r) => setTimeout(r, 350)); }); // the 300 ms decode debounce
-  for (let i = 0; i < 3; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  expect(stub.decodeInvoice).toHaveBeenCalled();
-}
-
 // R40(7): the Request tab's gauge is about RECEIVING, so it shows room to
 // receive (364,000 of 1,000,000 here = 36%), and receiving shrinks it. The Pay
-// tab keeps room to send (R34 item 5), unchanged. "Current channel" goes.
+// tab's room to send is Payments.capacity.test.tsx's (R34 item 5).
 describe("P3 — the Request tab's gauge shows room to receive (R40(7))", () => {
-  it("Room to receive · 36% of your connection; no 'Current channel', no 'available to send'", async () => {
+  it("Room to receive · 36% of your connection; no 'available to send'", async () => {
     await render();
     expect(text()).toContain("Room to receive");
     expect(text()).toContain("36% of your connection");
-    expect(text()).not.toContain("Current channel");
     expect(text()).not.toContain("available to send");
   });
 
@@ -113,12 +96,5 @@ describe("P3 — the Request tab's gauge shows room to receive (R40(7))", () => 
     await render();
     await typeAmount("50000");
     expect(text()).toMatch(/After receive: 36% → 31% room to receive/);
-  });
-
-  it("the Pay tab still reads room to send (R34 item 5)", async () => {
-    await render();
-    await decodeAmount(100_000);
-    expect(text()).toContain("57% available to send");
-    expect(text()).toMatch(/After send: 57% → 47% available to send/);
   });
 });

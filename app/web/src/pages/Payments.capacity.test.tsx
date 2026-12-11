@@ -1,9 +1,10 @@
+// guards: money
 // Drive-mode P1 item 2 (spec P1 item 2; D1.2; R18(5)): the pay form's cap is
 // the server's room to send, and the request form's is room to receive — one
 // number per direction, from /api/member/stats. The 85% "Most you can …" soft
 // caps are removed, and the raw local/remote balance is no longer the cap.
 //
-// Harness: Payments.direction.test.tsx's and capacityText.guard.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";

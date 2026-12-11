@@ -1,3 +1,4 @@
+// guards: consent-text, money
 // Ruling tt (loop-fee-ceilings, v1.18.33), the page's half: Top Up passes the
 // Loop In quote's miner_fee_margin_pct into authorizedMaxSats in mode
 // "loop_in", so the confirmation's "Most you authorize in fees" includes the

@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 7 (spec P1 item 7; D1.9): Withdraw offers no preset,
 // default amount or maximum that the policy would refuse. The ceiling is the
 // server's /api/swaps/limits → loop_out.available_now_sats (the pre-quote
