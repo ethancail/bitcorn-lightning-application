@@ -1,9 +1,10 @@
+// guards: money, consent-text
 // Drive-mode P3 (R40(5); gate 2: "the itemised costs are sats only, while the
 // totals are dollars first"): the 30-day aggregate is converted at TODAY's
 // price — it spans many records with no single stored rate — and says so,
 // "at today's price"; its itemised rows are dollars first too.
 //
-// Harness: MemberDashboard.alerts.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

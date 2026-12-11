@@ -145,3 +145,24 @@ describe("C3 — an unknown signal fails OPEN", () => {
     expect(withdrawCtaGate(wire).enabled).toBe(true);
   });
 });
+
+// ─── P3 — the connection argument (drive-mode P3, item 5) ───────────────────
+//
+// Moved from pages/MemberDashboard.withdrawConnection.test.tsx: the server
+// refuses every Loop Out while the hub channel is down, so the CTA refuses
+// too, and fails OPEN while the connection is unknown, as the daemon flag does.
+
+describe("P3 — the gate itself", () => {
+  it("an explicit false connection refuses, with the connection sentence", () => {
+    expect(withdrawCtaGate(null, false)).toEqual({
+      enabled: false,
+      explanation: "Withdrawals wait until your connection to Bitcorn is back.",
+    });
+  });
+
+  it("unknown connection (null / undefined) stays live — fail open, as the daemon flag does", () => {
+    expect(withdrawCtaGate(null, null).enabled).toBe(true);
+    expect(withdrawCtaGate(null, undefined).enabled).toBe(true);
+    expect(withdrawCtaGate(null, true).enabled).toBe(true);
+  });
+});
