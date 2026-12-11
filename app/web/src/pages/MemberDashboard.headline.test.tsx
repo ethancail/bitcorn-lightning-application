@@ -4,6 +4,7 @@
 // merchant: available to send, then the total; unknown: the balance, then room
 // to receive. The room figures are P1's server figures (R27(1)), not the raw
 // channel sides. No channel reads "—", never 0; an empty side is a real 0.
+// J7 (P6-1): a missing lifetime-received field reads "—", never 0.
 //
 // Harness: createRoot + act, vi.mock of the API client; the chart is a marker.
 
@@ -145,5 +146,15 @@ describe("H2: the member's headline numbers, per declared role", () => {
     }));
     await renderDashboard();
     expect(nums()).toEqual(["0", "990,000"]);
+  });
+});
+
+describe("J7 (P6-1): the farmer's lifetime received", () => {
+  const lifetime = () => host.querySelector('[data-testid="lifetime-received"]');
+
+  it("a missing field reads \"—\", never 0", async () => {
+    stub.getMemberStats.mockResolvedValue(memberStats({ lifetime: undefined }));
+    await renderDashboard();
+    expect(lifetime()!.textContent).toBe("—sats");
   });
 });

@@ -4,11 +4,15 @@
 //
 //   7a/7b — below the minimum capacity, or with an empty amount, the Connect
 //           button is disabled (money: no open below the floor).
-//   10b/10c — the open request's partner_socket is the address the channel
-//           opens to (trust): a typed address is sent trimmed; with no typed
+//   10/10b/10c — the open request's partner_socket is the address the
+//           channel opens to (trust): with no typed address and no hub socket,
+//           none is sent; a typed address is sent trimmed; with no typed
 //           address and the hub's socket known, the hub's socket is sent.
 //           These were pinned only by a snapshot's call log until the W4
 //           test cull; they are explicit now.
+//   11d/11e — the success card says whether a funding transaction exists
+//           (money): with a txid, "Funding Transaction"; with none,
+//           "Connection submitted" and no "Funding Transaction".
 //
 // The fee rate each option sends, the confirm gating and "nothing was sent"
 // are pinned in components/firstRun/ConnectToHub.feePins.test.tsx and
@@ -166,6 +170,12 @@ describe("ConnectToHub, the no-channel call site", () => {
     expect(btn("Connect to BitCorn →")!.disabled).toBe(true);
   });
 
+  it("state 10 — no typed address and no hub socket: no partner_socket is sent", async () => {
+    await renderDashboard();
+    await openAndConfirm("1000000");
+    expect(sentBody().partner_socket).toBeUndefined();
+  });
+
   it("state 10b — a typed address is sent, trimmed, as partner_socket", async () => {
     await renderDashboard();
     await type(addressBox(), " 203.0.113.5:9735 ");
@@ -178,5 +188,20 @@ describe("ConnectToHub, the no-channel call site", () => {
     await renderDashboard();
     await openAndConfirm("1000000");
     expect(sentBody().partner_socket).toBe(HUB_SOCKET);
+  });
+
+  it("state 11d — success with a funding txid: \"Funding Transaction\"", async () => {
+    stub.openMemberChannel.mockResolvedValue({ funding_txid: "ab".repeat(32) });
+    await renderDashboard();
+    await openAndConfirm("1000000");
+    expect(document.body.textContent).toContain("Funding Transaction");
+  });
+
+  it("state 11e — success with no funding txid: \"Connection submitted\", and no \"Funding Transaction\"", async () => {
+    stub.openMemberChannel.mockResolvedValue({});
+    await renderDashboard();
+    await openAndConfirm("1000000");
+    expect(document.body.textContent).toContain("Connection submitted");
+    expect(document.body.textContent).not.toContain("Funding Transaction");
   });
 });
