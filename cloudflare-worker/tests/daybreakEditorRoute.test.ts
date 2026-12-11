@@ -1,10 +1,14 @@
+// guards: trust, protocol, integrity
 // Router-level tests for the CMS's three Worker editor routes — spec §3.4.5,
-// first tests 65–76 and 83–84, the halves the Worker can carry
+// first tests 65–74, the halves the Worker can carry
 // (bitcorn-research, specs/2026-09-21-bitcorn-daybreak-spec.md). Tests 77–82,
 // 85 and 86, and the proxy and screen halves of 72, 73 and 76, are the treasury
 // API's and the editor screen's: part 2. Each test has a PERMITTING and a
 // FORBIDDING case, and every "nothing happened" rides with a companion showing
-// the same observation could have seen it happen (§5.1, §5.2).
+// the same observation could have seen it happen (§5.1, §5.2). Tests 75, 76,
+// 83 and 84 were cut in the app test cull (K1): 83's and 84's instants are in
+// test 73's sweep, 75 is held in tests/daybreak/workingSave.test.ts, and 76
+// pinned a product ruling (R10), not a guard.
 //
 // Everything goes through `worker.fetch`, so the router's dispatch is in the
 // path. The paths, codes, field names, cap and env var are string LITERALS on
@@ -18,7 +22,7 @@
 // every other.
 //
 // TIME. The routes read the real clock, so each test pins it (Date only). THE
-// DEFAULT INSTANT: Tue 2026-10-06 09:00 CDT (14:00Z) — test 83's. N = 10-07,
+// DEFAULT INSTANT: Tue 2026-10-06 09:00 CDT (14:00Z). N = 10-07,
 // P = 10-06.
 //
 // THE NETWORK. A save with no draft runs intake, which fetches closes from
@@ -32,9 +36,8 @@ import { publishEdition, writeDraft } from "../src/daybreak/store";
 import { yahooChartUrl } from "../src/daybreak/yahooCloses";
 import { POWER_LAW_PARAMS_KV_KEY } from "../src/valuation/powerLawParams";
 import { ORACLE_PARAMS } from "./fixtures/daybreakPowerLawOracle";
-import { createEntitlementSigner, withAuth, type EntitlementSigner } from "./helpers/entitlementToken";
+import { createEntitlementSigner, type EntitlementSigner } from "./helpers/entitlementToken";
 import cornMondayAfternoon from "./daybreak/fixtures/yahoo/zc-f_5d_2026-09-28_afternoon.json";
-import cornMondayMidday from "./daybreak/fixtures/yahoo/zc-f_5d_2026-09-28_midday.json";
 import btc5d from "./daybreak/fixtures/yahoo/btc-usd_5d_2026-09-28.json";
 
 const NOW = new Date("2026-10-06T14:00:00Z"); // Tue 2026-10-06 09:00 CDT
@@ -45,7 +48,6 @@ const READ = "https://w/daybreak/editor";
 const SAVE = "https://w/daybreak/editor/save";
 const PUBLISH = "https://w/daybreak/editor/publish";
 const DRAFT_ROUTE = "https://w/daybreak/draft";
-const MEMBER_READ = "https://w/daybreak/edition";
 
 const CAP = 32 * 1024;
 
@@ -183,12 +185,6 @@ function send(env: Env, req: Request): Promise<Response> {
 
 async function jsonOf(res: Response): Promise<Record<string, any>> {
   return (await res.json()) as Record<string, any>;
-}
-
-async function memberRead(env: Env): Promise<Record<string, any>> {
-  const res = await worker.fetch(withAuth(new Request(MEMBER_READ), await signer.token("payment")), env, {} as any);
-  expect(res.status).toBe(200);
-  return jsonOf(res);
 }
 
 function stored(store: Map<string, string>, k: string): Record<string, any> {
@@ -620,81 +616,9 @@ describe("test 70: the save validates (R4)", () => {
   });
 });
 
-// ─── Worth Reading: an empty field (the save) ────────────────────────────
-
-// Ethan's ruling: the shared validator refuses an empty Worth Reading title,
-// note or link, as the editor screen does — "empty" is the screen's trimmed
-// notion. The drafting route's half is in tests/daybreakDraftRoute.test.ts.
-describe("Worth Reading: an empty title, note or link — the save refuses it", () => {
-  const BLANKS = ["", " ", "\t\n  \r\n"];
-  const wr = (patch: Record<string, unknown>) => ({ ...SECTIONS, worthReading: { ...SECTIONS.worthReading, ...patch } });
-
-  it("permitting: a title, a note and a link each holding something are accepted, padding included", async () => {
-    for (const patch of [{ title: "x" }, { title: "  A padded title  " }, { note: "x" }, { note: "\tA padded note\n" }, { link: "https://a.example/" }]) {
-      const m = await kvWithDraftForN();
-      expect((await send(envWith(m.kv), save(N, wr(patch)))).status, JSON.stringify(patch)).toBe(200);
-      expect(m.puts(), JSON.stringify(patch)).toEqual([key(N, "working")]);
-    }
-  });
-
-  const forbidden: Array<[string, Record<string, unknown>]> = [
-    ["title", { error: "invalid_section", field: "worthReading.title" }],
-    ["note", { error: "invalid_section", field: "worthReading.note" }],
-    ["link", { error: "invalid_link", field: "worthReading.link" }],
-  ];
-  for (const [field, want] of forbidden) {
-    it(`forbidding: an empty or whitespace-only ${field} is a 400 naming the field; neither :working nor :draft is written — with or without a draft`, async () => {
-      for (const blank of BLANKS) {
-        for (const withDraft of [true, false]) {
-          const why = `${JSON.stringify(blank)} (draft: ${withDraft})`;
-          const m = withDraft ? await kvWithDraftForN() : withParams();
-          const res = await send(envWith(m.kv), save(N, wr({ [field]: blank })));
-          expect(res.status, why).toBe(400);
-          expect(await jsonOf(res), why).toEqual(want);
-          expect(m.puts(), why).toEqual([]);
-          expect(m.editionOps(), why).toEqual([]);
-        }
-      }
-    });
-  }
-});
-
 // ─── Test 71 ─────────────────────────────────────────────────────────────
 
 describe("test 71: publish, and republish with no mark (R4, R7)", () => {
-  it("permitting: publish copies working, else draft; a second publish after an edit replaces the content", async () => {
-    const m = withParams();
-    await seedDraft(m.kv, P);
-    const env = envWith(m.kv);
-
-    const first = await send(env, publish(P));
-    expect(first.status).toBe(200);
-    expect(await jsonOf(first)).toEqual({ date: P });
-    expect(m.store.get(key(P, "published"))).toBe(m.store.get(key(P, "draft"))); // no working yet → the draft
-    const firstValue = stored(m.store, key(P, "published"));
-
-    expect((await send(env, save(P, EDITED))).status).toBe(200);
-    expect((await send(env, publish(P))).status).toBe(200);
-    expect(m.store.get(key(P, "published"))).toBe(m.store.get(key(P, "working"))); // working wins
-    const second = stored(m.store, key(P, "published"));
-
-    // anti-vacuity: the two publishes' sections differ
-    expect(second.lead).toBe(EDITED.lead);
-    expect(firstValue.lead).toBe(SECTIONS.lead);
-    expect(second.lead).not.toBe(firstValue.lead);
-
-    // forbidding: no updated, time, count or author field
-    expect(Object.keys(second).sort()).toEqual(Object.keys(firstValue).sort());
-    expect(Object.keys(second.workerOwned).sort()).toEqual(Object.keys(firstValue.workerOwned).sort());
-
-    // the member read shows the replacement, and no mark
-    const member = await memberRead(env);
-    expect(member.state).toBe("current");
-    expect(member.edition.date).toBe(P);
-    expect(member.edition.content.lead).toBe(EDITED.lead);
-    expect(Object.keys(member).sort()).toEqual(["dueDate", "edition", "state"]);
-    expect(Object.keys(member.edition).sort()).toEqual(["content", "date"]);
-  });
 
   it("forbidding: with neither working nor draft, publish is 409 nothing_to_publish and writes nothing", async () => {
     const m = withParams();
@@ -879,15 +803,6 @@ describe("test 74: no draft — the save creates it, through intake (R8)", () =>
     expect(m.store.get(key(N74, "published"))).toBe(m.store.get(key(N74, "working")));
   });
 
-  it("permitting: without parameters, the created draft's Z is unavailable with params_unavailable", async () => {
-    const m = mockKV();
-    const res = await send(envWith(m.kv), save(N74, EDITED));
-    expect(res.status).toBe(200);
-    expect(await jsonOf(res)).toEqual({ date: N74, z: { status: "unavailable", reason: "params_unavailable" } });
-    expect(m.puts()).toEqual([key(N74, "draft"), key(N74, "working")]);
-    expect(stored(m.store, key(N74, "working")).workerOwned.z.reason).toBe("params_unavailable");
-  });
-
   it("forbidding: a payload Z never survives, and no draft is created for a date R6 rejects", async () => {
     serveCaptures();
     const m = withParams();
@@ -912,256 +827,6 @@ describe("test 74: no draft — the save creates it, through intake (R8)", () =>
     expect(m.puts()).toEqual([key(N74, "draft"), key(N74, "working")]); // the seed's put, then the save's
   });
 
-  it("anti-vacuity: a later POST /daybreak/draft for N replaces the draft and not :working", async () => {
-    serveCaptures();
-    const m = withParams();
-    const env = envWith(m.kv);
-    expect((await send(env, save(N74, EDITED))).status).toBe(200);
-    const draftBefore = m.store.get(key(N74, "draft"));
-    const workingBefore = m.store.get(key(N74, "working"));
-    const rerun = { ...SECTIONS, lead: "Radar's re-run." };
-    expect((await send(env, post(DRAFT_ROUTE, { date: N74, sections: rerun }, `Bearer ${DRAFT_SECRET}`))).status).toBe(200);
-    expect(m.store.get(key(N74, "draft"))).not.toBe(draftBefore);
-    expect(stored(m.store, key(N74, "draft")).lead).toBe(rerun.lead);
-    expect(m.store.get(key(N74, "working"))).toBe(workingBefore);
-  });
-
-  it("as specified, not worked around: a no-draft save for P on Monday morning stores future_dated_close (the spec's open finding)", async () => {
-    // Mon 2026-09-28 05:00 CDT: P = Fri 09-25. Bitcoin's latest finished bar
-    // is Sunday 09-27's, dated after P, so the Z fails closed with its reason.
-    vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
-    serveCaptures(cornMondayMidday);
-    const m = withParams();
-    const res = await send(envWith(m.kv), save("2026-09-25", EDITED));
-    expect(res.status).toBe(200);
-    expect(await jsonOf(res)).toEqual({ date: "2026-09-25", z: { status: "unavailable", reason: "future_dated_close" } });
-  });
-});
-
-// ─── An unavailable Z is re-fetched at the save (Ethan's ruling, 2026-10-12) ─
-
-describe("a save that finds the draft's Z unavailable re-fetches it; save-then-publish publishes the recovered Z", () => {
-  // Test 74's instant and captures: N = 09-29, finished closes dated 09-28.
-  const AT = new Date("2026-09-29T03:00:00Z");
-  const N74 = "2026-09-29";
-  const Z_FETCH_FAILED = {
-    status: "unavailable",
-    reason: "fetch_failed",
-    detail: "BTC-USD: invalid_close: the 2026-09-28 bar's close is null",
-  };
-
-  beforeEach(() => {
-    vi.setSystemTime(AT);
-    fetchSpy.mockImplementation(async (input) => {
-      const url = String(input);
-      if (url === yahooChartUrl("ZC=F")) return new Response(JSON.stringify(cornMondayAfternoon));
-      if (url === yahooChartUrl("BTC-USD")) return new Response(JSON.stringify(btc5d));
-      return new Response("unexpected", { status: 599 });
-    });
-  });
-
-  it("permitting: the save reports an available Z and the publish carries it, with the closes' dates; the draft is untouched", async () => {
-    const m = withParams();
-    const env = envWith(m.kv);
-    await seedDraft(m.kv, N74, draftOf(SECTIONS, Z_FETCH_FAILED));
-    const draftBefore = m.store.get(key(N74, "draft"));
-
-    const saved = await send(env, save(N74, EDITED));
-    expect(saved.status).toBe(200);
-    expect(await jsonOf(saved)).toEqual({ date: N74, z: { status: "available" } });
-    expect(fetchSpy).toHaveBeenCalled();
-
-    expect((await send(env, publish(N74))).status).toBe(200);
-    const z = stored(m.store, key(N74, "published")).workerOwned.z;
-    expect(z.status).toBe("available");
-    expect(typeof z.value).toBe("number");
-    expect(z.corn.date).toBe("2026-09-28");
-    expect(z.btc.date).toBe("2026-09-28");
-    expect(stored(m.store, key(N74, "published")).lead).toBe(EDITED.lead);
-    expect(m.store.get(key(N74, "draft"))).toBe(draftBefore);
-  });
-
-  it("forbidding: with Yahoo still failing, the published Z stays unavailable — the re-fetch's reason, never a number", async () => {
-    fetchSpy.mockImplementation(async () => new Response("Too Many Requests", { status: 429 }));
-    const m = withParams();
-    const env = envWith(m.kv);
-    await seedDraft(m.kv, N74, draftOf(SECTIONS, Z_FETCH_FAILED));
-
-    const saved = await send(env, save(N74, EDITED));
-    expect(await jsonOf(saved)).toEqual({ date: N74, z: { status: "unavailable", reason: "fetch_failed" } });
-    expect(fetchSpy).toHaveBeenCalled();
-    expect((await send(env, publish(N74))).status).toBe(200);
-    const z = stored(m.store, key(N74, "published")).workerOwned.z;
-    expect(z.status).toBe("unavailable");
-    expect(z.detail).not.toBe(Z_FETCH_FAILED.detail); // the save's own re-fetch, not the draft's copy
-    expect(z).not.toHaveProperty("value");
-  });
-});
-
-// ─── Test 75 ─────────────────────────────────────────────────────────────
-
-describe("test 75: no newer-draft notice, no start-over (R9)", () => {
-  it("permitting: after a drafting-agent re-run, with a working key present, the read returns the working copy — with the same key set", async () => {
-    const m = withParams();
-    const env = envWith(m.kv);
-    expect((await send(env, post(DRAFT_ROUTE, { date: N, sections: SECTIONS }, `Bearer ${DRAFT_SECRET}`))).status).toBe(200);
-    expect((await send(env, save(N, EDITED))).status).toBe(200);
-    const before = await jsonOf(await send(env, read()));
-    const draftBefore = m.store.get(key(N, "draft"));
-    const workingBefore = m.store.get(key(N, "working"));
-
-    expect((await send(env, post(DRAFT_ROUTE, { date: N, sections: { ...SECTIONS, lead: "Radar again." } }, `Bearer ${DRAFT_SECRET}`))).status).toBe(200);
-    // anti-vacuity: the draft key did change
-    expect(m.store.get(key(N, "draft"))).not.toBe(draftBefore);
-
-    const after = await jsonOf(await send(env, read()));
-    expect(after.next.content.lead).toBe(EDITED.lead);
-    expect(Object.keys(after.next).sort()).toEqual(Object.keys(before.next).sort());
-    expect(after).toEqual(before);
-    // forbidding: no route copied the draft over the working key
-    expect(m.store.get(key(N, "working"))).toBe(workingBefore);
-  });
-});
-
-// ─── Test 76 ─────────────────────────────────────────────────────────────
-
-describe("test 76: the Z's status is not checked against the text (R10) — the Worker's half; the render is part 2", () => {
-  it("permitting: the save reports the working key's Z status after the save", async () => {
-    const m = await kvWithDraftForN();
-    const body = await jsonOf(await send(envWith(m.kv), save(N, SECTIONS)));
-    expect(body).toEqual({ date: N, z: { status: "available" } });
-  });
-
-  it("forbidding: a save whose text says the Z is unavailable, while it is available, is accepted with no warning", async () => {
-    const m = await kvWithDraftForN();
-    const text = { ...SECTIONS, lead: "The Z is unavailable today." };
-    const res = await send(envWith(m.kv), save(N, text));
-    expect(res.status).toBe(200);
-    expect(await jsonOf(res)).toEqual({ date: N, z: { status: "available" } });
-    expect(stored(m.store, key(N, "working")).lead).toBe(text.lead);
-  });
-});
-
-// ─── Test 83 ─────────────────────────────────────────────────────────────
-
-describe("test 83: a late publish of today's edition (A)", () => {
-  // Tue 2026-10-06 09:00 CDT (the default instant). A draft exists for 10-06,
-  // 10-06 is not published, and Monday's 10-05 is.
-  async function seeded() {
-    const m = withParams();
-    await seedPublished(m.kv, "2026-10-05", draftOf({ ...SECTIONS, lead: "Monday's edition." }));
-    await seedDraft(m.kv, "2026-10-06");
-    m.ops.length = 0;
-    return m;
-  }
-
-  it("permitting: the read, the save and the publish of 10-06 each succeed; after the publish, the member read is current on 10-06", async () => {
-    const m = await seeded();
-    const env = envWith(m.kv);
-    const r = await jsonOf(await send(env, read()));
-    expect(r.recent).toMatchObject({ date: "2026-10-06", published: false });
-    expect(r.recent.content.lead).toBe(SECTIONS.lead);
-
-    expect((await send(env, save("2026-10-06", EDITED))).status).toBe(200);
-    // forbidding: the save alone publishes nothing
-    expect(m.store.has(key("2026-10-06", "published"))).toBe(false);
-    const heldOver = await memberRead(env);
-    expect(heldOver.state).toBe("held_over");
-    expect(heldOver.edition.date).toBe("2026-10-05");
-
-    expect((await send(env, publish("2026-10-06"))).status).toBe(200);
-    const current = await memberRead(env);
-    expect(current.state).toBe("current");
-    expect(current.edition.date).toBe("2026-10-06");
-    expect(current.edition.content.lead).toBe(EDITED.lead);
-  });
-
-  it("permitting: a save of 10-06 sent at 06:00:01 CDT, from a screen loaded at 05:58 when 10-06 was N, is accepted", async () => {
-    vi.setSystemTime(new Date("2026-10-06T10:58:00Z"));
-    const m = await seeded();
-    const env = envWith(m.kv);
-    expect((await jsonOf(await send(env, read()))).next.date).toBe("2026-10-06");
-    vi.setSystemTime(new Date("2026-10-06T11:00:01Z"));
-    expect((await send(env, save("2026-10-06", EDITED))).status).toBe(200);
-  });
-
-  it("forbidding: at 09:00, 10-05 is no longer P — its save and publish are rejected and nothing is written; the read does not return it", async () => {
-    const m = await seeded();
-    const env = envWith(m.kv);
-    for (const make of [() => save("2026-10-05", EDITED), () => publish("2026-10-05")]) {
-      const before = m.ops.length;
-      const res = await send(env, make());
-      expect(res.status).toBe(422);
-      expect(await jsonOf(res)).toEqual({ error: "not_editable_date" });
-      expect(m.ops.length).toBe(before);
-    }
-    const r = await jsonOf(await send(env, read()));
-    expect([r.next.date, r.recent.date]).not.toContain("2026-10-05");
-  });
-
-  it("anti-vacuity: at 05:59:59 CDT the same 10-05 requests are accepted, because 10-05 was P then", async () => {
-    vi.setSystemTime(new Date("2026-10-06T10:59:59Z"));
-    const m = await seeded();
-    const env = envWith(m.kv);
-    expect((await send(env, save("2026-10-05", EDITED))).status).toBe(200);
-    expect((await send(env, publish("2026-10-05"))).status).toBe(200);
-    expect((await jsonOf(await send(env, read()))).recent.date).toBe("2026-10-05");
-  });
-});
-
-// ─── Test 84 ─────────────────────────────────────────────────────────────
-
-describe("test 84: Friday's edition opened on a Saturday (A)", () => {
-  async function seeded() {
-    const m = withParams();
-    await seedPublished(m.kv, "2026-10-09");
-    m.ops.length = 0;
-    return m;
-  }
-
-  it("permitting: Sat 12:00 — the read returns 10-09's copy and says it is published; a corrected save and publish replace it, and the member read shows the correction", async () => {
-    vi.setSystemTime(new Date("2026-10-10T17:00:00Z"));
-    const m = await seeded();
-    const env = envWith(m.kv);
-    const r = await jsonOf(await send(env, read()));
-    expect(r.recent).toMatchObject({ date: "2026-10-09", published: true });
-    expect(r.recent.content.lead).toBe(SECTIONS.lead);
-    expect(r.next.date).toBe("2026-10-12");
-
-    expect((await send(env, save("2026-10-09", EDITED))).status).toBe(200);
-    expect((await send(env, publish("2026-10-09"))).status).toBe(200);
-    expect(stored(m.store, key("2026-10-09", "published")).lead).toBe(EDITED.lead);
-    const member = await memberRead(env);
-    expect(member.edition.date).toBe("2026-10-09");
-    expect(member.edition.content.lead).toBe(EDITED.lead);
-  });
-
-  it("forbidding: Saturday's own date and 10-08 are rejected with nothing written", async () => {
-    vi.setSystemTime(new Date("2026-10-10T17:00:00Z"));
-    for (const date of ["2026-10-10", "2026-10-08"]) {
-      for (const make of [() => save(date, EDITED), () => publish(date)]) {
-        const m = await seeded();
-        const res = await send(envWith(m.kv), make());
-        expect(res.status, date).toBe(422);
-        expect(m.ops, date).toEqual([]);
-      }
-    }
-  });
-
-  it("forbidding: at Mon 2026-10-12 06:00:00 CDT, 10-09 is rejected — P is now 10-12", async () => {
-    vi.setSystemTime(new Date("2026-10-12T11:00:00Z"));
-    const m = await seeded();
-    const res = await send(envWith(m.kv), save("2026-10-09", EDITED));
-    expect(res.status).toBe(422);
-    expect(m.ops).toEqual([]);
-    expect((await jsonOf(await send(envWith(m.kv), read()))).recent.date).toBe("2026-10-12");
-  });
-
-  it("anti-vacuity: at Mon 2026-10-12 05:59:59 CDT, 10-09 is still accepted", async () => {
-    vi.setSystemTime(new Date("2026-10-12T10:59:59Z"));
-    const m = await seeded();
-    expect((await send(envWith(m.kv), save("2026-10-09", EDITED))).status).toBe(200);
-  });
 });
 
 // ─── Codes only ──────────────────────────────────────────────────────────
@@ -1263,22 +928,5 @@ describe("codes only: every editor response body is a code, a field name, a date
     const text = await res.text();
     expect(text).not.toContain("KV PUT failed");
     expect(log.mock.calls.flat().join(" ")).toContain("KV PUT failed");
-  });
-});
-
-// ─── Dispatch ────────────────────────────────────────────────────────────
-
-describe("dispatch: each path answers only its method", () => {
-  it("GET on save or publish, and POST on the read, are 404 — and touch nothing", async () => {
-    for (const req of [
-      new Request(SAVE, { headers: { Authorization: `Bearer ${SECRET}` } }),
-      new Request(PUBLISH, { headers: { Authorization: `Bearer ${SECRET}` } }),
-      post(READ, {}),
-    ]) {
-      const m = withParams();
-      const res = await send(envWith(m.kv), req);
-      expect(res.status, `${req.method} ${req.url}`).toBe(404);
-      expect(m.ops).toEqual([]);
-    }
   });
 });

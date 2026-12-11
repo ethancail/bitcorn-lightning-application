@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Router-level scope enforcement for the stablecoin rail's /base/* endpoints.
 //
 // WHY THIS FILE EXISTS, and why it is router-level rather than handler-level:

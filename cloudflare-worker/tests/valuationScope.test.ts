@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Router-level JWT gate enforcement for the three GET /valuation/* endpoints.
 //
 // WHY THIS FILE EXISTS. The /valuation/* reads are tier-gated at scope=full
@@ -5,12 +6,13 @@
 // benefit, so it is load-bearing for the whole subscription model. It had ZERO
 // rejection coverage before this file:
 //
-//   - tests/handlers/valuation.test.ts calls the three handlers DIRECTLY,
+//   - tests/handlers/valuation.test.ts called the three handlers DIRECTLY,
 //     bypassing withJwtGate entirely. No 401, no 403, no scope anywhere in it.
-//   - tests/router.test.ts:46-77 does go through worker.fetch, but carries a
-//     valid full-scope Bearer and says so at its :20-25 — it asserts ROUTING.
+//   - tests/router.test.ts's three dispatch tests went through worker.fetch,
+//     but carried a valid full-scope Bearer — they asserted ROUTING. (The app
+//     test cull, K1, cut them, and router.test.ts's pin of the 404 below.)
 //   (GET /valuation/manual/day and /calendar were also covered here until
-//   code-audit-2 F07 removed both routes; router.test.ts pins their 404.)
+//   code-audit-2 F07 removed both routes.)
 //
 // Worth noting how the gap arose, because it is not carelessness: those three
 // router tests were written BEFORE the gate existed, so they were failing 401

@@ -1,3 +1,4 @@
+// guards: money
 import { describe, expect, it } from "vitest";
 import { classifyZone, Zone } from "../../src/valuation/zones";
 

@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Daybreak working save (src/daybreak/workingSave.ts): Kevin's save takes the
 // Worker-owned fields from the DRAFT, server-side (I.1). An AVAILABLE Z, once
 // captured, pins — later saves keep the working key's own (J.3) — but an

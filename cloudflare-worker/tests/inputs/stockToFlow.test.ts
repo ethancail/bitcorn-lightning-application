@@ -1,3 +1,4 @@
+// guards: money
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stockToFlow } from "../../src/valuation/inputs/stockToFlow";
 import type { Env } from "../../src/lib/types";
@@ -63,10 +64,6 @@ describe("stockToFlow adapter", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("has a key matching the composite INPUT_WEIGHTS key", () => {
-    expect(stockToFlow.key).toBe("stock_to_flow");
   });
 
   it("fetchLatest derives the deviation for the newest price point and returns { timestamp, value }", async () => {

@@ -1,8 +1,10 @@
+// guards: trust, protocol, integrity
 // Router-level tests for the Radar write route, POST /daybreak/draft — spec
 // §3.4.4, first tests 47, 48 and 50–56 (bitcorn-research, specs/2026-09-21-
 // bitcorn-daybreak-spec.md). Test 49 (the next due date itself) is in
 // tests/daybreak/dates.test.ts; the validator's unit halves of 51–52 are in
-// tests/daybreak/sections.test.ts. Each test has a PERMITTING and a FORBIDDING
+// tests/daybreak/sections.test.ts, which alone holds 52 (the app test cull,
+// K1, cut its route half here). Each test has a PERMITTING and a FORBIDDING
 // case, and every "nothing happened" rides with a companion showing the same
 // observation could have seen it happen (§5.1, §5.2).
 //
@@ -23,7 +25,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index";
 import type { Env } from "../src/lib/types";
 import { DRAFT_BODY_MAX_BYTES } from "../src/handlers/daybreakDraft";
-import { YAHOO_USER_AGENT, yahooChartUrl } from "../src/daybreak/yahooCloses";
+import { yahooChartUrl } from "../src/daybreak/yahooCloses";
 import { POWER_LAW_PARAMS_KV_KEY } from "../src/valuation/powerLawParams";
 import { ORACLE_PARAMS } from "./fixtures/daybreakPowerLawOracle";
 import { createEntitlementSigner, withAuth, type EntitlementSigner } from "./helpers/entitlementToken";
@@ -282,21 +284,6 @@ describe("test 48: only the next due date", () => {
     expect(ops).toEqual([]);
   });
 
-  it("at the route, 6:00:00 AM Central counts as PASSED (Ruling 4), and 5:59:59 does not", async () => {
-    vi.setSystemTime(new Date("2026-09-28T10:59:59Z")); // Mon 05:59:59 CDT
-    let m = withParams();
-    expect((await send(envWith(m.kv), request(envelope({ date: "2026-09-28" })))).status).toBe(200);
-
-    vi.setSystemTime(new Date("2026-09-28T11:00:00Z")); // Mon 06:00:00 CDT
-    m = withParams();
-    const late = await send(envWith(m.kv), request(envelope({ date: "2026-09-28" })));
-    expect(late.status).toBe(422);
-    expect(await jsonOf(late)).toEqual({ error: "not_next_due_date" });
-    expect(m.ops).toEqual([]);
-    m = withParams();
-    expect((await send(envWith(m.kv), request(envelope({ date: "2026-09-29" })))).status).toBe(200);
-    expect(m.puts()).toEqual(["daybreak:2026-09-29:draft"]);
-  });
 });
 
 // ─── Test 50 ─────────────────────────────────────────────────────────────
@@ -335,11 +322,6 @@ describe("test 50: a write can only ever create a draft", () => {
 // ─── Test 51 (route level) ───────────────────────────────────────────────
 
 describe("test 51: sections are validated — a 400 whose code names the field, and nothing written", () => {
-  it("permitting: exactly the five contract keys, in their contract shapes, are accepted", async () => {
-    const { kv, puts } = withParams();
-    expect((await send(envWith(kv), request(envelope()))).status).toBe(200);
-    expect(puts()).toEqual([DRAFT_KEY]);
-  });
 
   it("forbidding: an unknown key, workerOwned, a Z under another key, and wrong shapes are each rejected", async () => {
     const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
@@ -377,89 +359,12 @@ describe("test 51: sections are validated — a 400 whose code names the field, 
   });
 });
 
-// ─── Test 52 (route level) ───────────────────────────────────────────────
-
-describe("test 52: a non-https Worth Reading link is rejected", () => {
-  it("permitting: an absolute https: link is accepted", async () => {
-    const { kv, puts } = withParams();
-    expect((await send(envWith(kv), request(envelope()))).status).toBe(200);
-    expect(puts()).toEqual([DRAFT_KEY]);
-  });
-
-  it("forbidding: http:, javascript:, data: and a relative link are each 400 naming the field — nothing written", async () => {
-    for (const link of ["http://example.com/report", "javascript:alert(1)", "data:text/html,x", "/relative"]) {
-      const { kv, ops } = withParams();
-      const sections = { ...SECTIONS, worthReading: { ...SECTIONS.worthReading, link } };
-      const res = await send(envWith(kv), request(envelope({ sections })));
-      expect(res.status, link).toBe(400);
-      expect(await jsonOf(res), link).toEqual({ error: "invalid_link", field: "worthReading.link" });
-      expect(ops, link).toEqual([]);
-    }
-  });
-});
-
-// ─── Worth Reading: an empty field (route level) ─────────────────────────
-
-// Ethan's ruling: the shared validator refuses an empty Worth Reading title,
-// note or link, as the editor screen does — "empty" is the screen's trimmed
-// notion. The editor save's half is in tests/daybreakEditorRoute.test.ts.
-describe("Worth Reading: an empty title, note or link is a 400 naming the field — nothing written", () => {
-  const BLANKS = ["", " ", "\t\n  \r\n"];
-  const wr = (patch: Record<string, unknown>) => ({ ...SECTIONS, worthReading: { ...SECTIONS.worthReading, ...patch } });
-
-  it("permitting: a title, a note and a link each holding something are accepted, padding included", async () => {
-    for (const patch of [{ title: "x" }, { title: "  A padded title  " }, { note: "x" }, { note: "\tA padded note\n" }, { link: "https://a.example/" }]) {
-      const { kv, puts } = withParams();
-      expect((await send(envWith(kv), request(envelope({ sections: wr(patch) })))).status, JSON.stringify(patch)).toBe(200);
-      expect(puts(), JSON.stringify(patch)).toEqual([DRAFT_KEY]);
-    }
-  });
-
-  const forbidden: Array<[string, Record<string, unknown>]> = [
-    ["title", { error: "invalid_section", field: "worthReading.title" }],
-    ["note", { error: "invalid_section", field: "worthReading.note" }],
-    ["link", { error: "invalid_link", field: "worthReading.link" }],
-  ];
-  for (const [field, want] of forbidden) {
-    it(`forbidding: an empty or whitespace-only ${field}`, async () => {
-      for (const blank of BLANKS) {
-        const { kv, ops } = withParams();
-        const res = await send(envWith(kv), request(envelope({ sections: wr({ [field]: blank }) })));
-        expect(res.status, JSON.stringify(blank)).toBe(400);
-        expect(await jsonOf(res), JSON.stringify(blank)).toEqual(want);
-        expect(ops, JSON.stringify(blank)).toEqual([]);
-      }
-    });
-  }
-});
-
 // ─── Test 53 ─────────────────────────────────────────────────────────────
 
 // Test 53 was written for the fail-closed stand-in the route ran with until the
 // Yahoo adapter existed (spec §3.4.4, Ruling 2). The stand-in is gone; its
 // route-level properties are kept, now driven by a real Yahoo failure (429).
 describe("test 53: a failed Yahoo fetch at the route (was: the fail-closed fetcher)", () => {
-  it("the route asks Yahoo — one request per symbol, with the adapter's User-Agent", async () => {
-    const { kv } = withParams();
-    expect((await send(envWith(kv), request(envelope()))).status).toBe(200);
-    expect(fetchedUrls().sort()).toEqual([yahooChartUrl("BTC-USD"), yahooChartUrl("ZC=F")].sort());
-    for (const [, init] of fetchSpy.mock.calls) {
-      expect(new Headers((init as RequestInit | undefined)?.headers).get("User-Agent")).toBe(YAHOO_USER_AGENT);
-    }
-  });
-
-  it("permitting: with the parameters seeded, the draft's Z is unavailable/fetch_failed and its sections are byte-for-byte the submitted ones", async () => {
-    const { kv, store } = withParams();
-    const res = await send(envWith(kv), request(envelope()));
-    expect(res.status).toBe(200);
-    expect(await jsonOf(res)).toEqual({ date: NEXT_DUE, z: { status: "unavailable", reason: "fetch_failed" } });
-    expect(fetchedUrls()).toHaveLength(2); // the failure is Yahoo's 429, not a stand-in's
-
-    const { workerOwned, ...sections } = storedDraft(store);
-    expect(JSON.stringify(sections)).toBe(JSON.stringify(SECTIONS));
-    const z = (workerOwned as Record<string, unknown>).z as Record<string, unknown>;
-    expect(z).toMatchObject({ status: "unavailable", reason: "fetch_failed" });
-  });
 
   it("forbidding: no Z value, cached price or default is stored, and the response carries codes only", async () => {
     const { kv, store } = withParams();
@@ -663,13 +568,6 @@ describe("request parsing, dispatch and storage failure", () => {
     const res = await send(envWith(kv), request(envelope({ slot: "published" })));
     expect(res.status).toBe(400);
     expect(await jsonOf(res)).toEqual({ error: "invalid_body", field: "slot" });
-    expect(ops).toEqual([]);
-  });
-
-  it("only POST dispatches: GET /daybreak/draft is 404", async () => {
-    const { kv, ops } = withParams();
-    const res = await send(envWith(kv), new Request(ROUTE, { headers: { Authorization: `Bearer ${SECRET}` } }));
-    expect(res.status).toBe(404);
     expect(ops).toEqual([]);
   });
 

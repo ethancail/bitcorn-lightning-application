@@ -1,3 +1,4 @@
+// guards: trust
 import { describe, expect, it } from "vitest";
 import { canonicalString, signHmac, verifyHmac } from "../../src/lib/hmac";
 

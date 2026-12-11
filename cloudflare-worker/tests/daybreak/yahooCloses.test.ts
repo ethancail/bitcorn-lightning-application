@@ -1,3 +1,4 @@
+// guards: integrity
 // The Yahoo close adapter (src/daybreak/yahooCloses.ts) — spec §3.4.1, the
 // adapter rulings of 2026-09-28 (1–4) and 2026-09-29 (A–D), and first tests
 // 16, 17 and 57–64 (bitcorn-research, specs/2026-09-21-bitcorn-daybreak-spec.md).

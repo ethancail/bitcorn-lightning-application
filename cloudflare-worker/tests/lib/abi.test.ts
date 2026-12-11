@@ -1,3 +1,4 @@
+// guards: protocol
 import { describe, expect, it } from "vitest";
 import {
   decodeIndexedTopic,
