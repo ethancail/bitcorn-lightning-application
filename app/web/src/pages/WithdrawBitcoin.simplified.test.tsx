@@ -1,4 +1,4 @@
-// guards: money, trust
+// guards: money, trust, consent-text
 // The simplified Withdraw (member-first-run-ui slice 3; the ruled design,
 // 2026-11-13 §2; Ethan's "recs" to R1–R8, relayed 2026-11-17).
 //
@@ -8,6 +8,8 @@
 //                  "Allow it this once" tick; even the minimum over the limit
 //                  leaves the box empty
 //   history        a failed read says so: no count, no "No withdrawals yet"
+//   R6             the rate: no usable price → sats only, and the no-price
+//                  sentence exactly once; stale → "Price as of", dollars kept
 //
 // The below-minimum variants are WithdrawBitcoin.nothingMovable.test.tsx's.
 // Harness: optionCards.pages.test.tsx's.
@@ -133,6 +135,38 @@ describe("the limits", () => {
     expect(text()).toContain("Withdrawal must be at least 250,000 sats.");
     await typeAmount("300000");
     expect(host.querySelector(".withdraw-error")).toBeNull();
+  });
+});
+
+// ─── R6: the rate (Ethan's W5 rulings (1) and (3), 2026-12-11) ────────────────
+// Restored from 2fc33b6. The sentence is pinned here as text: the component
+// test that once owned its copy was cut in W3.
+describe("R6 — the rate's states", () => {
+  const NO_PRICE = "The bitcoin price isn't available right now, so amounts are shown in sats.";
+  const sentences = () => text().split(NO_PRICE).length - 1;
+  const upToLines = () => [...host.querySelectorAll("[data-testid='withdraw-answer'] [data-line]")].map((e) => e.getAttribute("data-line"));
+
+  for (const [name, setup] of [
+    ["the read failed (null)", () => stub.getExchangeRate.mockRejectedValue(new Error("down"))],
+    ["state none", () => stub.getExchangeRate.mockResolvedValue({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" })],
+    ["no usd", () => stub.getExchangeRate.mockResolvedValue({ ...FRESH, usd: null })],
+  ] as const) {
+    it(`no price, ${name}: sats only, and the sentence exactly once`, async () => {
+      setup();
+      await mount();
+      expect(sentences()).toBe(1);
+      expect(upToLines()).toEqual(["sats"]);
+      expect(host.querySelector("[data-testid='withdraw-answer']")?.textContent).not.toContain("$");
+      expect(text()).not.toContain("Price as of");
+    });
+  }
+
+  it("stale: 'Price as of …' by the lead, dollars shown, no sentence", async () => {
+    stub.getExchangeRate.mockResolvedValue({ ...FRESH, state: "stale", fetched_at: Date.now() - 2 * 3600_000 });
+    await mount();
+    expect(text()).toContain("Price as of");
+    expect(sentences()).toBe(0);
+    expect(upToLines()).toEqual(["usd", "sats"]);
   });
 });
 

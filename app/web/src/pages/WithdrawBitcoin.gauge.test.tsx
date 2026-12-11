@@ -8,7 +8,7 @@
 //     connection goes from X% to Y% full." (local / capacity).
 //   item 16 (R11(4), R27(7)) — "Always stays to keep you connected", under
 //     "Why not all of it?", is the server's always_stays: the total and its
-//     three parts.
+//     three parts; with none from the server, no disclosure.
 //
 // Harness: swapLimits.pages.test.tsx's.
 
@@ -125,5 +125,15 @@ describe("item 16: \"Why not all of it?\" — what always stays, from the server
       ["Lightning fee headroom", "4,533 sats"],
       ["Swap buffer", "50,000 sats"],
     ]);
+  });
+
+  // Ethan's W5 ruling (8), 2026-12-11: restored from 2fc33b6. With no hub
+  // channel the server sends no always_stays; the page must not invent one.
+  it("no hub channel (always_stays null): no disclosure", async () => {
+    stub.getMemberStats.mockResolvedValue({ treasury_channel: channel(640_000) });
+    stub.getSwapLimits.mockResolvedValue(limits(580_000, null));
+    await mount(WithdrawBitcoin);
+    expect(text()).not.toContain("Why not all of it?");
+    expect(text()).not.toContain("Always stays to keep you connected");
   });
 });

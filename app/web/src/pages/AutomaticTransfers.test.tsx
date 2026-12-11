@@ -5,7 +5,9 @@
 //   R51    the minimum: the sentence names what the connection holds and what
 //          the answer needs; "Move sooner" below its size is disabled
 //   R21(2) …unless it is the member's current strategy
-//   R59(6) the choice is committed ONLY by Save, which sends only what changed
+//   R59(6) the choice is committed ONLY by Save, which sends only what changed;
+//          a failed save says so, with the server's reason, and Save stays
+//   a failed settings read is an error, never the defaults
 //   R48    the fee limit the member set, per role
 //   where the money goes, or comes from
 // Rate $100,000/BTC, so 1,000 sats = $1.00.
@@ -104,6 +106,13 @@ async function choose(key: string) {
 async function click(el: Element | undefined) {
   await act(async () => { (el as HTMLElement).click(); });
 }
+async function type(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 describe("nothing claims transfers happen (R59(5))", () => {
   for (const role of ["farmer", "merchant"]) {
@@ -173,6 +182,18 @@ describe("Save: one, only when something changed (R51; R59(6))", () => {
     expect(host.querySelector('[data-testid="save-msg"]')?.textContent).toBe("Saved.");
     expect(saveButton()).toBeUndefined();
   });
+
+  // Ethan's W5 ruling (5), 2026-12-11: restored from 2fc33b6.
+  it("a failed save: 'Couldn't save: {details}.', and Save stays", async () => {
+    await mount(settings());
+    stub.patchTransferSettings.mockRejectedValue(Object.assign(new Error("400"), { body: { details: ["fee_limit_usd_cents must be a positive whole number of cents"] } }));
+    await click(button(/Change limits/));
+    await type(field("Most you'll pay per transfer")!, "0");
+    await click(saveButton());
+    await flush();
+    expect(host.querySelector('[data-testid="save-msg"]')?.textContent).toBe("Couldn't save: fee_limit_usd_cents must be a positive whole number of cents.");
+    expect(saveButton()?.textContent).toBe("Save");
+  });
 });
 
 describe("the fee limits (R48)", () => {
@@ -187,6 +208,21 @@ describe("the fee limits (R48)", () => {
     await click(button(/Change limits/));
     expect(field("Most you'll pay per top-up")!.value).toBe("5.00");
     expect(field("Most added per day")).not.toBeNull();
+  });
+});
+
+// Ethan's W5 ruling (6), 2026-12-11: restored from 2fc33b6, and made
+// two-sided: a failed read must not show the default strategy or limits as
+// if they were the member's.
+describe("a failed settings read", () => {
+  it("is an error, not the defaults: no answers, no limits, no Save", async () => {
+    stub.getTransferSettings.mockRejectedValue(new Error("Request failed"));
+    await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(AutomaticTransfers))); });
+    await flush();
+    expect(text()).toContain("Couldn't load your settings: Request failed.");
+    expect(host.querySelector('input[type="radio"]')).toBeNull();
+    expect(host.querySelector('[data-testid="limits-summary"]')).toBeNull();
+    expect(saveButton()).toBeUndefined();
   });
 });
 
