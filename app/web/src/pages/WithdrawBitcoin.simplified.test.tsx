@@ -7,6 +7,7 @@
 //   R5             no control sets the over-fee-limit amount without the
 //                  "Allow it this once" tick; even the minimum over the limit
 //                  leaves the box empty
+//   history        a failed read says so: no count, no "No withdrawals yet"
 //
 // The below-minimum variants are WithdrawBitcoin.nothingMovable.test.tsx's.
 // Harness: optionCards.pages.test.tsx's.
@@ -218,5 +219,27 @@ describe("R5 — no control sets the over-limit amount without 'Allow it this on
     stub.getSwapOptions.mockResolvedValue(OUT({ nowAmount: 500_000 }));
     await remount();
     expect(host.querySelector('.withdraw-presets input[value="500000"]')).not.toBeNull();
+  });
+});
+
+// ─── History (ruling 3, and the ruled "unknown is not empty or 0") ──────────
+// Moved from the cut fact inventory, which held its only check, and made
+// two-sided: a history that failed to load must not read as no withdrawals.
+describe("the history: a failed read is not an empty history", () => {
+  const summary = () => host.querySelector("[data-testid='row-history'] summary")?.textContent;
+
+  it("the read failed: it says so, with no count and no 'No withdrawals yet'", async () => {
+    stub.getSwapHistory.mockRejectedValue(new Error("fetch failed"));
+    await mount();
+    expect(text()).toContain("Couldn't load your withdrawal history.");
+    expect(text()).not.toContain("No withdrawals yet");
+    expect(summary()).toBe("Recent withdrawals");
+  });
+
+  it("permitting: a successful empty read is 'No withdrawals yet', counted 0", async () => {
+    await mount();
+    expect(text()).toContain("No withdrawals yet");
+    expect(text()).not.toContain("Couldn't load your withdrawal history.");
+    expect(summary()).toBe("Recent withdrawals (0)");
   });
 });

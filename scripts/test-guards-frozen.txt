@@ -194,9 +194,6 @@ app/web/src/daybreak/DaybreakGauge.test.tsx
 app/web/src/daybreak/daybreakView.test.ts
 app/web/src/daybreak/noBandTable.test.ts
 app/web/src/daybreak/useDaybreakEdition.test.tsx
-app/web/src/pages/Dashboard.negative.test.tsx
-app/web/src/pages/RefillChannel.connectionDown.test.tsx
-app/web/src/pages/loopFailure.pages.test.tsx
 app/web/src/stablecoin/components/EmptyState.copy.test.tsx
 app/web/src/stablecoin/feePreview.test.ts
 app/web/src/stablecoin/pendingStore.test.ts

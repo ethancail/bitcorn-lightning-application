@@ -139,6 +139,17 @@ describe("Withdraw's options, simplified", () => {
     expect(button("Max")).toBeUndefined();
   });
 
+  // Ruling 3 (2026-12-09): moved from WithdrawBitcoin.simplified's fact
+  // inventory, which was their only check. At $100,000/BTC; room to receive is
+  // 380,000 today, so taking the most (531,600) leaves 911,600.
+  it("'Withdraw the most now' shows the fee at today's fees, and room to receive after it", async () => {
+    stub.getSwapOptions.mockResolvedValue(OUT());
+    await mount(WithdrawBitcoin);
+    const row = (mostRow()!.textContent ?? "").replace(/\s+/g, " ");
+    expect(row).toContain("Fee, at today's fees $8.328,316 sats");
+    expect(row).toContain("Room to receive rises to $911.60 (911,600 sats).");
+  });
+
   it("R25: loopd can't quote — the maximum falls back to today's figure and the row keeps the original sentence", async () => {
     stub.getSwapOptions.mockResolvedValue(OUT({ quote: "unavailable" }));
     await mount(WithdrawBitcoin);

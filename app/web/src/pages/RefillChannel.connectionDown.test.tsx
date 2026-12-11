@@ -1,11 +1,10 @@
-// Drive-mode P3, R41(1): Top Up mirrors Withdraw (commit 1) when the hub
-// channel is down. With member stats' treasury_channel.is_active === false the
-// page shows P2's connection-down sentence, keeps Get Quote disabled, shows no
-// option cards and offers no amounts (no presets, Max, input or "Most you can
-// add"). Unknown (no treasury_channel) fails open, as Withdraw's does.
-// The same commit says "connection" wherever Top Up's page said "channel" to a
-// member. The confirmation dialog is not the page's: it is actionConfirm/'s,
-// "Top up your connection" since member-first-run-ui slice 5 (ruling (3)).
+// guards: money
+// Drive-mode P3, R41(1): Top Up mirrors Withdraw when the hub channel is down.
+// With member stats' treasury_channel.is_active === false the page shows P2's
+// connection-down sentence, keeps Get Quote disabled, shows no option cards
+// and offers no amounts (no presets, Max, input or "Most you can add").
+// Unknown (no treasury_channel) fails open, as Withdraw's does.
+// The completed top-up's status sentence names the amount that moved.
 //
 // Harness: optionCards.pages.test.tsx's.
 
@@ -152,39 +151,11 @@ describe("Top Up while the connection is up, or unknown", () => {
   });
 });
 
-describe("Top Up says 'connection', never 'channel', to a member", () => {
-  it("the loading view", async () => {
-    stub.getMemberStats.mockReturnValue(new Promise(() => {}));
-    await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(RefillChannel))); });
-    expect(text()).toContain("Top Up");
-    expect(text()).toContain("into your connection so you can send");
-    expect(text()).not.toMatch(/channel/i);
-  });
-
-  it("the form, connected and disconnected", async () => {
-    await mount();
-    expect(text()).toContain("Connection Balance");
-    expect(text()).not.toMatch(/channel/i);
-    await act(async () => { root.unmount(); });
-    root = createRoot(host);
-    stub.getMemberStats.mockResolvedValue({ treasury_channel: CHANNEL(false) });
-    await mount();
-    expect(text()).not.toMatch(/channel/i);
-  });
-
-  it("the quote", async () => {
-    await mount();
-    await act(async () => { button("Get Quote")!.click(); });
-    await flush();
-    expect(text()).toContain("Added to Connection");
-    expect(text()).not.toMatch(/channel/i);
-  });
-
-  it("every status sentence", () => {
-    for (const s of ["quote_created", "initiating", "initiated", "executing", "confirming", "completed", "failed", "expired"]) {
-      expect(statusText(s, 250_000, null), s).not.toMatch(/channel/i);
-    }
-    expect(statusText("executing", 250_000, null)).toBe("Moving funds into your connection...");
+// Ruling 3 (2026-12-09): moved from the cut "connection, never channel" scan,
+// which was its only check. The sentence tells the member how much moved.
+describe("a completed top-up says how much moved", () => {
+  it("statusText('completed') names the amount added to the connection", () => {
     expect(statusText("completed", 250_000, null)).toBe("Top up complete. 250,000 sats added to your connection.");
+    expect(statusText("completed", 1_234_567, null)).toBe("Top up complete. 1,234,567 sats added to your connection.");
   });
 });

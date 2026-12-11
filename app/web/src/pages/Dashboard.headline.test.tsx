@@ -5,6 +5,8 @@
 //        anything loads each reads "—", never 0.
 //   J7 — Revenue Yield shows revenue_per_1m_sats_deployed, not the
 //        revenue_yield fraction it used to round to 0.
+//   signs — a negative net or yield keeps its minus sign, and the 24-hour
+//        rebalance cost reads as a cost: 0 is "0", anything else is negative.
 //
 // Harness: createRoot + act, vi.mock of the API client; the chart is a stub.
 
@@ -30,15 +32,15 @@ vi.mock("../components/RailFeeRevenuePanel", () => ({ default: () => null }));
 
 import Dashboard from "./Dashboard";
 
-const period = (net: number) => ({
+const period = (net: number, rebalance = 0) => ({
   inbound_sats: 0, outbound_sats: 0, outbound_fees_sats: 0, forwarded_fees_sats: 0,
-  rebalance_costs_sats: 0, net_sats: net,
+  rebalance_costs_sats: rebalance, net_sats: net,
 });
 
-const metrics = (o: { per1m?: number; fraction?: number; deployed?: number } = {}) => ({
+const metrics = (o: { per1m?: number; fraction?: number; deployed?: number; net24?: number; rebalance24?: number } = {}) => ({
   as_of: 0,
   all_time: period(9_000),
-  last_24h: period(1_234),
+  last_24h: period(o.net24 ?? 1_234, o.rebalance24 ?? 0),
   liquidity: {
     channels_total: { local_sats: 0, remote_sats: 0, capacity_sats: 0, active_count: 2, total_count: 3 },
     treasury_channel: null,
@@ -109,5 +111,39 @@ describe("J7: Revenue Yield", () => {
   it("is not the revenue_yield fraction, which rounds to 0", async () => {
     await renderWith(metrics({ per1m: 56, fraction: 0.000056 }));
     expect(yieldText()).toBe("56");
+  });
+});
+
+// Ruling 3 (2026-12-09): moved from Dashboard.negative.test.tsx, whose subject
+// (D3: negative numbers in --text, not red) is cut as colour. These were its
+// only checks of the signed figures. Net Sats subtracts rebalance costs, so a
+// cost must never read as a gain.
+describe("signed figures: a loss or a cost never reads as a gain", () => {
+  const rebalanceCost = () => {
+    const row = [...host.querySelectorAll(".kv")].find((c) => c.textContent?.includes("Rebalance costs"));
+    expect(row, "the Rebalance costs row renders").toBeDefined();
+    return row!.querySelector(".kv-value")!.textContent;
+  };
+  const yieldText = () =>
+    [...host.querySelectorAll(".figure")].find((f) => f.textContent?.includes("Revenue yield"))!
+      .querySelector(".figure-value")!.textContent;
+
+  it("a negative 24-hour net keeps its minus sign", async () => {
+    await renderWith(metrics({ net24: -500 }));
+    expect(nums()[0]).toBe("−500");
+  });
+
+  it("a negative Revenue Yield keeps its minus sign", async () => {
+    await renderWith(metrics({ per1m: -20 }));
+    expect(yieldText()).toBe("-20");
+  });
+
+  it("the 24-hour rebalance cost: 0 reads 0; 1,234 reads −1,234", async () => {
+    await renderWith(metrics({ rebalance24: 0 }));
+    expect(rebalanceCost()).toBe("0sats");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderWith(metrics({ rebalance24: 1_234 }));
+    expect(rebalanceCost()).toBe("−1,234sats");
   });
 });

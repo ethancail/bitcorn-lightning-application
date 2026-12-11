@@ -190,6 +190,10 @@ describe("R7 — below the minimum", () => {
     await mount(stats(true), limits({ availableNow: 700_000 }));
     expect(host.querySelector('input[aria-label="Amount"]')).not.toBeNull();
     expect([...host.querySelectorAll("button")].some((b) => (b.textContent ?? "").trim() === "Review withdrawal")).toBe(true);
+    // Ruling 3 (2026-12-09): moved from WithdrawBitcoin.simplified's fact
+    // inventory. The button's line says nothing moves before the exact fee is
+    // shown; it is also the permitting half of expectNothingToActWith's absence.
+    expect(text()).toContain("You'll see the exact fee before anything moves.");
     expect(sentence()).toBeNull();
   });
 });
