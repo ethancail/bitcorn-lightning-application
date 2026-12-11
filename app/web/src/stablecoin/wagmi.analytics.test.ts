@@ -1,3 +1,4 @@
+// guards: protocol
 // MetaMask SDK analytics must be OFF (ruled 2026-11-18, code-audit-2 "MetaMask
 // analytics off").
 //

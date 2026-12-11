@@ -138,7 +138,7 @@ const NONE = { usd: null, source: "coinbase", fetched_at: null, age_ms: null, st
 const NONE_SENTENCE = "The bitcoin price isn't available right now, so amounts are shown in sats.";
 
 // Restored by Ethan's W2 ruling (2), 2026-12-10, the one R7 no-price test kept:
-// W1 cut api/rate.test.ts on the grounds that this file covers the no-price note.
+// W6 cut api/rate.test.ts's no-price cases on the grounds that this file covers the no-price note.
 describe("R7: the confirm step with no price", () => {
   it("the amount and the fee in sats alone, no dollar figure, and the no-price sentence", async () => {
     stub.getExchangeRate.mockResolvedValue(NONE);

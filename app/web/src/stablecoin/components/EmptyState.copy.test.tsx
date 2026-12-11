@@ -1,3 +1,4 @@
+// guards: money
 // The receive-address "Copy address" button must copy on a non-secure origin.
 //
 // Members reach their node over plain HTTP on a Tailscale or LAN IP, where

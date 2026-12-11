@@ -1,3 +1,4 @@
+// guards: protocol
 // Unit tests for the pure-logic half of revertClassifier (Item 35). The
 // I/O wrapper `classifyRevertOnChain` isn't tested directly — mocking
 // viem's PublicClient adds boilerplate without catching any real

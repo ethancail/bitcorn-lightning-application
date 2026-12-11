@@ -1,3 +1,4 @@
+// guards: trust
 import { afterEach, describe, expect, it } from "vitest";
 import { confirmationFor, findUiConfirmedRoute } from "./actionConfirmation";
 // The SERVER's verifier, imported across the workspace. It is pure (node crypto

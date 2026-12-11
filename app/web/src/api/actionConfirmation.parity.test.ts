@@ -1,3 +1,4 @@
+// guards: trust
 // PARITY: the client field map must agree with the server's, entry for entry.
 //
 // The two maps live in different processes and cannot share a module, so
