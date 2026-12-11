@@ -1,10 +1,11 @@
+// guards: consent-text
 // Drive-mode P1 item 3 (spec P1 item 3; D1.4; R15(6)): the page reads the
 // rate's state from /api/exchange-rate —
 //   fresh: dollars, no note;
 //   stale (past 10 minutes): dollars with "Price as of <time>";
 //   none (past 6 hours, or no rate): sats only, with one sentence.
 //
-// Harness: Payments.direction.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";

@@ -1,3 +1,4 @@
+// guards: consent-text, money
 // Drive-mode P3 (R40(5); the amount component spec §1.1): a past swap's fee
 // shows in dollars only from the dollars STORED at completion
 // (actual_fee_usd_cents, written only with a fresh rate); a row without them

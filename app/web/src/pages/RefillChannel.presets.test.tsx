@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1, R22(h): Top Up's presets are filtered by the live minimum
 // from GET /api/swaps/limits (loop_in.min_sats), as Withdraw's already are.
 // Before, only the maximum filtered them, so with loopd's minimum above

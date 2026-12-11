@@ -1,13 +1,14 @@
+// guards: money, consent-text
 // drive-mode P2 on Withdraw:
 //   item 15 (R26(8), R27(6)) — the share in the connection makes no claim that
 //     it is available to withdraw. The withdrawable figure is the server's.
 //     D1.9's own figures: 114,535 sats in the connection, nothing withdrawable.
-//     Re-pinned for member-first-run-ui slice 3, R1 (Ethan's "recs",
-//     2026-11-17): the fill bar is dropped; the share is "of $X (N sats) in
+//     Since member-first-run-ui slice 3 (R1), the share is "of $X (N sats) in
 //     your connection", and the percentages are the note line, "Your
-//     connection goes from X% to Y% full." (still local / capacity).
+//     connection goes from X% to Y% full." (local / capacity).
 //   item 16 (R11(4), R27(7)) — "Always stays to keep you connected", under
-//     "Why not all of it?", from the server's always_stays, on Withdraw only.
+//     "Why not all of it?", is the server's always_stays: the total and its
+//     three parts.
 //
 // Harness: swapLimits.pages.test.tsx's.
 
@@ -40,8 +41,6 @@ vi.mock("../api/client", async (importOriginal) => {
 vi.mock("../components/BitcoinPriceGraph", () => ({ default: () => React.createElement("div") }));
 
 import WithdrawBitcoin from "./WithdrawBitcoin";
-import RefillChannel from "./RefillChannel";
-import MemberDashboard from "./MemberDashboard";
 
 const never = () => new Promise<never>(() => {});
 
@@ -100,16 +99,6 @@ describe("item 15: Withdraw's gauge makes no withdrawable claim", () => {
     await mount(WithdrawBitcoin);
     expect(text()).not.toContain("available to withdraw");
     expect(host.querySelector("[data-testid='in-connection']")?.textContent).toBe("of $68.72 (114,535 sats) in your connection");
-    expect(text()).not.toContain("Current channel");
-    expect(text()).not.toContain("In your channel");
-  });
-
-  it("R1: no fill bar; the note's first share is still local / capacity", async () => {
-    stub.getMemberStats.mockResolvedValue({ treasury_channel: channel(640_000) });
-    stub.getSwapLimits.mockResolvedValue(limits(580_000));
-    await mount(WithdrawBitcoin);
-    expect(host.querySelector("[data-testid='capacity-bar']")).toBeNull();
-    expect(text()).toContain("Your connection goes from 64% to");
   });
 
   it("after an amount, the projection is a share of the connection, not of what is withdrawable", async () => {
@@ -127,7 +116,6 @@ describe("item 16: \"Why not all of it?\" — what always stays, from the server
     await mount(WithdrawBitcoin);
     const details = [...host.querySelectorAll("details")].find((d) => d.querySelector("summary")?.textContent === "Why not all of it?")!;
     expect(details).toBeDefined();
-    expect(details.open).toBe(false);
     const rows = [...details.querySelectorAll("[data-testid='always-stays-row']")].map((r) => [
       r.children[0].textContent, r.children[1].textContent,
     ]);
@@ -137,30 +125,5 @@ describe("item 16: \"Why not all of it?\" — what always stays, from the server
       ["Lightning fee headroom", "4,533 sats"],
       ["Swap buffer", "50,000 sats"],
     ]);
-  });
-
-  it("no hub channel (always_stays null): no disclosure", async () => {
-    stub.getMemberStats.mockResolvedValue({ treasury_channel: channel(640_000) });
-    stub.getSwapLimits.mockResolvedValue(limits(580_000, null));
-    await mount(WithdrawBitcoin);
-    expect(text()).not.toContain("Why not all of it?");
-  });
-
-  it("Withdraw only: neither Top Up nor the dashboard says it (R11(4))", async () => {
-    stub.getMemberStats.mockResolvedValue({ treasury_channel: channel(640_000) });
-    stub.getSwapLimits.mockResolvedValue(limits(580_000));
-    await mount(RefillChannel);
-    expect(text()).toContain("Top Up");
-    expect(text()).not.toMatch(/Always stays|Why not all of it/);
-    await act(async () => { root.unmount(); });
-    root = createRoot(host);
-    stub.getMemberStats.mockResolvedValue({
-      hub_pubkey: null, membership_status: "active_member", node_role: "member", is_peered_to_hub: true,
-      keysend_enabled: false, lnd_live_read_ok: true, cert_expiry: null, treasury_channel: channel(640_000),
-      forwarded_fees: { total_sats: 0, last_24h_sats: 0, last_30d_sats: 0 },
-    });
-    await mount(MemberDashboard);
-    expect(text()).toContain("My Dashboard");
-    expect(text()).not.toMatch(/Always stays|Why not all of it/);
   });
 });

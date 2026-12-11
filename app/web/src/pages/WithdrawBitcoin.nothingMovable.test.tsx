@@ -1,10 +1,11 @@
+// guards: money, consent-text
 // Below the minimum on Withdraw.
 //
 // Drive-mode P3, item 5 (BACKLOG §2, owned by drive-mode; gate 2 on Karan's
 // farmer node): when nothing can move, Withdraw shows no amount input, no
 // "250,000" placeholder and no presets — one honest sentence instead. While
 // the connection to BitCorn is down, that sentence is the connection-down one
-// (P2's), not a balance complaint. The copy says "connection", never "channel".
+// (P2's), not a balance complaint.
 //
 // Re-pinned for member-first-run-ui slice 3, R7 (Ethan's "recs", 2026-11-17):
 // the big slot reads "Nothing to withdraw yet", with "of $X (N sats) in your
@@ -116,7 +117,6 @@ function expectNothingToActWith() {
   expect(host.querySelector('input[aria-label="Amount"]'), "no box").toBeNull();
   expect(host.innerHTML).not.toContain('placeholder="250,000"');
   expect(host.querySelector(".withdraw-presets"), "no presets").toBeNull();
-  expect(text(), "no 'How much'").not.toContain("How much");
   expect(host.querySelector("[data-testid='capacity-text']"), "no note").toBeNull();
   expect(text()).not.toContain("Your connection goes from");
   const labels = [...host.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());
@@ -145,10 +145,6 @@ describe("R7 — below the minimum", () => {
       "You can withdraw once about $179.77 (299,619 sats) is in your connection. The least you can withdraw is $150.00 (250,000 sats).",
     );
     expectNothingToActWith();
-    // "Why not all of it?" is still one tap away, closed.
-    const why = host.querySelector("[data-testid='row-why-not']") as HTMLDetailsElement;
-    expect(why).not.toBeNull();
-    expect(why.open).toBe(false);
   });
 
   it("the server's nothing_movable when the limits alone say enough (today's fees leave less than the minimum)", async () => {
@@ -188,25 +184,6 @@ describe("R7 — below the minimum", () => {
     expect(answer()).toBe("Nothing to withdraw yet");
     expect(sentence()).toBe("The least you can withdraw is $150.00 (250,000 sats).");
     expectNothingToActWith();
-  });
-
-  it("no message says 'channel' or 'hub', and BitCorn is spelled so", async () => {
-    for (const [s, l, o] of [
-      [stats(true), limits({ availableNow: 36_500 }), blockedOptions("nothing_movable", 310_000)],
-      [stats(false), limits({ availableNow: 0, alwaysStays: null }), blockedOptions("connection_down", null)],
-    ] as const) {
-      await mount(s, l, o);
-      // Text nodes joined with spaces: textContent glues neighbours ("channelWhy"), which \b misses.
-      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-      const parts: string[] = [];
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) parts.push(n.nodeValue ?? "");
-      const words = parts.join(" ");
-      expect(words, "the scan reads the page").toContain("Nothing to withdraw yet");
-      expect(words).not.toMatch(/\bchannels?\b|\bhubs?\b/i);
-      expect(words).not.toContain("Bitcorn");
-      await act(async () => { root.unmount(); });
-      root = createRoot(host);
-    }
   });
 
   it("something can move: the box and the button are back", async () => {

@@ -1,8 +1,9 @@
+// guards: consent-text
 // Drive-mode P1 item 5 (spec P1 item 5; D1.7): a zero-fee, a pending and a
 // failed payment each render differently in the history's Fee column. Before,
 // all three showed "—" (`p.fee_sats > 0 ? … : "—"`).
 //
-// Harness: Payments.direction.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";

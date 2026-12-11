@@ -1,10 +1,11 @@
+// guards: money
 // Drive-mode P1 item 6 (spec P1 item 6; D1.8): Withdraw, Top Up and the farmer
 // dashboard read the effective swap limits from GET /api/swaps/limits instead
 // of hard-coding 250,000 / 2,000,000 / 100,000 / 3,000,000. Here loopd's terms
 // are stricter than the env limits on every bound, so a page still using a
 // literal shows the wrong figure.
 //
-// Harness: capacityText.guard.test.tsx's.
+// Harness: createRoot + act, vi.mock of the API client.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
