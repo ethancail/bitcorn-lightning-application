@@ -1,3 +1,4 @@
+// guards: money, protocol
 // Ruling d, part 2: one shared builder for the swap execute request body,
 // used by WithdrawBitcoin, RefillChannel and SwapOperations, carrying every
 // ceiling from the quote unchanged (loop-fee-ceilings F4). Before it, each

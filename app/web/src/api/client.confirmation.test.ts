@@ -1,3 +1,4 @@
+// guards: trust
 // What the UI ACTUALLY PUTS ON THE WIRE, judged by the server's own verifier.
 //
 // The other two test files check the derivation and the field-map parity. This

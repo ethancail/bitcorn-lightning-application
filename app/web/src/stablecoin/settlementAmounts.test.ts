@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // Coverage for the direction-aware amount selector.
 //
 // WHY EVERY DISCRIMINATING FIXTURE CARRIES A NONZERO FEE: the rail
@@ -63,20 +64,6 @@ describe("viewerHeadlineAmount — the asymmetry", () => {
     const base = { ...SUB_CENT, amount_human: "5.00", fee_human: "0.00" };
     expect(viewerHeadlineAmount(row({ ...base, direction: "sent" }))).toBe("5.00");
     expect(viewerHeadlineAmount(row({ ...base, direction: "received" }))).toBe("4.99");
-  });
-
-  it("NON-DISCRIMINATING (documents today's feeBps=0 behavior only)", () => {
-    // At feeBps = 0 both directions agree. This passes with the selector
-    // reduced to either branch, so it is NOT evidence the fix works.
-    const zero = {
-      amount_units_raw: "1000000",
-      fee_units_raw: "0",
-      net_units_raw: "1000000",
-      amount_human: "1.00",
-      fee_human: "0.00",
-    };
-    expect(viewerHeadlineAmount(row({ ...zero, direction: "sent" }))).toBe("1.00");
-    expect(viewerHeadlineAmount(row({ ...zero, direction: "received" }))).toBe("1.00");
   });
 });
 
