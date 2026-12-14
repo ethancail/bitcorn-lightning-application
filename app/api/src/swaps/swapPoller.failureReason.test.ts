@@ -1,3 +1,4 @@
+// guards: integrity, protocol
 // Drive-mode P1 item 9 (spec P1 item 9; D1.11; R18(12)): when a swap fails,
 // the poller stores loopd's raw failure code in swap_requests.failure_reason,
 // and falls back to "Loop state: FAILED" only when loopd gives none. P1 stores

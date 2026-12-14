@@ -1,3 +1,4 @@
+// guards: money, protocol, integrity
 // Execute-time ceilings on the member/admin swap path (sites A, B and D) —
 // loop-fee-ceilings spec §4–§5, done-whens D8 onward.
 //

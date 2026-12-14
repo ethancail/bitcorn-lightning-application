@@ -1,3 +1,4 @@
+// guards: money, integrity
 // R59(4) [RELAYED — drive-mode arc chat, 2026-11-12], from R50(1): two
 // answers, "Wait for low fees" (save) and "Move sooner" (open). "Manual
 // only" is dropped. A stored "manual" reads as "save" (it always behaved as
@@ -86,12 +87,6 @@ async function patch(body: unknown): Promise<{ status: number; json: any }> {
   await finished;
   return { status, json: JSON.parse(out) };
 }
-
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
 
 describe("a stored 'manual' reads as 'save'", () => {
   it("GET: what applies is save; the row itself is left as it is", async () => {

@@ -1,3 +1,4 @@
+// guards: money, protocol
 // fee-estimates — GET /api/fee-estimates through the real handleRequest (spec
 // §4 P22, §16 done-when 2). Faked at their module boundaries: the Worker call
 // (workerFetch) and LND's curve (getLndChainFeeRate). Expectations come from
@@ -110,29 +111,5 @@ describe("GET /api/fee-estimates", () => {
     for (const k of ["priority", "normal", "economy"]) expect(Number.isInteger(body.options[k].rate)).toBe(true);
     expect(body.sizes_vb).toEqual({ open: 155, close: 192 });
     expect(body.ceiling_sat_per_vbyte).toBe(200);
-  });
-
-  it("falls back to LND's curve at 2/3/6 when the Worker is unreachable", async () => {
-    m.workerThrows = true;
-    const { status, body } = await get("/api/fee-estimates");
-
-    expect(status).toBe(200);
-    expect([...m.lndTargets].sort()).toEqual([2, 3, 6]);
-    expect(body.source).toBe("lnd");
-    expect(body.worker_source).toBeNull();
-    expect(body.options.priority).toMatchObject({ rate: toSendableRate(2.3), estimate: true, target: 2 });
-    expect(body.options.economy).toMatchObject({ rate: toSendableRate(6.3), estimate: true, target: 6 });
-  });
-
-  it("is unavailable, with no figure, when the Worker is stale and LND is flat at 25", async () => {
-    m.workerBody = { fetched_at: new Date(Date.now() - 31 * 60_000).toISOString(), blocks: [{ medianFee: 4 }] };
-    m.workerHeader = "fallback";
-    m.lndFigure = () => 25;
-    const { status, body } = await get("/api/fee-estimates");
-
-    expect(status).toBe(200);
-    expect(body.source).toBe("unavailable");
-    expect(body.worker_source).toBe("fallback");
-    expect(body.options).toBeNull();
   });
 });

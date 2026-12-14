@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2 F02 regression pins: the member swap daily caps
 // (swapPolicy.ts, Loop Out "Daily withdrawal limit" and Loop In "Daily refill
 // cap") enforce when their env values are malformed, and an empty value does

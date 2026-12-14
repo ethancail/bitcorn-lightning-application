@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 6 (spec P1 item 6, §3.3; D1.8): the effective member swap
 // limits are read, not hard-coded —
 //   GET /api/swaps/limits → per direction, the stricter of Bitcorn's env limits

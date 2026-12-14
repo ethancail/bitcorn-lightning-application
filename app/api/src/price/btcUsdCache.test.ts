@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 3, R15(6): the rate's thresholds, at the boundaries.
 
 import { describe, expect, it } from "vitest";

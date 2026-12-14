@@ -1,3 +1,4 @@
+// guards: protocol
 // The public-alias outcome classifier — spec 2026-09-24-public-alias-refresh
 // §4, §11.2. Table-driven: every row states what a lookup settled with and the
 // one outcome it must classify as.

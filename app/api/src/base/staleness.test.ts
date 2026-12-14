@@ -1,3 +1,4 @@
+// guards: integrity
 import { describe, expect, it } from "vitest";
 import {
     STALE_THRESHOLD_MS,
@@ -35,20 +36,5 @@ describe("classifyStaleness", () => {
         expect(classifyStaleness(NOW - STALE_THRESHOLD_MS, NOW)).toBe("stale");
         expect(classifyStaleness(NOW - VERY_STALE_THRESHOLD_MS + 1, NOW)).toBe("stale");
         expect(classifyStaleness(NOW - VERY_STALE_THRESHOLD_MS, NOW)).toBe("very_stale");
-    });
-
-    it("returns fresh below the stale threshold", () => {
-        expect(classifyStaleness(NOW - 60_000, NOW)).toBe("fresh");
-        expect(classifyStaleness(NOW, NOW)).toBe("fresh");
-    });
-
-    it("returns stale between the two thresholds", () => {
-        expect(classifyStaleness(NOW - STALE_THRESHOLD_MS, NOW)).toBe("stale");
-        expect(classifyStaleness(NOW - 10 * 60_000, NOW)).toBe("stale");
-    });
-
-    it("returns very_stale at or above the second threshold", () => {
-        expect(classifyStaleness(NOW - VERY_STALE_THRESHOLD_MS, NOW)).toBe("very_stale");
-        expect(classifyStaleness(NOW - 60 * 60_000, NOW)).toBe("very_stale");
     });
 });

@@ -1,3 +1,4 @@
+// guards: money, integrity
 import { beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import fs from "fs";

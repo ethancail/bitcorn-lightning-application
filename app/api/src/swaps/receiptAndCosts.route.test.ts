@@ -1,3 +1,4 @@
+// guards: money
 // drive-mode P2 item 14 (D2.6), the server half:
 //   GET /api/swaps/:id gains `receipt` — for a completed swap, the fee summary
 //     and its three parts from loopd's own costs, stored in the provider_update

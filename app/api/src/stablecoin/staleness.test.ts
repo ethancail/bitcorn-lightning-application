@@ -1,3 +1,4 @@
+// guards: integrity
 import { describe, expect, it } from "vitest";
 import {
     RAIL_STALE_THRESHOLD_MS,

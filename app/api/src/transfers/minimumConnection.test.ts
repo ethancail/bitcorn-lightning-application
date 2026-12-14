@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3 (R40(2)): the one minimum-connection formula,
 //   min = ceil((F + S_min + K + Q + H + C) / (1 − 2r)).
 // Golden figures are the P3 plan's table (item 3) at mockup r5's price,

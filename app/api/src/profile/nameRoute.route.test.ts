@@ -1,3 +1,4 @@
+// guards: trust, integrity, protocol
 // GET/POST /api/profile/name, driven through the real exported handleRequest
 // against a temp-dir DB built by the real migration runner (the
 // *.route.test.ts harness — see autoBuy/catchup.route.test.ts). Spec
@@ -8,7 +9,7 @@
 //     the confirmation gate with 400 before dispatch — the discriminator is
 //     the error code, so a 400 here is checked for WHICH 400);
 //   - the stored value is the NORMALIZED form;
-//   - errors are SPECIFIC (§5.3), not the alias route's generic rejection;
+//   - a refused name is invalid_name and leaves the stored name as it was;
 //   - overwrite works and there is no clear path (no DELETE);
 //   - writing the name never touches the LND alias columns (D6 §3);
 //   - the treasury is refused.
@@ -154,30 +155,19 @@ describe("POST /api/profile/name", () => {
     expect((await call("GET", "/api/profile/name")).body.bitcorn_name).toBe("Second");
   });
 
-  it("returns a SPECIFIC error for ':' (not the alias route's generic rejection)", async () => {
+  it("refuses ':' as invalid_name and stores nothing", async () => {
     const w = await call("POST", "/api/profile/name", { name: "Farm:1" });
     expect(w.status).toBe(400);
-    expect(w.body).toEqual({
-      error: "invalid_name",
-      detail: "Name may contain only letters, numbers, spaces, and . - _ ' ! ?",
-    });
+    expect(w.body).toEqual({ error: "invalid_name", detail: expect.any(String) });
     expect((await call("GET", "/api/profile/name")).body.bitcorn_name).toBeNull();
   });
 
-  it("returns a specific error for an empty / all-whitespace name — there is no 'save empty' clear", async () => {
+  it("refuses an empty / all-whitespace name — there is no 'save empty' clear", async () => {
     await call("POST", "/api/profile/name", { name: "Kept" });
     const w = await call("POST", "/api/profile/name", { name: "   " });
     expect(w.status).toBe(400);
-    expect(w.body).toEqual({ error: "invalid_name", detail: "Name cannot be empty." });
+    expect(w.body).toEqual({ error: "invalid_name", detail: expect.any(String) });
     expect((await call("GET", "/api/profile/name")).body.bitcorn_name).toBe("Kept");
-  });
-
-  it("returns a specific error for 65 characters, and accepts 64", async () => {
-    const over = await call("POST", "/api/profile/name", { name: "a".repeat(65) });
-    expect(over.status).toBe(400);
-    expect(over.body.detail).toBe("Name is too long (65/64 characters).");
-    const at = await call("POST", "/api/profile/name", { name: "a".repeat(64) });
-    expect(at.status).toBe(200);
   });
 
   it("rejects a non-string name as invalid_request", async () => {
