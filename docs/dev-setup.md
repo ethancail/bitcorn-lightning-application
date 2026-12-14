@@ -487,12 +487,13 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 **The phases, in this order.**
 
-1. Pre-flight.
-2. DB backup.
-3. The spec's checks.
-4. Teardown with a sha256 restore, then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
-5. Post-run harness state.
-6. Pre-flight again.
+1. Install check, right after `npm ci` in `app/api` ([Install check](#install-check)).
+2. Pre-flight.
+3. DB backup.
+4. The spec's checks.
+5. Teardown with a sha256 restore, then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
+6. Post-run harness state.
+7. Pre-flight again.
 
 ### Install check
 
@@ -654,8 +655,9 @@ Fill in the blanks and give it to a Claude Code session in this repo.
 Polar regtest gate for PR #<number>, head <sha>. Work against that head, before merge.
 
 Procedure: docs/dev-setup.md, section "Polar regtest gate". The phases are fixed:
-pre-flight; DB backup; the spec's checks; teardown with a sha256 restore, then the
-deposit sweep; post-run harness state; pre-flight again.
+install check; pre-flight; DB backup; the spec's checks; teardown with a sha256
+restore, then the deposit sweep; post-run harness state; pre-flight again.
+Install check: right after npm ci in app/api, run the block in "Install check"; any failure stops the gate as an install fault.
 
 Arc spec: <path>
 Pass and fail conditions, quoted from the spec, not paraphrased:
