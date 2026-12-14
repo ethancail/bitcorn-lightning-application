@@ -1,3 +1,4 @@
+// guards: money, trust
 // Ruling d, part 1: a quote stored without fee components (a pre-migration
 // row) always gets requote_required — never a bare 400 from the body-ceiling
 // check. A client holding such a quote has no ceilings to echo; before this,

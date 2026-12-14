@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3: the Automatic transfers page's minimum sizes are the one
 // formula's, from live inputs — the member's role, the hub channel (its
 // commitment fee and capacity), the cached rate, Loop's effective minimum for

@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P3, plan item 4: GET /api/swaps/options.
 //   read-only     — no swap_requests row, ever (raw loopd quotes)
 //   R25           — the farmer's Max is quote-based: Max + its fee ≤ room to

@@ -1,3 +1,4 @@
+// guards: protocol, money
 // Ruling l (loop-fee-ceilings spec §1.5, §4 D; done-when D26): the Loop In
 // quote asks exactly what execute will ask. F1 binds Loop In's max_swap_fee to
 // the quoted swap fee alone (ruling 10), which only holds if the quote prices

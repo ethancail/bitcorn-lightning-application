@@ -1,3 +1,4 @@
+// guards: money
 // R50(4), ruled by R59(1) [RELAYED — drive-mode arc chat, 2026-11-12]: the
 // per-transfer fee limit is ONE dollar figure (R48). The percent limit is
 // REMOVED from code and API; the fee_limit_pct_bps column (migration 076)

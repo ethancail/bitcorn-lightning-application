@@ -1,3 +1,4 @@
+// guards: money
 // Coverage for toSettlementRow — the gross/fee/net derivation and the
 // direction call behind GET /api/stablecoin/settlements.
 //

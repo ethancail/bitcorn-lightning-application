@@ -1,3 +1,4 @@
+// guards: money, integrity
 // R59(4) [RELAYED — drive-mode arc chat, 2026-11-12], from R50(1): two
 // answers, "Wait for low fees" (save) and "Move sooner" (open). "Manual
 // only" is dropped. A stored "manual" reads as "save" (it always behaved as

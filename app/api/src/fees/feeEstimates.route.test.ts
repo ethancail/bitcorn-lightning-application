@@ -1,3 +1,4 @@
+// guards: money, protocol
 // fee-estimates — GET /api/fee-estimates through the real handleRequest (spec
 // §4 P22, §16 done-when 2). Faked at their module boundaries: the Worker call
 // (workerFetch) and LND's curve (getLndChainFeeRate). Expectations come from

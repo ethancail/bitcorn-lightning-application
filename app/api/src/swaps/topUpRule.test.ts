@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 8 (spec P1 item 8; D1.10; R16(9), R18(10)): Top Up
 // follows one rule, stated by the server —
 //   needed on-chain = amount + 50,000 reserve + the HTLC's network fee

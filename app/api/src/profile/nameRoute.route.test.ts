@@ -1,3 +1,4 @@
+// guards: trust, integrity, protocol
 // GET/POST /api/profile/name, driven through the real exported handleRequest
 // against a temp-dir DB built by the real migration runner (the
 // *.route.test.ts harness — see autoBuy/catchup.route.test.ts). Spec

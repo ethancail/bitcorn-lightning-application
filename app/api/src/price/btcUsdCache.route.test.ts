@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P1 item 3 (spec P1 item 3, §3.2, §3.3; D1.4; R15(6), R18(9)):
 // one cached, timestamped BTC/USD rate —
 //   - GET /api/exchange-rate answers from the cache with its age and state:

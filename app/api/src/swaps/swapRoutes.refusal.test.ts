@@ -1,3 +1,4 @@
+// guards: money, protocol
 // A refusal before initiation reaches the client as its own code (spec §4:
 // "Each refusal is a distinct error code"), on all three execute routes:
 // A (member Loop Out), B (admin Loop Out) and D (member Loop In).

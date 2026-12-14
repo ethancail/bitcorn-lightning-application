@@ -1,3 +1,4 @@
+// guards: trust, protocol
 import { describe, it, expect } from "vitest";
 import {
   normalizeAlias,

@@ -1,3 +1,4 @@
+// guards: money
 // R59(3) [RELAYED — drive-mode arc chat, 2026-11-12]: "Most you'll pay per
 // transfer" defaults by the member's channel_role (memberRole()): farmer $3
 // (300 cents), merchant $5 (500), unknown $3. Saved figures stay saved; an

@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up):
 // SWAP_QUOTE_EXPIRY_SEC. Before the fix, "abc" gave NaN, now + NaN is NaN,
 // better-sqlite3 stores NaN as NULL, and execute's

@@ -1,3 +1,4 @@
+// guards: protocol, integrity
 import { describe, it, expect } from "vitest";
 import {
   BITCORN_NAME_MAX_CHARS,

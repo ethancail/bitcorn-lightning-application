@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // Drive-mode P1 item 10 (D1.12): with the clamp gone, a failed HTLC-fee
 // estimate reaches createLoopInQuote as null — and is refused with
 // miner_fee_unknown (Ruling Z, its §7.1 detail text unchanged) before any
