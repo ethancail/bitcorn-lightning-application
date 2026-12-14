@@ -1,3 +1,4 @@
+// guards: integrity
 import { describe, it, expect, vi } from "vitest";
 
 // In-memory db stub with just the table the prune touches. vi.mock is

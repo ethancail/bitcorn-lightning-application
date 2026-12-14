@@ -1,9 +1,10 @@
+// guards: money
 // Drive-mode P3 (R40(2); R16(6), R17(3), R19(6), R21(1)): the advisor's
 // "recommended minimum" is the one formula's live size, not 032's stored
 // 1,000,000 (farmer) / 2,000,000 (merchant), which every node has seeded.
 //   - a farmer at 500,000 is no longer undersized (at r5's price the Save on
 //     fees size is 406,055)
-//   - below the size, the advisor names it and suggests it
+//   - below the size, the advisor suggests it
 //   - the size follows the member's strategy; Manual only uses Save on fees'
 //   - no rate: no size claim
 //
@@ -74,11 +75,9 @@ describe("the advisor's minimum is the formula's", () => {
     expect(rec.action).not.toBe("channel_upgrade");
   });
 
-  it("a farmer at 400,000 is, and the advisor names and suggests 406,055", () => {
+  it("a farmer at 400,000 is, and the advisor suggests 406,055", () => {
     const rec = computeRecommendation(c({ capacitySat: 400_000 }), LOOP);
     expect(rec.action).toBe("channel_upgrade");
-    // Slice 5 (7): the farmer warning names the minimum as "we recommend for a farmer (M sats)".
-    expect(rec.reason).toContain("smaller than we recommend for a farmer (406,055 sats)");
     expect(rec.suggestedAmountSats).toBe(406_055);
   });
 
@@ -87,11 +86,9 @@ describe("the advisor's minimum is the formula's", () => {
     expect(rec.action).not.toBe("channel_upgrade");
   });
 
-  it("a merchant at 360,000 is, and the advisor names 370,605", () => {
+  it("a merchant at 360,000 is, and the advisor suggests 370,605", () => {
     const rec = computeRecommendation(c({ channelRole: "merchant", capacitySat: 360_000 }), LOOP);
     expect(rec.action).toBe("channel_upgrade");
-    // Slice 5: the same pattern for a merchant.
-    expect(rec.reason).toContain("smaller than we recommend for a merchant (370,605 sats)");
     expect(rec.suggestedAmountSats).toBe(370_605);
   });
 

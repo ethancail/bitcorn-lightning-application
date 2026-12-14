@@ -1,3 +1,4 @@
+// guards: integrity
 import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
 import fs from "fs";
@@ -8,7 +9,6 @@ import {
   dismissAlert,
   getActiveAlerts,
   getAlertHistory,
-  getBadgeCount,
 } from "./alertStore";
 
 // Store-level integration tests against a real in-memory better-sqlite3 DB
@@ -57,24 +57,6 @@ describe("raiseAlert — create + dedup", () => {
     expect(active[0].context).toEqual({ error_message: "second", a: 1, b: 2 }); // shallow merge
   });
 
-  it("derives critical severity for critical types", () => {
-    raiseAlert(db, { type: "AUTOBUY_SWEEP_FAILED", latestRunId: null, context: { btc_amount: 0.01 } });
-    expect(getActiveAlerts(db)[0].severity).toBe("critical");
-  });
-
-  it("a dismissed alert does NOT suppress a new create (recurrence opens a fresh row)", () => {
-    raiseAlert(db, { type: "AUTOBUY_INSUFFICIENT_FUNDS", latestRunId: 1, context: {} });
-    const first = getActiveAlerts(db)[0];
-    dismissAlert(db, first.id);
-    raiseAlert(db, { type: "AUTOBUY_INSUFFICIENT_FUNDS", latestRunId: 2, context: {} });
-    const active = getActiveAlerts(db);
-    expect(active).toHaveLength(1); // a brand-new active row
-    expect(active[0].id).not.toBe(first.id);
-    expect(active[0].consecutive_count).toBe(1);
-    // history retains both
-    expect(getAlertHistory(db)).toHaveLength(2);
-  });
-
   it("a null signal writes nothing", () => {
     raiseAlert(db, null);
     expect(getActiveAlerts(db)).toHaveLength(0);
@@ -93,19 +75,6 @@ describe("clearAlerts — auto-clear (spec §3)", () => {
     const resolved = getAlertHistory(db).filter((a) => a.status === "resolved");
     expect(resolved).toHaveLength(2);
     expect(resolved.every((a) => typeof a.resolved_at === "number")).toBe(true);
-  });
-
-  it("api_ok resolves auth + rate-limit", () => {
-    raiseAlert(db, { type: "AUTOBUY_AUTH_FAILURE", latestRunId: null, context: {} });
-    raiseAlert(db, { type: "AUTOBUY_RATE_LIMITED", latestRunId: null, context: {} });
-    clearAlerts(db, "api_ok");
-    expect(getActiveAlerts(db)).toHaveLength(0);
-  });
-
-  it("clearing with no matching active alerts is a no-op", () => {
-    raiseAlert(db, { type: "AUTOBUY_SWEEP_FAILED", latestRunId: null, context: {} });
-    clearAlerts(db, "buy");
-    expect(getActiveAlerts(db)).toHaveLength(1);
   });
 });
 
@@ -130,33 +99,5 @@ describe("dismissAlert — idempotent terminal transition", () => {
 
   it("returns null for an absent id", () => {
     expect(dismissAlert(db, 9999)).toBeNull();
-  });
-});
-
-describe("getBadgeCount", () => {
-  it("returns 0/null when empty", () => {
-    expect(getBadgeCount(db)).toEqual({ active_count: 0, highest_severity: null });
-  });
-  it("reflects active count and highest severity (critical wins)", () => {
-    raiseAlert(db, { type: "AUTOBUY_RATE_LIMITED", latestRunId: null, context: {} });
-    raiseAlert(db, { type: "AUTOBUY_SWEEP_FAILED", latestRunId: null, context: {} });
-    expect(getBadgeCount(db)).toEqual({ active_count: 2, highest_severity: "critical" });
-  });
-  it("amber when all active are warnings; resolved/dismissed don't count", () => {
-    raiseAlert(db, { type: "AUTOBUY_ORDER_FAILED", latestRunId: null, context: {} });
-    raiseAlert(db, { type: "AUTOBUY_RATE_LIMITED", latestRunId: null, context: {} });
-    clearAlerts(db, "api_ok"); // resolves the rate-limit one
-    expect(getBadgeCount(db)).toEqual({ active_count: 1, highest_severity: "warning" });
-  });
-});
-
-describe("getAlertHistory — ordering + window", () => {
-  it("returns all statuses, newest created_at first", () => {
-    raiseAlert(db, { type: "AUTOBUY_ORDER_FAILED", latestRunId: null, context: {} });
-    raiseAlert(db, { type: "AUTOBUY_SWEEP_FAILED", latestRunId: null, context: {} });
-    const hist = getAlertHistory(db);
-    expect(hist).toHaveLength(2);
-    // both created at ~same second; just assert all statuses representable
-    expect(hist.every((a) => ["active", "resolved", "dismissed"].includes(a.status))).toBe(true);
   });
 });

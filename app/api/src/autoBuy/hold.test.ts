@@ -1,3 +1,4 @@
+// guards: money
 // kraken-autobuy P2: the per-provider withdrawal hold (spec §3 P2, ruling S2, E1).
 // Values are written out as literal seconds, not as the expressions hold.ts uses,
 // so a changed expression cannot agree with itself.

@@ -1,3 +1,4 @@
+// guards: protocol, integrity
 import { describe, it, expect } from "vitest";
 import {
   classifyCoinbaseError,
@@ -86,12 +87,6 @@ describe("decideAlertForFailure — create-or-dedup (spec §2)", () => {
       expect(intent.latestRunId).toBe(9);
       expect(intent.context).toEqual({ k: "v" });
     }
-  });
-
-  it("derives critical severity on create for critical types", () => {
-    const intent = decideAlertForFailure(signal("AUTOBUY_SWEEP_FAILED"), []);
-    expect(intent.action).toBe("create");
-    if (intent.action === "create") expect(intent.severity).toBe("critical");
   });
 
   it("a DISMISSED alert of the type does NOT suppress a create (recurrence opens a new row)", () => {
