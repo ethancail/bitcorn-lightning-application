@@ -1,6 +1,7 @@
 // guards: integrity
 // SH9: GET /api/liquidity/status returns the member's DECLARED role whether
 // or not the treasury channel is active.
+// It also carries the Loop alert while Loop is down, rendered API-side.
 //
 // classifyTreasuryChannel() reads only an ACTIVE channel (lnd_channels.active
 // = 1), so while that channel is inactive `classification` is null — and the
@@ -70,6 +71,10 @@ describe("SH9: the declared role is returned whether or not the channel is activ
     const s = await getLiquidityStatus();
     expect(s.classification).toBeNull();
     expect(s.channelRole).toBe("merchant");
+    // Loop is down (the mock above): the response carries an alert for both
+    // directions, so Withdraw and Top Up are not shown as available.
+    expect(s.loopAlert.loop_out).not.toBeNull();
+    expect(s.loopAlert.loop_in).not.toBeNull();
   });
 
   it("no channel at all, role farmer — the role still comes back", async () => {
