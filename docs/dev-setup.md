@@ -494,6 +494,16 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 5. Post-run harness state.
 6. Pre-flight again.
 
+### Install check
+
+Every gate proves its install is complete by outcome, right after `npm ci` in `app/api` and before the first pre-flight (Ethan's ruling, 2026-12-11). Run it from `app/api`, under the Node pinned in `.nvmrc` by its full path, never bare `node`: the shell's default can be Node 20.
+
+```bash
+v=$(cat ../../.nvmrc) && case $v in ''|*[!0-9.]*) false;; esac && "$HOME/.nvm/versions/node/v$v/bin/node" -e 'const D=require("better-sqlite3");console.log("sqlite",new D(":memory:").prepare("select sqlite_version() v").get().v)' && ./node_modules/.bin/esbuild --version
+```
+
+It loads better-sqlite3 against an in-memory DB and prints `sqlite <version>`, then prints esbuild's version. Any failure means the gate stops as an install fault, not a code failure. That includes a non-zero exit, an error, or a missing line. npm 11's `install-scripts … not yet covered by allowScripts` warning after `npm ci` is expected and harmless today: on npm 11.19.1 the unlisted scripts still run, and npm only warns. If npm ever starts skipping those scripts, this check is what catches it.
+
 ### The pre-flight
 
 ```bash
