@@ -122,6 +122,29 @@ describe("test 9: an edition published before 06:00 Central renders immediately"
   });
 });
 
+// ─── Held over is decided by DATE COMPARISON (Ethan, 2026-09-23) ──────────
+// Restored by Ethan's K1 ruling (2026-12-14): the rest of this describe was cut.
+
+describe("held over by date comparison, not by the due date's own key", () => {
+  it("a due edition published LATE, dated its own due date, renders CURRENT once published", async () => {
+    const { kv } = mockKV();
+    await publishTuesday(kv);
+    const WED_0900 = at("2026-09-23T14:00:00Z");
+    const WED_0931 = at("2026-09-23T14:31:00Z");
+
+    // Before: 09:00 Wed, three hours past due, Wednesday missing → held over.
+    const before = await readEditionStatus(kv, WED_0900);
+    expect(before.ok && before.state).toBe("held_over");
+
+    // Kevin publishes Wednesday's edition at 09:30.
+    await writeDraft(kv, WED, wedFinal);
+    await publishEdition(kv, WED);
+    const res = await readEditionStatus(kv, WED_0931);
+    expect(res).toEqual({ ok: true, state: "current", dueDate: WED, edition: { date: WED, content: wedFinal } }); // permitting
+    expect(res.ok && res.state).not.toBe("held_over"); // forbidding: lateness is not sticky
+  });
+});
+
 describe("visibility: an edition is visible from Central midnight of its own date, never earlier (Ethan, 2026-09-23)", () => {
   const TUE_2100 = at("2026-09-23T02:00:00Z"); // Tue 21:00 CDT
   const TUE_235959 = at("2026-09-23T04:59:59Z"); // Tue 23:59:59 CDT
