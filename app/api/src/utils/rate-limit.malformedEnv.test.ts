@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2 F02 regression pins: the payment rate limits ENFORCE when their
 // env values are malformed. Before the fix, parseInt("abc") gave NaN, every
 // comparison against NaN is false, and all four checks in assertRateLimit

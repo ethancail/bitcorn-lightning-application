@@ -1,3 +1,4 @@
+// guards: money
 // C1, POST /api/treasury/rebalance/loop-out, at the ROUTE level
 // (loop-fee-ceilings spec §4 C1–C3; D4 and D14). The body's ceiling overrides
 // (max_swap_fee_sats, max_miner_fee_sats) and its conf_target are dropped:

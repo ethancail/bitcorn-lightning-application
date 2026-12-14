@@ -1,3 +1,4 @@
+// guards: protocol, trust
 // code-audit-2 S7: GET /api/coinbase/onramp-url no longer persists the onramp
 // URL. The URL carries the Coinbase sessionToken, and the row it was written
 // into (coinbase_onramp_sessions, migration 019) had no reader anywhere. The

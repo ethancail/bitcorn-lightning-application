@@ -1,3 +1,4 @@
+// guards: money
 // Route-level coverage for lifetime_received_sats on GET /api/member/stats
 // (P6-1, PR 6): the farmer dashboard's "Received, lifetime" detail.
 //

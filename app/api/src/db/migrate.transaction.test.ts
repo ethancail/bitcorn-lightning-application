@@ -1,3 +1,4 @@
+// guards: integrity
 // code-audit-2 F03: the runner applies each migration file all or nothing.
 // Ruling: vault decisions/2026-11-20-code-audit-2-f03-migration-runner-wraps-
 // each-file-in-a-transaction.md, and Ethan's Phase 1 rulings (2026-11-24):

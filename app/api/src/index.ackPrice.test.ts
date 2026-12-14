@@ -1,3 +1,4 @@
+// guards: trust, money
 // POST /api/profile/acknowledge-price-change, through handleRequest
 // (pay-from-node spec §4.1, §6 Q6; ruling C, 2026-11-05). The route takes the
 // price the member was SHOWN, records it only if it is still the current

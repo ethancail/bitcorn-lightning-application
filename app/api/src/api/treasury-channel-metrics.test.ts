@@ -1,3 +1,4 @@
+// guards: money
 // Per-channel forwarded fees and volume: each forward is split 50/50 between
 // its incoming and its outgoing channel, so the totals across channels equal
 // SUM(fee) and SUM(tokens) — decision A, bitcorn-research

@@ -1,3 +1,4 @@
+// guards: integrity
 // RUNTIME PROBE — asserts the version the SUITE runs on, from inside the suite.
 //
 // WHY THIS FILE EXISTS. Prepending a pinned Node's bin directory to PATH does
