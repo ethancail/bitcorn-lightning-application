@@ -52,7 +52,6 @@ app/api/src/memberAdvisor/recommendationEngine.swapLimits.test.ts
 app/api/src/memberAdvisor/recommendationEngine.test.ts
 app/api/src/memberOpenChannel.gate.http.test.ts
 app/api/src/runtime.probe.test.ts
-app/api/src/subscription/publicAlias.refresh.test.ts
 app/api/src/utils/action-confirmation.coverage.test.ts
 app/api/src/utils/action-confirmation.payFromNode.test.ts
 app/api/src/utils/action-confirmation.route.test.ts

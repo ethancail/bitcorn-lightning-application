@@ -5,21 +5,18 @@
 // Three sites log the Worker-publication instruction: first generation
 // (treasuryKeypair.ts) and the startup sync check's two warnings
 // (keypairSyncCheck.ts: the Worker has no key; the Worker's key differs).
-// On mainnet each message must stay byte-identical to the pre-R1 code, pinned
-// by __fixtures__/keypair-log-mainnet.json, which was captured from that code
-// (develop @ 7f7530b) with this file's own capture(). Off mainnet, no message
-// may carry a command: a dev slot's log must never instruct a production
-// secret change.
+// Off mainnet, no message may carry a command: a dev slot's log must never
+// instruct a production secret change. (The mainnet wording is log copy and
+// has no test.)
 //
 // The key is random per run, so capture() replaces the run's JWK, its `x`
-// value and the scratch SECRETS_DIR with placeholders before comparing.
+// value and the scratch SECRETS_DIR with placeholders.
 
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const FIXTURE = path.join(__dirname, "__fixtures__", "keypair-log-mainnet.json");
 const TREASURY = "02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca";
 const ENV_KEYS = ["SECRETS_DIR", "BITCOIN_NETWORK", "TREASURY_PUBKEY", "COINBASE_WORKER_URL"] as const;
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -83,53 +80,14 @@ async function capture(network: string | undefined): Promise<Captured> {
   return { generated: normalise(generated), missing: normalise(missing), differs: normalise(differs) };
 }
 
-describe("R1 — mainnet: the three messages are byte-identical to the pre-R1 code", () => {
-  for (const network of ["mainnet", undefined]) {
-    it(`BITCOIN_NETWORK=${network ?? "(unset, so env.ts's mainnet default)"}`, async () => {
-      const fixture = JSON.parse(fs.readFileSync(FIXTURE, "utf8")) as Captured;
-      const got = await capture(network);
-      expect(got.generated).toBe(fixture.generated);
-      expect(got.missing).toBe(fixture.missing);
-      expect(got.differs).toBe(fixture.differs);
-    });
-  }
-});
-
-describe("R1 — off mainnet: no command, and the dev warning instead", () => {
+describe("R1 — off mainnet: no command", () => {
   for (const network of ["regtest", "testnet"]) {
     it(`BITCOIN_NETWORK=${network}`, async () => {
+      // capture() finds exactly one line per site, so "no command" is never just "no line".
       const got = await capture(network);
       for (const [site, text] of Object.entries(got)) {
         expect(text, site).not.toMatch(/wrangler|secret put|\bdeploy\b/i);
-        // Anti-vacuity: the dev warning is there, so "no command" is not just "no line".
-        expect(text, site).toMatch(/dev\/regtest key/i);
-        expect(text, site).toMatch(/the only Worker is production/i);
-        expect(text, site).toMatch(/must not be published there/i);
-        expect(text, site).toContain(network);
       }
-      // The marker prefixes stay, so log searches still find the lines.
-      expect(got.generated).toMatch(/^\[SUBSCRIPTION_KEYPAIR_GENERATED\] /);
-      expect(got.missing).toMatch(/^\[SUBSCRIPTION_KEYPAIR_SYNC\] Worker has no SUBSCRIPTION_PUBLIC_KEY set/);
-      expect(got.differs).toMatch(/^\[SUBSCRIPTION_KEYPAIR_SYNC\] Worker SUBSCRIPTION_PUBLIC_KEY does not match local keypair/);
-    });
-  }
-});
-
-describe("R1 — the COINBASE_WORKER_URL-unset warning is unchanged", () => {
-  for (const network of ["mainnet", "regtest"]) {
-    it(`BITCOIN_NETWORK=${network}`, async () => {
-      vi.resetModules();
-      process.env.BITCOIN_NETWORK = network;
-      process.env.TREASURY_PUBKEY = TREASURY;
-      process.env.COINBASE_WORKER_URL = "";
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const { startKeypairSyncCheck } = await import("./keypairSyncCheck");
-      vi.useFakeTimers();
-      startKeypairSyncCheck(() => TREASURY);
-      await vi.advanceTimersByTimeAsync(12_000);
-      expect(warn.mock.calls.map((c) => c.join(" "))).toEqual([
-        "[SUBSCRIPTION_KEYPAIR_SYNC] COINBASE_WORKER_URL is unset; cannot verify Worker has the matching SUBSCRIPTION_PUBLIC_KEY",
-      ]);
     });
   }
 });

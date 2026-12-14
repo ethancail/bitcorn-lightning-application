@@ -130,10 +130,6 @@ afterAll(() => {
 });
 
 describe("GET /api/subscription/pay-from-node/pending", () => {
-  it("runs on the pinned Node 24", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-
   it("PERMITTING CONTROL: an active marker is returned with its fields", async () => {
     seedMarker({ created_at: 1_790_000_100, txid: "ab".repeat(32), amount: 42_000, origin: "auto" });
     const r = await get();

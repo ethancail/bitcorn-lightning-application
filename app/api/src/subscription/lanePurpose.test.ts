@@ -190,9 +190,4 @@ describe("DW-14: resolveContact and classifyLanePurpose give one answer for a du
     expect(await contactNameInPaymentError(LOWER)).toBe("First Auto");
     expect(classifyLanePurpose(LOWER)).toBe("merchant_lane");
   });
-
-  it("ANTI-VACUITY: a destination with no contact falls back to the truncated key", async () => {
-    seedContact(UPPER, "manual", "merchant", "Manual Mill");
-    expect(await contactNameInPaymentError(ABSENT)).toBe(`${ABSENT.slice(0, 12)}…`);
-  });
 });

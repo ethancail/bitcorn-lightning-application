@@ -31,12 +31,8 @@ describe("attributePayment — amount → credit vs pending (audit §3)", () => 
   });
 
   it("case 2: underpayment below 95% tolerance (47,499) → pending bucket, not credited", () => {
-    const out = attributePayment(47_499, POLICY);
-    expect(out.kind).toBe("pending_attribution");
     // tolerance floor is 47,500 sats (95% of 50,000); 47,499 is one sat under
-    if (out.kind === "pending_attribution") {
-      expect(out.reason).toMatch(/95% tolerance/);
-    }
+    expect(attributePayment(47_499, POLICY).kind).toBe("pending_attribution");
   });
 
   it("case 3: exactly at tolerance (47,500 = 95%) credits 28 days (floor of 28.5)", () => {

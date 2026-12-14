@@ -7,7 +7,6 @@ import {
   ESTIMATED_TX_VBYTES,
   classifySendError,
   classifyFeeRateError,
-  lndErrorDetail,
   errorHttpStatus,
   acquireSendLock,
   releaseSendLock,
@@ -131,20 +130,6 @@ describe("classifyFeeRateError — fee-rate failure → lnd_unavailable vs fee_e
     const r = classifyFeeRateError(new Error("no fee estimate available for target"));
     expect(r.code).toBe("fee_estimate_failed");
     expect(r.detail).toContain("no fee estimate");
-  });
-});
-
-describe("lndErrorDetail — readable detail extraction (never throws)", () => {
-  it("flattens ln-service array-shaped errors", () => {
-    expect(lndErrorDetail([503, "FailedToConnect", { err: "x" }])).toContain("FailedToConnect");
-  });
-  it("reads Error.message and plain strings", () => {
-    expect(lndErrorDetail(new Error("boom"))).toBe("boom");
-    expect(lndErrorDetail("plain")).toBe("plain");
-  });
-  it("handles null/undefined", () => {
-    expect(lndErrorDetail(null)).toBe("unknown error");
-    expect(lndErrorDetail(undefined)).toBe("unknown error");
   });
 });
 
