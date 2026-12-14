@@ -1,3 +1,4 @@
+// guards: protocol, trust
 // The shared signed-string grammar — spec 2026-09-25-member-name-signed-
 // transport §3, Q3, §12 P13. Decision D8.
 //

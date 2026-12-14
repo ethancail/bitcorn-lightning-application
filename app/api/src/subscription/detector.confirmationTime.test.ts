@@ -1,3 +1,4 @@
+// guards: money, integrity
 // recredit-check — negative controls for crediting from the deposit output's
 // confirmation time (bitcorn-research specs/2026-11-13-recredit-check-credit-
 // from-confirmation-time-spec.md §9, rulings O1–O7 §15, G1–G3 §15.1).

@@ -1,3 +1,4 @@
+// guards: money
 import { describe, it, expect } from "vitest";
 import { shouldAutoPay, type ShouldAutoPayInput } from "./autoPayTrigger";
 import type { AutoPayActiveAlertRow } from "./autoPayAlerts";

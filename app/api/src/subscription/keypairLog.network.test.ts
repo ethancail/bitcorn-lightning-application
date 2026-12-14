@@ -1,3 +1,4 @@
+// guards: protocol
 // The treasury keypair's operator log, by network — dev-safety R1
 // (vault: decisions/2026-11-13-dev-safety-rulings-r1-to-r5-keypair-log-by-network-api-listen-host-harness-lock.md).
 //

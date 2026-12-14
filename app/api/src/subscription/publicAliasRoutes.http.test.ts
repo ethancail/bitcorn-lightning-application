@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Route-level tests for the treasury's public-alias store:
 //   POST /api/admin/members/public-aliases/refresh
 //   GET  /api/admin/members/public-aliases

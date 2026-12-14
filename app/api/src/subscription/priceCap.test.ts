@@ -1,3 +1,4 @@
+// guards: money
 // The cap and the integer check (bitcorn-research specs/2026-11-10-treasury-
 // price-trust-spec.md §5, D3).
 //

@@ -1,3 +1,4 @@
+// guards: money, trust, protocol
 // Negative controls C1–C7, C10 and C12 of bitcorn-research
 // specs/2026-11-10-treasury-price-trust-spec.md §11.1, end to end on the
 // member side: a fake treasury behind global fetch, a fake LND signer and

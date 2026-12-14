@@ -1,3 +1,4 @@
+// guards: money, protocol, integrity
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   parseStatusForPayment,

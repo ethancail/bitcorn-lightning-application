@@ -1,3 +1,4 @@
+// guards: money, trust
 // The address pin and its host-only acknowledgement (bitcorn-research
 // specs/2026-11-10-treasury-price-trust-spec.md §6; control C11). Real
 // migrations against a temp database.

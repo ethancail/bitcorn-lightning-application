@@ -1,3 +1,4 @@
+// guards: trust, protocol, integrity
 // POST /api/subscription/token — the member's Bitcorn-level name carried under
 // a second signature, driven through the real exported handleRequest against a
 // temp-dir DB built by the real migration runner.

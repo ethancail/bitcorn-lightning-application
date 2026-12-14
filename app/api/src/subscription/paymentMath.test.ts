@@ -1,3 +1,4 @@
+// guards: money, integrity
 import { describe, it, expect } from "vitest";
 import {
   attributePayment,

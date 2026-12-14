@@ -1,3 +1,4 @@
+// guards: integrity, money
 import { describe, it, expect } from "vitest";
 import {
   SEVERITY_BY_TYPE,

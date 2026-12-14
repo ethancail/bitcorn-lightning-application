@@ -1,3 +1,4 @@
+// guards: protocol, trust
 // L2 / T3 — the treasury tells members whether Tier 3 can close a channel.
 //
 // `close_enforcement` rides on every status response that carries a tier.

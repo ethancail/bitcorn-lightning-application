@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Route-level tests for GET /api/subscription/pay-from-node/pending — the
 // "payment sent, waiting for confirmation" read (drive-mode R45, ruling 1).
 //

@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Orchestration coverage for the subscription deposit detector, per the
 // 2026-06-11 discrimination audit. paymentMath.test.ts covers the pure
 // decision logic; this file covers the loop + guards in detector.ts:
