@@ -1,3 +1,4 @@
+// guards: trust, money, protocol
 // Membership-gating slice 2 — the treasury's channel gate (T4) and its alert
 // (T5).
 //

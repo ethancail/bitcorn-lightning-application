@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 1 (spec P1 item 1; D1.1; R16(5), R17(5), R18(1)–(3)):
 // every site that names "the hub channel" returns the same channel —
 //   the largest ACTIVE channel to the treasury; between equal sizes the

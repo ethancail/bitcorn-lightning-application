@@ -1,3 +1,4 @@
+// guards: money, protocol
 // CONTROL 4 — the four outcome-ambiguous calls must NOT acquire a deadline.
 //
 // ─── WHY THIS CONTROL EXISTS ────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+// guards: protocol
 import { describe, it, expect, vi } from "vitest";
 import {
   classifyLndError,

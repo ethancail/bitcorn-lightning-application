@@ -1,3 +1,4 @@
+// guards: money, protocol
 // Path C (C1 manual, C2 auto, C3 scheduler) — loop-fee-ceilings spec §4 C1–C3.
 // All three reach loopd through executeLoopOut (C2 and C3 via
 // autoLoopOutRebalance, which calls it with channel and amount only), so this

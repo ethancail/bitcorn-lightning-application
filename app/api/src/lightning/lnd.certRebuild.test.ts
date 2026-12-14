@@ -1,3 +1,4 @@
+// guards: protocol
 // PAIR 1 — fix A: cert-change-gated client rebuild.
 //
 // ─── THE OBSERVABLE IS EXTERNAL, NOT SELF-REPORTED ──────────────────────────

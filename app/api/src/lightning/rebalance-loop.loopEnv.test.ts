@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the
 // treasury rebalance path (path C: executeLoopOut, which C1–C3 all reach) has
 // no ceiling echo, so its own checks are all that stand between a malformed

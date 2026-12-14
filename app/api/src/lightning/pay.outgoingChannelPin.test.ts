@@ -1,3 +1,4 @@
+// guards: protocol, money
 // outgoing-channel-pin (D2b): a member payment's treasury pin must reach LND
 // as the REPEATED field outgoing_chan_ids (SendPaymentRequest field 19), never
 // as the singular outgoing_chan_id (field 8).

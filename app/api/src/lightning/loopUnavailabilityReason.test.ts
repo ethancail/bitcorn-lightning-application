@@ -1,3 +1,4 @@
+// guards: protocol
 // The MECHANISM under the farmer-facing Loop copy: which branch of
 // isLoopAvailable() fired, and whether that fact survives propagation.
 //

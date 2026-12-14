@@ -1,3 +1,4 @@
+// guards: trust
 // Route-level coverage for GET /api/node/lnd-probe.
 //
 // This is the repo's first test that drives a route through the real dispatch

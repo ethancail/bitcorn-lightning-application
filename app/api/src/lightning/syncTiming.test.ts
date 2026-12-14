@@ -1,3 +1,4 @@
+// guards: integrity
 // Controls for the sync-tick timing, and for the knob that turns it down.
 //
 // ⚠ THE KNOB CONTROL IS THE POINT OF THIS FILE. A knob that is present but

@@ -1,3 +1,4 @@
+// guards: protocol
 // Every raw ln-service call site is accounted for: bounded, or deliberately held.
 //
 // ─── THE FAILURE THIS GUARDS ────────────────────────────────────────────────

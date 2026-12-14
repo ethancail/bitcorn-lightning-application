@@ -1,3 +1,4 @@
+// guards: protocol
 // The vendored loop proto set loads, and is the set of the loopd we ship.
 //
 // loop-fee-ceilings spec D20. The F8 autoloop switch-off writes the full

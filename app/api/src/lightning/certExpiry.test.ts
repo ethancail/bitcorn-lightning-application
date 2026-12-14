@@ -1,3 +1,4 @@
+// guards: protocol
 // PAIR 2 — cert parsing and expiry classification.
 //
 // ─── ONE FIXTURE, A MOVING CLOCK ────────────────────────────────────────────

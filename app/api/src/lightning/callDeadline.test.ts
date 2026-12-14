@@ -1,3 +1,4 @@
+// guards: protocol, money
 // Controls for the LND call deadline wrapper.
 //
 // ⚠ THE CONTROLS COME IN PAIRS, AND SIMULATING A WEDGE IS NOT SIMULATING A SLOW

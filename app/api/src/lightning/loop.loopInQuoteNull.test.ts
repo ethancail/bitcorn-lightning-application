@@ -1,3 +1,4 @@
+// guards: money, protocol
 // Drive-mode P1 item 10 (spec P1 item 10; D1.12; R18(13), R8(b)): a failed
 // HTLC-fee estimate is never a 0. loopd answers GetLoopInQuote with
 // htlc_publish_fee_sat = −1 when MinerFeeEstimationFailed; getLoopInQuote

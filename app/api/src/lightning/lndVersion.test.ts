@@ -1,3 +1,4 @@
+// guards: protocol
 // node-version-alert: the check, the in-memory value, and the member copy.
 //
 // The comparison table is spec §(f)'s cases plus three Ethan added at Phase 1
