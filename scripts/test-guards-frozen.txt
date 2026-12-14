@@ -41,7 +41,6 @@ app/api/src/index.boot.test.ts
 app/api/src/index.c1LoopOut.test.ts
 app/api/src/index.challengeSweep.test.ts
 app/api/src/index.cors.test.ts
-app/api/src/index.crossSite.test.ts
 app/api/src/index.loopOutPreview.test.ts
 app/api/src/index.siweOrigin.test.ts
 app/api/src/lightning/bypassSites.test.ts

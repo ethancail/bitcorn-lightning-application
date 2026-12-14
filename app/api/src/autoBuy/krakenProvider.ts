@@ -223,6 +223,17 @@ export async function buy(
   return fail(placed, { delivery: "unknown" });
 }
 
+/**
+ * The lookup alone (kraken-unknown-outcome F-B): the order carrying the client
+ * order id, or null. Sends no order. A failed lookup is a failure, never
+ * "not found", so the scheduler keeps the buy held.
+ */
+export async function findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>> {
+  const res = await krakenFindOrderByClOrdId(asKraken(s).auth, clientOrderId);
+  if (!res.ok) return fail(res);
+  return { ok: true, orderId: res.order ? res.order.txid : null };
+}
+
 function orderStateOf(o: KrakenOrder): OrderState {
   // A closed, cancelled or expired market order that executed anything bought
   // that BTC: report the fill, so it is held and swept, never stranded.

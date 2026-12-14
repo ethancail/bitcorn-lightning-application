@@ -78,7 +78,9 @@ beforeEach(() => {
   ).run();
 });
 
-const IN_FLIGHT_RUNS = ["buy_placed", "buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed"];
+// buy_outcome_unknown (kraken-unknown-outcome, 2026-12-14): a buy whose outcome
+// is unknown is in flight too: its order may exist on the current exchange.
+const IN_FLIGHT_RUNS = ["buy_placed", "buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed", "buy_outcome_unknown"];
 const SETTLED_RUNS = ["scheduled", "withdraw_confirmed", "failed_buy", "failed_withdraw", "skipped_zero_multiplier", "skipped_missed_interval", "skipped_below_minimum"];
 
 describe("POST /api/autobuy/provider — the switch and the drain guard", () => {
