@@ -4,8 +4,8 @@
 // This is the repo's first test that drives a route through the real dispatch
 // chain. It became possible only at ee8903f, where index.ts's createServer
 // callback was extracted to the exported handleRequest() and the five
-// module-scope boot statements moved behind a require.main guard (PR #279). No
-// listener is bound and no server is constructed; index.boot.test.ts pins that.
+// module-scope boot statements moved behind a require.main guard (PR #279), so
+// importing index.ts binds no listener and constructs no server.
 //
 // WHY THIS EXISTS ALONGSIDE lndProbeRoute.test.ts. That suite proves the probe
 // classifies faults correctly, with deps injected, and pins the report's exact

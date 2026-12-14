@@ -29,7 +29,7 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
 vi.mock("./coinbase-onramp", () => ({ getCoinbaseSessionToken: vi.fn(async () => TOKEN) }));
 
 const { handleRequest } = await import("../index");
-// Migrations run from main(), not on import (see memberStatsCertExpiry.http.test.ts).
+// Migrations run from main(), behind index.ts's require.main guard, not on import.
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");

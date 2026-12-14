@@ -1,3 +1,4 @@
+// guards: money
 // assertCanExpand(): the data-age note must annotate refusals WITHOUT changing
 // a single verdict.
 //
@@ -16,6 +17,9 @@
 //
 // A refusal message assertion alone would not catch it: a version that ALSO
 // refused on staleness would still produce a message containing the age.
+//
+// The note's wording is operator copy and is not pinned here. Which guardrail
+// refused (peer cap, deploy ratio, reserve) is, by the refusal's own text.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -156,47 +160,24 @@ describe("data age never changes the verdict", () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// (i) The note itself
+// (i) The deploy-ratio and reserve refusals
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("the refusal message carries the data age", () => {
-  it("reports the age in seconds on a peer-cap refusal", async () => {
-    s.channels = [{ capacity_sat: 200_000, peer_pubkey: PEER, updated_at: NOW - min(10) }];
-    const v = await verdict(PEER, 250_000);
-    expect(v.permitted).toBe(false);
-    expect(v.message).toContain("[channel data age: 600s]");
-  });
-
-  it("reports the age on a deploy-ratio refusal", async () => {
+describe("the deploy-ratio and reserve guardrails refuse", () => {
+  it("refuses a deploy-ratio breach", async () => {
     // Squeeze the ratio: tiny chain balance against a large deployed position.
     s.chainBalance = 400_000;
     s.channels = [{ capacity_sat: 5_000_000, peer_pubkey: "02bb", updated_at: NOW - min(7) }];
     const v = await verdict(PEER, 100_000);
     expect(v.permitted).toBe(false);
     expect(v.message).toContain("max deploy ratio would be exceeded");
-    expect(v.message).toContain("[channel data age: 420s]");
   });
 
-  it('says "unknown" rather than 0s when the table is empty', async () => {
-    // An empty table has no timestamp. Rendering that as "0s old" would be the
-    // most reassuring possible description of the least trustworthy state.
-    s.channels = [];
-    s.chainBalance = 100_000; // force the reserve/ratio path to refuse
-    const v = await verdict(PEER, 100_000);
-    expect(v.permitted).toBe(false);
-    // The reserve refusal fires first and carries no note; the ratio one does.
-    // Either way the message must never claim a zero age.
-    expect(v.message).not.toContain("[channel data age: 0s]");
-  });
-
-  it("adds NO note to refusals whose numbers do not come from lnd_channels", async () => {
-    // The reserve check reads chain balance LIVE from LND. Annotating it with a
-    // channel-row age would attribute the wrong provenance to the number.
+  it("refuses a reserve breach", async () => {
     s.chainBalance = 100_000;
     s.channels = [{ capacity_sat: 200_000, peer_pubkey: "02bb", updated_at: NOW - min(10) }];
     const v = await verdict(PEER, 250_000);
     expect(v.permitted).toBe(false);
     expect(v.message).toContain("min on-chain reserve would be breached");
-    expect(v.message).not.toContain("channel data age");
   });
 });

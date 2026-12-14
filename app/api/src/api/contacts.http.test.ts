@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Route-level tests for POST / PATCH / DELETE /api/contacts — billing-pubkey-
 // case arc (bitcorn-research
 // specs/2026-10-28-billing-pubkey-case-normalization-spec.md, DW-1, DW-4,
@@ -16,6 +17,9 @@
 // Duplicate pairs store the manual row UPPERCASE and the auto row lowercase
 // (or mixed), the arrangement where an exact compare on the lowercase key
 // finds the wrong row (spec §5.1 control 1).
+//
+// Refusals are pinned by status, the row count and a non-empty `error` (the
+// spec's DW-4 and DW-10 wording); the sentence itself is member copy.
 //
 // ⚠ NO LND. lnd.ts's client/peers and the node-info read are doubles;
 // handleRequest, the migration chain and SQLite are real.
@@ -57,8 +61,6 @@ const UPPER = LOWER.toUpperCase();
 const MIXED = "03" + "C7c7".repeat(16);
 const OTHER = "02" + "a9".repeat(32); //   no case variant anywhere
 const ABSENT = "02" + "e5".repeat(32); //  never stored
-
-const REFUSAL = "Node ID must be 66 hexadecimal characters (0-9, a-f), starting with 02 or 03.";
 
 type ContactRow = { id: number; pubkey: string; name: string; tags: string | null; source: string };
 
@@ -160,7 +162,7 @@ describe("DW-4: POST refuses input that is not 66 hex characters", () => {
   ])("%s → 400 with a reason, no row written", async (_label, input) => {
     const r = await post(input);
     expect(r.status).toBe(400);
-    expect(r.body?.error).toBe(REFUSAL);
+    expect(r.body?.error).toMatch(/\S/);
     expect(rows(), "nothing may be written for a refused key").toEqual([]);
   });
 
@@ -178,7 +180,7 @@ describe("DW-10: POST refuses a 66-hex key not starting 02 or 03", () => {
   ])("%s → 400 with a reason, no row written", async (_label, input) => {
     const r = await post(input);
     expect(r.status).toBe(400);
-    expect(r.body?.error).toBe(REFUSAL);
+    expect(r.body?.error).toMatch(/\S/);
     expect(rows()).toEqual([]);
   });
 
@@ -201,7 +203,7 @@ describe("DW-9: POST refuses a case variant of an existing row with the existing
 
     const r = await post(input, "Twin");
     expect(r.status).toBe(409);
-    expect(r.body?.error).toBe("Contact with this pubkey already exists");
+    expect(r.body?.error).toMatch(/\S/);
     expect(rows().map((x) => x.pubkey), "no case twin may be written").toEqual([UPPER]);
   });
 

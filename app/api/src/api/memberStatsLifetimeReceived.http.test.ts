@@ -11,7 +11,7 @@
 //     the Payments page runs its settlement sync);
 //   - stay on the route's SQLite side, so it is there during an LND fault.
 //
-// Harness: memberStatsCertExpiry.http.test.ts's, trimmed. No LND contact: the
+// Harness: a scratch DB and the real handleRequest. No LND contact: the
 // route's two live reads are mocked.
 
 import fs from "fs";
