@@ -176,11 +176,18 @@ function catchUpRefusalMessage(
   }
 
   // R-unknown (P6, D-P6-4) — NOT "Not placed": the exchange may have taken the
-  // order. The route raises no failed_buy row and claims nothing, and the next
-  // run finds the order under the same id or places it, so it is never bought twice.
+  // order. The route raises no failed_buy row; a held row claims the intervals
+  // (kraken-unknown-outcome F-A), and the next run finds the order under the same
+  // id or places it, so it is never bought twice.
   if (code === "order_outcome_unknown") {
     const u = outcomeUnknownCopy(ctx.exchange);
     return `${u.title} ${u.detail}`;
+  }
+
+  // Ethan, 2026-12-14: refused while an earlier buy's outcome is still being
+  // checked. Nothing was placed or claimed.
+  if (code === "buy_outcome_unknown") {
+    return `Not placed: an earlier buy's outcome is still being checked on ${ctx.exchange}. Nothing was bought; try again once it's resolved.`;
   }
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which

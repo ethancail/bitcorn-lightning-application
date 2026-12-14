@@ -9,6 +9,10 @@
 // Driven through the real handleRequest against a temp-dir DB built by the
 // migration runner (catchup.route.test.ts's harness), with Kraken stubbed at
 // global fetch as scheduler.krakenUnknown.test.ts's simulated exchange.
+//
+// POST /api/autobuy/catch-up is refused the same way (409 buy_outcome_unknown)
+// while a buy is held (Ethan, 2026-12-14): a catch-up placed then is a second
+// order beside one whose outcome is unknown.
 
 import fs from "fs";
 import os from "os";
@@ -40,6 +44,8 @@ vi.mock("./credentials", () => ({
 }));
 vi.mock("../lightning/lnd", async (orig) => ({ ...(await orig<typeof import("../lightning/lnd")>()), createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
+import crypto from "crypto";
+import { CONFIRMATION_HEADER } from "../utils/action-confirmation";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
@@ -51,11 +57,11 @@ const PRICE = 400_000;
 const T0 = 1894017600;
 const SLOT = T0 - 60;
 
-function call(method: string, url: string): Promise<{ status: number; body: any }> {
+function call(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
   const req = new PassThrough() as unknown as http.IncomingMessage;
   (req as any).method = method;
   (req as any).url = url;
-  (req as any).headers = { "content-type": "application/json" };
+  (req as any).headers = { "content-type": "application/json", ...headers };
   (req as any).socket = { remoteAddress: "127.0.0.1" };
   return new Promise((resolve) => {
     let status = 0;
@@ -67,7 +73,7 @@ function call(method: string, url: string): Promise<{ status: number; body: any 
       end(c?: any) { if (c) chunks += c.toString(); resolve({ status, body: chunks ? JSON.parse(chunks) : null }); },
     } as unknown as http.ServerResponse;
     void handleRequest(req, res);
-    setImmediate(() => { (req as unknown as PassThrough).end(""); });
+    setImmediate(() => { (req as unknown as PassThrough).end(body === undefined ? "" : JSON.stringify(body)); });
   });
 }
 
@@ -209,5 +215,49 @@ describe("POST /api/autobuy/execute-now", () => {
     expect(r).toEqual({ status: 200, body: { ok: true } });
     expect(addOrders()).toBe(1);
     expect(nextRunAt()).toBeGreaterThan(T0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+const sha = (v: string) => crypto.createHash("sha256").update(v, "utf8").digest("hex");
+/** POST the catch-up with a CORRECT confirmation for the figures sent (catchup.route.test.ts). */
+const catchUp = (intervals: number, usd: number) =>
+  call("POST", "/api/autobuy/catch-up", { expected_intervals: intervals, expected_usd: usd }, {
+    [CONFIRMATION_HEADER]: sha(`expected_intervals=${intervals}&expected_usd=${usd}`),
+  });
+/** Two passed-over monthly slots, unclaimed: a $200 catch-up at tier 1. */
+function seedMissed(): void {
+  for (const slot of [T0 - 60 * 86400, T0 - 30 * 86400]) {
+    db.prepare(
+      `INSERT INTO autobuy_runs (scheduled_for, base_unit_usd, intended_buy_usd, status, error_code, created_at, updated_at, provider)
+       VALUES (?, 100, 100, 'skipped_missed_interval', 'clamped_past_interval', ?, ?, 'kraken')`,
+    ).run(slot, slot, slot);
+  }
+}
+const unclaimed = () => (db.prepare(`SELECT COUNT(*) AS n FROM autobuy_runs WHERE status = 'skipped_missed_interval' AND claimed_by_run_id IS NULL`).get() as { n: number }).n;
+
+describe("POST /api/autobuy/catch-up while a buy is held", () => {
+  it("C1 while a buy's outcome is unknown it is refused (409 buy_outcome_unknown): no second order, nothing claimed", async () => {
+    addOrderMode = "fill_then_hang";
+    await runTick(db); // the scheduled buy's answer was lost: it is held
+    addOrderMode = "fill";
+    expect(book).toHaveLength(1);
+    seedMissed();
+
+    vi.setSystemTime((T0 + 30) * 1000);
+    const r = await catchUp(2, 200);
+    expect({ status: r.status, error: r.body?.error }).toEqual({ status: 409, error: "buy_outcome_unknown" });
+    expect(addOrders()).toBe(1);
+    expect(unclaimed()).toBe(2);
+  });
+
+  it("C2 control: with no held buy the catch-up is placed, once, and claims its intervals", async () => {
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(T0 + 30 * 86400);
+    seedMissed();
+    const r = await catchUp(2, 200);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, intervals: 2, usd: 200 });
+    expect(addOrders()).toBe(1);
+    expect(unclaimed()).toBe(0);
   });
 });

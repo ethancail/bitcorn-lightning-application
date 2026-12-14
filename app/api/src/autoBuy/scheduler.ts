@@ -1168,7 +1168,13 @@ export type CatchUpRefusalCode =
   /** kraken-autobuy P4c, STOP 2: the total is below the exchange's minimum. Nothing was placed. */
   | "below_minimum"
   /** kraken-autobuy P4c: the order may exist; nothing is claimed, so a retry re-derives the same order id. */
-  | "order_outcome_unknown";
+  | "order_outcome_unknown"
+  /**
+   * kraken-unknown-outcome (Ethan, 2026-12-14): a buy's outcome is unknown (a
+   * held buy_outcome_unknown row), so nothing new is placed until the scheduler
+   * resolves it. HTTP 409, like Execute Now's. No row, no alert.
+   */
+  | "buy_outcome_unknown";
 
 /**
  * ⚠ THE STRUCTURED REFUSAL FIELDS BELOW ARE THE MEMBER-FACING NUMBERS.
@@ -1264,7 +1270,7 @@ export type CatchUpResult =
  * So the price gates run BEFORE the 409 check. Every gate still refuses
  * with its own reason and places nothing.
  *
- * powerlaw-dca R17: canSchedule -> entitlement -> whitelisted -> spot -> tier.
+ * powerlaw-dca R17: canSchedule -> (no held buy) -> entitlement -> whitelisted -> spot -> tier.
  * R12/R22: the entitlement and price refusals write no row and raise no alert.
  */
 export async function runCatchUp(
@@ -1273,6 +1279,9 @@ export async function runCatchUp(
 ): Promise<CatchUpResult> {
   const gate = caps.canSchedule(db);
   if (!gate.ok) return { ok: false, code: "not_schedulable", reason: gate.reason };
+  // A catch-up placed now would be a second order beside one whose outcome is
+  // unknown; the scheduler's next tick resolves that one first (F-B).
+  if (hasHeldBuy(db)) return { ok: false, code: "buy_outcome_unknown", reason: "a_buy_outcome_is_unknown" };
 
   const nowMs = Date.now();
   const ent = entitlementOf(db, nowMs);

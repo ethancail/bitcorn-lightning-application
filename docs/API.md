@@ -124,6 +124,7 @@ Rulings 2026-12-14. A Kraken buy whose AddOrder answer was lost, and that the ad
 | Method | Path | Change |
 |--------|------|--------|
 | POST | `/api/autobuy/execute-now` | 409 `{ error }` and the schedule cursor left alone when `not_enabled`, `tick_in_flight` or `buy_outcome_unknown`; else it moves `next_run_at` to now and runs a tick, 200 `{ ok: true }` |
+| POST | `/api/autobuy/catch-up` | 409 `{ error: "buy_outcome_unknown", reason }` while a held run exists, checked right after `not_schedulable`; nothing placed or claimed, no row, no alert |
 | POST | `/api/autobuy/provider` | The drain guard counts `buy_outcome_unknown` runs: 409 `provider_switch_in_flight` |
 | GET | `/api/autobuy/status` | `config.failure_pause_threshold` (the env threshold, null when unset), `config.buy_outcome_unknown` (boolean); `kraken_credentials.address_whitelisted` (matched and approved; false during a withdrawals pause); `in_flight` lists `buy_outcome_unknown` runs |
 | GET | `/api/autobuy/history` | `status=buy_outcome_unknown` filters the held runs |

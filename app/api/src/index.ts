@@ -4327,12 +4327,13 @@ async function dispatchRequest(
           res.end(JSON.stringify(result));
           return;
         }
+        // buy_outcome_unknown (2026-12-14) gets 409 as Execute Now's does.
         // amount_changed is the replay-ish case and gets 409; every other
         // refusal is a precondition the member can act on, so 409 would
         // misdescribe it. 503 for a dependency that is simply not answering.
         // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
-          result.code === "amount_changed" ? 409
+          result.code === "amount_changed" || result.code === "buy_outcome_unknown" ? 409
           : result.code === "not_entitled" ? 403
           : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
