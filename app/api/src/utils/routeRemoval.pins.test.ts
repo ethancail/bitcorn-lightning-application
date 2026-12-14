@@ -1,3 +1,4 @@
+// guards: money, trust
 // REMOVAL PINS — the dormant money paths deleted by
 // bitcorn-research/decisions/2026-10-13-dormant-money-paths-dispositions-d1-d4.md
 //

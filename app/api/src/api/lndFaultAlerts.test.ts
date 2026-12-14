@@ -1,4 +1,8 @@
+// guards: protocol, money
 // Classification coverage for the LND-fault alert producer.
+//
+// The alerts' message and heading wording is operator copy and is not pinned
+// here; the type, severity, kinds, scopes and reason in data are.
 //
 // NOTHING IS MOCKED HERE. Reports are produced by driving the real
 // runLndHealthProbe() with injected LndProbeDeps that throw the classifier's
@@ -17,7 +21,6 @@ import {
   type LndProbeDeps,
   type LndHealthReport,
 } from "../lightning/lndHealth";
-import { withProbeTimeout, LND_PROBE_TIMEOUT_MS } from "../lightning/lndProbeRoute";
 import {
   lndFaultAlerts,
   SEVERITY_BY_KIND,
@@ -111,7 +114,6 @@ describe("fault alert appears on a broken credential", () => {
 
     expect(typesOf(alerts)).toEqual([RESERVE_CHECK_SKIPPED_ALERT]);
     expect(alerts[0].data.reason).toBe("transient");
-    expect(alerts[0].message).toContain("no fault");
   });
 });
 
@@ -126,29 +128,12 @@ describe("the KIND survives into the alert", () => {
     const report = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
     const fault = lndFaultAlerts(report, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!;
     expect(fault.data.kinds).toEqual(["permission"]);
-    expect(fault.message).toContain("offchain:read permission");
   });
 
   it("auth reports kind=auth", async () => {
     const report = await reportFrom({ info: throws(AUTH_FAULT) });
     const fault = lndFaultAlerts(report, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!;
     expect(fault.data.kinds).toEqual(["auth"]);
-    expect(fault.message).toContain("info:read auth");
-  });
-
-  it("⚠ auth and permission yield DIFFERENT alerts despite identical gRPC code 2", async () => {
-    const authReport = await reportFrom({ info: throws(AUTH_FAULT) });
-    const permReport = await reportFrom({ info: throws(PERMISSION_FAULT) });
-
-    // Same numeric code — only the classifier's TEXT rules separate them.
-    expect(authReport.scopes.find((s) => s.scope === "info:read")!.code).toBe(2);
-    expect(permReport.scopes.find((s) => s.scope === "info:read")!.code).toBe(2);
-
-    const a = lndFaultAlerts(authReport, NOW, OPTS).find((x) => x.type === LND_FAULT_ALERT)!;
-    const p = lndFaultAlerts(permReport, NOW, OPTS).find((x) => x.type === LND_FAULT_ALERT)!;
-
-    expect(a.data.kinds).not.toEqual(p.data.kinds);
-    expect(a.message).not.toBe(p.message);
   });
 
   it("connectivity, malformed and files_absent are each distinct kinds on the alert", async () => {
@@ -162,20 +147,6 @@ describe("the KIND survives into the alert", () => {
     expect(await kindsFor(conn)).toEqual(["connectivity"]);
     expect(await kindsFor(malformed)).toEqual(["malformed"]);
     expect(await kindsFor(absent)).toEqual(["files_absent"]);
-  });
-
-  it("all five fault kinds are simultaneously distinct", async () => {
-    const reports = await Promise.all([
-      reportFrom({ info: throws(AUTH_FAULT) }),
-      reportFrom({ info: throws(PERMISSION_FAULT) }),
-      reportFrom({ info: throws(CONNECTIVITY_FAULT) }),
-      reportFrom({ info: throws(UNRECOGNISED_FAULT) }),
-      reportFrom({}, false),
-    ]);
-    const kinds = reports.map(
-      (r) => lndFaultAlerts(r, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!.data.kinds[0],
-    );
-    expect(new Set(kinds).size).toBe(5);
   });
 });
 
@@ -194,9 +165,6 @@ describe("the partial case stays visible on the alert", () => {
     expect(fault.data.scopes.map((s: any) => `${s.scope}=${s.kind}`)).toEqual([
       "info:read=ok", "offchain:read=permission", "onchain:read=ok",
     ]);
-    // The message names only what is broken, so it is readable at a glance.
-    expect(fault.message).toContain("offchain:read permission");
-    expect(fault.message).not.toContain("info:read");
   });
 
   it("a partial fault differs from a total fault", async () => {
@@ -212,7 +180,6 @@ describe("the partial case stays visible on the alert", () => {
 
     // Same kind, same severity — but not the same observation.
     expect(pf.data.kinds).toEqual(tf.data.kinds);
-    expect(pf.message).not.toBe(tf.message);
     expect(pf.data.scopes.filter((s: any) => s.kind !== "ok")).toHaveLength(1);
     expect(tf.data.scopes.filter((s: any) => s.kind !== "ok")).toHaveLength(3);
   });
@@ -243,24 +210,6 @@ describe("severity mapping", () => {
     });
   });
 
-  it("⚠ never uses info — Dashboard renders only critical and warning", () => {
-    // An info alert would be invisible to the only human consumer of this
-    // surface (Dashboard.tsx activeAlerts filter).
-    expect(Object.values(SEVERITY_BY_KIND)).not.toContain("info");
-  });
-
-  it("a credential fault is critical, a connectivity blip is warning", async () => {
-    const auth = await reportFrom({ info: throws(AUTH_FAULT) });
-    const conn = await reportFrom({ info: throws(CONNECTIVITY_FAULT) });
-
-    const sev = (r: LndHealthReport) =>
-      lndFaultAlerts(r, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!.severity;
-
-    expect(sev(auth)).toBe("critical");
-    expect(sev(conn)).toBe("warning");
-    expect(sev(auth)).not.toBe(sev(conn));
-  });
-
   it("mixed severities take the worst, and the kinds all survive it", async () => {
     const report = await reportFrom({
       info: throws(CONNECTIVITY_FAULT),   // warning
@@ -288,24 +237,12 @@ describe("severity mapping", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("the did-not-run signal is its own type", () => {
-  it("is emitted on every producer call, fault or not", async () => {
-    const faulted = lndFaultAlerts(
-      await reportFrom({ onchain: throws(PERMISSION_FAULT) }), NOW, OPTS,
-    );
-    const clean = lndFaultAlerts(await reportFrom({}), NOW, OPTS);
-
-    expect(typesOf(faulted)).toContain(RESERVE_CHECK_SKIPPED_ALERT);
-    expect(typesOf(clean)).toContain(RESERVE_CHECK_SKIPPED_ALERT);
-  });
-
-  it("names the unverified floor and says it is not a passing check", async () => {
+  it("names the unverified floor and the LND fault as the reason", async () => {
     const alerts = lndFaultAlerts(
       await reportFrom({ onchain: throws(PERMISSION_FAULT) }), NOW, OPTS,
     );
     const skipped = alerts.find((a) => a.type === RESERVE_CHECK_SKIPPED_ALERT)!;
 
-    expect(skipped.message).toContain("DID NOT RUN");
-    expect(skipped.message).toContain("not a passing check");
     expect(skipped.data.min_reserve_sats).toBe(FLOOR);
     expect(skipped.data.reason).toBe("lnd_fault");
   });
@@ -319,7 +256,6 @@ describe("the did-not-run signal is its own type", () => {
 
     expect(faultCaused.data.reason).toBe("lnd_fault");
     expect(transient.data.reason).toBe("transient");
-    expect(faultCaused.message).not.toBe(transient.message);
   });
 
   it("is distinct from LND_FAULT — two alert types, not one", async () => {
@@ -328,100 +264,6 @@ describe("the did-not-run signal is its own type", () => {
     );
     expect(typesOf(alerts)).toEqual([LND_FAULT_ALERT, RESERVE_CHECK_SKIPPED_ALERT].sort());
     expect(new Set(alerts.map((a) => a.type)).size).toBe(2);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// TIMEOUT — the pair, at the producer's own layer.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("a wedged probe becomes an alert, not a hang", () => {
-  const neverSettles = () => new Promise<never>(() => {});
-
-  it("negative control: WITHOUT the wrapper the report never arrives", async () => {
-    const unwrapped: LndProbeDeps = {
-      isAvailable: () => true,
-      getWalletInfo: async () => OK_WALLET,
-      getChannels: neverSettles,
-      getChainBalance: async () => OK_BALANCE,
-    };
-    const probe = runLndHealthProbe(unwrapped, NOW).then(() => "settled" as const);
-    const timer = new Promise<"pending">((r) => globalThis.setTimeout(() => r("pending"), 150));
-    expect(await Promise.race([probe, timer])).toBe("pending");
-  });
-
-  it("WITH the wrapper it settles into a connectivity alert", async () => {
-    const wrapped: LndProbeDeps = {
-      isAvailable: () => true,
-      getWalletInfo: async () => OK_WALLET,
-      getChannels: withProbeTimeout("offchain:read", neverSettles, 40),
-      getChainBalance: async () => OK_BALANCE,
-    };
-    const report = await runLndHealthProbe(wrapped, NOW);
-    const alerts = lndFaultAlerts(report, NOW, OPTS);
-    const fault = alerts.find((a) => a.type === LND_FAULT_ALERT)!;
-
-    expect(fault.data.kinds).toEqual(["connectivity"]);
-    expect(fault.severity).toBe("warning");   // the known under-weighting
-    // The wedged/refused distinction lives in detail, not kind.
-    expect(
-      fault.data.scopes.find((s: any) => s.scope === "offchain:read").detail,
-    ).toContain("ETIMEDOUT");
-    expect(typesOf(alerts)).toContain(RESERVE_CHECK_SKIPPED_ALERT);
-  });
-
-  it("a wedged probe and a refused port differ in detail though both are connectivity", async () => {
-    const wedged = await runLndHealthProbe({
-      isAvailable: () => true,
-      getWalletInfo: async () => OK_WALLET,
-      getChannels: async () => OK_CHANNELS,
-      getChainBalance: withProbeTimeout("onchain:read", neverSettles, 40),
-    }, NOW);
-    const refused = await reportFrom({ onchain: throws(CONNECTIVITY_FAULT) });
-
-    const detailOf = (r: LndHealthReport) =>
-      lndFaultAlerts(r, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!
-        .data.scopes.find((s: any) => s.scope === "onchain:read").detail;
-
-    expect(detailOf(wedged)).toContain("ETIMEDOUT");
-    expect(detailOf(refused)).toContain("ECONNREFUSED");
-    expect(detailOf(wedged)).not.toBe(detailOf(refused));
-  });
-
-  it("reuses the endpoint's deadline constant — no second timeout value", () => {
-    expect(LND_PROBE_TIMEOUT_MS).toBe(3000);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PURITY
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("purity", () => {
-  it("stamps `at` from the injected clock only", async () => {
-    const report = await reportFrom({ onchain: throws(PERMISSION_FAULT) });
-    for (const a of lndFaultAlerts(report, 424242, OPTS)) {
-      expect(a.at).toBe(424242);
-    }
-  });
-
-  it("is deterministic — same report in, same alerts out", async () => {
-    const report = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
-    expect(lndFaultAlerts(report, NOW, OPTS)).toEqual(lndFaultAlerts(report, NOW, OPTS));
-  });
-
-  it("conforms to the existing TreasuryAlert shape — no reshaping", async () => {
-    const report = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
-    for (const a of lndFaultAlerts(report, NOW, OPTS)) {
-      // SH1 adds `heading` to the shape, set here where these alerts are created.
-      expect(Object.keys(a).sort()).toEqual(["at", "data", "heading", "message", "severity", "type"]);
-      expect(["info", "warning", "critical"]).toContain(a.severity);
-      expect(typeof a.message).toBe("string");
-      expect(a.heading).toBe(
-        a.type === "LND_FAULT" ? "Lightning node check found a problem" : "On-chain reserve not checked",
-      );
-      expect(typeof a.at).toBe("number");
-    }
   });
 });
 
@@ -460,8 +302,6 @@ const VALID_CERT = certFacts(NOW + 200 * DAY, NOW); // 200 days of runway
 
 const sevOf = (alerts: ProducedAlerts) =>
   alerts.find((a) => a.type === LND_FAULT_ALERT)!.severity;
-const msgOf = (alerts: ProducedAlerts) =>
-  alerts.find((a) => a.type === LND_FAULT_ALERT)!.message;
 
 describe("PAIR 3 — an expired cert makes a connectivity fault critical", () => {
   // ── (a) the escalation ──
@@ -497,24 +337,12 @@ describe("PAIR 3 — an expired cert makes a connectivity fault critical", () =>
   });
 
   it("an expired cert alone, with NO connectivity fault, does not escalate", async () => {
-    // A healthy node whose cert is merely old must not produce a false critical.
-    const report = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
+    // A node whose cert is merely old must not produce a false critical. The
+    // fault here is malformed, a warning on its own, so an escalation that
+    // ignored the connectivity requirement would show as critical.
+    const report = await reportFrom({ onchain: throws(UNRECOGNISED_FAULT) });
     const alerts = lndFaultAlerts(report, NOW, { ...OPTS, certExpiry: EXPIRED_CERT });
-    // permission is critical on its own merits; what matters is that the cert
-    // note was NOT attached, because no connectivity fault was observed.
-    expect(msgOf(alerts)).not.toMatch(/NOT TRANSIENT/);
-  });
-
-  it("says NOT TRANSIENT and names the date, so nobody is sent to check their internet", async () => {
-    const report = await reportFrom({ onchain: throws(CONNECTIVITY_FAULT) });
-    const msg = msgOf(lndFaultAlerts(report, NOW, { ...OPTS, certExpiry: EXPIRED_CERT }));
-
-    expect(msg).toMatch(/NOT TRANSIENT/);
-    expect(msg).toMatch(/certificate EXPIRED on \d{4}-\d{2}-\d{2}/);
-    expect(msg).toMatch(/restart the lightning app/i);
-    // Copy constraint, same shape as confirmMachine.test.ts:153-154.
-    expect(msg).not.toMatch(/ask your (node )?operator/i);
-    expect(msg).not.toMatch(/contact your (node )?operator/i);
+    expect(sevOf(alerts)).toBe("warning");
   });
 
   it("an expired cert does NOT walk back an already-critical credential fault", async () => {

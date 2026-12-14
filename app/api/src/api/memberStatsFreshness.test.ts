@@ -1,3 +1,4 @@
+// guards: integrity
 // PAIR 4 — B3: frozen channel rows must be legible as frozen.
 //
 // The two halves are inseparable here. (a) alone is satisfied by a function that
@@ -5,11 +6,11 @@
 // dashboard and train the farmer to ignore it — the same alert-fatigue failure
 // the severity map reasons about. (b) is what forbids that.
 //
-// Pure module, clock injected: no DB, no fs, no store.
+// Pure module, clock injected: no DB, no fs, no store. The thresholds and the
+// future-timestamp clamp are base/staleness.ts's, tested in base/staleness.test.ts.
 
 import { describe, it, expect } from "vitest";
 import { channelDataFreshness } from "./memberStatsFreshness";
-import { STALE_THRESHOLD_MS, VERY_STALE_THRESHOLD_MS } from "../base/staleness";
 
 const NOW = 1_700_000_000_000;
 
@@ -38,21 +39,6 @@ describe("PAIR 4 — channel data age", () => {
     expect(got.staleness).not.toBe(frozen.staleness);
   });
 
-  it("crosses into stale exactly at base/staleness.ts's threshold, not before", () => {
-    const justUnder = channelDataFreshness(NOW - (STALE_THRESHOLD_MS - 1000), NOW);
-    const justOver = channelDataFreshness(NOW - STALE_THRESHOLD_MS, NOW);
-
-    expect(justUnder.staleness).toBe("fresh");
-    expect(justOver.staleness).toBe("stale");
-  });
-
-  it("crosses into very_stale at the 30-minute threshold", () => {
-    expect(channelDataFreshness(NOW - VERY_STALE_THRESHOLD_MS, NOW).staleness).toBe("very_stale");
-    expect(
-      channelDataFreshness(NOW - (VERY_STALE_THRESHOLD_MS - 1000), NOW).staleness,
-    ).toBe("stale");
-  });
-
   // never_synced vs very_stale: a fresh install is not a broken node.
   it("distinguishes never-synced from very-stale", () => {
     const never = channelDataFreshness(null, NOW);
@@ -67,13 +53,5 @@ describe("PAIR 4 — channel data age", () => {
   it("treats undefined and a non-finite timestamp as never-synced rather than throwing", () => {
     expect(channelDataFreshness(undefined, NOW).staleness).toBe("never_synced");
     expect(channelDataFreshness(NaN, NOW).staleness).toBe("never_synced");
-  });
-
-  it("clamps a future timestamp to age 0 instead of reporting negative age", () => {
-    // Clock skew between the writer and the reader is real; a negative age
-    // would render as a nonsense "-3s ago".
-    const got = channelDataFreshness(NOW + 60_000, NOW);
-    expect(got.age_seconds).toBe(0);
-    expect(got.staleness).toBe("fresh");
   });
 });

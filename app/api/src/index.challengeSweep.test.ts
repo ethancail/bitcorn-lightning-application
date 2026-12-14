@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // Boot must schedule the expired-SIWE-challenge sweep: once at boot, then hourly.
 //
 // sweepExpiredChallenges (stablecoin/nonceStore.ts) existed with no caller, so

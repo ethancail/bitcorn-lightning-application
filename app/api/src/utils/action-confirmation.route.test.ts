@@ -1,3 +1,4 @@
+// guards: trust, money
 // Behavioural control for the confirmation gate, driven through the real
 // exported handleRequest — not through the pure module.
 //

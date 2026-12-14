@@ -1,3 +1,4 @@
+// guards: trust, money
 // Behavioural control for the REMOVAL of POST /api/lightning/open-recommended-channel.
 //
 // Driven through the real exported handleRequest, on the same synthetic-request
@@ -21,11 +22,10 @@
 //
 // ─── THE PAIR ───────────────────────────────────────────────────────────────
 //
-// (i) refuses the deleted path. (ii) — the half that matters — asserts the two
-// SURVIVING openTreasuryChannel call sites still route, and that the GET
-// enrichment route beside the deleted POST is untouched. Deleting a route out of
-// a 4600-line if/else chain is exactly the edit that silently takes a neighbour
-// with it.
+// (i) refuses the deleted path. (ii), that the two SURVIVING
+// openTreasuryChannel call sites still route past the gate and still refuse
+// without a confirmation, is asserted once, in action-confirmation.route.test.ts
+// (the documented shell idiom, and the three states).
 
 import fs from "fs";
 import os from "os";
@@ -143,63 +143,5 @@ describe("the removed funding route is not served", () => {
       expect(r.status).toBe(400);
       expect(r.body?.detail).toContain("is not classified");
     });
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// (ii) PERMITS — the neighbours survive. THIS IS THE ONE THAT MATTERS.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("the surviving routes are unaffected", () => {
-  it("GET /api/network/recommended-peers still routes (the neighbour above the cut)", async () => {
-    const r = await call("GET", "/api/network/recommended-peers", undefined);
-    // No Worker is configured in a test process, so the honest outcome is 503
-    // worker_not_configured — reached from INSIDE the handler. What matters is
-    // that the request was SERVED: an unrouted path could not produce this body,
-    // and a GET never touches the confirmation gate at all.
-    expect(r.status, `body: ${r.raw}`).not.toBe(-1);
-    expect([200, 502, 503, 500]).toContain(r.status);
-    expect(r.body?.error).not.toBe("confirmation_required");
-  });
-
-  it("POST /api/member/open-channel still routes past the gate", async () => {
-    // Surviving openTreasuryChannel call site #1. With a CORRECT confirmation it
-    // must get past classification and verification into the handler; the
-    // handler then fails on absent LND, which is the baseline behaviour here.
-    // fee_rate is required and hashed on member open since fee-estimates (O5,
-    // P16), so a correct confirmation carries it.
-    const correct = sha("capacity_sats=250000&fee_rate=3");
-    const r = await call(
-      "POST",
-      "/api/member/open-channel",
-      { capacity_sats: 250_000, fee_rate: 3 },
-      { [CONFIRMATION_HEADER]: correct },
-    );
-    expect(r.status).not.toBe(-1);
-    expect(r.body?.error, `body: ${r.raw}`).not.toBe("confirmation_required");
-    expect(r.body?.error).not.toBe("confirmation_mismatch");
-  });
-
-  it("POST /api/member/open-channel still REFUSES without a confirmation", async () => {
-    // The gate on the surviving route is intact, not collaterally removed.
-    const r = await call("POST", "/api/member/open-channel", { capacity_sats: 250_000 });
-    expect(r.status).toBe(400);
-    expect(r.body?.error).toBe("confirmation_required");
-    expect(r.body?.detail).toContain("send");
-  });
-
-  it("POST /api/treasury/expansion/execute still routes past the gate", async () => {
-    // Surviving openTreasuryChannel call site #2 — the only one that reaches
-    // assertCanExpand. Same shape: past the gate, then whatever the handler does.
-    const correct = sha("peer_pubkey=02bb&capacity_sats=250000");
-    const r = await call(
-      "POST",
-      "/api/treasury/expansion/execute",
-      { peer_pubkey: "02bb", capacity_sats: 250_000 },
-      { [CONFIRMATION_HEADER]: correct },
-    );
-    expect(r.status).not.toBe(-1);
-    expect(r.body?.error, `body: ${r.raw}`).not.toBe("confirmation_required");
-    expect(r.body?.error).not.toBe("confirmation_mismatch");
   });
 });

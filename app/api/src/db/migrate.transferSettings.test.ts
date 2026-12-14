@@ -1,11 +1,12 @@
+// guards: integrity
 // Drive-mode P3, migrations 074–079: member_transfer_settings, one column per
 // file (R40(9)).
 //
 // Why one per file: db/migrate.ts marks a WHOLE file applied when it hits a
 // "duplicate column"/"already exists" error, so in a multi-ALTER file whose
 // first ALTER is swallowed every later statement is skipped for good (055's
-// header). The last case below folds two of these ALTERs into one file and
-// shows exactly that loss — the plan's negative control, run in-suite.
+// header). migrate.memberProfileName.test.ts (d) shows that loss with a
+// two-statement fixture; a rerun's no-op is migrate.transaction.test.ts T6.
 //
 // Harness: migrate.memberProfileName.test.ts's fresh-runner technique.
 
@@ -79,36 +80,10 @@ describe("migrations 074–079", () => {
     expect((db.prepare("SELECT COUNT(*) AS n FROM member_transfer_settings").get() as { n: number }).n).toBe(0);
   });
 
-  it("a rerun does nothing", async () => {
-    const { runMigrations, db } = await loadRunner();
-    runMigrations();
-    const before = (db.prepare("SELECT id, applied_at FROM migrations ORDER BY id").all());
-    runMigrations();
-    expect(db.prepare("SELECT id, applied_at FROM migrations ORDER BY id").all()).toEqual(before);
-    expect(columns(db).sort()).toEqual([...COLUMNS].sort());
-  });
-
   it("with one column already present (a partial earlier run), the others still arrive", async () => {
     const { runMigrations, db } = await loadRunner();
     db.exec("CREATE TABLE member_transfer_settings (id INTEGER PRIMARY KEY CHECK (id = 1), updated_at INTEGER NOT NULL DEFAULT 0, strategy TEXT)");
     runMigrations();
     expect(columns(db).sort()).toEqual([...COLUMNS].sort());
-  });
-
-  it("CONTROL: folding 076's ALTER into 075 loses fee_limit_pct_bps when strategy is pre-created", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrations-folded-"));
-    for (const f of fs.readdirSync(REAL_MIGRATIONS_DIR)) {
-      if (f.endsWith(".sql")) fs.copyFileSync(path.join(REAL_MIGRATIONS_DIR, f), path.join(dir, f));
-    }
-    fs.writeFileSync(
-      path.join(dir, "075_member_transfer_settings_strategy.sql"),
-      "ALTER TABLE member_transfer_settings ADD COLUMN strategy TEXT;\nALTER TABLE member_transfer_settings ADD COLUMN fee_limit_pct_bps INTEGER;\n",
-    );
-    fs.writeFileSync(path.join(dir, "076_member_transfer_settings_fee_limit_pct.sql"), "-- folded into 075\nSELECT 1;\n");
-    const { runMigrations, db } = await loadRunner(dir);
-    db.exec("CREATE TABLE member_transfer_settings (id INTEGER PRIMARY KEY CHECK (id = 1), updated_at INTEGER NOT NULL DEFAULT 0, strategy TEXT)");
-    runMigrations();
-    expect(columns(db)).not.toContain("fee_limit_pct_bps");
-    expect(columns(db)).toContain("fee_limit_usd_cents");
   });
 });
