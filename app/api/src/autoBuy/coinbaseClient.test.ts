@@ -1,3 +1,4 @@
+// guards: protocol, money
 // P0 Suite A — characterization of the Coinbase client (coinbaseClient.ts).
 //
 // Authority: bitcorn-research/specs/2026-11-18-kraken-autobuy-slice-1-spec.md
@@ -88,7 +89,7 @@ describe("A · request shapes", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("A2 placeMarketBuy USD: POST /api/v3/brokerage/orders, product BTC-USD, side BUY, Content-Type sent", async () => {
+  it("A2 placeMarketBuy: POST /api/v3/brokerage/orders, product BTC-USD for USD and BTC-USDC for USDC, side BUY, Content-Type sent", async () => {
     respondJson(200, { success: true, order_id: "o-1" });
     await placeMarketBuy(creds, 25, "USD");
 
@@ -101,13 +102,13 @@ describe("A · request shapes", () => {
     expect(body.side).toBe("BUY");
     expect(Object.keys(body)).toEqual(["client_order_id", "product_id", "side", "order_configuration"]);
     expect(decodeJwt(bearer(init)).uri).toBe("POST api.coinbase.com/api/v3/brokerage/orders");
-  });
 
-  it("A3 placeMarketBuy USDC: product BTC-USDC", async () => {
-    respondJson(200, { success: true, order_id: "o-1" });
+    // The selected currency reaches the order body: a USDC buy spends on BTC-USDC.
+    respondJson(200, { success: true, order_id: "o-2" });
     await placeMarketBuy(creds, 25, "USDC");
-    const [, init] = onlyCall();
-    expect(JSON.parse(init.body as string).product_id).toBe("BTC-USDC");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const usdc = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(JSON.parse(usdc.body as string).product_id).toBe("BTC-USDC");
   });
 
   it("A4 quote_size is toFixed(2) under market_market_ioc", async () => {
