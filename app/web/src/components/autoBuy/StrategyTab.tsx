@@ -402,7 +402,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
-      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} />
+      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -555,12 +555,15 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
     finally { setBusy(false); }
   };
   const doExecuteNow = async () => {
-    if (!confirm("Run a buy tick now? This respects all caps and will only place a buy if the schedule is due.")) return;
+    if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
     try { await api.executeAutoBuyNow(); setToast({ kind: "success", message: "Tick executed. Check history." }); await onRefresh(); }
-    catch (err) { setToast({ kind: "error", message: err instanceof Error ? err.message : "Execute failed." }); }
+    catch (err) { setToast({ kind: "error", message: executeNowErrorText(err) }); }
     finally { setBusy(false); }
   };
+  const exchange = exchangeName(cfg.provider);
+  const held = cfg.buy_outcome_unknown === true;
+  const threshold = cfg.failure_pause_threshold;
 
   return (
     <>
@@ -573,7 +576,9 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
               {enabled ? <span style={{ color: "var(--green)" }}>● Enabled</span> : <span className="text-dim">○ Paused</span>}
             </div>
             <div className="text-dim" style={{ fontSize: "0.75rem" }}>
-              {enabled
+              {enabled && held
+                ? `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`
+                : enabled
                 ? cfg.next_run_at
                   ? `Next scheduled tick: ${new Date(cfg.next_run_at * 1000).toLocaleString()}`
                   : "No scheduled tick yet"
@@ -581,14 +586,14 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
             </div>
             {cfg.consecutive_failures > 0 && (
               <div className="warn-mark" style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 2 }}>
-                {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"} (auto-pause at 3)
+                {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"}{threshold != null ? ` (auto-pause at ${threshold})` : ""}
               </div>
             )}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button onClick={doExecuteNow} disabled={busy}>{busy ? "…" : "Execute Now"}</button>
+                <button onClick={doExecuteNow} disabled={busy || held} title={held ? "A buy's outcome is being checked first" : ""}>{busy ? "…" : "Execute Now"}</button>
                 <button onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : (
@@ -606,6 +611,25 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
       </div>
     </>
   );
+}
+
+/**
+ * What the member agrees to (consent text; StrategyTab.executeNow.test.tsx).
+ * The route makes the scheduled buy due now and runs a tick, so the buy is
+ * placed now, unless a cap or check refuses it, and the schedule restarts.
+ */
+const EXECUTE_NOW_CONFIRM =
+  "Buy now? This places your next scheduled buy now instead of at its scheduled time, and your schedule restarts from now. Every cap and check still applies.";
+
+/** Execute Now's refusals (409, kraken-unknown-outcome F-C) in words; anything else as the API sent it. */
+function executeNowErrorText(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code;
+  switch (code) {
+    case "buy_outcome_unknown": return "Not run: a buy's outcome is still being checked. Auto-Buy looks it up before it buys again, so nothing was bought.";
+    case "not_enabled": return "Not run: Auto-Buy isn't enabled, so nothing was bought.";
+    case "tick_in_flight": return "Not run: Auto-Buy is already running a tick. Nothing was bought; try again in a moment.";
+    default: return err instanceof Error ? err.message : "Execute failed.";
+  }
 }
 
 /** A pause reason's words on the active exchange, or undefined for a reason with no entry. */
