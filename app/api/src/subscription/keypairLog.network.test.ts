@@ -1,13 +1,15 @@
-// guards: protocol
+// guards: protocol, trust
 // The treasury keypair's operator log, by network — dev-safety R1
 // (vault: decisions/2026-11-13-dev-safety-rulings-r1-to-r5-keypair-log-by-network-api-listen-host-harness-lock.md).
 //
 // Three sites log the Worker-publication instruction: first generation
 // (treasuryKeypair.ts) and the startup sync check's two warnings
 // (keypairSyncCheck.ts: the Worker has no key; the Worker's key differs).
-// Off mainnet, no message may carry a command: a dev slot's log must never
-// instruct a production secret change. (The mainnet wording is log copy and
-// has no test.)
+// On mainnet each message carries the publish command (protocol: the Worker
+// secret the operator must set). Off mainnet, no message may carry a command
+// and each says the key must not be published (trust: a dev slot's log must
+// never instruct a production secret change). The rest of the wording is log
+// copy and has no test.
 //
 // The key is random per run, so capture() replaces the run's JWK, its `x`
 // value and the scratch SECRETS_DIR with placeholders.
@@ -80,13 +82,25 @@ async function capture(network: string | undefined): Promise<Captured> {
   return { generated: normalise(generated), missing: normalise(missing), differs: normalise(differs) };
 }
 
-describe("R1 — off mainnet: no command", () => {
+describe("R1 — mainnet: the publish command", () => {
+  it("BITCOIN_NETWORK=mainnet", async () => {
+    const got = await capture("mainnet");
+    for (const [site, text] of Object.entries(got)) {
+      // protocol: the Worker secret the operator must set.
+      expect(text, site).toContain("wrangler secret put SUBSCRIPTION_PUBLIC_KEY");
+    }
+  });
+});
+
+describe("R1 — off mainnet: no command, and the prohibition", () => {
   for (const network of ["regtest", "testnet"]) {
     it(`BITCOIN_NETWORK=${network}`, async () => {
       // capture() finds exactly one line per site, so "no command" is never just "no line".
       const got = await capture(network);
       for (const [site, text] of Object.entries(got)) {
         expect(text, site).not.toMatch(/wrangler|secret put|\bdeploy\b/i);
+        // trust: the log says the dev key must not go to the production Worker.
+        expect(text, site).toContain("must not be published");
       }
     });
   }
