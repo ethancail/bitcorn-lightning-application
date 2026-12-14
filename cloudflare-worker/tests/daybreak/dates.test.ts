@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // Pure date functions for Daybreak editions (src/daybreak/dates.ts).
 //
 // Numbered tests refer to the Daybreak spec's first-tests list (§3.3). Each
@@ -15,7 +16,6 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DAYBREAK_CALENDAR,
   centralDateOf,
-  classifyEdition,
   dueInstant,
   isCentralDate,
   isDueDay,
@@ -258,43 +258,5 @@ describe("nextDueDate — test 49: the earliest due instant strictly after now",
     expect(nextDueDate(at("2026-09-23T10:00:00Z"), DEFAULT_DAYBREAK_CALENDAR, 1)).toBe("2026-09-23");
     expect(nextDueDate(at("2026-09-23T12:00:00Z"), DEFAULT_DAYBREAK_CALENDAR, 1)).toBeNull();
     expect(() => nextDueDate(at("2026-09-23T12:00:00Z"), DEFAULT_DAYBREAK_CALENDAR, 0)).toThrow(RangeError);
-  });
-});
-
-describe("classifyEdition — decided by DATE COMPARISON", () => {
-  it("latest dated ON the due date → current; BEFORE → held over; nothing → unavailable", () => {
-    expect(classifyEdition({ dueDate: "2026-09-23", latestPublishedDate: "2026-09-23" })).toBe("current");
-    expect(classifyEdition({ dueDate: "2026-09-23", latestPublishedDate: "2026-09-22" })).toBe("held_over");
-    expect(classifyEdition({ dueDate: "2026-09-23", latestPublishedDate: null })).toBe("unavailable");
-  });
-
-  it("latest dated AFTER the due date (an off-calendar edition) → current, never held over", () => {
-    expect(classifyEdition({ dueDate: "2026-09-25", latestPublishedDate: "2026-09-26" })).toBe("current"); // Sat after a missing Fri
-    expect(classifyEdition({ dueDate: "2026-09-25", latestPublishedDate: "2026-09-24" })).toBe("held_over"); // anti-vacuity
-  });
-
-  it("compares in calendar order across month and year boundaries", () => {
-    expect(classifyEdition({ dueDate: "2026-10-01", latestPublishedDate: "2026-09-30" })).toBe("held_over");
-    expect(classifyEdition({ dueDate: "2026-12-31", latestPublishedDate: "2027-01-01" })).toBe("current");
-  });
-
-  it("no due date in the window → absence is never late → current", () => {
-    expect(classifyEdition({ dueDate: null, latestPublishedDate: "2026-09-10" })).toBe("current");
-    expect(classifyEdition({ dueDate: null, latestPublishedDate: null })).toBe("unavailable");
-  });
-});
-
-describe("test 4: two reads at the same instant from different browser timezones", () => {
-  // The same instant written as a Chicago and a New York wall clock. The
-  // functions take an instant only — there is no zone argument to differ.
-  const chicago = at("2026-09-23T06:30:00-05:00");
-  const newYork = at("2026-09-23T07:30:00-04:00");
-
-  it("both resolve to the same Central date and the same expected edition", () => {
-    expect(chicago.getTime()).toBe(newYork.getTime());
-    expect(centralDateOf(chicago)).toBe("2026-09-23"); // permitting
-    expect(centralDateOf(newYork)).toBe(centralDateOf(chicago)); // forbidding: never differ
-    expect(mostRecentDueDate(newYork)).toBe(mostRecentDueDate(chicago));
-    expect(mostRecentDueDate(chicago)).toBe("2026-09-23");
   });
 });

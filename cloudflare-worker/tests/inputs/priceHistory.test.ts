@@ -1,3 +1,4 @@
+// guards: money
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BTC_PRICE_HISTORY_KV_KEY, fetchBtcPriceHistory } from "../../src/valuation/inputs/priceHistory";
 import type { Env } from "../../src/lib/types";

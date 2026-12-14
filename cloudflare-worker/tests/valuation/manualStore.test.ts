@@ -1,3 +1,4 @@
+// guards: integrity
 import { describe, expect, it } from "vitest";
 import {
   MANUAL_KV_KEY,

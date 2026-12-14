@@ -1,3 +1,4 @@
+// guards: integrity
 // Daybreak power-law BANDS stamped at intake — spec §3.4.3, first tests 35 and
 // 36 (bitcorn-research, specs/2026-09-21-bitcorn-daybreak-spec.md), Ruling 1
 // of decisions/2026-09-25-daybreak-member-screen-seven-rulings.md.

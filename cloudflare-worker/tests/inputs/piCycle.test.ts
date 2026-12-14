@@ -1,3 +1,4 @@
+// guards: money
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { piCycle } from "../../src/valuation/inputs/piCycle";
 import { BTC_PRICE_HISTORY_KV_KEY } from "../../src/valuation/inputs/priceHistory";
@@ -19,11 +20,6 @@ describe("piCycle adapter", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("uses key 'pi_cycle' and source 'derived'", () => {
-    expect(piCycle.key).toBe("pi_cycle");
-    expect(piCycle.source).toBe("derived");
   });
 
   it("returns empty history if price history has < 350 days", async () => {

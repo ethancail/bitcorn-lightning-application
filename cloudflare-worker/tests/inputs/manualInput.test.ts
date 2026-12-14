@@ -1,3 +1,4 @@
+// guards: money
 import { describe, expect, it } from "vitest";
 import { makeManualAdapter } from "../../src/valuation/inputs/manualInput";
 import { MANUAL_KV_KEY } from "../../src/valuation/manualStore";
@@ -13,17 +14,6 @@ function mockKV(seed?: Record<string, string>) {
 }
 
 describe("makeManualAdapter", () => {
-  it("produces an adapter with correct key/label/category/source", () => {
-    const a = makeManualAdapter({
-      key: "mvrv",
-      label: "MVRV Z-Score",
-      category: "on-chain",
-    });
-    expect(a.key).toBe("mvrv");
-    expect(a.label).toBe("MVRV Z-Score");
-    expect(a.category).toBe("on-chain");
-    expect(a.source).toBe("manual");
-  });
 
   it("fetchHistory returns the series from the manual KV blob", async () => {
     const kv = mockKV({

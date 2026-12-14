@@ -1,6 +1,8 @@
+// guards: protocol, trust
 // The Daybreak section-key contract validator (src/daybreak/sections.ts) — spec
-// §3.4.4 first tests 51 and 52, at the unit level. The route-level halves (a
-// 400 naming the field, nothing written) are in tests/daybreakDraftRoute.test.ts.
+// §3.4.4 first tests 51 and 52, at the unit level. Test 51's route-level half (a
+// 400 naming the field, nothing written) is in tests/daybreakDraftRoute.test.ts;
+// the route calls this validator, so 52 is checked here only.
 //
 // The contract is the member screen's reading (§3.4.3, "AS BUILT";
 // app/web/src/daybreak/daybreakView.ts), NOT the opaque-layer fixtures — three

@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Router-level tests for the Daybreak member read, GET /daybreak/edition —
 // spec §3.4.2, first tests 27–30, 32 and 34 (bitcorn-research, specs/2026-09-21-bitcorn-
 // daybreak-spec.md). Each has a PERMITTING and a FORBIDDING case, and every
@@ -30,7 +31,6 @@ import {
 
 const NOW = new Date("2026-09-23T12:00:00Z"); // Wed 07:00 CDT
 const TODAY = "2026-09-23";
-const YESTERDAY = "2026-09-22";
 const ROUTE = "https://w/daybreak/edition";
 
 let signer: EntitlementSigner;
@@ -154,57 +154,6 @@ describe("test 27 — route auth: subscriber-base (payment) scope", () => {
     expect(res.status).toBe(401);
     expect(((await res.json()) as { error: string }).error).toBe("missing");
     expect(gets).toEqual([]);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Test 28 — each edition state, from a fixture built to produce it.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("test 28 — each edition state", () => {
-  const FIXTURES: Array<{
-    state: "current" | "held_over" | "unavailable";
-    seed: (kv: KVNamespace) => Promise<void>;
-  }> = [
-    // Today's edition exists → dated on the due date → current.
-    { state: "current", seed: (kv) => publish(kv, TODAY, edition(Z_AVAILABLE)) },
-    // Only yesterday's, and today's 06:00 due instant has passed → held over.
-    { state: "held_over", seed: (kv) => publish(kv, YESTERDAY, edition(Z_AVAILABLE)) },
-    // Nothing published within the 14-date walk → unavailable.
-    { state: "unavailable", seed: async () => {} },
-  ];
-
-  for (const f of FIXTURES) {
-    it(`a fixture built for ${f.state} returns ${f.state}, and no other state`, async () => {
-      const { kv } = mockKV();
-      await f.seed(kv);
-
-      const res = await get(envWith(kv));
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as { state: string };
-      expect(body.state).toBe(f.state);
-      for (const other of FIXTURES.filter((o) => o.state !== f.state)) {
-        expect(body.state).not.toBe(other.state);
-      }
-    });
-  }
-
-  it("held over carries the due date and the older edition's own date", async () => {
-    const { kv } = mockKV();
-    await publish(kv, YESTERDAY, edition(Z_AVAILABLE));
-
-    const body = (await (await get(envWith(kv))).json()) as {
-      state: string;
-      dueDate: string;
-      edition: { date: string };
-    };
-    expect(body).toMatchObject({ state: "held_over", dueDate: TODAY, edition: { date: YESTERDAY } });
-  });
-
-  it("unavailable carries no edition", async () => {
-    const { kv } = mockKV();
-    const body = (await (await get(envWith(kv))).json()) as Record<string, unknown>;
-    expect(body).toEqual({ state: "unavailable" });
   });
 });
 

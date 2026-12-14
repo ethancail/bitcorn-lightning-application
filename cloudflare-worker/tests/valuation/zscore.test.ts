@@ -1,3 +1,4 @@
+// guards: money
 import { describe, expect, it } from "vitest";
 import { computeStats, toZScore, zScoreSeries } from "../../src/valuation/zscore";
 
