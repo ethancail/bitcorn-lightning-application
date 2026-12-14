@@ -19,13 +19,8 @@ app/api/src/autoBuy/alerts.krakenSeverity.test.ts
 app/api/src/autoBuy/alerts.test.ts
 app/api/src/autoBuy/coinbaseClient.productId.test.ts
 app/api/src/autoBuy/coinbaseClient.test.ts
-app/api/src/autoBuy/coinbaseProvider.test.ts
-app/api/src/autoBuy/credentials.labels.test.ts
-app/api/src/autoBuy/credentials.test.ts
 app/api/src/autoBuy/currency.test.ts
 app/api/src/autoBuy/exchangeBoundary.test.ts
-app/api/src/autoBuy/hold.test.ts
-app/api/src/autoBuy/krakenNonce.test.ts
 app/api/src/config/env.limits.test.ts
 app/api/src/config/env.loopMoney.test.ts
 app/api/src/config/env.timers.test.ts
@@ -45,10 +40,8 @@ app/api/src/index.crossSite.test.ts
 app/api/src/index.loopOutPreview.test.ts
 app/api/src/index.siweOrigin.test.ts
 app/api/src/memberAdvisor/advisorMinimum.test.ts
-app/api/src/memberAdvisor/channelClassifier.test.ts
 app/api/src/memberAdvisor/liquidityAdvisorRoutes.test.ts
 app/api/src/memberAdvisor/loopAlert.test.ts
-app/api/src/memberAdvisor/recommendationEngine.swapLimits.test.ts
 app/api/src/memberAdvisor/recommendationEngine.test.ts
 app/api/src/memberOpenChannel.gate.http.test.ts
 app/api/src/runtime.probe.test.ts

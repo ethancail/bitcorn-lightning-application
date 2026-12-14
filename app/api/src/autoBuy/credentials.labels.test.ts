@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // kraken-autobuy P2: the per-label key cache in credentials.ts (spec §2, D4).
 //
 // Suite D (credentials.test.ts) pins the Coinbase label and stays byte-unchanged;
