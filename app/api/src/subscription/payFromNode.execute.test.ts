@@ -1,3 +1,4 @@
+// guards: money, trust
 // executePayFromNode against a real (temp-file) database, with LND and the
 // treasury status mocked. Covers the pay-from-node guards (specs/2026-11-05-
 // pay-from-node-spec.md §2–§4, with the 2026-11-05 rulings): the echo, the

@@ -1,3 +1,4 @@
+// guards: trust
 // The treasury's token self-mint is the one timer-driven path that reaches this
 // API over HTTP: refreshLocalToken() on the treasury POSTs to
 // http://127.0.0.1:${PORTS.userApi}/api/subscription/token (tokenRefresh.ts).

@@ -1,3 +1,4 @@
+// guards: trust
 import { describe, it, expect } from "vitest";
 import { isAdminMemberQuery, ADMIN_QUERY_REJECTION } from "./adminQueryGuard";
 

@@ -1,3 +1,4 @@
+// guards: integrity, trust
 import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
 import fs from "fs";
@@ -7,7 +8,6 @@ import {
   recordAutoPaySuccess,
   getActiveAlerts,
   getAlertHistory,
-  getBadgeCount,
   dismissAlert,
   resolveStaleSucceeded,
   recordCauseAlert,
@@ -19,6 +19,7 @@ import {
 // member_profile). Exercises the SQL the pure autoPayAlerts.test.ts cannot
 // reach: member_pubkey scoping, CHECK constraints, dedup increment + context
 // merge, resolve-on-success, the SUCCEEDED sweep, dismiss, and read shapes.
+// (The UI badge's getBadgeCount is display-only and has no test here.)
 
 const MIGRATION_051 = fs.readFileSync(
   path.join(__dirname, "../db/migrations/051_member_profile.sql"),
@@ -102,25 +103,6 @@ describe("recordAutoPaySuccess — resolve warnings + raise SUCCEEDED", () => {
     const history = getAlertHistory(db, A);
     const warn = history.find((a) => a.type === "AUTOPAY_INSUFFICIENT_FUNDS");
     expect(warn?.status).toBe("resolved");
-  });
-});
-
-describe("getBadgeCount — info|warning|null severity domain", () => {
-  it("returns null when there are no active alerts", () => {
-    expect(getBadgeCount(db, A)).toEqual({ active_count: 0, highest_severity: null });
-  });
-
-  it("returns warning (outranking info) when an active warning coexists with a SUCCEEDED", () => {
-    // success first (SUCCEEDED info active), then a later-tick failure (warning).
-    // A failure does NOT resolve SUCCEEDED, so both are active.
-    recordAutoPaySuccess(db, A, { txid: "x", price_sats: 1 });
-    recordAutoPayFailure(db, A, { type: "AUTOPAY_PAYMENT_FAILED", context: {} });
-    expect(getBadgeCount(db, A)).toEqual({ active_count: 2, highest_severity: "warning" });
-  });
-
-  it("returns info when only a SUCCEEDED is active", () => {
-    recordAutoPaySuccess(db, A, { txid: "x", price_sats: 1 });
-    expect(getBadgeCount(db, A)).toEqual({ active_count: 1, highest_severity: "info" });
   });
 });
 

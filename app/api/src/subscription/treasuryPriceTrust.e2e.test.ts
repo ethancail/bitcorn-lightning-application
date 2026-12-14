@@ -1,3 +1,4 @@
+// guards: money, trust, protocol
 // treasury-price-trust, end to end through BOTH real ends (bitcorn-research
 // specs/2026-11-10-treasury-price-trust-spec.md §1–§3; controls C1, C2, C3,
 // C3b, C4 as the spec's mutations define them).

@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // C14 (the treasury-price-trust arc chat's addition, not in the spec): an
 // http:// api_url supplied by the WORKER is refused, and an http:// URL from
 // the node's own env is allowed (spec §3.5, ruling 2). Both directions, each
