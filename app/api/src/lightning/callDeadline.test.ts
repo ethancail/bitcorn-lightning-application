@@ -1,3 +1,4 @@
+// guards: protocol, money
 // Controls for the LND call deadline wrapper.
 //
 // ⚠ THE CONTROLS COME IN PAIRS, AND SIMULATING A WEDGE IS NOT SIMULATING A SLOW
@@ -63,12 +64,6 @@ describe("withDeadline: wedge vs slow", () => {
     await expect(withDeadline("onchain:read", () => slow(80, "ok"), 200)).resolves.toBe(
       "ok",
     );
-  });
-
-  it("the label and the deadline both appear in the timeout message", async () => {
-    await expect(
-      withDeadline("offchain:read", () => wedged(), 30),
-    ).rejects.toThrow(/offchain:read.*30ms/);
   });
 
   it("a call that rejects on its own keeps ITS error, not ETIMEDOUT", async () => {

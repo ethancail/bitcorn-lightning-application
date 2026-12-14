@@ -1,3 +1,4 @@
+// guards: integrity
 // Drive-mode P1 (spec P1 items 2 and 8; migrations 064–069): the sync loop
 // stores each channel's reserves, commitment fee, commitment type and in-flight
 // HTLC totals, so capacity is computed from lnd's real constraints rather than

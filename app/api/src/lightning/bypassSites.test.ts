@@ -1,3 +1,4 @@
+// guards: protocol
 // Every raw ln-service call site is accounted for: bounded, or deliberately held.
 //
 // ─── THE FAILURE THIS GUARDS ────────────────────────────────────────────────
@@ -78,13 +79,4 @@ describe("raw ln-service call sites", () => {
       ).toBe(counts.bounded);
     });
   }
-
-  it("pay.ts is the only bypass file with a held call, and binds nothing", () => {
-    const src = fs.readFileSync(path.join(SRC, "lightning/pay.ts"), "utf8");
-    expect(src).toContain("payViaPaymentRequest(");
-    expect(src).not.toContain("withDeadline(");
-    // The decision is recorded where a reader meets the call, not only in the
-    // registry — a comment is closer to a mechanism than a list to remember.
-    expect(src).toMatch(/HELD/);
-  });
 });

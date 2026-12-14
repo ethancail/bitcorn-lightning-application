@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the
 // treasury rebalance path (path C: executeLoopOut, which C1–C3 all reach) has
 // no ceiling echo, so its own checks are all that stand between a malformed
@@ -6,7 +7,9 @@
 //     sanity check on the quote never refused;
 //   LOOP_ROUTING_FEE_CAP_PPM="abc" → NaN: the probe passed any route, and the
 //     LoopOut request carried NaN routing ceilings (0 on the wire).
-// Each ⚠ case was red on that code.
+// Each ⚠ case was red on that code. The routing cap's env parse is pinned where
+// path C reads it, in loopOutPrechecks.env.test.ts (checkLoopOutRoutes), and
+// path C's over-cap refusal in rebalance-loop.ceilings.test.ts (D9).
 //
 // Isolation as rebalance-loop.ceilings.test.ts: LND, loopd and the ledger
 // writes are stubbed; the real executeLoopOut and pre-check module run.
@@ -115,24 +118,5 @@ describe("path C: LOOP_MAX_SWAP_FEE_PCT (default 15%)", () => {
     s.quote = quote(5_000);
     await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
     expect(s.executeLoopOutSwap).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("path C: LOOP_ROUTING_FEE_CAP_PPM (default 10,000 ppm)", () => {
-  it("⚠ \"abc\": a probed route over 1% is refused before loopd (route_fee_over_cap)", async () => {
-    const { executeLoopOut, LoopOutError } = await load({ LOOP_ROUTING_FEE_CAP_PPM: "abc" });
-    s.probe.mockImplementation(async (_pk: string, amt: number) => ({ routable: true, feeSat: amt === AMOUNT ? 5_001 : 1 }));
-    const err = await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT }).catch((e) => e);
-    expect(err).toBeInstanceOf(LoopOutError);
-    expect(err.code).toBe("route_fee_over_cap");
-    expect(s.executeLoopOutSwap).not.toHaveBeenCalled();
-  });
-
-  it("control: a configured 20,000 ppm lets the same route through, with 2% ceilings sent", async () => {
-    const { executeLoopOut } = await load({ LOOP_ROUTING_FEE_CAP_PPM: "20000" });
-    s.probe.mockImplementation(async (_pk: string, amt: number) => ({ routable: true, feeSat: amt === AMOUNT ? 5_001 : 1 }));
-    await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
-    expect(s.executeLoopOutSwap).toHaveBeenCalledTimes(1);
-    expect(s.routingFeeCeilingSat(AMOUNT)).toBe(10_000);
   });
 });

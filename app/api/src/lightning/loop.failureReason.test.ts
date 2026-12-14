@@ -1,3 +1,4 @@
+// guards: protocol
 // Drive-mode P1 item 9 (spec P1 item 9; D1.11; R18(11), R18(12)): listLoopSwaps
 // carries loopd's failure_reason (client.proto SwapStatus field 14, enum
 // FailureReason). The loader reads enums as strings, and with defaults on, a

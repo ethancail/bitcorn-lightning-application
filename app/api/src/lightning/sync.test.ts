@@ -1,3 +1,4 @@
+// guards: trust, protocol
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // deriveNodeRole is pure, but sync.ts's module graph is not: `../db` runs
