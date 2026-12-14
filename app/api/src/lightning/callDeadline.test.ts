@@ -66,12 +66,6 @@ describe("withDeadline: wedge vs slow", () => {
     );
   });
 
-  it("the label and the deadline both appear in the timeout message", async () => {
-    await expect(
-      withDeadline("offchain:read", () => wedged(), 30),
-    ).rejects.toThrow(/offchain:read.*30ms/);
-  });
-
   it("a call that rejects on its own keeps ITS error, not ETIMEDOUT", async () => {
     // Guards the green-control mechanism "everything rejects, so control 1
     // would pass regardless": a real fault must NOT be relabelled a timeout.

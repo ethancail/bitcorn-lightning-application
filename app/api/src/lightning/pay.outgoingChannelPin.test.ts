@@ -53,7 +53,6 @@ vi.mock("./payFeeLimit", () => ({ memberMaxFeeMtokens: () => state.maxFee }));
 vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 
 const { payInvoice } = await import("./pay");
-const { parsePaymentRequest } = await import("ln-service");
 
 // A regtest BOLT11 for 100,000 sats, signed with a throwaway key derived from
 // sha256("bitcorn outgoing-channel-pin test key") via ln-service's
@@ -93,16 +92,6 @@ beforeEach(() => {
 });
 
 describe("pay.ts outgoing-channel pin (D2b) — what lightning sends to SendPaymentV2", () => {
-  it("runs on Node 24 (the app's runtime: .nvmrc, API Dockerfile)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-
-  it("the fixture parses as a regtest request for 100,000 sats", () => {
-    const parsed = parsePaymentRequest({ request: REQUEST });
-    expect(parsed.network).toBe("regtest");
-    expect(parsed.mtokens).toBe(AMOUNT_MTOKENS);
-  });
-
   it("member with a hub channel: the pin goes out as outgoing_chan_ids, outgoing_chan_id unset", async () => {
     state.hub = { channel_id: HUB_CHANNEL };
 

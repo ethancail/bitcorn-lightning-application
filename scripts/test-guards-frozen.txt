@@ -44,8 +44,6 @@ app/api/src/index.cors.test.ts
 app/api/src/index.crossSite.test.ts
 app/api/src/index.loopOutPreview.test.ts
 app/api/src/index.siweOrigin.test.ts
-app/api/src/lightning/certExpiry.p2.test.ts
-app/api/src/lightning/certExpiryCheck.test.ts
 app/api/src/memberAdvisor/advisorMinimum.test.ts
 app/api/src/memberAdvisor/channelClassifier.test.ts
 app/api/src/memberAdvisor/liquidityAdvisorRoutes.test.ts

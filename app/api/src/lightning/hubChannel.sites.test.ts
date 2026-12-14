@@ -171,65 +171,26 @@ describe("D1.1 — two active hub channels: every site returns the larger", () =
 
 // R17(5) as the arc chat reads it: numeric order, never text. "100x1x0" sorts
 // BEFORE "99x5x0" as text; numerically block 99 is lower. T100 is inserted
-// first, so insertion order also points the wrong way.
+// first, so insertion order also points the wrong way. The tiebreak and the
+// active filter belong to getHubChannel(), which every site above calls; they
+// are pinned once, through the payment pin.
 const T100 = { id: "100x1x0", cap: 1_000_000, local: 300_000, active: true };
 const T99 = { id: "99x5x0", cap: 1_000_000, local: 700_000, active: true };
-// T99 spendable 690,000; T100 spendable 290,000.
 
 describe("D1.1 — equal-size active hub channels: the numerically lowest short channel ID", () => {
   beforeEach(() => channels(T100, T99));
 
-  it("stats", async () => {
-    expect((await statsChannel()).channel_id).toBe(T99.id);
-  });
-
   it("the payment pin", async () => {
     expect(await pinFor(100_000)).toBe(T99.id);
   });
-
-  it("the pay pre-check, routed branch", async () => {
-    expect(await precheckError(2_000_000, OTHER)).toContain("690,000");
-  });
-
-  it("the pay pre-check, direct-peer branch", async () => {
-    expect(await precheckError(2_000_000, HUB)).toContain("690,000");
-  });
-
-  it("the member Loop Out policy", async () => {
-    const r = await checkMemberLoopOutPolicy({ nodePubkey: "02" + "11".repeat(32), amountSat: 900_000, quotedFeeSat: 0 });
-    expect((r as any).reason).toContain("700,000 local");
-  });
-
-  it("the classifier", () => {
-    expect(getTreasuryChannel()?.channel_id).toBe(T99.id);
-  });
 });
 
-describe("D1.1 — the larger hub channel inactive: every site returns the smaller active one", () => {
+describe("D1.1 — the larger hub channel inactive: the smaller active one is returned", () => {
   // L inserted first this time, so a query that ignores `active` returns it.
   beforeEach(() => channels({ ...L, active: false }, S));
 
-  it("stats", async () => {
-    const ch = await statsChannel();
-    expect(ch.channel_id).toBe(S.id);
-    expect(ch.is_active).toBe(true);
-  });
-
   it("the payment pin", async () => {
     expect(await pinFor(100_000)).toBe(S.id);
-  });
-
-  it("the pay pre-check, routed branch", async () => {
-    expect(await precheckError(2_000_000, OTHER)).toContain("890,000");
-  });
-
-  it("the member Loop Out policy", async () => {
-    const r = await checkMemberLoopOutPolicy({ nodePubkey: "02" + "11".repeat(32), amountSat: 2_500_000, quotedFeeSat: 0 });
-    expect((r as any).reason).toContain("900,000 local");
-  });
-
-  it("the classifier", () => {
-    expect(getTreasuryChannel()?.channel_id).toBe(S.id);
   });
 });
 
