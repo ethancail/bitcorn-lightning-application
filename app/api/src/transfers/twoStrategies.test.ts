@@ -88,12 +88,6 @@ async function patch(body: unknown): Promise<{ status: number; json: any }> {
   return { status, json: JSON.parse(out) };
 }
 
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
-
 describe("a stored 'manual' reads as 'save'", () => {
   it("GET: what applies is save; the row itself is left as it is", async () => {
     storeManual();

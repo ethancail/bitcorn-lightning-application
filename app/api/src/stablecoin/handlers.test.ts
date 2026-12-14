@@ -100,18 +100,6 @@ describe("toSettlementRow — net derivation", () => {
       BigInt(row.amount_units_raw),
     );
   });
-
-  it("NON-DISCRIMINATING (documents today's feeBps=0 behavior only)", () => {
-    // At feeBps = 0 net == gross, so this test passes with the subtraction
-    // REMOVED. It is here to pin current production behavior, NOT as
-    // evidence the derivation works. Do not treat it as coverage.
-    const row = toSettlementRow(
-      evt({ amount_units: "1000000", fee_units: "0" }),
-      MINE,
-    );
-    expect(row.net_units_raw).toBe("1000000");
-    expect(row.net_units_raw).toBe(row.amount_units_raw);
-  });
 });
 
 describe("toSettlementRow — direction", () => {

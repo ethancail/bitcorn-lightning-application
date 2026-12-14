@@ -82,7 +82,8 @@ async function lastPaymentUsd(): Promise<number | null> {
 }
 
 describe("D1.4 — the rate's age and state, at the route", () => {
-  it("warm-up: the cache gets one successful Coinbase read", async () => {
+  // Warm-up: the cache gets one successful Coinbase read before the cases below.
+  beforeAll(async () => {
     coinbase.mode = "ok";
     await rate();
     await flush();

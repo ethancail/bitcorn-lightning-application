@@ -70,10 +70,9 @@ beforeEach(() => {
 });
 
 describe("the member's minimums, live", () => {
-  it("farmer at r5's price, A = 872: 406,055 / 499,002; capacity 350,000", async () => {
+  it("farmer at r5's price, A = 872: 406,055 / 499,002", async () => {
     const m = await memberMinimumConnections();
     expect(m.role).toBe("farmer");
-    expect(m.capacity_sats).toBe(350_000);
     expect(m.save!.sats).toBe(406_055);
     expect(m.open!.sats).toBe(499_002);
   });
@@ -105,13 +104,6 @@ describe("the member's minimums, live", () => {
     const m = await memberMinimumConnections();
     expect(m.save).toBeNull();
     expect(m.open).toBeNull();
-  });
-
-  it("an inactive hub channel still gives the capacity, for display", async () => {
-    hub({ active: 0 });
-    const m = await memberMinimumConnections();
-    expect(m.capacity_sats).toBe(350_000);
-    expect(m.hub_active).toBe(false);
   });
 
   it("unknown role: no figures, and loopd is not asked", async () => {

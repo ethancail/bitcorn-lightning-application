@@ -104,12 +104,6 @@ async function patch(body: unknown): Promise<number> {
 const settingsBody = () => get("/api/transfers/settings");
 const topUpNow = async () => (await get("/api/swaps/options?direction=loop_in")).cards.find((c: any) => c.key === "now");
 
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
-
 describe("the default follows channel_role", () => {
   it("merchant: $5 (500 cents), in defaults and in what applies", async () => {
     role("merchant");

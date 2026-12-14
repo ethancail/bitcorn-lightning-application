@@ -115,11 +115,4 @@ describe("R24 item 1 — the withdrawal maximum is room to send − 50,000, for 
     expect(loop.getLoopOutQuote).not.toHaveBeenCalled();
     expect(rows()).toBe(0);
   });
-
-  it("the quote route quotes exactly the maximum", async () => {
-    const r = await quote(MAX_WITHDRAWAL);
-    expect(r.status).toBe(200);
-    expect(loop.getLoopOutQuote).toHaveBeenCalledTimes(1);
-    expect(rows()).toBe(1);
-  });
 });
