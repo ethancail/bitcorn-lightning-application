@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// guards: integrity
 // polar-preflight.test.mjs — node:test suite for scripts/polar-preflight.mjs.
 //
 // Run the pinned Node 24 binary (.nvmrc) by its path, not whatever `node` is
