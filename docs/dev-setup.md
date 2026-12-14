@@ -483,7 +483,7 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 **The harness it expects.** Polar network 1 with the Step 1 nodes plus `External-Peer-1` and its Treasury channel (Steps A and B of the Loop Fidelity Layer below). That is five containers (`polar-n1-backend1`, `polar-n1-Treasury`, `polar-n1-Merchant1`, `polar-n1-Farmer1`, `polar-n1-External-Peer-1`) and three active Treasury channels, one to each other node, plus External-Peer-1's contact row on Treasury, tagged `external-peer` (Step C). The pre-flight does not check the contact row. Polar itself stays closed, because a running Polar can rewrite the compose file. Closing Polar has taken the network down on the OptiPlex, so after a setup window check `docker ps`, and bring the network back up without the GUI if it is down ([Resetting state](#resetting-state)).
 
-**The lock.** The whole gate runs with the slot's lock held by the gate's arc ([The harness lock](#the-harness-lock)): acquired with the go before the first pre-flight, released after the last, its one-line report pasted to the orchestrator and kept with the evidence.
+**The lock.** The whole gate runs with the slot's lock held by the gate's arc ([The harness lock](#the-harness-lock)): acquired with the go before phase 1, the install check, released after the last pre-flight, its one-line report pasted to the orchestrator and kept with the evidence. It is taken before the install because `npm ci` deletes and rewrites `node_modules` in the checkout it runs in, and a slot's processes run from the `node_modules` of the checkout that started them. So no gate may install into a checkout whose slot another gate holds.
 
 **The phases, in this order.**
 
@@ -497,7 +497,7 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 ### Install check
 
-Every gate proves its install is complete by outcome, right after `npm ci` in `app/api` and before the first pre-flight (Ethan's ruling, 2026-12-11). Run it from `app/api`, under the Node pinned in `.nvmrc` by its full path, never bare `node`: the shell's default can be Node 20.
+Every gate proves its install is complete by outcome, right after `npm ci` in `app/api` and before the first pre-flight (Ethan's ruling, 2026-12-11). The slot's lock is already held by then: `npm ci` runs under it (see **The lock**, above). Run it from `app/api`, under the Node pinned in `.nvmrc` by its full path, never bare `node`: the shell's default can be Node 20.
 
 ```bash
 v=$(cat ../../.nvmrc) && case $v in ''|*[!0-9.]*) false;; esac && "$HOME/.nvm/versions/node/v$v/bin/node" -e 'const D=require("better-sqlite3");console.log("sqlite",new D(":memory:").prepare("select sqlite_version() v").get().v)' && ./node_modules/.bin/esbuild --version
@@ -665,8 +665,9 @@ Pass and fail conditions, quoted from the spec, not paraphrased:
 
 Do not add, drop or soften a condition, and do not write your own.
 
-Slot lock: acquire slot <N> as <arc> with the go before the first pre-flight; release
-after the last; paste the release report (docs/dev-setup.md, "The harness lock").
+Slot lock: acquire slot <N> as <arc> with the go before phase 1 (the install check, so
+before npm ci); release after the last pre-flight; paste the release report
+(docs/dev-setup.md, "The harness lock").
 Backup target: <path>
 Evidence file, outside the repo: <path>
 Vault gate record: <investigations/ path>
