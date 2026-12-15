@@ -67,6 +67,9 @@
     "app/api/src/autoBuy/scheduler.krakenFailures.test.ts": [
       "app/api/src/db/migrations/**"
     ],
+    "app/api/src/autoBuy/scheduler.krakenUnknown.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
     "app/api/src/autoBuy/scheduler.krakenSnapshot.test.ts": [
       "app/api/src/db/migrations/**"
     ],
