@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1, R23(i) (D1.2's funder gap): room to send is NEVER above what
 // lnd will actually send, and at most 1,000 sats below it, for a member who
 // funded (initiated) the hub channel and for one who did not.

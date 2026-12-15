@@ -1,3 +1,4 @@
+// guards: protocol, trust
 // code-audit-2 S7: GET /api/coinbase/onramp-url no longer persists the onramp
 // URL. The URL carries the Coinbase sessionToken, and the row it was written
 // into (coinbase_onramp_sessions, migration 019) had no reader anywhere. The
@@ -28,7 +29,7 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
 vi.mock("./coinbase-onramp", () => ({ getCoinbaseSessionToken: vi.fn(async () => TOKEN) }));
 
 const { handleRequest } = await import("../index");
-// Migrations run from main(), not on import (see memberStatsCertExpiry.http.test.ts).
+// Migrations run from main(), behind index.ts's require.main guard, not on import.
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");

@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3: /api/node/balances reports the local balance of inactive
 // channels beside the active total, and leaves the active total (which the
 // treasury dashboard's total_sats reads) exactly as it was.

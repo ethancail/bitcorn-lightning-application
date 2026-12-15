@@ -1,3 +1,4 @@
+// guards: trust
 // API_LISTEN_HOST — the API's bind address, dev-safety R2
 // (vault: decisions/2026-11-13-dev-safety-rulings-r1-to-r5-keypair-log-by-network-api-listen-host-harness-lock.md).
 //

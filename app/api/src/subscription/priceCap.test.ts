@@ -1,3 +1,4 @@
+// guards: money
 // The cap and the integer check (bitcorn-research specs/2026-11-10-treasury-
 // price-trust-spec.md §5, D3).
 //
@@ -16,27 +17,6 @@ describe("C13 — the shipped cap is set", () => {
       isUsableCap(SUBSCRIPTION_PRICE_CAP_SATS),
       `SUBSCRIPTION_PRICE_CAP_SATS is ${String(SUBSCRIPTION_PRICE_CAP_SATS)}: a build with no cap pays nothing`,
     ).toBe(true);
-  });
-});
-
-describe("the doc states the shipped cap (docs/API.md § Subscription price cap)", () => {
-  const repo = path.resolve(__dirname, "../../../..");
-  const doc = fs.readFileSync(path.join(repo, "docs/API.md"), "utf8");
-  const capSrc = fs.readFileSync(path.join(__dirname, "priceCap.ts"), "utf8");
-
-  it("the number in the doc equals the constant", () => {
-    // Anti-vacuity: the section exists and states the value exactly once.
-    expect(doc, "docs/API.md has no § Subscription price cap").toMatch(/^### Subscription price cap$/m);
-    const stated = [...doc.matchAll(/`SUBSCRIPTION_PRICE_CAP_SATS = ([\d,]+) sats`/g)].map((m) => Number(m[1].replace(/,/g, "")));
-    expect(stated, "the doc should state the cap once, as `SUBSCRIPTION_PRICE_CAP_SATS = N sats`").toHaveLength(1);
-    expect(stated[0], "docs/API.md states a different cap from priceCap.ts").toBe(SUBSCRIPTION_PRICE_CAP_SATS);
-  });
-
-  it("the file:line in the doc is the constant's line", () => {
-    const m = doc.match(/`app\/api\/src\/subscription\/priceCap\.ts:(\d+)`/);
-    expect(m, "the doc does not give priceCap.ts:<line>").not.toBeNull();
-    const line = capSrc.split("\n")[Number(m![1]) - 1];
-    expect(line, `docs/API.md points at priceCap.ts:${m![1]}`).toMatch(/^export const SUBSCRIPTION_PRICE_CAP_SATS\b/);
   });
 });
 

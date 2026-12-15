@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 6 (spec P1 item 6; finding 5): the advisor's suggested
 // swap amounts are bounded by the EFFECTIVE limits — the stricter of loopd's
 // terms and Bitcorn's env limits, per direction — not by raw loopd terms, so

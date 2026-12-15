@@ -1,3 +1,4 @@
+// guards: money, protocol
 // code-audit-2, Loop and money-path env parses (the F02 follow-up), per site:
 // each value reaches ENV through the real config module. A malformed or
 // out-of-range value gives the default with a warning; unset or empty gives the
@@ -8,6 +9,10 @@
 // where 0 is a legitimate setting it is kept, not replaced.
 //
 // Ranges are Ethan's rulings of 2026-11-23 (R1–R5, LOOP_CONF_TARGET min 2).
+//
+// The parser's grammar (empty, signs, exponents, hex, separators, Infinity,
+// NaN) is tested once, in numberEnv.test.ts. Per site, "abc" is the proof that
+// the site goes through the guarded parser at all; the range rows stay per site.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -83,8 +88,8 @@ const SITES: Site[] = [
     valid: [["1", 1], ["12", 12]], invalid: ["0", "1.5"] },
 ];
 
-// Malformed for every site, whatever its range.
-const MALFORMED = ["abc", "-5", "Infinity", "NaN", "1e3", "0x10", "5_000"];
+// Malformed for every site, whatever its range: the wiring proof.
+const MALFORMED = ["abc"];
 
 const ORIGINAL = Object.fromEntries(SITES.map((s) => [s.env, process.env[s.env]]));
 
@@ -112,12 +117,6 @@ for (const s of SITES) {
   describe(`${s.env} → ENV.${s.key}`, () => {
     it(`unset → the default ${s.def}, no warning`, async () => {
       const { ENV, named } = await envWith(s.env, undefined);
-      expect(ENV[s.key]).toBe(s.def);
-      expect(named).toBe(0);
-    });
-
-    it(`empty → the default ${s.def}, not 0, no warning`, async () => {
-      const { ENV, named } = await envWith(s.env, "");
       expect(ENV[s.key]).toBe(s.def);
       expect(named).toBe(0);
     });

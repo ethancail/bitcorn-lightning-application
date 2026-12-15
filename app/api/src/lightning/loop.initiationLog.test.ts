@@ -1,3 +1,4 @@
+// guards: money
 // Ruling r (loop-fee-ceilings spec §1.6; done-when D25): at swap initiation
 // Bitcorn logs ONE line carrying the ceilings it sends loopd, amounts only, so
 // the post-deploy check has a Bitcorn-side record alongside loopd's own.

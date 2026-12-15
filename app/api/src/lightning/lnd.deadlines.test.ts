@@ -1,3 +1,4 @@
+// guards: protocol, money
 // The deadline as it actually reaches production, proven one level BELOW the
 // wrappers: ln-service is the mock, lnd.ts is the real code under test.
 //

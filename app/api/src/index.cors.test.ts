@@ -1,3 +1,4 @@
+// guards: trust
 // The private-origin CORS check, driven through the real exported
 // handleRequest. With no caller authentication on port 3101, this check is what
 // stops a page on someone else's site from reading the API and from passing the

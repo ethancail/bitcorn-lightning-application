@@ -1,3 +1,4 @@
+// guards: trust, money
 // The tier ladder → JWT scope mapping, pinned.
 //
 // WHY THIS FILE EXISTS: `scopeForTier` and `computeTier` had ZERO test coverage

@@ -1,3 +1,4 @@
+// guards: protocol, money
 // probeLoopOutPaymentRoute — the Loop Out sibling of probeRouteToLoopServer
 // (loop-fee-ceilings spec §3 Q5, §4 A and B). ln-service is the mock; lnd.ts is
 // the real code. Pins what the sibling's header claims about its divergence:

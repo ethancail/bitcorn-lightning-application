@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the member
 // Lightning payment fee limit's two env values. Before the fix, "abc" gave
 // NaN and BigInt(Math.round(NaN)) threw a RangeError, which stopped every

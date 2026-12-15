@@ -1,3 +1,4 @@
+// guards: trust
 // Lane classification and contact-name lookup against case-mixed `contacts`
 // rows — billing-pubkey-case arc (bitcorn-research
 // specs/2026-10-28-billing-pubkey-case-normalization-spec.md, DW-2, DW-3,

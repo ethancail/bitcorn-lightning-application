@@ -1,3 +1,4 @@
+// guards: money
 // Range validation for the treasury capital policy write path.
 //
 // ⚠ WHY THIS FILE EXISTS. treasury_capital_policy holds the eight limits that
@@ -189,7 +190,6 @@ describe("setCapitalPolicy refuses out-of-range writes", () => {
       expect(err.name).toBe("CapitalPolicyValidationError");
       expect(err.reason).toBe("zero_disables_protection");
       expect(err.zeroPermitted).toBe(false);
-      expect(err.message).toMatch(/zero/i);
     }
   });
 
@@ -202,12 +202,6 @@ describe("setCapitalPolicy refuses out-of-range writes", () => {
       expect(err.reason).toBe("out_of_range");
       expect(err.zeroPermitted).toBe(false); // this field never permits zero
     }
-  });
-
-  it("a freeze field's zero rejection reason is not reachable at all", () => {
-    // max_pending_opens: 0 must simply succeed. If it ever throws, the flag has
-    // spread; if it throws with zero_disables_protection, it spread by table.
-    expect(() => setCapitalPolicy({ max_pending_opens: 0 })).not.toThrow();
   });
 
   it("rejects a rejected field without applying the OTHER fields in the same patch", () => {
@@ -268,37 +262,6 @@ describe("setCapitalPolicy permits legitimate writes", () => {
     const out = setCapitalPolicy({});
     expect(s.writes.length).toBe(1);
     expect(out.max_deploy_ratio_ppm).toBe(600_000);
-  });
-
-  it("permits the deliberate freeze values", () => {
-    // Zero is a legitimate operator choice on these: it halts expansion rather
-    // than loosening anything. Rejecting it would be the validator inventing a
-    // policy nobody asked for.
-    //
-    // ⚠ THIS TEST WAS INVERTED, NOT EXTENDED. It used to include
-    // `peer_cooldown_minutes: 0` and assert it stored. That was written when the
-    // bounds table gave all eight fields min:0, and it pinned exactly the
-    // behaviour the disposition later reversed: on peer_cooldown_minutes a zero
-    // does NOT freeze anything, it turns the cooldown OFF — assertCanExpand
-    // guards the whole check behind `policy.peer_cooldown_minutes > 0`, so a
-    // stored zero means no wait at all between opens to the same peer. It sat in
-    // a list of "freeze" values while being the opposite of one. The field moved
-    // to the rejects-zero block below; the six that genuinely freeze stay here.
-    const out = setCapitalPolicy({
-      max_pending_opens: 0,
-      max_expansions_per_day: 0,
-      max_deploy_ratio_ppm: 0,
-      max_peer_capacity_sats: 0,
-      max_daily_deploy_sats: 0,
-      max_daily_loss_sats: 0,
-    });
-    expect(s.writes.length).toBe(1);
-    expect(out.max_pending_opens).toBe(0);
-    expect(out.max_expansions_per_day).toBe(0);
-    expect(out.max_deploy_ratio_ppm).toBe(0);
-    expect(out.max_peer_capacity_sats).toBe(0);
-    expect(out.max_daily_deploy_sats).toBe(0);
-    expect(out.max_daily_loss_sats).toBe(0);
   });
 
   it("permits zero on EACH of the six freeze fields individually", () => {

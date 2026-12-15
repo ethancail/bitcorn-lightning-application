@@ -1,3 +1,4 @@
+// guards: integrity
 // Pins scripts/treasury-read.sh check 3's replay rule to computeNewPaidThrough
 // (recredit-check ruling O5 (a), spec §8). The script runs only by hand, on the
 // treasury; no CI job runs scripts/. This test lives in app/api/src so

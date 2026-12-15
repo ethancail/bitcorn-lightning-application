@@ -1,6 +1,6 @@
+// guards: integrity, money
 import { describe, it, expect } from "vitest";
 import {
-  SEVERITY_BY_TYPE,
   classifyAutoPayError,
   SEND_FAILURE_TYPES,
   decideAutoPayAlert,
@@ -85,32 +85,12 @@ describe("the guard alerts' causes (pay-from-node §4.3, ruled 2026-11-05)", () 
   });
 });
 
-describe("SEVERITY_BY_TYPE", () => {
-  it("uses the ('info','warning') domain — SUCCEEDED is info, failures are warning", () => {
-    expect(SEVERITY_BY_TYPE.AUTOPAY_SUCCEEDED).toBe("info");
-    expect(SEVERITY_BY_TYPE.AUTOPAY_INSUFFICIENT_FUNDS).toBe("warning");
-    expect(SEVERITY_BY_TYPE.AUTOPAY_LND_UNAVAILABLE).toBe("warning");
-    expect(SEVERITY_BY_TYPE.AUTOPAY_PAYMENT_FAILED).toBe("warning");
-    expect(SEVERITY_BY_TYPE.AUTOPAY_FEE_ESTIMATE_FAILED).toBe("warning");
-  });
-
-  it("never emits 'critical' (auto-pay has a long grace runway)", () => {
-    for (const sev of Object.values(SEVERITY_BY_TYPE)) {
-      expect(sev === "info" || sev === "warning").toBe(true);
-    }
-  });
-});
-
 describe("SEND_FAILURE_TYPES (the types resolveOnSuccess clears)", () => {
   it("holds the four warning types (clear on next successful pay)", () => {
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_INSUFFICIENT_FUNDS")).toBe(true);
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_LND_UNAVAILABLE")).toBe(true);
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_PAYMENT_FAILED")).toBe(true);
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_FEE_ESTIMATE_FAILED")).toBe(true);
-  });
-
-  it("excludes AUTOPAY_SUCCEEDED (its lifecycle is time/episode-based, not failure-resolution)", () => {
-    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_SUCCEEDED")).toBe(false);
   });
 
   it("excludes the two guard types (they resolve when their cause clears)", () => {

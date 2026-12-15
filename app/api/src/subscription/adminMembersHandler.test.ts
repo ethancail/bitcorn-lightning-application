@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // Roster-union coverage for the admin Members list.
 //
 // WHY THIS FILE EXISTS: computeMembersListForTreasury had ZERO test

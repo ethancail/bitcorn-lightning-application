@@ -1,3 +1,4 @@
+// guards: trust, money, protocol
 // Membership-gating slice 2 — the treasury's channel gate (T4) and its alert
 // (T5).
 //
@@ -16,8 +17,12 @@
 // libraryError helper below). Whether
 // LND itself honours the stream is gate 1's to show, on Polar.
 //
-// ⚠ THE STRINGS ARE HARDCODED HERE, not imported: a test that imports the
-// constant it checks cannot notice the constant changing.
+// ⚠ THE ACCEPTOR TEXT IS HARDCODED HERE, not imported: a test that imports the
+// constant it checks cannot notice the constant changing. It is pinned as a
+// wire contract, not as copy: the member side (isAcceptorRefusal) recognises
+// the hub's refusal by finding this exact text inside LND's error, so a reword
+// on the treasury stops older members recognising it. The alert's own heading
+// and message are copy and are not pinned; its type is.
 
 import { EventEmitter } from "events";
 import fs from "fs";
@@ -34,13 +39,7 @@ process.env.TREASURY_PUBKEY = TREASURY;
 
 const R7_ACCEPTOR_TEXT =
   "Opening a channel to the BitCorn hub requires a paid membership. Pay your membership in the BitCorn app on your node, then try again.";
-const T5_HEADING = "Channel gate offline";
-const T5_MESSAGE =
-  "The hub isn't checking new channel requests. Opens from unpaid members will be accepted until it reconnects.";
-// S4 (Ethan, 2026-11-05): the message when the stream is open and the cause is
-// a recent predicate error.
-const T5_PREDICATE_ERROR_MESSAGE =
-  "The hub couldn't check a recent channel request and accepted it. Check the API logs.";
+const T5_TYPE = "CHANNEL_GATE_OFFLINE";
 const ACINQ = "03864ef025fde8fb587d989186ce6a4a186895ee44a926bfc370e2c366597a3f8f";
 
 type FakeStream = { lnd: unknown; emitter: EventEmitter; cancelled: boolean };
@@ -233,41 +232,9 @@ describe("R6 — a throwing predicate accepts the open and counts toward the ale
     expect(req.reject).not.toHaveBeenCalled();
     const health = { ...gate.getChannelAcceptorHealth(), applicable: true, stream_open: true };
     expect(health.last_predicate_error_at).toBe(now);
-    expect(gate.channelGateAlert(health, now + 59 * 60_000)?.heading).toBe(T5_HEADING);
-    expect(gate.channelGateAlert(health, now + 60 * 60_000)?.heading).toBe(T5_HEADING);
+    expect(gate.channelGateAlert(health, now + 59 * 60_000)?.type).toBe(T5_TYPE);
+    expect(gate.channelGateAlert(health, now + 60 * 60_000)?.type).toBe(T5_TYPE);
     expect(gate.channelGateAlert(health, now + 60 * 60_000 + 1)).toBeNull();
-  });
-});
-
-describe("S4 — the alert's message names its cause; heading and severity unchanged", () => {
-  const now = 1_790_000_000_000;
-  const recent = now - 10 * 60_000;
-
-  it("stream not open, no predicate error: the stream message", () => {
-    const a = gate.channelGateAlert({ applicable: true, stream_open: false, last_predicate_error_at: null }, now);
-    expect(a?.message).toBe(T5_MESSAGE);
-    expect(a?.heading).toBe(T5_HEADING);
-    expect(a?.severity).toBe("warning");
-  });
-
-  it("stream open, predicate error in the last hour: the predicate-error message", () => {
-    const a = gate.channelGateAlert({ applicable: true, stream_open: true, last_predicate_error_at: recent }, now);
-    expect(a?.message).toBe(T5_PREDICATE_ERROR_MESSAGE);
-    expect(a?.heading).toBe(T5_HEADING);
-    expect(a?.severity).toBe("warning");
-  });
-
-  it("both true: the stream message wins", () => {
-    const a = gate.channelGateAlert({ applicable: true, stream_open: false, last_predicate_error_at: recent }, now);
-    expect(a?.message).toBe(T5_MESSAGE);
-    expect(a?.heading).toBe(T5_HEADING);
-    expect(a?.severity).toBe("warning");
-  });
-
-  it("stream not open with a predicate error older than an hour: the stream message", () => {
-    const old = now - 60 * 60_000 - 1;
-    const a = gate.channelGateAlert({ applicable: true, stream_open: false, last_predicate_error_at: old }, now);
-    expect(a?.message).toBe(T5_MESSAGE);
   });
 });
 
@@ -388,9 +355,7 @@ describe("item B — re-subscribes on end, on error, and when the LND client is 
     h.streams[0].emitter.emit("end", {});
     const down = gate.getChannelAcceptorHealth();
     expect(down.stream_open).toBe(false);
-    const alert = gate.channelGateAlert(down, Date.now());
-    expect(alert?.heading).toBe(T5_HEADING);
-    expect(alert?.message).toBe(T5_MESSAGE);
+    expect(gate.channelGateAlert(down, Date.now())?.type).toBe(T5_TYPE);
     vi.advanceTimersByTime(gate.RESUBSCRIBE_DELAY_MS);
     expect(h.streams).toHaveLength(2);
     expect(gate.getChannelAcceptorHealth().stream_open).toBe(true);
@@ -402,7 +367,7 @@ describe("item B — re-subscribes on end, on error, and when the LND client is 
     gate.startChannelAcceptor(() => TREASURY);
     libraryError(h.streams[0], [503, "UnexpectedErrorInChannelAcceptor"]);
     expect(gate.getChannelAcceptorHealth().stream_open).toBe(false);
-    expect(gate.channelGateAlert(gate.getChannelAcceptorHealth(), Date.now())?.heading).toBe(T5_HEADING);
+    expect(gate.channelGateAlert(gate.getChannelAcceptorHealth(), Date.now())?.type).toBe(T5_TYPE);
     vi.advanceTimersByTime(gate.RESUBSCRIBE_DELAY_MS);
     expect(h.streams).toHaveLength(2);
     expect(gate.getChannelAcceptorHealth().stream_open).toBe(true);
@@ -435,7 +400,7 @@ describe("item B — re-subscribes on end, on error, and when the LND client is 
     h.lndThrows = true;
     gate.startChannelAcceptor(() => TREASURY);
     expect(h.streams).toHaveLength(0);
-    expect(gate.channelGateAlert(gate.getChannelAcceptorHealth(), Date.now())?.heading).toBe(T5_HEADING);
+    expect(gate.channelGateAlert(gate.getChannelAcceptorHealth(), Date.now())?.type).toBe(T5_TYPE);
     h.lndThrows = false;
     gate.superviseChannelAcceptor();
     expect(h.streams).toHaveLength(1);

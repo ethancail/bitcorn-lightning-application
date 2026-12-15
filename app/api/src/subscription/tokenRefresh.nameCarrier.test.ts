@@ -1,3 +1,4 @@
+// guards: protocol, trust, integrity
 // refreshLocalToken — the member side of the name carrier.
 //
 // Spec: bitcorn-research specs/2026-09-25-member-name-signed-transport-spec.md

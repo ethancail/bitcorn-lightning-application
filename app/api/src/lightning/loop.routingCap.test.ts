@@ -1,3 +1,4 @@
+// guards: money, protocol
 // D13: the two routing ceilings sent to loopd on LoopOut are the routing cap
 // (its own setting, default 1% = 10,000 ppm) applied separately to the swap
 // amount and to the prepay — not a reuse of max_swap_fee

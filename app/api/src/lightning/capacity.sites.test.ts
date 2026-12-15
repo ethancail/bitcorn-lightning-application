@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 2 (spec P1 item 2, §3.3; D1.2, D1.3; R18(4)):
 // one capacity computation —
 //   room to send    = local_balance  − local_reserve

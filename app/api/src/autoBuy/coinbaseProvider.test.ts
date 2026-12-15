@@ -1,3 +1,4 @@
+// guards: protocol, money
 // The Coinbase adapter (coinbaseProvider.ts), kraken-autobuy P1.
 //
 // P0's scheduler suites already pin most of the adapter's mapping through the

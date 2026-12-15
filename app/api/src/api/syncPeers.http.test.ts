@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Route-level tests for POST /api/contacts/sync-peers after the public-alias
 // change (bitcorn-research specs/2026-09-24-public-alias-refresh-spec.md §9,
 // decision D7).
