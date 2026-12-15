@@ -192,6 +192,34 @@ describe("farmer band — healthy at localPct <= 0.70", () => {
   });
 });
 
+// A healthy node is shown no money action, whether or not Loop is up: a dead
+// daemon must not turn healthy into manual_recovery.
+describe("healthy-band silence survives a dead daemon", () => {
+  it("a healthy farmer whose loopd is unreachable gets action none", () => {
+    const rec = computeRecommendation(
+      classification({
+        channelRole: "farmer",
+        capacitySat: 1_000_000,
+        memberLocalSat: 500_000, // 0.50
+      }),
+      loopDown("unreachable"),
+    );
+    expect(rec.action).toBe("none");
+  });
+
+  it("a healthy merchant whose Loop credentials are absent gets action none", () => {
+    const rec = computeRecommendation(
+      classification({
+        channelRole: "merchant",
+        capacitySat: 2_000_000,
+        memberLocalSat: 1_000_000, // 0.50
+      }),
+      loopDown("credentials_absent"),
+    );
+    expect(rec.action).toBe("none");
+  });
+});
+
 // ⚠ THE TWO PRE-EMPTION IDENTIFIERS ARE DIFFERENT PER ROLE, and they key off
 // OPPOSITE channel-state families: merchant `repeatedDepletion` wants
 // receive_heavy/receive_exhausted, farmer `repeatedFilling` wants
