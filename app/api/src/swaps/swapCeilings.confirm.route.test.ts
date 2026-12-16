@@ -1,3 +1,4 @@
+// guards: trust, money
 // D5 (loop-fee-ceilings spec §6, F4): the execute body echoes the quote's
 // ceilings and the confirmation hash covers them, on A (member Loop Out),
 // B (admin Loop Out) and D (member Loop In). A ceiling altered in the body

@@ -1,3 +1,4 @@
+// guards: protocol, integrity
 // kraken-autobuy P3: the Kraken nonce source (spec §3 P3 done-when "nonces
 // strictly increase", §4 "Nonce", Ethan's ruling K2).
 //

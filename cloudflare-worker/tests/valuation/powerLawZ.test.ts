@@ -1,3 +1,4 @@
+// guards: integrity
 // Oracle test for the Daybreak Corn-Bitcoin power-law Z (src/valuation/powerLawZ.ts).
 //
 // WHAT MAKES THIS AN ORACLE TEST. The expected values are not ours: every row in

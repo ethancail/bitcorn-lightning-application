@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P3 (R40(5); R18(9)): a completed swap's fee is stored in dollars
 // as of completion — swap_requests.actual_fee_usd_cents — ONLY when the
 // cached rate is fresh. Stale or no rate: NULL, so the record shows sats and

@@ -1,3 +1,4 @@
+// guards: protocol, money
 // F8: autoloop is detected and switched off, whoever set it
 // (loop-fee-ceilings spec §4 "Every site", F8; ruling (a); B11; B12; ruling 2).
 //

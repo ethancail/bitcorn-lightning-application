@@ -1,3 +1,4 @@
+// guards: money
 // R50(4), ruled R59(1) [RELAYED — drive-mode arc chat, 2026-11-12]: the
 // per-transfer fee limit is ONE dollar figure; the percent is removed from
 // the code and the API. The API's half of this check, and the proofs that a
@@ -21,12 +22,6 @@ function walk(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
-
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
 
 describe("no fee percent in app/web/src (R59(1))", () => {
   it("no file names it", () => {

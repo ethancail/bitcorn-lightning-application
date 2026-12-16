@@ -1,3 +1,4 @@
+// guards: trust, money
 // pay-from-node's confirmation entry (2026-11-05 D1): the echo and the two
 // acknowledgements are hashed, so a confirmation computed for one body does
 // not authorise a body that adds an acknowledgement or moves the echo.

@@ -1,7 +1,11 @@
+// guards: money
 // code-audit-2 F02, per site: each of the six limits reaches ENV through the
 // real config module. A malformed value gives the default, and a correct value
 // is not swallowed by the fallback (the half that proves the knob works — see
 // syncTiming.test.ts on a parseInt fallback that could never be reached).
+// The parser's grammar (empty, signs and the rest) is tested once, in
+// numberEnv.test.ts. "0" stays here per site: it is what shows each limit is
+// wired to the positive rule, where 0 would refuse everything it limits.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -40,17 +44,9 @@ for (const s of SITES) {
       expect((await envWith(s.env, undefined))[s.key]).toBe(s.def);
     });
 
-    it(`empty → the default ${s.def}, not 0`, async () => {
-      expect((await envWith(s.env, ""))[s.key]).toBe(s.def);
-    });
-
-    it(`"abc" → the default ${s.def}, not NaN`, async () => {
+    it(`"abc" → the default ${s.def}, not NaN; "0" → the default, not 0`, async () => {
       expect((await envWith(s.env, "abc"))[s.key]).toBe(s.def);
-    });
-
-    it(`"0" and "-5" → the default ${s.def}`, async () => {
       expect((await envWith(s.env, "0"))[s.key]).toBe(s.def);
-      expect((await envWith(s.env, "-5"))[s.key]).toBe(s.def);
     });
 
     it(`a correct value "123" reaches ENV`, async () => {

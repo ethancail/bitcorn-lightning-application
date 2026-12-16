@@ -1,9 +1,11 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the
 // numberEnv core and its wrappers. F02's semantics, extended to ranges and
 // decimals: unset or empty → the default, silently; anything outside the
 // grammar or the range → the default, with one warning; never NaN, Infinity,
-// or a value outside the range. positiveIntEnv.test.ts still pins the
-// positiveIntEnv wrapper unchanged.
+// or a value outside the range. positiveIntEnv (F02's wrapper, the money
+// limits' parser) has its own describe below: 0 is refused, unlike
+// nonNegativeIntEnv.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -74,6 +76,15 @@ describe("the grammar: no sign, exponent, hex, separator, word or trailing junk"
   });
 });
 
+describe("positiveIntEnv — 0 is refused; a positive whole number passes", () => {
+  it("\"0\" → the default, with a warning", () => {
+    expect(parse((r) => positiveIntEnv(NAME, 9, r), "0", 9)).toEqual({ value: 9, warnings: 1 });
+  });
+  it.each([["1", 1], ["200000000", 200_000_000]])("%s → %s, no warning", (raw, want) => {
+    expect(parse((r) => positiveIntEnv(NAME, 9, r), raw, 9)).toEqual({ value: want, warnings: 0 });
+  });
+});
+
 describe("nonNegativeIntEnv — 0 is a value, not a fallback", () => {
   it.each([["0", 0], ["1", 1], ["007", 7], ["50000", 50_000]])("%s → %s, no warning", (raw, want) => {
     expect(parse((r) => nonNegativeIntEnv(NAME, 9, r), raw, 9)).toEqual({ value: want, warnings: 0 });
@@ -81,10 +92,6 @@ describe("nonNegativeIntEnv — 0 is a value, not a fallback", () => {
 });
 
 describe(`timerMsEnv — [${TIMER_MS_MIN}, ${TIMER_MS_MAX}]: Node turns anything outside into a 1 ms delay`, () => {
-  it("the range is the ruled one (R3)", () => {
-    expect(TIMER_MS_MIN).toBe(1000);
-    expect(TIMER_MS_MAX).toBe(2_147_483_647);
-  });
   it.each([["1000", 1000], ["60000", 60_000], ["2147483647", 2_147_483_647]])("%s → %s", (raw, want) => {
     expect(parse((r) => timerMsEnv(NAME, 60_000, r), raw, 60_000)).toEqual({ value: want, warnings: 0 });
   });

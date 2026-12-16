@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // Withdraw's and Top Up's option cards under R59 [RELAYED — drive-mode arc
 // chat, 2026-11-12]:
 //   R59(2) no price: a card is NOT flagged over the limit (the server sends
@@ -5,15 +6,13 @@
 //          fee shows carries ONE neutral sentence, "Can't check this against
 //          your fee limit right now: the bitcoin price isn't available.", and
 //          its fee still shows, in sats. No "Allow it this once" lock.
-//   R59(4) the reason line names the strategy as the page does: "Move
-//          sooner" / merchant "Top up sooner" (was "Keep room open").
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
 import type { SwapOptions } from "../api/client";
-import { OptionCards, reasonText, NO_PRICE_LIMIT_SENTENCE } from "./OptionCards";
+import { OptionCards, NO_PRICE_LIMIT_SENTENCE } from "./OptionCards";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -49,12 +48,6 @@ async function show(options: SwapOptions, usd: number | null) {
 const card = (k: string) => host.querySelector(`[data-testid="option-card-${k}"]`)!;
 const unchecked = () => [...host.querySelectorAll('[data-testid="limit-unchecked"]')];
 
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
-
 describe("R59(2): no price", () => {
   it("the sentence, verbatim", () => {
     expect(NO_PRICE_LIMIT_SENTENCE).toBe("Can't check this against your fee limit right now: the bitcoin price isn't available.");
@@ -65,7 +58,6 @@ describe("R59(2): no price", () => {
     expect(unchecked().length).toBe(1);
     expect(card("now").contains(unchecked()[0])).toBe(true);
     expect(unchecked()[0].textContent).toBe(NO_PRICE_LIMIT_SENTENCE);
-    expect(unchecked()[0].closest(".warn-mark"), "neutral: no warning mark").toBeNull();
     expect(card("now").textContent).toContain("3,300 sats");
     expect(host.querySelector('[data-testid="over-limit"]')).toBeNull();
     expect(host.textContent).not.toContain("Allow it this once");
@@ -84,17 +76,3 @@ describe("R59(2): no price", () => {
   });
 });
 
-// R59(4) gave the name; Ethan's "recs" 2026-11-12 (1) dropped the "which…"
-// clause, which only repeated the name.
-describe("R59(4): the strategy's name in the reason line", () => {
-  it("farmer: Move sooner", () => {
-    expect(reasonText("keep_room_open", true)).toBe("You're on Move sooner.");
-  });
-  it("merchant: Top up sooner", () => {
-    expect(reasonText("keep_room_open", false)).toBe("You're on Top up sooner.");
-  });
-  it("no 'Keep room open' left in any reason", () => {
-    const reasons = ["room_low", "fees_low", "fees_high", "over_fee_limit", "bigger_share", "keep_room_open", "plenty_ready", "enough_ready", "wallet_low"] as const;
-    for (const r of reasons) for (const f of [true, false]) expect(reasonText(r, f)).not.toContain("Keep room open");
-  });
-});

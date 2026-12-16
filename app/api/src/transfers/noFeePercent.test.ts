@@ -1,3 +1,4 @@
+// guards: money
 // R50(4), ruled by R59(1) [RELAYED — drive-mode arc chat, 2026-11-12]: the
 // per-transfer fee limit is ONE dollar figure (R48). The percent limit is
 // REMOVED from code and API; the fee_limit_pct_bps column (migration 076)
@@ -130,12 +131,6 @@ async function patch(body: unknown): Promise<{ status: number; json: any }> {
 }
 
 const nowCard = (b: any) => b.cards.find((c: any) => c.key === "now");
-
-describe("runtime", () => {
-  it("runs on Node 24 (the pinned runtime)", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-});
 
 describe("(a) a stored 1 bp percent changes nothing", () => {
   it("the Withdraw card: inside a $50 limit, not flagged (1 bp of 531,600 would be 53 sats)", async () => {

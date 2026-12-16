@@ -41,9 +41,16 @@ interface Props {
   // autobuy_config.sweep_day_of_week (0=Sunday, UTC) — passed from StrategyTab's
   // status payload. Optional: when absent, the delivery line omits the sweep date.
   sweepDayOfWeek?: number;
+  /**
+   * kraken-unknown-outcome F-G: is the withdrawal address approved right now
+   * (autobuy_config.withdraw_address_whitelisted_at set)? The sweep runs only
+   * when it is, so while it is not (a withdrawals pause, a provider switch) no
+   * "→ node" date is promised. Absent reads as approved, the old behaviour.
+   */
+  withdrawalsOpen?: boolean;
 }
 
-export default function HistoryTable({ sweepDayOfWeek }: Props) {
+export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }: Props) {
   const [rows, setRows] = useState<AutoBuyRun[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -73,6 +80,12 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
       // and the length from the API's hold end (P6, D-P6-2).
       const len = runHoldLabel(r);
       const holdName = `${exchangeName(r.provider)} ${len ? `${len} ` : ""}hold`;
+      if (!withdrawalsOpen) {
+        return {
+          text: `hold ends ${holdStr} · then waits: withdrawals paused`,
+          full: `${holdName} ends ${new Date(holdEnd * 1000).toLocaleString()}. Withdrawals are paused, so this BTC goes to your node once they resume.`,
+        };
+      }
       if (sweepDayOfWeek == null) {
         return {
           text: `hold ends ${holdStr}`,
@@ -86,6 +99,12 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
       };
     }
     if (r.status === "sweep_assigned") {
+      if (!withdrawalsOpen) {
+        return {
+          text: "waiting: withdrawals paused",
+          full: "Hold elapsed. Withdrawals are paused, so this BTC goes to your node once they resume.",
+        };
+      }
       if (sweepDayOfWeek == null) return null;
       const sweep = nextSweepDateUtc(Math.floor(Date.now() / 1000), sweepDayOfWeek);
       return {
@@ -109,6 +128,8 @@ export default function HistoryTable({ sweepDayOfWeek }: Props) {
           >
             <option value="">All statuses</option>
             <option value="scheduled">Scheduled</option>
+            {/* kraken-unknown-outcome: a buy whose outcome is unknown, being looked up. */}
+            <option value="buy_outcome_unknown">Checking</option>
             <option value="buy_placed">Buy placed</option>
             <option value="buy_filled">Filled</option>
             <option value="awaiting_withdraw_hold">Awaiting hold</option>
@@ -223,6 +244,7 @@ function formatTs(sec: number | null | undefined): string {
 function StatusBadge({ status }: { status: string }) {
   const STYLES: Record<string, { label: string; cls: string }> = {
     scheduled:               { label: "NEXT",              cls: "badge-blue" },
+    buy_outcome_unknown:     { label: "CHECKING",          cls: "badge-amber" },
     buy_placed:              { label: "PLACED",            cls: "badge-blue" },
     buy_filled:              { label: "FILLED",            cls: "badge-green" },
     awaiting_withdraw_hold:  { label: "AWAITING-WITHDRAW", cls: "badge-amber" },

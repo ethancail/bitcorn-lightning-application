@@ -1,3 +1,4 @@
+// guards: protocol
 // Control for the test-network guard (./networkGuard.ts, loaded by
 // vitest.config.ts setupFiles before this file). Fails if an outbound request
 // gets through, and — anti-vacuity — if the guard blocks what it must allow.

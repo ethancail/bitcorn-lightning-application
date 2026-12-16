@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // Coverage for the fee preview's known-vs-zero distinction.
 //
 // THE VACUOUS-GREEN TRAP THIS AVOIDS: at feeBps = 0, a "known" preview and an

@@ -1,3 +1,4 @@
+// guards: integrity
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PENDING_CHANGED_EVENT,

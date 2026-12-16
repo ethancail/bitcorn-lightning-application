@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// guards: trust
 // lock-age-check.test.mjs: node:test suite for scripts/lock-age-check.mjs.
 //
 //   node --test scripts/lock-age-check.test.mjs

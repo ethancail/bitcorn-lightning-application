@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3 (R26(1), Ethan's go R39): the fee phase of POST
 // /api/swaps/loop-out/quote no longer counts the new quote's own row against
 // the daily limit. With 2,000,000 already withdrawn today, a second 2,000,000

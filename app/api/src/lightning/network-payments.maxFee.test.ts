@@ -1,3 +1,4 @@
+// guards: money, protocol
 // Drive-mode P1 item 4 (spec P1 item 4, §3.3; D1.5, D1.6; R15(7), R18(7),
 // R18(8); confirmed by R20): every MEMBER Lightning payment carries a fee
 // limit of 10 sats + 1% of the amount —

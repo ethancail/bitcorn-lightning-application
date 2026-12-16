@@ -82,7 +82,7 @@ import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision } from "./autoBuy/scheduler";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
 import {
@@ -4168,8 +4168,10 @@ async function dispatchRequest(
   // DRAIN GUARD: refused while any run or sweep is in flight on the current
   // provider, so one sweep never mixes exchanges (ruling S1) and every in-flight
   // row is finished by the adapter that started it. In flight = a run that is
-  // buy_placed, buy_filled, awaiting_withdraw_hold, sweep_assigned or
-  // withdraw_placed, or a sweep that is placed or awaiting_approval (D-P4-4).
+  // buy_placed, buy_filled, awaiting_withdraw_hold, sweep_assigned,
+  // withdraw_placed or buy_outcome_unknown (its order may exist on the current
+  // exchange: kraken-unknown-outcome, 2026-12-14), or a sweep that is placed or
+  // awaiting_approval (D-P4-4).
   //
   // A switch PAUSES Auto-Buy and clears withdraw_address_whitelisted_at: the
   // address stays, but its approval on the old exchange says nothing about the
@@ -4204,7 +4206,7 @@ async function dispatchRequest(
         const inFlight = db.prepare(
           `SELECT
              (SELECT COUNT(*) FROM autobuy_runs WHERE status IN
-                ('buy_placed','buy_filled','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')) AS runs,
+                ('buy_placed','buy_filled','awaiting_withdraw_hold','sweep_assigned','withdraw_placed','buy_outcome_unknown')) AS runs,
              (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('placed','awaiting_approval')) AS sweeps`,
         ).get() as { runs: number; sweeps: number };
         if (inFlight.runs > 0 || inFlight.sweeps > 0) {
@@ -4263,12 +4265,19 @@ async function dispatchRequest(
       res.end(JSON.stringify({ error: err?.message }));
       return;
     }
-    // Force next_run_at to now so the next-tick check passes; then run a tick
-    // immediately. Still respects caps + credential gates. The scheduler's
-    // in-process re-entrancy guard (runTick's tickInFlight flag) prevents
-    // overlap with the 15-min interval tick.
+    // Make the scheduled buy due now, then run a tick immediately. Still
+    // respects caps + credential gates. kraken-unknown-outcome F-C: refused
+    // (409) while Auto-Buy is not enabled, while a tick is running, or while a
+    // buy's outcome is unknown, and in each case the cursor is left alone:
+    // moving it while a buy is held keyed a new client order id, so the held
+    // order was never looked up and a second was placed (G1).
     try {
-      db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(Math.floor(Date.now() / 1000));
+      const refusal = prepareExecuteNow(db);
+      if (refusal) {
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: refusal }));
+        return;
+      }
       await runTick(db);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
@@ -4318,12 +4327,13 @@ async function dispatchRequest(
           res.end(JSON.stringify(result));
           return;
         }
+        // buy_outcome_unknown (2026-12-14) gets 409 as Execute Now's does.
         // amount_changed is the replay-ish case and gets 409; every other
         // refusal is a precondition the member can act on, so 409 would
         // misdescribe it. 503 for a dependency that is simply not answering.
         // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
-          result.code === "amount_changed" ? 409
+          result.code === "amount_changed" || result.code === "buy_outcome_unknown" ? 409
           : result.code === "not_entitled" ? 403
           : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
@@ -4747,7 +4757,7 @@ async function dispatchRequest(
       // the hold depends on the provider, so the web never computes it.
       const next = (db.prepare(
         `SELECT id, scheduled_for, ${RUN_DECISION_SELECT}, intended_buy_usd, status, filled_at, provider
-         FROM autobuy_runs WHERE status IN ('scheduled','buy_placed','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')
+         FROM autobuy_runs WHERE status IN ('scheduled','buy_outcome_unknown','buy_placed','awaiting_withdraw_hold','sweep_assigned','withdraw_placed')
          ORDER BY scheduled_for ASC LIMIT 10`,
       ).all() as Array<{ provider: string; filled_at: number | null }>).map(withHoldEnd);
       const recent = (db.prepare(
@@ -4805,6 +4815,14 @@ async function dispatchRequest(
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
+          // F-E: the auto-pause threshold the web names (env-driven); null
+          // when it is not configured (unset or <= 0 reads as no threshold).
+          failure_pause_threshold:
+            Number.isFinite(ENV.autoBuyFailurePauseThreshold) && ENV.autoBuyFailurePauseThreshold > 0
+              ? ENV.autoBuyFailurePauseThreshold
+              : null,
+          // F-G: a buy's outcome is unknown and is being looked up.
+          buy_outcome_unknown: hasHeldBuy(db),
           paused_reason: cfg.paused_reason,
           last_run_at: cfg.last_run_at,
           next_run_at: cfg.next_run_at,
@@ -4827,6 +4845,10 @@ async function dispatchRequest(
           connected_at: krakenCreds.connected_at,
           last_verified_at: krakenCreds.last_verified_at,
           address_matched: krakenCreds.withdraw_address_id !== null,
+          // F-F: matched AND approved for the scheduler and the sweep. A
+          // withdrawals pause (kraken_no_withdraw_methods) or a provider switch
+          // clears the whitelist while the address ids stay.
+          address_whitelisted: krakenCreds.withdraw_address_id !== null && cfg?.withdraw_address_whitelisted_at != null,
         } : null,
         balance_snapshot: balanceSnapshot,
         funds,

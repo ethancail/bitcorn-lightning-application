@@ -1,3 +1,4 @@
+// guards: trust
 // The cross-site mutation guard in handleRequest, driven through the real
 // exported handler.
 //
@@ -319,6 +320,8 @@ describe.each(CAPITAL)("POST %s", (url, counter) => {
   });
 
   it("bodiless application/json reaches the primitive (permitting control: the counter can see a run)", async () => {
+    // execute-now refuses (409) unless Auto-Buy is enabled (kraken-unknown-outcome F-C).
+    db.prepare(`UPDATE autobuy_config SET enabled = 1 WHERE id = 1`).run();
     const r = await call("POST", url, { "content-type": "application/json" });
     expect(r.status).toBe(200);
     expect(probe[counter]).toBe(1);

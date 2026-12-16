@@ -1,3 +1,4 @@
+// guards: money
 // Route-level coverage for forwarded_fees on GET /api/member/stats: the 24h
 // and 30d windows.
 //

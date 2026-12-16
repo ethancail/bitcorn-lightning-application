@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // Router-level scope test for the Coinbase Onramp route, POST / (src/index.ts,
 // the "SUBSCRIBER-BASE endpoints" section).
 //

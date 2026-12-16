@@ -1,8 +1,8 @@
+// guards: money
 // Drive-mode P3, item 5 (BACKLOG §2, owned by drive-mode): Top Up's "more than
 // your connection can take" check uses ROOM TO RECEIVE — the most the
 // connection can take in — not local balance + amount against capacity, which
-// counts the reserves, commitment fee and anchors as room. The copy says
-// "connection", not "channel" (R14 / the P2 terms).
+// counts the reserves, commitment fee and anchors as room.
 //
 // Harness: RefillChannel.rule.test.tsx's.
 
@@ -94,10 +94,5 @@ describe("P3 — Top Up's 'can take' check reads room to receive", () => {
   it("amount within room to receive: no warning", async () => {
     await mountWith(700_000);
     expect(text()).not.toContain(WARNING);
-  });
-
-  it("the copy says connection, never channel", async () => {
-    await mountWith(60_000);
-    expect(text()).not.toContain("more than your channel can hold");
   });
 });

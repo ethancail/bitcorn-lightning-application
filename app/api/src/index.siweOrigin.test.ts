@@ -1,3 +1,4 @@
+// guards: trust
 // SIWE sign-in domain = the PAGE's origin, not the API's host (code-audit-2).
 //
 // THE DEFECT THIS PINS: the challenge named the Host header the API was

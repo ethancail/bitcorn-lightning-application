@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 8 (spec P1 item 8; D1.10): Top Up's warning and its
 // maximum come from the one rule the server states (/api/swaps/limits →
 // loop_in.onchain_floor_sats, available_now_sats), not from the page's own

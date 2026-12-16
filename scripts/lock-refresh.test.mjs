@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+// guards: trust
 // lock-refresh.test.mjs: node:test suite for the pure parts of
 // scripts/lock-refresh.mjs: the Step A manifest strip, the computation of L,
 // the exact-spec arguments, the cut-off, and the allowlist gate on --exception.

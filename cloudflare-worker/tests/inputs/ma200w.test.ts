@@ -1,3 +1,4 @@
+// guards: money
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ma200w } from "../../src/valuation/inputs/ma200w";
 import { BTC_PRICE_HISTORY_KV_KEY } from "../../src/valuation/inputs/priceHistory";
@@ -30,11 +31,6 @@ describe("ma200w adapter", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  it("uses key 'ma_200w' and source 'derived'", () => {
-    expect(ma200w.key).toBe("ma_200w");
-    expect(ma200w.source).toBe("derived");
   });
 
   it("returns empty history if price history has < 1400 days", async () => {

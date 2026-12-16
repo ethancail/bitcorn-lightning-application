@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 follow-up (R24 item 1): the most a member can withdraw is the
 // hub channel's ROOM TO SEND — capacity.ts's headroom-aware figure (R23(i)) —
 // less the 50,000 swap-only buffer (SWAP_MEMBER_ROUTING_BUFFER_SAT), never
@@ -113,12 +114,5 @@ describe("R24 item 1 — the withdrawal maximum is room to send − 50,000, for 
     expect(r.body).toMatchObject({ error: "policy_violation", code: "insufficient_treasury_channel" });
     expect(loop.getLoopOutQuote).not.toHaveBeenCalled();
     expect(rows()).toBe(0);
-  });
-
-  it("the quote route quotes exactly the maximum", async () => {
-    const r = await quote(MAX_WITHDRAWAL);
-    expect(r.status).toBe(200);
-    expect(loop.getLoopOutQuote).toHaveBeenCalledTimes(1);
-    expect(rows()).toBe(1);
   });
 });

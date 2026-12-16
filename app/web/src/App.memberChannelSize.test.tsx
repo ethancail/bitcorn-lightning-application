@@ -1,10 +1,14 @@
+// guards: money
 // Drive-mode P3 (R40(2); R16(6), R17(3)): on a MEMBER's My Channels page, the
 // hub channel is "Too small" only below the one formula's minimum for the
 // member's strategy, and "Recommended" names that size — not a fixed
-// 2,000,000 with 5,000,000 recommended. The treasury's branch is unchanged.
+// 2,000,000 with 5,000,000 recommended.
 //
-// Harness: App.channelRemote.test.tsx's (the REAL App; the API client and
-// RailScope stubbed; fetch stubbed for the page's raw /api/channels read).
+// app-test-cull W1 (2026-12-09): the treasury-branch read check and the
+// slice-2 "coming soon" copy check were cut.
+//
+// Harness: the REAL App; the API client and RailScope stubbed; fetch stubbed
+// for the page's raw /api/channels read.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -47,7 +51,6 @@ vi.mock("./stablecoin/RailScope", () => ({
 }));
 
 const TREASURY = "02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca";
-const MEMBER_PEER = "02" + "c".repeat(64);
 let channels: unknown[] = [];
 
 const settings = (strategy: string) => ({
@@ -121,32 +124,5 @@ describe("a member's hub channel is measured against the formula's size", () => 
     stub.getTransferSettings.mockResolvedValue(settings("open"));
     await channelsPage("member", [{ peer: TREASURY, capacity: 450_000 }]);
     expect(text()).toContain("Upgrade recommended → 499,002 sats");
-  });
-});
-
-describe("the treasury's branch is unchanged", () => {
-  it("the treasury node never reads the member's transfer settings", async () => {
-    await channelsPage("treasury", [{ peer: MEMBER_PEER, capacity: 500_000 }]);
-    expect(stub.getTransferSettings).not.toHaveBeenCalled();
-  });
-});
-
-// member-first-run-ui slice 2 (rulings relayed 2026-11-16): the upgrade form is
-// gone from My Channels until Ethan decides who pays. A too-small hub channel
-// keeps its flag; the expanded hint says the bigger connection is coming soon,
-// with no button and no "open a larger channel" advice.
-describe("slice 2 — My Channels: no upgrade button, \"coming soon\" instead", () => {
-  it("a too-small member channel, hint expanded: the line shows, the button and the old advice don't", async () => {
-    await channelsPage("member", [{ peer: TREASURY, capacity: 400_000 }]);
-    expect(text()).toContain("Too small");
-    const hint = [...host!.querySelectorAll("span")].find((s) => s.textContent?.startsWith("Upgrade recommended"));
-    expect(hint, "the upgrade hint renders").toBeDefined();
-    await act(async () => { hint!.parentElement!.click(); });
-    // Expanded: the panel's own row proves the click landed.
-    expect(text()).toContain("Recommended: 406,055 sats");
-    expect(text()).toContain("Making your connection bigger is coming soon.");
-    const buttons = [...host!.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());
-    expect(buttons.filter((b) => /Upgrade Treasury Channel/.test(b))).toEqual([]);
-    expect(text()).not.toContain("Open a larger channel");
   });
 });

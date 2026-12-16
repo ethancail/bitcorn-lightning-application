@@ -1,12 +1,14 @@
+// guards: protocol
 // Route-level coverage for node_update_notice on GET /api/member/stats
 // (node-version-alert, R4). The field carries the API-written member line, or
-// null: before the first read, and on a node whose LND is current.
+// null: before the first read, and on a node whose LND is current. The line's
+// wording is member copy and is not pinned here; its presence is.
 //
 // The value is the sync loop's in-memory read (lightning/lndVersion.ts), so it
 // needs no LND at request time — the LND-fault case below pins that.
 //
-// Harness: memberStatsCertExpiry.http.test.ts's (scratch DB, scratch LND dir
-// with the committed cert fixture, the two live reads mocked).
+// Harness: a scratch DB, a scratch LND dir with the committed cert fixture,
+// and the route's two live reads mocked.
 
 import fs from "fs";
 import os from "os";
@@ -53,10 +55,6 @@ const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { recordLndVersion, resetLndVersionForTests } = await import("../lightning/lndVersion");
 
-const RULED_MEMBER_TEXT =
-  "Your Lightning Node app is out of date, and part of it has stopped working. " +
-  "Update it in your Umbrel's App Store, and update Bitcoin Node and Electrs too if you have them.";
-
 async function stats(): Promise<{ status: number | null; body: any }> {
   let status: number | null = null;
   let raw = "";
@@ -80,11 +78,11 @@ afterAll(() => {
 });
 
 describe("GET /api/member/stats carries node_update_notice", () => {
-  it("an LND below 0.21.2 → the ruled member line", async () => {
+  it("an LND below 0.21.2 → the notice is present", async () => {
     recordLndVersion("0.20.0-beta commit=v0.20.0-beta");
     const r = await stats();
     expect(r.status).toBe(200);
-    expect(r.body.node_update_notice).toBe(RULED_MEMBER_TEXT);
+    expect(r.body.node_update_notice).not.toBeNull();
   });
 
   it("a current LND → null", async () => {
@@ -107,6 +105,6 @@ describe("GET /api/member/stats carries node_update_notice", () => {
     const r = await stats();
     expect(r.status).toBe(200);
     expect(r.body.lnd_live_read_ok).toBe(false);
-    expect(r.body.node_update_notice).toBe(RULED_MEMBER_TEXT);
+    expect(r.body.node_update_notice).not.toBeNull();
   });
 });

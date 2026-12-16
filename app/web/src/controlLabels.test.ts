@@ -1,36 +1,51 @@
-// Control labels (PR 2): every form control in app/web/src has an accessible
-// name — aria-label, aria-labelledby, a <label htmlFor> pointing at its id, or
-// an enclosing <label>.
+// guards: consent-text
+// Control labels, narrowed (app-test-cull ruling 10, 2026-12-09): every money
+// and consent control in app/web/src has an accessible name — a non-empty
+// aria-label, aria-labelledby, a <label htmlFor> pointing at its id, or an
+// enclosing <label>. A member using a screen reader must be told which field
+// takes the amount, the fee, the typed confirmation or the agreement. Other
+// controls (search boxes, filters, appearance) are out of scope.
 //
-// A SOURCE SCAN, deliberately: most controls sit behind API state that a render
-// test would have to stub page by page. The scan reads each .tsx file's JSX
-// text, so a new unnamed <input>, <select> or <textarea> anywhere fails here,
-// named by file:line.
-//
-// OWNERS' LIST: a control in a file PR 2 may not edit. It is listed for its
-// owner, unedited (PR 2 ruling 6), and pinned by exact count — so the day it
-// is fixed, this list must shrink with it.
-//   - pages/DaybreakEditor.tsx — the edition textarea. Daybreak's file.
-// (components/valuation/DayForm.tsx's metric input was the other entry; the
-// file was deleted with the valuation-input feature, powerlaw-dca 10/12.)
+// A SOURCE SCAN, deliberately: most of these controls sit behind API state that
+// a render test would have to stub page by page. Each control is found in its
+// file by its value binding, not its label, so removing a label fails the
+// naming check, and moving or renaming a control fails the "found exactly once"
+// check until the list below is updated.
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const SRC = __dirname;
 
-const OWNERS_LIST: Record<string, number> = {
-  "pages/DaybreakEditor.tsx": 1,
-};
-
-function tsxFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return tsxFiles(p);
-    return p.endsWith(".tsx") && !p.includes(".test.") ? [p] : [];
-  });
-}
+/** The money and consent controls: file, a marker unique to its opening tag, and what it takes. */
+const CONTROLS: Array<{ file: string; marker: string; what: string }> = [
+  { file: "App.tsx", marker: "onValueChange(id", what: "treasury capital policy figure" },
+  { file: "App.tsx", marker: "value={closeTyped}", what: "close-channel type-to-confirm" },
+  { file: "App.tsx", marker: "value={capacity > 0", what: "treasury open-channel capacity" },
+  { file: "components/AutoPaySection.tsx", marker: "auto.toggle(", what: "auto-pay switch" },
+  { file: "components/Choice.tsx", marker: 'className="choice-input"', what: "fee option radio" },
+  { file: "components/OptionCards.tsx", marker: "checked={allowOnce}", what: "allow a fee over the limit once" },
+  { file: "components/actionConfirm/ActionConfirmModal.tsx", marker: "value={typed}", what: "type-to-confirm" },
+  { file: "components/autoBuy/StrategyTab.tsx", marker: "value={baseUnit}", what: "Auto-Buy amount" },
+  { file: "components/firstRun/ConnectToHub.tsx", marker: "s.setCapacityFromInput(", what: "hub channel size" },
+  { file: "components/BitcornNamePanel.tsx", marker: 'className="identity-input"', what: "Bitcorn name to publish" },
+  { file: "components/ProfilePanel.tsx", marker: 'className="identity-input"', what: "public alias to publish" },
+  { file: "pages/AutomaticTransfers.tsx", marker: 'inputMode="decimal"', what: "transfer fee and volume limits" },
+  { file: "pages/Payments.tsx", marker: "value={sats > 0", what: "amount to receive" },
+  { file: "pages/Payments.tsx", marker: "value={bolt11}", what: "payment request to pay" },
+  { file: "pages/RefillChannel.tsx", marker: "value={amount > 0", what: "top-up amount" },
+  { file: "pages/SwapOperations.tsx", marker: "value={value > 0", what: "swap amount" },
+  { file: "pages/SwapOperations.tsx", marker: "value={destinationAddress}", what: "swap destination address" },
+  { file: "pages/SwapOperations.tsx", marker: "checked={destVerified}", what: "destination address verified" },
+  { file: "pages/SwapOperations.tsx", marker: "value={typedAmount}", what: "swap type-to-confirm amount" },
+  { file: "pages/WithdrawBitcoin.tsx", marker: "value={amount > 0", what: "withdrawal amount" },
+  { file: "pages/WithdrawBitcoin.tsx", marker: "checked={allowOnce}", what: "allow a fee over the limit once" },
+  { file: "pages/Wizard.tsx", marker: "feeRatePpm:", what: "base fee rate" },
+  { file: "pages/Wizard.tsx", marker: "value={data[f.key]}", what: "capital policy guardrail" },
+  { file: "stablecoin/components/SettlementForm.tsx", marker: "value={recipient}", what: "settlement recipient" },
+  { file: "stablecoin/components/SettlementForm.tsx", marker: "value={amount}", what: "settlement amount" },
+];
 
 /** The attribute text of a JSX opening tag starting at `from`: up to the first
  *  `>` at brace depth 0 that is not the `>` of an arrow `=>`. */
@@ -45,55 +60,46 @@ function openingTag(src: string, from: number): string {
   throw new Error(`unterminated tag at ${from}`);
 }
 
-type Site = { file: string; line: number; tag: string };
+type Site = { line: number; tag: string; named: boolean };
 
-function unnamedControls(): Site[] {
+/** Every <input>, <select> or <textarea> in `src` whose opening tag contains `marker`. */
+function sitesOf(src: string, marker: string): Site[] {
+  const htmlFor = new Set([...src.matchAll(/htmlFor=["{]`?"?([\w-]+)/g)].map((m) => m[1]));
   const out: Site[] = [];
-  for (const path of tsxFiles(SRC)) {
-    const src = readFileSync(path, "utf8");
-    const htmlFor = new Set([...src.matchAll(/htmlFor=["{]`?"?([\w-]+)/g)].map((m) => m[1]));
-    for (const m of src.matchAll(/<(input|select|textarea)\b/g)) {
-      const tag = openingTag(src, m.index!);
-      const type = /\btype=["{]"?(\w+)/.exec(tag)?.[1];
-      if (type === "hidden" || type === "submit" || type === "button") continue;
-      if (/\baria-label(ledby)?=/.test(tag)) continue;
-      const id = /\bid=["{]"?([\w-]+)/.exec(tag)?.[1];
-      if (id && htmlFor.has(id)) continue;
-      const before = src.slice(0, m.index);
-      if (before.lastIndexOf("<label") > before.lastIndexOf("</label>")) continue;
-      out.push({ file: relative(SRC, path), line: before.split("\n").length, tag: m[1] });
-    }
+  for (const m of src.matchAll(/<(input|select|textarea)\b/g)) {
+    const tag = openingTag(src, m.index!);
+    if (!tag.includes(marker)) continue;
+    const before = src.slice(0, m.index);
+    const id = /\bid=["{]"?([\w-]+)/.exec(tag)?.[1];
+    const named =
+      /\baria-label(ledby)?=(?!""|\{""\}|\{''\})/.test(tag) ||
+      (id !== undefined && htmlFor.has(id)) ||
+      before.lastIndexOf("<label") > before.lastIndexOf("</label>");
+    out.push({ line: before.split("\n").length, tag: m[1], named });
   }
   return out;
 }
 
-describe("every form control has an accessible name", () => {
-  const sites = unnamedControls();
+describe("every money and consent control has an accessible name", () => {
+  const found = CONTROLS.map((c) => ({ ...c, sites: sitesOf(readFileSync(join(SRC, c.file), "utf8"), c.marker) }));
 
-  it("the scan reads real controls (it is not vacuous)", () => {
-    const all = tsxFiles(SRC).reduce((n, p) => n + (readFileSync(p, "utf8").match(/<(input|select|textarea)\b/g)?.length ?? 0), 0);
-    expect(all).toBeGreaterThan(40);
+  it("each listed control is found exactly once (the list is not stale)", () => {
+    const off = found.filter((c) => c.sites.length !== 1).map((c) => `${c.file} [${c.marker}] ${c.what}: ${c.sites.length} found`);
+    expect(off).toEqual([]);
   });
 
-  it("no unnamed control outside the owners' list", () => {
-    const outside = sites.filter((s) => !(s.file in OWNERS_LIST)).map((s) => `${s.file}:${s.line} <${s.tag}>`);
-    expect(outside).toEqual([]);
+  it("each listed control is named", () => {
+    const unnamed = found.flatMap((c) =>
+      c.sites.filter((s) => !s.named).map((s) => `${c.file}:${s.line} <${s.tag}> ${c.what}`),
+    );
+    expect(unnamed).toEqual([]);
   });
 
-  it("the owners' list is exact — it shrinks when an owner fixes theirs", () => {
-    const counts: Record<string, number> = {};
-    for (const s of sites) if (s.file in OWNERS_LIST) counts[s.file] = (counts[s.file] ?? 0) + 1;
-    expect(counts).toEqual(OWNERS_LIST);
-  });
-
-  it("no aria-label is empty", () => {
-    const empty: string[] = [];
-    for (const path of tsxFiles(SRC)) {
-      const src = readFileSync(path, "utf8");
-      for (const m of src.matchAll(/aria-label=(""|\{""\}|\{''\})/g)) {
-        empty.push(`${relative(SRC, path)}:${src.slice(0, m.index).split("\n").length}`);
-      }
-    }
-    expect(empty).toEqual([]);
+  it("anti-vacuity: the naming check refuses an unnamed, an empty-label and an unlabelled-id control", () => {
+    expect(sitesOf('<input value={amt} />', "value={amt}")[0].named).toBe(false);
+    expect(sitesOf('<input aria-label="" value={amt} />', "value={amt}")[0].named).toBe(false);
+    expect(sitesOf('<input id="a" value={amt} />', "value={amt}")[0].named).toBe(false);
+    expect(sitesOf('<label htmlFor="a">Amount</label><input id="a" value={amt} />', "value={amt}")[0].named).toBe(true);
+    expect(sitesOf('<label>Amount <input value={amt} /></label>', "value={amt}")[0].named).toBe(true);
   });
 });

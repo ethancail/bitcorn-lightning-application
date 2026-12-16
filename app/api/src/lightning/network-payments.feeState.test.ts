@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 5 (spec P1 item 5; D1.7; finding 4): a payment's fee
 // state is derived from its status, with no schema change — fee_sats stays
 // NOT NULL DEFAULT 0 (migration 022), so 0 alone cannot tell "no fee" from

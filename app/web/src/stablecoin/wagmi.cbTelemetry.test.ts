@@ -1,3 +1,4 @@
+// guards: protocol
 // Coinbase wallet-SDK telemetry must be OFF (ruled 2026-11-23, code-audit-2
 // "Coinbase wallet-SDK telemetry off").
 //

@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P3 (R40(8); R15(5)): the read-only fee sampler and "calm".
 //   - at most one sample per 10 minutes; samples older than 8 days dropped;
 //     a failed read stores nothing

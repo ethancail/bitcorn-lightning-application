@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P1 item 7 (spec P1 item 7; D1.9): the member Loop Out policy runs
 // BEFORE any quote — a refused amount creates no swap_requests row and asks
 // loopd for nothing. The policy splits like Loop In's: a pre-quote phase (no

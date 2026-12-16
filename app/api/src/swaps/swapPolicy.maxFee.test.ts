@@ -1,3 +1,4 @@
+// guards: money
 // D18 (loop-fee-ceilings spec §9; B6, item 29): the member `max_fee_sat` is
 // removed. A quote request carrying it gets the same policy result as one
 // without it.

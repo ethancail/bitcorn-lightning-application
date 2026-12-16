@@ -1,3 +1,4 @@
+// guards: protocol
 import { describe, it, expect } from "vitest";
 import { is402SubscriptionDenied, extract402Payload } from "./subscription402";
 

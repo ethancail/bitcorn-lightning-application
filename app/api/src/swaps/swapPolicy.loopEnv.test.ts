@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the swap
 // policy's env-driven guards still enforce when their value is malformed, and
 // an empty value does not zero them. Before the fix each was Number(v ?? d):

@@ -1,3 +1,4 @@
+// guards: integrity
 // Migration controls for 055/056 (member_profile.bitcorn_name +
 // bitcorn_name_set_at) — spec 2026-09-23-member-name-prompt §4, §9.5.
 //
@@ -25,6 +26,9 @@
 // transaction that rolls back whole before the swallow marks it applied
 // (migrate.transaction.test.ts). (d) holds either way: its b pre-exists for a
 // reason other than a part-applied file, which the transaction cannot undo.
+//
+// §9.5(b), a second run is a no-op, is tested for every migration at once in
+// migrate.transaction.test.ts T6.
 
 import fs from "fs";
 import os from "os";
@@ -90,16 +94,6 @@ describe("055/056 through the real runner", () => {
     expect(cols).toContain("bitcorn_name");
     expect(cols).toContain("bitcorn_name_set_at");
     expect(applied(db)).toEqual(expect.arrayContaining([F055, F056]));
-  });
-
-  it("(b) a second run is a no-op: no error, same columns, same migrations rows", async () => {
-    const { runMigrations, db } = await loadRunner();
-    runMigrations();
-    const colsBefore = columns(db, "member_profile");
-    const rowsBefore = applied(db);
-    expect(() => runMigrations()).not.toThrow();
-    expect(columns(db, "member_profile")).toEqual(colsBefore);
-    expect(applied(db)).toEqual(rowsBefore);
   });
 
   it("(c) column present but no migrations row: the swallow fires, the file is marked applied, the column is there", async () => {

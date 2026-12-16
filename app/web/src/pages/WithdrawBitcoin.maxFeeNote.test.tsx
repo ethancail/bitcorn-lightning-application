@@ -1,3 +1,4 @@
+// guards: consent-text
 // R25 (drive-mode P1, Withdraw edge, option (c)): the maximum Withdraw offers
 // is available_now_sats, the pre-quote acceptance point. The swap's fees are
 // not in it, so a withdrawal of exactly that amount is refused once the quote

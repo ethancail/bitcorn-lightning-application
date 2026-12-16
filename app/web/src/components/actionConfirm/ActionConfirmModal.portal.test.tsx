@@ -1,3 +1,4 @@
+// guards: trust
 // Ruling ll (Polar gate 1, L5): the confirmation modal was clipped by its card.
 //
 // Mechanism: Refill and Withdraw render the modal inside `.panel.fade-in`.
@@ -11,8 +12,8 @@
 //
 // jsdom has no layout, so the clip itself cannot be observed here; what is
 // asserted is the property that removes it (the dialog is not inside the card)
-// and the structure that keeps a tall card's title and buttons on screen: the
-// card is capped at the viewport and only its middle scrolls.
+// and the structure that keeps a tall card's title and buttons on screen: they
+// sit outside the card's scrolling region.
 //
 // Harness: react-dom/client createRoot inside act(), no Testing Library (the
 // identifiers.guard.test.tsx idiom).
@@ -23,7 +24,6 @@ import { act } from "react-dom/test-utils";
 import React, { useEffect } from "react";
 import ActionConfirmModal, { useActionConfirm } from "./ActionConfirmModal";
 import { summarizeLoopIn, summarizeLoopOut, type ActionSummary } from "./confirmAction";
-import { declsFor } from "../../styleRules.testutil";
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -86,28 +86,9 @@ describe("ruling ll: the confirm modal renders outside the page's card", () => {
       expect(buttonNamed("Cancel")).toBeDefined();
     });
   }
-
-  it("the portal goes when the modal closes", async () => {
-    const { dialog } = await openInCard(CASES[0][1]);
-    expect(dialog).not.toBeNull();
-    await act(async () => { buttonNamed("Cancel")!.click(); });
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
 });
 
 describe("ruling ll: a tall card scrolls inside the viewport", () => {
-  it("the overlay is fixed to the viewport", () => {
-    expect(declsFor(".dialog-overlay")).toMatchObject({ position: "fixed", inset: "0" });
-  });
-
-  it("the confirm card is capped at the viewport; only its middle scrolls", () => {
-    expect(declsFor(".action-confirm-card")).toMatchObject({
-      display: "flex", "flex-direction": "column", overflow: "hidden",
-    });
-    expect(declsFor(".action-confirm-card")["max-height"]).toMatch(/^calc\(100d?vh - \d+px\)$/);
-    expect(declsFor(".action-confirm-scroll")).toMatchObject({ "overflow-y": "auto", "min-height": "0" });
-  });
-
   for (const [name, summary] of CASES) {
     it(`${name}: the title and both buttons sit outside the scrolling region`, async () => {
       const { dialog } = await openInCard(summary);

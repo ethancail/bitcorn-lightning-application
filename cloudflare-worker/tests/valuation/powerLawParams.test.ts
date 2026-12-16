@@ -1,3 +1,4 @@
+// guards: integrity
 // Fail-closed contract of the Daybreak power-law params loader
 // (src/valuation/powerLawParams.ts).
 //

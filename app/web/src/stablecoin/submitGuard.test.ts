@@ -1,3 +1,4 @@
+// guards: trust, money, protocol
 // Coverage for the settlement form's pre-flight chain, especially the
 // subscription entitlement guard.
 //

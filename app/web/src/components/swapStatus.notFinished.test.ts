@@ -1,3 +1,4 @@
+// guards: consent-text
 // drive-mode P2, R33 finding 9: a temporary Loop failure is not final — loopd
 // sets it so the swap is NOT abandoned, and a restart picks it up
 // (loopout.go:398-405, loopin.go:566-571; looprpc/client.proto:690-693). The
@@ -8,10 +9,9 @@ import { describe, it, expect } from "vitest";
 import { memberSwapBadge, statusBadge } from "./swapStatus";
 
 describe("memberSwapBadge", () => {
-  it("failed + FAILURE_REASON_TEMPORARY → \"Not finished\", not red", () => {
+  it("failed + FAILURE_REASON_TEMPORARY → \"Not finished\", not \"Failed\"", () => {
     const b = memberSwapBadge("failed", "FAILURE_REASON_TEMPORARY");
     expect(b.label).toBe("Not finished");
-    expect(b.cls).toBe("badge-amber");
   });
 
   it("any other failure stays \"Failed\"", () => {

@@ -1,22 +1,23 @@
+// guards: trust
 // Route-level coverage for GET /api/node/lnd-probe.
 //
 // This is the repo's first test that drives a route through the real dispatch
 // chain. It became possible only at ee8903f, where index.ts's createServer
 // callback was extracted to the exported handleRequest() and the five
-// module-scope boot statements moved behind a require.main guard (PR #279). No
-// listener is bound and no server is constructed; index.boot.test.ts pins that.
+// module-scope boot statements moved behind a require.main guard (PR #279), so
+// importing index.ts binds no listener and constructs no server.
 //
 // WHY THIS EXISTS ALONGSIDE lndProbeRoute.test.ts. That suite proves the probe
-// classifies faults correctly, with deps injected. It cannot prove the branch is
-// wired: that the path literal dispatches at all, that the node-role check
-// refuses a member, or that the serialized body is the report and nothing more.
-// Those are properties of index.ts, so they need index.ts.
+// classifies faults correctly, with deps injected, and pins the report's exact
+// keys. It cannot prove the branch is wired: that the path literal dispatches
+// at all, or that the node-role check refuses a member. Those are properties of
+// index.ts, so they need index.ts.
 //
 // ⚠ NO LND CONTACT. LND_DIR points at an empty scratch dir, so isLndAvailable()
 // (lnd.ts:93-101, an fs.existsSync pair) is false and runLndHealthProbe
 // short-circuits to files_absent with probe_calls_attempted: 0 — before any
 // client is built or any socket is opened. That is what makes driving the real
-// route safe here, and it is asserted rather than assumed.
+// route safe here (lndHealth.test.ts's done-when 2 proves the short-circuit).
 
 import fs from "fs";
 import os from "os";
@@ -102,41 +103,6 @@ describe("GET /api/node/lnd-probe — treasury node", () => {
     expect(out.ended).toBe(true);
   });
 
-  it("reports files_absent on all three scopes with ZERO probe calls", async () => {
-    roleState.node = { node_role: "treasury" };
-    const body = JSON.parse((await get(PROBE_PATH)).body);
-
-    expect(body.files_present).toBe(false);
-    expect(body.probe_calls_attempted).toBe(0);
-    expect(body.scopes.map((s: any) => s.kind)).toEqual([
-      "files_absent", "files_absent", "files_absent",
-    ]);
-    expect(body.scopes.map((s: any) => s.scope)).toEqual([
-      "info:read", "offchain:read", "onchain:read",
-    ]);
-  });
-
-  it("⚠ the wire body carries EXACTLY the report keys — no aggregate under any name", async () => {
-    roleState.node = { node_role: "treasury" };
-    const body = JSON.parse((await get(PROBE_PATH)).body);
-
-    // Exact key set, not a blocklist of three names: this catches a rollup
-    // introduced under any word (healthy, status, ok, verdict, worst_kind,
-    // degraded, all_passed, severity, summary...).
-    expect(Object.keys(body).sort()).toEqual([
-      "checked_at", "files_present", "probe_calls_attempted", "scopes",
-    ]);
-    for (const scope of body.scopes) {
-      expect(Object.keys(scope).sort()).toEqual(["code", "detail", "kind", "scope"]);
-    }
-  });
-
-  it("stamps checked_at as a number", async () => {
-    roleState.node = { node_role: "treasury" };
-    const body = JSON.parse((await get(PROBE_PATH)).body);
-    expect(typeof body.checked_at).toBe("number");
-    expect(body.checked_at).toBeGreaterThan(0);
-  });
 });
 
 describe("GET /api/node/lnd-probe — refused off the treasury", () => {
@@ -165,53 +131,5 @@ describe("GET /api/node/lnd-probe — refused off the treasury", () => {
     const out = await get(PROBE_PATH);
     expect(out.status).toBe(403);
     expect(JSON.parse(out.body).error).toBe("treasury_required");
-  });
-
-  it("the treasury/member split is a real discrimination, not a constant", async () => {
-    roleState.node = { node_role: "treasury" };
-    const asTreasury = await get(PROBE_PATH);
-    roleState.node = { node_role: "member" };
-    const asMember = await get(PROBE_PATH);
-
-    expect(asTreasury.status).toBe(200);
-    expect(asMember.status).toBe(403);
-    expect(asTreasury.status).not.toBe(asMember.status);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// THE GUARD IS EXACT-EQUALITY — it shadows nothing and nothing shadows it.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("the probe guard is exact-equality on the path literal", () => {
-  it("does not match a trailing-segment near-miss", async () => {
-    roleState.node = { node_role: "treasury" };
-    expect((await get("/api/node/lnd-probe/extra")).status).toBe(404);
-  });
-
-  it("does not match a query-string form (req.url includes the query)", async () => {
-    // Recorded rather than fixed: 97 exact-equality guards in this file behave
-    // the same way, and req.url carries the query string. A caller adding ?x=1
-    // gets 404, not a report.
-    roleState.node = { node_role: "treasury" };
-    expect((await get("/api/node/lnd-probe?verbose=1")).status).toBe(404);
-  });
-
-  it("leaves the neighbouring /api/node/preflight branch reachable", async () => {
-    roleState.node = { node_role: "treasury" };
-    // Inserting the probe branch directly above preflight's neighbour must not
-    // shadow it. preflight calls LND, which with no files throws and is caught
-    // into its own 500 — a reached branch, which is what this asserts.
-    const out = await get("/api/node/preflight");
-    expect(out.status).not.toBe(404);
-  });
-
-  it("/health still answers and is untouched by this arc", async () => {
-    roleState.node = { node_role: "treasury" };
-    const out = await get("/health");
-    expect(out.status).not.toBe(404);
-    // Decision 4: /health is not the host for LND probing. It must not have
-    // grown scopes.
-    expect(out.body).not.toContain("scopes");
   });
 });

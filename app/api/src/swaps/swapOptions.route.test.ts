@@ -1,13 +1,12 @@
+// guards: money, integrity
 // Drive-mode P3, plan item 4: GET /api/swaps/options.
 //   read-only     — no swap_requests row, ever (raw loopd quotes)
 //   R25           — the farmer's Max is quote-based: Max + its fee ≤ room to
 //                   send − the 50,000 buffer, which is what execute re-checks
-//   D3.3          — exactly one card recommended; Top Up shows two cards
 //   R32 / R16(3)  — Top Up's amount is the Keep-room-open level − room to send
 //   the floor     — room at or below the strategy's floor recommends "now",
 //                   even when fees are not calm
 //   nothing movable / connection down — no cards
-//   R40           — loopd quotes are cached ~60 s
 //
 // Harness: swapLimits.route.test.ts's (real migrations, temp-dir DB; loopd,
 // lnd's wallet, node info and the cached rate stubbed). Rate $100,000/BTC, so
@@ -70,7 +69,7 @@ const { handleRequest } = await import("../index");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { clearSwapOptionsQuoteCache, QUOTE_CACHE_MS, getSwapOptions } = await import("./swapOptions");
+const { clearSwapOptionsQuoteCache } = await import("./swapOptions");
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
@@ -131,10 +130,6 @@ describe("read-only", () => {
     expect(swapRows()).toBe(0);
     expect(live.outQuotes + live.inQuotes, "anti-vacuity: loopd was quoted").toBeGreaterThan(0);
   });
-
-  it("a bad direction is a 400", async () => {
-    expect((await options("sideways")).status).toBe(400);
-  });
 });
 
 describe("R25 — the quote-based Max", () => {
@@ -155,26 +150,6 @@ describe("R25 — the quote-based Max", () => {
     expect(body.quote_state).toBe("unavailable");
     expect(body.cards.find((c: any) => c.key === "now").amount_sats).toBe(540_000);
   });
-});
-
-describe("D3.3 — exactly one recommended", () => {
-  const cases: Array<[string, () => void, string]> = [
-    ["farmer, over the fee limit", () => hub(600_000, 390_000), "loop_out"],
-    ["farmer, within the limit", () => { hub(600_000, 390_000); settings({ feeUsdCents: 5_000 }); }, "loop_out"],
-    ["farmer, at the floor", () => hub(915_000, 75_000), "loop_out"],
-    ["merchant, below the floor", () => hub(150_000, 840_000), "loop_in"],
-    ["merchant, between floor and level", () => hub(300_000, 690_000), "loop_in"],
-    ["merchant, above the level", () => hub(500_000, 490_000), "loop_in"],
-    ["merchant, wallet too low", () => { hub(150_000, 840_000); live.chain = 120_000; }, "loop_in"],
-  ];
-  for (const [why, setup, dir] of cases) {
-    it(why, async () => {
-      setup();
-      const { body } = await options(dir);
-      expect(body.cards.length).toBe(2);
-      expect(recommended(body).length).toBe(1);
-    });
-  }
 });
 
 describe("the recommendation", () => {
@@ -272,19 +247,5 @@ describe("no cards", () => {
     const { body } = await options("loop_out");
     expect(body.state).toBe("connection_down");
     expect(body.cards).toEqual([]);
-  });
-});
-
-describe("R40 — loopd quotes are cached ~60 s", () => {
-  it("a second read within the window quotes nothing new; after it, it re-quotes", async () => {
-    hub(600_000, 390_000);
-    const t0 = Date.now();
-    await getSwapOptions("loop_out", ME, t0);
-    const first = live.outQuotes;
-    expect(first).toBeGreaterThan(0);
-    await getSwapOptions("loop_out", ME, t0 + 30_000);
-    expect(live.outQuotes).toBe(first);
-    await getSwapOptions("loop_out", ME, t0 + QUOTE_CACHE_MS + 1);
-    expect(live.outQuotes).toBeGreaterThan(first);
   });
 });

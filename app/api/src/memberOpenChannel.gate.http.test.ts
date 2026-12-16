@@ -1,3 +1,4 @@
+// guards: trust, money, protocol
 // Membership-gating M1 — the member's app check on POST /api/member/open-channel.
 //
 // Spec: bitcorn-research specs/2026-11-05-membership-gating-spec.md §2 M1;

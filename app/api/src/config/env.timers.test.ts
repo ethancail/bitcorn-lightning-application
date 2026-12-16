@@ -1,13 +1,11 @@
-// code-audit-2, Loop and money-path env parses (the F02 follow-up): the three
-// scheduler intervals reach setInterval inside [1000, 2147483647] (R3). Node
-// sets any delay outside [1, 2147483647], NaN included, to 1 ms (Node v24.22.3
-// docs, timers: "When delay is larger than 2147483647 or less than 1 or NaN,
-// the delay will be set to 1"; measured on v24.22.3: 178 ticks in 200 ms for
-// NaN, 180 for 3e9 — Node 24 adds a TimeoutNaNWarning but still spins). Before the fix "abc" (NaN), ""
-// (0) and "3000000000" (past 2^31 − 1) each made the scheduler a 1 ms hot
-// loop; the Tier 3 tick has no `running` guard, so its ticks overlapped too.
-// Each ⚠ case was red on that code; "3000000000" would stay red under a
-// positiveIntEnv-only fix, which is why the timers have their own range.
+// guards: money
+// Each scheduler takes its interval from ENV, so a malformed value reaches
+// setInterval as that scheduler's default, never as a 1 ms delay. Node sets
+// any delay outside [1, 2147483647], NaN included, to 1 ms, and overlapping
+// ticks can act twice on money (Ethan's A5 ruling 2, 2026-12-14). Before
+// code-audit-2's fix, "abc" made each of these a 1 ms hot loop. The parser's
+// grammar and range are numberEnv.test.ts's and env.loopMoney.test.ts's; this
+// pins only that each scheduler reads the guarded value.
 
 import fs from "fs";
 import os from "os";
@@ -22,6 +20,16 @@ type Scheduler = {
   /** Starts the scheduler from a fresh module graph; returns its stop, if any. */
   start: () => Promise<(() => void) | undefined>;
 };
+
+let intervalSpy: ReturnType<typeof vi.spyOn> | null = null;
+
+/** Run start() under fake timers, so no tick ever fires, recording setInterval. */
+function startTimed(start: () => void, stop?: () => void) {
+  vi.useFakeTimers();
+  intervalSpy = vi.spyOn(globalThis, "setInterval");
+  start();
+  return stop;
+}
 
 const SCHEDULERS: Scheduler[] = [
   {
@@ -51,16 +59,6 @@ const SCHEDULERS: Scheduler[] = [
   },
 ];
 
-let intervalSpy: ReturnType<typeof vi.spyOn> | null = null;
-
-/** Run start() under fake timers, so no tick ever fires, recording setInterval. */
-function startTimed(start: () => void, stop?: () => void) {
-  vi.useFakeTimers();
-  intervalSpy = vi.spyOn(globalThis, "setInterval");
-  start();
-  return stop;
-}
-
 afterEach(() => {
   for (const s of SCHEDULERS) delete process.env[s.env];
   delete process.env.REBALANCE_SCHEDULER_ENABLED;
@@ -70,32 +68,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function delayFor(s: Scheduler, raw: string | undefined): Promise<number> {
-  vi.resetModules();
-  if (raw === undefined) delete process.env[s.env];
-  else process.env[s.env] = raw;
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  vi.spyOn(console, "log").mockImplementation(() => {});
-  const stop = await s.start();
-  stop?.();
-  expect(intervalSpy!).toHaveBeenCalledTimes(1);
-  return intervalSpy!.mock.calls[0][1] as number;
-}
-
-for (const s of SCHEDULERS) {
-  describe(`${s.env} → setInterval (default ${s.def} ms)`, () => {
-    it("unset → the default", async () => {
-      expect(await delayFor(s, undefined)).toBe(s.def);
-    });
-
-    for (const raw of ["abc", "", "0", "999", "3000000000"]) {
-      it(`⚠ ${JSON.stringify(raw)} → the default, never a 1 ms hot loop`, async () => {
-        expect(await delayFor(s, raw)).toBe(s.def);
-      });
-    }
-
-    it("control: a configured 120000 reaches setInterval", async () => {
-      expect(await delayFor(s, "120000")).toBe(120_000);
-    });
+describe("a malformed scheduler interval reaches setInterval as the default", () => {
+  it.each(SCHEDULERS.map((s) => [s.env, s] as const))('%s="abc" → the default, not 1 ms', async (_name, s) => {
+    vi.resetModules();
+    process.env[s.env] = "abc";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const stop = await s.start();
+    stop?.();
+    expect(intervalSpy!).toHaveBeenCalledTimes(1);
+    expect(intervalSpy!.mock.calls[0][1]).toBe(s.def);
   });
-}
+});

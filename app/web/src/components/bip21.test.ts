@@ -1,3 +1,4 @@
+// guards: money, protocol
 import { describe, it, expect } from "vitest";
 import { bip21Uri } from "./bip21";
 

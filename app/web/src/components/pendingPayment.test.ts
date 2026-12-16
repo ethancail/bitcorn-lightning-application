@@ -1,3 +1,4 @@
+// guards: trust, money, consent-text
 // drive-mode R45, ruling 1: when the "payment sent, waiting for confirmation"
 // state shows, and what it says.
 //
@@ -46,10 +47,6 @@ const status = (over: Partial<SubscriptionStatusApplicable> = {}): SubscriptionS
 });
 
 describe("pendingPaymentView — when the waiting state shows", () => {
-  it("runs on the pinned Node 24", () => {
-    expect(process.versions.node.split(".")[0]).toBe("24");
-  });
-
   it("no marker → hidden", () => {
     expect(pendingPaymentView(null, status())).toBeNull();
     expect(pendingPaymentView(undefined, status())).toBeNull();

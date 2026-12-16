@@ -1,15 +1,17 @@
-// Drive-mode P3, plan item 4 (the cards): Withdraw's and Top Up's option cards.
-//   D3.3  exactly one card is recommended; Top Up shows two cards
-//   R25   Withdraw's Max is the quote-based maximum; "Checking today's fees…"
-//         while the quote is out; with loopd unable to quote, available_now
-//         and the original sentence
-//   fee limit — a card over it says so, and its button waits for a one-off
-//         "Allow it this once" (UI only)
-//   D3.2  a card starts nothing: "Use …" pre-fills the amount; no quote,
+// guards: money, trust, consent-text
+// Drive-mode P3, plan item 4: what Withdraw's and Top Up's options let a
+// member do.
+//   R25   Withdraw's most is the quote-based maximum, with its fee sentence;
+//         "Checking today's fees…" and no figure while the quote is out; with
+//         loopd unable to quote, available_now and the original sentence
+//   fee limit — over it, the row says so, and "Use the most" waits for a
+//         one-off "Allow it this once" (UI only)
+//   D3.2  an option starts nothing: "Use …" pre-fills the amount; no quote,
 //         no execute
 //
-// Since member-first-run-ui slice 3, Withdraw shows no cards (R2–R5; see
-// "Withdraw's options, simplified"); Top Up's still pin OptionCards.
+// Since member-first-run-ui slice 3, Withdraw shows no cards (R2–R5); its
+// "now" card is the closed row "Withdraw the most now". Top Up's cards are
+// OptionCards.
 //
 // Harness: WithdrawBitcoin.presets.test.tsx's, with transfersApi stubbed.
 
@@ -106,44 +108,18 @@ afterEach(async () => {
 const text = () => (host.textContent ?? "").replace(/\s+/g, " ");
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label) as HTMLButtonElement | undefined;
 const amountValue = () => (host.querySelector('input[aria-label="Amount"]') as HTMLInputElement | null)?.value.replace(/[^0-9]/g, "") ?? "";
-const recommendedCards = () => [...host.querySelectorAll('[data-recommended="true"]')].map((c) => c.getAttribute("data-testid"));
 
 async function mount(C: React.ComponentType) {
   await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(C))); });
   for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
 
-// Re-pinned for member-first-run-ui slice 3 (Ethan's "recs", 2026-11-17):
-// Withdraw renders no cards. R2 drops the wait card and the badge; their
-// message is the tip "Waiting costs less" (R3; one plain line, ruled
-// 2026-11-18, its reason and the wait card's sentences in "Why not all of
-// it?"). The "now" card is the closed
-// row "Withdraw the most now", with R25's sentence (R4); R5 drops Max.
-// OptionCards itself is unchanged, and Top Up's cards below still pin it.
+// Withdraw's "now" card is the closed row "Withdraw the most now", with R25's
+// sentence (R4); R5 drops Max.
 const mostRow = () => host.querySelector('[data-testid="row-most-now"]') as HTMLDetailsElement | null;
 const upTo = () => host.querySelector("[data-testid='withdraw-answer'] [data-sats]")?.getAttribute("data-sats") ?? null;
 
 describe("Withdraw's options, simplified", () => {
-  it("no cards and no badge; the server recommends waiting, so the tip says so; its reason is one tap away", async () => {
-    stub.getSwapOptions.mockResolvedValue(OUT());
-    await mount(WithdrawBitcoin);
-    expect(host.querySelectorAll('[data-testid^="option-card-"]').length).toBe(0);
-    expect(host.querySelector('[data-testid="recommended-badge"]')).toBeNull();
-    expect(recommendedCards()).toEqual([]);
-    // Ruled 2026-11-18: one plain line, the server's bigger amount.
-    const tip = host.querySelector('[data-testid="withdraw-tip"]')!;
-    expect(tip.textContent).toBe("Waiting costs less: once you have about $850.00 (850,000 sats) to move, the fee is a smaller share.");
-    expect(host.querySelector('[data-testid="why-wait"]')!.textContent).toBe(
-      "A later, bigger transfer costs a smaller share." +
-      "Worth more once room to receive has dropped to $70.00 (70,000 sats)." +
-      "A later transfer could move about $850.00 (850,000 sats).",
-    );
-    expect(host.querySelector('[data-testid="why-wait"]')!.closest('[data-testid="row-why-not"]')).not.toBeNull();
-    expect(text()).not.toContain("Move it all now");
-    expect(text()).not.toContain("Wait for a bigger transfer");
-    expect(mostRow()!.querySelector("summary")!.textContent).toBe("Withdraw the most now");
-  });
-
   it("'Use the most' pre-fills the quote-based maximum and starts nothing", async () => {
     stub.getSwapOptions.mockResolvedValue(OUT());
     await mount(WithdrawBitcoin);
@@ -163,6 +139,17 @@ describe("Withdraw's options, simplified", () => {
     expect(button("Max")).toBeUndefined();
   });
 
+  // Ruling 3 (2026-12-09): moved from WithdrawBitcoin.simplified's fact
+  // inventory, which was their only check. At $100,000/BTC; room to receive is
+  // 380,000 today, so taking the most (531,600) leaves 911,600.
+  it("'Withdraw the most now' shows the fee at today's fees, and room to receive after it", async () => {
+    stub.getSwapOptions.mockResolvedValue(OUT());
+    await mount(WithdrawBitcoin);
+    const row = (mostRow()!.textContent ?? "").replace(/\s+/g, " ");
+    expect(row).toContain("Fee, at today's fees $8.328,316 sats");
+    expect(row).toContain("Room to receive rises to $911.60 (911,600 sats).");
+  });
+
   it("R25: loopd can't quote — the maximum falls back to today's figure and the row keeps the original sentence", async () => {
     stub.getSwapOptions.mockResolvedValue(OUT({ quote: "unavailable" }));
     await mount(WithdrawBitcoin);
@@ -179,16 +166,6 @@ describe("Withdraw's options, simplified", () => {
     expect(mostRow()).toBeNull();
   });
 
-  it("the server recommends now: no tip; the reason is in 'Withdraw the most now'", async () => {
-    stub.getSwapOptions.mockResolvedValue({
-      ...OUT(), reason: "fees_low",
-      cards: OUT().cards.map((c) => ({ ...c, recommended: c.key === "now" })),
-    });
-    await mount(WithdrawBitcoin);
-    expect(host.querySelector('[data-testid="withdraw-tip"]')).toBeNull();
-    expect(mostRow()!.querySelector('[data-testid="recommended-reason"]')?.textContent).toBe("Fees are low today.");
-  });
-
   it("over the fee limit: says so, and 'Use the most' waits for 'Allow it this once'", async () => {
     stub.getSwapOptions.mockResolvedValue(OUT({ overLimit: true }));
     await mount(WithdrawBitcoin);
@@ -198,28 +175,9 @@ describe("Withdraw's options, simplified", () => {
     await act(async () => { tick.click(); });
     expect(button("Use the most")!.disabled).toBe(false);
   });
-
-  it("nothing can move: no cards, no tip, no row", async () => {
-    stub.getSwapOptions.mockResolvedValue({ ...OUT(), state: "nothing_movable", cards: [] });
-    stub.getSwapLimits.mockResolvedValue({ ...LIMITS, loop_out: { ...LIMITS.loop_out, available_now_sats: 100_000 } });
-    await mount(WithdrawBitcoin);
-    expect(host.querySelector('[data-testid="option-cards"]')).toBeNull();
-    expect(host.querySelector('[data-testid="withdraw-tip"]')).toBeNull();
-    expect(mostRow()).toBeNull();
-  });
 });
 
 describe("Top Up's cards", () => {
-  it("two cards, exactly one recommended", async () => {
-    stub.getSwapOptions.mockResolvedValue(IN);
-    await mount(RefillChannel);
-    expect(host.querySelectorAll('[data-testid^="option-card-"]').length).toBe(2);
-    expect(recommendedCards()).toEqual(["option-card-now"]);
-    expect(text()).toContain("Top up now");
-    expect(text()).toContain("Wait until room to send is lower");
-    expect(host.querySelector('[data-testid="recommended-reason"]')?.textContent).toBe("Room to send is already low.");
-  });
-
   it("'Use this amount' pre-fills 260,000 and starts nothing", async () => {
     stub.getSwapOptions.mockResolvedValue(IN);
     await mount(RefillChannel);
@@ -228,25 +186,5 @@ describe("Top Up's cards", () => {
     expect(stub.getSwapLoopInQuote).not.toHaveBeenCalled();
     expect(stub.initiateSwapLoopOut).not.toHaveBeenCalled();
     expect(stub.initiateSwapLoopIn).not.toHaveBeenCalled();
-  });
-
-  it("wallet too low: Deposit bitcoin first + Wait", async () => {
-    stub.getSwapOptions.mockResolvedValue({
-      ...IN, reason: "wallet_low",
-      cards: [
-        { key: "deposit_first", amount_sats: null, fee_sats: null, over_fee_limit: false, recommended: true },
-        { key: "wait", amount_sats: null, fee_sats: null, over_fee_limit: false, recommended: false },
-      ],
-    });
-    await mount(RefillChannel);
-    expect(text()).toContain("Deposit bitcoin first");
-    expect(button("Deposit Bitcoin")).toBeDefined();
-    expect(recommendedCards()).toEqual(["option-card-deposit_first"]);
-  });
-
-  it("no 'refuel' on either page's cards", async () => {
-    stub.getSwapOptions.mockResolvedValue(IN);
-    await mount(RefillChannel);
-    expect(text()).not.toMatch(/refuel/i);
   });
 });

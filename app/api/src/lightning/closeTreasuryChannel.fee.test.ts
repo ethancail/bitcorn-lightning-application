@@ -1,3 +1,4 @@
+// guards: protocol, money
 // fee-estimates step 4 — what closeTreasuryChannel hands ln-service (spec §9,
 // P17 (a), F1, F2). ln-service is the mock; lnd.ts is the real code under test.
 //

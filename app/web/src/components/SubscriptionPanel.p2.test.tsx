@@ -1,3 +1,4 @@
+// guards: money, consent-text
 // drive-mode P2, the renewal panel:
 //   item 10 (R6(b)(a), D2.5) — the live price in place of the hard-coded
 //     50,000 sats: the applicable panel reads status.price_sats; the two
@@ -13,7 +14,7 @@
 // Slice 4 (member-first-run-ui, the simplified Membership panel): the MONTHLY
 // and PAID THROUGH stats are gone. The price is the big amount and, in the two
 // not-applicable states, the "Price" row; the paid-through date is the cadence
-// line; the pill is the status mark ("Paid up" green, "Due" quiet). The rate
+// line. The rate
 // is stubbed to "none" (sats): unstubbed, the real client reached a live
 // server on this machine and the amounts came back in dollars.
 
@@ -158,30 +159,6 @@ describe("item 11: the panel says when services pause, from P", () => {
     await mount();
     expect(text()).not.toContain("paid up.");
     expect(text()).toContain(`Hosted services pause on ${date(workerUntil)}. Renew before then to keep them running.`);
-  });
-});
-
-// R34 item 6: while the pre-pause warning shows (from P), "current" and
-// "Paid through" are not good news, so the pill and the stat lose their green.
-describe("R34 item 6: quiet, not green, while the pre-pause warning shows", () => {
-  const pill = () => host.querySelector(".sub-pill") as HTMLElement | null;
-  const cadence = () => host.querySelector("[data-cadence]")?.textContent ?? null;
-
-  it("at P: the mark is a quiet \"Due\", not a green one, and the cadence says when it was paid through", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue(applicable({ paid_through: NOW, worker_until: NOW + 9 * DAY }));
-    await mount();
-    expect(pill()?.textContent).toBe("Due");
-    expect(pill()?.className).toContain("sub-pill-quiet");
-    expect(pill()?.className).not.toContain("sub-pill-emerald");
-    expect(cadence()).toBe(`Every 30 days · was paid through ${date(NOW)} (today)`);
-  });
-
-  it("before P (paid up): still green", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue(applicable({ paid_through: NOW + DAY }));
-    await mount();
-    expect(pill()?.textContent).toBe("Paid up");
-    expect(pill()?.className).toContain("sub-pill-emerald");
-    expect(cadence()).toBe(`Every 30 days · paid through ${date(NOW + DAY)} (tomorrow)`);
   });
 });
 

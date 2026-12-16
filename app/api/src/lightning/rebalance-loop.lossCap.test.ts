@@ -1,3 +1,4 @@
+// guards: money
 // LOSS-CAP PIN — treasury Loop Out must hit the daily loss cap BEFORE any
 // outflow.
 //

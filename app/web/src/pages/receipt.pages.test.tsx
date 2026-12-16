@@ -1,6 +1,7 @@
+// guards: consent-text, money
 // drive-mode P2 item 14 (D2.6) on Withdraw and Top Up: a completed swap shows
 // a fee summary, dollars first with the sats underneath, and the breakdown
-// behind a dropdown (the record :56); the breakdown sums to the summary.
+// (the record :56); the breakdown sums to the summary.
 //
 // Harness: loopFailure.pages.test.tsx's.
 
@@ -86,8 +87,6 @@ function receipt() {
   return {
     summary: el.querySelector("[data-testid='fee-summary']")!.textContent,
     sats: el.querySelector("[data-testid='fee-summary-sats']")?.textContent ?? null,
-    open: details.open,
-    toggle: details.querySelector("summary")!.textContent,
     rows: [...details.querySelectorAll("[data-testid='fee-part']")].map((r) => [
       r.querySelector("span")!.textContent,
       Number(r.getAttribute("data-sats")),
@@ -103,7 +102,7 @@ const PARTS = [
 
 for (const [name, Page, type] of [["Withdraw", WithdrawBitcoin, "loop_out"], ["Top Up", RefillChannel, "loop_in"]] as const) {
   describe(`${name}: a completed swap's fee receipt`, () => {
-    it("the expanded history row: a dollar summary, sats under it, the breakdown behind a dropdown", async () => {
+    it("the expanded history row: a dollar summary, sats under it, and the breakdown", async () => {
       stub.getSwapHistory.mockResolvedValue({ swaps: [swap(type, "completed", 4_321)] });
       // Drive-mode P3 (R40(5)): the dollars are the ones stored at completion.
       stub.getSwap.mockResolvedValue({ swap_request: { ...swap(type, "completed", 4_321), actual_fee_usd_cents: 259 }, execution: null, events: [], receipt: RECEIPT });
@@ -113,18 +112,9 @@ for (const [name, Page, type] of [["Withdraw", WithdrawBitcoin, "loop_out"], ["T
       expect(r).not.toBeNull();
       expect(r.summary).toBe("$2.59");
       expect(r.sats).toBe("4,321 sats");
-      expect(r.open).toBe(false);
-      expect(r.toggle).toBe("Fee breakdown");
       expect(r.rows).toEqual(PARTS);
       // D2.6: the breakdown sums to the summary.
       expect(r.rows.reduce((s, [, v]) => s + (v as number), 0)).toBe(RECEIPT.total_sat);
-      // Screenshot gate: in one column of the detail's two-column grid the
-      // breakdown wrapped every label and value on a phone; it spans the row.
-      const cell = host.querySelector("[data-testid='fee-receipt']")!.parentElement as HTMLElement;
-      expect(cell.style.gridColumn).toBe("1 / -1");
-      // …but no wider than a phone's view of Withdraw's sideways-scrolling
-      // table, where a full-width breakdown put its values off-screen.
-      expect((host.querySelector("[data-testid='fee-receipt']") as HTMLElement).style.maxWidth).toBe("320px");
     });
 
     it("the tracking panel, once completed: the same receipt", async () => {

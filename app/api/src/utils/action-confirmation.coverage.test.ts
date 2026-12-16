@@ -1,3 +1,4 @@
+// guards: trust, money
 // COVERAGE: every dispatch site that can move capital is classified.
 //
 // ═══════════════════════════════════════════════════════════════════════════

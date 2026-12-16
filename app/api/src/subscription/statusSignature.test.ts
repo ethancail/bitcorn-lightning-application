@@ -1,3 +1,4 @@
+// guards: trust, protocol
 // The signed status response, both ends (bitcorn-research specs/2026-11-10-
 // treasury-price-trust-spec.md §1–§4, §10; controls C8, C9).
 //

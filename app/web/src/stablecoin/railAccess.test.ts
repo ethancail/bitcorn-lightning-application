@@ -1,3 +1,4 @@
+// guards: trust, consent-text
 // Coverage for the rail's entitlement descriptor.
 //
 // THE TRAP THIS FILE EXISTS TO AVOID: a fixture set built entirely from
@@ -62,7 +63,6 @@ describe("railAccessFor", () => {
     });
     expect(railAccessFor(freshGrace)).toEqual({ kind: "entitled" });
     expect(isRailGated(freshGrace)).toBe(false);
-    expect(railGateNoticeFor(freshGrace).render).toBe(false);
   });
 
   it.each(GATED_TIERS)("reports `gated` for %s", (tier) => {
@@ -89,40 +89,7 @@ describe("railAccessFor", () => {
   });
 });
 
-describe("railGateNoticeFor", () => {
-  it("does not render for an entitled member", () => {
-    expect(railGateNoticeFor(status("current"))).toEqual({ render: false });
-  });
-
-  it("does not render when status is unknown", () => {
-    expect(railGateNoticeFor(null)).toEqual({ render: false });
-    expect(railGateNoticeFor(notApplicable("no_channel"))).toEqual({ render: false });
-  });
-
-  it.each(GATED_TIERS)("renders a headline and body for %s", (tier) => {
-    const notice = railGateNoticeFor(status(tier));
-    expect(notice.render).toBe(true);
-    expect(notice.headline).toBeTruthy();
-    expect(notice.body).toBeTruthy();
-    expect(notice.severity).toBeTruthy();
-  });
-
-  it("escalates severity across the lapsed ladder", () => {
-    // Derived from the shared SEVERITY_BY_TIER map, so the rail notice can't
-    // drift in color from the dashboard banner or the 402 notice.
-    expect(railGateNoticeFor(status("prepay")).severity).toBe("info");
-    expect(railGateNoticeFor(status("worker_lapsed")).severity).toBe("amber");
-    expect(railGateNoticeFor(status("routing_lapsed")).severity).toBe("orange");
-    // L2: close_due is routing_lapsed's orange — Tier 3 issues no close.
-    expect(railGateNoticeFor(status("close_due")).severity).toBe("orange");
-  });
-
-  it("gives prepay activation copy, not renewal copy", () => {
-    // A member who never paid isn't "paused" — nothing was ever running.
-    expect(railGateNoticeFor(status("prepay")).headline).toMatch(/active membership/i);
-    expect(railGateNoticeFor(status("worker_lapsed")).headline).toMatch(/paused/i);
-  });
-
+describe("railGateNoticeFor — what a gated member is told about their funds", () => {
   it.each(GATED_TIERS)("never implies %s has lost custody of funds", (tier) => {
     // The rail is non-custodial. Copy must say the money is fine and only
     // Bitcorn's view lapsed — the whole point of distinguishing this from the

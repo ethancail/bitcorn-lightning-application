@@ -1,3 +1,4 @@
+// guards: money, trust, protocol
 // fee-estimates — fee_rate on the three routes, through the real handleRequest
 // (confirmation gate included). Spec §9 (O5, P16; F1, F4), §13 items 4, 5, 11,
 // 12; rulings D1 (close: the ROUTE refuses absent/null unless force) and D4

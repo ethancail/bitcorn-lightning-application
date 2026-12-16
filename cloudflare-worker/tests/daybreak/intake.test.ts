@@ -1,3 +1,4 @@
+// guards: integrity, trust
 // Daybreak draft intake (src/daybreak/intake.ts) against a MOCK fetcher and a
 // MOCK KV — intake depends on the CloseFetcher interface (src/daybreak/closes.ts),
 // never on Yahoo.

@@ -1,3 +1,4 @@
+// guards: trust, money
 import { describe, expect, it } from "vitest";
 import crypto from "crypto";
 import {

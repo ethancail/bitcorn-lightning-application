@@ -1,3 +1,4 @@
+// guards: money, integrity, trust
 // Drive-mode P3, item 1: the automatic-transfer settings.
 //   D3.1 — a fresh node gets R15(2)/R15(3)'s defaults and R16(2)'s floors, the
 //          day boundary is US Central (R16(4)), and saved values survive a

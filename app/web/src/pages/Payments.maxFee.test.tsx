@@ -1,3 +1,4 @@
+// guards: consent-text, money
 // Drive-mode P1 item 4 (spec P1 item 4; D1.6): before a payment is sent, the
 // pay form shows the most it can cost in fees — the server's limit, 10 sats +
 // 1%, rounded up (/api/network/decode → max_fee_sats) — and the confirmation

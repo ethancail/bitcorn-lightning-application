@@ -1,3 +1,4 @@
+// guards: money, integrity
 // Drive-mode P1 item 3 (spec P1 item 3, §3.2, §3.3; D1.4; R15(6), R18(9)):
 // one cached, timestamped BTC/USD rate —
 //   - GET /api/exchange-rate answers from the cache with its age and state:
@@ -81,7 +82,8 @@ async function lastPaymentUsd(): Promise<number | null> {
 }
 
 describe("D1.4 — the rate's age and state, at the route", () => {
-  it("warm-up: the cache gets one successful Coinbase read", async () => {
+  // Warm-up: the cache gets one successful Coinbase read before the cases below.
+  beforeAll(async () => {
     coinbase.mode = "ok";
     await rate();
     await flush();

@@ -1,3 +1,4 @@
+// guards: consent-text
 // kraken-autobuy P6 (D-P6-1, D-P6-2): the exchange's name and its hold, as the
 // copy words them. Pure functions, plain *.test.ts.
 import { describe, it, expect } from "vitest";

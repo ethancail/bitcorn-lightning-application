@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P1 item 4, R15(7): the member fee limit is exact in millisats,
 // and shown rounded UP, so the figure the member sees is a true upper bound.
 

@@ -1,24 +1,6 @@
+// guards: money
 import { describe, expect, it } from "vitest";
-import { composite, INPUT_WEIGHTS } from "../../src/valuation/composite";
-
-describe("INPUT_WEIGHTS", () => {
-  it("defines exactly 12 inputs", () => {
-    expect(Object.keys(INPUT_WEIGHTS).length).toBe(12);
-  });
-
-  it("all weights are positive and less than 1", () => {
-    for (const [key, w] of Object.entries(INPUT_WEIGHTS)) {
-      expect(w, `weight for ${key}`).toBeGreaterThan(0);
-      expect(w, `weight for ${key}`).toBeLessThan(1);
-    }
-  });
-
-  it("weights sum close to 1.0 (mockup rounding tolerance)", () => {
-    const sum = Object.values(INPUT_WEIGHTS).reduce((a, b) => a + b, 0);
-    expect(sum).toBeGreaterThan(0.99);
-    expect(sum).toBeLessThan(1.02);
-  });
-});
+import { composite } from "../../src/valuation/composite";
 
 describe("composite", () => {
   it("computes a weighted sum and renormalises weights to 1.0", () => {

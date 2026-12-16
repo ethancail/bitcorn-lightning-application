@@ -1,3 +1,4 @@
+// guards: money, integrity
 import { describe, expect, it } from "vitest";
 import { deriveRailFeeView } from "./railFeeRevenueView";
 import type { RailFeeRevenueResponse } from "../api/client";

@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // P0 Suite D — characterization of credential encryption (credentials.ts):
 // the AES-256-GCM round-trip, the master key's creation, and the HKDF-SHA256
 // derivation pinned INDEPENDENTLY of the module.

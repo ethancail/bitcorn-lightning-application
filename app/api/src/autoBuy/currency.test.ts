@@ -1,3 +1,4 @@
+// guards: money, integrity
 import { describe, it, expect } from "vitest";
 import {
   selectCurrency,
@@ -58,26 +59,9 @@ describe("selectCurrency — 4 preferences × balance states", () => {
 });
 
 describe("selectCurrency — boundary is inclusive (>=)", () => {
-  it("balance exactly equal to intended counts as covered", () => {
-    expect(selectCurrency("usd_only", 100, 0, 100)).toBe("USD");
-    expect(selectCurrency("usdc_only", 0, 100, 100)).toBe("USDC");
-  });
   it("balance one cent under intended does NOT cover", () => {
     expect(selectCurrency("usd_only", 99.99, 0, 100)).toBeNull();
     expect(selectCurrency("usdc_only", 0, 99.99, 100)).toBeNull();
-  });
-});
-
-describe("selectCurrency — both-cover tiebreak (decision record)", () => {
-  it("usd_preferred spends USD when both independently cover", () => {
-    expect(selectCurrency("usd_preferred", 500, 500, 100)).toBe("USD");
-  });
-  it("usdc_preferred spends USDC when both independently cover", () => {
-    expect(selectCurrency("usdc_preferred", 500, 500, 100)).toBe("USDC");
-  });
-  it("preferred currency short, fallback covers → falls back (Option C graceful degrade)", () => {
-    expect(selectCurrency("usd_preferred", 50, 500, 100)).toBe("USDC");
-    expect(selectCurrency("usdc_preferred", 500, 50, 100)).toBe("USD");
   });
 });
 

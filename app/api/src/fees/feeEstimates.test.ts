@@ -1,3 +1,4 @@
+// guards: money, protocol
 // fee-estimates — the API fee source (spec §4, §5, §11; §13 item 7).
 //
 // The pure function is driven with stubbed reads; every expected rate is

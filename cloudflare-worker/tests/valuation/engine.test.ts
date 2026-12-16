@@ -1,3 +1,4 @@
+// guards: money, integrity
 import { describe, expect, it, vi } from "vitest";
 import { runEngine, fetchSpotPrice } from "../../src/valuation/engine";
 import * as persist from "../../src/valuation/persist";

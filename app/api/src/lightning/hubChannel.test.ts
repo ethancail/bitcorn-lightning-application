@@ -1,3 +1,4 @@
+// guards: money
 // R17(5), as the arc chat reads it: the hub-channel tiebreak is the lowest
 // short channel ID in NUMERIC order — block, then transaction, then output —
 // never text order. Every pair below sorts the OTHER way as text.

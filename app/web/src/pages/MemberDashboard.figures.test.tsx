@@ -1,11 +1,11 @@
+// guards: money, consent-text
 // drive-mode P2, below the price chart:
 //   item 2 — the gauges read P1's figures: the farmer's "Room to receive" is
 //            room_to_receive_sats / capacity, the merchant's "Room to send" is
 //            room_to_send_sats / capacity; a percentage and the bar, no sats.
-//   item 3 — D2.1: no figure appears twice on one dashboard screen, counting
-//            only what renders with every <details> closed (R27(4)).
-//   item 4 — Your Node: dollars first, sats underneath in .kv-meta, from P1's
-//            rate states (R27(3), the interim).
+//   the withdrawal minimum — a farmer below it is told the swap service's
+//            Loop Out minimum (GET swap limits), not a figure from elsewhere.
+//   item 14 — the 30-day costs: the total, and itemised rows that sum to it.
 //   R27(10) — the farmer's client-side "Estimated fee: ~X sats" guess is gone.
 //
 // Harness: MemberDashboard.headline.test.tsx's; the chart is a marker.
@@ -95,7 +95,6 @@ const FRESH = { usd: 60_000, source: "coinbase", fetched_at: NOW, age_ms: 0, sta
 
 // GET /api/member/costs. 42 + 4,000 = 4,042 sats; at $60,000, $2.43.
 const COSTS = { since_ms: NOW - 30 * 86_400_000, payment_fees_sat: 42, withdraw_fees_sat: 4_000, topup_fees_sat: 0, total_sat: 4_042 };
-const NONE = { usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -132,56 +131,13 @@ async function renderDashboard() {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 }
 
-/** The text a member sees with every <details> closed: a closed <details>
- *  contributes its <summary> only (R27(4): "one tap down" is not on screen). */
-function visibleText(node: Node = host): string {
-  return rawVisible(node).replace(/\s+/g, " ");
-}
-// Elements are space-separated (two cells never fuse into one number);
-// adjacent text nodes are not (JSX splits one sentence into several).
-function rawVisible(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-  if (node.nodeType !== Node.ELEMENT_NODE) return "";
-  const el = node as Element;
-  if (el.tagName === "DETAILS" && !(el as HTMLDetailsElement).open) {
-    const summary = el.querySelector(":scope > summary");
-    return summary ? ` ${summary.textContent} ` : " ";
-  }
-  return ` ${[...el.childNodes].map(rawVisible).join("")} `;
-}
-
-/** The figures on screen: every dollar amount, and every sats-sized number
- *  (1,000 and up). Smaller numbers — percentages, "1–3" confirmations — are
- *  not money figures and may legitimately coincide. */
-function figures(): string[] {
-  const tokens = visibleText().match(/\$\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?/g) ?? [];
-  return tokens.filter((t) => t.startsWith("$") || Number(t.replace(/,/g, "")) >= 1_000);
-}
-
-function duplicates(list: string[]): string[] {
-  return [...new Set(list.filter((t, i) => list.indexOf(t) !== i))];
-}
-
 const gauge = () => host.querySelector(".member-gauge") as HTMLElement;
-const gaugeLabel = () => host.querySelector("[data-testid='gauge-label']")!.firstChild!.textContent;
 const gaugeFigure = () => gauge().querySelector(".labels")!.children[1].textContent;
 const barWidth = () => (host.querySelector(".member-gauge [data-testid='capacity-bar']") as HTMLElement).style.width;
-
-/** Your Node's row for a label: its value and its .kv-meta line(s). */
-function yourNodeRow(label: string) {
-  const panel = [...host.querySelectorAll(".panel")].find((p) => p.querySelector(".panel-title")?.textContent?.includes("Your Node"))!;
-  const row = [...panel.querySelectorAll(".kv")].find((k) => k.querySelector(".kv-label")?.textContent === label);
-  if (!row) return null;
-  return {
-    value: row.querySelector(".kv-value")!.textContent,
-    meta: [...row.querySelectorAll(".kv-meta")].map((m) => m.textContent),
-  };
-}
 
 describe("item 2: the gauges read P1's room figures", () => {
   it("farmer: \"Room to receive\", room_to_receive / capacity, a percentage and no sats", async () => {
     await renderDashboard();
-    expect(gaugeLabel()).toBe("Room to receive");
     expect(gauge().getAttribute("aria-valuenow")).toBe("35");
     expect(barWidth()).toBe("35%");
     expect(gaugeFigure()).toBe("35% of your connection");
@@ -190,7 +146,6 @@ describe("item 2: the gauges read P1's room figures", () => {
   it("merchant: \"Room to send\", room_to_send / capacity, a percentage and no sats", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
-    expect(gaugeLabel()).toBe("Room to send");
     expect(gauge().getAttribute("aria-valuenow")).toBe("63");
     expect(barWidth()).toBe("63%");
     expect(gaugeFigure()).toBe("63% of your connection");
@@ -199,59 +154,20 @@ describe("item 2: the gauges read P1's room figures", () => {
   it("unknown role: the raw split, unchanged", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("unknown"));
     await renderDashboard();
-    expect(gaugeLabel()).toBe("Channel balance");
     expect(gaugeFigure()).toBe("64% on your side — 36% on the hub's side");
   });
 });
 
-describe("item 3, D2.1: no figure appears twice on one dashboard screen", () => {
-  it("farmer", async () => {
-    await renderDashboard();
-    expect(figures().length).toBeGreaterThan(3);
-    expect(duplicates(figures())).toEqual([]);
-  });
-
-  it("merchant", async () => {
-    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
-    await renderDashboard();
-    expect(figures().length).toBeGreaterThan(3);
-    expect(duplicates(figures())).toEqual([]);
-  });
-
-  it("farmer below the withdrawal minimum: the hint does not repeat the balance", async () => {
+// Ruling 3 (W4 test cull): moved out of the cut D2.1 scan, the dashboard's only
+// check of the minimum. The swap limits' Loop Out minimum (300,000) differs
+// from both the Loop In minimum and the advisor's loop terms (250,000), so the
+// figure shown is pinned to its source.
+describe("the withdrawal minimum is the swap service's", () => {
+  it("farmer below it: the hint states the Loop Out minimum from the swap limits", async () => {
     stub.getMemberStats.mockResolvedValue(stats({ local_sats: 200_000, remote_sats: 800_000, room_to_send_sats: 190_000, room_to_receive_sats: 790_000 }));
-    stub.getNodeBalances.mockResolvedValue({ onchain_sats: 100_000, lightning_sats: 200_000, total_sats: 300_000 });
+    stub.getSwapLimits.mockResolvedValue({ loop_available: true, loop_out: { min_sats: 300_000 }, loop_in: { min_sats: 250_000 } });
     await renderDashboard();
-    expect(visibleText()).toContain("Minimum withdrawal: 250,000 sats.");
-    expect(duplicates(figures())).toEqual([]);
-  });
-
-  it("Channel details stays one tap down, and shows the breakdown there", async () => {
-    await renderDashboard();
-    const details = host.querySelector("details.tile-details") as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    const rows = [...details.querySelectorAll(".kv-label")].map((e) => e.textContent);
-    expect(rows).toEqual(["Channel capacity", "Your side", "Hub's side", "Your reserve", "Hub's reserve", "In flight", "Channel role"]);
-  });
-});
-
-describe("item 4: Your Node shows dollars first, sats underneath", () => {
-  it("a fresh rate: the value is dollars, the sats are in .kv-meta", async () => {
-    await renderDashboard();
-    expect(yourNodeRow("Bitcoin")).toEqual({ value: "$60.00", meta: ["100,000 sats"] });
-    expect(yourNodeRow("Total")).toEqual({ value: "$444.00", meta: ["740,000 sats"] });
-  });
-
-  it("state \"none\": the value is sats, and the page says why", async () => {
-    stub.getExchangeRate.mockResolvedValue(NONE);
-    await renderDashboard();
-    expect(yourNodeRow("Bitcoin")).toEqual({ value: "100,000sats", meta: [] });
-    expect(visibleText()).toContain("amounts are shown in sats");
-  });
-
-  it("the Channel row is gone (the headline shows that figure)", async () => {
-    await renderDashboard();
-    expect(yourNodeRow("Channel")).toBeNull();
+    expect(host.textContent).toContain("Minimum withdrawal: 300,000 sats.");
   });
 });
 
@@ -263,7 +179,6 @@ function costs() {
   return {
     total: panel.querySelector("[data-testid='costs-total']")!.textContent,
     sats: panel.querySelector("[data-testid='costs-total-sats']")?.textContent ?? null,
-    open: details.open,
     rows: [...details.querySelectorAll("[data-testid='cost-part']")].map((r) => [
       r.querySelector(".kv-label")!.textContent,
       Number(r.getAttribute("data-sats")),
@@ -272,13 +187,12 @@ function costs() {
 }
 
 describe("item 14: costs over the last 30 days, itemised one tap down", () => {
-  it("farmer: the total in dollars, sats under it; payment and Withdraw fees behind a dropdown", async () => {
+  it("farmer: the total in dollars, sats under it; payment and Withdraw fee rows that sum to it", async () => {
     await renderDashboard();
     const c = costs()!;
     expect(c).not.toBeNull();
     expect(c.total).toBe("$2.43");
     expect(c.sats).toBe("4,042 sats");
-    expect(c.open).toBe(false);
     expect(c.rows).toEqual([["Payment fees", 42], ["Withdraw fees", 4_000]]);
     expect(c.rows.reduce((s, [, v]) => s + (v as number), 0)).toBe(COSTS.total_sat);
   });
@@ -296,19 +210,6 @@ describe("item 14: costs over the last 30 days, itemised one tap down", () => {
     const c = costs()!;
     expect(c.rows).toEqual([["Payment fees", 42], ["Withdraw fees", 4_000], ["Top Up fees", 1_000]]);
     expect(c.rows.reduce((s, [, v]) => s + (v as number), 0)).toBe(5_042);
-  });
-
-  it("the read failing: no panel, and the rest of the dashboard renders", async () => {
-    stub.getMemberCosts.mockRejectedValue(new Error("down"));
-    await renderDashboard();
-    expect(costs()).toBeNull();
-    expect(host.textContent).toContain("Your Node");
-  });
-
-  it("D2.1 still holds with the panel on screen", async () => {
-    await renderDashboard();
-    expect(costs()).not.toBeNull();
-    expect(duplicates(figures())).toEqual([]);
   });
 });
 

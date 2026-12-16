@@ -1,3 +1,4 @@
+// guards: trust, money, consent-text
 import { describe, expect, it } from "vitest";
 import * as confirmActionModule from "./confirmAction";
 import {
@@ -14,19 +15,6 @@ import {
   truncId,
   type ActionSummary,
 } from "./confirmAction";
-
-/** Every word a member layout puts on screen (slice 5), for the copy guards. */
-function memberWords(s: ActionSummary): string {
-  const m = s.member;
-  if (!m) return "";
-  return [
-    m.goesTo ?? "",
-    m.finalLine.kind === "plain" ? m.finalLine.text : "Can't be undone",
-    ...(m.rows ?? []).map((r) => `${r.label} ${r.value}`),
-    ...m.details.rows.map((r) => ("value" in r ? `${r.label} ${r.value}` : r.label)),
-    ...m.details.notes,
-  ].join(" ");
-}
 
 const ALL: Array<[string, ActionSummary]> = [
   ["openMemberChannel", summarizeOpenMemberChannel({ capacitySats: 1_000_000, fee: { label: "Economy", rate: 1 }, rate: null })],
@@ -179,28 +167,8 @@ describe("every summary is usable", () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ⚠ COPY RULE, ENFORCED. On a member node the farmer IS the operator, so
-// "ask your node operator" routes them back to themselves. member/open-channel,
-// swaps/loop-out and swaps/loop-in are all member-facing.
-// ─────────────────────────────────────────────────────────────────────────────
-describe("no copy tells the operator to ask an operator", () => {
-  const BANNED = [/ask your node operator/i, /contact your (node )?operator/i, /ask the operator/i];
-
-  it("no summary text matches the banned phrasings", () => {
-    for (const [label, s] of ALL) {
-      const text = [s.title, s.irreversible ?? "", s.confirmLabel, ...s.rows.map((r) => `${r.label} ${r.value}`), memberWords(s)].join(" ");
-      for (const re of BANNED) expect(text, `${label} matched ${re}`).not.toMatch(re);
-    }
-  });
-
-  it("the ban list itself matches the phrase it is meant to catch", () => {
-    // Without this the regexes could all be wrong and every check above would
-    // pass vacuously.
-    expect(BANNED.some((re) => re.test("Please ask your node operator for help"))).toBe(true);
-  });
-});
-
+// Ruling 2 (2026-12-09): the confirm dialog's Peer, Channel and To identifiers
+// keep both ends checkable (trust).
 describe("truncId", () => {
   it("keeps both ends checkable", () => {
     expect(truncId("0123456789abcdef0123456789abcdef")).toBe("01234567…89abcdef");

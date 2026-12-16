@@ -1,10 +1,7 @@
+// guards: integrity
 // The Contacts page and pubkey case — billing-pubkey-case arc (bitcorn-research
-// specs/2026-10-28-billing-pubkey-case-normalization-spec.md: W3, W4, and the
-// UI halves of DW-4, DW-10, DW-15, DW-16).
-//
-// ADD FORM (W3, W4): the Node ID is trimmed, lowercased and refused unless it
-// is 66 hex characters starting 02 or 03 — the API's own rule, checked here so
-// the reason renders without a round trip. A refused key makes NO API call.
+// specs/2026-10-28-billing-pubkey-case-normalization-spec.md: the UI halves of
+// DW-15 and DW-16).
 //
 // EDIT / DELETE (DW-15, DW-16): each card sends ITS OWN stored pubkey, never
 // lowercased and never the tie-break winner's, so a case twin's own row is the
@@ -12,19 +9,17 @@
 // legacy value holding a character with meaning in a URL still arrives as
 // stored. The URL is read the way it goes on the wire — parsed, so a '#' ends
 // the path and a '?' starts the query — then the pubkey segment is decoded.
-// The API halves are app/api/src/api/contacts.http.test.ts.
+// The API halves, and the add form's key rules (DW-1, DW-4, DW-10), are
+// app/api/src/api/contacts.http.test.ts.
 //
-// Harness: Contacts.prefill.test.tsx's (createRoot inside act(), no React
-// Testing Library). updateContact and deleteContact are the REAL client
-// functions over a stubbed fetch.
+// Harness: createRoot inside act(), no React Testing Library. updateContact
+// and deleteContact are the REAL client functions over a stubbed fetch.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
-
-const REFUSAL = "Node ID must be 66 hexadecimal characters (0-9, a-f), starting with 02 or 03.";
 
 const LOWER = "03" + "c7".repeat(32);
 const UPPER = LOWER.toUpperCase();
@@ -79,110 +74,16 @@ async function renderAt(path: string): Promise<void> {
   await settle();
 }
 
-const inputByPlaceholder = (fragment: string): HTMLInputElement | undefined =>
-  Array.from(host.querySelectorAll("input")).find((i) =>
-    (i.getAttribute("placeholder") ?? "").includes(fragment),
-  ) as HTMLInputElement | undefined;
-
 const buttonByText = (scope: ParentNode, text: string): HTMLButtonElement | undefined =>
   Array.from(scope.querySelectorAll("button")).find((b) => b.textContent?.trim() === text) as
     | HTMLButtonElement
     | undefined;
-
-async function type(el: HTMLInputElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 
 async function click(el: HTMLElement | undefined) {
   expect(el, "the button should be on the page").toBeDefined();
   await act(async () => { el!.click(); });
   await settle();
 }
-
-/** Open the add form, enter a Node ID and a name, press Save. */
-async function submitAdd(pubkey: string) {
-  await renderAt("/contacts");
-  await click(buttonByText(host, "+ Add Contact"));
-  await type(inputByPlaceholder("Node ID")!, pubkey);
-  await type(inputByPlaceholder("Name")!, "Prairie Mill");
-  await click(buttonByText(host, "Save"));
-}
-
-// ─── Add form ──────────────────────────────────────────────────────────────
-
-describe("DW-4 (UI half): the add form refuses a Node ID that is not 66 hex characters", () => {
-  it.each([
-    ["65 characters", LOWER.slice(0, 65)],
-    ["67 characters", LOWER + "a"],
-    ["66 characters, one non-hex", LOWER.slice(0, 65) + "g"],
-    ["an internal space", LOWER.slice(0, 30) + " " + LOWER.slice(31)],
-    ["empty after trim", "   "],
-  ])("%s → the reason is shown and NO API call is made", async (_l, input) => {
-    await submitAdd(input);
-    expect(stub.createContact, "a refused key must not reach the API").not.toHaveBeenCalled();
-    expect(host.textContent).toContain(REFUSAL);
-  });
-
-  it("ANTI-VACUITY: a valid key DOES call the API", async () => {
-    await submitAdd(LOWER);
-    expect(stub.createContact).toHaveBeenCalledTimes(1);
-    expect(host.textContent).not.toContain(REFUSAL);
-  });
-});
-
-describe("DW-10 (UI half): the add form refuses a 66-hex key not starting 02 or 03", () => {
-  it.each([
-    ["04…", "04" + "c7".repeat(32)],
-    ["00…", "00" + "c7".repeat(32)],
-  ])("%s → the reason is shown and NO API call is made", async (_l, input) => {
-    await submitAdd(input);
-    expect(stub.createContact).not.toHaveBeenCalled();
-    expect(host.textContent).toContain(REFUSAL);
-  });
-
-  it.each([
-    ["02…", "02" + "c7".repeat(32)],
-    ["03…", "03" + "c7".repeat(32)],
-  ])("ANTI-VACUITY: a valid %s key DOES call the API", async (_l, input) => {
-    await submitAdd(input);
-    expect(stub.createContact).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("W3: the add form sends the normalized key, and renders the API's 400 reason", () => {
-  it("an UPPERCASE key with surrounding whitespace is sent trimmed and lowercase", async () => {
-    await submitAdd(`  ${UPPER}  `);
-    expect(stub.createContact).toHaveBeenCalledTimes(1);
-    expect(stub.createContact.mock.calls[0][0].pubkey).toBe(LOWER);
-  });
-
-  it("a 400 from the API (a client that skipped this check) shows the API's own reason", async () => {
-    stub.createContact.mockRejectedValue(Object.assign(new Error("name is required"), { status: 400 }));
-    await submitAdd(LOWER);
-    expect(host.textContent).toContain("name is required");
-  });
-});
-
-describe("W4: the ?pubkey= prefill", () => {
-  it("an UPPERCASE prefill is shown lowercase", async () => {
-    await renderAt(`/contacts?pubkey=${UPPER}`);
-    expect(inputByPlaceholder("Node ID")!.value).toBe(LOWER);
-  });
-
-  it("an invalid prefill is shown with the reason and cannot be submitted", async () => {
-    const bad = "04" + "c7".repeat(32);
-    await renderAt(`/contacts?pubkey=${bad}`);
-    expect(inputByPlaceholder("Node ID")!.value, "the prefill is not dropped or rewritten").toBe(bad);
-    expect(host.textContent).toContain(REFUSAL);
-
-    await type(inputByPlaceholder("Name")!, "Prairie Mill");
-    await click(buttonByText(host, "Save"));
-    expect(stub.createContact).not.toHaveBeenCalled();
-  });
-});
 
 // ─── Edit / Delete ─────────────────────────────────────────────────────────
 

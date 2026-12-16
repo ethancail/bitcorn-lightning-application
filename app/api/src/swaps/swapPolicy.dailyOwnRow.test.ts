@@ -1,3 +1,4 @@
+// guards: money
 // Drive-mode P3 (R26(1), Ethan's go R39): the member Loop Out daily check no
 // longer counts the swap's own row. Its quote_created row is already in
 // swap_requests at the fee phase and at execute, and the check used to add

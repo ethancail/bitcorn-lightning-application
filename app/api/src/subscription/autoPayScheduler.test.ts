@@ -1,3 +1,4 @@
+// guards: money, trust
 // The auto-pay scheduler tick against a real (temp-file) database, with LND
 // and the treasury status mocked: how the pay-from-node guards surface as
 // auto-pay alerts (specs/2026-11-05-pay-from-node-spec.md §3.6, §4.2, §4.3,

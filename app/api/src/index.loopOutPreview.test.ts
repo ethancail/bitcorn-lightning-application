@@ -1,3 +1,4 @@
+// guards: money, protocol
 // GET /api/treasury/rebalance/loop-out/quote — the treasury preview's
 // `acceptable` flag (loop-fee-ceilings spec §4 "Every site", B7).
 //

@@ -1,3 +1,4 @@
+// guards: trust, integrity
 // Drive-mode P3 (R39; plan item 5, sync.ts): membership_status follows the hub
 // rule. Before, sync took the FIRST treasury channel lnd listed, with no
 // active filter, so a member whose inactive channel happened to be listed

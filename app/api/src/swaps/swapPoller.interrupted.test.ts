@@ -1,3 +1,4 @@
+// guards: integrity, money
 // Ruling e: a startup sweep marks swap_requests rows left 'initiating' for more
 // than 10 minutes as TERMINAL (failed, failure_reason 'interrupted'). It never
 // releases them: loopd may already have started the swap, and a released row

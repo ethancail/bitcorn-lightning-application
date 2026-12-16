@@ -1,3 +1,4 @@
+// guards: trust
 // buildLiquidityPeers against case-mixed contacts — billing-pubkey-case arc
 // (bitcorn-research specs/2026-10-28-billing-pubkey-case-normalization-spec.md,
 // D1: DW-5 and DW-13 for the liquidity view).

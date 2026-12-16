@@ -1,3 +1,4 @@
+// guards: integrity
 // RUNTIME PROBE — asserts the version the WEB suite runs on, from inside it.
 //
 // The API suite has carried this since 43dfe30; the web suite did not, and the

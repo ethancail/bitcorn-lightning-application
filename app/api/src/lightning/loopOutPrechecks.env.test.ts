@@ -1,3 +1,4 @@
+// guards: money
 // code-audit-2, Loop and money-path env parses (the F02 follow-up): the Loop
 // Out pre-checks and the ceilings still enforce when their env value is
 // malformed. Before the fix:

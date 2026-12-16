@@ -1,3 +1,4 @@
+// guards: integrity, trust, money
 // Membership-gating slice 1 — tier state: no fresh grace (T1), the Tier 1 lock
 // at + 30 (T2), and the founding-member credit (T3).
 //

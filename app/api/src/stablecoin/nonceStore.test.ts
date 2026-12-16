@@ -1,3 +1,4 @@
+// guards: trust, integrity
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import fs from "fs";
