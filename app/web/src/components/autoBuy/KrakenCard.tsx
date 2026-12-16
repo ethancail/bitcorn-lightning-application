@@ -269,6 +269,15 @@ function ConnectedState({ status, onRefresh }: Props) {
   const [balances, setBalances] = useState<{ usd: number; usdc: number; btc: number } | null>(null);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [lastStatus, setLastStatus] = useState<KrakenAddressStatus | null>(null);
+  /**
+   * The last Verify's refusal code, from its body (never the cleared id).
+   * Screenshot gate 2026-12-16: a no_withdraw_methods refusal clears the match
+   * on the server, so the standing line fell through to "isn't saved and
+   * verified… Save it", contradicting the error above it. Kraken listed no
+   * method, so the address was never looked up: the card cannot say it is
+   * saved either. The line is hidden and the error is the only instruction.
+   */
+  const [lastVerifyError, setLastVerifyError] = useState<string | null>(null);
 
   const verify = async () => {
     setBusy(true); setNote(null); setWarning(null);
@@ -276,11 +285,13 @@ function ConnectedState({ status, onRefresh }: Props) {
       const r = await api.verifyKrakenCredentials();
       setBalances(r.balances);
       setLastStatus(r.address_status);
+      setLastVerifyError(null);
       setNote({ kind: r.address_status === "matched" ? "success" : "info", text: `Key checked. ${addressStatusText(r.address_status)}` });
       setWarning(minimumWarningText(r.minimum_warning));
       await onRefresh();
     } catch (err) {
       setLastStatus(null);
+      setLastVerifyError((err as { body?: { error?: string } })?.body?.error ?? null);
       setNote({ kind: "error", text: krakenErrorText(err, "verify") });
       // A refused Verify can clear the match on the server (no_withdraw_methods).
       await onRefresh().catch(() => {});
@@ -311,9 +322,11 @@ function ConnectedState({ status, onRefresh }: Props) {
         </p>
         {/* F-F: a refused Verify's cause comes first, above the standing line. */}
         {note?.kind === "error" && <NoteBox note={note} />}
-        <p data-testid="address-state" style={{ marginTop: 0, marginBottom: 12 }}>
-          {connectedAddressText(creds.address_matched, lastStatus, creds.address_whitelisted ?? true, status.config?.paused_reason ?? null)}
-        </p>
+        {lastVerifyError !== "no_withdraw_methods" && (
+          <p data-testid="address-state" style={{ marginTop: 0, marginBottom: 12 }}>
+            {connectedAddressText(creds.address_matched, lastStatus, creds.address_whitelisted ?? true, status.config?.paused_reason ?? null)}
+          </p>
+        )}
         {!creds.address_matched && <NodeAddress address={status.config?.withdraw_address ?? ""} />}
         <p data-testid="kraken-funds" style={{ marginTop: 0, marginBottom: 12 }}>{fundsText(status)}</p>
         {note?.kind !== "error" && <NoteBox note={note} />}

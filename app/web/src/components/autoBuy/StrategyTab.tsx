@@ -55,6 +55,21 @@ function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: st
 }
 
 /**
+ * The catch-up refused because an earlier buy is still held (Ethan,
+ * 2026-12-14), split like outcomeUnknownCopy so the modal and the toast say
+ * the same words (screenshot gate, 2026-12-16).
+ */
+function heldBuyCopy(exchange: ExchangeName): { title: string; detail: string } {
+  return {
+    title: `Not placed: an earlier buy's outcome is still being checked on ${exchange}.`,
+    detail: "Nothing was bought; try again once it's resolved.",
+  };
+}
+
+/** Why "Buy missed intervals" is disabled while a buy is held; Execute Now's reason. */
+const HELD_BUY_REASON = "A buy's outcome is being checked first";
+
+/**
  * What the member is told when the catch-up refuses.
  *
  * ⚠ EVERY BRANCH RETURNS COPY ETHAN ACCEPTED — except powerlaw-dca's three
@@ -187,7 +202,8 @@ function catchUpRefusalMessage(
   // Ethan, 2026-12-14: refused while an earlier buy's outcome is still being
   // checked. Nothing was placed or claimed.
   if (code === "buy_outcome_unknown") {
-    return `Not placed: an earlier buy's outcome is still being checked on ${ctx.exchange}. Nothing was bought; try again once it's resolved.`;
+    const h = heldBuyCopy(ctx.exchange);
+    return `${h.title} ${h.detail}`;
   }
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
@@ -212,8 +228,10 @@ function catchUpRefusalMessage(
  * "0 missed". Three states, and only two of them draw anything.
  */
 function MissedBuysBlock({
-  missed, missedError, pausedReason, frequency, exchange, holdSeconds, onRefresh,
+  missed, missedError, pausedReason, frequency, exchange, holdSeconds, held, onRefresh,
 }: {
+  /** A buy's outcome is still being checked (config.buy_outcome_unknown): the catch-up would be refused. */
+  held: boolean;
   /** The active exchange and its hold, for the confirm body and the refusal copy (P6). */
   exchange: ExchangeName;
   holdSeconds: number | undefined;
@@ -315,8 +333,10 @@ function MissedBuysBlock({
             <div style={{ marginTop: 14 }}>
               <button
                 className="btn btn-primary"
+                disabled={held}
+                title={held ? HELD_BUY_REASON : ""}
                 onClick={() => {
-                  if (!fits) return;
+                  if (!fits || held) return;
                   confirm.open(summarizeCatchUp({
                     intervals: n,
                     fitsIntervals: fits.intervals,
@@ -361,6 +381,11 @@ function MissedBuysBlock({
             if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
               throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
             }
+            // Screenshot gate 2026-12-16: refused while an earlier buy is held.
+            // No "Try again": an immediate retry is refused the same way.
+            if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
+              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), retryable: false, isBug: false });
+            }
             throw err;
           }
         }}
@@ -397,6 +422,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
           frequency={cfg.frequency}
           exchange={exchangeName(cfg.provider)}
           holdSeconds={cfg.hold_seconds}
+          held={cfg.buy_outcome_unknown === true}
           onRefresh={onRefresh}
         />
       )}
@@ -600,7 +626,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button onClick={doExecuteNow} disabled={busy || held} title={held ? "A buy's outcome is being checked first" : ""}>{busy ? "…" : "Execute Now"}</button>
+                <button onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
                 <button onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : (
