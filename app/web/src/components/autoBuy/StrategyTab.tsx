@@ -379,12 +379,15 @@ function MissedBuysBlock({
             // thing, not "The action failed" over the bare code. "Try again"
             // stays: a retry reuses the same cl_ord_id, so it cannot buy twice.
             if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
+              // Screenshot gate 2026-12-16, ruling A: the modal stops asking
+              // "Buy N missed intervals?" over this, and the block is tinted.
+              // ⚠ The two headings are DRAFT copy for Ethan's review.
+              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), heading: "Buy not confirmed yet", tone: "refusal", retryable: true, isBug: false });
             }
             // Screenshot gate 2026-12-16: refused while an earlier buy is held.
             // No "Try again": an immediate retry is refused the same way.
             if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), retryable: false, isBug: false });
+              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", retryable: false, isBug: false });
             }
             throw err;
           }

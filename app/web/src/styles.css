@@ -1454,6 +1454,17 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .action-confirm-notice-heading { font-weight: 600; color: var(--text); }
 .action-confirm-notice-body { color: var(--text-2); }
 
+/* A refused action's failure block, opt-in (ConfirmErrorView.tone "refusal";
+   screenshot gate 2026-12-16, S7b): the "Not placed" note read as body text.
+   The .alert.warning tint, which each theme defines; no other flow sets it. */
+.action-confirm-refusal {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--yellow);
+  border-radius: var(--radius);
+  background: var(--yellow-glow);
+}
+
 /* The member layout of ActionConfirmModal (slice 5; summary.member): the
    amount big, dollars over sats; one "What it costs" line; "Goes to"; the
    last line ("Can't be undone" with its lock, or a plain sentence: a line,

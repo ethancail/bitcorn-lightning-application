@@ -177,16 +177,21 @@ export default function ActionConfirmModal({
   const member = summary.member;
   const typed = state.step === "confirm" ? state.typed : "";
   const ready = state.step === "confirm" && challengeSatisfied(summary.challenge, typed);
+  // Opt-in (ConfirmErrorView.heading / .tone): only a view that sets them
+  // changes anything; every other failure keeps the summary's title and the
+  // untinted block, byte for byte.
+  const failedView = state.step === "failed" ? state.error : null;
+  const title = failedView?.heading ?? summary.title;
 
   return createPortal(
     <div
       className="dialog-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={summary.title}
+      aria-label={title}
     >
       <div className="dialog-card action-confirm-card">
-        <div className="dialog-title">{summary.title}</div>
+        <div className="dialog-title">{title}</div>
 
         {/* Everything between the title and the buttons scrolls. */}
         <div className="action-confirm-scroll">
@@ -262,7 +267,13 @@ export default function ActionConfirmModal({
         )}
 
         {/* ── Failure ── */}
-        {state.step === "failed" && (
+        {state.step === "failed" && (failedView?.tone === "refusal" ? (
+          // The refusal tone: the tinted box (styles.css) instead of the rule above.
+          <div className="dialog-body action-confirm-refusal" role="alert">
+            <strong>{failedView.title}</strong>
+            <p style={{ margin: "6px 0 0" }}>{failedView.detail}</p>
+          </div>
+        ) : (
           <div
             className="dialog-body"
             role="alert"
@@ -274,7 +285,7 @@ export default function ActionConfirmModal({
               <p style={{ margin: "6px 0 0", opacity: 0.85 }}>{MISMATCH_NEXT_STEP}</p>
             )}
           </div>
-        )}
+        ))}
         </div>
 
         {/* ── Actions ──
