@@ -40,11 +40,11 @@ describe("the three Kraken-only alert types", () => {
       "Kraken is holding a withdrawal of 0.0123 BTC to your node until someone on your Kraken account approves it. Approve it in Kraken and Auto-Buy will pick up the result. If it's rejected, the BTC stays on Kraken.",
     );
   });
-  it("AUTOBUY_LOW_FUNDS, with edit (c): the recurring deposit", () => {
+  it("AUTOBUY_LOW_FUNDS: add USD (Ethan, 2026-12-14: the recurring-deposit advice is dropped)", () => {
     const s = summarizeAlert(alert("AUTOBUY_LOW_FUNDS", { ...K, usd_available: 150, next_buy_usd: 100, buys_covered: 1 }));
     expect(s.title).toBe("Low funds on Kraken");
     expect(s.message).toBe(
-      "$150.00 USD covers 1 of your next buys ($100.00 each at today's tier). Add USD to Kraken, or raise your recurring deposit, to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
+      "$150.00 USD covers 1 of your next buys ($100.00 each at today's tier). Add USD to your Kraken account to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
     );
   });
 });

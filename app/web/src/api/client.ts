@@ -1488,6 +1488,16 @@ export type AutoBuyConfig = {
   withdraw_address_whitelisted_at: number | null;
   sweep_day_of_week: number;
   consecutive_failures: number;
+  /**
+   * The consecutive-failure count that pauses Auto-Buy (AUTOBUY_FAILURE_PAUSE_THRESHOLD);
+   * null when none is configured. Absent from an older API.
+   */
+  failure_pause_threshold?: number | null;
+  /**
+   * A buy's outcome is unknown (kraken-unknown-outcome): its order may exist, and
+   * Auto-Buy looks it up before it buys again. Execute Now is refused meanwhile.
+   */
+  buy_outcome_unknown?: boolean;
   paused_reason: string | null;
   last_run_at: number | null;
   next_run_at: number | null;
@@ -1519,6 +1529,12 @@ export type KrakenCredentialsInfo = {
   last_verified_at: number | null;
   /** The node's withdraw address was found, verified, among the account's saved Kraken addresses. */
   address_matched: boolean;
+  /**
+   * Matched AND approved for buys and sweeps. False while withdrawals are paused
+   * (kraken_no_withdraw_methods) or after a provider switch, though the address
+   * stays matched. Absent from an older API.
+   */
+  address_whitelisted?: boolean;
 };
 
 export type KrakenAddressStatus = "matched" | "not_found" | "not_verified" | "node_address_missing";

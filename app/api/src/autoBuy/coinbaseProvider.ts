@@ -111,6 +111,14 @@ export async function buy(
   return { ok: true, orderId: res.order_id };
 }
 
+/**
+ * Not supported: Coinbase buys carry a random client order id and are not
+ * reconciled (policy reconcileBuys: false), so the scheduler never asks.
+ */
+export async function findBuy(_s: ExchangeSession, _clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>> {
+  return { ok: false, errorClass: "other", httpStatus: 0, detail: "coinbase_buys_are_not_reconciled" };
+}
+
 function orderStateOf(status: string): OrderState {
   switch (status) {
     case "FILLED": return "filled";

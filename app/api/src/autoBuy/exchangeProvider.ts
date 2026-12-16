@@ -123,6 +123,13 @@ export interface ExchangeProvider {
     clientOrderId?: string,
   ): Promise<ExchangeResult<{ orderId: string }>>;
   getOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ order: OrderReport }>>;
+  /**
+   * Look a buy up by its client order id, placing nothing (kraken-unknown-outcome
+   * F-B): `orderId` is the exchange's id when an order carries it, null when
+   * none does. Only a provider whose policy has reconcileBuys is asked; Coinbase's
+   * adapter refuses it.
+   */
+  findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>>;
   /** `parked`: the exchange accepted the withdrawal but holds it for approval (Kraken's approval_request_id). */
   withdraw(s: ExchangeSession, toAddress: string, btcAmount: number): Promise<ExchangeResult<{ withdrawalId: string; parked?: boolean }>>;
   getWithdrawal(s: ExchangeSession, withdrawalId: string): Promise<ExchangeResult<{ withdrawal: WithdrawalReport }>>;

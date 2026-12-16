@@ -248,10 +248,11 @@ describe("STOP 1 and STOP 2", () => {
 describe("unknown outcomes", () => {
   const hang: Handler = () => { throw new TypeError("fetch failed: socket hang up"); };
 
-  it("F4 an unknown buy holds its slot (no row, next_run_at unchanged), counts a failure (amendment A); the next tick finds the order and records it, placed ONCE", async () => {
+  it("F4 an unknown buy holds its slot (a held buy_outcome_unknown row, no failed_buy, next_run_at unchanged), counts a failure (amendment A); the next tick finds the order and records it on that row, placed ONCE", async () => {
     overrides["POST /0/private/AddOrder"] = hang;
     await tickAt(T0);
-    expect(runs()).toEqual([]);
+    // kraken-unknown-outcome F-A (2026-12-14): the held slot is a row carrying its decision.
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown", coinbase_order_id: null, intended_buy_usd: 100, currency_used: "USD" }]);
     expect(config()).toMatchObject({ next_run_at: T0 - 60, consecutive_failures: 1, enabled: 1 });
     expect(active("AUTOBUY_ORDER_FAILED")).toMatchObject([{ severity: "warning", context: { error_code: "outcome_unknown", intended_buy_usd: 100, provider: "kraken" } }]);
 
@@ -260,6 +261,7 @@ describe("unknown outcomes", () => {
     overrides["POST /0/private/ClosedOrders"] = () => ok0({ closed: { [TXID]: { ...ORDER_CLOSED, cl_ord_id: slotId } }, count: 1 });
     await tickAt(T0 + 900);
     expect(runs()).toMatchObject([{ coinbase_order_id: TXID, provider: "kraken" }]);
+    expect(runs()).toHaveLength(1); // the held row itself, now recorded
     expect(count("POST /0/private/AddOrder")).toBe(1);
     const ids = calls.filter((c) => c.path === "/0/private/ClosedOrders").map((c) => new URLSearchParams(c.body).get("cl_ord_id"));
     expect([...new Set(ids)]).toEqual([slotId]); // every lookup used the same slot-keyed id
@@ -272,7 +274,7 @@ describe("unknown outcomes", () => {
     expect(count("POST /0/private/AddOrder")).toBe(3);
     await tickAt(T0 + 3 * 900);
     expect(count("POST /0/private/AddOrder")).toBe(3);
-    expect(runs()).toEqual([]);
+    expect(runs().map((r) => r.status)).toEqual(["buy_outcome_unknown"]); // one held buy, every retry under its id
   });
 
   it("F5 an unknown withdrawal (create 502, not listed) ends failed_withdraw/withdraw_outcome_unknown with SWEEP_FAILED, and is NEVER re-sent", async () => {

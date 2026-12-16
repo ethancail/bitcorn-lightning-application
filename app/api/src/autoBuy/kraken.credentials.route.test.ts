@@ -302,7 +302,7 @@ describe("GET /api/autobuy/status for the web (P4e)", () => {
 
     await save();
     r = await call("GET", "/api/autobuy/status");
-    expect(Object.keys(r.body.kraken_credentials).sort()).toEqual(["address_matched", "connected_at", "last_verified_at"]);
+    expect(Object.keys(r.body.kraken_credentials).sort()).toEqual(["address_matched", "address_whitelisted", "connected_at", "last_verified_at"]);
     expect(r.body.kraken_credentials.address_matched).toBe(true);
     expect(JSON.stringify(r.body)).not.toContain("PUBLIC-KEY");
     expect(JSON.stringify(r.body)).not.toContain(SECRET.slice(0, 12));

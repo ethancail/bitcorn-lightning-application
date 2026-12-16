@@ -55,6 +55,21 @@ function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: st
 }
 
 /**
+ * The catch-up refused because an earlier buy is still held (Ethan,
+ * 2026-12-14), split like outcomeUnknownCopy so the modal and the toast say
+ * the same words (screenshot gate, 2026-12-16).
+ */
+function heldBuyCopy(exchange: ExchangeName): { title: string; detail: string } {
+  return {
+    title: `Not placed: an earlier buy's outcome is still being checked on ${exchange}.`,
+    detail: "Nothing was bought; try again once it's resolved.",
+  };
+}
+
+/** Why "Buy missed intervals" is disabled while a buy is held; Execute Now's reason. */
+const HELD_BUY_REASON = "A buy's outcome is being checked first";
+
+/**
  * What the member is told when the catch-up refuses.
  *
  * ⚠ EVERY BRANCH RETURNS COPY ETHAN ACCEPTED — except powerlaw-dca's three
@@ -176,11 +191,19 @@ function catchUpRefusalMessage(
   }
 
   // R-unknown (P6, D-P6-4) — NOT "Not placed": the exchange may have taken the
-  // order. The route raises no failed_buy row and claims nothing, and the next
-  // run finds the order under the same id or places it, so it is never bought twice.
+  // order. The route raises no failed_buy row; a held row claims the intervals
+  // (kraken-unknown-outcome F-A), and the next run finds the order under the same
+  // id or places it, so it is never bought twice.
   if (code === "order_outcome_unknown") {
     const u = outcomeUnknownCopy(ctx.exchange);
     return `${u.title} ${u.detail}`;
+  }
+
+  // Ethan, 2026-12-14: refused while an earlier buy's outcome is still being
+  // checked. Nothing was placed or claimed.
+  if (code === "buy_outcome_unknown") {
+    const h = heldBuyCopy(ctx.exchange);
+    return `${h.title} ${h.detail}`;
   }
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
@@ -205,8 +228,10 @@ function catchUpRefusalMessage(
  * "0 missed". Three states, and only two of them draw anything.
  */
 function MissedBuysBlock({
-  missed, missedError, pausedReason, frequency, exchange, holdSeconds, onRefresh,
+  missed, missedError, pausedReason, frequency, exchange, holdSeconds, held, onRefresh,
 }: {
+  /** A buy's outcome is still being checked (config.buy_outcome_unknown): the catch-up would be refused. */
+  held: boolean;
   /** The active exchange and its hold, for the confirm body and the refusal copy (P6). */
   exchange: ExchangeName;
   holdSeconds: number | undefined;
@@ -308,8 +333,10 @@ function MissedBuysBlock({
             <div style={{ marginTop: 14 }}>
               <button
                 className="btn btn-primary"
+                disabled={held}
+                title={held ? HELD_BUY_REASON : ""}
                 onClick={() => {
-                  if (!fits) return;
+                  if (!fits || held) return;
                   confirm.open(summarizeCatchUp({
                     intervals: n,
                     fitsIntervals: fits.intervals,
@@ -354,6 +381,11 @@ function MissedBuysBlock({
             if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
               throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
             }
+            // Screenshot gate 2026-12-16: refused while an earlier buy is held.
+            // No "Try again": an immediate retry is refused the same way.
+            if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
+              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), retryable: false, isBug: false });
+            }
             throw err;
           }
         }}
@@ -390,6 +422,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
           frequency={cfg.frequency}
           exchange={exchangeName(cfg.provider)}
           holdSeconds={cfg.hold_seconds}
+          held={cfg.buy_outcome_unknown === true}
           onRefresh={onRefresh}
         />
       )}
@@ -402,7 +435,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
-      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} />
+      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -555,12 +588,15 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
     finally { setBusy(false); }
   };
   const doExecuteNow = async () => {
-    if (!confirm("Run a buy tick now? This respects all caps and will only place a buy if the schedule is due.")) return;
+    if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
     try { await api.executeAutoBuyNow(); setToast({ kind: "success", message: "Tick executed. Check history." }); await onRefresh(); }
-    catch (err) { setToast({ kind: "error", message: err instanceof Error ? err.message : "Execute failed." }); }
+    catch (err) { setToast({ kind: "error", message: executeNowErrorText(err) }); }
     finally { setBusy(false); }
   };
+  const exchange = exchangeName(cfg.provider);
+  const held = cfg.buy_outcome_unknown === true;
+  const threshold = cfg.failure_pause_threshold;
 
   return (
     <>
@@ -573,7 +609,9 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
               {enabled ? <span style={{ color: "var(--green)" }}>● Enabled</span> : <span className="text-dim">○ Paused</span>}
             </div>
             <div className="text-dim" style={{ fontSize: "0.75rem" }}>
-              {enabled
+              {enabled && held
+                ? `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`
+                : enabled
                 ? cfg.next_run_at
                   ? `Next scheduled tick: ${new Date(cfg.next_run_at * 1000).toLocaleString()}`
                   : "No scheduled tick yet"
@@ -581,14 +619,14 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
             </div>
             {cfg.consecutive_failures > 0 && (
               <div className="warn-mark" style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 2 }}>
-                {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"} (auto-pause at 3)
+                {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"}{threshold != null ? ` (auto-pause at ${threshold})` : ""}
               </div>
             )}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button onClick={doExecuteNow} disabled={busy}>{busy ? "…" : "Execute Now"}</button>
+                <button onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
                 <button onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : (
@@ -606,6 +644,25 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
       </div>
     </>
   );
+}
+
+/**
+ * What the member agrees to (consent text; StrategyTab.executeNow.test.tsx).
+ * The route makes the scheduled buy due now and runs a tick, so the buy is
+ * placed now, unless a cap or check refuses it, and the schedule restarts.
+ */
+const EXECUTE_NOW_CONFIRM =
+  "Buy now? This places your next scheduled buy now instead of at its scheduled time, and your schedule restarts from now. Every cap and check still applies.";
+
+/** Execute Now's refusals (409, kraken-unknown-outcome F-C) in words; anything else as the API sent it. */
+function executeNowErrorText(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code;
+  switch (code) {
+    case "buy_outcome_unknown": return "Not run: a buy's outcome is still being checked. Auto-Buy looks it up before it buys again, so nothing was bought.";
+    case "not_enabled": return "Not run: Auto-Buy isn't enabled, so nothing was bought.";
+    case "tick_in_flight": return "Not run: Auto-Buy is already running a tick. Nothing was bought; try again in a moment.";
+    default: return err instanceof Error ? err.message : "Execute failed.";
+  }
 }
 
 /** A pause reason's words on the active exchange, or undefined for a reason with no entry. */

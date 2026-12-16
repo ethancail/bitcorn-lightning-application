@@ -253,7 +253,8 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         message:
           // ⚠ R25: "today's tier" is DRAFT copy (powerlaw-dca).
           `${fmtUsd2(usd)} USD covers ${n ?? "fewer than 2"} of your next buys (${fmtUsd2(next)} each at today's tier). ` +
-          `Add USD to ${ex}, or raise your recurring deposit, to keep Auto-Buy buying. USDC isn't used for ${ex} buys.`,
+          // Ethan, 2026-12-14: add-USD wording only; the recurring-ACH advice is dropped.
+          `Add USD to your ${ex} account to keep Auto-Buy buying. USDC isn't used for ${ex} buys.`,
         icon,
       };
     }

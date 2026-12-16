@@ -67,6 +67,10 @@ export async function getOrder(s: ExchangeSession, orderId: string): Promise<Exc
   return s.provider === "kraken" ? kraken.getOrder(s, orderId) : coinbase.getOrder(s, orderId);
 }
 
+export async function findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>> {
+  return s.provider === "kraken" ? kraken.findBuy(s, clientOrderId) : coinbase.findBuy(s, clientOrderId);
+}
+
 export async function withdraw(
   s: ExchangeSession,
   toAddress: string,
@@ -106,5 +110,5 @@ export function activePolicy(db: Database.Database): ProviderPolicy {
 // Compile-time only: this module's own functions satisfy the interface too. Not
 // exported, so nothing can call them through it.
 void ({
-  openSession, getBalances, buy, getOrder, withdraw, getWithdrawal, withdrawalMinimumBtc, buyMinimumUsd, policy,
+  openSession, getBalances, buy, getOrder, findBuy, withdraw, getWithdrawal, withdrawalMinimumBtc, buyMinimumUsd, policy,
 } satisfies ExchangeProvider);
