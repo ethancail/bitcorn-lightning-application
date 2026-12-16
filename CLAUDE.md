@@ -1,3 +1,6 @@
+## Tests — Ethan's rule, overrides any other guidance in this repo
+A test is written only when it guards money, trust/security, data integrity, a protocol, or consent text. Never for copy, strings, colours, layout, or a one-off fix Ethan would notice himself. One refuse + one permit case per guarded thing; no test per edge case or bypass trick; mutations only when Ethan asks. Before writing any test, name which of the five it guards; if you can't, don't write it. If unsure, ask instead of writing it.
+
 # CLAUDE.md
 
 Guidance for Claude Code working in this repo. Source of truth for *how to work here*; the codebase itself is the source of truth for *what exists*.
