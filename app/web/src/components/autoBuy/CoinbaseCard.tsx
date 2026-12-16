@@ -90,7 +90,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           style={{ width: "100%", fontFamily: "var(--font-id)", marginBottom: 12, resize: "vertical" }}
         />
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 12 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 12 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -177,7 +177,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
       <div className="panel-header">Coinbase Integration</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -283,7 +283,7 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
       <div className="panel-header">Coinbase Integration</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
