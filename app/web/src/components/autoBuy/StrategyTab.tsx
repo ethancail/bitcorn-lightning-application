@@ -381,7 +381,7 @@ function MissedBuysBlock({
             if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
               // Screenshot gate 2026-12-16, ruling A: the modal stops asking
               // "Buy N missed intervals?" over this, and the block is tinted.
-              // ⚠ The two headings are DRAFT copy for Ethan's review.
+              // The two headings: Ethan, 2026-12-16 ("3 recs").
               throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), heading: "Buy not confirmed yet", tone: "refusal", retryable: true, isBug: false });
             }
             // Screenshot gate 2026-12-16: refused while an earlier buy is held.
