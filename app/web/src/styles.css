@@ -1141,6 +1141,18 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 .autobuy-filter { font-size: 0.75rem; }
 .coinbase-key-input { font-size: 0.75rem; }
 
+/* Auto-Buy's help links (Kraken and Coinbase cards). Bare <a> drew the
+   browser's default blue in dark mode (screenshot gate 2026-12-16, S5); this
+   is .at-link's underline treatment, scoped to Auto-Buy's own markup. */
+.autobuy-link,
+.autobuy-link:visited {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+}
+.autobuy-link:hover { text-decoration-color: var(--text); }
+
 /* iOS Safari zooms the page when a text field under 16px takes focus, and the
    14px root puts every control under it. On a touch screen, every text-entry
    control is at least 16px, and never smaller than its own size (none is over
