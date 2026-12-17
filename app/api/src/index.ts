@@ -3036,9 +3036,20 @@ async function dispatchRequest(
             }
 
             // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
-            // stream broke mid-payment, so the HTLC may still settle. Record no
-            // failure; answer 202 so the caller checks before paying again.
+            // stream broke mid-payment, so the HTLC may still settle. Recorded
+            // as 'unknown', not 'failed': the attempt still counts toward the
+            // per-minute rate limits, as its failed row did, and nothing that
+            // sums money reads it (those filter on 'succeeded'). 202 so the
+            // caller checks before paying again.
             if (isPaymentOutcomeUnknown(err)) {
+              insertOutboundPayment({
+                payment_hash: decodedRequest.id,
+                payment_request,
+                destination: decodedRequest.destination,
+                tokens: decodedRequest.tokens,
+                fee: 0,
+                status: "unknown",
+              });
               res.writeHead(202, { "Content-Type": "application/json" });
               res.end(JSON.stringify({ outcome: "unknown", payment_hash: decodedRequest.id, error: "payment_outcome_unknown" }));
               return;
