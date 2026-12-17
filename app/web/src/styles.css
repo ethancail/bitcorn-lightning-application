@@ -2891,6 +2891,32 @@ div:has(> .action-confirm-input) + .dialog-actions {
   border-radius: var(--radius-xs);
   margin: 12px 0;
 }
+/* The Membership panel's skeleton (settings-layout-shift): a bar exactly one
+   line of its parent's text tall, so the skeleton holds the loaded panel's
+   height; the fill is the line's middle, like text. The button's is filled. */
+.sub-skeleton-bar {
+  display: inline-block;
+  max-width: 100%;
+  background: linear-gradient(transparent 22%, var(--border) 22% 78%, transparent 78%);
+  cursor: default;
+}
+/* line-height: a <button>'s UA default, which .btn leaves alone; the span
+   would inherit the body's 1.5 and stand ~4px taller. */
+.btn.sub-skeleton-bar { background: var(--border); line-height: normal; }
+.sub-pill.sub-skeleton-bar { background: var(--border); }
+/* A closed row's summary box (.membership-row > summary), without the summary. */
+.membership-row-skeleton { padding: 12px 4px; font-size: 0.875rem; }
+/* The line .amount-hero .amount-sub takes once the rate is back (1.25rem at
+   .amount's 1.2), held while it loads; -4px cancels .membership-amount's gap,
+   since the sub line sits inside .amount with none. */
+.membership-amount-hold { font-size: 1.25rem; line-height: 1.2; margin-top: -4px; }
+/* HoldSpace: the panel and the invisible skeleton share one grid cell, so the
+   panel stretches to at least the skeleton's height. The margin moves to the
+   slot, where it collapses with its neighbours as .sub-panel's does. */
+.sub-panel-hold { display: grid; margin: 24px 0; }
+.sub-panel-hold > * { grid-area: 1 / 1; }
+.sub-panel-hold .sub-panel { margin: 0; }
+.sub-panel-hold-ghost { visibility: hidden; }
 
 /* Error detail */
 .sub-error-detail {

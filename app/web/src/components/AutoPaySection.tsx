@@ -104,6 +104,9 @@ export function AutoRenewSwitch({
         </label>
       </div>
       {line && <p className="membership-switch-line">{line}</p>}
+      {/* settings-layout-shift: the line's space, held while the read is out,
+          so the panel doesn't grow under a pointer when it answers. */}
+      {!cfg && !loadFailed && <p className="membership-switch-line" aria-hidden>{"\u00a0"}</p>}
       {!payBlocked && trustText && (
         <p className="membership-warning" role="status" data-trust-state={trust!.state}>
           <Sentence text={trustText} amounts={s4Price ? [s4Price] : []} />

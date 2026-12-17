@@ -265,16 +265,22 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   }
   if (view.kind === "infrastructure_error" || view.kind === "network_error") {
     return (
-      <ErrorPanel
-        message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
-        detail={view.detail}
-        onRetry={fetchStatus}
-        stateEnteredAt={stateEnteredAt}
-      />
+      <HoldSpace>
+        <ErrorPanel
+          message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
+          detail={view.detail}
+          onRetry={fetchStatus}
+          stateEnteredAt={stateEnteredAt}
+        />
+      </HoldSpace>
     );
   }
   if (view.kind === "transport_unreachable") {
-    return <TransportUnreachablePanel detail={view.detail} onRetry={fetchStatus} stateEnteredAt={stateEnteredAt} />;
+    return (
+      <HoldSpace>
+        <TransportUnreachablePanel detail={view.detail} onRetry={fetchStatus} stateEnteredAt={stateEnteredAt} />
+      </HoldSpace>
+    );
   }
 
   const { status } = view;
@@ -315,7 +321,7 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
 // ─── Shared pieces ──────────────────────────────────────────────
 
 /** The heading and its status mark. */
-function PanelHeader({ mark }: { mark?: { kind: PillKind; label: string } }) {
+function PanelHeader({ mark, markHold }: { mark?: { kind: PillKind; label: string }; markHold?: boolean }) {
   return (
     <header className="sub-panel-header">
       <div className="sub-panel-title">
@@ -324,6 +330,8 @@ function PanelHeader({ mark }: { mark?: { kind: PillKind; label: string } }) {
         <h2 tabIndex={-1}>{COPY.heading}</h2>
       </div>
       {mark && <Pill kind={mark.kind} label={mark.label} />}
+      {/* settings-layout-shift: the skeleton's stand-in for the mark, which is taller than the heading. */}
+      {markHold && <span className="sub-pill sub-skeleton-bar" style={{ width: "7em" }}>{"\u00a0"}</span>}
     </header>
   );
 }
@@ -516,6 +524,9 @@ function ApplicablePanel({
       <div className="membership-amount">
         <div className="membership-amount-label">{amountLabel}</div>
         <Amount sats={status.price_sats} rate={rate} size="hero" />
+        {/* settings-layout-shift: while the rate loads the amount is sats
+            alone; this holds the line the sats move to under the dollars. */}
+        {rate === undefined && <span className="membership-amount-hold" aria-hidden>{"\u00a0"}</span>}
         <RateLines />
       </div>
       <p className="membership-cadence" data-cadence>{cadence}</p>
@@ -824,12 +835,61 @@ function NoChannelRender() {
 
 // ─── Loading + error variants ───────────────────────────────────
 
+/** A bar one line of its parent's text tall. */
+function SkeletonBar({ width }: { width: string }) {
+  return <span className="sub-skeleton-bar" style={{ width }}>{"\u00a0"}</span>;
+}
+
+/** settings-layout-shift: the skeleton holds the space the loaded panel takes,
+ *  so nothing below it moves when the status lands (a click aimed at "Go to
+ *  Stablecoin" landed on "Renew from your node"). ApplicablePanel's tiers, in
+ *  its own classes, with bars for words: mark, lead, amount, cadence, button, switch
+ *  and its line, four closed rows. Nothing in it is clickable. */
 function LoadingPanel() {
   return (
-    <section className="sub-panel sub-panel-skeleton">
-      <PanelHeader />
-      <div className="sub-skeleton-line" style={{ width: "60%" }} />
+    <section className="sub-panel sub-panel-skeleton" aria-busy="true">
+      <PanelHeader markHold />
+      <p className="membership-lead"><SkeletonBar width="70%" /></p>
+      <div className="membership-amount">
+        <div className="membership-amount-label"><SkeletonBar width="25%" /></div>
+        <span className="amount amount-hero">
+          <span className="amount-figure"><SkeletonBar width="5em" /></span>
+          <span className="amount-sub"><SkeletonBar width="6em" /></span>
+        </span>
+      </div>
+      <p className="membership-cadence"><SkeletonBar width="55%" /></p>
+      <div className="membership-action">
+        <span className="btn membership-button sub-skeleton-bar" style={{ width: "11em" }}>{"\u00a0"}</span>
+        <p className="membership-button-line"><SkeletonBar width="35%" /></p>
+      </div>
+      <div className="membership-switch">
+        <div className="membership-switch-row"><span className="membership-switch-label"><SkeletonBar width="10em" /></span></div>
+        <p className="membership-switch-line"><SkeletonBar width="60%" /></p>
+      </div>
+      <div className="membership-rows">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="membership-row">
+            <div className="membership-row-skeleton"><SkeletonBar width="40%" /></div>
+          </div>
+        ))}
+      </div>
     </section>
+  );
+}
+
+/** settings-layout-shift: an error panel is shorter than the loaded panel; it
+ *  takes the skeleton's height, so a failed read, or the poll that recovers
+ *  from one, moves nothing below. The skeleton sits invisible in the same grid
+ *  cell, after the panel, so ?focus=membership's querySelector("h2") finds the
+ *  panel's heading, not the hidden one. */
+function HoldSpace({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="sub-panel-hold">
+      {children}
+      <div className="sub-panel-hold-ghost" aria-hidden>
+        <LoadingPanel />
+      </div>
+    </div>
   );
 }
 
