@@ -465,8 +465,14 @@ function PayInvoiceForm({
   onPaid: () => void;
 }) {
   const [bolt11, setBolt11] = useState("");
-  const [decoded, setDecoded] = useState<DecodedInvoice | null>(null);
+  // The decoded invoice carries the exact string it was decoded from, so what
+  // the preview and the confirmation show is tied to what gets paid (A1).
+  const [decoded, setDecoded] = useState<(DecodedInvoice & { request: string }) | null>(null);
   const [decoding, setDecoding] = useState(false);
+  // Every edit bumps this; a decode answer for an older text is dropped.
+  const decodeSeq = useRef(0);
+  // The request the open confirmation shows — the only one handlePay may send.
+  const shownRequest = useRef<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [result, setResult] = useState<PaymentResult | null>(null);
   const [error, setError] = useState("");
@@ -492,24 +498,30 @@ function PayInvoiceForm({
 
   useEffect(() => {
     const trimmed = bolt11.trim();
+    const seq = ++decodeSeq.current;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    // The old preview no longer describes the text box: clear it at once, so
+    // Confirm & Pay is disabled until this text's own decode arrives.
+    setDecoded(null);
     if (!trimmed || trimmed.length < 20) {
-      setDecoded(null);
+      setDecoding(false);
       setError("");
       return;
     }
     setDecoding(true);
     setError("");
 
-    if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
       try {
         const d = await api.decodeInvoice(trimmed);
-        setDecoded(d);
+        if (seq !== decodeSeq.current) return;
+        setDecoded({ ...d, request: trimmed });
       } catch (err: any) {
+        if (seq !== decodeSeq.current) return;
         setDecoded(null);
         setError(err.message || "Invalid invoice");
       } finally {
-        setDecoding(false);
+        if (seq === decodeSeq.current) setDecoding(false);
       }
     }, 300);
   }, [bolt11]);
@@ -521,6 +533,7 @@ function PayInvoiceForm({
 
   const openPayConfirm = () => {
     if (!decoded) return;
+    shownRequest.current = decoded.request;
     confirm.open(
       summarizePayInvoice({
         amountSats: decoded.tokens,
@@ -532,13 +545,18 @@ function PayInvoiceForm({
   };
 
   const handlePay = async () => {
-    if (!decoded) return;
+    // Pay only the request the confirmation showed, and only while the text
+    // box still holds it (A1). Thrown, so the modal shows it; nothing is sent.
+    const shown = shownRequest.current;
+    if (!shown || bolt11.trim() !== shown) {
+      throw new Error("The payment request changed after it was shown. Nothing was sent.");
+    }
     setPaying(true);
     setError("");
     setDeniedPayload(null);
     setResult(null);
     try {
-      const res = await api.payNetworkInvoice(bolt11.trim());
+      const res = await api.payNetworkInvoice(shown);
       setResult(res);
       if (res.ok) onPaid();
     } catch (err: any) {
