@@ -104,6 +104,7 @@ import {
   LND_FAST_CALL_TIMEOUT_MS,
   LND_GOSSIP_CALL_TIMEOUT_MS,
   LND_BLOCK_FETCH_TIMEOUT_MS,
+  LND_PEER_DIAL_TIMEOUT_MS,
 } from "./callDeadline";
 
 beforeEach(() => {
@@ -152,7 +153,6 @@ const FAST_CASES: ReadonlyArray<[string, () => Promise<unknown>]> = [
   ["lndSignMessage", () => lnd.lndSignMessage("m")],
   ["lndVerifyMessage", () => lnd.lndVerifyMessage("m", "s")],
   ["updateNodeAlias", () => lnd.updateNodeAlias("a")],
-  ["connectToPeer", () => lnd.connectToPeer("02bb", "1.2.3.4:9735")],
 ];
 
 describe("CONTROL 1 — a wedged LND makes bounded calls reject at the fast deadline", () => {
@@ -164,6 +164,29 @@ describe("CONTROL 1 — a wedged LND makes bounded calls reject at the fast dead
     });
   }
 
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// connectToPeer — its OWN deadline (lightning-tx A5). A remote dial, not a
+// local read: moved out of FAST_CASES, still bounded, at the dial deadline.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("connectToPeer — bounded at LND_PEER_DIAL_TIMEOUT_MS, not the fast deadline", () => {
+  it("under a wedge it is still pending past the fast deadline and rejects with ETIMEDOUT at its own", async () => {
+    vi.useFakeTimers();
+    rpc.wedged = true;
+    let settled: unknown = "pending";
+    const p = lnd.connectToPeer("02bb", "1.2.3.4:9735").then(
+      () => (settled = "resolved"),
+      (e) => (settled = e),
+    );
+    await vi.advanceTimersByTimeAsync(LND_FAST_CALL_TIMEOUT_MS + 10);
+    expect(settled).toBe("pending");
+    await vi.advanceTimersByTimeAsync(LND_PEER_DIAL_TIMEOUT_MS);
+    await p;
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as Error).message).toMatch(/^ETIMEDOUT:/);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -292,8 +315,9 @@ describe("CONTROL 4 (behavioural) — held calls do not time out", () => {
       // The structural control in heldCalls.test.ts is the primary guard; this
       // is the behavioural companion. It cannot prove "never times out" — that
       // is a negative over unbounded time — so it proves the observable thing:
-      // still pending well past the LONGEST deadline present anywhere.
-      const beyondLongest = LND_GOSSIP_CALL_TIMEOUT_MS * 3;
+      // still pending well past the LONGEST deadline present anywhere — the
+      // peer-dial deadline since lightning-tx A5.
+      const beyondLongest = Math.max(LND_GOSSIP_CALL_TIMEOUT_MS, LND_PEER_DIAL_TIMEOUT_MS) * 3;
       const outcome = await Promise.race([
         underWedge(call, beyondLongest),
         Promise.resolve("still-pending" as const),
