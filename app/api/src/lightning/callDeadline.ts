@@ -97,6 +97,21 @@ export const LND_GOSSIP_CALL_TIMEOUT_MS = 10_000;
 export const LND_BLOCK_FETCH_TIMEOUT_MS = 10_000;
 
 /**
+ * Deadline for dialling a REMOTE peer (`connectToPeer`: the member's first hub
+ * open, and the treasury's peer-connect route). lightning-tx A5.
+ *
+ * ⚠ DERIVED FROM LN-SERVICE, NOT FROM LND LATENCY. A `perm` ConnectPeer returns
+ * at once (LND v0.20.1 server.go:4991-5012 starts the dial in the background),
+ * and ln-service's addPeer then polls getPeers until the peer appears: 10 tries,
+ * waiting 50·2^n ms between them (lightning 11.1.0 add_peer.js:9-10, async
+ * 3.2.6 retry.js:130-136) — about 0, 0.1, 0.3, 0.7, 1.5, 3.1 … 51.1 s. Under the
+ * 3s fast deadline any dial slower than ~1.5s failed, which a Tor dial
+ * commonly is. 60s sits just above addPeer's own ~51s budget, so addPeer's
+ * retries decide, and the deadline only catches a wedged LND.
+ */
+export const LND_PEER_DIAL_TIMEOUT_MS = 60_000;
+
+/**
  * The calls that deliberately carry NO deadline.
  *
  * ⚠ THE PARTITION IS OUTCOME AMBIGUITY, NOT "IS IT A WRITE". A deadline does not

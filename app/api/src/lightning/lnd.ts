@@ -38,6 +38,7 @@ import {
   LND_FAST_CALL_TIMEOUT_MS,
   LND_GOSSIP_CALL_TIMEOUT_MS,
   LND_BLOCK_FETCH_TIMEOUT_MS,
+  LND_PEER_DIAL_TIMEOUT_MS,
 } from "./callDeadline";
 
 // LND_DIR / TLS_CERT_PATH live in ./lndPaths.ts so the expiry inspector shares
@@ -457,7 +458,8 @@ export async function connectToPeer(publicKey: string, socket?: string) {
     await withDeadline(
       "connectToPeer",
       () => addPeer({ lnd, public_key: publicKey, socket }),
-      LND_FAST_CALL_TIMEOUT_MS,
+      // A remote dial, not a local read (A5): see LND_PEER_DIAL_TIMEOUT_MS.
+      LND_PEER_DIAL_TIMEOUT_MS,
     );
   }
 }
