@@ -2917,6 +2917,31 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sub-panel-hold > * { grid-area: 1 / 1; }
 .sub-panel-hold .sub-panel { margin: 0; }
 .sub-panel-hold-ghost { visibility: hidden; }
+/* Round 2. SkeletonText: a sentence of the loaded panel's in transparent
+   letters, over a bar per line, so the skeleton's lines wrap where the
+   panel's do at every width. Drawn from data-text, so not in the page's text. */
+.sub-skeleton-text::before {
+  content: attr(data-text);
+  color: transparent;
+  background: linear-gradient(transparent 22%, var(--border) 22% 78%, transparent 78%);
+}
+/* Held: the content and an invisible ruler sentence in one grid cell, so the
+   box is at least the ruler's height at this width. */
+.sub-held { display: grid; }
+.sub-held > * { grid-area: 1 / 1; }
+.sub-held-ruler { visibility: hidden; }
+.sub-held-ruler::before { content: attr(data-text); }
+/* One height for the panel's button, the outline .sub-btn (paid up) and the
+   primary .btn (due, not active) alike, and the skeleton's bar for it. */
+.membership-button { height: 2.1875rem; }
+/* The rate's held line: a faint bar, read as loading. */
+.membership-amount-hold .sub-skeleton-bar { opacity: 0.6; }
+/* An error panel holding the skeleton's height: its message, button and
+   Details row centred in the space under the heading, not left above an
+   empty box. */
+.sub-panel-hold > .sub-panel { display: flex; flex-direction: column; }
+.sub-panel-hold > .sub-panel > .sub-panel-header + * { margin-top: auto; }
+.sub-panel-hold > .sub-panel > :last-child { margin-bottom: auto; }
 
 /* Error detail */
 .sub-error-detail {
