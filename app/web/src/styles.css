@@ -1141,6 +1141,18 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 .autobuy-filter { font-size: 0.75rem; }
 .coinbase-key-input { font-size: 0.75rem; }
 
+/* Auto-Buy's help links (Kraken and Coinbase cards). Bare <a> drew the
+   browser's default blue in dark mode (screenshot gate 2026-12-16, S5); this
+   is .at-link's underline treatment, scoped to Auto-Buy's own markup. */
+.autobuy-link,
+.autobuy-link:visited {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+}
+.autobuy-link:hover { text-decoration-color: var(--text); }
+
 /* iOS Safari zooms the page when a text field under 16px takes focus, and the
    14px root puts every control under it. On a touch screen, every text-entry
    control is at least 16px, and never smaller than its own size (none is over
@@ -1441,6 +1453,17 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .action-confirm-notice-block { font-size: 0.875rem; }
 .action-confirm-notice-heading { font-weight: 600; color: var(--text); }
 .action-confirm-notice-body { color: var(--text-2); }
+
+/* A refused action's failure block, opt-in (ConfirmErrorView.tone "refusal";
+   screenshot gate 2026-12-16, S7b): the "Not placed" note read as body text.
+   The .alert.warning tint, which each theme defines; no other flow sets it. */
+.action-confirm-refusal {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--yellow);
+  border-radius: var(--radius);
+  background: var(--yellow-glow);
+}
 
 /* The member layout of ActionConfirmModal (slice 5; summary.member): the
    amount big, dollars over sats; one "What it costs" line; "Goes to"; the
@@ -1936,6 +1959,14 @@ div:has(> .action-confirm-input) + .dialog-actions {
 [data-theme="light"] .alert.info     { color: var(--blue); }
 [data-theme="light"] .alert.healthy  { color: var(--green); }
 [data-theme="light"] .alert.orange   { color: var(--orange); }
+/* Screenshot gate 2026-12-16 (item e, Ethan 2026-12-17): in light, an Auto-Buy
+   alert's dimmed title read weaker than the line under it; it is the stronger
+   of the two, as it reads in dark. Light only; other alerts keep .alert-type. */
+[data-theme="light"] .alert.autobuy-alert .alert-type {
+  opacity: 1;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 
 /* Payment section — hardcoded rgba amber → adjusted for light bg */
 [data-theme="light"] .payment-tabs       { border-color: rgba(217,119,6,0.25); }

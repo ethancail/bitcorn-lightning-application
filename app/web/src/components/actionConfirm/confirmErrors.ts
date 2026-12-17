@@ -38,6 +38,15 @@ export interface ConfirmErrorView {
   retryable: boolean;
   /** True when this should be reported rather than worked around. */
   isBug: boolean;
+  /**
+   * OPT-IN (screenshot gate 2026-12-16, S7b; Ethan's ruling A). Replaces the
+   * dialog's title while the step is failed, so a refused action stops asking
+   * its question ("Buy 2 missed intervals?") above the refusal. Absent → the
+   * summary's title, as every flow had it. Set only through withConfirmView.
+   */
+  heading?: string;
+  /** OPT-IN, as `heading`: "refusal" tints the failure block. Absent → untinted. */
+  tone?: "refusal";
 }
 
 interface ShapedError {

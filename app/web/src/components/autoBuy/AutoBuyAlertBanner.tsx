@@ -38,7 +38,7 @@ export default function AutoBuyAlertBanner({ alerts, onDismiss }: Props) {
         return (
           <div
             key={a.id}
-            className={`alert ${a.severity === "critical" ? "critical" : "warning"}`}
+            className={`alert autobuy-alert ${a.severity === "critical" ? "critical" : "warning"}`}
             style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 0 }}
           >
             <span className="alert-icon">{icon}</span>
