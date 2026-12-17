@@ -1959,6 +1959,14 @@ div:has(> .action-confirm-input) + .dialog-actions {
 [data-theme="light"] .alert.info     { color: var(--blue); }
 [data-theme="light"] .alert.healthy  { color: var(--green); }
 [data-theme="light"] .alert.orange   { color: var(--orange); }
+/* Screenshot gate 2026-12-16 (item e, Ethan 2026-12-17): in light, an Auto-Buy
+   alert's dimmed title read weaker than the line under it; it is the stronger
+   of the two, as it reads in dark. Light only; other alerts keep .alert-type. */
+[data-theme="light"] .alert.autobuy-alert .alert-type {
+  opacity: 1;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 
 /* Payment section — hardcoded rgba amber → adjusted for light bg */
 [data-theme="light"] .payment-tabs       { border-color: rgba(217,119,6,0.25); }

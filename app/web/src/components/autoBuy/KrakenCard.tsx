@@ -255,7 +255,7 @@ function DisconnectedState({ status, onRefresh }: Props) {
         </label>
         <NoteBox note={note} />
         {warning && <NoteBox note={{ kind: "info", text: warning }} />}
-        <button onClick={connect} disabled={busy || !apiKey.trim() || !secret.trim()}>
+        <button className="btn btn-primary" onClick={connect} disabled={busy || !apiKey.trim() || !secret.trim()}>
           {busy ? "Connecting…" : "Connect Kraken"}
         </button>
       </div>

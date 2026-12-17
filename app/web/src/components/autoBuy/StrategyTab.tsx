@@ -260,7 +260,9 @@ function MissedBuysBlock({
   onRefresh: () => Promise<unknown>;
 }) {
   const confirm = useActionConfirm();
-  const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  // "refusal": the two refusals whose modal view is tinted amber (ruling A);
+  // the toast under it takes the same tone (screenshot gate, Ethan 2026-12-17).
+  const [toast, setToast] = useState<{ kind: "success" | "error" | "refusal"; message: string } | null>(null);
 
   const n = missed?.intervals ?? 0;
   const dates = missed ? `${fmtSlotDate(missed.oldest_slot)} and ${fmtSlotDate(missed.newest_slot)}` : "";
@@ -293,7 +295,7 @@ function MissedBuysBlock({
       <div className="panel-header">Missed buys</div>
       <div className="panel-body">
         {toast && (
-          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : toast.kind === "refusal" ? "warning" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -367,7 +369,7 @@ function MissedBuysBlock({
             const cls = classifyConfirmError(err);
             const body = (err as { body?: Parameters<typeof catchUpRefusalMessage>[0] })?.body ?? null;
             setToast({
-              kind: "error",
+              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" ? "refusal" : "error",
               // A confirmation-gate failure with no route-level code is the
               // gate's own refusal — render its classified detail rather than
               // a frame carrying a code the member cannot act on.
