@@ -541,6 +541,8 @@ function PayInvoiceForm({
       const res = await api.payNetworkInvoice(bolt11.trim());
       setResult(res);
       if (res.ok) onPaid();
+      // An unknown outcome is a pending row in the history: show it there too.
+      if (res.outcome === "unknown") onPaid();
     } catch (err: any) {
       // A confirmation failure is RETHROWN so the modal renders it — the
       // operator is looking at the modal, and a 409 in particular needs the
@@ -567,6 +569,24 @@ function PayInvoiceForm({
     setError("");
     setDeniedPayload(null);
   };
+
+  // Approved copy (Ethan, 2026-12-17, lightning-tx ruling 2): the node lost
+  // contact mid-payment, so it is neither sent nor failed yet.
+  if (result && result.outcome === "unknown") {
+    return (
+      <div className="payment-result">
+        <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: 8 }}>
+          Payment not confirmed yet
+        </div>
+        <div className="text-dim">
+          Your node lost contact with this payment while it was on its way. It may still complete. Check Payment History before paying again.
+        </div>
+        <button className="btn btn-outline" onClick={handleReset} style={{ marginTop: 16 }}>
+          New Payment
+        </button>
+      </div>
+    );
+  }
 
   if (result) {
     return (
@@ -838,7 +858,9 @@ function PaymentDetail({
     }
   };
 
-  const canDelete = p.status !== "succeeded";
+  // Not a succeeded row (an audit record), and not a pending send: it may
+  // still settle, and the server refuses it (lightning-tx A7).
+  const canDelete = p.status !== "succeeded" && !(p.direction === "send" && p.status === "pending");
 
   const dirLabel = p.direction === "send" ? "Sent" : "Received";
   const dirGlyph = p.direction === "send" ? "↑" : "↓";
@@ -945,7 +967,7 @@ function PaymentDetail({
         </>
       )}
 
-      {/* Delete button for failed/pending sent payments */}
+      {/* Delete button for failed sent payments */}
       {p.direction === "send" && canDelete && (
         <button className="btn btn-danger" onClick={handleDelete} disabled={deleting} style={{ marginTop: 4 }}>
           {deleting ? "Deleting..." : "Delete"}

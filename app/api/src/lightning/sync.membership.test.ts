@@ -50,7 +50,10 @@ vi.mock("./persist-channels", async () => {
 });
 vi.mock("./persist-inbound", () => ({ syncInboundPayments: vi.fn(async () => {}) }));
 vi.mock("./persist-forwarded", () => ({ syncForwardingHistory: vi.fn(async () => {}) }));
-vi.mock("./network-payments", () => ({ syncNetworkInvoiceSettlements: vi.fn() }));
+vi.mock("./network-payments", () => ({
+  syncNetworkInvoiceSettlements: vi.fn(),
+  reconcilePendingSends: vi.fn(async () => ({ resolved: 0 })),
+}));
 
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
