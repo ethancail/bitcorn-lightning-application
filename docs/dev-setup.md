@@ -1,6 +1,6 @@
 # Local Development Setup
 
-A guide to setting up the Bitcorn Lightning app for local development against a regtest Lightning network using Polar. Following this end-to-end gets you a working three-instance stack — treasury, member-A, and member-B — running on your machine with hot reload and no involvement of farmers' real Umbrel nodes. The optional [Loop Fidelity Layer](#optional-loop-fidelity-layer) adds a fourth Polar node, External-Peer-1, which is a routing peer, not an app instance.
+A guide to setting up the Bitcorn Lightning app for local development against a regtest Lightning network using Polar. Following this end-to-end gets you a working three-instance stack — treasury, member-A, and member-B — running on your machine with hot reload and no involvement of farmers' real Umbrel nodes. The optional [Loop Fidelity Layer](#optional-loop-fidelity-layer) adds a fourth Polar node, External-Peer-1, which is a routing peer, not an app instance. On ubuntu-pc, network 1 may also carry a declared extension for the lightning-tx Polar gates: a fifth LND, Farmer2, run as a hand-started fourth app instance, member-c ([Network 1's extension](#network-1s-extension-r-76-r-79-farmer2-and-member-c)).
 
 ## Why this exists
 
@@ -481,7 +481,7 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 **Where its conditions come from.** The arc's spec writes the pass and fail conditions before the run. The gate session never writes its own, and never adds, drops or softens one.
 
-**The harness it expects.** Polar network 1 with the Step 1 nodes plus `External-Peer-1` and its Treasury channel (Steps A and B of the Loop Fidelity Layer below). That is five containers (`polar-n1-backend1`, `polar-n1-Treasury`, `polar-n1-Merchant1`, `polar-n1-Farmer1`, `polar-n1-External-Peer-1`) and three active Treasury channels, one to each other node, plus External-Peer-1's contact row on Treasury, tagged `external-peer` (Step C). The pre-flight does not check the contact row. Polar itself stays closed, because a running Polar can rewrite the compose file. Closing Polar has taken the network down on the OptiPlex, so after a setup window check `docker ps`, and bring the network back up without the GUI if it is down ([Resetting state](#resetting-state)).
+**The harness it expects.** Polar network 1 with the Step 1 nodes plus `External-Peer-1` and its Treasury channel (Steps A and B of the Loop Fidelity Layer below). That is five containers (`polar-n1-backend1`, `polar-n1-Treasury`, `polar-n1-Merchant1`, `polar-n1-Farmer1`, `polar-n1-External-Peer-1`) and three active Treasury channels, one to each other node, plus External-Peer-1's contact row on Treasury, tagged `external-peer` (Step C). The pre-flight does not check the contact row. On ubuntu-pc, network 1 may also carry its declared extension: a sixth container, `polar-n1-Farmer2`, with no channel, and a channel External-Peer-1 opened to Farmer1 ([Network 1's extension](#network-1s-extension-r-76-r-79-farmer2-and-member-c)). The pre-flight then expects six containers and checks that baseline too. Polar itself stays closed, because a running Polar can rewrite the compose file. Closing Polar has taken the network down on the OptiPlex, so after a setup window check `docker ps`, and bring the network back up without the GUI if it is down ([Resetting state](#resetting-state)).
 
 **The lock.** The whole gate runs with the slot's lock held by the gate's arc ([The harness lock](#the-harness-lock)): acquired with the go before phase 1, the install check, released after the last pre-flight, its one-line report pasted to the orchestrator and kept with the evidence. It is taken before the install because `npm ci` deletes and rewrites `node_modules` in the checkout it runs in, and a slot's processes run from the `node_modules` of the checkout that started them. So no gate may install into a checkout whose slot another gate holds.
 
@@ -521,7 +521,7 @@ It refuses unless the slot's lock is held by `HARNESS_HOLDER` (see [The harness 
 | 1 | At least one check failed |
 | 2 | It could not look: docker unreachable, a container missing, or a command errored or printed output that does not parse. Wins over 1. Also: refused by the lock, before any check, with the refusal on stderr and nothing on stdout |
 
-It checks the five containers against the pinned set, that Polar is not running, that the compose file still gives `backend1` `restart: unless-stopped`, that bitcoind's `settings.json` is non-empty and parses as a JSON object (`bitcoind-settings`; see [bitcoind settings.json](#bitcoind-settingsjson)), that restart counts hold steady across the window, that bitcoind answers with `blocks` equal to `headers`, that all four LNDs report `synced_to_chain: true`, and that Treasury's peers and active channels are exactly the three other nodes. Those last two compare sets as well as counts, so a right count made of the wrong members fails. It uses the active docker context or `DOCKER_HOST`.
+It checks the containers against the pinned set: the five, plus any extension LND the slot's network declares in `~/.polar/networks/networks.json` (today only `Farmer2`, only on network 1: [Network 1's extension](#network-1s-extension-r-76-r-79-farmer2-and-member-c)). An extra container the network does not declare fails. It also checks that Polar is not running, that the compose file still gives `backend1` `restart: unless-stopped`, that bitcoind's `settings.json` is non-empty and parses as a JSON object (`bitcoind-settings`; see [bitcoind settings.json](#bitcoind-settingsjson)), that restart counts hold steady across the window, that bitcoind answers with `blocks` equal to `headers`, that every LND (the four, plus a declared extension) reports `synced_to_chain: true`, and that Treasury's peers and active channels are exactly the three other nodes of the five; an extension node is never one of them. Those last two compare sets as well as counts, so a right count made of the wrong members fails. With `Farmer2` declared it adds one line, `extension:Farmer2`. Every slot resolves its network from `networks.json`, slot 1 included (by id 1, printing no `slot` line). If that file cannot be read, every check is CANNOT-LOOK. It uses the active docker context or `DOCKER_HOST`.
 
 It also reads the slot's treasury DB (`~/.bitcorn-dev/treasury/db/bitcorn.sqlite`; slot N, `~/.bitcorn-dev/slot-N/treasury/db/bitcorn.sqlite`) and Treasury's `listunspent`. It never opens the live DB files: any SQLite open of a WAL-mode DB, read-only included, can write its `-shm`, beside files the restore verifies by sha256. It copies `bitcorn.sqlite` and, if present, its `-wal` (not the `-shm`, which SQLite rebuilds) into a fresh temp directory, reads the copy read-only with the `sqlite3` CLI, and deletes the directory, on failure too. If the live files' size or mtime changed during the copy, a writer was active and the copy may be torn. A slot's API can be running when the pre-flight runs (slot N's commands below run it after `dev:all`), so a torn copy is retried, up to 3 attempts 250 ms apart; a third torn copy is CANNOT-LOOK, never a count. The line reports `copy-attempts=N`. Its `deposit-utxos-unledgered` line lists every UTXO at a subscription deposit address whose outpoint is in neither `subscription_payment` nor `subscription_pending_attribution`: one the API's next scan would credit. It is non-blocking: any is a WARN, with the count and the outpoints, and does not change the exit code. The WARN is expected in a gate that deliberately reproduces a restore replay; otherwise it means the teardown sweep was skipped ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)). A DB or wallet it cannot read is still CANNOT-LOOK, which fails the run, never a zero. It writes nothing, `--repair` included.
 
@@ -675,6 +675,90 @@ Vault gate record: <investigations/ path>
 
 If a pre-flight exits non-zero, stop and report it before going on.
 ```
+
+### Network 1's extension (R-76, R-79): Farmer2 and member-c
+
+D16 says every slot's network has the same five nodes. Ethan's rulings R-76 and R-79 (2026-12-18) amend it for ubuntu-pc's network 1 only. That network may declare **one** more LND, `Farmer2`, for the lightning-tx Polar gates. A network declares it by listing it as a lightning node in its own `networks.json`. `EXTRA_LND` in `scripts/harness-slot.mjs` pins the name and the slot. The OptiPlex's slots declare nothing, and their checks and command lines are unchanged. **An undeclared extra node is still refused,** by `resolveNetwork` and by the pre-flight's `containers` check. `ROLES`, the slot ports and every `dev:*` command ignore the extension.
+
+While network 1's `networks.json` lists `Farmer2`, the checkout whose scripts run against it must carry this change. Without it, `resolveNetwork` refuses network 1, so slot 1's `dev:loopserver` and `dev:loopd-*` throw "…not the five…". The pre-flight's `containers` check FAILs on `polar-n1-Farmer2`. That includes the nightly, which runs the main checkout's pre-flight. If that checkout lacks the change, park the extension first (below).
+
+**The node.**
+
+| | Value |
+|---|---|
+| Container | `polar-n1-Farmer2` (`networks.json` node id 4, appended after External-Peer-1, with a chart node and a `Farmer2-backend1` link) |
+| gRPC / REST / p2p | 10008 / 8088 / 9742 (the next numbers in Polar's sequence; no slot computes them) |
+| Volume | `~/.polar/networks/1/volumes/lnd/Farmer2`. Create it as `user` **before** the first start: if it is missing, Docker creates it owned by root, and LND cannot write it |
+| Compose service | a copy of `Merchant1`'s block with the name swapped everywhere, appended last |
+
+Start only that service, so backend1 and the other LNDs do not restart. Run this from `~/.polar/networks/1`, under slot 1's lock:
+
+```bash
+USERID=$(id -u) GROUPID=$(id -g) docker compose up -d --no-deps --pull never Farmer2
+```
+
+**The baseline the pre-flight checks.** The `extension:Farmer2` line PASSes only when all four hold:
+
+1. Farmer2 has no open channel and no pending one (opening, closing or force-closing).
+2. Farmer2 is not a Treasury peer.
+3. Farmer1's active channels are exactly {Treasury, External-Peer-1}.
+4. On the External-Peer-1 channel Farmer1 is not the initiator: External-Peer-1 opened it, 5,000,000 sats with no push, so Farmer1's side starts near 0.
+
+The line is report-only, `--repair` included. Its value names each part, for example `farmer2-open=0 farmer2-pending=0 farmer2-treasury-peer=no farmer1-active=2 missing=[] unexpected=[] ep1-channel-opened-by=External-Peer-1`. Farmer1 now has two peers, Treasury and External-Peer-1. The pre-flight checks only Treasury's peers.
+
+**member-c: Farmer2's app instance.** It is started by hand, because `ROLES` is fixed at three and `dev:all` starts exactly T, A and B. Its env file, `.env.dev.member-c`, sits at the gate checkout's root and is gitignored by the `.env.dev.*` rule:
+
+```
+LND_GRPC_HOST=127.0.0.1:10008
+LND_DIR=/home/user/.polar/networks/1/volumes/lnd/Farmer2
+BITCOIN_NETWORK=regtest
+TREASURY_PUBKEY=<slot 1's Treasury pubkey, as in the other three files>
+PORT=3104
+DB_DIR=/home/user/.bitcorn-dev/member-c/db
+SECRETS_DIR=/home/user/.bitcorn-dev/member-c/secrets
+TREASURY_API_URL=http://localhost:3101
+LOOP_GRPC_HOST=127.0.0.1
+LOOP_GRPC_PORT=11040
+```
+
+- **The ports:** API `3104` and web `5176`. Neither is a slot's computed port nor a reserved one.
+- **`LOOP_GRPC_PORT=11040` is required.** Unset, it defaults to 11010, which is slot 1's treasury loopd. Unset, `LOOP_GRPC_HOST` defaults to a production container name (`app/api/src/config/env.ts`). Nothing listens on 11040.
+- **`API_LISTEN_HOST` is not set in the file.** It goes on the command line, as the harness injects it.
+
+**Starting member-c.** Treasury's API (`dev:treasury`) must be running first: it mints member-c's token and allocates its deposit address. From the gate checkout, under slot 1's lock, start each command with `setsid` and record its PID:
+
+```bash
+cd app/api && API_LISTEN_HOST=127.0.0.1 ../../node_modules/.bin/dotenv -e ../../.env.dev.member-c -- npm run dev
+cd app/web && VITE_API_BASE=http://localhost:3104 npm run dev -- --port 5176 --strictPort
+```
+
+Readiness is `GET http://127.0.0.1:3104/health`.
+
+**Stopping member-c.** `npm run dev:kill` does **not** clear 3104 or 5176, and `run`'s lock check does not cover these two processes. To stop them, run the [snippet above](#stopping-a-slots-processes) with `P=3104,5176`. When the whole slot stops, run it with `P=3101,3102,3103,3104,5173,5174,5175,5176`.
+
+**The membership.** Farmer2 must hold a paid membership, or Treasury's ChannelAcceptor refuses its channel.
+
+1. Pay it through the app: member-c's web at `:5176`, then Settings → Membership → "Pay from this node", and confirm.
+2. Mine 6 blocks: `generatetodescriptor 6 "raw(6a)"`.
+3. Poll `GET http://127.0.0.1:3104/api/subscription/status` until `open_channel_allowed` is `true`.
+
+If the pay button fails, send the amount to the deposit address that panel shows, with `lncli sendcoins`. The treasury credits it the same way. The baseline record says which path was used.
+
+One payment of the stated price buys **30 days**; other amounts buy pro rata (`app/api/src/subscription/paymentMath.ts`). `open_channel_allowed` stays `true` through the 30-day renewal grace after that ([API.md](API.md), `GET /api/subscription/status`). **Renew** before the grace ends: pay again the same way, mine 6 blocks, and check `open_channel_allowed`. The renewal is a new deposit, so take a DB backup after it, not before. Each gate's sha256 restore then keeps it.
+
+**Parking.** Do this when a run's pre-flight lacks this change, for example the nightly on a main checkout that has not been fast-forwarded. Parking leaves network 1 at the five, so develop's pre-flight passes:
+
+1. Under slot 1's lock:
+   - from `~/.polar/networks/1`, run `docker compose rm -sf Farmer2` (its data stays in the volume);
+   - restore `docker-compose.yml` from its pre-extension backup (`cp -p`), and check its sha256 against the one recorded when the backup was taken;
+   - run that checkout's pre-flight: it must exit 0, after at most one `--repair` block.
+2. Release slot 1. Heavy stays held by the same job, so no other slot can acquire in between.
+3. Under the setup lock:
+   - restore `networks.json` from its pre-extension backup, and check its sha256 the same way;
+   - release setup, then heavy.
+4. Parking keeps Farmer2's volume, `~/.bitcorn-dev/member-c`, the membership row and the External-Peer-1→Farmer1 channel. That channel trips no check in develop's pre-flight.
+
+**Un-parking:** take setup, copy the extension's `networks.json` and compose files back, hand setup over to slot 1, run `docker compose up -d --no-deps --pull never Farmer2`, then run the pre-flight of a checkout that carries this change.
 
 ## Optional: Loop Fidelity Layer
 
@@ -930,7 +1014,7 @@ Everything above is **slot 1**, the default. A slot is one complete harness (thr
 | Polar network | id 1 (`bitcorn-dev`) | the one named `bitcorn-dev-N` | `bitcorn-dev-2` |
 | API env files | `.env.dev.<role>` | `.env.dev.slot-N.<role>` | `.env.dev.slot-2.<role>` |
 
-Polar's own node ports are not computed: they are read from `~/.polar/networks/networks.json`. A slot is refused, with a message, when any computed port would be 3109 (the app's reserved port) or 13009 (lnagent's tunnel), which rules out slot 21; when no Polar network is named `bitcorn-dev-N` (there is no fallback to network 1); or when its network's nodes are not exactly `Treasury`, `Merchant1`, `Farmer1`, `External-Peer-1` and `backend1`.
+Polar's own node ports are not computed: they are read from `~/.polar/networks/networks.json`. A slot is refused, with a message, when any computed port would be 3109 (the app's reserved port) or 13009 (lnagent's tunnel), which rules out slot 21; when no Polar network is named `bitcorn-dev-N` (there is no fallback to network 1); or when its network's nodes are not exactly `Treasury`, `Merchant1`, `Farmer1`, `External-Peer-1` and `backend1`, plus a declared extension. `EXTRA_LND` in `scripts/harness-slot.mjs` pins the only one: `Farmer2`, on slot 1's network ([Network 1's extension](#network-1s-extension-r-76-r-79-farmer2-and-member-c)). Any other extra node is refused, and so is `Farmer2` in any other slot.
 
 **Setting up slot N, once, in a setup window.** The Polar GUI is opened only when no slot is mid-gate, because a running Polar can rewrite any network's compose file.
 
