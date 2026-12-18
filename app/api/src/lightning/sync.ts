@@ -3,7 +3,7 @@ import { persistNodeInfo } from "./persist";
 import { persistPeers, persistChannels } from "./persist-channels";
 import { syncInboundPayments } from "./persist-inbound";
 import { syncForwardingHistory } from "./persist-forwarded";
-import { reconcilePendingSends, syncNetworkInvoiceSettlements } from "./network-payments";
+import { reconcilePendingReceives, reconcilePendingSends, syncNetworkInvoiceSettlements } from "./network-payments";
 import { ENV } from "../config/env";
 import { db } from "../db";
 import type { NodeRole } from "../types/node";
@@ -97,6 +97,11 @@ export async function syncLndState() {
     await timer.time("syncInboundPayments", () => syncInboundPayments());
     // Paginated: this is pages × the per-page deadline, not one bounded call.
     await timer.time("syncForwardingHistory", () => syncForwardingHistory());
+    // A pending receive no inbound row matches is asked of LND: a request paid
+    // after 100 newer invoices, or one LND cancelled at expiry (lightning-tx
+    // findings 5, 6). Before the match below, so a late payment's row is
+    // marked succeeded in this same tick.
+    await timer.time("reconcilePendingReceives", () => reconcilePendingReceives());
     syncNetworkInvoiceSettlements(); // match pending receives against confirmed inbound payments
     // Settle pending sends against LND's own record: a broken payment stream,
     // or an API restart mid-payment (lightning-tx A3, A4).
