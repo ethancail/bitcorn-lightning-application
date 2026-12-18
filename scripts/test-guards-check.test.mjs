@@ -85,8 +85,8 @@ function run(pr, { base = {}, labels, baseAfter, noFrozenAtBase, mainArgs } = {}
 const tagged = (keys, body = 'it("x", () => {});\n') => `// guards: ${keys}\n${body}`;
 const errors = (out) => out.split("\n").filter((l) => l.startsWith("::error::"));
 
-test("K1: the doc's key list is exactly the ruled five", () => {
-  assert.deepEqual(KEYS, ["money", "trust", "integrity", "protocol", "consent-text"]);
+test("K1: the doc's key list is exactly the ruled keys (2026-12-03, logic added 2026-12-18)", () => {
+  assert.deepEqual(KEYS, ["money", "trust", "integrity", "protocol", "consent-text", "logic"]);
 });
 
 test("K2: only rows between the markers are keys; markers with no rows cannot run", () => {
