@@ -60,6 +60,8 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
     getLndChannels: async () => ({
       channels: [{ id: "842391119757312", transaction_id: "cd".repeat(32), transaction_vout: 1 }],
     }),
+    // The member open's hub guard (lightning-tx 1): nothing pending.
+    getLndPendingChannels: async () => ({ pending_channels: [] }),
     openTreasuryChannel: async (peer: string, capacity: number, opts: any) => {
       m.opens.push({ peer, capacity, opts });
       if (m.openRejectsWith !== null) throw m.openRejectsWith;

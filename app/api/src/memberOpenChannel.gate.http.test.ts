@@ -6,8 +6,9 @@
 //
 // Driven through the real exported handleRequest (confirmation gate included).
 // Faked, at their module boundaries: the member's status fetch
-// (memberStatusClient — it reaches the treasury over HTTP) and the two LND calls
-// the route makes (connectToPeer, openTreasuryChannel). The funding call is the
+// (memberStatusClient — it reaches the treasury over HTTP) and the LND calls
+// the route makes (the hub guard's getLndPendingChannels and getLndChannels,
+// connectToPeer, openTreasuryChannel). The funding call is the
 // thing "before any funding step" is measured against: it is a spy, and a
 // refusal is asserted by its call count.
 //
@@ -39,6 +40,8 @@ const m = vi.hoisted(() => ({
   openCalls: 0,
   connectCalls: 0,
   openRejectsWith: null as unknown,
+  pending: [] as any[],
+  channels: [] as any[],
 }));
 
 vi.mock("./subscription/memberStatusClient", () => ({
@@ -49,6 +52,8 @@ vi.mock("./lightning/lnd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lightning/lnd")>();
   return {
     ...actual,
+    getLndPendingChannels: async () => ({ pending_channels: m.pending }),
+    getLndChannels: async () => ({ channels: m.channels }),
     connectToPeer: async () => {
       m.connectCalls++;
     },
@@ -72,6 +77,8 @@ beforeEach(() => {
   m.openCalls = 0;
   m.connectCalls = 0;
   m.openRejectsWith = null;
+  m.pending = [];
+  m.channels = [];
 });
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -203,5 +210,30 @@ describe("item A — the acceptor's refusal, read out of ln-service's array erro
     const r = await open();
     expect(r.status).toBe(500);
     expect(r.body).toEqual({ error: "insufficient funds available to construct transaction" });
+  });
+});
+
+// lightning-tx finding 1, ruling R1 = (b): one hub connection per member. The
+// route reads LND itself, so a channel that confirmed before the sync tick wrote
+// it to lnd_channels still counts — the one window LND's own per-peer pending
+// limit does not close.
+describe("lightning-tx 1 — a member's second hub open is refused before any funding step", () => {
+  it("refuse: LND lists a channel to the hub → 409 hub_channel_exists; no dial, no funding call", async () => {
+    m.status = statusWith(true);
+    m.channels = [{ id: "800000x1x0", partner_public_key: TREASURY }];
+    const r = await open();
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ error: "hub_channel_exists" });
+    expect(m.connectCalls).toBe(0);
+    expect(m.openCalls).toBe(0);
+  });
+
+  it("permit: a closing hub channel and a channel to another node do not block → the funding call runs once", async () => {
+    m.status = statusWith(true);
+    m.pending = [{ is_opening: false, is_closing: true, partner_public_key: TREASURY }];
+    m.channels = [{ id: "800000x2x0", partner_public_key: "03" + "cd".repeat(32) }];
+    const r = await open();
+    expect(r.status).toBe(200);
+    expect(m.openCalls).toBe(1);
   });
 });

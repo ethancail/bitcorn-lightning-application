@@ -429,6 +429,19 @@ function applyCorsAndPreflight(
   return false;
 }
 
+// ln-service's channel-open refusals the member's page has words for
+// (lightning 11.1.0 open_channel.js:235-284; lightning-tx finding 2).
+const MEMBER_OPEN_REFUSAL_CODES = new Set([
+  "InsufficientFundsToCreateChannel",
+  "PeerIsNotOnline",
+  "RemotePeerDisconnected",
+  "RemotePeerExited",
+  "WalletNotFullySynced",
+  "RemoteNodeSyncing",
+  "PeerPendingChannelsExceedMaximumAllowable",
+  "UnknownChannelOpenStatus",
+]);
+
 // Per-action confirmation gate + dispatch.
 //
 // Exported so tests can drive routes directly without booting a listener.
@@ -3399,6 +3412,32 @@ async function dispatchRequest(
           return;
         }
 
+        // One hub connection per member (lightning-tx finding 1, ruling R1 = b):
+        // refused while one is opening AND once one exists. Read from LND
+        // itself, not lnd_channels, which lags a just-confirmed channel by up
+        // to a sync tick. A failed read refuses: nothing opens unchecked.
+        let hubOpen: "pending" | "exists" | null;
+        try {
+          const [{ pending_channels }, { channels }] = await Promise.all([
+            getLndPendingChannels(),
+            getLndChannels(),
+          ]);
+          hubOpen = pending_channels.some((c) => c.is_opening && c.partner_public_key === hubPubkey)
+            ? "pending"
+            : channels.some((c) => c.partner_public_key === hubPubkey)
+              ? "exists"
+              : null;
+        } catch {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_channel_check_failed" }));
+          return;
+        }
+        if (hubOpen) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: hubOpen === "pending" ? "hub_channel_pending" : "hub_channel_exists" }));
+          return;
+        }
+
         // Connect to peer first if socket address provided
         if (partnerSocket) {
           await connectToPeer(hubPubkey, partnerSocket);
@@ -3426,8 +3465,17 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: FEE_RATE_BELOW_NETWORK_MINIMUM }));
           return;
         }
+        // lightning-tx finding 2: ln-service rejects with [status, code, …],
+        // which has no message, so every refusal read "failed_to_open_channel".
+        // A code the page has words for is sent as it is; the peer dial's
+        // deadline (A5) is its own code.
+        const code = Array.isArray(err) && MEMBER_OPEN_REFUSAL_CODES.has(err[1])
+          ? err[1]
+          : err instanceof Error && err.message.startsWith("ETIMEDOUT: connectToPeer ")
+            ? "peer_dial_timeout"
+            : null;
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "failed_to_open_channel" }));
+        res.end(JSON.stringify({ error: code ?? err?.message ?? "failed_to_open_channel" }));
       }
     });
     return;

@@ -31,6 +31,7 @@ import { classifyConfirmError } from "../actionConfirm/confirmErrors";
 import {
   CONNECT_TO_HUB_COPY,
   HUB_PUBKEY,
+  OPEN_FAILURE_LINE,
   MIN_CAPACITY_OPEN_SATS,
   MIN_CAPACITY_WARNING_SATS,
   RENEW_MEMBERSHIP_TIERS,
@@ -172,7 +173,10 @@ export function useConnectToHub({ isPeered, initialCapacity, rate }: {
         setError(FEE_COPY.tooLowForNetwork);
         return;
       }
-      setError(e.message ?? CONNECT_TO_HUB_COPY.openFailed);
+      // Every other refusal: its line by code, or the generic line — never
+      // the raw code (lightning-tx finding 2).
+      const line = typeof e?.code === "string" ? OPEN_FAILURE_LINE[e.code] : undefined;
+      setError(line ?? CONNECT_TO_HUB_COPY.openFailed);
     } finally {
       setSubmitting(false);
     }
