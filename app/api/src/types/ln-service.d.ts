@@ -397,4 +397,23 @@ declare module "ln-service" {
     lnd: any;
     alias: string;
   }): Promise<void>;
+
+  // A past payment's state (TrackPaymentV2). Rejects [404, 'SentPaymentNotFound']
+  // when LND has no record of the hash (lightning-tx A3/A4).
+  export function getPayment(options: {
+    lnd: any;
+    id: string;
+  }): Promise<{
+    is_confirmed: boolean;
+    is_failed: boolean;
+    is_pending: boolean;
+    payment?: { confirmed_at: string; fee: number; id: string; tokens: number };
+  }>;
+
+  // LND CancelInvoice: any open invoice, not only hold invoices; fails on a
+  // settled one (lightning-tx A7).
+  export function cancelHodlInvoice(options: {
+    lnd: any;
+    id: string;
+  }): Promise<void>;
 }

@@ -53,7 +53,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage } from "./lightning/lnd";
+import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -160,6 +160,7 @@ import {
   getNetworkPayments,
   syncNetworkInvoiceSettlements,
   decodeInvoice,
+  isPaymentOutcomeUnknown,
 } from "./lightning/network-payments";
 import {
   getLiquidityStatus as getMemberLiquidityStatus,
@@ -3034,6 +3035,26 @@ async function dispatchRequest(
               return;
             }
 
+            // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
+            // stream broke mid-payment, so the HTLC may still settle. Recorded
+            // as 'unknown', not 'failed': the attempt still counts toward the
+            // per-minute rate limits, as its failed row did, and nothing that
+            // sums money reads it (those filter on 'succeeded'). 202 so the
+            // caller checks before paying again.
+            if (isPaymentOutcomeUnknown(err)) {
+              insertOutboundPayment({
+                payment_hash: decodedRequest.id,
+                payment_request,
+                destination: decodedRequest.destination,
+                tokens: decodedRequest.tokens,
+                fee: 0,
+                status: "unknown",
+              });
+              res.writeHead(202, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ outcome: "unknown", payment_hash: decodedRequest.id, error: "payment_outcome_unknown" }));
+              return;
+            }
+
             // Persist failed payment (includes rate-limited payments)
             insertOutboundPayment({
               payment_hash: decodedRequest.id,
@@ -3530,7 +3551,8 @@ async function dispatchRequest(
       return;
     }
     try {
-      const row = db.prepare("SELECT id, status FROM network_payments WHERE id = ?").get(Number(paymentId)) as { id: number; status: string } | undefined;
+      const row = db.prepare("SELECT id, status, direction, payment_hash FROM network_payments WHERE id = ?").get(Number(paymentId)) as
+        { id: number; status: string; direction: string; payment_hash: string } | undefined;
       if (!row) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "payment_not_found" }));
@@ -3540,6 +3562,25 @@ async function dispatchRequest(
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "cannot_delete_succeeded_payment" }));
         return;
+      }
+      // A pending send may still settle: its row is the record of sats that
+      // may have left (lightning-tx A7). It resolves itself on the sync tick.
+      if (row.direction === "send" && row.status === "pending") {
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "payment_in_flight" }));
+        return;
+      }
+      // A pending receive's invoice is still payable: cancel it in LND first,
+      // so a deleted request cannot be paid unseen (lightning-tx A7, ruling 4i).
+      // LND refuses to cancel a settled invoice; the row is then kept.
+      if (row.direction === "receive" && row.status === "pending") {
+        try {
+          await cancelLndInvoice(row.payment_hash);
+        } catch {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invoice_not_cancelled" }));
+          return;
+        }
       }
       db.prepare("DELETE FROM network_payments WHERE id = ?").run(row.id);
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -3597,7 +3638,8 @@ async function dispatchRequest(
         }
 
         const result = await payNetworkInvoice(payment_request);
-        res.writeHead(result.ok ? 200 : 402, { "Content-Type": "application/json" });
+        // 202: outcome not known yet, the row stays pending (lightning-tx A3).
+        res.writeHead(result.ok ? 200 : result.outcome === "unknown" ? 202 : 402, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (err: any) {
         // Tier 2 routing-gate denial → HTTP 402 with structured body
@@ -3610,7 +3652,9 @@ async function dispatchRequest(
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
         const isMembership = msg.includes("Active membership required");
-        const code = isRateLimit ? 429 : isMembership ? 403 : 500;
+        // Already paid, or being paid: refused before LND (lightning-tx A2).
+        const isSendRefused = err?.name === "SendRefused";
+        const code = isSendRefused ? 409 : isRateLimit ? 429 : isMembership ? 403 : 500;
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: msg }));
       }

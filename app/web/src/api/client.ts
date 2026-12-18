@@ -1105,6 +1105,9 @@ export type PaymentResult = {
   destination: string;
   memo: string | null;
   error?: string;
+  /** "unknown" (lightning-tx A3): the node lost contact mid-payment; it may
+   *  still complete. ok is false and the server answers 202. */
+  outcome?: "unknown";
 };
 
 /** The server's cached rate (drive-mode P1 item 3). usd is null when state is

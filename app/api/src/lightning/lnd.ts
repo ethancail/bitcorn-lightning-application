@@ -23,7 +23,9 @@ import {
   verifyMessage,
   sendToChainAddress,
   getChainFeeRate,
-  updateAlias
+  updateAlias,
+  getPayment,
+  cancelHodlInvoice
 } from "ln-service";
 import crypto from "crypto";
 import fs from "fs";
@@ -416,6 +418,35 @@ export async function closeTreasuryChannel(
     // (close_channel.js:19), which is most member channels (F2).
     max_tokens_per_vbyte: isForce ? undefined : FEE_RATE_CEILING_SAT_PER_VBYTE,
   });
+}
+
+/**
+ * A past payment's state in LND, by payment hash (lightning-tx A3/A4): settled,
+ * failed or still pending; rejects [404, 'SentPaymentNotFound'] when LND never
+ * took the payment. A read, so bounded; a timeout only means "ask again later".
+ */
+export async function getLndPayment(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndPayment",
+    () => getPayment({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/**
+ * Cancels an open invoice (lightning-tx A7), before its pending receive row is
+ * deleted, so a deleted request can no longer be paid. Rejects on a settled
+ * invoice. Idempotent in LND (an already-cancelled invoice succeeds), so a
+ * timeout is safe: the delete is refused and can simply be tried again.
+ */
+export async function cancelLndInvoice(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "cancelLndInvoice",
+    () => cancelHodlInvoice({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
 }
 
 /**

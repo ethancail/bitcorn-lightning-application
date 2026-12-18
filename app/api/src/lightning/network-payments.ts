@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { decodePaymentRequest, getRouteToDestination } from "ln-service";
-import { createLndInvoice, getLndClient } from "./lnd";
+import { createLndInvoice, getLndClient, getLndPayment } from "./lnd";
 // decodePaymentRequest is called directly off getLndClient()'s handle rather
 // than through an lnd.ts wrapper, so it binds its own deadline. Decode consults
 // the gossip graph to resolve routing hints, hence the gossip class.
@@ -166,6 +166,10 @@ async function cheapestRouteFeeMtokens(decoded: DecodedForRoute): Promise<bigint
 // ─── Pay invoice (Pay Invoice flow) ──────────────────────────────────────────
 
 export interface PaymentResult {
+  /** "unknown" (lightning-tx A3): LND lost contact mid-payment and has not
+   *  settled or failed it yet. ok is false, and the row stays pending until
+   *  reconcilePendingSends resolves it. Absent on every other result. */
+  outcome?: "unknown";
   ok: boolean;
   payment_hash: string;
   amount_sats: number;
@@ -174,6 +178,132 @@ export interface PaymentResult {
   destination: string;
   memo: string | null;
   error?: string;
+}
+
+// ─── Send outcomes (lightning-tx A3, A4) ───────────────────────────────────
+
+/** Send rows a payNetworkInvoice call in THIS process is still paying. The
+ *  reconcile skips them: their own call records the outcome, and LND may not
+ *  have registered the payment yet (a 404 then would not mean "never sent").
+ *  Empty after a restart, so every orphaned pending row is reconciled. */
+const inFlightSendRows = new Set<number>();
+
+/** ln-service's codes for a payment LND itself reports FAILED
+ *  (lightning 11.1.0 finished_payment.js:111-139). */
+const DEFINITE_FAILURE_CODES = new Set([
+  "PaymentExecutionCanceled",
+  "InsufficientBalanceToAttemptPayment",
+  "PaymentRejectedByDestination",
+  "PaymentAttemptsTimedOut",
+  "PaymentPathfindingFailedToFindPossibleRoute",
+  "FailedToFindPayableRouteToDestination",
+]);
+
+/**
+ * True when a payment call's rejection does not say whether sats left. ln-service
+ * rejects with [status, code, details]: a definite failure has one of the codes
+ * above, and a 400/501 is refused before anything is sent. Everything else —
+ * [503,'UnexpectedPaymentError'] above all, which a dropped sendPaymentV2 stream,
+ * an LND restart and LND's own "already paid" / "in transition" refusals all
+ * become — is unknown. A non-array error is this app's own throw, before LND.
+ */
+export function isPaymentOutcomeUnknown(err: unknown): boolean {
+  if (!Array.isArray(err)) return false;
+  const [status, code] = err as [number, string];
+  if (status === 400 || status === 501) return false;
+  return !DEFINITE_FAILURE_CODES.has(code);
+}
+
+type SendOutcome =
+  | { outcome: "succeeded"; tokens: number; fee: number }
+  | { outcome: "failed" }
+  | { outcome: "pending"; lndUnreachable: boolean };
+
+/**
+ * Asks LND for one pending send row's real outcome and records it on that row.
+ * null when the row is gone or no longer pending. Writes are guarded by
+ * status = 'pending', so the payments_outbound row is written once.
+ */
+async function resolveSendOutcome(rowId: number): Promise<SendOutcome | null> {
+  const row = db.prepare(`
+    SELECT payment_hash, payment_request, counterparty_pubkey, amount_sats, status
+    FROM network_payments WHERE id = ? AND direction = 'send'
+  `).get(rowId) as
+    | { payment_hash: string; payment_request: string | null; counterparty_pubkey: string | null; amount_sats: number; status: string }
+    | undefined;
+  if (!row || row.status !== "pending") return null;
+
+  const markFailed = (): SendOutcome => {
+    const changed = db.prepare(`
+      UPDATE network_payments SET status = 'failed' WHERE id = ? AND status = 'pending'
+    `).run(rowId).changes;
+    if (changed > 0) {
+      insertOutboundPayment({
+        payment_hash: row.payment_hash,
+        payment_request: row.payment_request ?? "",
+        destination: row.counterparty_pubkey ?? undefined,
+        tokens: row.amount_sats,
+        fee: 0,
+        status: "failed",
+      });
+    }
+    return { outcome: "failed" };
+  };
+
+  let lndState: Awaited<ReturnType<typeof getLndPayment>>;
+  try {
+    lndState = await getLndPayment(row.payment_hash);
+  } catch (err) {
+    // LND has no record of this hash: it never took the payment.
+    if (Array.isArray(err) && err[1] === "SentPaymentNotFound") return markFailed();
+    return { outcome: "pending", lndUnreachable: true };
+  }
+
+  if (lndState.is_confirmed && lndState.payment) {
+    const { tokens, fee } = lndState.payment;
+    const settledAt = Date.parse(lndState.payment.confirmed_at) || Date.now();
+    const changed = db.prepare(`
+      UPDATE network_payments SET status = 'succeeded', fee_sats = ?, settled_at = ?
+      WHERE id = ? AND status = 'pending'
+    `).run(fee, settledAt, rowId).changes;
+    if (changed > 0) {
+      insertOutboundPayment({
+        payment_hash: row.payment_hash,
+        payment_request: row.payment_request ?? "",
+        destination: row.counterparty_pubkey ?? undefined,
+        tokens,
+        fee,
+        status: "succeeded",
+      });
+    }
+    return { outcome: "succeeded", tokens, fee };
+  }
+  if (lndState.is_failed) return markFailed();
+  return { outcome: "pending", lndUnreachable: false };
+}
+
+/**
+ * Settles every pending send row no call in this process is paying, against
+ * LND's own record (lightning-tx A3, A4): a payment whose stream broke, or
+ * whose API process died mid-payment. Run on each sync tick. Stops at the
+ * first LND read that fails, so a down LND costs one bounded call per tick.
+ */
+export async function reconcilePendingSends(): Promise<{ resolved: number }> {
+  const rows = db.prepare(`
+    SELECT id FROM network_payments WHERE direction = 'send' AND status = 'pending' ORDER BY id
+  `).all() as Array<{ id: number }>;
+  let resolved = 0;
+  for (const { id } of rows) {
+    if (inFlightSendRows.has(id)) continue;
+    const r = await resolveSendOutcome(id);
+    if (!r) continue;
+    if (r.outcome === "pending") {
+      if (r.lndUnreachable) break;
+      continue;
+    }
+    resolved++;
+  }
+  return { resolved };
 }
 
 export async function payNetworkInvoice(
@@ -191,6 +321,25 @@ export async function payNetworkInvoice(
     LND_GOSSIP_CALL_TIMEOUT_MS,
   );
   const { id: paymentHash, destination, tokens, description } = decoded;
+
+  // A hash already paid, or still being paid, is refused here, before LND
+  // (lightning-tx A2). LND would refuse it too, but as a stream error that
+  // looks exactly like a dropped connection, and the outcome check below would
+  // then read the OTHER attempt's state as this one's. Synchronous, like
+  // everything from here to the INSERT, so two concurrent calls cannot both pass.
+  const prior = db.prepare(`
+    SELECT status FROM network_payments
+    WHERE payment_hash = ? AND direction = 'send' AND status IN ('succeeded', 'pending')
+    LIMIT 1
+  `).get(paymentHash) as { status: string } | undefined;
+  if (prior) {
+    throw Object.assign(
+      new Error(prior.status === "succeeded"
+        ? "This invoice is already paid. Nothing was sent."
+        : "This invoice is already being paid. Nothing was sent."),
+      { name: "SendRefused" },
+    );
+  }
 
   assertRateLimit(tokens);
 
@@ -261,8 +410,9 @@ export async function payNetworkInvoice(
   const maxFeeMtokens = memberMaxFeeMtokens(decoded.mtokens);
   const maxFeeSats = maxFeeMtokens == null ? null : mtokensToSatsCeil(maxFeeMtokens);
 
-  // Record pending payment
-  db.prepare(`
+  // Record pending payment. Every outcome write below is keyed to THIS row
+  // (lightning-tx A2): keyed by hash, a retry rewrote every earlier attempt.
+  const rowId = Number(db.prepare(`
     INSERT INTO network_payments
     (payment_hash, direction, status, amount_sats, exchange_rate_usd, amount_usd, memo, counterparty_pubkey, payment_request, created_at, max_fee_sats)
     VALUES (?, 'send', 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
@@ -276,7 +426,8 @@ export async function payNetworkInvoice(
     paymentRequest,
     Date.now(),
     maxFeeSats,
-  );
+  ).lastInsertRowid);
+  inFlightSendRows.add(rowId);
 
   try {
     const result = await payInvoice(paymentRequest, decoded.mtokens);
@@ -285,8 +436,8 @@ export async function payNetworkInvoice(
     db.prepare(`
       UPDATE network_payments
       SET status = 'succeeded', fee_sats = ?, settled_at = ?
-      WHERE payment_hash = ? AND direction = 'send'
-    `).run(result.fee, Date.now(), paymentHash);
+      WHERE id = ?
+    `).run(result.fee, Date.now(), rowId);
 
     // Also record in payments_outbound for compatibility
     insertOutboundPayment({
@@ -319,27 +470,65 @@ export async function payNetworkInvoice(
       db.prepare(`
         UPDATE network_payments
         SET status = 'failed'
-        WHERE payment_hash = ? AND direction = 'send'
-      `).run(paymentHash);
+        WHERE id = ?
+      `).run(rowId);
       throw err;
     }
 
-    // Update to failed
-    db.prepare(`
-      UPDATE network_payments
-      SET status = 'failed'
-      WHERE payment_hash = ? AND direction = 'send'
-    `).run(paymentHash);
+    // An outcome LND has not reported (lightning-tx A3): the stream broke, or
+    // LND refused in a way ln-service cannot tell apart from that. The HTLC may
+    // still settle, so ask LND instead of recording a failure.
+    let recordedFailed = false;
+    if (isPaymentOutcomeUnknown(err)) {
+      const r = await resolveSendOutcome(rowId);
+      if (r?.outcome === "succeeded") {
+        return {
+          ok: true,
+          payment_hash: paymentHash,
+          amount_sats: r.tokens,
+          fee_sats: r.fee,
+          amount_usd: amountUsd,
+          destination,
+          memo: description ?? null,
+        };
+      }
+      if (r?.outcome !== "failed") {
+        // Still in flight, or LND unreachable: the row stays pending and the
+        // sync tick's reconcilePendingSends settles it. Nothing is recorded
+        // as failed. The page words it ("Payment not confirmed yet").
+        return {
+          ok: false,
+          outcome: "unknown",
+          payment_hash: paymentHash,
+          amount_sats: tokens,
+          fee_sats: 0,
+          amount_usd: amountUsd,
+          destination,
+          memo: description ?? null,
+          error: "payment_outcome_unknown",
+        };
+      }
+      recordedFailed = true; // resolveSendOutcome wrote the failed row
+    }
 
-    // Also record failed in payments_outbound
-    insertOutboundPayment({
-      payment_hash: paymentHash,
-      payment_request: paymentRequest,
-      destination,
-      tokens,
-      fee: 0,
-      status: "failed",
-    });
+    if (!recordedFailed) {
+      // Update to failed
+      db.prepare(`
+        UPDATE network_payments
+        SET status = 'failed'
+        WHERE id = ?
+      `).run(rowId);
+
+      // Also record failed in payments_outbound
+      insertOutboundPayment({
+        payment_hash: paymentHash,
+        payment_request: paymentRequest,
+        destination,
+        tokens,
+        fee: 0,
+        status: "failed",
+      });
+    }
 
     // Translate LND errors into human-readable messages
     let errorMsg = err.message || String(err);
@@ -373,6 +562,8 @@ export async function payNetworkInvoice(
       memo: description ?? null,
       error: errorMsg,
     };
+  } finally {
+    inFlightSendRows.delete(rowId);
   }
 }
 
