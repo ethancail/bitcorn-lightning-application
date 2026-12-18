@@ -416,4 +416,17 @@ declare module "ln-service" {
     lnd: any;
     id: string;
   }): Promise<void>;
+
+  // One invoice by payment hash (LookupInvoice). LND cancels an unpaid invoice
+  // when it expires: is_canceled (lightning-tx findings 5, 6).
+  export function getInvoice(options: {
+    lnd: any;
+    id: string;
+  }): Promise<{
+    id: string;
+    confirmed_at?: string;
+    is_canceled?: boolean;
+    is_confirmed: boolean;
+    received: number;
+  }>;
 }
