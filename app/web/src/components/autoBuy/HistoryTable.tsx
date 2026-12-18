@@ -265,5 +265,8 @@ function StatusBadge({ status }: { status: string }) {
     failed_withdraw:         { label: "FAILED",            cls: "badge-red" },
   };
   const s = STYLES[status] ?? { label: status, cls: "badge-muted" };
-  return <span className={`badge ${s.cls}`}>{s.label}</span>;
+  // Kraken gate follow-up c: at 390 px "AWAITING-WITHDRAW" broke at its hyphen.
+  // A badge is one label, so it stays on one line; the table already scrolls
+  // sideways at that width, inside its own overflow box.
+  return <span className={`badge ${s.cls}`} style={{ whiteSpace: "nowrap" }}>{s.label}</span>;
 }
