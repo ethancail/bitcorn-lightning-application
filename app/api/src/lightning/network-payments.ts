@@ -360,12 +360,25 @@ export async function payNetworkInvoice(
     FROM lnd_channels WHERE active = 1
   `).get() as { total_local: number };
 
-  if (directChannels.length > 0) {
-    // Direct peer — payment goes through one of these channels. A payment to
-    // the treasury itself is pinned to the hub channel (pay.ts), so it is
-    // checked against that channel: the hub rule, R18(3), drive-mode P1 item 1.
-    const hub = destination === ENV.treasuryPubkey ? getHubChannel() : null;
-    const bestChannel = hub ?? directChannels.reduce((best, ch) =>
+  // pay.ts pins every payment to the hub channel while one is active, whatever
+  // the destination (drive-mode P1 item 1, R18(3)), so that is the channel
+  // checked, even beside a direct channel to the destination (lightning-tx
+  // finding 10). With no active hub channel the payment carries no pin: a
+  // direct peer is checked on its best channel, anything else on the total.
+  const hubChannel = getHubChannel();
+
+  if (hubChannel) {
+    // Room to send: local − the channel's real reserve (drive-mode P1 item 2).
+    const spendable = capacityOf(hubChannel).room_to_send_sats;
+    if (spendable < tokens) {
+      throw new Error(
+        `Insufficient outbound on treasury channel to send ${tokens.toLocaleString()} sats. ` +
+        `You have ${spendable.toLocaleString()} sats available on the hub channel.`
+      );
+    }
+  } else if (directChannels.length > 0) {
+    // Direct peer, no pin — payment goes through one of these channels.
+    const bestChannel = directChannels.reduce((best, ch) =>
       ch.local_balance_sat > best.local_balance_sat ? ch : best, directChannels[0]);
     // Room to send: local − the channel's real reserve (drive-mode P1 item 2).
     const spendable = capacityOf(bestChannel).room_to_send_sats;
@@ -380,27 +393,11 @@ export async function payNetworkInvoice(
       reason += ". Open a larger channel to this peer.";
       throw new Error(reason);
     }
-  } else {
-    // Routed payment — member payments are forced through the treasury channel.
-    // Check treasury channel balance specifically, not total across all channels.
-    // The same channel pay.ts pins (drive-mode P1 item 1).
-    const treasuryChannel = getHubChannel() ?? undefined;
-
-    if (treasuryChannel) {
-      // Room to send: local − the channel's real reserve (drive-mode P1 item 2).
-      const spendable = capacityOf(treasuryChannel).room_to_send_sats;
-      if (spendable < tokens) {
-        throw new Error(
-          `Insufficient outbound on treasury channel to send ${tokens.toLocaleString()} sats. ` +
-          `You have ${spendable.toLocaleString()} sats available on the hub channel.`
-        );
-      }
-    } else if (allActiveChannels.total_local < tokens) {
-      throw new Error(
-        `Insufficient Lightning balance to send ${tokens.toLocaleString()} sats. ` +
-        `You have ${allActiveChannels.total_local.toLocaleString()} sats available.`
-      );
-    }
+  } else if (allActiveChannels.total_local < tokens) {
+    throw new Error(
+      `Insufficient Lightning balance to send ${tokens.toLocaleString()} sats. ` +
+      `You have ${allActiveChannels.total_local.toLocaleString()} sats available.`
+    );
   }
 
   const exchangeRate = freshRateUsd();
@@ -546,7 +543,7 @@ export async function payNetworkInvoice(
       errorMsg = `No route found to ${resolveContact(destination)}. Check that you have a channel with enough outbound capacity.`;
     } else if (errorMsg.includes("PaymentRejectedByDestination")) {
       errorMsg = `Payment rejected by ${resolveContact(destination)}. The invoice may have expired or already been paid.`;
-    } else if (errorMsg.includes("PaymentAttemptTimedOut")) {
+    } else if (errorMsg.includes("PaymentAttemptsTimedOut")) {
       errorMsg = `Payment to ${resolveContact(destination)} timed out. The route may be congested — try again later.`;
     } else if (errorMsg.includes("InsufficientBalance")) {
       errorMsg = `Insufficient outbound capacity to send ${tokens.toLocaleString()} sats. Your hub channel may not have enough balance.`;
