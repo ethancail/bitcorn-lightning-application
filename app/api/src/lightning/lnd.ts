@@ -5,6 +5,7 @@ import {
   getPeers,
   getChannels,
   getInvoices,
+  getInvoice,
   getForwards,
   getChainBalance,
   getPendingChainBalance,
@@ -322,6 +323,20 @@ export async function getLndInvoices() {
   return withDeadline(
     "getLndInvoices",
     () => getInvoices({ lnd }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/**
+ * One invoice's state in LND, by payment hash (lightning-tx findings 5, 6): a
+ * pending receive row's late settle, or LND's cancel at expiry. A read, so
+ * bounded; a timeout only means "ask again next tick".
+ */
+export async function getLndInvoice(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndInvoice",
+    () => getInvoice({ lnd, id: paymentHash }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
