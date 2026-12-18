@@ -82,7 +82,9 @@ export default function MemberDashboard() {
   const [rateInfo, setRateInfo] = useState<ExchangeRate | null | undefined>(undefined);
   // Fees paid over the last 30 days (drive-mode P2 item 14).
   const [costs, setCosts] = useState<MemberCosts | null>(null);
-  const [pendingTreasuryChannel, setPendingTreasuryChannel] = useState(false);
+  // The node's pending channels: null until the first check answers. A failed
+  // check keeps the last answer, so a failure never reads as "none pending".
+  const [pendingChannels, setPendingChannels] = useState<PendingChannel[] | null>(null);
   const [balances, setBalances] = useState<NodeBalances | null>(null);
   const [balFresh, setBalFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
   const [fundLoading, setFundLoading] = useState(false);
@@ -119,10 +121,9 @@ export default function MemberDashboard() {
 
   // Check for pending treasury channel (survives page reload)
   useEffect(() => {
-    const hubPk = HUB_PUBKEY;
     const check = () =>
       api.getPendingChannels()
-        .then((pend) => setPendingTreasuryChannel(pend.some((p) => p.peer_pubkey === hubPk && p.status === "opening")))
+        .then(setPendingChannels)
         .catch(() => {});
     check();
     const id = setInterval(check, 15_000);
@@ -215,6 +216,10 @@ export default function MemberDashboard() {
   // genuinely no channel (stats loaded, treasury_channel null), and has-channel.
   const statsUnavailable = !loading && stats == null;
   const noChannel = !loading && stats != null && ch == null;
+  // The hub is the key the server opens to (stats.hub_pubkey), not a
+  // hard-coded one; null until the pending check has answered once.
+  const hubPk = stats?.hub_pubkey ?? HUB_PUBKEY;
+  const pendingTreasuryChannel = pendingChannels?.some((p) => p.peer_pubkey === hubPk && p.status === "opening") ?? null;
   const balStatus = freshnessStatus(balFresh, balances != null);
 
   // SH9: the DECLARED role, which the API returns whether or not the
@@ -538,14 +543,14 @@ export default function MemberDashboard() {
         )}
 
         {/* Channel — pending opening, connect CTA, or earnings panel */}
-        {noChannel && pendingTreasuryChannel && (
+        {noChannel && pendingTreasuryChannel === true && (
           <div className="panel ops fade-in">
             <div className="panel-body">
               <ConnectSubmitted />
             </div>
           </div>
         )}
-        {noChannel && !pendingTreasuryChannel && (
+        {noChannel && pendingTreasuryChannel === false && (
           <div className="panel ops fade-in span-all">
             <div className="panel-body">
               <ConnectToHub isPeered={stats?.is_peered_to_hub ?? false} initialCapacity={upgradeCapacity} rate={rateInfo} />

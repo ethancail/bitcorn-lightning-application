@@ -219,7 +219,9 @@ function RequestPaymentForm({
   const [roomToReceive, setRoomToReceive] = useState<number | null>(null);
   const [channelCapacity, setChannelCapacity] = useState<number | null>(null);
 
-  useEffect(() => {
+  // Read on mount and again on each reset, so a new request after a paid one
+  // sees the room that payment used up.
+  const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
         if (s.treasury_channel) {
@@ -229,6 +231,10 @@ function RequestPaymentForm({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadRoom();
+  }, [loadRoom]);
 
   const sats = Number(amount) || 0;
   const usdPreview =
@@ -290,6 +296,7 @@ function RequestPaymentForm({
     setAmount("");
     setMemo("");
     setCopied(false);
+    loadRoom();
   };
 
   if (invoice) {
@@ -485,7 +492,9 @@ function PayInvoiceForm({
   const [roomToSend, setRoomToSend] = useState<number | null>(null);
   const [channelCapacity, setChannelCapacity] = useState<number | null>(null);
 
-  useEffect(() => {
+  // Read on mount, after each pay attempt and on each reset, so the next
+  // payment is gated by the room the last one left.
+  const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
         if (s.treasury_channel) {
@@ -495,6 +504,10 @@ function PayInvoiceForm({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadRoom();
+  }, [loadRoom]);
 
   useEffect(() => {
     const trimmed = bolt11.trim();
@@ -575,8 +588,12 @@ function PayInvoiceForm({
       } else {
         setError(err.message || "Payment failed");
       }
+      // A failed payment, or a lost answer, may still have written a row:
+      // reload the history so it shows without a remount.
+      onPaid();
     } finally {
       setPaying(false);
+      loadRoom();
     }
   };
 
@@ -586,6 +603,7 @@ function PayInvoiceForm({
     setResult(null);
     setError("");
     setDeniedPayload(null);
+    loadRoom();
   };
 
   // Approved copy (Ethan, 2026-12-17, lightning-tx ruling 2): the node lost

@@ -23,6 +23,7 @@ vi.mock("./persist-forwarded", () => ({ syncForwardingHistory: vi.fn() }));
 vi.mock("./network-payments", () => ({
   syncNetworkInvoiceSettlements: vi.fn(),
   reconcilePendingSends: vi.fn(async () => ({ resolved: 0 })),
+  reconcilePendingReceives: vi.fn(async () => ({ settled: 0, expired: 0 })),
 }));
 
 const { deriveNodeRole } = await import("./sync");
