@@ -388,8 +388,10 @@ function MissedBuysBlock({
             }
             // Screenshot gate 2026-12-16: refused while an earlier buy is held.
             // No "Try again": an immediate retry is refused the same way.
+            // Follow-up d: nothing was placed, so the Amount row and the
+            // "One market buy…" line are hidden under this refusal.
             if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", retryable: false, isBug: false });
+              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
             }
             throw err;
           }

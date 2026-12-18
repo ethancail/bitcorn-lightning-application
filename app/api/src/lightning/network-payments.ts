@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { decodePaymentRequest, getRouteToDestination } from "ln-service";
-import { createLndInvoice, getLndClient, getLndPayment } from "./lnd";
+import { createLndInvoice, getLndClient, getLndPayment, getLndInvoice } from "./lnd";
 // decodePaymentRequest is called directly off getLndClient()'s handle rather
 // than through an lnd.ts wrapper, so it binds its own deadline. Decode consults
 // the gossip graph to resolve routing hints, hence the gossip class.
@@ -626,6 +626,56 @@ export function getNetworkPayments(options?: {
     LIMIT ? OFFSET ?
   `).all(...params, limit, offset) as Omit<NetworkPayment, "fee_state">[];
   return rows.map((r) => ({ ...r, fee_state: feeStateOf(r) }));
+}
+
+// ─── Receive outcomes (lightning-tx findings 5, 6) ──────────────────────────
+
+/** gRPC's NOT_FOUND: LND's lookupInvoice has no invoice for this hash. */
+const GRPC_NOT_FOUND = 5;
+
+/**
+ * Asks LND about every pending receive row that no payments_inbound row
+ * matches. syncInboundPayments reads only LND's 100 newest invoices, so a
+ * request paid after 100 newer invoices was never matched (finding 5); and an
+ * unpaid request, which LND cancels when it expires, stayed pending for ever
+ * (finding 6).
+ *   - settled: its payments_inbound row is written, and
+ *     syncNetworkInvoiceSettlements, next in the tick, marks the row succeeded;
+ *   - canceled: the row is marked expired;
+ *   - still open, or unknown to LND: left pending.
+ * Writes are guarded, so a row is written once. Stops at the first LND read
+ * that fails, so a down LND costs one bounded call per tick.
+ */
+export async function reconcilePendingReceives(): Promise<{ settled: number; expired: number }> {
+  const rows = db.prepare(`
+    SELECT np.id, np.payment_hash FROM network_payments np
+    WHERE np.direction = 'receive' AND np.status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM payments_inbound pi WHERE pi.payment_hash = np.payment_hash)
+    ORDER BY np.id
+  `).all() as Array<{ id: number; payment_hash: string }>;
+  let settled = 0;
+  let expired = 0;
+  for (const row of rows) {
+    let invoice: Awaited<ReturnType<typeof getLndInvoice>>;
+    try {
+      invoice = await getLndInvoice(row.payment_hash);
+    } catch (err) {
+      // An invoice this LND never had (a reset wallet) must not hold up the rest.
+      if (Array.isArray(err) && (err[2] as any)?.err?.code === GRPC_NOT_FOUND) continue;
+      break;
+    }
+    if (invoice.is_confirmed) {
+      const settledAt = (invoice.confirmed_at && Date.parse(invoice.confirmed_at)) || Date.now();
+      settled += db.prepare(`
+        INSERT OR IGNORE INTO payments_inbound (payment_hash, tokens, settled_at) VALUES (?, ?, ?)
+      `).run(row.payment_hash, invoice.received ?? 0, settledAt).changes;
+    } else if (invoice.is_canceled) {
+      expired += db.prepare(`
+        UPDATE network_payments SET status = 'expired' WHERE id = ? AND status = 'pending'
+      `).run(row.id).changes;
+    }
+  }
+  return { settled, expired };
 }
 
 // ─── Settlement sync ─────────────────────────────────────────────────────────

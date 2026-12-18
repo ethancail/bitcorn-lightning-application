@@ -47,6 +47,13 @@ export interface ConfirmErrorView {
   heading?: string;
   /** OPT-IN, as `heading`: "refusal" tints the failure block. Absent → untinted. */
   tone?: "refusal";
+  /**
+   * OPT-IN, as `heading` (kraken gate follow-up d): hides the summary (its
+   * rows and prose) while the step is failed, for a refusal that placed
+   * nothing, so the dialog stops describing a buy that didn't happen
+   * ("Amount", "One market buy of about $200…"). Absent → the summary stays.
+   */
+  hideSummary?: true;
 }
 
 interface ShapedError {
