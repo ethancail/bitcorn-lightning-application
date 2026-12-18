@@ -12,7 +12,7 @@
 // Decision §7 holds: the member can always see that auto-pay is on (the
 // switch), the amount and that it fires on lapse (the row).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AutoPayConfig, type AutoPayAlert, type ExchangeRate } from "../api/client";
 import { formatDistanceToNow } from "date-fns";
 import { autoPayCanEnable, trustCopy, trustStateOfAutoPayConfig } from "./paymentTrust";
@@ -20,6 +20,11 @@ import { usableUsd } from "./amount/Amount";
 import { inlineAmount } from "./amount/inlineAmount";
 import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
 import { Sentence } from "./membership/Sentence";
+import { Held } from "./membership/Held";
+
+/** settings-layout-shift: the switch's longer line (On's wraps first on a
+ *  phone). Every switch line holds its height, and the skeleton draws it. */
+export const SWITCH_LINE_RULER = COPY.switchOn;
 
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
 
@@ -77,6 +82,15 @@ export function AutoRenewSwitch({
   const { cfg, loadFailed, save } = auto;
   const saving = save.kind === "saving";
   const enabled = cfg?.enabled ?? false;
+  // settings-layout-shift: until the setting is read, the switch has no
+  // position (indeterminate) and says neither On nor Off: a member with
+  // auto-renew on must never be shown it off. Also after a failed read, where
+  // the warning below says why.
+  const known = cfg != null;
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = !known;
+  }, [known]);
   // treasury-price-trust (spec §8): why the current price is unavailable (S1–S5),
   // and opting IN only on a verified, payable status. Opting out always works.
   const trust = trustStateOfAutoPayConfig(cfg);
@@ -92,6 +106,7 @@ export function AutoRenewSwitch({
         <span className="membership-switch-label">{COPY.switchLabel}</span>
         <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: saving ? "wait" : "pointer" }}>
           <input
+            ref={box}
             type="checkbox"
             checked={enabled}
             disabled={saving || !cfg || (!enabled && !canEnable)}
@@ -100,10 +115,15 @@ export function AutoRenewSwitch({
             }}
             aria-label={COPY.switchLabel}
           />
-          <span className="membership-switch-state">{enabled ? COPY.on : COPY.off}</span>
+          {known && <span className="membership-switch-state">{enabled ? COPY.on : COPY.off}</span>}
         </label>
       </div>
-      {line && <p className="membership-switch-line">{line}</p>}
+      {line && <p className="membership-switch-line sub-held"><Held ruler={SWITCH_LINE_RULER}>{line}</Held></p>}
+      {/* settings-layout-shift: while the read is out, the line's place says
+          so, and holds its space for the line that replaces it. */}
+      {!cfg && !loadFailed && (
+        <p className="membership-switch-line sub-held"><Held ruler={SWITCH_LINE_RULER}>{COPY.autoPayChecking}</Held></p>
+      )}
       {!payBlocked && trustText && (
         <p className="membership-warning" role="status" data-trust-state={trust!.state}>
           <Sentence text={trustText} amounts={s4Price ? [s4Price] : []} />

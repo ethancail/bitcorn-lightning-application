@@ -93,4 +93,8 @@ node scripts/test-guards-check.mjs --base origin/develop --head HEAD
 One line per one-off copy, colour, CSS or layout scar: the screen, the state, and what to look at. A
 capture reviewer reads this before the screens. Newest first.
 
-- (none yet)
+- Settings, Membership panel (settings-layout-shift, 2026-12-17): with the status read slow, "Go to
+  Stablecoin" must not move when the status lands for not active, paid up or due, at 390 and 1440 (lapsed
+  moves by its "still open" paragraph and "What's paused?" row, which no skeleton can know), nor when the
+  rate or the auto-pay read lands. Until auto-pay's read lands the switch has no position and says
+  "Checking…", never "Off"; a failed status read shows its message centred, not above an empty box.
