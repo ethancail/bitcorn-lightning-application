@@ -19,13 +19,20 @@
 // (mirrors SubscriptionPanel.tsx's ViewState shape).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAccount, useChainId, useConnect, useDisconnect, useSignMessage, useSwitchChain } from "wagmi";
+import { useAccount, useConfig, useConnect, useDisconnect, useSignMessage, useSwitchChain } from "wagmi";
 import {
   stablecoinApi,
   type WalletStatusResponse,
 } from "../client";
 import { DEFAULT_CHAIN, isWalletConnectConfigured } from "../wagmi";
 import { detectSecureContext, walletAvailability } from "../secureContext";
+import {
+  ensureWalletOnChain,
+  isChainMismatchError,
+  readWalletChainId,
+  switchButtonLabel,
+  wrongChainMessage,
+} from "../walletChain";
 
 type ViewState =
   | { kind: "loading" }
@@ -41,6 +48,8 @@ type RegistrationStep =
   | { kind: "awaiting_signature"; address: `0x${string}`; message: string }
   | { kind: "submitting"; address: `0x${string}` }
   | { kind: "success"; address: `0x${string}` }
+  /** The wallet is on another network: stopped before the challenge. */
+  | { kind: "wrong_chain"; address: `0x${string}`; walletChainId: number | undefined; switching: boolean }
   | { kind: "error"; address: `0x${string}` | null; message: string };
 
 const REGISTERED_REFRESH_EVENT = "bitcorn:stablecoin-wallet-changed";
@@ -253,7 +262,7 @@ function UnregisteredView({
 }) {
   const { connectors, connectAsync } = useConnect();
   const { connector: activeConnector, isConnected } = useAccount();
-  const chainId = useChainId();
+  const config = useConfig();
   const { switchChainAsync } = useSwitchChain();
   const { disconnectAsync } = useDisconnect();
   const { signMessageAsync } = useSignMessage();
@@ -318,19 +327,31 @@ function UnregisteredView({
     const walletAddress = step.address;
     setStep({ kind: "requesting_challenge", address: walletAddress });
     try {
-      // Ensure we're on the right chain before signing — Coinbase Smart
-      // Wallet auto-selects Base Mainnet by default; for Base Sepolia we
-      // need to nudge it explicitly. wagmi's switchChain is a no-op if
-      // already on the target chain.
-      if (chainId !== DEFAULT_CHAIN.id) {
-        try {
-          await switchChainAsync({ chainId: DEFAULT_CHAIN.id });
-        } catch {
-          // Smart Wallet may not surface a network switch UI; the SIWE
-          // verifier checks the chain ID in the signed message against
-          // the API's expectedChainId, so a mismatch surfaces as a SIWE
-          // verification failure rather than going through silently.
-        }
+      // Put the wallet on the settlement chain BEFORE asking for the
+      // challenge. The decision reads the wallet's own chain (walletChain.ts),
+      // not useChainId(), which keeps its last stored value while the wallet
+      // sits on Ethereum or any other network wagmi.ts does not list.
+      //
+      // A wallet still KNOWN to be on another network after the attempt
+      // (refused, failed, or never asked) stops here with a plain message.
+      // Nothing later would catch it: an ordinary (EOA) signature is valid on
+      // any network, and the API's SIWE check compares the message's chain ID
+      // with the API's own setting, never with the wallet's network. A wallet
+      // whose chain can't be read goes on, so a connector that shows no switch
+      // UI (the Coinbase Smart Wallet case) is not blocked.
+      const chain = await ensureWalletOnChain({
+        targetChainId: DEFAULT_CHAIN.id,
+        readChainId: () => readWalletChainId(config),
+        switchChain: (id) => switchChainAsync({ chainId: id }),
+      });
+      if (chain.kind === "wrong_chain") {
+        setStep({
+          kind: "wrong_chain",
+          address: walletAddress,
+          walletChainId: chain.walletChainId,
+          switching: false,
+        });
+        return;
       }
 
       const challenge = await stablecoinApi.requestChallenge(walletAddress);
@@ -346,12 +367,48 @@ function UnregisteredView({
       setStep({ kind: "success", address: walletAddress });
       onRegistered();
     } catch (err) {
+      // wagmi's wrong-network error (its connection and the wallet disagree at
+      // signing) becomes the plain message and the switch button, not
+      // "The current chain of the connector (id: …)".
+      if (isChainMismatchError(err)) {
+        setStep({
+          kind: "wrong_chain",
+          address: walletAddress,
+          walletChainId: await readWalletChainId(config),
+          switching: false,
+        });
+        return;
+      }
       const e = err as { message?: string; shortMessage?: string; detail?: string };
       const message =
         e.detail ?? e.shortMessage ?? e.message ?? "Wallet registration failed";
       setStep({ kind: "error", address: walletAddress, message });
     }
-  }, [chainId, onRegistered, setStep, signMessageAsync, step, switchChainAsync]);
+  }, [config, onRegistered, setStep, signMessageAsync, step, switchChainAsync]);
+
+  // The "Switch to Base" button. It only tries the switch: on success the
+  // member is back at Confirm and signs from there, so this button never opens
+  // a signature prompt.
+  const handleRetrySwitch = useCallback(async () => {
+    if (step.kind !== "wrong_chain" || step.switching) return;
+    const walletAddress = step.address;
+    setStep({ ...step, switching: true });
+    const chain = await ensureWalletOnChain({
+      targetChainId: DEFAULT_CHAIN.id,
+      readChainId: () => readWalletChainId(config),
+      switchChain: (id) => switchChainAsync({ chainId: id }),
+    });
+    if (chain.kind === "wrong_chain") {
+      setStep({
+        kind: "wrong_chain",
+        address: walletAddress,
+        walletChainId: chain.walletChainId,
+        switching: false,
+      });
+      return;
+    }
+    setStep({ kind: "confirm", address: walletAddress });
+  }, [config, setStep, step, switchChainAsync]);
 
   const handleCancel = useCallback(async () => {
     try {
@@ -364,12 +421,14 @@ function UnregisteredView({
 
   // Step rendering.
   if (step.kind === "confirm" || step.kind === "requesting_challenge" ||
-      step.kind === "awaiting_signature" || step.kind === "submitting") {
+      step.kind === "awaiting_signature" || step.kind === "submitting" ||
+      step.kind === "wrong_chain") {
     return (
       <ConfirmStepView
         step={step}
         connectorName={activeConnector?.name ?? "your wallet"}
         onConfirm={handleConfirmRegister}
+        onSwitch={handleRetrySwitch}
         onCancel={handleCancel}
       />
     );
@@ -461,13 +520,41 @@ function ConfirmStepView({
   step,
   connectorName,
   onConfirm,
+  onSwitch,
   onCancel,
 }: {
-  step: Extract<RegistrationStep, { kind: "confirm" | "requesting_challenge" | "awaiting_signature" | "submitting" }>;
+  step: Extract<
+    RegistrationStep,
+    { kind: "confirm" | "requesting_challenge" | "awaiting_signature" | "submitting" | "wrong_chain" }
+  >;
   connectorName: string;
   onConfirm: () => void;
+  onSwitch: () => void;
   onCancel: () => void;
 }) {
+  if (step.kind === "wrong_chain") {
+    return (
+      <>
+        <p className="stablecoin-intro">
+          Register <code className="ident">{step.address}</code> as your BASE wallet?
+        </p>
+        <div className="sub-alert sub-alert-amber" style={{ marginTop: 12 }}>
+          <span className="sub-alert-icon" aria-hidden>⚠</span>
+          <div className="sub-alert-body">
+            {wrongChainMessage(step.walletChainId, DEFAULT_CHAIN.id, "link")}
+          </div>
+        </div>
+        <div className="stablecoin-actions" style={{ marginTop: 12 }}>
+          <button className="btn btn-primary" onClick={onSwitch} disabled={step.switching}>
+            {step.switching ? "Switching…" : switchButtonLabel(DEFAULT_CHAIN.id)}
+          </button>
+          <button className="btn btn-ghost btn-sm" onClick={onCancel} disabled={step.switching}>
+            Cancel
+          </button>
+        </div>
+      </>
+    );
+  }
   const busy = step.kind !== "confirm";
   const busyLabel =
     step.kind === "requesting_challenge"

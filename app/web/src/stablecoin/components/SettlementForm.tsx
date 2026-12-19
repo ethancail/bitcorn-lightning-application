@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { keccak256, toBytes, type Hex } from "viem";
-import { useAccount, useChainId, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { useAccount, useChainId, useConfig, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
 import FeeDisplay from "./FeeDisplay";
 import {
   ERC20_ABI,
@@ -33,6 +33,13 @@ import { validateSettlementSubmit } from "../submitGuard";
 import { isRailGated } from "../railAccess";
 import type { SubscriptionStatus } from "../../api/client";
 import { DEFAULT_CHAIN } from "../wagmi";
+import {
+  ensureWalletOnChain,
+  isChainMismatchError,
+  readWalletChainId,
+  switchButtonLabel,
+  wrongChainMessage,
+} from "../walletChain";
 import {
   addPendingEntry,
   getPendingEntries,
@@ -53,7 +60,9 @@ type FormStep =
    *  the success panel persisting alongside a Failed row in the history
    *  list, with now-misleading copy). */
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+  /** The wallet is on another network: stopped before any write. */
+  | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean };
 
 const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
 
@@ -103,7 +112,10 @@ export default function SettlementForm({
   onClose: () => void;
 }) {
   const { address: walletAddress, isConnected } = useAccount();
+  // Wagmi's CONFIG chain: only the pre-flight guard's message uses it. The
+  // network-switch decision reads the wallet's own chain (walletChain.ts).
   const chainId = useChainId();
+  const config = useConfig();
   // Pin the public client to the settlement chain so waitForTransactionReceipt
   // polls Base Sepolia regardless of the connector's current chain.
   const publicClient = usePublicClient({ chainId: DEFAULT_CHAIN.id });
@@ -230,14 +242,29 @@ export default function SettlementForm({
 
       try {
         // Force the wallet onto the settlement chain BEFORE building any
-        // transaction. Without this, a WalletConnect-connected mobile
-        // wallet can sit on a different chain (e.g. Ethereum mainnet) and
-        // execute the approve/settle there — calling the Base Sepolia USDC
-        // address on the wrong network, wasting real gas and failing. We
-        // switch first; if the wallet rejects or can't add Base Sepolia,
-        // the error surfaces here rather than after a bad signature.
-        if (chainId !== DEFAULT_CHAIN.id) {
-          await switchChainAsync({ chainId: DEFAULT_CHAIN.id });
+        // transaction. Without this, a wallet can sit on a different chain
+        // (e.g. Ethereum mainnet) and execute the approve/settle there —
+        // calling the Base USDC address on the wrong network, wasting real
+        // gas and failing. The decision reads the wallet's own chain, not
+        // useChainId(), which keeps its last stored value while the wallet is
+        // on a network wagmi.ts does not list, and so used to skip this switch.
+        //
+        // A wallet still KNOWN to be elsewhere after the attempt stops here,
+        // before any read or write, with a plain message and a switch button.
+        // A failed switch on a wallet whose chain can't be read still throws
+        // to the catch below, as before. wagmi's own chain check and each
+        // write's explicit chainId stay the safety net behind this.
+        const chain = await ensureWalletOnChain({
+          targetChainId: DEFAULT_CHAIN.id,
+          readChainId: () => readWalletChainId(config),
+          switchChain: (id) => switchChainAsync({ chainId: id }),
+        });
+        if (chain.kind === "wrong_chain") {
+          setStep({ kind: "wrong_chain", walletChainId: chain.walletChainId, switching: false });
+          return;
+        }
+        if (chain.kind === "unknown" && chain.switchError !== undefined) {
+          throw chain.switchError;
         }
 
         // Skip the approve if the router already has sufficient allowance
@@ -330,6 +357,19 @@ export default function SettlementForm({
         setStep({ kind: "submitted", txHash: settleHash });
         onSubmitted();
       } catch (err) {
+        // wagmi's (or viem's) wrong-network refusal, the safety net above,
+        // becomes the plain message and the switch button instead of "The
+        // current chain of the connector (id: …)". The message makes no
+        // claim about what was sent: an approve may already be on-chain if
+        // the wallet changed network between the two writes.
+        if (isChainMismatchError(err)) {
+          setStep({
+            kind: "wrong_chain",
+            walletChainId: await readWalletChainId(config),
+            switching: false,
+          });
+          return;
+        }
         const e = err as { shortMessage?: string; message?: string };
         const message = e.shortMessage ?? e.message ?? "Settlement failed";
         setStep({ kind: "error", message });
@@ -338,6 +378,7 @@ export default function SettlementForm({
     [
       amount,
       chainId,
+      config,
       cursor,
       isPaused,
       memberPubkey,
@@ -353,6 +394,24 @@ export default function SettlementForm({
       writeContractAsync,
     ],
   );
+
+  // The "Switch to Base" button. It only tries the switch: on success the form
+  // goes back to idle with its input kept, and the member presses Send USDC
+  // again, so this button never sends anything.
+  const handleRetrySwitch = useCallback(async () => {
+    if (step.kind !== "wrong_chain" || step.switching) return;
+    setStep({ ...step, switching: true });
+    const chain = await ensureWalletOnChain({
+      targetChainId: DEFAULT_CHAIN.id,
+      readChainId: () => readWalletChainId(config),
+      switchChain: (id) => switchChainAsync({ chainId: id }),
+    });
+    if (chain.kind === "wrong_chain") {
+      setStep({ kind: "wrong_chain", walletChainId: chain.walletChainId, switching: false });
+      return;
+    }
+    setStep({ kind: "idle" });
+  }, [config, step, switchChainAsync]);
 
   // ─── Render ──────────────────────────────────────────────────────────
 
@@ -497,6 +556,24 @@ export default function SettlementForm({
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
           <div className="sub-alert-body">{step.message}</div>
+        </div>
+      )}
+      {step.kind === "wrong_chain" && (
+        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
+          <span className="sub-alert-icon" aria-hidden>⚠</span>
+          <div className="sub-alert-body">
+            {wrongChainMessage(step.walletChainId, DEFAULT_CHAIN.id, "settle")}
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => void handleRetrySwitch()}
+                disabled={step.switching}
+              >
+                {step.switching ? "Switching…" : switchButtonLabel(DEFAULT_CHAIN.id)}
+              </button>
+            </div>
+          </div>
         </div>
       )}
       {(step.kind === "approving" || step.kind === "settling") && (
