@@ -337,6 +337,21 @@ export default function MemberDashboard() {
       <div className="dash-notices dash-notices-info">
         {subSlot === "info" && subBanner}
 
+        {/* app-update-notice B2: a newer BitCorn Lightning release is out. The
+            info slot, not the warning slot: a newer release is not a fault.
+            Outside every channel gate, like the node-version line. The API
+            writes the body with both versions; null renders nothing. ⚠ Member
+            words: no "operator", "treasury", "hub" or "channel". */}
+        {stats?.app_update_notice ? (
+          <div className="alert info">
+            <span className="alert-icon" aria-hidden>◉</span>
+            <div className="alert-body">
+              <div className="alert-type">A newer BitCorn Lightning is available</div>
+              <div className="alert-msg">{stats.app_update_notice}</div>
+            </div>
+          </div>
+        ) : null}
+
         {/* Member-name prompt (D6 §2, §4; spec 2026-09-23-member-name-prompt §7).
 
             ⚠ PAGE-TOP, OUTSIDE ALL THREE STATE GATES — for the same reason as

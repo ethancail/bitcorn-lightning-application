@@ -433,6 +433,13 @@ export type NodeInfo = {
   has_treasury_channel: number;
   membership_status: string;
   node_role: string;
+  /** app-update-notice B2: this node's BitCorn Lightning release, null on a local build. */
+  app_version: string | null;
+  /**
+   * The newer release's version when the Worker reports one above app_version,
+   * else null (current, unknown, or no answer). Settings shows it in both shells.
+   */
+  app_update_version: string | null;
 };
 
 // Member public alias state (GET /api/profile/alias). `alias` null => the
@@ -672,6 +679,12 @@ export type MemberStats = {
    * dashboard shows it or not; it never writes its own text.
    */
   node_update_notice: string | null;
+  /**
+   * app-update-notice B2: the body of the member's "A newer BitCorn Lightning
+   * is available" notice, written by the API, when a newer release is out.
+   * null when there is nothing to say. The dashboard supplies the heading.
+   */
+  app_update_notice: string | null;
   treasury_channel: null | {
     channel_id: string;
     local_sats: number;

@@ -670,6 +670,21 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     return "system";
   });
   const [textScale, setTextScale] = useState(() => localStorage.getItem("bitcorn_text_scale") || "1");
+  // app-update-notice B2: the version line under the heading, both shells. The
+  // API decides whether a newer release exists (app_update_version).
+  const [appVersion, setAppVersion] = useState<{ current: string | null; newer: string | null } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getNode()
+      .then((n) => {
+        if (!cancelled) setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function changeTheme(value: ThemeChoice) {
     setTheme(value);
@@ -701,8 +716,16 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
   return (
     <div className="fade-in" style={{ maxWidth: 720, margin: "0 auto" }}>
       <h1 style={{ marginBottom: 4 }}>Settings</h1>
-      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 16 }}>
+      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 4 }}>
         Preferences for your BitCorn node
+      </p>
+      {/* The line is always there (a blank until the read lands, or on a local
+          build with no version), so the page below does not move. */}
+      <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", marginBottom: 16 }}>
+        {appVersion?.current
+          ? `BitCorn Lightning ${appVersion.current}` +
+            (appVersion.newer ? ` · ${appVersion.newer} is available in your Umbrel's App Store` : "")
+          : "\u00a0"}
       </p>
 
       {/* Subscription panel — member nodes only. Treasury doesn't

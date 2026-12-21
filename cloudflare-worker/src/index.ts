@@ -6,6 +6,7 @@
 //   GET  /prices/corn-history — Historical monthly corn prices (handlers/prices.ts)
 //   GET  /recommended-peers   — Curated external peer list (handlers/recommendedPeers.ts)
 //   GET  /treasury-info       — Treasury node connection info (handlers/treasuryInfo.ts)
+//   GET  /app-release         — Newest BitCorn Lightning release on main, after a 2 h hold (handlers/appRelease.ts)
 //   GET  /valuation/current   — Latest composite Z-score + zone (handlers/valuation.ts)
 //   GET  /valuation/history   — Daily composite history series (handlers/valuation.ts)
 //   GET  /valuation/inputs    — Per-input snapshot map (handlers/valuation.ts)
@@ -33,6 +34,7 @@ import { handlePrices, handleCornHistory } from "./handlers/prices";
 import { handleFees } from "./handlers/fees";
 import { handleRecommendedPeers } from "./handlers/recommendedPeers";
 import { handleTreasuryInfo } from "./handlers/treasuryInfo";
+import { handleAppRelease } from "./handlers/appRelease";
 import {
   handleValuationCurrent,
   handleValuationHistory,
@@ -73,6 +75,11 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/treasury-info") {
       return handleTreasuryInfo(env);
+    }
+    // /app-release is public (app-update-notice B2): the newest release is
+    // public on GitHub anyway, and the node sends nothing about itself.
+    if (request.method === "GET" && url.pathname === "/app-release") {
+      return handleAppRelease(env);
     }
     // /base/contract-info is public per spec §5.2: contract addresses and
     // live fee/pause state are on-chain-public anyway, and members need
