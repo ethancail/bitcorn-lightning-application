@@ -11,7 +11,7 @@ export default function SupportText({ message }: { message: string }) {
   return (
     <>
       {message.slice(0, at)}
-      <a className="sub-link" href={`mailto:${SUPPORT_EMAIL}`}>{WORDS}</a>
+      <a className="support-link" href={`mailto:${SUPPORT_EMAIL}`}>{WORDS}</a>
       {message.slice(at + WORDS.length)}
     </>
   );

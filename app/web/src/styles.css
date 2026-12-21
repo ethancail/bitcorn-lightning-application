@@ -2729,6 +2729,14 @@ div:has(> .action-confirm-input) + .dialog-actions {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* A link inside a message's sentence (SupportText.tsx): the sentence's own size
+   and colour, underlined without a hover (a phone has none), never split. */
+.support-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  white-space: nowrap;
+}
 .sub-link-button {
   background: none;
   border: none;
