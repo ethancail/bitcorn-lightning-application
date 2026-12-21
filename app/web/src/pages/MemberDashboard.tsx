@@ -11,6 +11,7 @@ import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
 import type { ExchangeRate, MemberCosts, SwapLimits } from "../api/client";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import MemberSubscriptionBanner from "../components/MemberSubscriptionBanner";
+import LinkWalletCard from "../stablecoin/components/LinkWalletCard";
 import { subscriptionBannerSlot } from "../components/subscriptionBannerSlot";
 import {
   useSubscriptionStatus,
@@ -336,6 +337,11 @@ export default function MemberDashboard() {
 
       <div className="dash-notices dash-notices-info">
         {subSlot === "info" && subBanner}
+
+        {/* P3: link the Base wallet from here, before or during the membership
+            payment's confirmation. The info slot: an invitation, not a fault.
+            Hidden once a wallet is linked, or after "Not now" (R-94 F3). */}
+        <LinkWalletCard subStatus={subStatus} />
 
         {/* app-update-notice B2: a newer BitCorn Lightning release is out. The
             info slot, not the warning slot: a newer release is not a fault.

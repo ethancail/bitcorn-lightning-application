@@ -12,7 +12,8 @@
 //                          v1 accepts the rare-race underestimate/overestimate
 //                          per spec §5)
 //
-// The rate is shown to the basis point (25 bps is "0.25%", not "0.3%").
+// The rate is shown to the basis point (25 bps is "0.25%", not "0.3%"). The
+// settlement form passes `feeHuman` exact (formatUsdcExact: 0.0025, not 0.00).
 //
 // The preview variant can also say who bears the fee (`split`): the router
 // takes it out of the amount, so the recipient receives the amount less the
