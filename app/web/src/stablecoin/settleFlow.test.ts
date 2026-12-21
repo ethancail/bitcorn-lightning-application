@@ -1,8 +1,9 @@
-// guards: money
+// guards: money, integrity
 // The settlement send path's money rules (settleFlow.ts): one run at a time, no
 // wallet prompt for an unfunded send, no settle sent (or shown as sent) when it
 // would revert, and a settle the page stopped waiting on is never lost or
-// doubled. One refuse and one permit case per rule.
+// doubled. One refuse and one permit case per rule. "One request for both" catches
+// a payment sent twice, once in the batch and once step by step.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -23,6 +24,8 @@ const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base", wall
 const APPROVE_HASH = ("0x" + "a".repeat(64)) as `0x${string}`;
 const SETTLE_HASH = ("0x" + "b".repeat(64)) as `0x${string}`;
 
+const BATCH_ID = "0x" + "c".repeat(64);
+
 /** viem's estimate error for a reverting call: the revert sits in the cause chain. */
 function revertError() {
   return new BaseError("Contract function execution error", {
@@ -41,6 +44,12 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
     readAllowance: vi.fn().mockResolvedValue(REQ.amountUnits),
+    // A wallet that cannot do both in one request, unless a test says so.
+    readBatchSupport: vi.fn().mockResolvedValue("unsupported"),
+    batchWouldRevert: vi.fn().mockResolvedValue(false),
+    chooseUpgrade: vi.fn().mockResolvedValue("one_request"),
+    sendBatch: vi.fn().mockResolvedValue(BATCH_ID),
+    waitForBatch: vi.fn().mockResolvedValue({ status: "success", txHash: SETTLE_HASH }),
     approve: vi.fn().mockResolvedValue(APPROVE_HASH),
     waitForReceipt: vi.fn().mockResolvedValue({ status: "success" }),
     estimateSettleGas: vi.fn().mockResolvedValue(90_000n),
@@ -209,5 +218,87 @@ describe("nothing waits forever", () => {
     expect(out.kind).toBe("abandoned");
     expect(c.approve).not.toHaveBeenCalled();
     expect(c.settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("one request for both", () => {
+  const batching = (over: Partial<SettleCalls> = {}) =>
+    calls({
+      readAllowance: vi.fn().mockResolvedValue(0n),
+      readBatchSupport: vi.fn().mockResolvedValue("supported"),
+      ...over,
+    });
+  const walletError = (code: number) => Object.assign(new Error("wallet error"), { code });
+
+  it("permits: one request and no other write, recorded under the settle's hash, not the batch id", async () => {
+    const c = batching();
+    expect(await createSettleRunner({ open: false }).run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+    expect(c.sendBatch).toHaveBeenCalledTimes(1);
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+    expect(vi.mocked(c.onSettleSent).mock.calls).toEqual([[SETTLE_HASH]]);
+  });
+
+  it("permits: a wallet that refuses the request itself gets the two steps, once each", async () => {
+    const c = batching({ sendBatch: vi.fn().mockRejectedValue(walletError(5760)) });
+    expect(await createSettleRunner({ open: false }).run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+    expect(c.sendBatch).toHaveBeenCalledTimes(1);
+    expect(c.approve).toHaveBeenCalledTimes(1);
+    expect(c.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses: an error that may hide a sent payment is not followed by the two steps", async () => {
+    const c = batching({ sendBatch: vi.fn().mockRejectedValue(walletError(-32603)) });
+    await expect(createSettleRunner({ open: false }).run(REQ, c)).rejects.toThrow();
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+  });
+
+  it("refuses: once confirmed in the wallet, Cancel does not allow a second payment, and the result is still recorded", async () => {
+    let finish!: (r: { status: "success"; txHash: `0x${string}` }) => void;
+    const prompt: SettlePromptState = { open: false };
+    const c = batching({ waitForBatch: vi.fn(() => new Promise<never>((resolve) => { finish = resolve as never; })) });
+    const runner = createSettleRunner(prompt);
+    const run = runner.run(REQ, c);
+    await vi.waitFor(() => expect(c.onProgress).toHaveBeenCalledWith({ kind: "paying", sent: true }));
+    runner.cancel();
+    expect((await run).kind).toBe("abandoned");
+
+    const again = batching();
+    expect((await createSettleRunner(prompt).run(REQ, again)).kind).toBe("refused");
+    expect(again.sendBatch).not.toHaveBeenCalled();
+
+    finish({ status: "success", txHash: SETTLE_HASH });
+    await vi.waitFor(() => expect(c.onSettleSent).toHaveBeenCalledWith(SETTLE_HASH));
+    expect((await createSettleRunner(prompt).run(REQ, again)).kind).toBe("submitted");
+  });
+
+  it("refuses: a wallet that cannot report the result leaves sending blocked, not open to a second payment", async () => {
+    const prompt: SettlePromptState = { open: false };
+    const c = batching({ waitForBatch: vi.fn().mockRejectedValue(new Error("unknown bundle")) });
+    expect((await createSettleRunner(prompt).run(REQ, c)).kind).toBe("abandoned");
+    expect(c.settle).not.toHaveBeenCalled();
+    expect((await createSettleRunner(prompt).run(REQ, batching())).kind).toBe("refused");
+  });
+
+  it("refuses: a batch that would revert is not sent, and one that failed is not recorded as paid", async () => {
+    const reverting = batching({ batchWouldRevert: vi.fn().mockResolvedValue(true) });
+    expect((await createSettleRunner({ open: false }).run(REQ, reverting)).kind).toBe("refused");
+    expect(reverting.sendBatch).not.toHaveBeenCalled();
+    expect(reverting.approve).not.toHaveBeenCalled();
+
+    const failed = batching({ waitForBatch: vi.fn().mockResolvedValue({ status: "failed" }) });
+    expect((await createSettleRunner({ open: false }).run(REQ, failed)).kind).toBe("refused");
+    expect(failed.onSettleSent).not.toHaveBeenCalled();
+  });
+
+  it("an account upgrade is asked for only after the member agrees in the page", async () => {
+    const c = batching({
+      readBatchSupport: vi.fn().mockResolvedValue("ready"),
+      chooseUpgrade: vi.fn().mockResolvedValue("two_steps"),
+    });
+    expect((await createSettleRunner({ open: false }).run(REQ, c)).kind).toBe("submitted");
+    expect(c.sendBatch).not.toHaveBeenCalled();
+    expect(c.settle).toHaveBeenCalledTimes(1);
   });
 });

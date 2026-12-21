@@ -135,10 +135,11 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/pendingStore.ts` | Pending-settlement localStorage adapter (frontend-only Pending state) |
 | `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs |
 | `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded |
+| `app/web/src/stablecoin/settleBatch.ts` | "Approve and pay" as one wallet request (EIP-5792): the exact calls, whether the wallet can do it, which wallet errors allow the two-step flow, and the settle's real hash |
 | `app/web/src/stablecoin/walletPrompt.ts` | Waiting on a wallet prompt (Cancel, 15 s hint, 2-minute limit) and wallet errors in plain words (4001, -32002) |
 | `app/web/src/stablecoin/walletChain.ts` | The wallet's real network and the switch before the link's challenge and the send's first write |
 | `app/web/src/stablecoin/revertClassifier.ts` | Maps `settle()` revert reasons to readable errors on the receipt-poll path |
-| `app/web/src/stablecoin/components/` | Rail UI: wallet registration (with Reconnect for a linked wallet), settlement form + history, stale/error banners, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
+| `app/web/src/stablecoin/components/` | Rail UI: wallet registration (with Reconnect for a linked wallet), settlement form + history, buying USDC or ETH through Coinbase (`BuyOnBase.tsx`), stale/error banners, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
 
 ### Patterns
 
