@@ -280,10 +280,6 @@ export default function MemberDashboard() {
       <div className="dash-notices dash-notices-top">
         {subSlot === "top" && subBanner}
 
-        {/* P3: link the Base wallet from here, before or during the membership
-            payment's confirmation. Hidden once a wallet is linked. */}
-        <LinkWalletCard subStatus={subStatus} />
-
         {/* Cert-expiry arc: the farmer's own node telling them its TLS
             certificate is running out.
 
@@ -341,6 +337,11 @@ export default function MemberDashboard() {
 
       <div className="dash-notices dash-notices-info">
         {subSlot === "info" && subBanner}
+
+        {/* P3: link the Base wallet from here, before or during the membership
+            payment's confirmation. The info slot: an invitation, not a fault.
+            Hidden once a wallet is linked. */}
+        <LinkWalletCard subStatus={subStatus} />
 
         {/* app-update-notice B2: a newer BitCorn Lightning release is out. The
             info slot, not the warning slot: a newer release is not a fault.
