@@ -32,14 +32,27 @@ const GOOD_XML =
   entry("XBT", "bc1q2c3vwu7wxq308lsun24rjlsh6ff") + entry("ETH", LISTED) + entry("USDT", LISTED_USDT) +
   `</sdnList>\n`;
 
-/** OFAC's answer in 50-byte pieces, so tags and addresses are split across chunks. */
-function ofacAnswers(xml: string) {
+const OLD = { etag: '"old"', lastModified: "Fri, 11 Dec 2026 16:00:00 GMT" };
+const NEW = { etag: '"new"', lastModified: "Fri, 18 Dec 2026 16:32:28 GMT" };
+
+/**
+ * OFAC's answer in 50-byte pieces, so tags and addresses are split across
+ * chunks; or, like OFAC's server, a 304 to a request that names this version.
+ */
+function ofacAnswers(xml: string, version?: typeof NEW) {
   const bytes = Buffer.from(xml);
   const pieces: Buffer[] = [];
   for (let i = 0; i < bytes.length; i += 50) pieces.push(bytes.subarray(i, i + 50));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({ ok: true, status: 200, body: (async function* () { yield* pieces; })() })),
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const sent = new Headers(init?.headers);
+      const headers = new Headers(version && { etag: version.etag, "last-modified": version.lastModified });
+      if (version && sent.get("if-none-match") === version.etag && sent.get("if-modified-since") === version.lastModified) {
+        return { ok: false, status: 304, headers, body: null };
+      }
+      return { ok: true, status: 200, headers, body: (async function* () { yield* pieces; })() };
+    }),
   );
 }
 
@@ -71,7 +84,7 @@ beforeEach(() => {
 
 const storeList = (ageMs: number) =>
   sanctions.storeSanctionsList(
-    { addresses: [LISTED.toLowerCase()], publishDate: "12/18/2026" },
+    { addresses: [LISTED.toLowerCase()], publishDate: "12/18/2026", ...OLD },
     Date.now() - ageMs,
   );
 const storedList = () => db.prepare("SELECT * FROM sanctions_list").all();
@@ -108,10 +121,12 @@ describe("what may replace the last good copy", () => {
     ["no 0x addresses", GOOD_XML.replace(/0x/g, "1x")],
     ["a download cut off after the first listed address", GOOD_XML.slice(0, GOOD_XML.indexOf(LISTED) + 60)],
     ["fewer entries than OFAC says", GOOD_XML.replace(entry("USDT", LISTED_USDT), "")],
-  ])("refuse: %s keeps the copy and its age, and is logged as an error", async (_name, xml) => {
+    // The version too: a rejected file's ETag would turn the next read into a
+    // 304, and the old copy would count as fresh while OFAC has a newer list.
+  ])("refuse: %s keeps the copy, its version and its age, and is logged as an error", async (_name, xml) => {
     storeList(3 * DAY);
     const before = storedList();
-    ofacAnswers(xml);
+    ofacAnswers(xml, NEW);
     await sanctions.refreshSanctionsList();
     expect(storedList()).toEqual(before);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining("NOT updated"));
@@ -127,8 +142,36 @@ describe("what may replace the last good copy", () => {
         addresses_json: JSON.stringify([LISTED.toLowerCase(), LISTED_USDT.toLowerCase()]),
         publish_date: "12/18/2026",
         checked_at: expect.any(Number),
+        etag: null, // this answer names no version, so the next read is a full one
+        last_modified: null,
       },
     ]);
+  });
+
+  // Catches: the 30 MB file downloaded again when it has not changed; a 304 taken
+  // for a failed read (sends would stop after 7 days though the list is current).
+  it("permit: a 304 keeps the list and makes an 8-day-old copy fresh again", async () => {
+    ofacAnswers(GOOD_XML, NEW);
+    await sanctions.refreshSanctionsList();
+    const [read] = storedList() as Array<Record<string, unknown>>;
+    db.prepare("UPDATE sanctions_list SET checked_at = ?").run(Date.now() - 8 * DAY);
+
+    const start = Date.now();
+    await sanctions.refreshSanctionsList();
+    expect((await vi.mocked(fetch).mock.results[1].value).status).toBe(304);
+    const [row] = storedList() as Array<Record<string, unknown>>;
+    expect(row).toEqual({ ...read, checked_at: expect.any(Number) });
+    expect(row.checked_at).toBeGreaterThanOrEqual(start);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  // Catches: a 304 counted as a list on a node that has none, which would clear
+  // every address against nothing.
+  it("refuse: a 304 with no good copy stores nothing and is logged as an error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 304, headers: new Headers(), body: null })));
+    await sanctions.refreshSanctionsList();
+    expect(storedList()).toEqual([]);
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("NOT updated"));
   });
 });
 

@@ -8,8 +8,11 @@
 //
 // ─── THE LIST ───────────────────────────────────────────────────────────────
 //
-// Read at boot and every 6 h with a plain GET (~30 MB, streamed), and reduced
-// to every 0x address in it. The match is on the address, never on the currency
+// Read at boot and every 6 h with a GET (~30 MB, streamed), and reduced to every
+// 0x address in it. The GET names the version this node already has (its ETag and
+// Last-Modified), so an unchanged file is a 304 with no download: a good read
+// that only moves checked_at. A 304 never re-parses, so a release that changes
+// what parseSdnXml keeps must also clear those two columns. The match is on the address, never on the currency
 // label: some 0x addresses are listed under a label other than ETH, and the same
 // address works on every Ethereum-style chain.
 //
@@ -21,7 +24,9 @@
 // Only a file that proves itself complete: a publish date, as many entries as
 // OFAC's own Record_Count (which a cut-off download fails), and at least one 0x
 // address. Anything else (a failed read, a cut-off download, a changed format) is logged
-// as an error and leaves the copy and its checked_at alone. If the format really
+// as an error and leaves the copy, its version and its checked_at alone. The
+// version is only ever stored with the list it names: a rejected file's ETag would
+// turn the next read into a 304 and make the old copy look current. If the format really
 // changed, sends therefore stop 7 days later; the list never goes quietly empty.
 //
 // ─── WHAT A PASS MEANS ──────────────────────────────────────────────────────
@@ -49,6 +54,12 @@ const FETCH_TIMEOUT_MS = 10 * 60 * 1000;
 export interface SdnList {
     addresses: string[];
     publishDate: string;
+}
+
+/** The server's names for one version of the file; null when it sent none. */
+interface FileVersion {
+    etag: string | null;
+    lastModified: string | null;
 }
 
 export type HitRole = "recipient" | "own_wallet";
@@ -111,17 +122,29 @@ function readStoredList(database: Db): StoredList | null {
     };
 }
 
-export function storeSanctionsList(list: SdnList, checkedAt: number, database: Db = defaultDb): void {
+export function storeSanctionsList(
+    list: SdnList & Partial<FileVersion>,
+    checkedAt: number,
+    database: Db = defaultDb,
+): void {
     database
         .prepare(
-            `INSERT INTO sanctions_list (id, addresses_json, publish_date, checked_at)
-             VALUES (1, ?, ?, ?)
+            `INSERT INTO sanctions_list (id, addresses_json, publish_date, checked_at, etag, last_modified)
+             VALUES (1, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                  addresses_json = excluded.addresses_json,
                  publish_date = excluded.publish_date,
-                 checked_at = excluded.checked_at`,
+                 checked_at = excluded.checked_at,
+                 etag = excluded.etag,
+                 last_modified = excluded.last_modified`,
         )
-        .run(JSON.stringify(list.addresses), list.publishDate, checkedAt);
+        .run(
+            JSON.stringify(list.addresses),
+            list.publishDate,
+            checkedAt,
+            list.etag ?? null,
+            list.lastModified ?? null,
+        );
 }
 
 let inFlight: Promise<void> | null = null;
@@ -139,10 +162,26 @@ export function refreshSanctionsList(): Promise<void> {
 async function readAndStore(): Promise<void> {
     lastAttemptAt = Date.now();
     try {
-        const res = await fetch(OFAC_SDN_URL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        const have = defaultDb
+            .prepare("SELECT etag, last_modified AS lastModified FROM sanctions_list WHERE id = 1")
+            .get() as FileVersion | undefined;
+        const headers: Record<string, string> = {};
+        if (have?.etag) headers["If-None-Match"] = have.etag;
+        if (have?.lastModified) headers["If-Modified-Since"] = have.lastModified;
+
+        const res = await fetch(OFAC_SDN_URL, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        // Only an answer to a version we named; a 304 out of nowhere is a failure.
+        if (res.status === 304 && Object.keys(headers).length > 0) {
+            defaultDb.prepare("UPDATE sanctions_list SET checked_at = ? WHERE id = 1").run(Date.now());
+            console.log("[sanctions] OFAC list unchanged since the last good read (304, not downloaded)");
+            return;
+        }
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
         const list = await parseSdnXml(res.body);
-        storeSanctionsList(list, Date.now());
+        storeSanctionsList(
+            { ...list, etag: res.headers.get("etag"), lastModified: res.headers.get("last-modified") },
+            Date.now(),
+        );
         console.log(
             `[sanctions] OFAC list read: ${list.addresses.length} addresses, published ${list.publishDate}`,
         );
