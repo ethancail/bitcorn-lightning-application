@@ -31,6 +31,7 @@ import {
   SETTLEMENT_ROUTER_ABI,
   USDC_ADDRESS_BY_CHAIN,
   formatUsdc,
+  formatUsdcExact,
 } from "../contract";
 import { feePreviewSplit, feePreviewUnits, isFeeRateKnown } from "../feePreview";
 import { validateSettlementSubmit } from "../submitGuard";
@@ -189,7 +190,9 @@ export default function SettlementForm({
     () => feePreviewUnits(contractState, amount),
     [contractState, amount],
   );
-  const feePreviewHuman = previewUnits === null ? "—" : formatUsdc(previewUnits);
+  // Exact, like the split line under it: a member agrees to this figure, and
+  // formatUsdc's 2-decimal truncation shows a 0.0025 USDC fee as "0.00" (R-94 F1).
+  const feePreviewHuman = previewUnits === null ? "—" : formatUsdcExact(previewUnits);
   const feeSplit = useMemo(() => feePreviewSplit(contractState, amount), [contractState, amount]);
 
   const reset = useCallback(() => {
