@@ -15,6 +15,7 @@ import {
   type SettleCalls,
   type SettleRequest,
 } from "./settleFlow";
+import type { EnsureChainResult } from "./walletChain";
 
 const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base" };
 const APPROVE_HASH = ("0x" + "a".repeat(64)) as `0x${string}`;
@@ -64,7 +65,8 @@ describe("one run at a time", () => {
     const c = calls({
       readAllowance: vi.fn().mockResolvedValue(0n),
       ensureChain: vi.fn(
-        () => new Promise((resolve) => releases.push(() => resolve({ kind: "on_chain" }))),
+        (): Promise<EnsureChainResult> =>
+          new Promise((resolve) => releases.push(() => resolve({ kind: "on_chain" }))),
       ),
     });
     const runner = createSettleRunner();
