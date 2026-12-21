@@ -58,20 +58,21 @@ function expectNoPrompt(c: SettleCalls) {
 
 describe("one run at a time", () => {
   it("refuses: a second submit while the first is in flight starts no second switch, approve or settle", async () => {
-    let releaseChain!: () => void;
+    // Each network wait stays open until released, so both submits land while
+    // the first is in flight, as a double click does.
+    const releases: Array<() => void> = [];
     const c = calls({
       readAllowance: vi.fn().mockResolvedValue(0n),
       ensureChain: vi.fn(
-        () => new Promise((resolve) => (releaseChain = () => resolve({ kind: "on_chain" }))),
+        () => new Promise((resolve) => releases.push(() => resolve({ kind: "on_chain" }))),
       ),
     });
     const runner = createSettleRunner();
     const first = runner.run(REQ, c);
-    const second = await runner.run(REQ, c); // the double click, same tick
-    expect(second).toEqual({ kind: "busy" });
-    // Let the first reach its network wait, then finish it.
+    const second = runner.run(REQ, c); // the double click, same tick
     await vi.waitFor(() => expect(c.ensureChain).toHaveBeenCalled());
-    releaseChain();
+    releases.forEach((release) => release());
+    expect(await second).toEqual({ kind: "busy" });
     expect(await first).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
     expect(c.ensureChain).toHaveBeenCalledTimes(1);
     expect(c.approve).toHaveBeenCalledTimes(1);
