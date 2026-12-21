@@ -63,9 +63,10 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
   };
 }
 
-/** No wallet prompt of any kind: no switch, no approve, no settle. */
+/** No wallet prompt of any kind: no switch, no one request, no approve, no settle. */
 function expectNoPrompt(c: SettleCalls) {
   expect(c.ensureChain).not.toHaveBeenCalled();
+  expect(c.sendBatch).not.toHaveBeenCalled();
   expect(c.approve).not.toHaveBeenCalled();
   expect(c.settle).not.toHaveBeenCalled();
 }
@@ -106,13 +107,25 @@ describe("one run at a time", () => {
 
 // The permit case is every "submitted" above and below: their calls() is clear.
 describe("sanctions, before any wallet prompt", () => {
-  it("refuses: a listed recipient, saying nothing was sent", async () => {
-    const c = calls({ screen: vi.fn().mockResolvedValue({ result: "listed", listed: "recipient" }) });
-    const out = await createSettleRunner().run(REQ, c);
-    expect(out.kind).toBe("refused");
-    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
-    expectNoPrompt(c);
-  });
+  // Both payment paths. Catches a listed recipient reaching wallet_sendCalls, or
+  // any read made before the check answers.
+  it.each(["unsupported", "supported"] as const)(
+    "refuses: a listed recipient, saying nothing was sent (one request for both: %s)",
+    async (support) => {
+      const c = calls({
+        screen: vi.fn().mockResolvedValue({ result: "listed", listed: "recipient" }),
+        readAllowance: vi.fn().mockResolvedValue(0n),
+        readBatchSupport: vi.fn().mockResolvedValue(support),
+      });
+      const out = await createSettleRunner({ open: false }).run(REQ, c);
+      expect(out.kind).toBe("refused");
+      expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+      expectNoPrompt(c);
+      for (const read of [c.readUsdcBalance, c.readEthBalance, c.readAllowance, c.readBatchSupport, c.batchWouldRevert]) {
+        expect(read).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it.each([
     ["the node has no current list", () => Promise.resolve({ result: "unavailable" as const, listed: null })],
