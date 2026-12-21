@@ -5,9 +5,8 @@
 // seven-rulings.md, which partially supersedes the read-path record's plain
 // "every 5 minutes"). A tab that mounts hidden fetches nothing until shown.
 //
-// ⚠ A PLAIN HOOK, NOT React Query. React Query's provider (RailScope) wraps
-// only the member shell (App.tsx), so a query hook would break the moment the
-// treasury shell mounted this screen for a preview.
+// ⚠ A PLAIN HOOK, NOT React Query. React Query's provider (RailScope) is there
+// for the stablecoin rail's wallet connection, not for the rest of the app.
 //
 // Failure handling keeps the last good read, like useSubscriptionStatus: a
 // failed poll after a success leaves the edition on screen. Before any
