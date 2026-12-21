@@ -72,9 +72,9 @@ interface Props {
   offline?: boolean;
   /** Absent when this member cannot send: the empty state shows no Send. */
   onSendClick?: () => void;
-  /** Called once, after the first successful load, with the number of rows
-   *  (settled plus Pending) the member has. */
-  onFirstLoad?: (total: number) => void;
+  /** Called after each successful load with the number of rows (settled plus
+   *  Pending) the member has. */
+  onLoaded?: (total: number) => void;
 }
 
 export default function SettlementHistoryList({
@@ -84,13 +84,12 @@ export default function SettlementHistoryList({
   contractState,
   offline = false,
   onSendClick,
-  onFirstLoad,
+  onLoaded,
 }: Props) {
-  const firstLoadReported = useRef(false);
   // In a ref so an inline callback does not re-create fetchHistory (and
   // restart its poll) on every parent render.
-  const onFirstLoadRef = useRef(onFirstLoad);
-  onFirstLoadRef.current = onFirstLoad;
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const [view, setView] = useState<View>({ kind: "loading" });
   const [pending, setPending] = useState<PendingEntry[]>(() => getPendingEntries(memberPubkey));
   const [expandedTxHash, setExpandedTxHash] = useState<string | null>(null);
@@ -108,10 +107,7 @@ export default function SettlementHistoryList({
     try {
       const resp = await stablecoinApi.getSettlements({ limit: 50 });
       setView({ kind: "loaded", rows: resp.settlements });
-      if (!firstLoadReported.current) {
-        firstLoadReported.current = true;
-        onFirstLoadRef.current?.(resp.settlements.length + getPendingEntries(memberPubkey).length);
-      }
+      onLoadedRef.current?.(resp.settlements.length + getPendingEntries(memberPubkey).length);
 
       // Reconcile Pending vs Settled on every refresh — exit condition
       // (a) per spec amendment §4.

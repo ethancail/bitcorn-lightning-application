@@ -60,7 +60,9 @@ export default function Stablecoin() {
   const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [showSendForm, setShowSendForm] = useState(false);
   // P9: the send form starts open for a member with a wallet and no
-  // settlements yet, decided once, on the history's first load.
+  // settlements yet. Decided once, on the first history load while sending is
+  // allowed: a prepay member who linked while the payment confirmed gets the
+  // open form once the membership turns current.
   const sendFormDecidedRef = useRef(false);
 
   // Local node identity (member pubkey is the localStorage key namespace for
@@ -361,10 +363,10 @@ export default function Stablecoin() {
               // No Send button in the empty state while gated: the Send panel
               // it opens is hidden then, so the button did nothing.
               onSendClick={gateNotice.render ? undefined : () => setShowSendForm(true)}
-              onFirstLoad={(total) => {
-                if (sendFormDecidedRef.current) return;
+              onLoaded={(total) => {
+                if (sendFormDecidedRef.current || gateNotice.render) return;
                 sendFormDecidedRef.current = true;
-                if (total === 0 && !gateNotice.render) setShowSendForm(true);
+                if (total === 0) setShowSendForm(true);
               }}
             />
           </div>
