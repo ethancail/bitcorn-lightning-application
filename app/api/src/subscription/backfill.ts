@@ -28,10 +28,13 @@ interface BackfillSummary {
 /**
  * Iterates every distinct peer in `lnd_channels` (excluding the
  * treasury's own pubkey) and allocates a grandfathered subscription
- * row for any peer that doesn't already have one. Idempotent — safe
- * to run multiple times; allocator returns early on existing rows.
+ * row for any peer that doesn't already have one. The allocator returns
+ * early on existing rows, but a second run is NOT harmless: it
+ * grandfathers every in-scope peer that has no row at that moment, not
+ * only the flip-day members.
  *
- * Should be called immediately after `acknowledgeFirstRun()` returns.
+ * Call it only when `acknowledgeFirstRun()` returns `first: true`
+ * (security swarm 2026-12-21, membership-01).
  */
 export async function backfillExistingMembers(): Promise<BackfillSummary> {
   const summary: BackfillSummary = {

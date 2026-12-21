@@ -693,8 +693,14 @@ async function dispatchRequest(
 
   // ── Subscription rail (Stage 2: detection) ─────────────────────────
   // Treasury-only: operator acknowledges the first-run gate. Idempotent.
-  // After ack, kicks off a one-shot backfill that allocates grandfathered
-  // subscription rows + addresses for every existing peer in lnd_channels.
+  // The acknowledgement that first sets the flag kicks off the one-shot
+  // backfill that grandfathers every existing in-scope peer in lnd_channels.
+  // A repeat acknowledgement returns the stored timestamp with backfill null
+  // and grants nothing: the route has no caller check, so re-running the
+  // backfill on every POST let anyone grandfather a row-less peer as
+  // 'current' with a founding credit (security swarm 2026-12-21,
+  // membership-01). Members that appear after the ack start in prepay via
+  // the detector's per-tick discovery.
   if (req.method === "POST" && req.url === "/api/admin/subscription/acknowledge-first-run") {
     const node = getNodeInfo();
     try { assertTreasury(node?.node_role); } catch (err: any) {
@@ -703,8 +709,8 @@ async function dispatchRequest(
       return;
     }
     try {
-      const { acknowledged_at } = acknowledgeFirstRun();
-      const summary = await backfillExistingMembers();
+      const { acknowledged_at, first } = acknowledgeFirstRun();
+      const summary = first ? await backfillExistingMembers() : null;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ acknowledged_at, backfill: summary }));
     } catch (err: any) {
