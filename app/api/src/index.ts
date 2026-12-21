@@ -366,7 +366,40 @@ function isPrivateOrigin(origin: string): boolean {
   const family = net.isIP(hostname);
   if (family === 4) return PRIVATE_ORIGIN_ADDRESSES.check(hostname, "ipv4");
   if (family === 6) return PRIVATE_ORIGIN_ADDRESSES.check(hostname, "ipv6");
+  return isPrivateName(hostname);
+}
+
+// The two names that never resolve through public DNS.
+function isPrivateName(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".local");
+}
+
+// The only routes a request by a public name reaches: the three a member's node
+// calls on the treasury through its tunnel. THIS LIST IS THE SOURCE OF TRUTH; the
+// Cloudflare rule `treasury-3101-allowlist` mirrors its paths. A new
+// member-facing route goes in both (docs/RELEASE.md § A new member-facing route).
+const PUBLIC_NAME_ROUTES = new Set([
+  "POST /api/subscription/token",
+  "GET /api/subscription/status",
+  "GET /api/subscription/payments",
+]);
+
+// True when a request came in by a public name: a Host that is not an IP literal,
+// `localhost` or a `.local` name, or one carrying a header Cloudflare's edge adds
+// (which holds even if the tunnel is set to rewrite Host). ANY IP literal counts
+// as private, public addresses included: a DNS-rebound page always has a name in
+// its URL. No Host at all is not a browser, and is private too; one that does not
+// parse is public. Both signals only narrow access, so forging one gains nothing.
+function arrivedByPublicName(req: http.IncomingMessage): boolean {
+  if (req.headers["cf-connecting-ip"] !== undefined || req.headers["cf-ray"] !== undefined) return true;
+  if (req.headers.host === undefined) return false;
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${req.headers.host}`).hostname;
+  } catch {
+    return true;
+  }
+  return net.isIP(hostname.replace(/^\[(.*)\]$/, "$1")) === 0 && !isPrivateName(hostname);
 }
 
 // The refusal for a mutation that a cross-site page could have sent, or null to
@@ -461,10 +494,23 @@ export async function handleRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse
 ): Promise<void> {
-  if (applyCorsAndPreflight(req, res)) return;
-
   const method = req.method ?? "";
   const url = req.url ?? "";
+
+  // PUBLIC NAMES REACH THREE ROUTES. Port 3101 has no caller authentication: the
+  // LAN and tailnet are the login. So a request by any other name, whether the
+  // treasury's tunnel (security swarm 2026-12-21, membership-02) or a web page
+  // whose DNS name was rebound to this node (routes-2), gets the member routes
+  // and nothing else, on every node. Runs before CORS because a rebound page is
+  // same-origin: it needs no CORS header to read a reply, and sends no Origin
+  // on a GET. The path is compared exactly, unlike dispatch's prefixes.
+  if (arrivedByPublicName(req) && !PUBLIC_NAME_ROUTES.has(`${method} ${url.split("?")[0]}`)) {
+    res.writeHead(421, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "host_not_served" }));
+    return;
+  }
+
+  if (applyCorsAndPreflight(req, res)) return;
 
   // AMBIGUOUS PATHS ARE REFUSED, reads included. Dispatch matches the raw
   // req.url by prefix and never normalizes it, while Cloudflare's WAF rule that
