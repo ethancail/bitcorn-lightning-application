@@ -44,6 +44,7 @@ import {
 import { basescanBlockUrl, basescanTxUrl, USDC_ADDRESS_BY_CHAIN } from "../contract";
 import { viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import { classifyRevertOnChain } from "../revertClassifier";
+import { DEFAULT_CHAIN } from "../wagmi";
 import ColdStartSpinner from "./ColdStartSpinner";
 import EmptyState from "./EmptyState";
 
@@ -81,7 +82,11 @@ export default function SettlementHistoryList({
   const [view, setView] = useState<View>({ kind: "loading" });
   const [pending, setPending] = useState<PendingEntry[]>(() => getPendingEntries(memberPubkey));
   const [expandedTxHash, setExpandedTxHash] = useState<string | null>(null);
-  const publicClient = usePublicClient();
+  // Pinned to the settlement chain. Unpinned, wagmi's client follows the
+  // wallet's chain (and defaults to chains[0], Base Sepolia), so a mainnet
+  // build with the wallet on Base Sepolia asked the wrong chain for every
+  // receipt, got "not found" forever, and a reverted settle never left Pending.
+  const publicClient = usePublicClient({ chainId: DEFAULT_CHAIN.id });
 
   const refreshPending = useCallback(() => {
     setPending(getPendingEntries(memberPubkey));
