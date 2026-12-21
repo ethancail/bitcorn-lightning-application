@@ -1,5 +1,5 @@
 // guards: trust, money, logic
-// catches: viem's wrong-network error missed when wrapped, so the member sees raw connector text
+// catches: viem's wrong-network error missed when wrapped; a switch that worked refused because the chain was read too early
 //
 // The wallet link (trust: which wallet a member's settlements are tied to) and
 // the settlement submit (money) both call ensureWalletOnChain before the
@@ -7,7 +7,7 @@
 // (no @testing-library/react in this package); that both call it above those
 // steps is checked by reading, as submitGuard.test.ts notes for its guard.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BaseError, ChainMismatchError, UserRejectedRequestError } from "viem";
 import { base } from "viem/chains";
 import { ConnectorChainMismatchError } from "wagmi";
@@ -38,6 +38,37 @@ describe("ensureWalletOnChain", () => {
       },
     });
     expect(result).toEqual({ kind: "on_chain" });
+  });
+
+  describe("after a switch the wallet accepted", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Jake, 2026-12-21: MetaMask approved the switch, but eth_chainId read
+    // right after still said Ethereum.
+    it("permits: the wallet reads Ethereum just after the switch, then Base", async () => {
+      vi.useFakeTimers();
+      const reads = [ETHEREUM, ETHEREUM, ETHEREUM, BASE];
+      const pending = ensureWalletOnChain({
+        targetChainId: BASE,
+        readChainId: async () => reads.shift() ?? BASE,
+        switchChain: async () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toEqual({ kind: "on_chain" });
+    });
+
+    it("refuses: the wallet still reads Ethereum when the wait ends", async () => {
+      vi.useFakeTimers();
+      const pending = ensureWalletOnChain({
+        targetChainId: BASE,
+        readChainId: async () => ETHEREUM,
+        switchChain: async () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await pending).toEqual({ kind: "wrong_chain", walletChainId: ETHEREUM });
+    });
   });
 });
 

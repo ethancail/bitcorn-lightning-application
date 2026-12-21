@@ -87,6 +87,15 @@ export type EnsureChainResult =
    *  the attempt's error, if it threw. */
   | { kind: "unknown"; switchError?: unknown };
 
+/** How often, and for how long, the wallet's chain is read again after a
+ *  switch it accepted but that has not shown yet. 250 ms keeps the extra
+ *  delay small once the wallet catches up; 3 s is well past the moment a
+ *  wallet that really switched reports it, and short enough that a wallet
+ *  that did not switch reaches the wrong-network message without a long,
+ *  silent wait. */
+const SWITCH_SETTLE_POLL_MS = 250;
+const SWITCH_SETTLE_MS = 3_000;
+
 /**
  * Put the wallet on `targetChainId` if it is not there, then report where it
  * is. Never throws: a refused or failed switch comes back as `wrong_chain`
@@ -119,7 +128,25 @@ export async function ensureWalletOnChain({
 
   // Read again: the decision is where the wallet IS after the attempt, not
   // whether the attempt threw.
-  const after = await readChainId();
+  let after = await readChainId();
+  // A switch the wallet accepted can still read as the old chain for a moment:
+  // MetaMask answered eth_chainId 0x1 just after approving 0x2105 (Jake,
+  // 2026-12-21). So when the request did not throw, read again for a short
+  // while before calling it the wrong network. A refused switch leaves the
+  // chain where it was, so it gets no wait. Only a reading of the target
+  // chain lets the caller go on; the wait changes when it stops, not what
+  // it accepts.
+  for (
+    let waited = 0;
+    switchError === undefined &&
+    after !== undefined &&
+    after !== targetChainId &&
+    waited < SWITCH_SETTLE_MS;
+    waited += SWITCH_SETTLE_POLL_MS
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, SWITCH_SETTLE_POLL_MS));
+    after = await readChainId();
+  }
   if (after === targetChainId) return { kind: "on_chain" };
   if (after !== undefined) {
     return switchError === undefined
