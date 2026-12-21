@@ -914,6 +914,10 @@ function ConfirmStepView({
         <p className="stablecoin-intro">
           Register <code className="ident">{step.address}</code> as your BASE wallet?
         </p>
+        {/* "Switch to Base and continue" goes on to the signature (P8), and a
+            switch refused at connect time (P2) lands here without passing the
+            Confirm view, so the same fine print shows here, word for word. */}
+        <SignFinePrint connectorName={connectorName} />
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 12 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
           <div className="sub-alert-body">
@@ -952,12 +956,7 @@ function ConfirmStepView({
       <p className="stablecoin-intro">
         Register <code className="ident">{step.address}</code> as your BASE wallet?
       </p>
-      <p className="stablecoin-fineprint">
-        Connected via <strong>{connectorName}</strong>. You'll be asked to sign a one-time
-        message to prove you control this address. The signature is off-chain — no gas, no
-        on-chain transaction. The message contains your Lightning pubkey, your wallet address,
-        this site's hostname, and a single-use nonce.
-      </p>
+      <SignFinePrint connectorName={connectorName} />
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 12 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
@@ -982,6 +981,19 @@ function ConfirmStepView({
         </button>
       </div>
     </>
+  );
+}
+
+/** What the member agrees to before the signature prompt. Shown on every view
+ *  whose button leads to the signature (Confirm, and Switch and continue). */
+function SignFinePrint({ connectorName }: { connectorName: string }) {
+  return (
+    <p className="stablecoin-fineprint">
+      Connected via <strong>{connectorName}</strong>. You'll be asked to sign a one-time
+      message to prove you control this address. The signature is off-chain — no gas, no
+      on-chain transaction. The message contains your Lightning pubkey, your wallet address,
+      this site's hostname, and a single-use nonce.
+    </p>
   );
 }
 
