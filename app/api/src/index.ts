@@ -388,6 +388,15 @@ function refuseCrossSiteMutation(
   return null;
 }
 
+// True when the request path (before any `?`) holds a `.` or `..` segment, an
+// encoded slash, dot or backslash, or a raw backslash: a path an edge that
+// normalizes would read as a different route than dispatch does.
+function isAmbiguousPath(url: string): boolean {
+  const path = url.split("?")[0];
+  if (/%2e|%2f|%5c|\\/i.test(path)) return true;
+  return path.split("/").some((segment) => segment === "." || segment === "..");
+}
+
 // CORS, split out of the request handler so the confirmation gate can run
 // AFTER the headers are set. That ordering is load-bearing: a 400/409 from the
 // gate is a response the dashboard has to be able to READ, and without
@@ -456,6 +465,20 @@ export async function handleRequest(
 
   const method = req.method ?? "";
   const url = req.url ?? "";
+
+  // AMBIGUOUS PATHS ARE REFUSED, reads included. Dispatch matches the raw
+  // req.url by prefix and never normalizes it, while Cloudflare's WAF rule that
+  // keeps the treasury's routes off its public tunnel matches the NORMALIZED
+  // path. So `/api/network/payments/../../subscription/status` passed the edge
+  // as an allowlisted path and returned the payment ledger here (security swarm
+  // 2026-12-21, routes-1). No legitimate caller sends a `.` or `..` segment, an
+  // encoded slash or dot, or a backslash (which the edge turns into a slash).
+  // Only the path is checked; the query string is the route's own business.
+  if (isAmbiguousPath(url)) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "ambiguous_path" }));
+    return;
+  }
 
   // Reads pass through untouched — no buffering, no classification.
   if (method === "GET" || method === "HEAD") return dispatchRequest(req, res);

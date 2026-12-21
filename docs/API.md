@@ -722,6 +722,7 @@ Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched.
 ## Error Handling
 
 - **400:** Bad request (invalid body or parameters), or `confirmation_required`
+- **400 `ambiguous_path`:** any request, reads included, whose path (before `?`) holds a `.` or `..` segment, an encoded slash, dot or backslash (`%2F`, `%2E`, `%5C`, any case) or a raw backslash; refused before dispatch, because dispatch matches the raw path by prefix while the tunnel's Cloudflare WAF rule matches the normalized one (security swarm 2026-12-21, routes-1). The query string is not checked
 - **403:** Forbidden (not treasury, or membership not active for pay), or `cross_site_refused` on a write — see Write Requests above
 - **409:** `confirmation_mismatch` — see Per-Action Confirmation above
 - **413:** Request body over the 1 MiB limit `handleRequest` applies to every classified write (`POST`/`PATCH`/`DELETE`), confirmed and exempt alike, before dispatch (security swarm 2026-12-21, inputs-1)
