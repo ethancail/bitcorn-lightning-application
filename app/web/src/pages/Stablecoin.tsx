@@ -306,6 +306,7 @@ export default function Stablecoin() {
                 contractState={contractState}
                 cursor={cursor}
                 memberPubkey={memberPubkey}
+                registeredWalletAddress={walletStatus!.wallet_address!}
                 subscriptionStatus={subStatus}
                 disabled={offline}
                 onSubmitted={() => void fetchAll()}
