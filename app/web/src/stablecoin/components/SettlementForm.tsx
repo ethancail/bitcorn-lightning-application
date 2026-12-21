@@ -247,9 +247,8 @@ export default function SettlementForm({
     return () => window.removeEventListener(PENDING_CHANGED_EVENT, check);
   }, [memberPubkey, step]);
 
-  const handleSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
+  const submit = useCallback(
+    async () => {
       // The whole pre-flight chain, in order, including the subscription
       // entitlement check — see submitGuard.ts. This call sits ABOVE the first
       // wallet interaction (switchChainAsync, below), so a rejected pre-flight
@@ -456,15 +455,24 @@ export default function SettlementForm({
     ],
   );
 
-  // The "Switch to Base" button. It only tries the switch: on success the form
-  // goes back to idle with its input kept, and the member presses Send USDC
-  // again, so this button never sends anything. Its wait can be abandoned
-  // (Cancel) and has the wallet-prompt time limit.
+  const handleSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      void submit();
+    },
+    [submit],
+  );
+
+  // The "Switch to Base and continue" button (P8). On success it runs the same
+  // submit again with the form's input: the guard re-checks everything, and the
+  // wallet still asks to approve and to settle, each with its amount. Its wait
+  // can be abandoned (Cancel) and has the wallet-prompt time limit.
   const handleRetrySwitch = useCallback(async () => {
     if (step.kind !== "wrong_chain" || step.switching) return;
     setStep({ ...step, switching: true, reason: undefined });
     const controller = new AbortController();
     retrySwitchRef.current = controller;
+    let switched = false;
     try {
       const chain = await waitForWallet(
         ensureWalletOnChain({
@@ -484,6 +492,7 @@ export default function SettlementForm({
         return;
       }
       setStep({ kind: "idle" });
+      switched = true;
     } catch (err) {
       setStep({
         kind: "wrong_chain",
@@ -496,7 +505,8 @@ export default function SettlementForm({
     } finally {
       retrySwitchRef.current = null;
     }
-  }, [config, step, switchChainAsync, walletName]);
+    if (switched) void submit();
+  }, [config, step, submit, switchChainAsync, walletName]);
 
   // Cancel: while the page waits on the wallet, it stops waiting (the form
   // stays open with its input); otherwise it closes the form.

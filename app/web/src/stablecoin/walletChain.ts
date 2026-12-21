@@ -48,9 +48,11 @@ export function wrongChainMessage(
   return `${where} Switch it to ${target} ${why}.`;
 }
 
-/** The label for the button that tries the switch again. */
+/** The label for the button that tries the switch again. On success the flow
+ *  carries on (to the signature, or to the settlement's wallet prompts), so the
+ *  words say it continues. */
 export function switchButtonLabel(targetChainId: number): string {
-  return `Switch to ${chainName(targetChainId)}`;
+  return `Switch to ${chainName(targetChainId)} and continue`;
 }
 
 /** The label while the wallet's switch prompt is open. */

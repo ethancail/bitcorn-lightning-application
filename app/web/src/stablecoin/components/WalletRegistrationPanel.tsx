@@ -549,7 +549,50 @@ function UnregisteredView({
           setStep({ kind: "error", address: null, message: "Wallet connected but returned no account" });
           return;
         }
-        setStep({ kind: "confirm", address: connectedAddress });
+        // P2: switch the network now, while the member is already looking at
+        // the wallet, instead of after Confirm. A refusal does not undo the
+        // connection: it lands on the wrong-network view, as before. The
+        // switch before the challenge (handleConfirmRegister) stays as the
+        // safety net and is a no-op on this path.
+        const address = connectedAddress;
+        let chain;
+        try {
+          chain = await waitForWallet(
+            ensureWalletOnChain({
+              targetChainId: DEFAULT_CHAIN.id,
+              readChainId: () => readWalletChainId(config),
+              switchChain: (id) => switchChainAsync({ chainId: id }),
+              onSwitching: () => setStep({ kind: "switching", address }),
+            }),
+            { signal, timeoutMs: WALLET_TIMEOUT_MS },
+          );
+        } catch (err) {
+          // Connected, but the switch wait was abandoned: Cancel goes to
+          // Confirm; the time limit offers Try again (which asks again).
+          setStep(
+            isWalletWaitAbandoned(err) && err.reason === "cancelled"
+              ? { kind: "confirm", address }
+              : {
+                  kind: "error",
+                  address,
+                  message: isWalletWaitAbandoned(err)
+                    ? abandonedPromptMessage(err.reason, connector.name)
+                    : linkErrorMessage(err, connector.name, "Network switch failed"),
+                },
+          );
+          return;
+        }
+        if (chain.kind === "wrong_chain") {
+          setStep({
+            kind: "wrong_chain",
+            address,
+            walletChainId: chain.walletChainId,
+            switching: false,
+            reason: plainWalletError(chain.switchError, connector.name) ?? undefined,
+          });
+          return;
+        }
+        setStep({ kind: "confirm", address });
       } catch (err) {
         if (isWalletWaitAbandoned(err)) {
           setStep(
@@ -568,14 +611,11 @@ function UnregisteredView({
         endRun(signal);
       }
     },
-    [activeConnector, connectAsync, connectors, disconnectAsync, endRun, isConnected, setStep, startRun],
+    [activeConnector, config, connectAsync, connectors, disconnectAsync, endRun, isConnected, setStep, startRun, switchChainAsync],
   );
 
-  const handleConfirmRegister = useCallback(async () => {
-    // Confirm, and Try again after a failure that kept the address.
-    if (step.kind !== "confirm" && !(step.kind === "error" && step.address)) return;
+  const runRegister = useCallback(async (walletAddress: `0x${string}`) => {
     if (running()) return; // a second click while the first run is in progress
-    const walletAddress = step.address!;
     const signal = startRun();
     try {
       // Put the wallet on the settlement chain BEFORE asking for the
@@ -663,17 +703,24 @@ function UnregisteredView({
     } finally {
       endRun(signal);
     }
-  }, [config, connectorName, endRun, onRegistered, setStep, signMessageAsync, startRun, step, switchChainAsync]);
+  }, [config, connectorName, endRun, onRegistered, setStep, signMessageAsync, startRun, switchChainAsync]);
 
-  // The "Switch to Base" button. It only tries the switch: on success the
-  // member is back at Confirm and signs from there, so this button never opens
-  // a signature prompt.
+  // Confirm, and Try again after a failure that kept the address.
+  const handleConfirmRegister = useCallback(() => {
+    if (step.kind !== "confirm" && !(step.kind === "error" && step.address)) return;
+    void runRegister(step.address!);
+  }, [runRegister, step]);
+
+  // The "Switch to Base and continue" button (P8). On success it carries on to
+  // the challenge and the signature prompt, which the label now says; before,
+  // it returned to Confirm and the member clicked again.
   const handleRetrySwitch = useCallback(async () => {
     if (step.kind !== "wrong_chain" || step.switching) return;
     const walletAddress = step.address;
     const walletChainId = step.walletChainId;
     setStep({ ...step, switching: true, reason: undefined });
     const signal = startRun();
+    let switched = false;
     try {
       const chain = await waitForWallet(
         ensureWalletOnChain({
@@ -694,6 +741,7 @@ function UnregisteredView({
         return;
       }
       setStep({ kind: "confirm", address: walletAddress });
+      switched = true;
     } catch (err) {
       setStep({
         kind: "wrong_chain",
@@ -707,7 +755,8 @@ function UnregisteredView({
     } finally {
       endRun(signal);
     }
-  }, [config, connectorName, endRun, setStep, startRun, step, switchChainAsync]);
+    if (switched) void runRegister(walletAddress);
+  }, [config, connectorName, endRun, runRegister, setStep, startRun, step, switchChainAsync]);
 
   // Cancel: stop waiting on the wallet if a wait is in progress (the flow's
   // own catch then moves the step); otherwise go back to the picker. It keeps
