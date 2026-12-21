@@ -1,15 +1,10 @@
 // Treasury dashboard panel: rail fee revenue, in USDC.
 //
-// ⚠ THIS DOES NOT CONTRADICT THE DECISION TO KEEP RAIL SURFACES OFF THE
-// TREASURY SHELL (App.tsx, the Settings "Stablecoin Wallet" pointer note).
-// That decision is about the treasury not being a rail PARTICIPANT: no
-// /stablecoin route, no nav entry, no RailScope, no wallet registration, and
-// none of that changes here. This panel is the treasury OPERATOR's view of
-// revenue its own router charged — the same business as the Subscription
-// Revenue panel directly above it. It renders a number from the treasury's own
-// SQLite; it connects no wallet, imports no wagmi, and offers no rail action.
-// If a future edit adds an action to this panel, that is the moment the
-// decision would actually be eroding.
+// This panel is the treasury OPERATOR's view of revenue its own router charged,
+// the same business as the Subscription Revenue panel directly above it. It
+// renders a number from the treasury's own SQLite; it connects no wallet and
+// offers no rail action. Linking a wallet and settling live on the treasury's
+// Stablecoin page (since 2026-12-21); keep them there.
 //
 // USDC ONLY, and deliberately not folded into the sats hero above. Fee revenue
 // is dollar-denominated; converting it through a live BTC price would invent a

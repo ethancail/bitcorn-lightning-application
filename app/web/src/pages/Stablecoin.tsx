@@ -1,4 +1,6 @@
-// Stablecoin Settlements page — member-side surface.
+// Stablecoin Settlements page — both shells: members, and the treasury since
+// 2026-12-21 (Ethan), so its operator can pay a member in USDC. This supersedes
+// §9.1's "not shown to the treasury operator UI shell".
 //
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §9.1
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md
@@ -34,7 +36,7 @@ import {
   type SyncCursorResponse,
   type WalletStatusResponse,
 } from "../stablecoin/client";
-import { api, type NodeInfo } from "../api/client";
+import { api, type NodeInfo, type SubscriptionStatus } from "../api/client";
 import { useSubscriptionStatus } from "../components/useSubscriptionStatus";
 import { railGateNoticeFor } from "../stablecoin/railAccess";
 import RailErrorBanner from "../stablecoin/components/RailErrorBanner";
@@ -48,9 +50,25 @@ import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletSt
 
 const POLL_INTERVAL_MS = 15_000;
 
-// MemberShell wraps with RailScope (WagmiProvider + QueryClientProvider)
-// — see App.tsx note. This page assumes those providers are in scope.
+/** The member shell's page: gated on this member's own subscription. */
 export default function Stablecoin() {
+  return <StablecoinPage subStatus={useSubscriptionStatus()} />;
+}
+
+/**
+ * The treasury shell's page. The treasury has no subscription, so it never
+ * mounts useSubscriptionStatus (that hook is member-shell only). `null` is
+ * railAccess.ts's "not applicable to this node": never gated, so the treasury
+ * can always send. Its Worker token is full scope (tokenIssuance.ts). The
+ * linked-wallet check and every other send check still apply (submitGuard.ts).
+ */
+export function TreasuryStablecoin() {
+  return <StablecoinPage subStatus={null} />;
+}
+
+// Both shells wrap with RailScope (WagmiProvider + QueryClientProvider)
+// — see App.tsx note. This page assumes those providers are in scope.
+function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null }) {
   const [walletStatus, setWalletStatus] = useState<WalletStatusResponse | null>(null);
   const [balance, setBalance] = useState<BalanceResponse | null>(null);
   const [contractState, setContractState] = useState<ContractStateResponse | null>(null);
@@ -164,7 +182,6 @@ export default function Stablecoin() {
   // with the rail being non-custodial — their wallet talks to BASE directly and
   // Bitcorn was never in the path. What lapses is Bitcorn's view, not their
   // ability to move their own money.
-  const subStatus = useSubscriptionStatus();
   const gateNotice = railGateNoticeFor(subStatus);
 
   return (
