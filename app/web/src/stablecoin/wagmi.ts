@@ -89,7 +89,7 @@ const baseConnectors = [
 //
 // THE RECONNECT PATH IS ALSO REACHABLE, AND IS ALREADY HARMLESS — worth writing
 // down because whoever finds it next will want to guard it. WagmiProvider defaults
-// reconnectOnMount to true and RailScope does not override it, so on every member
+// reconnectOnMount to true and RailScope does not override it, so on every
 // page load wagmi retries the connector persisted in localStorage; for Coinbase
 // that calls isAuthorized() -> getAccounts() -> provider.request() -> the same
 // throw, with no click at all. But it is swallowed four layers deep: the

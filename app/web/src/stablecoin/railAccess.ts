@@ -36,8 +36,8 @@ export type RailAccess =
   /** A payment-scope tier. The Worker refuses this member's rail reads. */
   | { kind: "gated"; tier: GatedTier }
   /**
-   * Status not yet fetched, or not applicable to this node (external peer, no
-   * channel, no subscription row yet).
+   * Status not yet fetched, or not applicable to this node (the treasury,
+   * external peer, no channel, no subscription row yet).
    *
    * FAILS OPEN ON PURPOSE. `useSubscriptionStatus` starts null and polls at 60s,
    * so gating on unknown would blink the rail out of the nav for up to a minute

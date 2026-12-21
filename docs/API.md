@@ -7,7 +7,7 @@ Base URL is the API container (see `docker-compose.yml`). All responses are JSON
 - **Public:** No role check
 - **Member:** Requires `membership_status === "active_member"`
 - **Treasury:** Requires `node_role === "treasury"`; returns 403 otherwise
-- **Member-node local (stablecoin):** identity is the local node's own pubkey; gated by local-network CORS — no role check, no bearer token
+- **Node-local (stablecoin; members and the treasury):** identity is the local node's own pubkey; gated by local-network CORS — no role check, no bearer token
 
 Role is derived from identity + treasury channel state — not bearer tokens.
 
@@ -188,9 +188,9 @@ Authenticated by the LND-signed challenge itself, not by role. ⚠ The other `/a
 
 To change it, edit that line and ship a release. Raise the cap in a release **before** raising the price: members get the new cap only when they update, so a price raised first is refused by every node still on the old cap. It is never a per-node `.env` setting. `priceCap.test.ts` fails if the value or line stated here disagrees with the code.
 
-## Stablecoin Endpoints (member-node local)
+## Stablecoin Endpoints (node-local)
 
-Member-facing surface of the BASE/USDC rail (**pre-mainnet** — currently runs against Base Sepolia). Identity is the local node's own pubkey — same trust model as the subscription endpoints: local-node identity + local-network CORS, not role checks or bearer tokens. See `docs/ARCHITECTURE.md` § Stablecoin Rail.
+The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the treasury (**pre-mainnet** — currently runs against Base Sepolia). Identity is the local node's own pubkey — same trust model as the subscription endpoints: local-node identity + local-network CORS, not role checks or bearer tokens. See `docs/ARCHITECTURE.md` § Stablecoin Rail.
 
 | Method | Path | Purpose |
 |--------|------|---------|
