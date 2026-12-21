@@ -57,7 +57,7 @@ import {
 } from "./components/subscriptionBanner";
 import { useAutoPayConfig } from "./components/useAutoPayConfig";
 import SubscriptionPayments from "./pages/SubscriptionPayments";
-import Stablecoin from "./pages/Stablecoin";
+import Stablecoin, { TreasuryStablecoin } from "./pages/Stablecoin";
 import { RailScope } from "./stablecoin/RailScope";
 import { isStablecoinEntryHidden } from "./stablecoin/railAccess";
 import AdminMembers from "./pages/AdminMembers";
@@ -432,6 +432,7 @@ function TreasurySidebar({ open, onClose }: { open: boolean; onClose: () => void
     { to: "/peers", icon: "⟐", label: "Peers" },
     { to: "/channels", icon: "◈", label: "Channels" },
     { to: "/payments", icon: "↗", label: "Payments" },
+    { to: "/stablecoin", icon: "◇", label: "Stablecoin" },
     { to: "/liquidity", icon: "≋", label: "Liquidity" },
     { to: "/swaps", icon: "⟲", label: "Swaps" },
     { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
@@ -454,30 +455,35 @@ function AppShell() {
     return () => clearInterval(id);
   }, []);
 
+  // RailScope wraps the whole shell, as in MemberShell (its note has the reason):
+  // the treasury operator links one wallet and settles from /stablecoin.
   return (
-    <div className="app-shell">
-      <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} />
-      <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
-      <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
-      <main className="main-content">
-        <Routes>
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/charts" element={<Charts />} />
-          <Route path="/contacts" element={<Contacts />} />
-          <Route path="/peers" element={<Peers />} />
-          <Route path="/channels" element={<ChannelsPage />} />
-          <Route path="/payments" element={<Payments title="Payments" />} />
-          <Route path="/liquidity" element={<LiquidityPage />} />
-          <Route path="/deposit" element={<DepositBitcoin />} />
-          <Route path="/swaps" element={<SwapOperations />} />
-          <Route path="/auto-buy" element={<AutoBuy />} />
-          <Route path="/daybreak-editor" element={<DaybreakEditor />} />
-          <Route path="/settings" element={<SettingsPage isTreasury />} />
-          <Route path="/admin/members" element={<AdminMembers />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </main>
-    </div>
+    <RailScope>
+      <div className="app-shell">
+        <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} />
+        <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
+        <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+        <main className="main-content">
+          <Routes>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/charts" element={<Charts />} />
+            <Route path="/contacts" element={<Contacts />} />
+            <Route path="/peers" element={<Peers />} />
+            <Route path="/channels" element={<ChannelsPage />} />
+            <Route path="/payments" element={<Payments title="Payments" />} />
+            <Route path="/stablecoin" element={<TreasuryStablecoin />} />
+            <Route path="/liquidity" element={<LiquidityPage />} />
+            <Route path="/deposit" element={<DepositBitcoin />} />
+            <Route path="/swaps" element={<SwapOperations />} />
+            <Route path="/auto-buy" element={<AutoBuy />} />
+            <Route path="/daybreak-editor" element={<DaybreakEditor />} />
+            <Route path="/settings" element={<SettingsPage isTreasury />} />
+            <Route path="/admin/members" element={<AdminMembers />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        </main>
+      </div>
+    </RailScope>
   );
 }
 
@@ -590,13 +596,12 @@ function MemberShell() {
   }, []);
 
   // RailScope wraps the entire MemberShell so the wagmi WagmiProvider's
-  // connection state survives nav between /settings (where wallet is
-  // registered) and /stablecoin (where it's used to sign settlements).
-  // Without this, each route's local RailScope would create a separate
-  // wagmi context and the connection would have to round-trip through
-  // localStorage on every navigation — a noticeable flicker. Treasury
-  // shell does not need this; treasury operator doesn't register a BASE
-  // wallet at v1.
+  // connection state survives leaving /stablecoin (where the wallet is
+  // linked and signs settlements) and coming back. Without this, a
+  // route-local RailScope would create a separate wagmi context and the
+  // connection would have to round-trip through localStorage on every
+  // navigation — a noticeable flicker. The treasury's AppShell does the
+  // same.
   return (
     <RailScope>
       <div className="app-shell">
@@ -750,25 +755,9 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           wallet on the Stablecoin page. Landing on nothing here would read as a
           missing feature.
 
-          ⚠ `!isTreasury` IS THE ENTIRE PROTECTION FOR THIS ELEMENT. Do not
-          remove it. SettingsPage is shared by both shells — the treasury shell
-          renders it as <SettingsPage isTreasury /> — so this prop is the only
-          thing keeping a rail surface off the treasury's Settings page. Deleting
-          one word leaks it.
-
-          This element is WEAKER in that respect than the panel it replaced, and
-          the asymmetry is worth knowing. The panel is now protected structurally,
-          three times over: the treasury shell has no Stablecoin nav entry, no
-          /stablecoin route, and no RailScope — and without RailScope the panel
-          cannot even render, it THROWS. (VERIFIED in the installed library, not
-          assumed: WalletRegistrationPanel calls useAccount, which calls useConfig
-          — wagmi/dist/esm/hooks/useAccount.js:7 — which throws
-          WagmiProviderNotFoundError when the context is missing,
-          wagmi/dist/esm/hooks/useConfig.js:9.) A leaked panel would fail loudly.
-          A leaked pointer fails quietly: it would render a link to a route the
-          treasury shell does not have, which its catch-all redirects to
-          /dashboard. Cosmetic, silent, and nobody would notice. Hence this note
-          rather than a bare gate. */}
+          Member shell only (`!isTreasury`): the treasury has its own Stablecoin
+          page (since 2026-12-21) and never had wallet setup here, so it has no
+          moved panel to point to. */}
       {!isTreasury && (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-header">
