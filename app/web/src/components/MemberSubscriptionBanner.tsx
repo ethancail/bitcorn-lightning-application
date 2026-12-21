@@ -62,9 +62,30 @@ export default function MemberSubscriptionBanner({
 }) {
   const [payModalOpen, setPayModalOpen] = useState(false);
   const { cfg, reload } = useAutoPayConfig();
+  // P4: when the node's wallet already holds the price on-chain, the pay modal
+  // opens at its confirm step ("Pay from this node"), as the Membership panel's
+  // does; "Confirm send" stays the one confirmation. Read when the modal is
+  // about to be needed; a failed read keeps the chooser.
+  const [nodeHoldsPrice, setNodeHoldsPrice] = useState(false);
 
   const tier = bannerFor(status, Date.now(), usdRate);
   const tierRenders = tier.render && !!status && status.applicable === true;
+  const priceSats = status?.applicable === true ? status.price_sats : null;
+  useEffect(() => {
+    if (!tierRenders || priceSats == null) return;
+    let cancelled = false;
+    api
+      .getOnChainStatus()
+      .then((s) => {
+        if (!cancelled) setNodeHoldsPrice(s.confirmed_balance_sat >= priceSats);
+      })
+      .catch(() => {
+        if (!cancelled) setNodeHoldsPrice(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tierRenders, priceSats]);
   // G3 finding 2 (ruled 2026-11-11): while payments are blocked, the tier
   // banner asks for no payment: its pay sentence is hidden and its button
   // disabled. The headline and the S-state alert banners stay.
@@ -182,7 +203,11 @@ export default function MemberSubscriptionBanner({
       })}
 
       {payModalOpen && status && status.applicable === true && (
-        <PayFromNodeModal status={status} onClose={() => setPayModalOpen(false)} />
+        <PayFromNodeModal
+          status={status}
+          startAt={nodeHoldsPrice ? "this-node" : undefined}
+          onClose={() => setPayModalOpen(false)}
+        />
       )}
     </>
   );
