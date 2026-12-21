@@ -71,6 +71,7 @@ const RAIL: Record<string, () => unknown> = {
     as_of_block_number: 1, as_of_at: now(), staleness_seconds: 0, staleness_label: "fresh",
   }),
   "/api/stablecoin/settlements": () => ({ settlements: [], next_before_block: null }),
+  "/api/stablecoin/screen": () => ({ result: "clear", listed: null }),
 };
 
 /** Every transaction the wallet was asked to sign. */
