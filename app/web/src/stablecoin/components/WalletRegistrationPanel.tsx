@@ -294,6 +294,9 @@ function RegisteredView({
       <div className="stablecoin-registered-row">
         <div className="stablecoin-label">REGISTERED WALLET</div>
         <code className="stablecoin-address">{status.wallet_address}</code>
+        <p className="stablecoin-network-hint">
+          <SettlementNetwork />
+        </p>
         <p className="stablecoin-fineprint">
           Registered {status.registered_at ? formatDate(status.registered_at) : "—"}.
           Disconnecting only removes the wallet from Bitcorn's display — it does not affect
@@ -319,6 +322,17 @@ function RegisteredView({
           {busy ? "Disconnecting…" : "Disconnect wallet"}
         </button>
       </div>
+    </>
+  );
+}
+
+/** The settlement network, in the picker's words: shown under the picker and
+ *  under the registered wallet, so a member can see which chain the link is
+ *  for. From DEFAULT_CHAIN, so a Base Sepolia build names Base Sepolia. */
+function SettlementNetwork() {
+  return (
+    <>
+      Network: <code className="stablecoin-network-name">{DEFAULT_CHAIN.name}</code> (chain ID {DEFAULT_CHAIN.id}).
     </>
   );
 }
@@ -877,7 +891,7 @@ function UnregisteredView({
         </div>
       )}
       <p className="stablecoin-network-hint">
-        Network: <code className="stablecoin-network-name">{DEFAULT_CHAIN.name}</code> (chain ID {DEFAULT_CHAIN.id}). Make sure your
+        <SettlementNetwork /> Make sure your
         wallet is set to this network — you'll be prompted to switch if needed.
       </p>
     </>
