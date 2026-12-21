@@ -11,6 +11,21 @@ Base URL is the API container (see `docker-compose.yml`). All responses are JSON
 
 Role is derived from identity + treasury channel state — not bearer tokens.
 
+### Requests by a public name
+
+Port 3101 has no caller authentication; the LAN and tailnet are the login. So a request that arrives **by a public name** reaches only the three routes a member's node calls on the treasury:
+
+- `POST /api/subscription/token`
+- `GET /api/subscription/status`
+- `GET /api/subscription/payments`
+
+Everything else by a public name — reads, writes, `OPTIONS`, `/health` — is refused with **421 `{ "error": "host_not_served" }`**, before CORS and dispatch, with no `Access-Control-Allow-Origin`. The method and the path (before `?`) are compared exactly. The rule is the same on every node, member nodes included.
+
+- **Private:** the `Host` hostname (port ignored) is an IP literal, exactly `localhost`, or ends in `.local`; or there is no `Host`. Everything answers as the rest of this file says.
+- **Public:** any other `Host`, or any request carrying `CF-Connecting-IP` or `CF-Ray`, whatever its `Host`. That covers the treasury's tunnel hostname, a `trycloudflare.com` name, a Tailscale MagicDNS name (`*.ts.net`), a LAN DNS name such as `umbrel.lan`, a container name, and a web page whose DNS name was rebound to the node.
+
+The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source of truth; the Cloudflare rule on the treasury's hostname mirrors its paths ([operator-runbook.md](operator-runbook.md), step 5). To add a route: [RELEASE.md § A new member-facing route](RELEASE.md#a-new-member-facing-route-goes-in-two-lists).
+
 ## Public Endpoints
 
 | Method | Path | Purpose |
@@ -717,7 +732,7 @@ derived exempt list, not opt-in on the capital routes. A mutation route that
 matches neither table is refused with 400 `confirmation_required` rather than
 waved through, so a newly added route fails closed until someone classifies it.
 
-Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched.
+Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched by confirmation.
 
 ## Error Handling
 
@@ -727,6 +742,7 @@ Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched.
 - **409:** `confirmation_mismatch` — see Per-Action Confirmation above
 - **413:** Request body over the 1 MiB limit `handleRequest` applies to every classified write (`POST`/`PATCH`/`DELETE`), confirmed and exempt alike, before dispatch (security swarm 2026-12-21, inputs-1)
 - **415:** `unsupported_content_type` — a write without `Content-Type: application/json`; see Write Requests above
+- **421:** `host_not_served` — a request by a public name for anything but the three member routes; see Requests by a public name above
 - **429:** Rate limit or capital policy violation
 - **500:** Server or LND error
 - **502:** Upstream (Cloudflare Worker or Loop) down
