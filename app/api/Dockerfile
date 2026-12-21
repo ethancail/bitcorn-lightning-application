@@ -36,6 +36,11 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
+# The release version, from CI's get-version (docker-publish.yml build-api). Read by
+# config/env.ts as appVersion; empty in a local build, which the API reports as null.
+ARG APP_VERSION=""
+ENV APP_VERSION=${APP_VERSION}
+
 RUN mkdir -p /scripts /data
 
 # Copy runtime files

@@ -20,6 +20,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { PassThrough } from "stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-public-alias-db-"));
@@ -127,7 +128,12 @@ async function call(method: "GET" | "POST", url: string): Promise<{ status: numb
   };
   // The bodiless POST as the web app sends it: apiFetch always sets the JSON
   // Content-Type, which handleRequest's cross-site guard requires.
-  await handleRequest({ method, url, headers: { "content-type": "application/json" } } as any, res);
+  // A real request is a stream that ends: handleRequest reads every mutation's
+  // body once, capped, before dispatch (security swarm 2026-12-21, inputs-1).
+  const req: any = new PassThrough();
+  Object.assign(req, { method, url, headers: { "content-type": "application/json" } });
+  req.end();
+  await handleRequest(req, res);
   let body: any = null;
   try {
     body = JSON.parse(captured.body);

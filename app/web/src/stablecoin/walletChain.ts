@@ -48,9 +48,16 @@ export function wrongChainMessage(
   return `${where} Switch it to ${target} ${why}.`;
 }
 
-/** The label for the button that tries the switch again. */
+/** The label for the button that tries the switch again. On success the flow
+ *  carries on (to the signature, or to the settlement's wallet prompts), so the
+ *  words say it continues. */
 export function switchButtonLabel(targetChainId: number): string {
-  return `Switch to ${chainName(targetChainId)}`;
+  return `Switch to ${chainName(targetChainId)} and continue`;
+}
+
+/** The label while the wallet's switch prompt is open. */
+export function switchPromptLabel(targetChainId: number, walletName: string): string {
+  return `Approve the switch to ${chainName(targetChainId)} in ${walletName}…`;
 }
 
 /**
@@ -72,11 +79,22 @@ export async function readWalletChainId(config: Config): Promise<number | undefi
 export type EnsureChainResult =
   /** The wallet reports the target chain. */
   | { kind: "on_chain" }
-  /** The wallet reports another chain after the switch was tried: stop. */
-  | { kind: "wrong_chain"; walletChainId: number }
+  /** The wallet reports another chain after the switch was tried: stop.
+   *  `switchError` is the attempt's error, if it threw, so the page can say
+   *  why (a refusal, or a request already waiting in the wallet). */
+  | { kind: "wrong_chain"; walletChainId: number; switchError?: unknown }
   /** The wallet's chain could not be read after the attempt. `switchError` is
    *  the attempt's error, if it threw. */
   | { kind: "unknown"; switchError?: unknown };
+
+/** How often, and for how long, the wallet's chain is read again after a
+ *  switch it accepted but that has not shown yet. 250 ms keeps the extra
+ *  delay small once the wallet catches up; 3 s is well past the moment a
+ *  wallet that really switched reports it, and short enough that a wallet
+ *  that did not switch reaches the wrong-network message without a long,
+ *  silent wait. */
+const SWITCH_SETTLE_POLL_MS = 250;
+const SWITCH_SETTLE_MS = 3_000;
 
 /**
  * Put the wallet on `targetChainId` if it is not there, then report where it
@@ -87,15 +105,21 @@ export async function ensureWalletOnChain({
   targetChainId,
   readChainId,
   switchChain,
+  onSwitching,
 }: {
   targetChainId: number;
   readChainId: () => Promise<number | undefined>;
   switchChain: (chainId: number) => Promise<unknown>;
+  /** Called just before the switch request goes to the wallet, and only then,
+   *  so the page's "approve the switch" label never shows for a wallet that
+   *  is already on the target chain. */
+  onSwitching?: () => void;
 }): Promise<EnsureChainResult> {
   const before = await readChainId();
   if (before === targetChainId) return { kind: "on_chain" };
 
   let switchError: unknown;
+  onSwitching?.();
   try {
     await switchChain(targetChainId);
   } catch (err) {
@@ -104,9 +128,31 @@ export async function ensureWalletOnChain({
 
   // Read again: the decision is where the wallet IS after the attempt, not
   // whether the attempt threw.
-  const after = await readChainId();
+  let after = await readChainId();
+  // A switch the wallet accepted can still read as the old chain for a moment:
+  // MetaMask answered eth_chainId 0x1 just after approving 0x2105 (Jake,
+  // 2026-12-21). So when the request did not throw, read again for a short
+  // while before calling it the wrong network. A refused switch leaves the
+  // chain where it was, so it gets no wait. Only a reading of the target
+  // chain lets the caller go on; the wait changes when it stops, not what
+  // it accepts.
+  for (
+    let waited = 0;
+    switchError === undefined &&
+    after !== undefined &&
+    after !== targetChainId &&
+    waited < SWITCH_SETTLE_MS;
+    waited += SWITCH_SETTLE_POLL_MS
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, SWITCH_SETTLE_POLL_MS));
+    after = await readChainId();
+  }
   if (after === targetChainId) return { kind: "on_chain" };
-  if (after !== undefined) return { kind: "wrong_chain", walletChainId: after };
+  if (after !== undefined) {
+    return switchError === undefined
+      ? { kind: "wrong_chain", walletChainId: after }
+      : { kind: "wrong_chain", walletChainId: after, switchError };
+  }
   return switchError === undefined ? { kind: "unknown" } : { kind: "unknown", switchError };
 }
 

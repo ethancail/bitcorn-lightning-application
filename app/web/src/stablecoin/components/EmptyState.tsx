@@ -18,7 +18,8 @@ export default function EmptyState({
   onSend,
 }: {
   walletAddress: string;
-  onSend: () => void;
+  /** Absent when this member cannot send (membership not active): no button. */
+  onSend?: () => void;
 }) {
   const [showReceive, setShowReceive] = useState(false);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
@@ -95,9 +96,11 @@ export default function EmptyState({
         Settlements you send or receive will appear here.
       </p>
       <div className="stablecoin-empty-actions">
-        <button className="btn btn-primary" onClick={onSend}>
-          Send USDC
-        </button>
+        {onSend && (
+          <button className="btn btn-primary" onClick={onSend}>
+            Send USDC
+          </button>
+        )}
         <button className="btn btn-outline" onClick={() => setShowReceive(true)}>
           Show my receive address
         </button>

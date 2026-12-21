@@ -420,6 +420,21 @@ export default function PayFromNodeModal({
             <p className="sub-fineprint" style={{ marginTop: 10 }}>
               The exact network fee is set when it sends. {CONFIRMS_LINE}
             </p>
+            {startAt === "this-node" && state.step === "confirm" && (
+              // Opened straight here (P4): the other way to pay is one click
+              // away, not behind Back.
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  dispatch({ t: "back" });
+                  dispatch({ t: "choose", path: "elsewhere" });
+                }}
+              >
+                I have BTC elsewhere
+              </button>
+            )}
             <div className="dialog-actions" style={{ marginTop: 18 }}>
               <button
                 className="btn btn-outline"

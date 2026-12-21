@@ -586,6 +586,22 @@ harmless. **Prevents:** someone using `latest` to identify or deploy "the curren
 release". It is "the most recent published build, from whichever ref
 produced it", which is a different thing.
 
+### A new member-facing route goes in two lists
+A route that members' nodes call on the treasury arrives through its public tunnel,
+where two lists each let three routes through and refuse the rest:
+
+1. **In the app, the source of truth:** `PUBLIC_NAME_ROUTES` in
+   `app/api/src/index.ts`. Add the method and path in the PR that adds the route.
+   Missing: the treasury answers members **421 `host_not_served`**.
+2. **In Cloudflare, the mirror:** the `treasury-3101-allowlist` rule
+   ([operator-runbook.md](operator-runbook.md), step 5). Ethan adds the path in the
+   dashboard; no repo or CI carries it. Missing: members get Cloudflare's **403**.
+
+Update both before the release that makes members call the route. Every Polar and
+dev caller uses `localhost`, so neither list is exercised there: a missing entry
+shows only on the live tunnel. Only a route that authenticates its caller itself
+belongs on the lists; no Daybreak CMS path is ever added.
+
 ### `exports.sh` fails silently, and there is no built-in detection
 
 The entire body of `bitcorn-lightning-node/exports.sh` sits inside:
@@ -809,6 +825,28 @@ that section's query, not from here.
 `git status` before running it. That mechanism is how unreleased code reached
 production on 2026-07-16. Worker *configuration* is set with `wrangler secret put`,
 which needs no deploy — keep it that way so deploy day never requires one.
+
+**One ordering does connect them:** the in-app update notice (below) needs the
+Worker's `GET /app-release`. Deploy the Worker before the first release that carries
+it. A node on that release against an older Worker gets a 404, reads it as "nothing
+to say", and shows its version on Settings with no notice until the Worker is deployed.
+
+### The in-app update notice follows `main`, after a 2-hour hold
+
+From the release that carries it (app-update-notice B2), every node shows its
+version on Settings, and a member's dashboard says "A newer BitCorn Lightning is
+available" when one is out. "Out" means the Worker's `/app-release` reports it: the
+`version:` line of `bitcorn-lightning-node/umbrel-app.yml` on `main`, once the Worker
+has seen it there for **2 hours**. The hold exists because Step 2.5 tags the release
+before Step 3 builds the images: a red build leaves `main` naming a version with no
+images, and a member sent to it fails at 0%. Step 3a's check fits inside the hold;
+if a build is red, fix it (or revert the bump on `main`) within those 2 hours, or
+the notice starts sending members to the missing images. The hold counts from the
+Worker's first read that saw the version, never from the merge, so it is never
+shorter than 2 hours. The Worker reads `main` at most every 30 min, and only when a
+node asks; each node asks every 12 h. So a member sees the notice no sooner than 2
+hours after the merge, and with nodes asking through the day, usually within about
+14½. Details: `docs/API.md` § App release.
 
 Worker specifics: `docs/COINBASE_INTEGRATION.md`.
 

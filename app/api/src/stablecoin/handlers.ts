@@ -14,6 +14,7 @@ import type { Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
+import { readRawBody } from "../utils/request-replay";
 import {
     getContractState,
     getSyncCursor,
@@ -48,24 +49,22 @@ import type {
 
 const JSON_CT = { "Content-Type": "application/json" };
 
+// Capped at readRawBody's 1 MiB, as handleRequest caps every mutation before
+// dispatch (security swarm 2026-12-21, inputs-1); over the cap reads as no
+// body, which the handlers answer with 400 invalid_body.
 async function readJsonBody<T>(req: IncomingMessage): Promise<T | null> {
-    return new Promise((resolve) => {
-        const chunks: Buffer[] = [];
-        req.on("data", (c) => chunks.push(c));
-        req.on("end", () => {
-            const raw = Buffer.concat(chunks).toString("utf8");
-            if (!raw) {
-                resolve(null);
-                return;
-            }
-            try {
-                resolve(JSON.parse(raw) as T);
-            } catch {
-                resolve(null);
-            }
-        });
-        req.on("error", () => resolve(null));
-    });
+    let raw: string;
+    try {
+        raw = (await readRawBody(req)).toString("utf8");
+    } catch {
+        return null;
+    }
+    if (!raw) return null;
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        return null;
+    }
 }
 
 function jsonError(res: ServerResponse, status: number, code: string, detail?: string): void {

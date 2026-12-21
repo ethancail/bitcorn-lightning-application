@@ -348,6 +348,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # APP_VERSION is the manifest version get-version read: the API reports it on /api/node
+          # (app-update-notice B2). Unset in a local build, where the API reports null.
+          build-args: |
+            APP_VERSION=${{ needs.get-version.outputs.version }}
 
   build-web:
     name: Build web image

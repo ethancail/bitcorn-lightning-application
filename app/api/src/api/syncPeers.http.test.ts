@@ -22,6 +22,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { PassThrough } from "stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // index.ts transitively imports ./db, which opens SQLite at module scope.
@@ -122,10 +123,12 @@ async function syncPeers(): Promise<{ status: number | null; body: any }> {
   };
   // The bodiless POST as the web app sends it: apiFetch always sets the JSON
   // Content-Type, which handleRequest's cross-site guard requires.
-  await handleRequest(
-    { method: "POST", url: "/api/contacts/sync-peers", headers: { "content-type": "application/json" } } as any,
-    res,
-  );
+  // A real request is a stream that ends: handleRequest reads every mutation's
+  // body once, capped, before dispatch (security swarm 2026-12-21, inputs-1).
+  const req: any = new PassThrough();
+  Object.assign(req, { method: "POST", url: "/api/contacts/sync-peers", headers: { "content-type": "application/json" } });
+  req.end();
+  await handleRequest(req, res);
   let body: any = null;
   try {
     body = JSON.parse(captured.body);

@@ -96,6 +96,11 @@ export const ENV = {
     // If unset, GET /api/coinbase/onramp-url returns coinbase_not_configured.
     coinbaseWorkerUrl: process.env.COINBASE_WORKER_URL || "",
 
+    // --- This app's own release version (app-update-notice B2) ---
+    // Baked into the image by CI (docker-publish.yml build-api → Dockerfile ARG/ENV
+    // APP_VERSION), from the manifest's version. null on a local build.
+    appVersion: process.env.APP_VERSION?.trim() || null,
+
     // --- BASE chain selection (SIWE wallet binding) ---
     // Numeric chainId the SIWE challenge/verify flow pins member wallet
     // signatures to. Default: Base Sepolia (84532) — the current live

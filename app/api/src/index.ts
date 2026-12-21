@@ -70,6 +70,7 @@ import { getMemberCosts } from "./api/member-costs";
 import { readLocalCertExpiry } from "./lightning/readCertExpiry";
 import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
 import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
+import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
 import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
@@ -365,7 +366,40 @@ function isPrivateOrigin(origin: string): boolean {
   const family = net.isIP(hostname);
   if (family === 4) return PRIVATE_ORIGIN_ADDRESSES.check(hostname, "ipv4");
   if (family === 6) return PRIVATE_ORIGIN_ADDRESSES.check(hostname, "ipv6");
+  return isPrivateName(hostname);
+}
+
+// The two names that never resolve through public DNS.
+function isPrivateName(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".local");
+}
+
+// The only routes a request by a public name reaches: the three a member's node
+// calls on the treasury through its tunnel. THIS LIST IS THE SOURCE OF TRUTH; the
+// Cloudflare rule `treasury-3101-allowlist` mirrors its paths. A new
+// member-facing route goes in both (docs/RELEASE.md § A new member-facing route).
+const PUBLIC_NAME_ROUTES = new Set([
+  "POST /api/subscription/token",
+  "GET /api/subscription/status",
+  "GET /api/subscription/payments",
+]);
+
+// True when a request came in by a public name: a Host that is not an IP literal,
+// `localhost` or a `.local` name, or one carrying a header Cloudflare's edge adds
+// (which holds even if the tunnel is set to rewrite Host). ANY IP literal counts
+// as private, public addresses included: a DNS-rebound page always has a name in
+// its URL. No Host at all is not a browser, and is private too; one that does not
+// parse is public. Both signals only narrow access, so forging one gains nothing.
+function arrivedByPublicName(req: http.IncomingMessage): boolean {
+  if (req.headers["cf-connecting-ip"] !== undefined || req.headers["cf-ray"] !== undefined) return true;
+  if (req.headers.host === undefined) return false;
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${req.headers.host}`).hostname;
+  } catch {
+    return true;
+  }
+  return net.isIP(hostname.replace(/^\[(.*)\]$/, "$1")) === 0 && !isPrivateName(hostname);
 }
 
 // The refusal for a mutation that a cross-site page could have sent, or null to
@@ -385,6 +419,15 @@ function refuseCrossSiteMutation(
     return { status: 415, error: "unsupported_content_type" };
   }
   return null;
+}
+
+// True when the request path (before any `?`) holds a `.` or `..` segment, an
+// encoded slash, dot or backslash, or a raw backslash: a path an edge that
+// normalizes would read as a different route than dispatch does.
+function isAmbiguousPath(url: string): boolean {
+  const path = url.split("?")[0];
+  if (/%2e|%2f|%5c|\\/i.test(path)) return true;
+  return path.split("/").some((segment) => segment === "." || segment === "..");
 }
 
 // CORS, split out of the request handler so the confirmation gate can run
@@ -451,10 +494,37 @@ export async function handleRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse
 ): Promise<void> {
-  if (applyCorsAndPreflight(req, res)) return;
-
   const method = req.method ?? "";
   const url = req.url ?? "";
+
+  // PUBLIC NAMES REACH THREE ROUTES. Port 3101 has no caller authentication: the
+  // LAN and tailnet are the login. So a request by any other name, whether the
+  // treasury's tunnel (security swarm 2026-12-21, membership-02) or a web page
+  // whose DNS name was rebound to this node (routes-2), gets the member routes
+  // and nothing else, on every node. Runs before CORS because a rebound page is
+  // same-origin: it needs no CORS header to read a reply, and sends no Origin
+  // on a GET. The path is compared exactly, unlike dispatch's prefixes.
+  if (arrivedByPublicName(req) && !PUBLIC_NAME_ROUTES.has(`${method} ${url.split("?")[0]}`)) {
+    res.writeHead(421, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "host_not_served" }));
+    return;
+  }
+
+  if (applyCorsAndPreflight(req, res)) return;
+
+  // AMBIGUOUS PATHS ARE REFUSED, reads included. Dispatch matches the raw
+  // req.url by prefix and never normalizes it, while Cloudflare's WAF rule that
+  // keeps the treasury's routes off its public tunnel matches the NORMALIZED
+  // path. So `/api/network/payments/../../subscription/status` passed the edge
+  // as an allowlisted path and returned the payment ledger here (security swarm
+  // 2026-12-21, routes-1). No legitimate caller sends a `.` or `..` segment, an
+  // encoded slash or dot, or a backslash (which the edge turns into a slash).
+  // Only the path is checked; the query string is the route's own business.
+  if (isAmbiguousPath(url)) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "ambiguous_path" }));
+    return;
+  }
 
   // Reads pass through untouched — no buffering, no classification.
   if (method === "GET" || method === "HEAD") return dispatchRequest(req, res);
@@ -493,13 +563,14 @@ export async function handleRequest(
     return;
   }
 
-  if (verdict === "exempt") return dispatchRequest(req, res);
-
-  const route = findConfirmedRoute(method, url)!;
-
-  // The gate needs the body, and the body is a stream read once — so buffer it
-  // here and hand dispatch a stand-in that replays it. Only confirmed routes
-  // are buffered; every other path keeps the original request object.
+  // ONE BODY CAP FOR EVERY MUTATION. The body is a stream read once, so buffer
+  // it here, through readRawBody's 1 MiB cap (413 on excess), and hand dispatch
+  // a stand-in that replays it. Exempt routes are buffered too: their handlers
+  // read with `body += chunk` and no limit of their own, so an unauthenticated
+  // POST of a few hundred MB crashed the process — the treasury's included,
+  // through its public tunnel (security swarm 2026-12-21, inputs-1). The
+  // largest legitimate body is the Daybreak editor's, capped at 32 KiB by its
+  // own proxy; no route takes an upload or an import.
   let raw: Buffer;
   try {
     raw = await readRawBody(req);
@@ -508,6 +579,10 @@ export async function handleRequest(
     res.end(JSON.stringify({ error: "body_too_large" }));
     return;
   }
+
+  if (verdict === "exempt") return dispatchRequest(withReplayableBody(req, raw), res);
+
+  const route = findConfirmedRoute(method, url)!;
 
   let parsedBody: unknown = null;
   if (raw.length > 0) {
@@ -570,7 +645,14 @@ async function dispatchRequest(
     try {
       const data = getNodeInfo();
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data ?? {}));
+      res.end(JSON.stringify({
+        ...(data ?? {}),
+        // app-update-notice B2 (appRelease.ts): this node's release, null on a
+        // local build; and the newer release's version when there is one, else
+        // null. Settings shows both, in both shells.
+        app_version: ENV.appVersion,
+        app_update_version: newerAppRelease(ENV.appVersion, getLatestAppRelease()),
+      }));
     } catch {
       res.writeHead(500);
       res.end(JSON.stringify({ error: "failed_to_fetch_node" }));
@@ -685,8 +767,14 @@ async function dispatchRequest(
 
   // ── Subscription rail (Stage 2: detection) ─────────────────────────
   // Treasury-only: operator acknowledges the first-run gate. Idempotent.
-  // After ack, kicks off a one-shot backfill that allocates grandfathered
-  // subscription rows + addresses for every existing peer in lnd_channels.
+  // The acknowledgement that first sets the flag kicks off the one-shot
+  // backfill that grandfathers every existing in-scope peer in lnd_channels.
+  // A repeat acknowledgement returns the stored timestamp with backfill null
+  // and grants nothing: the route has no caller check, so re-running the
+  // backfill on every POST let anyone grandfather a row-less peer as
+  // 'current' with a founding credit (security swarm 2026-12-21,
+  // membership-01). Members that appear after the ack start in prepay via
+  // the detector's per-tick discovery.
   if (req.method === "POST" && req.url === "/api/admin/subscription/acknowledge-first-run") {
     const node = getNodeInfo();
     try { assertTreasury(node?.node_role); } catch (err: any) {
@@ -695,8 +783,8 @@ async function dispatchRequest(
       return;
     }
     try {
-      const { acknowledged_at } = acknowledgeFirstRun();
-      const summary = await backfillExistingMembers();
+      const { acknowledged_at, first } = acknowledgeFirstRun();
+      const summary = first ? await backfillExistingMembers() : null;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ acknowledged_at, backfill: summary }));
     } catch (err: any) {
@@ -3332,6 +3420,10 @@ async function dispatchRequest(
         // minimum, else null. From the sync loop's in-memory read, so it needs
         // no LND this request (lightning/lndVersion.ts).
         node_update_notice: nodeUpdateNoticeText(getLndVersion()),
+        // app-update-notice B2: the dashboard's "newer BitCorn Lightning" body
+        // when the Worker reports a newer release than this node runs, else
+        // null. In memory, read every 12 h (appRelease.ts).
+        app_update_notice: appUpdateNoticeText(ENV.appVersion, getLatestAppRelease()),
         treasury_channel: treasuryChannel
           ? {
               channel_id: treasuryChannel.channel_id,
@@ -3474,7 +3566,11 @@ async function dispatchRequest(
           : err instanceof Error && err.message.startsWith("ETIMEDOUT: connectToPeer ")
             ? "peer_dial_timeout"
             : null;
-        res.writeHead(500, { "Content-Type": "application/json" });
+        // The wallet cannot fund this open: the member asked for more than the
+        // node holds, which ln-service itself classes as the caller's (400), so
+        // 422, not a fault. The other codes are the peer's or the node's state.
+        const status = code === "InsufficientFundsToCreateChannel" ? 422 : 500;
+        res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: code ?? err?.message ?? "failed_to_open_channel" }));
       }
     });
@@ -3699,10 +3795,13 @@ async function dispatchRequest(
         }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
-        const isMembership = msg.includes("Active membership required");
+        // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
+        const isMembership = msg.includes("Node is not authorized to participate in Bitcorn network");
         // Already paid, or being paid: refused before LND (lightning-tx A2).
         const isSendRefused = err?.name === "SendRefused";
-        const code = isSendRefused ? 409 : isRateLimit ? 429 : isMembership ? 403 : 500;
+        // More than the channel can carry: refused before LND, so not a fault.
+        const isOverRoom = err?.name === "SendExceedsRoom";
+        const code = isSendRefused ? 409 : isOverRoom ? 422 : isRateLimit ? 429 : isMembership ? 403 : 500;
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: msg }));
       }
@@ -5309,6 +5408,9 @@ function main(): void {
     // full-scope; members mint full (current tier) or payment (any other
     // subscriber tier — prepay or any lapsed state).
     startTokenRefreshScheduler();
+    // app-update-notice B2: the newest release from the Worker's public
+    // /app-release, at boot and every 12 h, held in memory (appRelease.ts).
+    startAppReleaseCheck();
     // Subscription auto-pay scheduler — member-node-local renewal. Runs on all
     // nodes but acts only on members; observes the member's own tier with the
     // browser closed and fires pay-from-node when a member who opted in is

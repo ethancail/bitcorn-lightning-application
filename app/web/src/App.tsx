@@ -59,7 +59,7 @@ import { useAutoPayConfig } from "./components/useAutoPayConfig";
 import SubscriptionPayments from "./pages/SubscriptionPayments";
 import Stablecoin from "./pages/Stablecoin";
 import { RailScope } from "./stablecoin/RailScope";
-import { isRailGated } from "./stablecoin/railAccess";
+import { isStablecoinEntryHidden } from "./stablecoin/railAccess";
 import AdminMembers from "./pages/AdminMembers";
 import Liquidity from "./pages/Liquidity";
 import Daybreak from "./pages/Daybreak";
@@ -505,7 +505,10 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
   // page itself renders the "subscription required" notice (railGateNoticeFor),
   // and a redirect would mean the one member who most needs that message is the
   // only one who never sees it. Hide the entry, keep the door, explain inside.
-  const railGated = isRailGated(subStatus);
+  //
+  // A `prepay` member keeps the entry: they can link a wallet while the
+  // membership payment confirms; sending stays gated (isStablecoinEntryHidden).
+  const stablecoinHidden = isStablecoinEntryHidden(subStatus);
   const navItems = [
     { to: "/dashboard", icon: "▤", label: "My Dashboard" },
     { to: "/charts", icon: "⟠", label: "Charts" },
@@ -518,7 +521,7 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
     { to: "/payments", icon: "↗", label: "My Payments" },
     // Fails OPEN while subStatus is still null (first 60s of the poll) so the
     // entry never blinks out for a healthy paying member — railAccess.ts.
-    ...(railGated ? [] : [{ to: "/stablecoin", icon: "◇", label: "Stablecoin" }]),
+    ...(stablecoinHidden ? [] : [{ to: "/stablecoin", icon: "◇", label: "Stablecoin" }]),
   ];
 
   return (
@@ -670,6 +673,21 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     return "system";
   });
   const [textScale, setTextScale] = useState(() => localStorage.getItem("bitcorn_text_scale") || "1");
+  // app-update-notice B2: the version line under the heading, both shells. The
+  // API decides whether a newer release exists (app_update_version).
+  const [appVersion, setAppVersion] = useState<{ current: string | null; newer: string | null } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getNode()
+      .then((n) => {
+        if (!cancelled) setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function changeTheme(value: ThemeChoice) {
     setTheme(value);
@@ -701,8 +719,16 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
   return (
     <div className="fade-in" style={{ maxWidth: 720, margin: "0 auto" }}>
       <h1 style={{ marginBottom: 4 }}>Settings</h1>
-      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 16 }}>
+      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 4 }}>
         Preferences for your BitCorn node
+      </p>
+      {/* The line is always there (a blank until the read lands, or on a local
+          build with no version), so the page below does not move. */}
+      <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", marginBottom: 16 }}>
+        {appVersion?.current
+          ? `BitCorn Lightning ${appVersion.current}` +
+            (appVersion.newer ? ` · ${appVersion.newer} is available in your Umbrel's App Store` : "")
+          : "\u00a0"}
       </p>
 
       {/* Subscription panel — member nodes only. Treasury doesn't

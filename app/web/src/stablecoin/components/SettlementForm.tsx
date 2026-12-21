@@ -7,10 +7,14 @@
 //   1. User enters recipient, amount, optional trade reference
 //   2. Fee preview rendered from /contract-state (FeeDisplay variant="preview")
 //   3. User clicks Send USDC
-//   4. wagmi writeContract(approve(SettlementRouter, amount))
-//   5. wait for receipt
-//   6. wagmi writeContract(settle(recipient, amount, tradeRefBytes32))
-//   7. Returns tx hash → write Pending entry to localStorage → reset form
+//   4. Pre-flight guard (submitGuard.ts), then the send path (settleFlow.ts):
+//      funds check, network switch, approve(SettlementRouter, amount) when the
+//      allowance is short, settle(recipient, amount, tradeRefBytes32)
+//   5. Returns tx hash → write Pending entry to localStorage → submitted panel
+//
+// The rules of step 4 (one run at a time, no wallet prompt for a send that
+// cannot succeed, no settle the estimate says reverts) live in settleFlow.ts
+// with their tests; this component supplies the wallet and RPC calls.
 //
 // Per spec §5: the flow adapts to the connected wallet by virtue of
 // wagmi's writeContract being wallet-agnostic. The user sees their
@@ -18,7 +22,7 @@
 // confirm modal, or WalletConnect's mobile-deeplink/QR flow) — we do not
 // wrap or interstitial.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keccak256, toBytes, type Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
 import FeeDisplay from "./FeeDisplay";
@@ -27,19 +31,32 @@ import {
   SETTLEMENT_ROUTER_ABI,
   USDC_ADDRESS_BY_CHAIN,
   formatUsdc,
+  formatUsdcExact,
 } from "../contract";
-import { feePreviewUnits, isFeeRateKnown } from "../feePreview";
+import { feePreviewSplit, feePreviewUnits, isFeeRateKnown } from "../feePreview";
 import { validateSettlementSubmit } from "../submitGuard";
 import { isRailGated } from "../railAccess";
 import type { SubscriptionStatus } from "../../api/client";
 import { DEFAULT_CHAIN } from "../wagmi";
 import {
+  chainName,
   ensureWalletOnChain,
   isChainMismatchError,
   readWalletChainId,
   switchButtonLabel,
+  switchPromptLabel,
   wrongChainMessage,
 } from "../walletChain";
+import { createSettleRunner, type ReceiptOutcome } from "../settleFlow";
+import {
+  WALLET_HINT_AFTER_MS,
+  WALLET_TIMEOUT_MS,
+  abandonedPromptMessage,
+  isWalletWaitAbandoned,
+  plainWalletError,
+  waitForWallet,
+  walletHint,
+} from "../walletPrompt";
 import {
   addPendingEntry,
   getPendingEntries,
@@ -50,6 +67,10 @@ import type { ContractStateResponse, SyncCursorResponse } from "../client";
 type FormStep =
   | { kind: "idle" }
   | { kind: "validation_error"; message: string }
+  /** Reading balances and the wallet's network. */
+  | { kind: "checking" }
+  /** The wallet's network-switch prompt is open. */
+  | { kind: "switching" }
   | { kind: "approving"; txHash?: Hex }
   | { kind: "settling"; txHash?: Hex }
   | { kind: "submitted"; txHash: Hex }
@@ -61,8 +82,11 @@ type FormStep =
    *  list, with now-misleading copy). */
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
   | { kind: "error"; message: string }
-  /** The wallet is on another network: stopped before any write. */
-  | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean };
+  /** The page stopped waiting on the wallet (Cancel or the time limit). */
+  | { kind: "notice"; message: string }
+  /** The wallet is on another network: stopped before any write. `reason`
+   *  says why a switch did not happen, when the wallet said. */
+  | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
 
 const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
 
@@ -83,6 +107,7 @@ export default function SettlementForm({
   contractState,
   cursor,
   memberPubkey,
+  registeredWalletAddress,
   subscriptionStatus,
   disabled = false,
   onSubmitted,
@@ -104,6 +129,9 @@ export default function SettlementForm({
    *  may take longer than usual to resolve. (Item 31d) */
   cursor: SyncCursorResponse | null;
   memberPubkey: string;
+  /** The wallet this member linked (GET /wallet). The connected account must
+   *  be this one to send (submitGuard.ts). */
+  registeredWalletAddress: string;
   /** Hard-disables the form (inputs + submit) when the Bitcorn API is
    *  unreachable — §9 network_unreachable. Fields stay visible so the
    *  user keeps their partial input; only interaction is blocked. */
@@ -111,7 +139,8 @@ export default function SettlementForm({
   onSubmitted: () => void;
   onClose: () => void;
 }) {
-  const { address: walletAddress, isConnected } = useAccount();
+  const { address: walletAddress, isConnected, connector } = useAccount();
+  const walletName = connector?.name ?? "your wallet";
   // Wagmi's CONFIG chain: only the pre-flight guard's message uses it. The
   // network-switch decision reads the wallet's own chain (walletChain.ts).
   const chainId = useChainId();
@@ -126,6 +155,10 @@ export default function SettlementForm({
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [step, setStep] = useState<FormStep>({ kind: "idle" });
+  // One send at a time, claimed synchronously (settleFlow.ts rule 0).
+  const runnerRef = useRef(createSettleRunner());
+  // The "Switch to Base" button's own wait, so Cancel can abandon it.
+  const retrySwitchRef = useRef<AbortController | null>(null);
 
   // Always resolve USDC against the chain we actually settle on
   // (DEFAULT_CHAIN), not useChainId() — for a WalletConnect-connected
@@ -157,7 +190,10 @@ export default function SettlementForm({
     () => feePreviewUnits(contractState, amount),
     [contractState, amount],
   );
-  const feePreviewHuman = previewUnits === null ? "—" : formatUsdc(previewUnits);
+  // Exact, like the split line under it: a member agrees to this figure, and
+  // formatUsdc's 2-decimal truncation shows a 0.0025 USDC fee as "0.00" (R-94 F1).
+  const feePreviewHuman = previewUnits === null ? "—" : formatUsdcExact(previewUnits);
+  const feeSplit = useMemo(() => feePreviewSplit(contractState, amount), [contractState, amount]);
 
   const reset = useCallback(() => {
     setRecipient("");
@@ -167,9 +203,25 @@ export default function SettlementForm({
   }, []);
 
   const submitting =
-    step.kind === "approving" || step.kind === "settling";
+    step.kind === "checking" ||
+    step.kind === "switching" ||
+    step.kind === "approving" ||
+    step.kind === "settling";
+  // A wallet prompt is open (not a chain wait): after a while, say where it is.
+  const promptOpen =
+    step.kind === "switching" ||
+    (step.kind === "wrong_chain" && step.switching) ||
+    ((step.kind === "approving" || step.kind === "settling") && !step.txHash);
+  const [showHint, setShowHint] = useState(false);
+  useEffect(() => {
+    setShowHint(false);
+    if (!promptOpen) return;
+    const id = setTimeout(() => setShowHint(true), WALLET_HINT_AFTER_MS);
+    return () => clearTimeout(id);
+  }, [promptOpen, step.kind]);
   // Inputs + submit are inert while a tx is in flight OR while the API is
-  // unreachable (offline). Cancel stays live so the user can still close.
+  // unreachable (offline). Cancel stays live: while the page waits on the
+  // wallet it stops the wait (handleCancel), otherwise it closes the form.
   const inert = submitting || disabled;
 
   // Item 36: while the form is parked on the "✓ submitted" panel, watch the
@@ -198,9 +250,8 @@ export default function SettlementForm({
     return () => window.removeEventListener(PENDING_CHANGED_EVENT, check);
   }, [memberPubkey, step]);
 
-  const handleSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
+  const submit = useCallback(
+    async () => {
       // The whole pre-flight chain, in order, including the subscription
       // entitlement check — see submitGuard.ts. This call sits ABOVE the first
       // wallet interaction (switchChainAsync, below), so a rejected pre-flight
@@ -210,6 +261,7 @@ export default function SettlementForm({
       const guard = validateSettlementSubmit({
         subscriptionStatus,
         walletAddress,
+        registeredWalletAddress,
         usdcAddress,
         routerAddress,
         isPaused,
@@ -221,6 +273,9 @@ export default function SettlementForm({
         // "the loop runs and is being refused." See submitGuard's field doc.
         railLoopHasRun: (cursor?.last_attempt_at ?? 0) > 0,
       });
+      // A run already in flight: this submit does nothing, not even replace
+      // the in-flight progress with a validation message.
+      if (runnerRef.current.isBusy()) return;
       if (!guard.ok) {
         setStep({ kind: "validation_error", message: guard.message });
         return;
@@ -241,121 +296,126 @@ export default function SettlementForm({
       const tradeRef = computeTradeRef(reference);
 
       try {
-        // Force the wallet onto the settlement chain BEFORE building any
-        // transaction. Without this, a wallet can sit on a different chain
-        // (e.g. Ethereum mainnet) and execute the approve/settle there —
-        // calling the Base USDC address on the wrong network, wasting real
-        // gas and failing. The decision reads the wallet's own chain, not
-        // useChainId(), which keeps its last stored value while the wallet is
-        // on a network wagmi.ts does not list, and so used to skip this switch.
+        // Every write names the account (`account: wallet`): if the wallet's
+        // selected account changes mid-flow, wagmi refuses the write instead of
+        // sending from an account the guard never checked.
         //
-        // A wallet still KNOWN to be elsewhere after the attempt stops here,
-        // before any read or write, with a plain message and a switch button.
-        // A failed switch on a wallet whose chain can't be read still throws
-        // to the catch below, as before. wagmi's own chain check and each
-        // write's explicit chainId stay the safety net behind this.
-        const chain = await ensureWalletOnChain({
-          targetChainId: DEFAULT_CHAIN.id,
-          readChainId: () => readWalletChainId(config),
-          switchChain: (id) => switchChainAsync({ chainId: id }),
-        });
-        if (chain.kind === "wrong_chain") {
-          setStep({ kind: "wrong_chain", walletChainId: chain.walletChainId, switching: false });
-          return;
-        }
-        if (chain.kind === "unknown" && chain.switchError !== undefined) {
-          throw chain.switchError;
-        }
-
-        // Skip the approve if the router already has sufficient allowance
-        // (spec §8.4 #6: "If yes [already approved]: proceed to settle").
-        // Beyond saving a redundant transaction, this avoids a real
-        // testnet race: submitting settle immediately after the approve
-        // confirms can hit a wallet whose gas-estimation RPC still sees
-        // the pre-approve allowance, mis-estimates the call as a revert,
-        // and falls back to a max gas limit the RPC then rejects
-        // ("exceeds max transaction gas limit"). Reading allowance first
-        // and skipping the approve when it's already set sidesteps that.
-        const currentAllowance = (await client.readContract({
-          address: usdc,
-          abi: ERC20_ABI,
-          functionName: "allowance",
-          args: [wallet, router],
-        })) as bigint;
-
-        if (currentAllowance < amountUnits) {
-          setStep({ kind: "approving" });
-          const approveHash = await writeContractAsync({
-            chainId: DEFAULT_CHAIN.id,
-            address: usdc,
-            abi: ERC20_ABI,
-            functionName: "approve",
-            args: [router, amountUnits],
-          });
-          setStep({ kind: "approving", txHash: approveHash });
-          await client.waitForTransactionReceipt({ hash: approveHash });
-        }
-
-        setStep({ kind: "settling" });
-        // ALWAYS pass an explicit gas limit so the wallet never runs its own
-        // estimation. Immediately after the approve confirms, ANY estimation —
-        // the wallet's OR our own estimateContractGas — can hit an RPC node
-        // that hasn't yet indexed the approve, see the pre-approve allowance,
-        // mis-estimate settle as a revert, and (in the wallet's case) fall back
-        // to a max gas limit the chain rejects ("exceeds max transaction gas
-        // limit"). Estimation is therefore racy on BOTH sides; the only
-        // deterministic fix is to not depend on it for the submitted value.
+        // The network switch reads the wallet's own chain, not useChainId(),
+        // which keeps its last stored value while the wallet is on a network
+        // wagmi.ts does not list (walletChain.ts). A wallet still KNOWN to be
+        // elsewhere after the attempt stops before any write, with a plain
+        // message and a switch button; wagmi's own chain check and each write's
+        // explicit chainId stay the safety net behind it.
         //
-        // settle() is a bounded operation — one USDC transferFrom + a Settled
-        // event, ~80-100k gas (v2's nonzero-fee path adds a second transfer,
-        // still well under this floor). A fixed 250k floor is generous and far
-        // below the chain's per-tx cap, so the submission is always accepted;
-        // by the time it's mined the approve is canonical, so settle executes.
-        // We still try a real estimate and take the max, but the floor — not
-        // the estimate — is what guarantees a sane explicit gas is always set.
-        const SETTLE_GAS_FLOOR = 250_000n;
-        let settleGas = SETTLE_GAS_FLOOR;
-        try {
-          const est = await client.estimateContractGas({
-            address: router,
-            abi: SETTLEMENT_ROUTER_ABI,
-            functionName: "settle",
-            args: [recipientAddress, amountUnits, tradeRef],
-            account: wallet,
-          });
-          const buffered = (est * 125n) / 100n;
-          if (buffered > settleGas) settleGas = buffered;
-        } catch {
-          // Estimation raced the just-confirmed approve; the fixed floor
-          // covers it. Never fall back to the wallet's own estimation.
+        // The settle ALWAYS carries an explicit gas limit (settleFlow.ts rule
+        // 4), so the wallet never runs its own estimation, which can hit an
+        // RPC node that has not seen the approve yet and fall back to a gas
+        // limit the chain rejects ("exceeds max transaction gas limit").
+        const outcome = await runnerRef.current.run(
+          { amountUnits, chainLabel: chainName(DEFAULT_CHAIN.id), walletName },
+          {
+            readUsdcBalance: async () =>
+              (await client.readContract({
+                address: usdc,
+                abi: ERC20_ABI,
+                functionName: "balanceOf",
+                args: [wallet],
+              })) as bigint,
+            readEthBalance: () => client.getBalance({ address: wallet }),
+            ensureChain: (onSwitching) =>
+              ensureWalletOnChain({
+                targetChainId: DEFAULT_CHAIN.id,
+                readChainId: () => readWalletChainId(config),
+                switchChain: (id) => switchChainAsync({ chainId: id }),
+                onSwitching,
+              }),
+            readAllowance: async () =>
+              (await client.readContract({
+                address: usdc,
+                abi: ERC20_ABI,
+                functionName: "allowance",
+                args: [wallet, router],
+              })) as bigint,
+            approve: (units) =>
+              writeContractAsync({
+                chainId: DEFAULT_CHAIN.id,
+                account: wallet,
+                address: usdc,
+                abi: ERC20_ABI,
+                functionName: "approve",
+                args: [router, units],
+              }),
+            waitForReceipt: async (hash): Promise<ReceiptOutcome> => {
+              // viem resolves (does not reject) when the wallet replaced the
+              // tx, with the replacement's receipt: a cancel's receipt is a
+              // success that approved nothing, so the reason is kept.
+              let cancelled = false;
+              const receipt = await client.waitForTransactionReceipt({
+                hash,
+                onReplaced: (r) => {
+                  if (r.reason === "cancelled") cancelled = true;
+                },
+              });
+              return { status: cancelled ? "cancelled" : receipt.status };
+            },
+            estimateSettleGas: () =>
+              client.estimateContractGas({
+                address: router,
+                abi: SETTLEMENT_ROUTER_ABI,
+                functionName: "settle",
+                args: [recipientAddress, amountUnits, tradeRef],
+                account: wallet,
+              }),
+            settle: (gas) =>
+              writeContractAsync({
+                chainId: DEFAULT_CHAIN.id,
+                account: wallet,
+                gas,
+                address: router,
+                abi: SETTLEMENT_ROUTER_ABI,
+                functionName: "settle",
+                args: [recipientAddress, amountUnits, tradeRef],
+              }),
+            // Write Pending entry — the sync loop will resolve it within ~60s
+            // when the Settled event lands. Per spec amendment §4 the entry's
+            // rpc_url is null here (we don't have direct access to the
+            // wallet's RPC endpoint; reverted-tx detection uses wagmi's
+            // publicClient, pinned to the settlement chain).
+            onSettleSent: (settleHash) =>
+              addPendingEntry(memberPubkey, {
+                tx_hash: settleHash,
+                submitted_at: Date.now(),
+                recipient_address: recipientAddress,
+                amount_human: formatUsdc(amountUnits),
+                amount_units_raw: amountUnits.toString(),
+                rpc_url: null,
+                status: "submitted",
+              }),
+            onProgress: (progress) => setStep(progress),
+          },
+        );
+        switch (outcome.kind) {
+          case "busy":
+            return;
+          case "wrong_chain":
+            setStep({
+              kind: "wrong_chain",
+              walletChainId: outcome.walletChainId,
+              switching: false,
+              reason: plainWalletError(outcome.switchError, walletName) ?? undefined,
+            });
+            return;
+          case "refused":
+            setStep({ kind: "error", message: outcome.message });
+            return;
+          case "abandoned":
+            setStep({ kind: "notice", message: outcome.message });
+            return;
+          case "submitted":
+            setStep({ kind: "submitted", txHash: outcome.txHash });
+            onSubmitted();
+            return;
         }
-        const settleHash = await writeContractAsync({
-          chainId: DEFAULT_CHAIN.id,
-          gas: settleGas,
-          address: router,
-          abi: SETTLEMENT_ROUTER_ABI,
-          functionName: "settle",
-          args: [recipientAddress, amountUnits, tradeRef],
-        });
-        setStep({ kind: "settling", txHash: settleHash });
-
-        // Write Pending entry — the sync loop will resolve it within ~60s
-        // when the Settled event lands. Per spec amendment §4 the entry's
-        // rpc_url is null here (we don't have direct access to the
-        // wallet's RPC endpoint; reverted-tx detection uses wagmi's
-        // publicClient which talks to the same default RPC for the chain).
-        addPendingEntry(memberPubkey, {
-          tx_hash: settleHash,
-          submitted_at: Date.now(),
-          recipient_address: recipientAddress,
-          amount_human: formatUsdc(amountUnits),
-          amount_units_raw: amountUnits.toString(),
-          rpc_url: null,
-          status: "submitted",
-        });
-
-        setStep({ kind: "submitted", txHash: settleHash });
-        onSubmitted();
       } catch (err) {
         // wagmi's (or viem's) wrong-network refusal, the safety net above,
         // becomes the plain message and the switch button instead of "The
@@ -371,7 +431,8 @@ export default function SettlementForm({
           return;
         }
         const e = err as { shortMessage?: string; message?: string };
-        const message = e.shortMessage ?? e.message ?? "Settlement failed";
+        const message =
+          plainWalletError(err, walletName) ?? e.shortMessage ?? e.message ?? "Settlement failed";
         setStep({ kind: "error", message });
       }
     },
@@ -386,32 +447,83 @@ export default function SettlementForm({
       publicClient,
       recipient,
       reference,
+      registeredWalletAddress,
       routerAddress,
       subscriptionStatus,
       switchChainAsync,
       usdcAddress,
       walletAddress,
+      walletName,
       writeContractAsync,
     ],
   );
 
-  // The "Switch to Base" button. It only tries the switch: on success the form
-  // goes back to idle with its input kept, and the member presses Send USDC
-  // again, so this button never sends anything.
+  const handleSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      void submit();
+    },
+    [submit],
+  );
+
+  // The "Switch to Base and continue" button (P8). On success it runs the same
+  // submit again with the form's input: the guard re-checks everything, and the
+  // wallet still asks to approve and to settle, each with its amount. Its wait
+  // can be abandoned (Cancel) and has the wallet-prompt time limit.
   const handleRetrySwitch = useCallback(async () => {
     if (step.kind !== "wrong_chain" || step.switching) return;
-    setStep({ ...step, switching: true });
-    const chain = await ensureWalletOnChain({
-      targetChainId: DEFAULT_CHAIN.id,
-      readChainId: () => readWalletChainId(config),
-      switchChain: (id) => switchChainAsync({ chainId: id }),
-    });
-    if (chain.kind === "wrong_chain") {
-      setStep({ kind: "wrong_chain", walletChainId: chain.walletChainId, switching: false });
+    setStep({ ...step, switching: true, reason: undefined });
+    const controller = new AbortController();
+    retrySwitchRef.current = controller;
+    let switched = false;
+    try {
+      const chain = await waitForWallet(
+        ensureWalletOnChain({
+          targetChainId: DEFAULT_CHAIN.id,
+          readChainId: () => readWalletChainId(config),
+          switchChain: (id) => switchChainAsync({ chainId: id }),
+        }),
+        { signal: controller.signal, timeoutMs: WALLET_TIMEOUT_MS },
+      );
+      if (chain.kind === "wrong_chain") {
+        setStep({
+          kind: "wrong_chain",
+          walletChainId: chain.walletChainId,
+          switching: false,
+          reason: plainWalletError(chain.switchError, walletName) ?? undefined,
+        });
+        return;
+      }
+      setStep({ kind: "idle" });
+      switched = true;
+    } catch (err) {
+      setStep({
+        kind: "wrong_chain",
+        walletChainId: step.walletChainId,
+        switching: false,
+        reason: isWalletWaitAbandoned(err)
+          ? abandonedPromptMessage(err.reason, walletName)
+          : (plainWalletError(err, walletName) ?? undefined),
+      });
+    } finally {
+      retrySwitchRef.current = null;
+    }
+    if (switched) void submit();
+  }, [config, step, submit, switchChainAsync, walletName]);
+
+  // Cancel: while the page waits on the wallet, it stops waiting (the form
+  // stays open with its input); otherwise it closes the form.
+  const handleCancel = useCallback(() => {
+    if (runnerRef.current.isBusy()) {
+      runnerRef.current.cancel();
       return;
     }
-    setStep({ kind: "idle" });
-  }, [config, step, switchChainAsync]);
+    if (retrySwitchRef.current) {
+      retrySwitchRef.current.abort();
+      return;
+    }
+    onClose();
+  }, [onClose]);
 
   // ─── Render ──────────────────────────────────────────────────────────
 
@@ -468,7 +580,8 @@ export default function SettlementForm({
         <div className="sub-alert sub-alert-amber" style={{ marginBottom: 12 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
           <div className="sub-alert-body">
-            Connect a wallet (Settings → Stablecoin Wallet) before sending a settlement.
+            Your wallet isn't connected in this browser. Use Reconnect wallet in the Stablecoin
+            Wallet panel above, then send.
           </div>
         </div>
       )}
@@ -535,6 +648,7 @@ export default function SettlementForm({
           feeHuman={feePreviewHuman}
           feeBps={feeBps}
           variant="preview"
+          split={feeSplit}
         />
       ) : (
         // Rate unavailable — say so rather than implying zero. Submission is
@@ -558,11 +672,21 @@ export default function SettlementForm({
           <div className="sub-alert-body">{step.message}</div>
         </div>
       )}
+      {step.kind === "notice" && (
+        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
+          <span className="sub-alert-icon" aria-hidden>⚠</span>
+          <div className="sub-alert-body">{step.message}</div>
+        </div>
+      )}
       {step.kind === "wrong_chain" && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
           <div className="sub-alert-body">
             {wrongChainMessage(step.walletChainId, DEFAULT_CHAIN.id, "settle")}
+            {step.reason && <div style={{ marginTop: 4 }}>{step.reason}</div>}
+            {step.switching && (
+              <div style={{ marginTop: 4 }}>{switchPromptLabel(DEFAULT_CHAIN.id, walletName)}</div>
+            )}
             <div style={{ marginTop: 8 }}>
               <button
                 type="button"
@@ -576,8 +700,14 @@ export default function SettlementForm({
           </div>
         </div>
       )}
-      {(step.kind === "approving" || step.kind === "settling") && (
-        <StepProgress step={step} />
+      {(step.kind === "checking" ||
+        step.kind === "switching" ||
+        step.kind === "approving" ||
+        step.kind === "settling") && <StepProgress step={step} walletName={walletName} />}
+      {promptOpen && showHint && (
+        <div className="stablecoin-submit-hint" style={{ marginTop: 8 }}>
+          {walletHint(walletName)}
+        </div>
       )}
       {cursor?.staleness_label === "very_stale" && (
         // Spec amendment §7: when the sync cursor reaches very_stale
@@ -606,7 +736,7 @@ export default function SettlementForm({
         >
           {submitting ? "Working…" : "Send USDC"}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={submitting}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={handleCancel}>
           Cancel
         </button>
       </div>
@@ -616,17 +746,23 @@ export default function SettlementForm({
 
 function StepProgress({
   step,
+  walletName,
 }: {
-  step: Extract<FormStep, { kind: "approving" | "settling" }>;
+  step: Extract<FormStep, { kind: "checking" | "switching" | "approving" | "settling" }>;
+  walletName: string;
 }) {
   const label =
-    step.kind === "approving"
+    step.kind === "checking"
+      ? "Checking your balance and network…"
+      : step.kind === "switching"
+      ? switchPromptLabel(DEFAULT_CHAIN.id, walletName)
+      : step.kind === "approving"
       ? step.txHash
         ? "Step 1 of 2 — waiting for approval confirmation…"
-        : "Step 1 of 2 — sign approval in your wallet…"
+        : `Step 1 of 2 — sign approval in ${walletName}…`
       : step.txHash
       ? "Step 2 of 2 — settlement submitted, waiting for inclusion…"
-      : "Step 2 of 2 — sign settlement in your wallet…";
+      : `Step 2 of 2 — sign settlement in ${walletName}…`;
   return (
     <div className="sub-alert sub-alert-dashed" style={{ marginTop: 12 }}>
       <span className="sub-alert-icon" aria-hidden>·</span>
