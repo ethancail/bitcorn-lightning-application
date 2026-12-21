@@ -3486,7 +3486,11 @@ async function dispatchRequest(
           : err instanceof Error && err.message.startsWith("ETIMEDOUT: connectToPeer ")
             ? "peer_dial_timeout"
             : null;
-        res.writeHead(500, { "Content-Type": "application/json" });
+        // The wallet cannot fund this open: the member asked for more than the
+        // node holds, which ln-service itself classes as the caller's (400), so
+        // 422, not a fault. The other codes are the peer's or the node's state.
+        const status = code === "InsufficientFundsToCreateChannel" ? 422 : 500;
+        res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: code ?? err?.message ?? "failed_to_open_channel" }));
       }
     });
