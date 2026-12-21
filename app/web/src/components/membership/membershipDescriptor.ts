@@ -79,6 +79,9 @@ export const MEMBERSHIP_COPY = {
   /** The G3 pointer, verbatim (one S-state per panel screen, 2026-11-11). */
   autoPayPaused: "Auto-pay is paused (see above).",
   autoPayLoadFailed: "Couldn't load auto-pay settings. It will retry when you reload.",
+  /** settings-layout-shift round 2, NOT RULED: the switch's line while its
+   *  setting is being read (it shows neither On nor Off). */
+  autoPayChecking: "Checking…",
   autoPaySaveFailed: "Could not update auto-pay.",
 
   // ── The rows ───────────────────────────────────────────────────────────

@@ -113,6 +113,36 @@ export const CONNECT_TO_HUB_COPY = {
    * lapsed tiers in RENEW_MEMBERSHIP_TIERS below (Ethan's ruling L1).
    */
   renewMembership: "Renew membership",
+
+  // Why an open was refused (lightning-tx findings 1 and 2): Ethan's lines
+  // L1–L7b, approved 2026-12-17 ("4 recs and 5 yes"). By the API's error code
+  // in OPEN_FAILURE_LINE below; any other code shows openFailed.
+  openNoFunds: "Not enough bitcoin in your node's wallet to open this connection and pay its fee. Add bitcoin and try again.",
+  openHubUnreachable: "Couldn't reach BitCorn's node. Try again in a few minutes.",
+  openNodeSyncing: "Your node is still catching up with the bitcoin network. Try again when it's done.",
+  openHubSyncing: "BitCorn's node is still catching up. Try again in a few minutes.",
+  openStillConfirming: "Your connection to BitCorn is still confirming. Nothing was sent.",
+  openStatusUnknown: "Your node didn't say whether the connection opened. Check back in a few minutes before trying again.",
+  openCheckFailed: "Couldn't check your connection to BitCorn. Nothing was sent. Try again in a minute.",
+  openAlreadyConnected: "You already have a connection to BitCorn. Nothing was sent.",
+};
+
+/** The API's open-channel error codes, each to its line (lightning-tx finding 2).
+ *  ln-service's codes come from lightning 11.1.0 open_channel.js:235-284; the
+ *  hub_channel_* codes are the API's own guard (finding 1). */
+export const OPEN_FAILURE_LINE: Readonly<Record<string, string>> = {
+  InsufficientFundsToCreateChannel: CONNECT_TO_HUB_COPY.openNoFunds,
+  PeerIsNotOnline: CONNECT_TO_HUB_COPY.openHubUnreachable,
+  RemotePeerDisconnected: CONNECT_TO_HUB_COPY.openHubUnreachable,
+  RemotePeerExited: CONNECT_TO_HUB_COPY.openHubUnreachable,
+  peer_dial_timeout: CONNECT_TO_HUB_COPY.openHubUnreachable,
+  WalletNotFullySynced: CONNECT_TO_HUB_COPY.openNodeSyncing,
+  RemoteNodeSyncing: CONNECT_TO_HUB_COPY.openHubSyncing,
+  PeerPendingChannelsExceedMaximumAllowable: CONNECT_TO_HUB_COPY.openStillConfirming,
+  hub_channel_pending: CONNECT_TO_HUB_COPY.openStillConfirming,
+  UnknownChannelOpenStatus: CONNECT_TO_HUB_COPY.openStatusUnknown,
+  hub_channel_check_failed: CONNECT_TO_HUB_COPY.openCheckFailed,
+  hub_channel_exists: CONNECT_TO_HUB_COPY.openAlreadyConnected,
 };
 
 /** The tiers that take the renew label (L1); every other tier takes the activate one. */

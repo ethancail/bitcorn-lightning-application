@@ -49,7 +49,8 @@ The sync loop:
 5. Syncs confirmed inbound invoices
 6. Paginates LND forwarding history
 7. Auto-cleans stale `requested`/`submitted` expansion executions older than 1h
-8. Auto-settles inbound network payments by matching against `payments_inbound`
+8. Asks LND for each pending receive no `payments_inbound` row matches (`reconcilePendingReceives`, `getInvoice`): a settled invoice gets its `payments_inbound` row (step 5 reads only LND's 100 newest invoices), a cancelled one (LND cancels at expiry) marks the row `expired`; then auto-settles inbound network payments by matching against `payments_inbound`
+9. Settles pending sends against LND's own record (`reconcilePendingSends`, `getPayment`): a payment whose stream broke, or whose API process restarted mid-payment. Rows a payment call in this process is still paying are skipped
 
 ## Three-Layer Pattern
 
@@ -200,7 +201,7 @@ Treasury Channels page renders four sections (Merchant Lanes / Farmer Lanes / Ex
 
 - **Member payments forced through treasury channel**: `payInvoice()` auto-detects treasury channel via `TREASURY_PUBKEY` and sets `outgoing_channel`. Prevents members with direct peer channels from bypassing treasury (treasury earns nothing if member-to-member direct route is picked by LND pathfinding).
 - **Network payments are invoice-based** (BOLT11). Two modes: Request Payment (create invoice + QR) and Pay Invoice (paste, decode, confirm, pay).
-- **Settlement sync**: 15s sync loop matches pending receives in `network_payments` against `payments_inbound`. Auto-settles invoices.
+- **Settlement sync**: 15s sync loop matches pending receives in `network_payments` against `payments_inbound`. Auto-settles invoices. Pending sends are settled against LND's payment record the same tick.
 - **Dual recording**: outbound network payments recorded in both `network_payments` and `payments_outbound` for rate limiting compatibility.
 
 ## Stablecoin Rail (BASE/USDC)

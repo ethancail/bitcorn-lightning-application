@@ -1,14 +1,16 @@
 // guards: integrity
 // polar-preflight.test.mjs — node:test suite for the deposit-utxos-unledgered
 // check in scripts/polar-preflight.mjs, section (k) below: the one part of the
-// preflight that reads a ledger. Only that check is tested here.
+// preflight that reads a ledger; and network 1's declared extension (D16 as
+// amended by R-76 and R-79), section (x): one permit and one refuse case. Only
+// those are tested here.
 //
 // Run the pinned Node 24 binary (.nvmrc) by its path, not whatever `node` is
 // first on PATH:
 //   ~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/polar-preflight.test.mjs
 //
-// No harness is touched: docker is a fake, and the treasury DB is a fixture
-// that the real sqlite3 builds under a temporary HOME.
+// No harness is touched: docker is a fake, networks.json is a fixture, and the
+// treasury DB is a fixture that the real sqlite3 builds under a temporary HOME.
 //
 // No CI job runs this, and the Stop hook does not watch scripts/. Run it by hand.
 
@@ -142,6 +144,19 @@ function statusOf(lines, name) {
 
 const lineOf = (lines, name) => lines.find((l) => l.split(" ")[2] === name);
 
+// networks.json as ubuntu-pc's had it before R-76: network 1 with the five, and
+// no extension declared. Every slot-1 run reads it (readNetworks), never the
+// host's file.
+const lndNode = (name, grpc) => ({ name, implementation: "LND", ports: { grpc } });
+const NET1_FIVE = {
+  id: 1, name: "bitcorn-dev",
+  nodes: {
+    bitcoin: [{ name: "backend1", implementation: "bitcoind" }],
+    lightning: [lndNode("Farmer1", 10004), lndNode("Treasury", 10005), lndNode("Merchant1", 10006), lndNode("External-Peer-1", 10007)],
+  },
+};
+const readFiveNetworks = async () => ({ version: "4.0.0", networks: [NET1_FIVE] });
+
 // ─── (k) deposit UTXOs with no ledger row (dev-safety R6) ─────────────────
 // A UTXO at a deposit address that is in neither subscription_payment nor
 // subscription_pending_attribution is one the detector would credit at its next
@@ -219,6 +234,7 @@ async function runLedger({ home, wallet, sqlite, copyFile, repair = false }) {
     now: () => new Date("2026-11-13T16:00:00.000Z"),
     print: (line) => lines.push(line),
     env: {},
+    readNetworks: readFiveNetworks,
     repair,
     home,
     tmpdir,
@@ -278,7 +294,7 @@ test("(k) WARN does not hide a real failure: with a FAIL elsewhere the exit is s
   const { exitCode } = await runPreflight({
     docker: async (args) => responses[args.join(" ")] ?? bad("unplanned"),
     ps: async () => ok(QUIET_PS), readCompose: async () => COMPOSE, readSettings: readGoodSettings, sleep: async () => {},
-    print: (line) => lines.push(line), env: {}, home,
+    print: (line) => lines.push(line), env: {}, readNetworks: readFiveNetworks, home,
   });
   assert.equal(statusOf(lines, LEDGER_CHECK), "WARN");
   assert.equal(statusOf(lines, "treasury-peers"), "FAIL");
@@ -348,7 +364,7 @@ test("(k) Treasury not running: the check is CANNOT-LOOK blocked-by=containers a
   await runPreflight({
     docker: async (args) => { calls.push(args); return responses[args.join(" ")] ?? bad("unplanned"); },
     ps: async () => ok(QUIET_PS), readCompose: async () => COMPOSE, readSettings: readGoodSettings, sleep: async () => {},
-    print: (line) => lines.push(line), env: {}, home,
+    print: (line) => lines.push(line), env: {}, readNetworks: readFiveNetworks, home,
     sqlite: async (args) => { sqliteCalls.push(args); return bad("must not be called"); },
   });
   assert.equal(statusOf(lines, LEDGER_CHECK), "CANNOT-LOOK");
@@ -497,7 +513,7 @@ test("(k) --repair adds no write: the check's only calls are listunspent and one
   await runPreflight({
     docker: async (args) => { calls.push(args); return responses[args.join(" ")] ?? bad("unplanned"); },
     ps: async () => ok(QUIET_PS), readCompose: async () => COMPOSE, readSettings: readGoodSettings, sleep: async () => {},
-    print: (line) => lines.push(line), env: {}, home, sqlite, repair: true,
+    print: (line) => lines.push(line), env: {}, readNetworks: readFiveNetworks, home, sqlite, repair: true,
   });
   assert.equal(statusOf(lines, LEDGER_CHECK), "WARN");
   const treasuryCalls = calls
@@ -507,4 +523,65 @@ test("(k) --repair adds no write: the check's only calls are listunspent and one
   assert.equal(sqliteCalls.length, 1);
   assert.ok(sqliteCalls[0].includes("-readonly"));
   assert.match(sqliteCalls[0].at(-1), /^SELECT json_object\(/);
+});
+
+// ─── (x) network 1's declared extension (D16 amended by R-76, R-79) ───────
+// Network 1 may declare one more LND, Farmer2 (EXTRA_LND in harness-slot.mjs).
+// Declared, it joins the expected containers and gets its own check; any other
+// extra container is still a FAIL. Guards integrity: a pre-flight that passes
+// the wrong network voids a gate's restore claim and its evidence.
+
+const PUB_FARMER2 = "03" + "ee".repeat(32);
+const NET1_DECLARED = { ...NET1_FIVE, nodes: { ...NET1_FIVE.nodes, lightning: [...NET1_FIVE.nodes.lightning, lndNode("Farmer2", 10008)] } };
+const readDeclaredNetworks = async () => ({ version: "4.0.0", networks: [NET1_DECLARED] });
+const WITH_FARMER2 = [...CONTAINERS, "polar-n1-Farmer2"];
+
+// Network 1 at its R-76 baseline: Farmer2 running with no channel and no
+// Treasury peer, and Farmer1's active channels the hub one and one that
+// External-Peer-1 opened. `inspect` answers for whatever names it is given.
+async function runExtension({ listed, readNetworks }) {
+  const { home } = ledgerHome();
+  const responses = {
+    ...healthy(),
+    [K.list]: listOut(listed),
+    [K.getinfo("Farmer2")]: ok(JSON.stringify({
+      identity_pubkey: PUB_FARMER2, synced_to_chain: true, block_height: HEIGHT, block_hash: HASH,
+    })),
+    [lncli("Farmer2", "listchannels")]: ok(JSON.stringify({ channels: [] })),
+    [lncli("Farmer2", "pendingchannels")]: ok(JSON.stringify({
+      total_limbo_balance: "0", pending_open_channels: [], pending_closing_channels: [],
+      pending_force_closing_channels: [], waiting_close_channels: [],
+    })),
+    [lncli("Farmer1", "listchannels", "--active_only")]: ok(JSON.stringify({ channels: [
+      { active: true, remote_pubkey: PUB.Treasury, initiator: true },
+      { active: true, remote_pubkey: PUB["External-Peer-1"], initiator: false },
+    ] })),
+  };
+  const lines = [];
+  const { exitCode } = await runPreflight({
+    docker: async (args) => (args[0] === "inspect" ? inspectOut(args.slice(1)) : responses[args.join(" ")] ?? bad("unplanned")),
+    ps: async () => ok(QUIET_PS), readCompose: async () => COMPOSE, readSettings: readGoodSettings, sleep: async () => {},
+    now: () => new Date("2026-12-18T16:00:00.000Z"), print: (line) => lines.push(line),
+    env: {}, readNetworks, home,
+  });
+  console.log(lineOf(lines, "containers"));
+  return { exitCode, lines };
+}
+
+test("(x) permit: network 1 declares Farmer2 at its baseline: containers and extension:Farmer2 PASS, exit 0", async () => {
+  const { exitCode, lines } = await runExtension({ listed: WITH_FARMER2, readNetworks: readDeclaredNetworks });
+  assert.equal(statusOf(lines, "containers"), "PASS");
+  assert.match(lineOf(lines, "containers"), / expected=6 found=6 missing=\[\] unexpected=\[\] not-running=\[\]$/);
+  assert.equal(statusOf(lines, "synced-to-chain:Farmer2"), "PASS");
+  assert.equal(statusOf(lines, "treasury-peers"), "PASS");
+  assert.equal(statusOf(lines, "extension:Farmer2"), "PASS");
+  assert.match(lineOf(lines, "extension:Farmer2"), / farmer2-open=0 farmer2-pending=0 farmer2-treasury-peer=no farmer1-active=2 missing=\[\] unexpected=\[\] ep1-channel-opened-by=External-Peer-1$/);
+  assert.equal(exitCode, 0);
+});
+
+test("(x) refuse: with Farmer2 declared, an undeclared sixth LND container still FAILs containers, and only it is unexpected", async () => {
+  const { exitCode, lines } = await runExtension({ listed: [...WITH_FARMER2, "polar-n1-dave"], readNetworks: readDeclaredNetworks });
+  assert.equal(statusOf(lines, "containers"), "FAIL");
+  assert.match(lineOf(lines, "containers"), / expected=6 found=7 missing=\[\] unexpected=\[polar-n1-dave\] not-running=\[\]$/);
+  assert.equal(exitCode, 1);
 });

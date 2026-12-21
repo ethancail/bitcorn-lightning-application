@@ -32,7 +32,7 @@ import { Pill, type PillKind } from "./Pill";
 import PayFromNodeModal from "./PayFromNodeModal";
 import PaymentTrustNotice from "./PaymentTrustNotice";
 import { depositAddressDisplay, payBlocked } from "./paymentTrust";
-import { AutoRenewAbout, AutoRenewSwitch, useAutoRenew, type AutoRenew } from "./AutoPaySection";
+import { AutoRenewAbout, AutoRenewSwitch, SWITCH_LINE_RULER, useAutoRenew, type AutoRenew } from "./AutoPaySection";
 import { onrampErrorMessage } from "./subscriptionPayMessages";
 import { copyText } from "./copyText";
 import { bip21Uri } from "./bip21";
@@ -45,6 +45,7 @@ import { inlineAmount } from "./amount/inlineAmount";
 import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
 import { Sentence } from "./membership/Sentence";
 import { holdRate } from "./membership/heldRate";
+import { Held } from "./membership/Held";
 
 // The panel's BTC/USD rate, read by every amount through context, so the panel
 // shows one price format and the rate's lines once: undefined while it loads
@@ -265,16 +266,22 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   }
   if (view.kind === "infrastructure_error" || view.kind === "network_error") {
     return (
-      <ErrorPanel
-        message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
-        detail={view.detail}
-        onRetry={fetchStatus}
-        stateEnteredAt={stateEnteredAt}
-      />
+      <HoldSpace>
+        <ErrorPanel
+          message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
+          detail={view.detail}
+          onRetry={fetchStatus}
+          stateEnteredAt={stateEnteredAt}
+        />
+      </HoldSpace>
     );
   }
   if (view.kind === "transport_unreachable") {
-    return <TransportUnreachablePanel detail={view.detail} onRetry={fetchStatus} stateEnteredAt={stateEnteredAt} />;
+    return (
+      <HoldSpace>
+        <TransportUnreachablePanel detail={view.detail} onRetry={fetchStatus} stateEnteredAt={stateEnteredAt} />
+      </HoldSpace>
+    );
   }
 
   const { status } = view;
@@ -315,7 +322,7 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
 // ─── Shared pieces ──────────────────────────────────────────────
 
 /** The heading and its status mark. */
-function PanelHeader({ mark }: { mark?: { kind: PillKind; label: string } }) {
+function PanelHeader({ mark, markHold }: { mark?: { kind: PillKind; label: string }; markHold?: boolean }) {
   return (
     <header className="sub-panel-header">
       <div className="sub-panel-title">
@@ -324,6 +331,8 @@ function PanelHeader({ mark }: { mark?: { kind: PillKind; label: string } }) {
         <h2 tabIndex={-1}>{COPY.heading}</h2>
       </div>
       {mark && <Pill kind={mark.kind} label={mark.label} />}
+      {/* settings-layout-shift: the skeleton's stand-in for the mark, which is taller than the heading. */}
+      {markHold && <span className="sub-pill sub-skeleton-bar" style={{ width: "7em" }}>{"\u00a0"}</span>}
     </header>
   );
 }
@@ -482,6 +491,11 @@ function ApplicablePanel({
   const price = inline(status.price_sats);
   const period = status.period_days;
 
+  // settings-layout-shift: paid up's, due's and not active's lead and cadence
+  // each hold the height of the longest of the three (due's lead, the "was
+  // paid through … ago" cadence) at this width, as the skeleton does, so the
+  // panel is one height whichever of them lands.
+  const leadRuler = longestLead(formatDate(status.grace.worker_until));
   const lead =
     shape === "overdue" ? (
       <>
@@ -489,16 +503,20 @@ function ApplicablePanel({
         {stay && <p className="membership-lead">{COPY.stillOpen}</p>}
       </>
     ) : shape === "paidUp" ? (
-      <p className="membership-lead">{COPY.paidUpLead}</p>
+      <p className="membership-lead sub-held"><Held ruler={leadRuler}>{COPY.paidUpLead}</Held></p>
     ) : shape === "due" ? (
-      <p className="membership-lead">
-        {COPY.dueLead(formatDate(status.grace.worker_until))}
-        {!blocked && ` ${COPY.dueAsk}`}
+      <p className="membership-lead sub-held">
+        <Held ruler={leadRuler}>
+          {COPY.dueLead(formatDate(status.grace.worker_until))}
+          {!blocked && ` ${COPY.dueAsk}`}
+        </Held>
       </p>
     ) : (
-      <p className="membership-lead">
-        {COPY.prepayLead}
-        {!blocked && <> <Sentence text={COPY.prepayAsk(price)} amounts={[price]} /></>}
+      <p className="membership-lead sub-held">
+        <Held ruler={leadRuler}>
+          {COPY.prepayLead}
+          {!blocked && <> <Sentence text={COPY.prepayAsk(price)} amounts={[price]} /></>}
+        </Held>
       </p>
     );
 
@@ -516,9 +534,15 @@ function ApplicablePanel({
       <div className="membership-amount">
         <div className="membership-amount-label">{amountLabel}</div>
         <Amount sats={status.price_sats} rate={rate} size="hero" />
+        {/* settings-layout-shift: while the rate loads the amount is sats
+            alone; this holds the line the sats move to under the dollars,
+            with a faint bar, so it reads as loading, not as a gap. */}
+        {rate === undefined && <span className="membership-amount-hold" aria-hidden><SkeletonBar width="6em" /></span>}
         <RateLines />
       </div>
-      <p className="membership-cadence" data-cadence>{cadence}</p>
+      <p className="membership-cadence sub-held" data-cadence>
+        <Held ruler={longestCadence(period, formatDate(status.paid_through))}>{cadence}</Held>
+      </p>
 
       <PendingNotice />
       <div className="membership-action">
@@ -824,12 +848,83 @@ function NoChannelRender() {
 
 // ─── Loading + error variants ───────────────────────────────────
 
+/** A bar one line of its parent's text tall. */
+function SkeletonBar({ width }: { width: string }) {
+  return <span className="sub-skeleton-bar" style={{ width }}>{"\u00a0"}</span>;
+}
+
+/** settings-layout-shift: a bar per line, wherever `text` would wrap at this
+ *  width: the text itself, its letters transparent. It is drawn by CSS
+ *  (::before, from data-text), so it is not in the page's text. */
+function SkeletonText({ text }: { text: string }) {
+  return <span className="sub-skeleton-text" aria-hidden data-text={text} />;
+}
+
+/** The longest lead and cadence among paid up, due and not active: the
+ *  skeleton draws them, and the loaded panel holds their height (Held). */
+function longestLead(pauseDate: string): string {
+  return `${COPY.dueLead(pauseDate)} ${COPY.dueAsk}`;
+}
+function longestCadence(period: number, date: string): string {
+  return COPY.cadencePast(period, date, 99);
+}
+/** The skeleton's stand-in for "$X (N sats)" in the button's line. */
+const SAMPLE_PRICE = "$00.00 (00,000 sats)";
+
+/** settings-layout-shift: the skeleton holds the space the loaded panel takes,
+ *  so nothing below it moves when the status lands (a click aimed at "Go to
+ *  Stablecoin" landed on "Renew from your node"). ApplicablePanel's tiers, in
+ *  its own classes, with bars for words: mark, lead, amount, cadence, button, switch
+ *  and its line, four closed rows. Nothing in it is clickable. The lines that
+ *  wrap on a narrow screen are drawn from the loaded panel's own sentences
+ *  (SkeletonText), so they wrap where it does. It is shaped for paid up, due
+ *  and not active; overdue's second lead and fifth row can't be known before
+ *  the status lands, so they aren't held. */
 function LoadingPanel() {
   return (
-    <section className="sub-panel sub-panel-skeleton">
-      <PanelHeader />
-      <div className="sub-skeleton-line" style={{ width: "60%" }} />
+    <section className="sub-panel sub-panel-skeleton" aria-busy="true">
+      <PanelHeader markHold />
+      <p className="membership-lead"><SkeletonText text={longestLead(formatDate(Date.now()))} /></p>
+      <div className="membership-amount">
+        <div className="membership-amount-label"><SkeletonBar width="25%" /></div>
+        <span className="amount amount-hero">
+          <span className="amount-figure"><SkeletonBar width="5em" /></span>
+          <span className="amount-sub"><SkeletonBar width="6em" /></span>
+        </span>
+      </div>
+      <p className="membership-cadence"><SkeletonText text={longestCadence(30, formatDate(Date.now()))} /></p>
+      <div className="membership-action">
+        <span className="btn membership-button sub-skeleton-bar" style={{ width: "11em" }}>{"\u00a0"}</span>
+        <p className="membership-button-line"><SkeletonText text={COPY.uses(SAMPLE_PRICE)} /></p>
+      </div>
+      <div className="membership-switch">
+        <div className="membership-switch-row"><span className="membership-switch-label"><SkeletonBar width="10em" /></span></div>
+        <p className="membership-switch-line"><SkeletonText text={SWITCH_LINE_RULER} /></p>
+      </div>
+      <div className="membership-rows">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="membership-row">
+            <div className="membership-row-skeleton"><SkeletonBar width="40%" /></div>
+          </div>
+        ))}
+      </div>
     </section>
+  );
+}
+
+/** settings-layout-shift: an error panel is shorter than the loaded panel; it
+ *  takes the skeleton's height, so a failed read, or the poll that recovers
+ *  from one, moves nothing below. The skeleton sits invisible in the same grid
+ *  cell, after the panel, so ?focus=membership's querySelector("h2") finds the
+ *  panel's heading, not the hidden one. */
+function HoldSpace({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="sub-panel-hold">
+      {children}
+      <div className="sub-panel-hold-ghost" aria-hidden>
+        <LoadingPanel />
+      </div>
+    </div>
   );
 }
 

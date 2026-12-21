@@ -897,9 +897,10 @@ jobs:
   test-guards:
     name: Test guards
     runs-on: ubuntu-24.04
-    # docs/TEST_GUARDS.md, ruled 2026-12-03: a test earns its place only by guarding money, trust,
-    # integrity, protocol or consent-text. Every test file a PR adds or modifies must start with
-    # `// guards: <key>[, <key>]`; a file not tagged consent-text may not gain a snapshot, a
+    # docs/TEST_GUARDS.md, ruled 2026-12-03, loosened 2026-12-18: a test earns its place by guarding
+    # money, trust, integrity, protocol or consent-text, or by catching a bug a person would not see by
+    # looking (`logic`). The keys are read from the doc's table. Every test file a PR adds or modifies
+    # must start with `// guards: <key>[, <key>]`; a file not tagged consent-text may not gain a snapshot, a
     # styleRules.testutil import or a .css read; untagged files live in scripts/test-guards-frozen.txt,
     # which may only shrink. The doc lists every check; scripts/test-guards-check.mjs is the checker.
     #

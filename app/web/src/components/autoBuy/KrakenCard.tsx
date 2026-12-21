@@ -53,7 +53,7 @@ const KRAKEN_HELP = {
 };
 
 function HelpLink({ href, children }: { href: string; children: string }) {
-  return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+  return <a className="autobuy-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 }
 
 export function addressStatusText(status: KrakenAddressStatus): string {
@@ -154,9 +154,11 @@ function NodeAddress({ address }: { address: string }) {
 
 function NoteBox({ note }: { note: Note }) {
   if (!note) return null;
-  const bg = note.kind === "success" ? "var(--green)" : note.kind === "error" ? "var(--red)" : "var(--amber)";
+  // Screenshot gate 2026-12-16 (S2, dark): a full --red fill with --bg text read
+  // as a bright coral slab. The app's tinted alert tones, both themes.
+  const tone = note.kind === "success" ? "healthy" : note.kind === "error" ? "critical" : "warning";
   return (
-    <div className="alert" role="status" style={{ background: bg, color: "var(--bg)", marginBottom: 12 }}>
+    <div className={`alert ${tone}`} role="status" style={{ marginBottom: 12 }}>
       <div className="alert-body">{note.text}</div>
     </div>
   );
@@ -253,7 +255,7 @@ function DisconnectedState({ status, onRefresh }: Props) {
         </label>
         <NoteBox note={note} />
         {warning && <NoteBox note={{ kind: "info", text: warning }} />}
-        <button onClick={connect} disabled={busy || !apiKey.trim() || !secret.trim()}>
+        <button className="btn btn-primary" onClick={connect} disabled={busy || !apiKey.trim() || !secret.trim()}>
           {busy ? "Connecting…" : "Connect Kraken"}
         </button>
       </div>
@@ -337,14 +339,14 @@ function ConnectedState({ status, onRefresh }: Props) {
           </p>
         )}
         <div style={{ display: "flex", gap: 12 }}>
-          <button onClick={verify} disabled={busy}>{busy ? "Checking…" : "Verify"}</button>
+          <button className="btn btn-outline" onClick={verify} disabled={busy}>{busy ? "Checking…" : "Verify"}</button>
           {confirmingDisconnect ? (
             <>
-              <button onClick={disconnect} disabled={busy}>Confirm disconnect</button>
-              <button onClick={() => setConfirmingDisconnect(false)} disabled={busy}>Keep key</button>
+              <button className="btn btn-danger" onClick={disconnect} disabled={busy}>Confirm disconnect</button>
+              <button className="btn btn-outline" onClick={() => setConfirmingDisconnect(false)} disabled={busy}>Keep key</button>
             </>
           ) : (
-            <button onClick={() => setConfirmingDisconnect(true)} disabled={busy}>Disconnect</button>
+            <button className="btn btn-outline" onClick={() => setConfirmingDisconnect(true)} disabled={busy}>Disconnect</button>
           )}
         </div>
       </div>

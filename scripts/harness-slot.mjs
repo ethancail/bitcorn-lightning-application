@@ -50,7 +50,20 @@
 // dev:workerStub is refused. Any value but 1 is refused.
 //
 // Refused: a computed port equal to a reserved one (3109, 13009), so slot 21 is
-// an error; a Polar network whose node names are not D16's five.
+// an error; a Polar network whose node names are not D16's five, plus any
+// extension node that network declares (below).
+//
+// THE DECLARED EXTENSION (D16 as amended by R-76 and R-79, 2026-12-18): EXTRA_LND
+// pins the only LND names a network may add to the five, and the slot whose
+// network may add each. A network declares one by listing it as a lightning node
+// in its own networks.json; resolveNetwork then accepts it and returns it in
+// `extras`, with its gRPC port. A name not pinned here, or pinned for another
+// slot, is still refused, with the same "not the five" error. Only Farmer2, on
+// slot 1's network (ubuntu-pc's network 1, for the lightning-tx Polar gates), is
+// pinned. A network that declares nothing resolves exactly as before, with no
+// `extras` key. ROLES, slotPorts and every command line ignore the extension:
+// Farmer2's member (member-c) is started by hand (docs/dev-setup.md, "Network 1's
+// extension"), and scripts/polar-preflight.mjs checks the node.
 //
 // Spec (vault): specs/2026-11-09-harness-host-b2-slot-implementation-spec.md,
 // H7 to H12, H14 (the lock) and H15 (dev:kill, listeners only). The heavy lock:
@@ -76,6 +89,12 @@ export const RESERVED_PORTS = new Map([
 // D16: every slot's Polar network has exactly these nodes.
 export const BITCOIN_NODE = "backend1";
 export const LND_NODE_NAMES = ["Treasury", "Merchant1", "Farmer1", "External-Peer-1"];
+
+// D16's amendment (R-76, R-79): the extension LNDs a network may declare, and
+// the slots whose network may declare each. See THE DECLARED EXTENSION above.
+export const EXTRA_LND = {
+  Farmer2: { slots: [1] },
+};
 
 export const ROLES = [
   { role: "treasury", key: "T", node: "Treasury", api: "dev:treasury" },
@@ -146,7 +165,8 @@ export const loopserverContainer = (slot) => (slot === 1 ? "bitcorn-loopserver" 
 export const envFile = (slot, role) => (slot === 1 ? `.env.dev.${role}` : `.env.dev.slot-${slot}.${role}`);
 
 // Slot 1 resolves by id 1 (named bitcorn-dev, not bitcorn-dev-1); slot N by the
-// name bitcorn-dev-N. Either way the node names must be D16's five.
+// name bitcorn-dev-N. Either way the node names must be D16's five, plus any
+// EXTRA_LND node pinned for this slot that the network lists as a lightning node.
 export function resolveNetwork(slot, networksJson) {
   const networks = networksJson?.networks;
   if (!Array.isArray(networks)) throw new Error("networks.json has no networks array");
@@ -159,11 +179,16 @@ export function resolveNetwork(slot, networksJson) {
   const nodes = network.nodes ?? {};
   const all = Object.values(nodes).flat().map((n) => n?.name).sort();
   const bitcoin = (nodes.bitcoin ?? []).map((n) => n?.name);
-  const expected = [BITCOIN_NODE, ...LND_NODE_NAMES].sort();
+  const lightning = (nodes.lightning ?? []).map((n) => n?.name);
+  const extras = Object.keys(EXTRA_LND)
+    .filter((name) => EXTRA_LND[name].slots.includes(slot) && lightning.includes(name))
+    .sort();
+  const expected = [BITCOIN_NODE, ...LND_NODE_NAMES, ...extras].sort();
   if (JSON.stringify(all) !== JSON.stringify(expected) || !bitcoin.includes(BITCOIN_NODE)) {
+    const declared = extras.length > 0 ? ` plus its declared extension [${extras}]` : "";
     throw new Error(
       `slot ${slot}: Polar network ${network.id} (${network.name}) has nodes [${all}], ` +
-      `not the five every slot uses [${expected}]`,
+      `not the five every slot uses${declared} [${expected}]`,
     );
   }
 
@@ -175,7 +200,8 @@ export function resolveNetwork(slot, networksJson) {
     lndGrpcPort[node.name] = node.ports.grpc;
   }
   if (!Number.isInteger(network.id)) throw new Error(`slot ${slot}: networks.json gives no integer network id`);
-  return { id: network.id, name: network.name, lndGrpcPort };
+  if (extras.length === 0) return { id: network.id, name: network.name, lndGrpcPort };
+  return { id: network.id, name: network.name, lndGrpcPort, extras: extras.map((name) => ({ name, grpc: lndGrpcPort[name] })) };
 }
 
 const lndVolume = (home, networkId, node) => `${checkHome(home)}/.polar/networks/${networkId}/volumes/lnd/${node}`;

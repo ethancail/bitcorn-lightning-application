@@ -248,11 +248,21 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       const usd = ctxNum(ctx, "usd_available");
       const next = ctxNum(ctx, "next_buy_usd");
       const n = ctxNum(ctx, "buys_covered");
+      // Screenshot gate 2026-12-16 (S6): "covers 1 of your next buys" read
+      // awkwardly. The alert is raised below 2 buys (LOW_FUNDS_BUYS), so 0 and
+      // 1 are the real counts; the other two branches keep a sentence if the
+      // context is missing or ever larger.
+      const per = n === 0 || n === 1 ? "" : "each ";
+      const covers =
+        n === 0 ? "doesn't cover your next buy"
+        : n === 1 ? "covers only your next buy"
+        : n == null ? "covers fewer than 2 buys"
+        : `covers ${n} buys`;
       return {
         title: `Low funds on ${ex}`,
         message:
           // ⚠ R25: "today's tier" is DRAFT copy (powerlaw-dca).
-          `${fmtUsd2(usd)} USD covers ${n ?? "fewer than 2"} of your next buys (${fmtUsd2(next)} each at today's tier). ` +
+          `${fmtUsd2(usd)} USD ${covers} (${fmtUsd2(next)} ${per}at today's tier). ` +
           // Ethan, 2026-12-14: add-USD wording only; the recurring-ACH advice is dropped.
           `Add USD to your ${ex} account to keep Auto-Buy buying. USDC isn't used for ${ex} buys.`,
         icon,

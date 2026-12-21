@@ -51,7 +51,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
       <div className="panel-body">
         <p style={{ marginTop: 0, marginBottom: 12 }}>
           Paste your Coinbase Developer Platform (CDP) API Key JSON file below. Sign in at{" "}
-          <a
+          <a className="autobuy-link"
             href="https://portal.cdp.coinbase.com"
             target="_blank"
             rel="noopener noreferrer"
@@ -90,13 +90,13 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           style={{ width: "100%", fontFamily: "var(--font-id)", marginBottom: 12, resize: "vertical" }}
         />
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 12 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 12 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <button onClick={connect} disabled={busy || !blob.trim()}>{busy ? "Connecting…" : "Save & Connect"}</button>
-          <a
+          <a className="autobuy-link"
             href="https://docs.cdp.coinbase.com/get-started/authentication/cdp-api-keys"
             target="_blank"
             rel="noopener noreferrer"
@@ -177,7 +177,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
       <div className="panel-header">Coinbase Integration</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -206,7 +206,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
             {holdDuration(status.config?.hold_seconds) ? `${holdDuration(status.config?.hold_seconds)} later` : "later"}.
           </p>
           <ol className="text-dim" style={{ fontSize: "0.8125rem", marginTop: 0, marginBottom: 12, paddingLeft: 20 }}>
-            <li>Sign into <a href="https://coinbase.com" target="_blank" rel="noopener noreferrer">coinbase.com</a> → top-right avatar → <strong>Settings</strong></li>
+            <li>Sign into <a className="autobuy-link" href="https://coinbase.com" target="_blank" rel="noopener noreferrer">coinbase.com</a> → top-right avatar → <strong>Settings</strong></li>
             <li>Open <strong>Privacy &amp; data → Allow list</strong> (or search "allowlist" in Settings)</li>
             <li>Toggle <strong>Allow list</strong> on if it isn't already</li>
             <li>Click <strong>Add address</strong> → asset <strong>Bitcoin (BTC)</strong> → paste the address below → label it (e.g. "BitCorn Lightning Node")</li>
@@ -221,7 +221,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={copyAddress} disabled={!address} style={{ fontSize: "0.8125rem" }}>Copy</button>
-                <a
+                <a className="autobuy-link"
                   href="https://help.coinbase.com/en/coinbase/privacy-and-security/security/allow-list"
                   target="_blank"
                   rel="noopener noreferrer"
@@ -283,7 +283,7 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
       <div className="panel-header">Coinbase Integration</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}

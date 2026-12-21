@@ -38,6 +38,22 @@ export interface ConfirmErrorView {
   retryable: boolean;
   /** True when this should be reported rather than worked around. */
   isBug: boolean;
+  /**
+   * OPT-IN (screenshot gate 2026-12-16, S7b; Ethan's ruling A). Replaces the
+   * dialog's title while the step is failed, so a refused action stops asking
+   * its question ("Buy 2 missed intervals?") above the refusal. Absent → the
+   * summary's title, as every flow had it. Set only through withConfirmView.
+   */
+  heading?: string;
+  /** OPT-IN, as `heading`: "refusal" tints the failure block. Absent → untinted. */
+  tone?: "refusal";
+  /**
+   * OPT-IN, as `heading` (kraken gate follow-up d): hides the summary (its
+   * rows and prose) while the step is failed, for a refusal that placed
+   * nothing, so the dialog stops describing a buy that didn't happen
+   * ("Amount", "One market buy of about $200…"). Absent → the summary stays.
+   */
+  hideSummary?: true;
 }
 
 interface ShapedError {

@@ -5,6 +5,7 @@ import {
   getPeers,
   getChannels,
   getInvoices,
+  getInvoice,
   getForwards,
   getChainBalance,
   getPendingChainBalance,
@@ -23,7 +24,9 @@ import {
   verifyMessage,
   sendToChainAddress,
   getChainFeeRate,
-  updateAlias
+  updateAlias,
+  getPayment,
+  cancelHodlInvoice
 } from "ln-service";
 import crypto from "crypto";
 import fs from "fs";
@@ -36,6 +39,7 @@ import {
   LND_FAST_CALL_TIMEOUT_MS,
   LND_GOSSIP_CALL_TIMEOUT_MS,
   LND_BLOCK_FETCH_TIMEOUT_MS,
+  LND_PEER_DIAL_TIMEOUT_MS,
 } from "./callDeadline";
 
 // LND_DIR / TLS_CERT_PATH live in ./lndPaths.ts so the expiry inspector shares
@@ -324,6 +328,20 @@ export async function getLndInvoices() {
 }
 
 /**
+ * One invoice's state in LND, by payment hash (lightning-tx findings 5, 6): a
+ * pending receive row's late settle, or LND's cancel at expiry. A read, so
+ * bounded; a timeout only means "ask again next tick".
+ */
+export async function getLndInvoice(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndInvoice",
+    () => getInvoice({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/**
  * Gets LND forwarding history (routing revenue).
  *
  * ⚠ THE DEADLINE BOUNDS ONE PAGE, NOT THE OPERATION. syncForwardingHistory()
@@ -418,6 +436,35 @@ export async function closeTreasuryChannel(
 }
 
 /**
+ * A past payment's state in LND, by payment hash (lightning-tx A3/A4): settled,
+ * failed or still pending; rejects [404, 'SentPaymentNotFound'] when LND never
+ * took the payment. A read, so bounded; a timeout only means "ask again later".
+ */
+export async function getLndPayment(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndPayment",
+    () => getPayment({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/**
+ * Cancels an open invoice (lightning-tx A7), before its pending receive row is
+ * deleted, so a deleted request can no longer be paid. Rejects on a settled
+ * invoice. Idempotent in LND (an already-cancelled invoice succeeds), so a
+ * timeout is safe: the delete is refused and can simply be tried again.
+ */
+export async function cancelLndInvoice(paymentHash: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "cancelLndInvoice",
+    () => cancelHodlInvoice({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/**
  * Connects to a peer (optional - Phase 1 requires peer already connected).
  */
 export async function connectToPeer(publicKey: string, socket?: string) {
@@ -426,7 +473,8 @@ export async function connectToPeer(publicKey: string, socket?: string) {
     await withDeadline(
       "connectToPeer",
       () => addPeer({ lnd, public_key: publicKey, socket }),
-      LND_FAST_CALL_TIMEOUT_MS,
+      // A remote dial, not a local read (A5): see LND_PEER_DIAL_TIMEOUT_MS.
+      LND_PEER_DIAL_TIMEOUT_MS,
     );
   }
 }

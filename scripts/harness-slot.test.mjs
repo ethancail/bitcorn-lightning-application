@@ -289,6 +289,17 @@ test("H7 D16: a network whose node names differ from the five is refused, in slo
   assert.throws(() => resolveNetwork(2, { networks: [extra] }), /not the five/);
 });
 
+// D16 as amended by R-76 and R-79: slot 1's network may declare Farmer2 (EXTRA_LND).
+// The refuse case is the undeclared `dave` above.
+test("H7 D16 amended: slot 1's network that declares Farmer2 resolves, with Farmer2's gRPC port in extras", () => {
+  const declared = { ...NET1, nodes: { ...NET1.nodes, lightning: [...NET1.nodes.lightning, lnd("Farmer2", 10008, 8088, 9742)] } };
+  assert.deepEqual(resolveNetwork(1, { networks: [declared] }), {
+    id: 1, name: "bitcorn-dev",
+    lndGrpcPort: { Farmer1: 10004, Treasury: 10005, Merchant1: 10006, "External-Peer-1": 10007, Farmer2: 10008 },
+    extras: [{ name: "Farmer2", grpc: 10008 }],
+  });
+});
+
 // ─── H7, D14, D15: the env files by slot ──────────────────────────────────
 
 test("H7 env files: slot 1 selects today's .env.dev.<role> and injects only R2's host; slot 2 selects .env.dev.slot-2.<role>", () => {

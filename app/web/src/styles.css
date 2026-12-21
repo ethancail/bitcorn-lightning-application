@@ -1141,6 +1141,18 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 .autobuy-filter { font-size: 0.75rem; }
 .coinbase-key-input { font-size: 0.75rem; }
 
+/* Auto-Buy's help links (Kraken and Coinbase cards). Bare <a> drew the
+   browser's default blue in dark mode (screenshot gate 2026-12-16, S5); this
+   is .at-link's underline treatment, scoped to Auto-Buy's own markup. */
+.autobuy-link,
+.autobuy-link:visited {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+}
+.autobuy-link:hover { text-decoration-color: var(--text); }
+
 /* iOS Safari zooms the page when a text field under 16px takes focus, and the
    14px root puts every control under it. On a touch screen, every text-entry
    control is at least 16px, and never smaller than its own size (none is over
@@ -1441,6 +1453,17 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .action-confirm-notice-block { font-size: 0.875rem; }
 .action-confirm-notice-heading { font-weight: 600; color: var(--text); }
 .action-confirm-notice-body { color: var(--text-2); }
+
+/* A refused action's failure block, opt-in (ConfirmErrorView.tone "refusal";
+   screenshot gate 2026-12-16, S7b): the "Not placed" note read as body text.
+   The .alert.warning tint, which each theme defines; no other flow sets it. */
+.action-confirm-refusal {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--yellow);
+  border-radius: var(--radius);
+  background: var(--yellow-glow);
+}
 
 /* The member layout of ActionConfirmModal (slice 5; summary.member): the
    amount big, dollars over sats; one "What it costs" line; "Goes to"; the
@@ -1936,6 +1959,14 @@ div:has(> .action-confirm-input) + .dialog-actions {
 [data-theme="light"] .alert.info     { color: var(--blue); }
 [data-theme="light"] .alert.healthy  { color: var(--green); }
 [data-theme="light"] .alert.orange   { color: var(--orange); }
+/* Screenshot gate 2026-12-16 (item e, Ethan 2026-12-17): in light, an Auto-Buy
+   alert's dimmed title read weaker than the line under it; it is the stronger
+   of the two, as it reads in dark. Light only; other alerts keep .alert-type. */
+[data-theme="light"] .alert.autobuy-alert .alert-type {
+  opacity: 1;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 
 /* Payment section — hardcoded rgba amber → adjusted for light bg */
 [data-theme="light"] .payment-tabs       { border-color: rgba(217,119,6,0.25); }
@@ -2860,6 +2891,57 @@ div:has(> .action-confirm-input) + .dialog-actions {
   border-radius: var(--radius-xs);
   margin: 12px 0;
 }
+/* The Membership panel's skeleton (settings-layout-shift): a bar exactly one
+   line of its parent's text tall, so the skeleton holds the loaded panel's
+   height; the fill is the line's middle, like text. The button's is filled. */
+.sub-skeleton-bar {
+  display: inline-block;
+  max-width: 100%;
+  background: linear-gradient(transparent 22%, var(--border) 22% 78%, transparent 78%);
+  cursor: default;
+}
+/* line-height: a <button>'s UA default, which .btn leaves alone; the span
+   would inherit the body's 1.5 and stand ~4px taller. */
+.btn.sub-skeleton-bar { background: var(--border); line-height: normal; }
+.sub-pill.sub-skeleton-bar { background: var(--border); }
+/* A closed row's summary box (.membership-row > summary), without the summary. */
+.membership-row-skeleton { padding: 12px 4px; font-size: 0.875rem; }
+/* The line .amount-hero .amount-sub takes once the rate is back (1.25rem at
+   .amount's 1.2), held while it loads; -4px cancels .membership-amount's gap,
+   since the sub line sits inside .amount with none. */
+.membership-amount-hold { font-size: 1.25rem; line-height: 1.2; margin-top: -4px; }
+/* HoldSpace: the panel and the invisible skeleton share one grid cell, so the
+   panel stretches to at least the skeleton's height. The margin moves to the
+   slot, where it collapses with its neighbours as .sub-panel's does. */
+.sub-panel-hold { display: grid; margin: 24px 0; }
+.sub-panel-hold > * { grid-area: 1 / 1; }
+.sub-panel-hold .sub-panel { margin: 0; }
+.sub-panel-hold-ghost { visibility: hidden; }
+/* Round 2. SkeletonText: a sentence of the loaded panel's in transparent
+   letters, over a bar per line, so the skeleton's lines wrap where the
+   panel's do at every width. Drawn from data-text, so not in the page's text. */
+.sub-skeleton-text::before {
+  content: attr(data-text);
+  color: transparent;
+  background: linear-gradient(transparent 22%, var(--border) 22% 78%, transparent 78%);
+}
+/* Held: the content and an invisible ruler sentence in one grid cell, so the
+   box is at least the ruler's height at this width. */
+.sub-held { display: grid; }
+.sub-held > * { grid-area: 1 / 1; }
+.sub-held-ruler { visibility: hidden; }
+.sub-held-ruler::before { content: attr(data-text); }
+/* One height for the panel's button, the outline .sub-btn (paid up) and the
+   primary .btn (due, not active) alike, and the skeleton's bar for it. */
+.membership-button { height: 2.1875rem; }
+/* The rate's held line: a faint bar, read as loading. */
+.membership-amount-hold .sub-skeleton-bar { opacity: 0.6; }
+/* An error panel holding the skeleton's height: its message, button and
+   Details row centred in the space under the heading, not left above an
+   empty box. */
+.sub-panel-hold > .sub-panel { display: flex; flex-direction: column; }
+.sub-panel-hold > .sub-panel > .sub-panel-header + * { margin-top: auto; }
+.sub-panel-hold > .sub-panel > :last-child { margin-bottom: auto; }
 
 /* Error detail */
 .sub-error-detail {

@@ -33,7 +33,7 @@ For each candidate, walk the ladder and stop at the first rung that fits:
 
 | Rung | Promote to | When |
 |---|---|---|
-| 1 | A test | The failure is mechanically detectable **and** on a listed guard: money, trust, integrity, protocol or consent-text (`docs/TEST_GUARDS.md`). For those the strongest exit: it fails loudly, forever, unprompted. A copy, colour, CSS or layout lesson never lands here, however testable: it exits as a capture-checklist line (`docs/TEST_GUARDS.md` § Capture checklist). |
+| 1 | A test | The failure is mechanically detectable **and** on a listed guard key: money, trust, integrity, protocol, consent-text, or `logic` for a calculation, decision or parser bug a person would not see by looking (`docs/TEST_GUARDS.md`). For those the strongest exit: it fails loudly, forever, unprompted. A copy, colour, CSS or layout lesson never lands here, however testable: it exits as a capture-checklist line (`docs/TEST_GUARDS.md` § Capture checklist). |
 | 2 | A gate or hook | Detectable, but not as a per-assertion test (a Stop-hook check, a deny rule). |
 | 3 | A line in an existing skill | A recurring judgment call inside a workflow that skill already owns. |
 | 4 | A CLAUDE.md rule | Repo policy rather than workflow judgment. |

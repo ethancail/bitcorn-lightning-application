@@ -53,7 +53,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage } from "./lightning/lnd";
+import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -160,6 +160,7 @@ import {
   getNetworkPayments,
   syncNetworkInvoiceSettlements,
   decodeInvoice,
+  isPaymentOutcomeUnknown,
 } from "./lightning/network-payments";
 import {
   getLiquidityStatus as getMemberLiquidityStatus,
@@ -427,6 +428,19 @@ function applyCorsAndPreflight(
   }
   return false;
 }
+
+// ln-service's channel-open refusals the member's page has words for
+// (lightning 11.1.0 open_channel.js:235-284; lightning-tx finding 2).
+const MEMBER_OPEN_REFUSAL_CODES = new Set([
+  "InsufficientFundsToCreateChannel",
+  "PeerIsNotOnline",
+  "RemotePeerDisconnected",
+  "RemotePeerExited",
+  "WalletNotFullySynced",
+  "RemoteNodeSyncing",
+  "PeerPendingChannelsExceedMaximumAllowable",
+  "UnknownChannelOpenStatus",
+]);
 
 // Per-action confirmation gate + dispatch.
 //
@@ -3034,6 +3048,26 @@ async function dispatchRequest(
               return;
             }
 
+            // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
+            // stream broke mid-payment, so the HTLC may still settle. Recorded
+            // as 'unknown', not 'failed': the attempt still counts toward the
+            // per-minute rate limits, as its failed row did, and nothing that
+            // sums money reads it (those filter on 'succeeded'). 202 so the
+            // caller checks before paying again.
+            if (isPaymentOutcomeUnknown(err)) {
+              insertOutboundPayment({
+                payment_hash: decodedRequest.id,
+                payment_request,
+                destination: decodedRequest.destination,
+                tokens: decodedRequest.tokens,
+                fee: 0,
+                status: "unknown",
+              });
+              res.writeHead(202, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ outcome: "unknown", payment_hash: decodedRequest.id, error: "payment_outcome_unknown" }));
+              return;
+            }
+
             // Persist failed payment (includes rate-limited payments)
             insertOutboundPayment({
               payment_hash: decodedRequest.id,
@@ -3378,6 +3412,32 @@ async function dispatchRequest(
           return;
         }
 
+        // One hub connection per member (lightning-tx finding 1, ruling R1 = b):
+        // refused while one is opening AND once one exists. Read from LND
+        // itself, not lnd_channels, which lags a just-confirmed channel by up
+        // to a sync tick. A failed read refuses: nothing opens unchecked.
+        let hubOpen: "pending" | "exists" | null;
+        try {
+          const [{ pending_channels }, { channels }] = await Promise.all([
+            getLndPendingChannels(),
+            getLndChannels(),
+          ]);
+          hubOpen = pending_channels.some((c) => c.is_opening && c.partner_public_key === hubPubkey)
+            ? "pending"
+            : channels.some((c) => c.partner_public_key === hubPubkey)
+              ? "exists"
+              : null;
+        } catch {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_channel_check_failed" }));
+          return;
+        }
+        if (hubOpen) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: hubOpen === "pending" ? "hub_channel_pending" : "hub_channel_exists" }));
+          return;
+        }
+
         // Connect to peer first if socket address provided
         if (partnerSocket) {
           await connectToPeer(hubPubkey, partnerSocket);
@@ -3405,8 +3465,17 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: FEE_RATE_BELOW_NETWORK_MINIMUM }));
           return;
         }
+        // lightning-tx finding 2: ln-service rejects with [status, code, …],
+        // which has no message, so every refusal read "failed_to_open_channel".
+        // A code the page has words for is sent as it is; the peer dial's
+        // deadline (A5) is its own code.
+        const code = Array.isArray(err) && MEMBER_OPEN_REFUSAL_CODES.has(err[1])
+          ? err[1]
+          : err instanceof Error && err.message.startsWith("ETIMEDOUT: connectToPeer ")
+            ? "peer_dial_timeout"
+            : null;
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "failed_to_open_channel" }));
+        res.end(JSON.stringify({ error: code ?? err?.message ?? "failed_to_open_channel" }));
       }
     });
     return;
@@ -3530,7 +3599,8 @@ async function dispatchRequest(
       return;
     }
     try {
-      const row = db.prepare("SELECT id, status FROM network_payments WHERE id = ?").get(Number(paymentId)) as { id: number; status: string } | undefined;
+      const row = db.prepare("SELECT id, status, direction, payment_hash FROM network_payments WHERE id = ?").get(Number(paymentId)) as
+        { id: number; status: string; direction: string; payment_hash: string } | undefined;
       if (!row) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "payment_not_found" }));
@@ -3540,6 +3610,25 @@ async function dispatchRequest(
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "cannot_delete_succeeded_payment" }));
         return;
+      }
+      // A pending send may still settle: its row is the record of sats that
+      // may have left (lightning-tx A7). It resolves itself on the sync tick.
+      if (row.direction === "send" && row.status === "pending") {
+        res.writeHead(409, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "payment_in_flight" }));
+        return;
+      }
+      // A pending receive's invoice is still payable: cancel it in LND first,
+      // so a deleted request cannot be paid unseen (lightning-tx A7, ruling 4i).
+      // LND refuses to cancel a settled invoice; the row is then kept.
+      if (row.direction === "receive" && row.status === "pending") {
+        try {
+          await cancelLndInvoice(row.payment_hash);
+        } catch {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invoice_not_cancelled" }));
+          return;
+        }
       }
       db.prepare("DELETE FROM network_payments WHERE id = ?").run(row.id);
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -3597,7 +3686,8 @@ async function dispatchRequest(
         }
 
         const result = await payNetworkInvoice(payment_request);
-        res.writeHead(result.ok ? 200 : 402, { "Content-Type": "application/json" });
+        // 202: outcome not known yet, the row stays pending (lightning-tx A3).
+        res.writeHead(result.ok ? 200 : result.outcome === "unknown" ? 202 : 402, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (err: any) {
         // Tier 2 routing-gate denial → HTTP 402 with structured body
@@ -3610,7 +3700,9 @@ async function dispatchRequest(
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
         const isMembership = msg.includes("Active membership required");
-        const code = isRateLimit ? 429 : isMembership ? 403 : 500;
+        // Already paid, or being paid: refused before LND (lightning-tx A2).
+        const isSendRefused = err?.name === "SendRefused";
+        const code = isSendRefused ? 409 : isRateLimit ? 429 : isMembership ? 403 : 500;
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: msg }));
       }

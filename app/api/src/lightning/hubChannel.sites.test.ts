@@ -10,7 +10,8 @@
 //   - GET /api/member/stats (index.ts)
 //   - the payment pin (pay.ts, via payNetworkInvoice → payViaPaymentRequest)
 //   - the pay pre-check's treasury branch and direct-peer branch
-//     (network-payments.ts)
+//     (network-payments.ts), and the pre-check beside a direct channel to the
+//     destination: it tests the hub channel the pin uses (lightning-tx 10)
 //   - the member Loop Out policy (swapPolicy.ts)
 //   - the advisor's classifier (channelClassifier.ts getTreasuryChannel)
 //
@@ -216,5 +217,25 @@ describe("R18(2) — no active hub channel", () => {
     expect(getTreasuryChannel()).toBeNull();
     const r = await checkMemberLoopOutPolicy({ nodePubkey: "02" + "11".repeat(32), amountSat: 300_000, quotedFeeSat: 0 });
     expect(r).toMatchObject({ ok: false, code: "no_treasury_channel" });
+  });
+});
+
+// lightning-tx finding 10: pay.ts pins every payment to the hub channel, so a
+// direct channel to the destination must not decide the pre-check. X is that
+// direct channel, opened by the peer, so its local side is all but empty.
+const X_EMPTY = { id: "600000x1x0", peer: OTHER, cap: 1_000_000, local: 5_000, active: true };
+const X_FULL = { id: "600000x2x0", peer: OTHER, cap: 1_000_000, local: 900_000, active: true };
+const HUB_LOW = { id: "700002x1x0", cap: 1_000_000, local: 50_000, active: true };
+// HUB_LOW spendable = 50,000 − 10,000 = 40,000.
+
+describe("lightning-tx 10 — a direct channel to the destination beside the hub channel", () => {
+  it("permit: an empty direct channel does not block a payment the hub carries; it goes pinned to the hub", async () => {
+    channels(X_EMPTY, L);
+    expect(await pinFor(100_000, OTHER)).toBe(L.id);
+  });
+
+  it("refuse: a full direct channel does not pass a payment the hub cannot carry; nothing reaches LND", async () => {
+    channels(X_FULL, HUB_LOW);
+    expect(await precheckError(100_000, OTHER)).toContain("40,000 sats available on the hub channel");
   });
 });

@@ -152,7 +152,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
             <option value="failed_buy">Failed (buy)</option>
             <option value="failed_withdraw">Failed (withdraw)</option>
           </select>
-          <button onClick={load} disabled={loading} style={{ fontSize: "0.75rem" }}>
+          <button className="btn btn-outline btn-sm" onClick={load} disabled={loading}>
             {loading ? "…" : "Refresh"}
           </button>
         </div>
@@ -191,7 +191,9 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
                     {(() => {
                       const ctx = deliveryLine(r);
                       return ctx ? (
-                        <div className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 2, whiteSpace: "nowrap" }} title={ctx.full}>
+                        // Screenshot gate 2026-12-16 (S4, 390 px): nowrap ran this line
+                        // past the screen edge; it wraps inside the Status column now.
+                        <div className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 2, minWidth: "14em" }} title={ctx.full}>
                           {ctx.text}
                         </div>
                       ) : null;
@@ -226,8 +228,8 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
           {total > 0 ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total}` : "—"}
         </span>
         <div style={{ display: "flex", gap: 6 }}>
-          <button onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} disabled={offset === 0} style={{ fontSize: "0.75rem" }}>‹ Prev</button>
-          <button onClick={() => setOffset(offset + PAGE_SIZE)} disabled={offset + PAGE_SIZE >= total} style={{ fontSize: "0.75rem" }}>Next ›</button>
+          <button onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))} disabled={offset === 0} className="btn btn-outline btn-sm">‹ Prev</button>
+          <button onClick={() => setOffset(offset + PAGE_SIZE)} disabled={offset + PAGE_SIZE >= total} className="btn btn-outline btn-sm">Next ›</button>
         </div>
       </div>
     </div>
@@ -263,5 +265,8 @@ function StatusBadge({ status }: { status: string }) {
     failed_withdraw:         { label: "FAILED",            cls: "badge-red" },
   };
   const s = STYLES[status] ?? { label: status, cls: "badge-muted" };
-  return <span className={`badge ${s.cls}`}>{s.label}</span>;
+  // Kraken gate follow-up c: at 390 px "AWAITING-WITHDRAW" broke at its hyphen.
+  // A badge is one label, so it stays on one line; the table already scrolls
+  // sideways at that width, inside its own overflow box.
+  return <span className={`badge ${s.cls}`} style={{ whiteSpace: "nowrap" }}>{s.label}</span>;
 }

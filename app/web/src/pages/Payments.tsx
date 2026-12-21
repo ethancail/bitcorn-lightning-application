@@ -219,7 +219,9 @@ function RequestPaymentForm({
   const [roomToReceive, setRoomToReceive] = useState<number | null>(null);
   const [channelCapacity, setChannelCapacity] = useState<number | null>(null);
 
-  useEffect(() => {
+  // Read on mount and again on each reset, so a new request after a paid one
+  // sees the room that payment used up.
+  const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
         if (s.treasury_channel) {
@@ -229,6 +231,10 @@ function RequestPaymentForm({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadRoom();
+  }, [loadRoom]);
 
   const sats = Number(amount) || 0;
   const usdPreview =
@@ -290,6 +296,7 @@ function RequestPaymentForm({
     setAmount("");
     setMemo("");
     setCopied(false);
+    loadRoom();
   };
 
   if (invoice) {
@@ -465,8 +472,14 @@ function PayInvoiceForm({
   onPaid: () => void;
 }) {
   const [bolt11, setBolt11] = useState("");
-  const [decoded, setDecoded] = useState<DecodedInvoice | null>(null);
+  // The decoded invoice carries the exact string it was decoded from, so what
+  // the preview and the confirmation show is tied to what gets paid (A1).
+  const [decoded, setDecoded] = useState<(DecodedInvoice & { request: string }) | null>(null);
   const [decoding, setDecoding] = useState(false);
+  // Every edit bumps this; a decode answer for an older text is dropped.
+  const decodeSeq = useRef(0);
+  // The request the open confirmation shows — the only one handlePay may send.
+  const shownRequest = useRef<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [result, setResult] = useState<PaymentResult | null>(null);
   const [error, setError] = useState("");
@@ -479,7 +492,9 @@ function PayInvoiceForm({
   const [roomToSend, setRoomToSend] = useState<number | null>(null);
   const [channelCapacity, setChannelCapacity] = useState<number | null>(null);
 
-  useEffect(() => {
+  // Read on mount, after each pay attempt and on each reset, so the next
+  // payment is gated by the room the last one left.
+  const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
         if (s.treasury_channel) {
@@ -491,25 +506,35 @@ function PayInvoiceForm({
   }, []);
 
   useEffect(() => {
+    loadRoom();
+  }, [loadRoom]);
+
+  useEffect(() => {
     const trimmed = bolt11.trim();
+    const seq = ++decodeSeq.current;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    // The old preview no longer describes the text box: clear it at once, so
+    // Confirm & Pay is disabled until this text's own decode arrives.
+    setDecoded(null);
     if (!trimmed || trimmed.length < 20) {
-      setDecoded(null);
+      setDecoding(false);
       setError("");
       return;
     }
     setDecoding(true);
     setError("");
 
-    if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
       try {
         const d = await api.decodeInvoice(trimmed);
-        setDecoded(d);
+        if (seq !== decodeSeq.current) return;
+        setDecoded({ ...d, request: trimmed });
       } catch (err: any) {
+        if (seq !== decodeSeq.current) return;
         setDecoded(null);
         setError(err.message || "Invalid invoice");
       } finally {
-        setDecoding(false);
+        if (seq === decodeSeq.current) setDecoding(false);
       }
     }, 300);
   }, [bolt11]);
@@ -521,6 +546,7 @@ function PayInvoiceForm({
 
   const openPayConfirm = () => {
     if (!decoded) return;
+    shownRequest.current = decoded.request;
     confirm.open(
       summarizePayInvoice({
         amountSats: decoded.tokens,
@@ -532,15 +558,22 @@ function PayInvoiceForm({
   };
 
   const handlePay = async () => {
-    if (!decoded) return;
+    // Pay only the request the confirmation showed, and only while the text
+    // box still holds it (A1). Thrown, so the modal shows it; nothing is sent.
+    const shown = shownRequest.current;
+    if (!shown || bolt11.trim() !== shown) {
+      throw new Error("The payment request changed after it was shown. Nothing was sent.");
+    }
     setPaying(true);
     setError("");
     setDeniedPayload(null);
     setResult(null);
     try {
-      const res = await api.payNetworkInvoice(bolt11.trim());
+      const res = await api.payNetworkInvoice(shown);
       setResult(res);
       if (res.ok) onPaid();
+      // An unknown outcome is a pending row in the history: show it there too.
+      if (res.outcome === "unknown") onPaid();
     } catch (err: any) {
       // A confirmation failure is RETHROWN so the modal renders it — the
       // operator is looking at the modal, and a 409 in particular needs the
@@ -555,8 +588,12 @@ function PayInvoiceForm({
       } else {
         setError(err.message || "Payment failed");
       }
+      // A failed payment, or a lost answer, may still have written a row:
+      // reload the history so it shows without a remount.
+      onPaid();
     } finally {
       setPaying(false);
+      loadRoom();
     }
   };
 
@@ -566,7 +603,26 @@ function PayInvoiceForm({
     setResult(null);
     setError("");
     setDeniedPayload(null);
+    loadRoom();
   };
+
+  // Approved copy (Ethan, 2026-12-17, lightning-tx ruling 2): the node lost
+  // contact mid-payment, so it is neither sent nor failed yet.
+  if (result && result.outcome === "unknown") {
+    return (
+      <div className="payment-result">
+        <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: 8 }}>
+          Payment not confirmed yet
+        </div>
+        <div className="text-dim">
+          Your node lost contact with this payment while it was on its way. It may still complete. Check Payment History before paying again.
+        </div>
+        <button className="btn btn-outline" onClick={handleReset} style={{ marginTop: 16 }}>
+          New Payment
+        </button>
+      </div>
+    );
+  }
 
   if (result) {
     return (
@@ -838,7 +894,9 @@ function PaymentDetail({
     }
   };
 
-  const canDelete = p.status !== "succeeded";
+  // Not a succeeded row (an audit record), and not a pending send: it may
+  // still settle, and the server refuses it (lightning-tx A7).
+  const canDelete = p.status !== "succeeded" && !(p.direction === "send" && p.status === "pending");
 
   const dirLabel = p.direction === "send" ? "Sent" : "Received";
   const dirGlyph = p.direction === "send" ? "↑" : "↓";
@@ -945,7 +1003,7 @@ function PaymentDetail({
         </>
       )}
 
-      {/* Delete button for failed/pending sent payments */}
+      {/* Delete button for failed sent payments */}
       {p.direction === "send" && canDelete && (
         <button className="btn btn-danger" onClick={handleDelete} disabled={deleting} style={{ marginTop: 4 }}>
           {deleting ? "Deleting..." : "Delete"}

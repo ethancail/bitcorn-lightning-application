@@ -5,10 +5,13 @@
 //       node scripts/polar-preflight.mjs --repair   (opt-in, see below)
 //       HARNESS_SLOT=2 node scripts/polar-preflight.mjs   (a slot other than 1)
 //
-// SLOT: HARNESS_SLOT, default 1, as in scripts/harness-slot.mjs. Slot 1 is
-// Polar network 1 and its output is unchanged. Slot N is the network named
-// bitcorn-dev-N in ~/.polar/networks/networks.json, and prints a `slot` line
-// first; a slot that does not resolve is CANNOT-LOOK for every check. The
+// SLOT: HARNESS_SLOT, default 1, as in scripts/harness-slot.mjs. Every slot
+// resolves its network from ~/.polar/networks/networks.json through
+// resolveNetwork. Slot 1 is network 1 (id 1) and prints no `slot` line, so with
+// a network 1 that declares no extension its output is what it was before slot 1
+// read the file. Slot N is the network named bitcorn-dev-N, and prints a `slot`
+// line first. A slot that does not resolve, slot 1 included (2026-12-18: an
+// unreadable networks.json fails closed), is CANNOT-LOOK for every check. The
 // Polar-GUI check stays host-wide in every slot (D10): with several networks on
 // one host, a running Polar can rewrite any of their compose files.
 //
@@ -58,10 +61,26 @@
 // did look). A re-check it cannot read is CANNOT-LOOK, beside the repair's FAIL.
 //
 // EXPECTED SET: pinned from ~/.polar/networks/1/docker-compose.yml, and the same
-// five nodes, under the slot's network id, in every slot (D16). No pubkey is
-// pinned; each node's comes from its own getinfo at run time. Peers and channels
-// compare as sets as well as counts: a right count made of the wrong members is
-// a FAIL.
+// five nodes, under the slot's network id, in every slot (D16), plus any
+// extension LND the slot's network declares (D16 as amended by R-76 and R-79:
+// EXTRA_LND in scripts/harness-slot.mjs pins the names and slots; today only
+// Farmer2, on slot 1's network). A declared extension joins the `containers`
+// set and gets a synced-to-chain line, and --repair's mining rule counts it with
+// the other LNDs. It is never a spoke: Treasury's expected peers and channels
+// stay the three. Each declared extension gets one more check, after
+// treasury-channels (EXTENSION below). An extension container the network does
+// not declare is `unexpected`, a FAIL, as any other extra container is. No pubkey
+// is pinned; each node's comes from its own getinfo at run time. Peers and
+// channels compare as sets as well as counts: a right count made of the wrong
+// members is a FAIL.
+//
+// EXTENSION (R-76, R-79): extension:Farmer2, report-only under --repair too,
+// PASSes only when all hold: Farmer2 has no open channel (listchannels) and no
+// pending one (pendingchannels: opening, closing, force-closing); Farmer2 is not
+// a Treasury peer; Farmer1's active channels are exactly {Treasury,
+// External-Peer-1}; and on the External-Peer-1 channel Farmer1 is not the
+// initiator (External-Peer-1 opened it). That is network 1's baseline for the
+// lightning-tx Polar gates (docs/dev-setup.md, "Network 1's extension").
 //
 // EXEC USERS: `-u bitcoin` because cookie auth only works as that user (root
 // gets "Could not locate RPC credentials"), `-u lnd` so lncli finds its files.
@@ -114,10 +133,13 @@ import { BITCOIN_NODE, LND_NODE_NAMES, dataDir, parseSlot, preflightLockRefusal,
 import { NVMRC_PATH, checkNodeVersion } from "./node-version-check.mjs";
 
 // The expected set for one Polar network, by its id. Container names embed the
-// id (polar-n<id>-<Node>); the node names are D16's five in every slot.
-export function preflightTargets(networkId) {
+// id (polar-n<id>-<Node>); the node names are D16's five in every slot, then the
+// extension LNDs the network declares (`extras`, names from resolveNetwork),
+// marked `extra` so spokes() leaves them out.
+export function preflightTargets(networkId, extras = []) {
   const prefix = `polar-n${networkId}-`;
-  const lndNodes = LND_NODE_NAMES.map((name) => ({ name, container: `${prefix}${name}`, host: name }));
+  const node = (name, extra) => ({ name, container: `${prefix}${name}`, host: name, ...(extra ? { extra: true } : {}) });
+  const lndNodes = [...LND_NODE_NAMES.map((name) => node(name, false)), ...extras.map((name) => node(name, true))];
   const treasury = `${prefix}Treasury`;
   const backend = `${prefix}${BITCOIN_NODE}`;
   return {
@@ -125,13 +147,14 @@ export function preflightTargets(networkId) {
     backend,
     treasury,
     lndNodes,
+    extras: [...extras],
     containers: [backend, ...lndNodes.map((n) => n.container)],
     treasuryNode: lndNodes.find((n) => n.container === treasury),
     composePath: path.join(os.homedir(), ".polar", "networks", String(networkId), "docker-compose.yml"),
   };
 }
 
-// Slot 1, network 1: today's set, still exported under its old names.
+// Slot 1, network 1, with no extension declared: still exported under its old names.
 const SLOT1 = preflightTargets(1);
 export const LND_NODES = SLOT1.lndNodes;
 export const CONTAINERS = SLOT1.containers;
@@ -300,6 +323,26 @@ async function readChannels(docker, t) {
   const what = "listchannels";
   const output = await readJson(docker, lndArgs(t.treasuryNode, "listchannels", "--active_only"), what);
   return list(output, "channels", what).map((c) => field(c, "remote_pubkey", "string", what));
+}
+
+// Any node's channels, with who opened each. activeOnly false lists every open
+// channel, active or not.
+async function readNodeChannels(docker, node, activeOnly) {
+  const what = `${node.name} listchannels`;
+  const args = activeOnly ? lndArgs(node, "listchannels", "--active_only") : lndArgs(node, "listchannels");
+  return list(await readJson(docker, args, what), "channels", what).map((c) => ({
+    remote: field(c, "remote_pubkey", "string", what),
+    initiator: field(c, "initiator", "boolean", what),
+  }));
+}
+
+// Channels opening, closing or force-closing. lncli prints every list, empty
+// ones too (EmitUnpopulated); pending_closing_channels is deprecated and not read.
+const PENDING_LISTS = ["pending_open_channels", "waiting_close_channels", "pending_force_closing_channels"];
+async function readPendingCount(docker, node) {
+  const what = `${node.name} pendingchannels`;
+  const output = await readJson(docker, lndArgs(node, "pendingchannels"), what);
+  return PENDING_LISTS.reduce((sum, key) => sum + list(output, key, what).length, 0);
 }
 
 // No arguments: every UTXO, confirmed or not (lncli's default min 0, max MaxInt32).
@@ -506,31 +549,28 @@ export async function runPreflight({
     return { exitCode };
   };
 
-  const blocked = [
+  const blockedChecks = (lndNames, extras) => [
     "containers", "polar-not-running", "compose-restart-policy", "bitcoind-settings", "restart-counts-steady", "bitcoind",
-    ...LND_NODE_NAMES.map((n) => `synced-to-chain:${n}`),
-    "treasury-peers", "treasury-channels", "deposit-utxos-unledgered",
+    ...lndNames.map((n) => `synced-to-chain:${n}`),
+    "treasury-peers", "treasury-channels", ...extras.map((n) => `extension:${n}`), "deposit-utxos-unledgered",
   ];
 
-  // HARNESS_SLOT picks the Polar network (H10). Slot 1 is network 1 and reads
-  // nothing, printing no slot line, so its output is today's. Slot N resolves
-  // bitcorn-dev-N from networks.json; a slot that cannot resolve looks at nothing.
+  // HARNESS_SLOT picks the Polar network (H10), resolved from networks.json in
+  // every slot. Slot 1 is network 1 and prints no slot line; slot N is
+  // bitcorn-dev-N. A slot that cannot resolve, slot 1 included, looks at nothing.
   let t;
   let slot;
   try {
     slot = parseSlot(env.HARNESS_SLOT);
-    if (slot === 1) {
-      t = SLOT1;
-    } else {
-      const network = resolveNetwork(slot, await readNetworks());
-      t = preflightTargets(network.id);
-      report("PASS", "slot", `slot=${slot} network=${network.id} name=${network.name}`);
-    }
+    const network = resolveNetwork(slot, await readNetworks());
+    t = preflightTargets(network.id, (network.extras ?? []).map((e) => e.name));
+    if (slot !== 1) report("PASS", "slot", `slot=${slot} network=${network.id} name=${network.name}`);
   } catch (error) {
     report("CANNOT-LOOK", "slot", oneLine(error.message));
-    for (const name of ["docker-endpoint", ...blocked]) report("CANNOT-LOOK", name, "blocked-by=slot");
+    for (const name of ["docker-endpoint", ...blockedChecks(LND_NODE_NAMES, [])]) report("CANNOT-LOOK", name, "blocked-by=slot");
     return finish();
   }
+  const blocked = blockedChecks(t.lndNodes.map((n) => n.name), t.extras);
 
   const endpoint = await attempt(() => readEndpoint(docker, env));
   if (endpoint.reason !== undefined) {
@@ -549,6 +589,7 @@ export async function runPreflight({
   const nodes = await checkLnds({ docker, sleep, report, running, chain, repair, t });
   const peersRepaired = await checkPeers({ docker, report, running, nodes, repair, t });
   await checkChannels({ docker, sleep, report, running, nodes, peersRepaired, t });
+  for (const extra of t.extras) await EXTENSION_CHECKS[extra]({ docker, report, running, nodes, t });
   await checkDepositUtxos({ docker, sqlite, copyFile, tmpdir, sleep, report, running, t, slot, home });
   return finish();
 }
@@ -720,8 +761,10 @@ async function mineAndRecheck({ docker, sleep, report, running, before, t }) {
   return nodes;
 }
 
+// The three nodes Treasury must peer and have a channel with. A declared
+// extension node is never one of them.
 function spokes(nodes, running, t) {
-  const others = nodes.filter((n) => n.container !== t.treasury);
+  const others = nodes.filter((n) => n.container !== t.treasury && !n.extra);
   const blocked = others.filter((n) => !n.info).map((n) => n.name);
   if (!running.has(t.treasury)) return { blockedBy: "blocked-by=containers" };
   if (blocked.length > 0) return { blockedBy: `blocked-by=getinfo:${blocked}` };
@@ -799,6 +842,42 @@ async function checkChannels({ docker, sleep, report, running, nodes, peersRepai
   const result = compareSets(expected, channels.value);
   report(result.ok ? "PASS" : "FAIL", name, describeSets(result, others, channels.value));
 }
+
+// R-76, R-79: network 1's extension baseline. See EXTENSION above. Report-only.
+async function checkFarmer2Extension({ docker, report, running, nodes, t }) {
+  const name = "extension:Farmer2";
+  const byName = (n) => nodes.find((node) => node.name === n);
+  const [farmer2, farmer1, treasury, ep1] = ["Farmer2", "Farmer1", "Treasury", "External-Peer-1"].map(byName);
+  const needed = [farmer2, farmer1, treasury, ep1];
+  if (needed.some((n) => !running.has(n.container))) return report("CANNOT-LOOK", name, "blocked-by=containers");
+  const unread = needed.filter((n) => !n.info).map((n) => n.name);
+  if (unread.length > 0) return report("CANNOT-LOOK", name, `blocked-by=getinfo:${unread}`);
+
+  const observed = await attempt(async () => ({
+    open: (await readNodeChannels(docker, farmer2, false)).length,
+    pending: await readPendingCount(docker, farmer2),
+    treasuryPeers: await readPeers(docker, t),
+    farmer1: await readNodeChannels(docker, farmer1, true),
+  }));
+  if (observed.reason !== undefined) return report("CANNOT-LOOK", name, observed.reason);
+
+  const { open, pending, treasuryPeers, farmer1: channels } = observed.value;
+  const peered = treasuryPeers.includes(farmer2.info.pubkey);
+  const sets = compareSets([treasury.info.pubkey, ep1.info.pubkey], channels.map((c) => c.remote));
+  const ep1Channel = channels.find((c) => c.remote === ep1.info.pubkey);
+  const openedBy = !ep1Channel ? "none" : ep1Channel.initiator ? "Farmer1" : "External-Peer-1";
+  const nameOf = (key) => nodes.find((n) => n.info?.pubkey === key)?.name ?? key;
+  const value =
+    `farmer2-open=${open} farmer2-pending=${pending} farmer2-treasury-peer=${peered ? "yes" : "no"} ` +
+    `farmer1-active=${channels.length} missing=[${sets.missing.map(nameOf)}] unexpected=[${sets.unexpected.map(nameOf)}] ` +
+    `ep1-channel-opened-by=${openedBy}`;
+  const ok = open === 0 && pending === 0 && !peered && sets.ok && openedBy === "External-Peer-1";
+  report(ok ? "PASS" : "FAIL", name, value);
+}
+
+// One check per EXTRA_LND name (scripts/harness-slot.mjs). A declared name with
+// no entry here is a bug in this script, and throws.
+const EXTENSION_CHECKS = { Farmer2: checkFarmer2Extension };
 
 // dev-safety R6: report-only, under --repair too, and non-blocking: a count is
 // WARN, which resolveExit ignores. See TREASURY DB above.

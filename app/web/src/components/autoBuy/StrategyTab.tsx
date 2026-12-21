@@ -260,7 +260,9 @@ function MissedBuysBlock({
   onRefresh: () => Promise<unknown>;
 }) {
   const confirm = useActionConfirm();
-  const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  // "refusal": the two refusals whose modal view is tinted amber (ruling A);
+  // the toast under it takes the same tone (screenshot gate, Ethan 2026-12-17).
+  const [toast, setToast] = useState<{ kind: "success" | "error" | "refusal"; message: string } | null>(null);
 
   const n = missed?.intervals ?? 0;
   const dates = missed ? `${fmtSlotDate(missed.oldest_slot)} and ${fmtSlotDate(missed.newest_slot)}` : "";
@@ -293,7 +295,7 @@ function MissedBuysBlock({
       <div className="panel-header">Missed buys</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : toast.kind === "refusal" ? "warning" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -367,7 +369,7 @@ function MissedBuysBlock({
             const cls = classifyConfirmError(err);
             const body = (err as { body?: Parameters<typeof catchUpRefusalMessage>[0] })?.body ?? null;
             setToast({
-              kind: "error",
+              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" ? "refusal" : "error",
               // A confirmation-gate failure with no route-level code is the
               // gate's own refusal — render its classified detail rather than
               // a frame carrying a code the member cannot act on.
@@ -379,12 +381,17 @@ function MissedBuysBlock({
             // thing, not "The action failed" over the bare code. "Try again"
             // stays: a retry reuses the same cl_ord_id, so it cannot buy twice.
             if (body?.error === "order_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), retryable: true, isBug: false });
+              // Screenshot gate 2026-12-16, ruling A: the modal stops asking
+              // "Buy N missed intervals?" over this, and the block is tinted.
+              // The two headings: Ethan, 2026-12-16 ("3 recs").
+              throw withConfirmView(err, { kind: "other", ...outcomeUnknownCopy(exchange), heading: "Buy not confirmed yet", tone: "refusal", retryable: true, isBug: false });
             }
             // Screenshot gate 2026-12-16: refused while an earlier buy is held.
             // No "Try again": an immediate retry is refused the same way.
+            // Follow-up d: nothing was placed, so the Amount row and the
+            // "One market buy…" line are hidden under this refusal.
             if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), retryable: false, isBug: false });
+              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
             }
             throw err;
           }
@@ -505,7 +512,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
       <div className="panel-header">Strategy</div>
       <div className="panel-body">
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", marginBottom: 16 }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ marginBottom: 16 }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
@@ -637,7 +644,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
           </div>
         </div>
         {toast && (
-          <div className="alert" style={{ background: toast.kind === "success" ? "var(--green)" : "var(--red)", color: "var(--bg)", margin: "0 16px 16px" }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ margin: "0 16px 16px" }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}

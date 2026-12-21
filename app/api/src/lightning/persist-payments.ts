@@ -6,7 +6,8 @@ export interface OutboundPayment {
   destination?: string | null;
   tokens: number;
   fee: number;
-  status: "succeeded" | "failed";
+  /** "unknown": /api/pay's payment whose outcome LND had not reported (lightning-tx A3). */
+  status: "succeeded" | "failed" | "unknown";
 }
 
 export function insertOutboundPayment(payment: OutboundPayment) {

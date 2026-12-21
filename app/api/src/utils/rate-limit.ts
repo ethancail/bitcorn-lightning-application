@@ -23,6 +23,20 @@ export function assertRateLimit(tokens: number): void {
     throw new Error(`Rate limit exceeded: payment amount ${tokens} exceeds maximum ${MAX_SINGLE_PAYMENT} sats`);
   }
 
+  // Sends still in flight (lightning-tx A6). payments_outbound is written only
+  // once a payment ends, so without these every concurrent payment read the
+  // same empty window and all passed. payNetworkInvoice runs this check and
+  // inserts its own pending row with no await between, so a second concurrent
+  // call sees the first. A row leaves 'pending' as its payments_outbound row
+  // is written, so nothing is counted twice.
+  const inFlight = db.prepare(`
+    SELECT COUNT(*) AS count, COALESCE(SUM(amount_sats), 0) AS total
+    FROM network_payments
+    WHERE direction = 'send' AND status = 'pending' AND created_at > ?
+  `);
+  const inFlightLastMinute = inFlight.get(oneMinuteAgo) as { count: number; total: number };
+  const inFlightLastHour = inFlight.get(oneHourAgo) as { count: number; total: number };
+
   // Count all payment attempts in last minute (prevents brute force)
   const txCountLastMinute = db
     .prepare(`
@@ -32,8 +46,9 @@ export function assertRateLimit(tokens: number): void {
     `)
     .get(oneMinuteAgo) as { count: number };
 
-  if (txCountLastMinute.count >= MAX_TX_PER_MINUTE) {
-    throw new Error(`Rate limit exceeded: ${txCountLastMinute.count} payments in last minute (max: ${MAX_TX_PER_MINUTE})`);
+  const txCount = txCountLastMinute.count + inFlightLastMinute.count;
+  if (txCount >= MAX_TX_PER_MINUTE) {
+    throw new Error(`Rate limit exceeded: ${txCount} payments in last minute (max: ${MAX_TX_PER_MINUTE})`);
   }
 
   // Sum all payment attempts in last minute (prevents spam)
@@ -45,12 +60,12 @@ export function assertRateLimit(tokens: number): void {
     `)
     .get(oneMinuteAgo) as { total: number };
 
-  const totalSatsThisMinute = (satsLastMinute.total ?? 0) + tokens;
+  const totalSatsThisMinute = (satsLastMinute.total ?? 0) + inFlightLastMinute.total + tokens;
   if (totalSatsThisMinute > MAX_SATS_PER_MINUTE) {
     throw new Error(`Rate limit exceeded: ${totalSatsThisMinute} sats in last minute (max: ${MAX_SATS_PER_MINUTE})`);
   }
 
-  // Sum only succeeded payments in last hour (protects liquidity)
+  // Sum succeeded payments, and those in flight, in last hour (protects liquidity)
   const satsLastHour = db
     .prepare(`
       SELECT COALESCE(SUM(tokens), 0) as total
@@ -59,7 +74,7 @@ export function assertRateLimit(tokens: number): void {
     `)
     .get(oneHourAgo) as { total: number };
 
-  const totalSatsThisHour = (satsLastHour.total ?? 0) + tokens;
+  const totalSatsThisHour = (satsLastHour.total ?? 0) + inFlightLastHour.total + tokens;
   if (totalSatsThisHour > MAX_SATS_PER_HOUR) {
     throw new Error(`Rate limit exceeded: ${totalSatsThisHour} sats in last hour (max: ${MAX_SATS_PER_HOUR})`);
   }

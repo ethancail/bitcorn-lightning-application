@@ -44,7 +44,7 @@ describe("the three Kraken-only alert types", () => {
     const s = summarizeAlert(alert("AUTOBUY_LOW_FUNDS", { ...K, usd_available: 150, next_buy_usd: 100, buys_covered: 1 }));
     expect(s.title).toBe("Low funds on Kraken");
     expect(s.message).toBe(
-      "$150.00 USD covers 1 of your next buys ($100.00 each at today's tier). Add USD to your Kraken account to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
+      "$150.00 USD covers only your next buy ($100.00 at today's tier). Add USD to your Kraken account to keep Auto-Buy buying. USDC isn't used for Kraken buys.",
     );
   });
 });
