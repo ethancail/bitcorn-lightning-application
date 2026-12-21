@@ -73,7 +73,10 @@ Cloudflare automatically creates a CNAME record on the DNS side pointing `treasu
 
 #### 5. Restrict the public hostname to the three member paths (required)
 
-**Do not skip this step.** The tunnel publishes the whole API, and port 3101 has no caller authentication: on the treasury it serves the admin, contact, payment and Loop Out routes to anyone who can reach it. Members call exactly three paths through the tunnel, so the public hostname must answer those three and nothing else. The rule lives only in the Cloudflare dashboard — no repo, config file or container carries it — so a new, recreated or renamed tunnel hostname is exposed until you add it.
+**Do not skip this step.** The tunnel forwards every path to the API, and port 3101 has no caller authentication. Members call exactly three paths through the tunnel, so the public hostname must answer those three and nothing else. Two layers hold that:
+
+- **The app, the source of truth.** The API refuses anything else that arrives by a public name with `421 {"error":"host_not_served"}` (`PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`; `docs/API.md` § Requests by a public name). It needs no setup and covers a new or renamed hostname at once. It is in every release after v1.18.50; on an older one, the rule below is the only layer.
+- **This Cloudflare rule, its mirror.** It stops the same requests at the edge, before they reach the node. It lives only in the Cloudflare dashboard — no repo, config file or container carries it — so a new, recreated or renamed tunnel hostname lacks it until you add it. When the app's list changes, change the rule to match, never the other way round.
 
 In the Cloudflare dashboard, for your zone:
 
@@ -135,11 +138,11 @@ curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/st
 
 # 3. Every other path is blocked at the edge.
 curl -s -o /dev/null -w '%{http_code}\n' https://treasury.<your-domain>/api/admin/members
-# expect 403 (a Cloudflare block page). A 200 means the rule is missing or names the wrong hostname: fix step 5 before going on.
+# expect 403 (a Cloudflare block page). 421 {"error":"host_not_served"} means the app refused it and the rule is missing or names the wrong hostname: fix step 5 before going on. A 200 means neither layer stopped it: stop the tunnel (docker compose stop cloudflared) and report it.
 
 # 4. A dot-segment path does not slip past the rule.
 curl -s -w '\n%{http_code}\n' --path-as-is https://treasury.<your-domain>/api/network/payments/../../subscription/status
-# expect 403 from the edge, or 400 {"error":"ambiguous_path"} from the app. A 200 with a JSON list is the treasury's payment ledger: stop and report it.
+# expect 403 from the edge, or 421 {"error":"host_not_served"} from the app. A 200 with a JSON list is the treasury's payment ledger: stop and report it.
 ```
 
 The Worker's `api_url` still points at the *old* URL (whatever it is currently serving — likely your previous Phase 1 ephemeral URL or a tailnet-private IP); that's expected and will be fixed in step 9.
@@ -244,7 +247,9 @@ curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/st
 curl -s -o /dev/null -w '%{http_code}\n' https://treasury.<your-domain>/api/admin/members
 ```
 
-The first answering `401` with the app's JSON `{"error":"missing",...}` confirms the full path from public internet → Cloudflare edge → tunnel → treasury API works. The second answering `403` confirms the step 5 path rule still stands; a `200` there means the rule is gone or no longer matches the hostname — re-add it before anything else.
+The first answering `401` with the app's JSON `{"error":"missing",...}` confirms the full path from public internet → Cloudflare edge → tunnel → treasury API works. The second answering `403` confirms the step 5 path rule still stands; a `421` means the rule is gone or no longer matches the hostname and only the app's own check is refusing — re-add the rule. A `200` means neither layer is refusing: stop the tunnel first.
+
+Any other path, `/health` included, answers `403` or `421` through the tunnel. An uptime check on the public hostname must use `/api/subscription/status` and expect `401`.
 
 #### Common failure signatures
 
@@ -327,7 +332,7 @@ This is the bug Phase 4 was designed to fix. If you're seeing it after a v1.16.0
    ```
    curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/status
    ```
-   Should return `401` with the app's JSON `{"error":"missing",...}`. A Cloudflare `403` block page here means the step 5 rule does not list `/api/subscription/status` exactly; anything else, check tunnel health (above).
+   Should return `401` with the app's JSON `{"error":"missing",...}`. A Cloudflare `403` block page here means the step 5 rule does not list `/api/subscription/status` exactly; a `421` means the app's own list does not (`PUBLIC_NAME_ROUTES`); anything else, check tunnel health (above).
 
 3. **Are members getting the new URL on token refresh?** Check a member's `tokenRefresh` logs. The HTTP request should go to `https://treasury.<your-domain>`, not to the old URL. If members are still hitting the old URL, their cached `api_url` hasn't refreshed yet — wait ~12 hours (the natural refresh cadence) or force-refresh via the panel's "Refresh now" button.
 
@@ -394,7 +399,7 @@ Per-deployment tunnels keep failures isolated — a problem with one treasury do
 These items are explicitly out of scope for the v1.16.0 runbook:
 
 - **Operators without a Cloudflare-managed domain.** Continue running the Phase 1 ephemeral `trycloudflare.com` URL manually as before; Phase 4 is not available without a managed domain.
-- **Cloudflare Access** (per-request auth on top of the tunnel). Not configured: members' nodes call the treasury with no Access credential. This is why step 5's path rule is required: Bitcorn's JWTs authenticate the three member paths only, and every other route on port 3101 has no caller authentication.
+- **Cloudflare Access** (per-request auth on top of the tunnel). Not configured: members' nodes call the treasury with no Access credential. This is why the app and step 5's rule both limit the public hostname to three paths: Bitcorn's JWTs authenticate the three member paths only, and every other route on port 3101 has no caller authentication.
 - **Tunnel-credential rotation automation.** Manual operator action only — see "TUNNEL_TOKEN ended up in a git commit" above for the procedure when rotation is actually needed.
 - **Sync-state visibility in the admin UI.** Continuous Worker-sync-status display is Stage 5b scope; until then, the cloudflared logs and the Cloudflare dashboard are the diagnostic surfaces.
 
@@ -425,5 +430,7 @@ curl -sS -X POST http://localhost:3101/api/treasury/rebalance/loop-out/auto \
 Two `curl` habits now fail: `curl -X POST <url>` alone sends no Content-Type, and `curl -d '…' <url>` alone sends `application/x-www-form-urlencoded`. Add the header to both.
 
 **Cross-site browser writes are refused** with **403 `{"error":"cross_site_refused"}`**: a write whose `Origin` header names anything other than a private address, `localhost` or a `.local` name. `curl` and server-to-server calls send no `Origin` and are unaffected; so is the dashboard, which is served from a private address. If the dashboard's writes start failing with 403 after you reach it through a new hostname (for example a Tailscale MagicDNS `*.ts.net` name), that hostname is not private — use the node's IP or `umbrel.local` instead. Writes from such a hostname already failed the CORS preflight before this change.
+
+**By such a hostname, reads are refused too**, in every release after v1.18.50: anything but the three member paths, asked for by a name that is not an IP address, `localhost` or `.local`, gets **421 `{"error":"host_not_served"}`**. That includes `curl` from a script. Use the node's IP or `umbrel.local`.
 
 Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for private origins.

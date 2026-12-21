@@ -586,6 +586,22 @@ harmless. **Prevents:** someone using `latest` to identify or deploy "the curren
 release". It is "the most recent published build, from whichever ref
 produced it", which is a different thing.
 
+### A new member-facing route goes in two lists
+A route that members' nodes call on the treasury arrives through its public tunnel,
+where two lists each let three routes through and refuse the rest:
+
+1. **In the app, the source of truth:** `PUBLIC_NAME_ROUTES` in
+   `app/api/src/index.ts`. Add the method and path in the PR that adds the route.
+   Missing: the treasury answers members **421 `host_not_served`**.
+2. **In Cloudflare, the mirror:** the `treasury-3101-allowlist` rule
+   ([operator-runbook.md](operator-runbook.md), step 5). Ethan adds the path in the
+   dashboard; no repo or CI carries it. Missing: members get Cloudflare's **403**.
+
+Update both before the release that makes members call the route. Every Polar and
+dev caller uses `localhost`, so neither list is exercised there: a missing entry
+shows only on the live tunnel. Only a route that authenticates its caller itself
+belongs on the lists; no Daybreak CMS path is ever added.
+
 ### `exports.sh` fails silently, and there is no built-in detection
 
 The entire body of `bitcorn-lightning-node/exports.sh` sits inside:
