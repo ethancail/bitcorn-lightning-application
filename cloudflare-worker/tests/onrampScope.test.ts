@@ -109,3 +109,41 @@ describe("POST / (Coinbase Onramp) — reachable without a current membership", 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
+
+// Catches: the Base route selling another asset or network, or sending it
+// somewhere other than the address it was given. Its scope gate is in
+// baseScope.test.ts; the bitcoin request is pinned by expectReachedOnramp above.
+describe("POST /base/onramp-session: USDC or ETH, on Base only", () => {
+  const WALLET = "0x" + "a1".repeat(20);
+
+  async function post(body: unknown): Promise<Response> {
+    const req = new Request("https://w/base/onramp-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return worker.fetch(withAuth(req, await signer.token("full")), makeEnv(), {} as any);
+  }
+
+  it.each(["USDC", "ETH"])("permits %s: Coinbase is asked for that asset on Base, to that address", async (asset) => {
+    // A network named in the request changes nothing.
+    const res = await post({ address: WALLET, asset, blockchains: ["ethereum"] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ sessionToken: MOCK_SESSION_TOKEN });
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(String(url)).toBe(COINBASE_TOKEN_URL);
+    expect(JSON.parse(String(init.body))).toEqual({
+      addresses: [{ address: WALLET, blockchains: ["base"] }],
+      assets: [asset],
+    });
+  });
+
+  it.each([
+    ["another asset", { address: WALLET, asset: "BTC" }],
+    ["no asset", { address: WALLET }],
+    ["a bitcoin address", { address: ADDRESS, asset: "USDC" }],
+  ])("refuses %s, and never reaches Coinbase", async (_name, body) => {
+    expect((await post(body)).status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
