@@ -70,6 +70,7 @@ import { getMemberCosts } from "./api/member-costs";
 import { readLocalCertExpiry } from "./lightning/readCertExpiry";
 import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
 import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
+import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
 import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
@@ -570,7 +571,14 @@ async function dispatchRequest(
     try {
       const data = getNodeInfo();
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data ?? {}));
+      res.end(JSON.stringify({
+        ...(data ?? {}),
+        // app-update-notice B2 (appRelease.ts): this node's release, null on a
+        // local build; and the newer release's version when there is one, else
+        // null. Settings shows both, in both shells.
+        app_version: ENV.appVersion,
+        app_update_version: newerAppRelease(ENV.appVersion, getLatestAppRelease()),
+      }));
     } catch {
       res.writeHead(500);
       res.end(JSON.stringify({ error: "failed_to_fetch_node" }));
@@ -3332,6 +3340,10 @@ async function dispatchRequest(
         // minimum, else null. From the sync loop's in-memory read, so it needs
         // no LND this request (lightning/lndVersion.ts).
         node_update_notice: nodeUpdateNoticeText(getLndVersion()),
+        // app-update-notice B2: the dashboard's "newer BitCorn Lightning" body
+        // when the Worker reports a newer release than this node runs, else
+        // null. In memory, read every 12 h (appRelease.ts).
+        app_update_notice: appUpdateNoticeText(ENV.appVersion, getLatestAppRelease()),
         treasury_channel: treasuryChannel
           ? {
               channel_id: treasuryChannel.channel_id,
@@ -5309,6 +5321,9 @@ function main(): void {
     // full-scope; members mint full (current tier) or payment (any other
     // subscriber tier — prepay or any lapsed state).
     startTokenRefreshScheduler();
+    // app-update-notice B2: the newest release from the Worker's public
+    // /app-release, at boot and every 12 h, held in memory (appRelease.ts).
+    startAppReleaseCheck();
     // Subscription auto-pay scheduler — member-node-local renewal. Runs on all
     // nodes but acts only on members; observes the member's own tier with the
     // browser closed and fires pay-from-node when a member who opted in is
