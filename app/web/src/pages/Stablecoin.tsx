@@ -59,6 +59,9 @@ export default function Stablecoin() {
   const [errorDetail, setErrorDetail] = useState<string | undefined>();
   const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [showSendForm, setShowSendForm] = useState(false);
+  // P9: the send form starts open for a member with a wallet and no
+  // settlements yet, decided once, on the history's first load.
+  const sendFormDecidedRef = useRef(false);
 
   // Local node identity (member pubkey is the localStorage key namespace for
   // the Pending store, per architectural decision-1). Read on every poll until
@@ -358,6 +361,11 @@ export default function Stablecoin() {
               // No Send button in the empty state while gated: the Send panel
               // it opens is hidden then, so the button did nothing.
               onSendClick={gateNotice.render ? undefined : () => setShowSendForm(true)}
+              onFirstLoad={(total) => {
+                if (sendFormDecidedRef.current) return;
+                sendFormDecidedRef.current = true;
+                if (total === 0 && !gateNotice.render) setShowSendForm(true);
+              }}
             />
           </div>
         </section>
