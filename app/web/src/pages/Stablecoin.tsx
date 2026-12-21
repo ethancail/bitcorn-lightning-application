@@ -42,7 +42,7 @@ import StaleBanner from "../stablecoin/components/StaleBanner";
 import SettlementForm from "../stablecoin/components/SettlementForm";
 import SettlementHistoryList from "../stablecoin/components/SettlementHistoryList";
 import WalletRegistrationPanel from "../stablecoin/components/WalletRegistrationPanel";
-import { basescanAddressUrl } from "../stablecoin/contract";
+import { basescanAddressUrl, formatFeeRatePct } from "../stablecoin/contract";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -306,6 +306,7 @@ export default function Stablecoin() {
                 contractState={contractState}
                 cursor={cursor}
                 memberPubkey={memberPubkey}
+                registeredWalletAddress={walletStatus!.wallet_address!}
                 subscriptionStatus={subStatus}
                 disabled={offline}
                 onSubmitted={() => void fetchAll()}
@@ -360,7 +361,7 @@ export default function Stablecoin() {
               <div>
                 <div className="stablecoin-label">FEE RATE</div>
                 <div className="stablecoin-contract-value">
-                  {(contractState.current_fee_bps / 100).toFixed(1)}%
+                  {formatFeeRatePct(contractState.current_fee_bps)}%
                   <span className="stablecoin-fee-rate"> ({contractState.current_fee_bps} bps)</span>
                 </div>
               </div>

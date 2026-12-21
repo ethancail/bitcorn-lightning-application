@@ -75,6 +75,23 @@ export function formatUsdc(units: bigint): string {
   return `${whole.toString()}.${fracStr}`;
 }
 
+/**
+ * Exact USDC rendering for figures a member agrees to before sending: at least
+ * 2 decimals, up to all 6, never rounded or truncated. formatUsdc's 2-decimal
+ * truncation shows a 0.0025 USDC fee as "0.00", which reads as free.
+ */
+export function formatUsdcExact(units: bigint): string {
+  const divisor = 10n ** BigInt(USDC_DECIMALS);
+  const whole = units / divisor;
+  const frac = (units % divisor).toString().padStart(USDC_DECIMALS, "0").replace(/0+$/, "");
+  return `${whole.toString()}.${frac.padEnd(2, "0")}`;
+}
+
+/** A fee rate in basis points as a percent, to the basis point: 25 → "0.25", 30 → "0.3". */
+export function formatFeeRatePct(feeBps: number): string {
+  return (feeBps / 100).toFixed(2).replace(/\.?0+$/, "") || "0";
+}
+
 export function basescanTxUrl(chainId: number, txHash: string): string {
   const base = chainId === 8453
     ? "https://basescan.org"

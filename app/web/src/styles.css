@@ -3614,6 +3614,13 @@ div:has(> .action-confirm-input) + .dialog-actions {
   font-size: 0.8125rem;
 }
 
+/* Who bears the fee, under the preview line. */
+.stablecoin-fee-split {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
 .stablecoin-fee-compact {
   font-family: var(--mono);
   font-size: 0.75rem;

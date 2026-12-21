@@ -53,6 +53,7 @@ function validInput(over: Partial<SubmitGuardInput> = {}): SubmitGuardInput {
   return {
     subscriptionStatus: status("current"),
     walletAddress: "0x" + "4".repeat(40),
+    registeredWalletAddress: "0x" + "4".repeat(40),
     usdcAddress: USDC,
     routerAddress: ROUTER,
     isPaused: false,
@@ -171,6 +172,7 @@ describe("validateSettlementSubmit — guard ORDER", () => {
     const result = validateSettlementSubmit({
       subscriptionStatus: status("prepay"),
       walletAddress: undefined,
+      registeredWalletAddress: null,
       usdcAddress: undefined,
       routerAddress: undefined,
       isPaused: true,
@@ -274,5 +276,30 @@ describe("validateSettlementSubmit — derived values on success", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.amountUnits).toBe(1n);
+  });
+});
+
+// The connected account must be the SIWE-linked wallet. A send from another
+// account moves real USDC from it, and /settlements (which lists only the
+// linked wallet's settlements) never shows it, so it sits in Pending forever
+// and invites a second send from the linked account.
+describe("validateSettlementSubmit — the connected account is the linked wallet", () => {
+  const LINKED = "0x" + "ab".repeat(20);
+
+  it("refuses a connected account that is not the linked wallet, naming the one to select", () => {
+    const result = validateSettlementSubmit(
+      validInput({ walletAddress: "0x" + "cd".repeat(20), registeredWalletAddress: LINKED }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.message).toContain("0xabab…abab");
+    expect(result).not.toHaveProperty("amountUnits");
+  });
+
+  it("permits the linked wallet whatever the address's letter case", () => {
+    const result = validateSettlementSubmit(
+      validInput({ walletAddress: LINKED.toUpperCase().replace("0X", "0x"), registeredWalletAddress: LINKED }),
+    );
+    expect(result.ok).toBe(true);
   });
 });

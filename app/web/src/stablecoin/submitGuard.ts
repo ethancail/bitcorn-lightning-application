@@ -59,6 +59,10 @@ export type SubmitGuardResult =
     }
   | { ok: false; message: string };
 
+function shortAddress(addr: string): string {
+  return addr.length < 12 ? addr : `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
 export function isAddressLike(s: string): s is `0x${string}` {
   return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
 }
@@ -76,6 +80,14 @@ export interface SubmitGuardInput {
    */
   subscriptionStatus: SubscriptionStatus | null;
   walletAddress: string | undefined;
+  /**
+   * The wallet this member linked by SIWE (GET /api/stablecoin/wallet). The
+   * connected account must be this one: /settlements lists only the linked
+   * wallet's settlements, so a send from any other account never leaves
+   * Pending, and the member may send again from the right one. `null` (no
+   * linked wallet known) refuses: the form is only shown to a member with one.
+   */
+  registeredWalletAddress: string | null;
   usdcAddress: string | undefined;
   routerAddress: string | undefined;
   isPaused: boolean;
@@ -116,6 +128,7 @@ export interface SubmitGuardInput {
  * inserted at the top:
  *   0. entitlement   ← new
  *   1. wallet connected
+ *   1a. the connected account is the linked wallet
  *   2. USDC address configured for the chain
  *   3. router address known (contract state cached)
  *   4. contract not paused
@@ -143,6 +156,18 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   }
   if (!input.walletAddress) {
     return { ok: false, message: "Connect a wallet first." };
+  }
+  if (!input.registeredWalletAddress) {
+    return { ok: false, message: "Link a wallet on this page before sending." };
+  }
+  if (input.walletAddress.toLowerCase() !== input.registeredWalletAddress.toLowerCase()) {
+    return {
+      ok: false,
+      message:
+        `Your wallet is set to account ${shortAddress(input.walletAddress)}, not your linked ` +
+        `wallet. Select account ${shortAddress(input.registeredWalletAddress)} in your wallet, ` +
+        `then send again. Nothing was sent.`,
+    };
   }
   if (!input.usdcAddress) {
     return {
