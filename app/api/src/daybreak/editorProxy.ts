@@ -20,9 +20,9 @@
 //   4. Save and publish: `Content-Type: application/json` is REQUIRED, else
 //      415 unsupported_content_type before the body is read (CSRF hardening:
 //      a JSON POST cannot be sent cross-site without a CORS preflight).
-//      Then the body is CAPPED here. Exempt routes skip the gate's
-//      1 MiB buffering, and /api/valuation/manual's uncapped read is not the
-//      precedent. A declared Content-Length over the cap is refused unread.
+//      Then the body is CAPPED here, at 32 KiB, below the 1 MiB that
+//      handleRequest caps every mutation at before dispatch. A declared
+//      Content-Length over the cap is refused unread.
 //   5. The Worker call, with `Authorization: Bearer <secret>` and nothing from
 //      the caller: no User-Agent, address, cookie or other header is forwarded,
 //      so no author is recorded (R1). The body goes through byte-for-byte; the

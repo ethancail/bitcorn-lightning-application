@@ -141,6 +141,9 @@
     "app/api/src/index.crossSite.test.ts": [
       "app/api/src/index.ts"
     ],
+    "app/api/src/index.memberRefusesTreasury.test.ts": [
+      "app/api/src/index.ts"
+    ],
     "app/api/src/lightning/bypassSites.test.ts": [
       "app/api/src/**"
     ],

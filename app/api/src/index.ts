@@ -388,6 +388,15 @@ function refuseCrossSiteMutation(
   return null;
 }
 
+// True when the request path (before any `?`) holds a `.` or `..` segment, an
+// encoded slash, dot or backslash, or a raw backslash: a path an edge that
+// normalizes would read as a different route than dispatch does.
+function isAmbiguousPath(url: string): boolean {
+  const path = url.split("?")[0];
+  if (/%2e|%2f|%5c|\\/i.test(path)) return true;
+  return path.split("/").some((segment) => segment === "." || segment === "..");
+}
+
 // CORS, split out of the request handler so the confirmation gate can run
 // AFTER the headers are set. That ordering is load-bearing: a 400/409 from the
 // gate is a response the dashboard has to be able to READ, and without
@@ -457,6 +466,20 @@ export async function handleRequest(
   const method = req.method ?? "";
   const url = req.url ?? "";
 
+  // AMBIGUOUS PATHS ARE REFUSED, reads included. Dispatch matches the raw
+  // req.url by prefix and never normalizes it, while Cloudflare's WAF rule that
+  // keeps the treasury's routes off its public tunnel matches the NORMALIZED
+  // path. So `/api/network/payments/../../subscription/status` passed the edge
+  // as an allowlisted path and returned the payment ledger here (security swarm
+  // 2026-12-21, routes-1). No legitimate caller sends a `.` or `..` segment, an
+  // encoded slash or dot, or a backslash (which the edge turns into a slash).
+  // Only the path is checked; the query string is the route's own business.
+  if (isAmbiguousPath(url)) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "ambiguous_path" }));
+    return;
+  }
+
   // Reads pass through untouched — no buffering, no classification.
   if (method === "GET" || method === "HEAD") return dispatchRequest(req, res);
 
@@ -494,13 +517,14 @@ export async function handleRequest(
     return;
   }
 
-  if (verdict === "exempt") return dispatchRequest(req, res);
-
-  const route = findConfirmedRoute(method, url)!;
-
-  // The gate needs the body, and the body is a stream read once — so buffer it
-  // here and hand dispatch a stand-in that replays it. Only confirmed routes
-  // are buffered; every other path keeps the original request object.
+  // ONE BODY CAP FOR EVERY MUTATION. The body is a stream read once, so buffer
+  // it here, through readRawBody's 1 MiB cap (413 on excess), and hand dispatch
+  // a stand-in that replays it. Exempt routes are buffered too: their handlers
+  // read with `body += chunk` and no limit of their own, so an unauthenticated
+  // POST of a few hundred MB crashed the process — the treasury's included,
+  // through its public tunnel (security swarm 2026-12-21, inputs-1). The
+  // largest legitimate body is the Daybreak editor's, capped at 32 KiB by its
+  // own proxy; no route takes an upload or an import.
   let raw: Buffer;
   try {
     raw = await readRawBody(req);
@@ -509,6 +533,10 @@ export async function handleRequest(
     res.end(JSON.stringify({ error: "body_too_large" }));
     return;
   }
+
+  if (verdict === "exempt") return dispatchRequest(withReplayableBody(req, raw), res);
+
+  const route = findConfirmedRoute(method, url)!;
 
   let parsedBody: unknown = null;
   if (raw.length > 0) {
@@ -693,8 +721,14 @@ async function dispatchRequest(
 
   // ── Subscription rail (Stage 2: detection) ─────────────────────────
   // Treasury-only: operator acknowledges the first-run gate. Idempotent.
-  // After ack, kicks off a one-shot backfill that allocates grandfathered
-  // subscription rows + addresses for every existing peer in lnd_channels.
+  // The acknowledgement that first sets the flag kicks off the one-shot
+  // backfill that grandfathers every existing in-scope peer in lnd_channels.
+  // A repeat acknowledgement returns the stored timestamp with backfill null
+  // and grants nothing: the route has no caller check, so re-running the
+  // backfill on every POST let anyone grandfather a row-less peer as
+  // 'current' with a founding credit (security swarm 2026-12-21,
+  // membership-01). Members that appear after the ack start in prepay via
+  // the detector's per-tick discovery.
   if (req.method === "POST" && req.url === "/api/admin/subscription/acknowledge-first-run") {
     const node = getNodeInfo();
     try { assertTreasury(node?.node_role); } catch (err: any) {
@@ -703,8 +737,8 @@ async function dispatchRequest(
       return;
     }
     try {
-      const { acknowledged_at } = acknowledgeFirstRun();
-      const summary = await backfillExistingMembers();
+      const { acknowledged_at, first } = acknowledgeFirstRun();
+      const summary = first ? await backfillExistingMembers() : null;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ acknowledged_at, backfill: summary }));
     } catch (err: any) {

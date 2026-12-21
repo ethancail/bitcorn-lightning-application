@@ -405,19 +405,17 @@ describe("test 79: the proxy caps the body itself", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     });
 
-    it(`FORBIDS (${route}): a declared Content-Length over the cap is refused UNREAD`, async () => {
-      let touched = false;
-      const stream = new Readable({
-        read() {
-          touched = true;
-          this.destroy(new Error("this body must never be read"));
-        },
-      });
+    // Since security swarm 2026-12-21 (inputs-1) handleRequest reads every
+    // mutation's body once, capped at 1 MiB, before dispatch, so no handler
+    // sees an unread stream any more. What stays the proxy's own is the
+    // declared-length check: a conforming body under the cap that DECLARES more
+    // is refused on the declaration, before the proxy reads it, and the Worker
+    // is not called. Without the check the body would fit and be forwarded.
+    it(`FORBIDS (${route}): a declared Content-Length over the cap is refused on the declaration`, async () => {
       workerReturns(200, okFor(route));
-      const out = await send(route, { stream, headers: { "content-length": String(CAP + 1) } });
+      const out = await send(route, { body: bodyFor(route), headers: { "content-length": String(CAP + 1) } });
       expect(out.status).toBe(413);
       expect(out.body).toEqual({ error: "body_too_large" });
-      expect(touched, "the stream was read").toBe(false);
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   }

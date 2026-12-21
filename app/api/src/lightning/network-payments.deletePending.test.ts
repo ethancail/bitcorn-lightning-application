@@ -13,6 +13,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { PassThrough } from "stream";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pay-delete-"));
@@ -51,10 +52,11 @@ function row(direction: "send" | "receive", status: string): { id: number; hash:
 async function del(id: number): Promise<{ status: number; body: any }> {
   let status = 0;
   let body = "";
-  const req: any = {
-    method: "DELETE", url: `/api/network/payments/${id}`, headers: { "content-type": "application/json" },
-    on() { return req; },
-  };
+  // A real request is a stream that ends: handleRequest reads every mutation's
+  // body once, capped, before dispatch (security swarm 2026-12-21, inputs-1).
+  const req: any = new PassThrough();
+  Object.assign(req, { method: "DELETE", url: `/api/network/payments/${id}`, headers: { "content-type": "application/json" } });
+  req.end();
   const res: any = {
     setHeader() {},
     writeHead(s: number) { status = s; return res; },
