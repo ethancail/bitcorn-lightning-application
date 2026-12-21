@@ -810,6 +810,28 @@ that section's query, not from here.
 production on 2026-07-16. Worker *configuration* is set with `wrangler secret put`,
 which needs no deploy — keep it that way so deploy day never requires one.
 
+**One ordering does connect them:** the in-app update notice (below) needs the
+Worker's `GET /app-release`. Deploy the Worker before the first release that carries
+it. A node on that release against an older Worker gets a 404, reads it as "nothing
+to say", and shows its version on Settings with no notice until the Worker is deployed.
+
+### The in-app update notice follows `main`, after a 2-hour hold
+
+From the release that carries it (app-update-notice B2), every node shows its
+version on Settings, and a member's dashboard says "A newer BitCorn Lightning is
+available" when one is out. "Out" means the Worker's `/app-release` reports it: the
+`version:` line of `bitcorn-lightning-node/umbrel-app.yml` on `main`, once the Worker
+has seen it there for **2 hours**. The hold exists because Step 2.5 tags the release
+before Step 3 builds the images: a red build leaves `main` naming a version with no
+images, and a member sent to it fails at 0%. Step 3a's check fits inside the hold;
+if a build is red, fix it (or revert the bump on `main`) within those 2 hours, or
+the notice starts sending members to the missing images. The hold counts from the
+Worker's first read that saw the version, never from the merge, so it is never
+shorter than 2 hours. The Worker reads `main` at most every 30 min, and only when a
+node asks; each node asks every 12 h. So a member sees the notice no sooner than 2
+hours after the merge, and with nodes asking through the day, usually within about
+14½. Details: `docs/API.md` § App release.
+
 Worker specifics: `docs/COINBASE_INTEGRATION.md`.
 
 ### Mainnet stablecoin-rail cutover

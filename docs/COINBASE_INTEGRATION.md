@@ -37,6 +37,7 @@ Fund Node button (browser)
 | GET | `/fees` | Public (no token): projected mempool blocks from mempool.space's fixed path `/api/v1/fees/mempool-blocks`, as `{ fetched_at, blocks }` (`fetched_at` is the original fetch's ISO time). Cached 5 min in KV; last-good kept 30 min. `X-Fee-Source`: `live` / `cache` / `fallback` / `none` (`none` body: `{ fetched_at: null, blocks: null }`). Valid = an array, possibly empty, whose used blocks (indexes 0, 2, 5, or the last present) carry a finite positive `medianFee`; an invalid response never overwrites last-good. The upstream fetch times out after 4 s. A failed, timed-out or invalid fetch sets a 5-min backoff key, so mempool.space is fetched at most once per window even while it is down. Read by the API's `GET /api/fee-estimates` |
 | GET | `/recommended-peers` | Curated external peer list |
 | GET | `/treasury-info` | Treasury node connection info (member auto-connect) |
+| GET | `/app-release` | Public (no token): the newest BitCorn Lightning release, `{ version }`, read from `main`'s `bitcorn-lightning-node/umbrel-app.yml` at most once per 30 min and reported only after it has been on `main` for 2 hours; `null` when unknown. Read by every node's API for the update notice (`docs/API.md` § App release) |
 | GET | `/valuation/current` | Latest composite Z-score + zone |
 | GET | `/valuation/history` | Daily composite history series |
 | GET | `/valuation/inputs` | Per-input snapshot map |
