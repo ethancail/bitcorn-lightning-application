@@ -61,6 +61,17 @@ export function isRailGated(status: SubscriptionStatus | null): boolean {
 }
 
 /**
+ * Whether the Stablecoin nav entry (and the dashboard's "Link your Base wallet"
+ * card) is hidden. A `prepay` member sees both: linking a wallet moves no money
+ * and is local, so they can do it while the membership payment confirms.
+ * Sending stays gated (isRailGated, the submit guard and the Worker).
+ */
+export function isStablecoinEntryHidden(status: SubscriptionStatus | null): boolean {
+  const access = railAccessFor(status);
+  return access.kind === "gated" && access.tier !== "prepay";
+}
+
+/**
  * BannerSeverity → the `.sub-alert-*` variant the stablecoin page's own banners
  * use. Deliberately a separate row set from ALERT_VARIANT_CLASS in
  * subscriptionBanner.ts: that maps to the DASHBOARD's `.alert` family, while
@@ -127,7 +138,8 @@ export function railGateNoticeFor(status: SubscriptionStatus | null): RailGateNo
       headline: "Stablecoin settlements need an active membership",
       body:
         "Activate your BitCorn membership to use USDC settlements. " +
-        "Your USDC is untouched and still yours.",
+        "Your USDC is untouched and still yours. " +
+        "You can link your Base wallet below while your payment confirms.",
     };
   }
   return {

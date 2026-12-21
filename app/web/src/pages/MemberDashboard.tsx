@@ -11,6 +11,7 @@ import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
 import type { ExchangeRate, MemberCosts, SwapLimits } from "../api/client";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import MemberSubscriptionBanner from "../components/MemberSubscriptionBanner";
+import LinkWalletCard from "../stablecoin/components/LinkWalletCard";
 import { subscriptionBannerSlot } from "../components/subscriptionBannerSlot";
 import {
   useSubscriptionStatus,
@@ -278,6 +279,10 @@ export default function MemberDashboard() {
     <div className="dash">
       <div className="dash-notices dash-notices-top">
         {subSlot === "top" && subBanner}
+
+        {/* P3: link the Base wallet from here, before or during the membership
+            payment's confirmation. Hidden once a wallet is linked. */}
+        <LinkWalletCard subStatus={subStatus} />
 
         {/* Cert-expiry arc: the farmer's own node telling them its TLS
             certificate is running out.
