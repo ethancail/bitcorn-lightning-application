@@ -213,6 +213,28 @@ describe("item A — the acceptor's refusal, read out of ln-service's array erro
   });
 });
 
+// lightning-tx low gates, L1: a wallet that cannot fund the open is the member
+// asking for more than the node holds (ln-service rejects it as
+// [400, 'InsufficientFundsToCreateChannel', …], open_channel.js), not a fault.
+describe("refusal status — a wallet-short open is 422; a peer's state stays 500", () => {
+  it("refuses with 422: InsufficientFundsToCreateChannel, the body unchanged", async () => {
+    m.status = statusWith(true);
+    m.openRejectsWith = [400, "InsufficientFundsToCreateChannel", { err: { details: "not enough witness outputs to create funding transaction" } }];
+    const r = await open();
+    expect(m.openCalls).toBe(1);
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ error: "InsufficientFundsToCreateChannel" });
+  });
+
+  it("keeps 500: PeerIsNotOnline is the hub's state, not the member's request", async () => {
+    m.status = statusWith(true);
+    m.openRejectsWith = [503, "PeerIsNotOnline"];
+    const r = await open();
+    expect(r.status).toBe(500);
+    expect(r.body).toEqual({ error: "PeerIsNotOnline" });
+  });
+});
+
 // lightning-tx finding 1, ruling R1 = (b): one hub connection per member. The
 // route reads LND itself, so a channel that confirmed before the sync tick wrote
 // it to lnd_channels still counts — the one window LND's own per-peer pending

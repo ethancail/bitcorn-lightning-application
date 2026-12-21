@@ -3486,7 +3486,11 @@ async function dispatchRequest(
           : err instanceof Error && err.message.startsWith("ETIMEDOUT: connectToPeer ")
             ? "peer_dial_timeout"
             : null;
-        res.writeHead(500, { "Content-Type": "application/json" });
+        // The wallet cannot fund this open: the member asked for more than the
+        // node holds, which ln-service itself classes as the caller's (400), so
+        // 422, not a fault. The other codes are the peer's or the node's state.
+        const status = code === "InsufficientFundsToCreateChannel" ? 422 : 500;
+        res.writeHead(status, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: code ?? err?.message ?? "failed_to_open_channel" }));
       }
     });
@@ -3711,10 +3715,13 @@ async function dispatchRequest(
         }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
-        const isMembership = msg.includes("Active membership required");
+        // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
+        const isMembership = msg.includes("Node is not authorized to participate in Bitcorn network");
         // Already paid, or being paid: refused before LND (lightning-tx A2).
         const isSendRefused = err?.name === "SendRefused";
-        const code = isSendRefused ? 409 : isRateLimit ? 429 : isMembership ? 403 : 500;
+        // More than the channel can carry: refused before LND, so not a fault.
+        const isOverRoom = err?.name === "SendExceedsRoom";
+        const code = isSendRefused ? 409 : isOverRoom ? 422 : isRateLimit ? 429 : isMembership ? 403 : 500;
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: msg }));
       }
