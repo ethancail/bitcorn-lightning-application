@@ -53,6 +53,11 @@ export function switchButtonLabel(targetChainId: number): string {
   return `Switch to ${chainName(targetChainId)}`;
 }
 
+/** The label while the wallet's switch prompt is open. */
+export function switchPromptLabel(targetChainId: number, walletName: string): string {
+  return `Approve the switch to ${chainName(targetChainId)} in ${walletName}…`;
+}
+
 /**
  * The wallet's current chain, asked of the wallet itself. Undefined when no
  * wallet is connected or neither source answers.
@@ -72,8 +77,10 @@ export async function readWalletChainId(config: Config): Promise<number | undefi
 export type EnsureChainResult =
   /** The wallet reports the target chain. */
   | { kind: "on_chain" }
-  /** The wallet reports another chain after the switch was tried: stop. */
-  | { kind: "wrong_chain"; walletChainId: number }
+  /** The wallet reports another chain after the switch was tried: stop.
+   *  `switchError` is the attempt's error, if it threw, so the page can say
+   *  why (a refusal, or a request already waiting in the wallet). */
+  | { kind: "wrong_chain"; walletChainId: number; switchError?: unknown }
   /** The wallet's chain could not be read after the attempt. `switchError` is
    *  the attempt's error, if it threw. */
   | { kind: "unknown"; switchError?: unknown };
@@ -87,15 +94,21 @@ export async function ensureWalletOnChain({
   targetChainId,
   readChainId,
   switchChain,
+  onSwitching,
 }: {
   targetChainId: number;
   readChainId: () => Promise<number | undefined>;
   switchChain: (chainId: number) => Promise<unknown>;
+  /** Called just before the switch request goes to the wallet, and only then,
+   *  so the page's "approve the switch" label never shows for a wallet that
+   *  is already on the target chain. */
+  onSwitching?: () => void;
 }): Promise<EnsureChainResult> {
   const before = await readChainId();
   if (before === targetChainId) return { kind: "on_chain" };
 
   let switchError: unknown;
+  onSwitching?.();
   try {
     await switchChain(targetChainId);
   } catch (err) {
@@ -106,7 +119,11 @@ export async function ensureWalletOnChain({
   // whether the attempt threw.
   const after = await readChainId();
   if (after === targetChainId) return { kind: "on_chain" };
-  if (after !== undefined) return { kind: "wrong_chain", walletChainId: after };
+  if (after !== undefined) {
+    return switchError === undefined
+      ? { kind: "wrong_chain", walletChainId: after }
+      : { kind: "wrong_chain", walletChainId: after, switchError };
+  }
   return switchError === undefined ? { kind: "unknown" } : { kind: "unknown", switchError };
 }
 

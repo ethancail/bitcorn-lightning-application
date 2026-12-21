@@ -1,7 +1,8 @@
 // guards: money
 // The settlement send path's money rules (settleFlow.ts): one run at a time, no
-// wallet prompt for an unfunded send, and no settle sent (or shown as sent)
-// when it would revert. One refuse and one permit case per rule.
+// wallet prompt for an unfunded send, no settle sent (or shown as sent) when it
+// would revert, and a settle the page stopped waiting on is never lost or
+// doubled. One refuse and one permit case per rule.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -12,12 +13,13 @@ import { BaseError, ContractFunctionRevertedError, parseAbi } from "viem";
 import {
   SETTLE_GAS_FLOOR,
   createSettleRunner,
+  type SettlePromptState,
   type SettleCalls,
   type SettleRequest,
 } from "./settleFlow";
 import type { EnsureChainResult } from "./walletChain";
 
-const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base" };
+const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base", walletName: "MetaMask" };
 const APPROVE_HASH = ("0x" + "a".repeat(64)) as `0x${string}`;
 const SETTLE_HASH = ("0x" + "b".repeat(64)) as `0x${string}`;
 
@@ -144,5 +146,68 @@ describe("no settle that would revert", () => {
     });
     expect(await createSettleRunner().run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
     expect(c.settle).toHaveBeenCalledWith(SETTLE_GAS_FLOOR);
+  });
+});
+
+describe("a settle the page stopped waiting on", () => {
+  /** A settle prompt that stays open until the test answers it. */
+  function parkedSettle() {
+    let answer!: { confirm: (h: `0x${string}`) => void; reject: () => void };
+    const settle = vi.fn(
+      (): Promise<`0x${string}`> =>
+        new Promise((resolve, reject) => {
+          answer = { confirm: resolve, reject: () => reject(new Error("User rejected the request.")) };
+        }),
+    );
+    return { settle, answer: () => answer };
+  }
+
+  it("permits: the member confirms in the wallet after Cancel, and the settle is still recorded", async () => {
+    const prompt: SettlePromptState = { open: false };
+    const runner = createSettleRunner(prompt);
+    const parked = parkedSettle();
+    const c = calls({ settle: parked.settle });
+    const run = runner.run(REQ, c);
+    await vi.waitFor(() => expect(parked.settle).toHaveBeenCalled());
+    runner.cancel();
+    expect((await run).kind).toBe("abandoned");
+    expect(c.onSettleSent).not.toHaveBeenCalled();
+    parked.answer().confirm(SETTLE_HASH); // the late answer
+    await vi.waitFor(() => expect(c.onSettleSent).toHaveBeenCalledWith(SETTLE_HASH));
+  });
+
+  it("refuses: no second settle prompt while the abandoned one is still open in the wallet", async () => {
+    const prompt: SettlePromptState = { open: false };
+    const parked = parkedSettle();
+    const first = createSettleRunner(prompt);
+    const c = calls({ settle: parked.settle });
+    const run = first.run(REQ, c);
+    await vi.waitFor(() => expect(parked.settle).toHaveBeenCalled());
+    first.cancel();
+    await run;
+    // A new form (a new runner) on the same page, same prompt state.
+    const again = calls();
+    const out = await createSettleRunner(prompt).run(REQ, again);
+    expect(out.kind).toBe("refused");
+    expect(again.ensureChain).not.toHaveBeenCalled();
+    expect(again.settle).not.toHaveBeenCalled();
+    // Once the wallet answers (here: the member rejects it), sending works again.
+    parked.answer().reject();
+    await vi.waitFor(() => expect(prompt.open).toBe(false));
+    expect((await createSettleRunner(prompt).run(REQ, again)).kind).toBe("submitted");
+  });
+});
+
+describe("nothing waits forever", () => {
+  it("a network-switch prompt the wallet never answers ends the run at the time limit, with no approve or settle", async () => {
+    const c = calls({
+      readAllowance: vi.fn().mockResolvedValue(0n),
+      ensureChain: vi.fn((): Promise<EnsureChainResult> => new Promise(() => {})),
+      promptTimeoutMs: 10,
+    });
+    const out = await createSettleRunner({ open: false }).run(REQ, c);
+    expect(out.kind).toBe("abandoned");
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
   });
 });
