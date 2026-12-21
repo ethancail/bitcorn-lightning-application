@@ -188,6 +188,13 @@ export interface PaymentResult {
  *  Empty after a restart, so every orphaned pending row is reconciled. */
 const inFlightSendRows = new Set<number>();
 
+/** The capacity pre-check's refusal: more than the channel can carry, refused
+ *  before LND. Named, so the route answers 422 rather than a server fault's
+ *  500 (lightning-tx low gates, 2a); the message is the member's words. */
+function sendExceedsRoom(message: string): Error {
+  return Object.assign(new Error(message), { name: "SendExceedsRoom" });
+}
+
 /** ln-service's codes for a payment LND itself reports FAILED
  *  (lightning 11.1.0 finished_payment.js:111-139). */
 const DEFINITE_FAILURE_CODES = new Set([
@@ -371,7 +378,7 @@ export async function payNetworkInvoice(
     // Room to send: local − the channel's real reserve (drive-mode P1 item 2).
     const spendable = capacityOf(hubChannel).room_to_send_sats;
     if (spendable < tokens) {
-      throw new Error(
+      throw sendExceedsRoom(
         `Insufficient outbound on treasury channel to send ${tokens.toLocaleString()} sats. ` +
         `You have ${spendable.toLocaleString()} sats available on the hub channel.`
       );
@@ -391,10 +398,10 @@ export async function payNetworkInvoice(
         reason += ` (${totalDirectLocal.toLocaleString()} total across ${directChannels.length} channels, but Lightning cannot combine them for direct peer payments)`;
       }
       reason += ". Open a larger channel to this peer.";
-      throw new Error(reason);
+      throw sendExceedsRoom(reason);
     }
   } else if (allActiveChannels.total_local < tokens) {
-    throw new Error(
+    throw sendExceedsRoom(
       `Insufficient Lightning balance to send ${tokens.toLocaleString()} sats. ` +
       `You have ${allActiveChannels.total_local.toLocaleString()} sats available.`
     );

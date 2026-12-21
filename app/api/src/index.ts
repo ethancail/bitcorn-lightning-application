@@ -3711,10 +3711,13 @@ async function dispatchRequest(
         }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
-        const isMembership = msg.includes("Active membership required");
+        // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
+        const isMembership = msg.includes("Node is not authorized to participate in Bitcorn network");
         // Already paid, or being paid: refused before LND (lightning-tx A2).
         const isSendRefused = err?.name === "SendRefused";
-        const code = isSendRefused ? 409 : isRateLimit ? 429 : isMembership ? 403 : 500;
+        // More than the channel can carry: refused before LND, so not a fault.
+        const isOverRoom = err?.name === "SendExceedsRoom";
+        const code = isSendRefused ? 409 : isOverRoom ? 422 : isRateLimit ? 429 : isMembership ? 403 : 500;
         res.writeHead(code, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: msg }));
       }
