@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.49"
+version: "1.18.50"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  Kraken Auto-Buy is safer when Kraken's answer about a buy is unclear: it checks whether the order went through before buying again, and Execute Now and Buy missed intervals wait, and say why, until it knows. Coinbase users see no change.
+  Lightning payments are more careful: a send pays only the invoice you confirmed, and a send whose result is unclear is checked with your node before it counts. Received payments and the dashboard stay in step with your node. Linking a stablecoin wallet or sending a settlement now asks you to switch your wallet to Base first when it is on another network. Kraken Auto-Buy's alerts and screens are clearer, and the Membership panel on Settings no longer jumps while it loads.
