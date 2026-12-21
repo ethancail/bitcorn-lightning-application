@@ -8,7 +8,8 @@
 // "unknown" (null) and "zero fee" (0n) are actually distinguishable.
 
 import { describe, expect, it } from "vitest";
-import { feePreviewUnits, isFeeRateKnown } from "./feePreview";
+import { feePreviewSplit, feePreviewUnits, isFeeRateKnown } from "./feePreview";
+import { formatUsdcExact } from "./contract";
 import type { ContractStateResponse } from "./client";
 
 function state(feeBps: number): ContractStateResponse {
@@ -96,5 +97,24 @@ describe("feePreviewUnits — unknown must not be representable as zero", () => 
     // own validation rejects zero amounts at submit; that is a separate concern
     // from whether the preview can be computed.
     expect(feePreviewUnits(state(LAUNCH_BPS), "0")).toBe(0n);
+  });
+});
+
+// The fee preview is the text a member agrees to before sending. The router
+// takes the fee out of the amount (SettlementRouter.sol _settle:
+// netToRecipient = amount - fee), so the preview must say the recipient gets
+// less, not that the sender pays more.
+describe("feePreviewSplit — who bears the fee", () => {
+  it("debits the sender the amount entered and credits the recipient the amount less the fee", () => {
+    const split = feePreviewSplit(state(LAUNCH_BPS), "100");
+    expect(split).toEqual({ fee: 250_000n, senderPays: 100_000_000n, recipientGets: 99_750_000n });
+    expect(formatUsdcExact(split!.recipientGets)).toBe("99.75");
+  });
+
+  it("shows a sub-cent fee as the fee it is, not as 0.00", () => {
+    // 1 USDC at 25 bps is 0.0025 USDC: formatUsdc's 2-decimal truncation said "0.00".
+    const split = feePreviewSplit(state(LAUNCH_BPS), "1");
+    expect(formatUsdcExact(split!.fee)).toBe("0.0025");
+    expect(formatUsdcExact(split!.recipientGets)).toBe("0.9975");
   });
 });

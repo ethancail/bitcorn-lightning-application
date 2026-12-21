@@ -59,3 +59,23 @@ export function feePreviewUnits(
   // integer base units so the preview matches what the contract will charge.
   return (units * BigInt(bps)) / 10_000n;
 }
+
+/**
+ * Who pays what for the previewed amount, or `null` when it cannot be known.
+ *
+ * The router takes the fee out of the amount; the sender does not pay it on
+ * top. SettlementRouter.sol `_settle`: `netToRecipient = amount - fee`, then
+ * `transferFrom(sender, recipient, netToRecipient)` and
+ * `transferFrom(sender, feeRecipient, fee)`. So the sender's wallet is debited
+ * exactly `amount` and the recipient is credited `amount - fee`. A member
+ * paying an invoice of X who enters X delivers X minus the fee.
+ */
+export function feePreviewSplit(
+  contractState: ContractStateResponse | null,
+  amountHuman: string,
+): { fee: bigint; senderPays: bigint; recipientGets: bigint } | null {
+  const fee = feePreviewUnits(contractState, amountHuman);
+  if (fee === null) return null;
+  const amount = parseUsdcAmount(amountHuman)!;
+  return { fee, senderPays: amount, recipientGets: amount - fee };
+}
