@@ -206,7 +206,7 @@ Member-facing surface of the BASE/USDC rail (**pre-mainnet** — currently runs 
 
 ### Sanctions screening
 
-`stablecoin/sanctions.ts` reads OFAC's own SDN file (`sanctionslistservice.ofac.treas.gov`, no key, about 30 MB, streamed) at boot and every 6 h, on every node, and keeps every `0x` address in it, whatever its currency label. The Worker is not involved.
+`stablecoin/sanctions.ts` reads OFAC's own SDN file (`sanctionslistservice.ofac.treas.gov`, no key, about 30 MB, streamed) at boot and every 6 h, on every node, and keeps every `0x` address in it, whatever its currency label. The Worker is not involved. The read names the version the node already has (`If-None-Match`, `If-Modified-Since`); a 304 downloads nothing and counts as a good read. Without a stored version it is a full read.
 
 - **The last good copy** is in SQLite (`sanctions_list`), so it survives a restart. Only a complete file replaces it: a publish date, as many entries as OFAC's own `Record_Count`, and at least one `0x` address. Anything else is logged as `[sanctions] OFAC list NOT updated: …` and changes nothing.
 - **The 7-day limit** counts from the last good read. Past it, or with no copy at all, the answer is `unavailable` and sends and wallet links are refused. Such a check also starts a new read, at most one every 2 minutes.
