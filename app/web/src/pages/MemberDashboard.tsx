@@ -340,7 +340,7 @@ export default function MemberDashboard() {
 
         {/* P3: link the Base wallet from here, before or during the membership
             payment's confirmation. The info slot: an invitation, not a fault.
-            Hidden once a wallet is linked. */}
+            Hidden once a wallet is linked, or after "Not now" (R-94 F3). */}
         <LinkWalletCard subStatus={subStatus} />
 
         {/* app-update-notice B2: a newer BitCorn Lightning release is out. The

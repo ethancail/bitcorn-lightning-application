@@ -12,6 +12,12 @@
 //
 // A failed or pending wallet read shows nothing: a card that might be wrong is
 // worse than none on a dashboard.
+//
+// "Not now" (R-94 F3) hides it for good in this browser: linking is optional,
+// and a member who said no should not be asked on every visit. The Stablecoin
+// page and nav entry are unchanged, so linking later is one click away. Stored
+// in localStorage (per origin, so per node), the way the theme and setup flags
+// are in App.tsx; another browser shows the card once more.
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -21,10 +27,14 @@ import { stablecoinApi } from "../client";
 import { isStablecoinEntryHidden, railAccessFor } from "../railAccess";
 import { hasRegisteredWallet } from "../walletStatusView";
 
+const DISMISSED_KEY = "bitcorn_link_wallet_card_dismissed";
+
 export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionStatus | null }) {
   const [noWallet, setNoWallet] = useState(false);
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "1");
 
   useEffect(() => {
+    if (dismissed) return;
     let cancelled = false;
     stablecoinApi
       .getWalletStatus()
@@ -37,9 +47,9 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [dismissed]);
 
-  if (!noWallet || isStablecoinEntryHidden(subStatus)) return null;
+  if (dismissed || !noWallet || isStablecoinEntryHidden(subStatus)) return null;
   const access = railAccessFor(subStatus);
   const prepay = access.kind === "gated" && access.tier === "prepay";
 
@@ -57,6 +67,16 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
           Link your Base wallet →
         </Link>
       </div>
+      <button
+        type="button"
+        className="btn member-sub-banner-action"
+        onClick={() => {
+          localStorage.setItem(DISMISSED_KEY, "1");
+          setDismissed(true);
+        }}
+      >
+        Not now
+      </button>
     </div>
   );
 }
