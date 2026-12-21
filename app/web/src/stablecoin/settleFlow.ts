@@ -58,7 +58,7 @@
 //       closing and reopening the form does not forget it.
 
 import type { Hex } from "viem";
-import type { EnsureChainResult } from "./walletChain";
+import { isChainMismatchError, type EnsureChainResult } from "./walletChain";
 import { isBatchRefusal, type BatchResult, type BatchSupport } from "./settleBatch";
 import { formatUsdcExact } from "./contract";
 import {
@@ -66,6 +66,7 @@ import {
   abandonedPromptMessage,
   isWalletWaitAbandoned,
   waitForWallet,
+  walletErrorKind,
 } from "./walletPrompt";
 
 /** settle() is bounded (two transferFroms + an event, ~80–100k gas). */
@@ -354,8 +355,16 @@ async function runOnce(
     try {
       await wait(request, "settle", true);
     } catch (err) {
-      if (!isBatchRefusal(err)) throw err;
-      return "two_steps";
+      if (isBatchRefusal(err)) return "two_steps";
+      if (err instanceof StageAbandoned || walletErrorKind(err) !== "other" || isChainMismatchError(err)) {
+        throw err;
+      }
+      return {
+        kind: "abandoned",
+        message:
+          `${req.walletName} reported a problem, and the settlement may or may not have been sent. ` +
+          `Check ${req.walletName} and your history below before you send again.`,
+      };
     }
     calls.onProgress({ kind: "paying", sent: true });
     let settled: BatchResult;

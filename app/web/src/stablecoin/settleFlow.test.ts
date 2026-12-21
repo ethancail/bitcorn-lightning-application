@@ -249,7 +249,7 @@ describe("one request for both", () => {
 
   it("refuses: an error that may hide a sent payment is not followed by the two steps", async () => {
     const c = batching({ sendBatch: vi.fn().mockRejectedValue(walletError(-32603)) });
-    await expect(createSettleRunner({ open: false }).run(REQ, c)).rejects.toThrow();
+    expect((await createSettleRunner({ open: false }).run(REQ, c)).kind).toBe("abandoned");
     expect(c.approve).not.toHaveBeenCalled();
     expect(c.settle).not.toHaveBeenCalled();
   });
