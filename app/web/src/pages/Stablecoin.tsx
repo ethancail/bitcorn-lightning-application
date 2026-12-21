@@ -38,6 +38,7 @@ import { api, type NodeInfo } from "../api/client";
 import { useSubscriptionStatus } from "../components/useSubscriptionStatus";
 import { railGateNoticeFor } from "../stablecoin/railAccess";
 import RailErrorBanner from "../stablecoin/components/RailErrorBanner";
+import BuyOnBase from "../stablecoin/components/BuyOnBase";
 import StaleBanner from "../stablecoin/components/StaleBanner";
 import SettlementForm from "../stablecoin/components/SettlementForm";
 import SettlementHistoryList from "../stablecoin/components/SettlementHistoryList";
@@ -289,6 +290,9 @@ export default function Stablecoin() {
           </div>
         </section>
       )}
+
+      {/* Buying is part of the rail, so it hides with Send while gated. */}
+      {hasWallet && !gateNotice.render && <BuyOnBase disabled={offline} />}
 
       {/* ─── Panel 2: Send USDC ─────────────────────────────────────
           Hidden entirely when gated, rather than rendered disabled. A greyed-out
