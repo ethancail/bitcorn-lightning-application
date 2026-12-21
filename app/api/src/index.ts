@@ -217,6 +217,7 @@ import {
   handleWalletRegister as handleStablecoinWalletRegister,
   handleWalletStatus as handleStablecoinWalletStatus,
   handleWalletUnregister as handleStablecoinWalletUnregister,
+  handleOnrampSession as handleStablecoinOnrampSession,
 } from "./stablecoin/handlers";
 import { handleRailFeeRevenue } from "./stablecoin/feeRevenue";
 import { sweepExpiredChallenges } from "./stablecoin/nonceStore";
@@ -2042,6 +2043,9 @@ async function dispatchRequest(
   }
   if (req.method === "GET" && req.url === "/api/stablecoin/balance") {
     return handleStablecoinBalance(req, res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/onramp-session") {
+    return handleStablecoinOnrampSession(req, res);
   }
   if (req.method === "GET" && req.url === "/api/stablecoin/contract-state") {
     return handleStablecoinContractState(req, res);

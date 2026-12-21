@@ -207,3 +207,15 @@ export interface RailFeeRevenueResponse {
     currency: "USDC";
     decimals: number;
 }
+
+export interface OnrampSessionRequest {
+    asset: "USDC" | "ETH";
+}
+
+export interface OnrampSessionResponse {
+    /** Coinbase's page. Single use, and it expires after 5 minutes. */
+    url: string;
+    /** Where Coinbase delivers: the linked wallet, from the node's database. */
+    wallet_address: string;
+    asset: "USDC" | "ETH";
+}

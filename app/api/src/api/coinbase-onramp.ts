@@ -26,3 +26,35 @@ export async function getCoinbaseSessionToken(address: string): Promise<string> 
   const data = (await response.json()) as { sessionToken: string };
   return data.sessionToken;
 }
+
+export type BaseOnrampAsset = "USDC" | "ETH";
+
+export function isBaseOnrampAsset(value: unknown): value is BaseOnrampAsset {
+  return value === "USDC" || value === "ETH";
+}
+
+export type BaseOnrampToken =
+  | { ok: true; sessionToken: string }
+  /** The Worker's HTTP status: 403 is a lapsed membership, 404 a Worker that
+   *  predates the route. */
+  | { ok: false; status: number };
+
+/**
+ * A session token for buying `asset` on Base, delivered to `address`. Worker
+ * side: FULL scope, like the rest of the stablecoin rail. Its own route, never
+ * POST / above, which only ever sells bitcoin.
+ */
+export async function getBaseOnrampSessionToken(
+  address: string,
+  asset: BaseOnrampAsset,
+): Promise<BaseOnrampToken> {
+  const response = await workerFetch("/base/onramp-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, asset }),
+  });
+  if (!response.ok) return { ok: false, status: response.status };
+  const data = (await response.json()) as { sessionToken?: unknown };
+  if (typeof data.sessionToken !== "string" || !data.sessionToken) return { ok: false, status: 502 };
+  return { ok: true, sessionToken: data.sessionToken };
+}

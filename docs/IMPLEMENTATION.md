@@ -48,7 +48,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/memberAdvisor/loopAlert.ts` | Member-side, pure: the Loop-unavailable alert per direction (`loopAlert` on `/api/liquidity/status`), four cases, rendered API-side so the unavailability reason stays internal |
 | `src/memberAdvisor/liquidityAdvisorRoutes.ts` | Member-side: route handlers for `/api/liquidity/*` |
 | `src/memberAdvisor/advisorScheduler.ts` | Member-side: 15-min scheduler (skips treasury nodes) |
-| `src/api/coinbase-onramp.ts` | Calls Cloudflare Worker to obtain a Coinbase session token |
+| `src/api/coinbase-onramp.ts` | Calls Cloudflare Worker to obtain a Coinbase session token: bitcoin to the node's own address, or USDC / ETH on Base to the linked wallet |
 | `src/stablecoin/handlers.ts` | Stablecoin rail: member-facing `/api/stablecoin/*` route handlers (spec §8) |
 | `src/stablecoin/siwe.ts` | SIWE (EIP-4361) message build + verification for wallet registration (EOA + ERC-1271 smart wallet) |
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
