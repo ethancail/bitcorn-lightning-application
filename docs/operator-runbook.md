@@ -71,7 +71,27 @@ Back in the Cloudflare dashboard, on the tunnel's configuration screen:
 
 Cloudflare automatically creates a CNAME record on the DNS side pointing `treasury.<your-domain>` at the tunnel's internal address. If your zone is configured correctly, this propagates in seconds.
 
-#### 5. Start the Bitcorn stack with the tunnel profile
+#### 5. Restrict the public hostname to the three member paths (required)
+
+**Do not skip this step.** The tunnel publishes the whole API, and port 3101 has no caller authentication: on the treasury it serves the admin, contact, payment and Loop Out routes to anyone who can reach it. Members call exactly three paths through the tunnel, so the public hostname must answer those three and nothing else. The rule lives only in the Cloudflare dashboard — no repo, config file or container carries it — so a new, recreated or renamed tunnel hostname is exposed until you add it.
+
+In the Cloudflare dashboard, for your zone:
+
+1. Go to **Security → Security rules → Custom rules → Create rule**.
+2. Name it `treasury-3101-allowlist`.
+3. Choose **Edit expression** and paste, with your hostname in place of `treasury.<your-domain>`:
+
+   ```
+   (http.host eq "treasury.<your-domain>" and not http.request.uri.path in {"/api/subscription/token" "/api/subscription/status" "/api/subscription/payments"})
+   ```
+
+4. Set the action to **Block**, and deploy.
+
+The paths are exact on purpose: members append nothing to the path (the query string is not part of `http.request.uri.path`), and `in {…}` works on the free plan, where regex `matches` does not. Running more than one treasury? Each hostname needs its own rule, or its own `http.host` clause.
+
+You verify the rule in step 8, once the tunnel serves traffic.
+
+#### 6. Start the Bitcorn stack with the tunnel profile
 
 Bring the stack up with the tunnel profile enabled:
 
@@ -83,7 +103,7 @@ If you set `COMPOSE_PROFILES=tunnel` in step 3, plain `docker compose up -d` wor
 
 If you run the Bitcorn stack via the Umbrel app store rather than direct `docker compose`, consult the Umbrel-app integration documentation for how to enable the tunnel profile — that wiring is out of scope for this runbook.
 
-#### 6. Verify the tunnel is connecting
+#### 7. Verify the tunnel is connecting
 
 Check the cloudflared container logs:
 
@@ -100,19 +120,33 @@ INF Registered tunnel connection connIndex=1 ...
 
 If you see authentication errors, the `TUNNEL_TOKEN` is wrong — re-copy from the dashboard and try again. If you see no connection-registered messages and no errors, check your outbound HTTPS connectivity to Cloudflare.
 
-#### 7. Verify the tunnel serves traffic
+#### 8. Verify the tunnel serves traffic
 
-From any internet-connected machine (your laptop is fine):
+From an internet-connected machine **that is not on the treasury's tailnet or LAN** (turn Tailscale off on your laptop, or use a phone hotspot or a cloud VM), so the only way to the node is the tunnel. Each check below proves one side of the step 5 rule:
 
 ```
-curl https://treasury.<your-domain>/treasury-info
+# 1. The control on the controls: the node is NOT reachable off the tunnel from here.
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 5 http://<treasury-tailnet-ip>:3101/api/node
+# expect 000 (no connection). Anything else: this machine can reach the node directly, and the checks below prove nothing.
+
+# 2. Member paths reach the app (the app's own JSON refusal, not a Cloudflare page).
+curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/status
+# expect 401 with {"error":"missing",...}: the app answered, and refused the request for carrying no token.
+
+# 3. Every other path is blocked at the edge.
+curl -s -o /dev/null -w '%{http_code}\n' https://treasury.<your-domain>/api/admin/members
+# expect 403 (a Cloudflare block page). A 200 means the rule is missing or names the wrong hostname: fix step 5 before going on.
+
+# 4. A dot-segment path does not slip past the rule.
+curl -s -w '\n%{http_code}\n' --path-as-is https://treasury.<your-domain>/api/network/payments/../../subscription/status
+# expect 403 from the edge, or 400 {"error":"ambiguous_path"} from the app. A 200 with a JSON list is the treasury's payment ledger: stop and report it.
 ```
 
-You should see a JSON response with `lightning_pubkey`, `api_url`, and `subscription_public_key` fields. The `api_url` field still points at the *old* URL (whatever the Worker is currently serving — likely your previous Phase 1 ephemeral URL or a tailnet-private IP); that's expected and will be fixed in step 8.
+The Worker's `api_url` still points at the *old* URL (whatever it is currently serving — likely your previous Phase 1 ephemeral URL or a tailnet-private IP); that's expected and will be fixed in step 9.
 
-If `curl` returns a Cloudflare error page (e.g., "Argo Tunnel error 1033"), the tunnel isn't routing yet — go back and check steps 4 and 6.
+If `curl` returns a Cloudflare error page (e.g., "Argo Tunnel error 1033"), the tunnel isn't routing yet — go back and check steps 4 and 7.
 
-#### 8. Update the Worker `TREASURY_API_URL` secret
+#### 9. Update the Worker `TREASURY_API_URL` secret
 
 Now that you've confirmed the tunnel works, point the Worker at it:
 
@@ -125,7 +159,7 @@ npx --no-install wrangler secret put TREASURY_API_URL
 npx --no-install wrangler deploy
 ```
 
-#### 9. Verify the Worker is publishing the new URL
+#### 10. Verify the Worker is publishing the new URL
 
 ```
 curl https://<your-worker-url>/treasury-info
@@ -133,7 +167,7 @@ curl https://<your-worker-url>/treasury-info
 
 The `api_url` field should now show `https://treasury.<your-domain>`. If it still shows the old URL, the Worker hasn't re-deployed cleanly — re-run `npx --no-install wrangler deploy` and check `npx --no-install wrangler tail` for errors.
 
-#### 10. Restart the treasury to confirm sync
+#### 11. Restart the treasury to confirm sync
 
 ```
 docker compose restart api
@@ -141,7 +175,7 @@ docker compose restart api
 
 Watch for `[SUBSCRIPTION_KEYPAIR_SYNC] in sync` in the treasury logs (this is the same sync-check log the 5a.1 setup uses; the underlying mechanism is unchanged).
 
-#### 11. Cross-tailnet verification
+#### 12. Cross-tailnet verification
 
 This is the critical end-to-end test that earlier verification gates can't catch — see the "Verification-discovers-bugs" two-gate policy in `BITCORN_CONTEXT.md` §4. Confirm a real member node on a different tailnet can reach the treasury:
 
@@ -157,17 +191,17 @@ If this works, Phase 4 is live. The remaining cleanup (stopping any Phase 1 ephe
 
 If you've been running the Phase 1 ephemeral tunnel — an unauthenticated `cloudflared tunnel --url ...` process producing a rotating `trycloudflare.com` URL — migrate to Phase 4 with these steps. **Set up Phase 4 in parallel first; only tear down Phase 1 after Phase 4 is verified working.** This keeps member service intact throughout the transition.
 
-#### 1. Complete first-time setup steps 1–7
+#### 1. Complete first-time setup steps 1–8
 
-Set up the named tunnel without yet updating the Worker secret. After step 7, the named tunnel is serving alongside your existing ephemeral one. The Worker still points at the ephemeral URL.
+Set up the named tunnel, path rule included, without yet updating the Worker secret. After step 8, the named tunnel is serving alongside your existing ephemeral one. The Worker still points at the ephemeral URL.
 
 #### 2. Independently verify the named tunnel works
 
-`curl https://treasury.<your-domain>/treasury-info` should succeed. If it doesn't, debug Phase 4 before going further — your existing members are still being served by Phase 1, so there's no rush.
+The four checks in first-time setup step 8 should give their expected results. If they don't, debug Phase 4 before going further — your existing members are still being served by Phase 1, so there's no rush.
 
 #### 3. Cut over the Worker secret
 
-`npx --no-install wrangler secret put TREASURY_API_URL` + `npx --no-install wrangler deploy` per first-time setup step 8.
+`npx --no-install wrangler secret put TREASURY_API_URL` + `npx --no-install wrangler deploy` per first-time setup step 9.
 
 #### 4. Watch members self-heal
 
@@ -206,10 +240,11 @@ A healthy tunnel logs `Connection registered` for each connector once at startup
 **End-to-end smoke test.** From any internet-connected machine:
 
 ```
-curl -sI https://treasury.<your-domain>/treasury-info
+curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/status
+curl -s -o /dev/null -w '%{http_code}\n' https://treasury.<your-domain>/api/admin/members
 ```
 
-A `200 OK` response confirms the full path from public internet → Cloudflare edge → tunnel → treasury API → response works.
+The first answering `401` with the app's JSON `{"error":"missing",...}` confirms the full path from public internet → Cloudflare edge → tunnel → treasury API works. The second answering `403` confirms the step 5 path rule still stands; a `200` there means the rule is gone or no longer matches the hostname — re-add it before anything else.
 
 #### Common failure signatures
 
@@ -217,7 +252,7 @@ A `200 OK` response confirms the full path from public internet → Cloudflare e
 | --- | --- | --- |
 | `curl` returns `Cloudflare error 1033` | Tunnel is offline (cloudflared not running or not connected) | cloudflared container logs; Cloudflare dashboard tunnel status |
 | `curl` returns `Cloudflare error 502` or similar 5xx | Tunnel is up but can't reach the target (wrong Public Hostname routing target, or the api container is down) | Cloudflare dashboard Public Hostname config; `docker compose ps api` |
-| `curl` returns 200 but member panel shows "Couldn't reach the treasury" | Worker `TREASURY_API_URL` still pointing at the old URL, or member's cached value hasn't refreshed yet | `curl https://<your-worker-url>/treasury-info` and check the `api_url` field; check member's `tokenRefresh` logs |
+| The smoke test's status check returns the app's `401` but member panel shows "Couldn't reach the treasury" | Worker `TREASURY_API_URL` still pointing at the old URL, or member's cached value hasn't refreshed yet | `curl https://<your-worker-url>/treasury-info` and check the `api_url` field; check member's `tokenRefresh` logs |
 | cloudflared logs show authentication errors | `TUNNEL_TOKEN` is wrong or has been rotated | Re-copy `TUNNEL_TOKEN` from the Cloudflare dashboard, update environment file, restart cloudflared |
 | cloudflared logs show `dial tcp: lookup bitcorn-lightning-node_api_1: no such host` | Routing target uses a name cloudflared can't resolve | Public Hostname target — see Troubleshooting → "Full container name gotcha" below |
 
@@ -265,6 +300,7 @@ If the named tunnel is deleted from the Cloudflare dashboard (e.g., by accident,
 2. Copy the new `TUNNEL_TOKEN`.
 3. Update the environment file with the new token.
 4. Re-add the Public Hostname routing rule (same hostname, same `bitcorn-lightning-node_api_1:3101` target).
+   - The step 5 WAF rule `treasury-3101-allowlist` belongs to the zone, not the tunnel, so it survives the deletion. Confirm it still exists and still names this hostname; if you changed the subdomain, edit its `http.host` before the restart below.
 5. Re-create or verify the DNS CNAME record (the dashboard usually offers this with one click).
 6. Restart the cloudflared container: `docker compose restart cloudflared`.
 7. If you kept the same subdomain (e.g., `treasury.<your-domain>`), no Worker secret update is needed.
@@ -285,13 +321,13 @@ This is the bug Phase 4 was designed to fix. If you're seeing it after a v1.16.0
    ```
    curl https://<your-worker-url>/treasury-info
    ```
-   Check the `api_url` field. If it's the old URL, run first-time setup step 8.
+   Check the `api_url` field. If it's the old URL, run first-time setup step 9.
 
 2. **Is the named tunnel serving?**
    ```
-   curl https://treasury.<your-domain>/treasury-info
+   curl -s -w '\n%{http_code}\n' https://treasury.<your-domain>/api/subscription/status
    ```
-   Should return the same JSON. If it doesn't, check tunnel health (above).
+   Should return `401` with the app's JSON `{"error":"missing",...}`. A Cloudflare `403` block page here means the step 5 rule does not list `/api/subscription/status` exactly; anything else, check tunnel health (above).
 
 3. **Are members getting the new URL on token refresh?** Check a member's `tokenRefresh` logs. The HTTP request should go to `https://treasury.<your-domain>`, not to the old URL. If members are still hitting the old URL, their cached `api_url` hasn't refreshed yet — wait ~12 hours (the natural refresh cadence) or force-refresh via the panel's "Refresh now" button.
 
@@ -335,7 +371,7 @@ Threat-model note: a leaked `TUNNEL_TOKEN` lets an attacker run their own cloudf
 
 #### Operator wants to verify the tunnel works without disrupting members
 
-The `curl` smoke test (`curl -sI https://treasury.<your-domain>/treasury-info`) is non-disruptive — it's just a fetch of a public endpoint. Run it whenever you want a quick health check. The Cloudflare dashboard's status column is also a good non-invasive indicator.
+The two-line `curl` smoke test under Health monitoring is non-disruptive — two unauthenticated reads, one refused by the app and one by the edge. Run it whenever you want a quick health check. The Cloudflare dashboard's status column is also a good non-invasive indicator.
 
 For deeper diagnostics, the cloudflared container logs are detailed but verbose; consider `docker compose logs --tail 50 cloudflared` rather than tailing live unless you're actively debugging.
 
@@ -346,7 +382,7 @@ For deeper diagnostics, the cloudflared container logs are detailed but verbose;
 Operators running multiple treasuries (e.g., dev + prod, or per-customer-deployment) need a tunnel naming convention. The recommended pattern:
 
 - **One named tunnel per treasury.** Each treasury's docker-compose has its own `TUNNEL_TOKEN`. No shared tunnel state.
-- **Subdomain convention:** `treasury-prod.<your-domain>`, `treasury-dev.<your-domain>`, etc. Each gets its own Cloudflare-side tunnel, its own Public Hostname routing rule, and its own DNS CNAME.
+- **Subdomain convention:** `treasury-prod.<your-domain>`, `treasury-dev.<your-domain>`, etc. Each gets its own Cloudflare-side tunnel, its own Public Hostname routing rule, its own DNS CNAME, and its own `http.host` clause in the step 5 WAF path rule.
 - **Worker secret naming:** unchanged. Each Worker deployment has its own `TREASURY_API_URL` pointing at that deployment's tunnel.
 
 Per-deployment tunnels keep failures isolated — a problem with one treasury doesn't affect the other. The cost is one `TUNNEL_TOKEN` per treasury; the benefit is independent operation.
@@ -358,7 +394,7 @@ Per-deployment tunnels keep failures isolated — a problem with one treasury do
 These items are explicitly out of scope for the v1.16.0 runbook:
 
 - **Operators without a Cloudflare-managed domain.** Continue running the Phase 1 ephemeral `trycloudflare.com` URL manually as before; Phase 4 is not available without a managed domain.
-- **Cloudflare Access** (per-request auth on top of the tunnel). Bitcorn's JWT layer handles auth at the application level; Cloudflare Access is unnecessary and not configured.
+- **Cloudflare Access** (per-request auth on top of the tunnel). Not configured: members' nodes call the treasury with no Access credential. This is why step 5's path rule is required: Bitcorn's JWTs authenticate the three member paths only, and every other route on port 3101 has no caller authentication.
 - **Tunnel-credential rotation automation.** Manual operator action only — see "TUNNEL_TOKEN ended up in a git commit" above for the procedure when rotation is actually needed.
 - **Sync-state visibility in the admin UI.** Continuous Worker-sync-status display is Stage 5b scope; until then, the cloudflared logs and the Cloudflare dashboard are the diagnostic surfaces.
 
