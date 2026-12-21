@@ -494,13 +494,14 @@ export async function handleRequest(
     return;
   }
 
-  if (verdict === "exempt") return dispatchRequest(req, res);
-
-  const route = findConfirmedRoute(method, url)!;
-
-  // The gate needs the body, and the body is a stream read once — so buffer it
-  // here and hand dispatch a stand-in that replays it. Only confirmed routes
-  // are buffered; every other path keeps the original request object.
+  // ONE BODY CAP FOR EVERY MUTATION. The body is a stream read once, so buffer
+  // it here, through readRawBody's 1 MiB cap (413 on excess), and hand dispatch
+  // a stand-in that replays it. Exempt routes are buffered too: their handlers
+  // read with `body += chunk` and no limit of their own, so an unauthenticated
+  // POST of a few hundred MB crashed the process — the treasury's included,
+  // through its public tunnel (security swarm 2026-12-21, inputs-1). The
+  // largest legitimate body is the Daybreak editor's, capped at 32 KiB by its
+  // own proxy; no route takes an upload or an import.
   let raw: Buffer;
   try {
     raw = await readRawBody(req);
@@ -509,6 +510,10 @@ export async function handleRequest(
     res.end(JSON.stringify({ error: "body_too_large" }));
     return;
   }
+
+  if (verdict === "exempt") return dispatchRequest(withReplayableBody(req, raw), res);
+
+  const route = findConfirmedRoute(method, url)!;
 
   let parsedBody: unknown = null;
   if (raw.length > 0) {

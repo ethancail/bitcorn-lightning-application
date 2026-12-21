@@ -503,6 +503,11 @@ cover confirmed, exempt and unclassified routes alike:
   `application/json`. A `charset` parameter and any capitalisation are fine; a
   missing Content-Type is refused.
 
+A write that passes both checks and is classified (confirmed or exempt) then has
+its body read once, capped at **1 MiB: over it, 413 `{ "error": "body_too_large" }`**
+and no handler runs. No route takes a larger body; the Daybreak editor's proxy
+caps its own at 32 KiB.
+
 Why: CORS stops a page reading a reply, not the request running. A browser sends
 a `text/plain`, form-encoded, multipart or untyped `POST` cross-site *without* a
 preflight, and the handlers parse the body as JSON whatever its type — so,
@@ -719,7 +724,7 @@ Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched.
 - **400:** Bad request (invalid body or parameters), or `confirmation_required`
 - **403:** Forbidden (not treasury, or membership not active for pay), or `cross_site_refused` on a write — see Write Requests above
 - **409:** `confirmation_mismatch` — see Per-Action Confirmation above
-- **413:** Request body over the 1 MiB gate limit on a confirmed route
+- **413:** Request body over the 1 MiB limit `handleRequest` applies to every classified write (`POST`/`PATCH`/`DELETE`), confirmed and exempt alike, before dispatch (security swarm 2026-12-21, inputs-1)
 - **415:** `unsupported_content_type` — a write without `Content-Type: application/json`; see Write Requests above
 - **429:** Rate limit or capital policy violation
 - **500:** Server or LND error

@@ -17,6 +17,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { PassThrough } from "stream";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pay-maxfee-"));
@@ -144,15 +145,14 @@ describe("D1.5 — the member fee limit: 10 sats + 1%, exact, in millisats", () 
 describe("D1.6 — the most a payment can cost, before sending", () => {
   async function decode(): Promise<any> {
     let body = "";
-    const listeners: Record<string, (c?: any) => void> = {};
-    const req: any = {
-      method: "POST", url: "/api/network/decode", headers: { "content-type": "application/json" },
-      on(ev: string, cb: (c?: any) => void) { listeners[ev] = cb; return req; },
-    };
+    // A real request is a stream that ends: handleRequest reads every
+    // mutation's body once, capped, before dispatch (security swarm
+    // 2026-12-21, inputs-1).
+    const req: any = new PassThrough();
+    Object.assign(req, { method: "POST", url: "/api/network/decode", headers: { "content-type": "application/json" } });
+    req.end(JSON.stringify({ payment_request: "lnbcrt1test" }));
     const res: any = { setHeader() {}, writeHead() { return res; }, end(c?: string) { if (c) body += c; return res; } };
     await handleRequest(req, res);
-    listeners.data?.(JSON.stringify({ payment_request: "lnbcrt1test" }));
-    await listeners.end?.();
     for (let i = 0; i < 10 && !body; i++) await new Promise((r) => setTimeout(r, 0));
     return JSON.parse(body);
   }
