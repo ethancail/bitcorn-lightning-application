@@ -61,6 +61,9 @@ beforeAll(async () => {
     `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at)
      VALUES (1, ?, 'regtest', 'member', 0)`,
   ).run(MEMBER_PUBKEY);
+  // A challenge needs a current sanctions list; this one lists nobody here.
+  const { storeSanctionsList } = await import("./stablecoin/sanctions");
+  storeSanctionsList({ addresses: ["0x" + "1".repeat(40)], publishDate: "12/18/2026" }, Date.now());
 });
 
 afterAll(() => {

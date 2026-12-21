@@ -17,6 +17,23 @@ export interface SiweChallengeNonceRow {
     expiresAt: number;
 }
 
+// ─── /api/stablecoin/screen ──────────────────────────────────────────────
+
+export interface ScreenRequest {
+    recipient_address: string;
+    /** The member's own wallet, the one sending. */
+    sender_address: string;
+    /** USDC base units; kept on the hit row only. */
+    amount_units: string;
+}
+
+export interface ScreenResponse {
+    /** `unavailable`: no list, or none read in the last 7 days. */
+    result: "clear" | "listed" | "unavailable";
+    /** Whose address is listed, when `result` is `listed`. */
+    listed: "recipient" | "own_wallet" | null;
+}
+
 // ─── /api/stablecoin/wallet/challenge ────────────────────────────────────
 
 export interface ChallengeRequest {
