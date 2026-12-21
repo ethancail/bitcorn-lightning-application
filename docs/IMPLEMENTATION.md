@@ -53,6 +53,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/stablecoin/siwe.ts` | SIWE (EIP-4361) message build + verification for wallet registration (EOA + ERC-1271 smart wallet) |
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
 | `src/stablecoin/staleness.ts` | Rail-specific staleness thresholds for the UI banner |
+| `src/stablecoin/sanctions.ts` | OFAC's sanctions list: the 6-hourly read, the last good copy, and the check behind `/api/stablecoin/screen` and the wallet challenge |
 | `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, balance + governance-state caching (spec §7) |
 | `src/base/store.ts` | SQLite helpers for the BASE sync subsystem (cursor, events, caches) |
 | `src/base/workerClient.ts` | Typed client for the Worker's `/base/*` endpoints |
@@ -134,9 +135,11 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/client.ts` | Rail HTTP client extensions (`/api/stablecoin/*`) |
 | `app/web/src/stablecoin/pendingStore.ts` | Pending-settlement localStorage adapter (frontend-only Pending state) |
 | `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs |
-| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded |
+| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, the sanctions check and funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded |
 | `app/web/src/stablecoin/settleBatch.ts` | "Approve and pay" as one wallet request (EIP-5792): the exact calls, whether the wallet can do it, which wallet errors allow the two-step flow, and the settle's real hash |
 | `app/web/src/stablecoin/walletPrompt.ts` | Waiting on a wallet prompt (Cancel, 15 s hint, 2-minute limit) and wallet errors in plain words (4001, -32002) |
+| `app/web/src/stablecoin/sanctionsCopy.ts` | The three sanctions refusals, word for word as approved; `components/SupportText.tsx` links their "Contact support" |
+| `app/web/src/config/support.ts` | `SUPPORT_EMAIL`, the one support destination |
 | `app/web/src/stablecoin/walletChain.ts` | The wallet's real network and the switch before the link's challenge and the send's first write |
 | `app/web/src/stablecoin/revertClassifier.ts` | Maps `settle()` revert reasons to readable errors on the receipt-poll path |
 | `app/web/src/stablecoin/components/` | Rail UI: wallet registration (with Reconnect for a linked wallet), settlement form + history, buying USDC or ETH through Coinbase (`BuyOnBase.tsx`), stale/error banners, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |

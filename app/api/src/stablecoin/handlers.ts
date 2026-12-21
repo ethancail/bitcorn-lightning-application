@@ -34,6 +34,7 @@ import {
     getChallengeNonce,
     upsertChallengeNonce,
 } from "./nonceStore";
+import { screenAddresses } from "./sanctions";
 import { classifyRailStaleness, railStalenessSeconds } from "./staleness";
 import type {
     BalanceResponse,
@@ -42,6 +43,8 @@ import type {
     ContractStateResponse,
     OnrampSessionRequest,
     OnrampSessionResponse,
+    ScreenRequest,
+    ScreenResponse,
     SettlementRow,
     SettlementsResponse,
     SyncCursorResponse,
@@ -159,6 +162,16 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
         return jsonError(res, 400, "invalid_wallet_address", "must be 0x + 40 hex chars");
     }
 
+    // Before the member is asked to sign (D3). The web app words both refusals
+    // from the code (app/web/src/stablecoin/sanctionsCopy.ts).
+    const screened = screenAddresses({ ownWallet: walletAddress, context: "link" });
+    if (screened.result === "listed") {
+        return jsonError(res, 403, "wallet_sanctioned", "this wallet address is on the US sanctions list");
+    }
+    if (screened.result !== "clear") {
+        return jsonError(res, 503, "sanctions_list_unavailable", "no current copy of the US sanctions list");
+    }
+
     const chainId = readChainId();
     const issuedAt = Date.now();
     const expiresAt = issuedAt + NONCE_LIFETIME_MS;
@@ -177,6 +190,28 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
     upsertChallengeNonce(member, walletAddress, nonce, issuedAt, expiresAt);
 
     const response: ChallengeResponse = { message, nonce, expires_at: expiresAt };
+    res.writeHead(200, JSON_CT);
+    res.end(JSON.stringify(response));
+}
+
+// POST /api/stablecoin/screen: the check before a send (spec §8.5). Answered
+// from this node's copy of the list; the addresses go nowhere.
+export async function handleScreen(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJsonBody<ScreenRequest>(req);
+    const recipient = typeof body?.recipient_address === "string" ? body.recipient_address.toLowerCase() : null;
+    const ownWallet = typeof body?.sender_address === "string" ? body.sender_address.toLowerCase() : null;
+    if (!isLowercaseHexAddress(recipient) || !isLowercaseHexAddress(ownWallet)) {
+        return jsonError(res, 400, "invalid_address", "recipient_address and sender_address must be 0x + 40 hex chars");
+    }
+    const amountUnits = body?.amount_units;
+    if (typeof amountUnits !== "string" || !/^\d{1,78}$/.test(amountUnits)) {
+        return jsonError(res, 400, "invalid_amount", "amount_units must be a whole number of USDC base units, as a string");
+    }
+    const outcome = screenAddresses({ recipient, ownWallet, context: "send", amountUnits });
+    const response: ScreenResponse =
+        outcome.result === "listed"
+            ? { result: "listed", listed: outcome.role }
+            : { result: outcome.result, listed: null };
     res.writeHead(200, JSON_CT);
     res.end(JSON.stringify(response));
 }

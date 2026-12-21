@@ -194,7 +194,7 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration. The message's `domain` is the requesting page's `host[:port]` and its `uri` is the page's origin, both from the `Origin` header — not the API's `Host`, because the wallet compares the domain with the page that asks it to sign. `Origin` is required: 400 `origin_required` without it (no fallback to `Host`) |
+| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration. The message's `domain` is the requesting page's `host[:port]` and its `uri` is the page's origin, both from the `Origin` header — not the API's `Host`, because the wallet compares the domain with the page that asks it to sign. `Origin` is required: 400 `origin_required` without it (no fallback to `Host`). The wallet is checked against the sanctions list first: 403 `wallet_sanctioned` when listed, 503 `sanctions_list_unavailable` without a current list, and no challenge is issued |
 | POST | `/api/stablecoin/wallet` | Register BASE wallet — verifies the signed SIWE message (EOA or ERC-1271 smart wallet). The expected domain is derived from this request's `Origin` the same way as at issue, so both calls must come from the same page origin (otherwise 400 `domain_mismatch`); 400 `origin_required` without `Origin` |
 | GET | `/api/stablecoin/wallet` | Wallet registration status |
 | DELETE | `/api/stablecoin/wallet` | Unlink the registered wallet |
@@ -203,6 +203,16 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 | GET | `/api/stablecoin/contract-state` | Cached SettlementRouter governance state (feeBps, paused, fee recipient) + staleness |
 | GET | `/api/stablecoin/sync-cursor` | BASE sync-loop cursor + staleness signal |
 | GET | `/api/stablecoin/settlements` | Indexed settlement history for the registered wallet (query: `limit`, `before_block` paging) |
+| POST | `/api/stablecoin/screen` | The sanctions check before a send. Body `{ recipient_address, sender_address, amount_units }`; answer `{ result: "clear" \| "listed" \| "unavailable", listed: "recipient" \| "own_wallet" \| null }`, always 200 for a valid body. Answered from this node's copy of the list; the addresses go nowhere |
+
+### Sanctions screening
+
+`stablecoin/sanctions.ts` reads OFAC's own SDN file (`sanctionslistservice.ofac.treas.gov`, no key, about 30 MB, streamed) at boot and every 6 h, on every node, and keeps every `0x` address in it, whatever its currency label. The Worker is not involved. The read names the version the node already has (`If-None-Match`, `If-Modified-Since`); a 304 downloads nothing and counts as a good read. Without a stored version it is a full read.
+
+- **The last good copy** is in SQLite (`sanctions_list`), so it survives a restart. Only a complete file replaces it: a publish date, as many entries as OFAC's own `Record_Count`, and at least one `0x` address. Anything else is logged as `[sanctions] OFAC list NOT updated: …` and changes nothing.
+- **The 7-day limit** counts from the last good read. Past it, or with no copy at all, the answer is `unavailable` and sends and wallet links are refused. Such a check also starts a new read, at most one every 2 minutes.
+- **A hit** writes one `sanctions_hit` row on this node. Passes are not recorded and nothing is sent to Bitcorn.
+- **The web app** (`settleFlow.ts`) sends only on `clear`, and asks before the balance reads and any wallet prompt. This is a check in the member's own software, not a barrier: a wallet can still transact without it. A pass means "not listed", never "safe".
 
 ## Treasury Endpoints
 

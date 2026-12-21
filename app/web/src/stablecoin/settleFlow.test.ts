@@ -1,9 +1,10 @@
-// guards: money, integrity
+// guards: money, trust, integrity, consent-text
 // The settlement send path's money rules (settleFlow.ts): one run at a time, no
 // wallet prompt for an unfunded send, no settle sent (or shown as sent) when it
 // would revert, and a settle the page stopped waiting on is never lost or
-// doubled. One refuse and one permit case per rule. "One request for both" catches
-// a payment sent twice, once in the batch and once step by step.
+// doubled. And the sanctions check: only a clear answer opens a wallet prompt.
+// One refuse and one permit case per rule. "One request for both" catches a
+// payment sent twice, once in the batch and once step by step.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -40,6 +41,7 @@ function revertError() {
 /** A funded wallet on the right chain with the allowance already in place. */
 function calls(over: Partial<SettleCalls> = {}): SettleCalls {
   return {
+    screen: vi.fn().mockResolvedValue({ result: "clear", listed: null }),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
@@ -99,6 +101,28 @@ describe("one run at a time", () => {
     expect(await runner.run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
     expect(c.settle).toHaveBeenCalledTimes(2);
     expect(c.onSettleSent).toHaveBeenCalledWith(SETTLE_HASH);
+  });
+});
+
+// The permit case is every "submitted" above and below: their calls() is clear.
+describe("sanctions, before any wallet prompt", () => {
+  it("refuses: a listed recipient, saying nothing was sent", async () => {
+    const c = calls({ screen: vi.fn().mockResolvedValue({ result: "listed", listed: "recipient" }) });
+    const out = await createSettleRunner().run(REQ, c);
+    expect(out.kind).toBe("refused");
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expectNoPrompt(c);
+  });
+
+  it.each([
+    ["the node has no current list", () => Promise.resolve({ result: "unavailable" as const, listed: null })],
+    ["the check does not answer", () => Promise.reject(new Error("Failed to fetch"))],
+  ])("refuses: %s (fails closed), saying nothing was sent", async (_name, screen) => {
+    const c = calls({ screen });
+    const out = await createSettleRunner().run(REQ, c);
+    expect(out.kind).toBe("refused");
+    expect(out.kind === "refused" && out.message).toContain("nothing was sent");
+    expectNoPrompt(c);
   });
 });
 

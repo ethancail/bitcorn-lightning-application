@@ -14,6 +14,10 @@
 //      flight returns `busy` and starts no second chain switch, approve or
 //      settle. (The form's button also goes inert, but a click can land in the
 //      same tick, before React re-renders.)
+//   0c. Sanctions (spec §8.5): the recipient and the member's own wallet, checked
+//      by this node's API against its copy of OFAC's list. The one rule that
+//      fails CLOSED: only a "clear" answer goes on, so a list that is missing or
+//      over 7 days old, or an API that does not answer, is refused.
 //   1. Funds, read live on the settlement chain: USDC at least the amount, and
 //      some ETH for gas. A read that fails lets the send through (fail open):
 //      an RPC hiccup must never block a funded member, and the wallet and the
@@ -60,7 +64,9 @@
 import type { Hex } from "viem";
 import { isChainMismatchError, type EnsureChainResult } from "./walletChain";
 import { isBatchRefusal, type BatchResult, type BatchSupport } from "./settleBatch";
+import type { ScreenResponse } from "./client";
 import { formatUsdcExact } from "./contract";
+import { LIST_UNAVAILABLE, OWN_WALLET_LISTED, RECIPIENT_LISTED } from "./sanctionsCopy";
 import {
   WALLET_TIMEOUT_MS,
   abandonedPromptMessage,
@@ -97,6 +103,8 @@ export type SettleProgress =
 export type ReceiptOutcome = { status: "success" | "reverted" | "cancelled" };
 
 export interface SettleCalls {
+  /** The node's sanctions check of the recipient and the member's own wallet. */
+  screen: () => Promise<ScreenResponse>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
   /** Put the wallet on the settlement chain; call `onSwitching` just before
@@ -280,6 +288,18 @@ async function runOnce(
     }
   }
   calls.onProgress({ kind: "checking" });
+
+  // 0c. Sanctions, before anything else.
+  const screened = await wait(calls.screen().catch(() => null), "check", false);
+  if (screened?.result !== "clear") {
+    const message =
+      screened?.result !== "listed"
+        ? LIST_UNAVAILABLE
+        : screened.listed === "own_wallet"
+        ? OWN_WALLET_LISTED
+        : RECIPIENT_LISTED;
+    return { kind: "refused", message };
+  }
 
   // 1. Funds, before any wallet prompt.
   const usdc = await wait(readOrNull(calls.readUsdcBalance), "check", false);

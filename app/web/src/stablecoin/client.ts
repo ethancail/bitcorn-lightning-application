@@ -26,6 +26,18 @@ export interface ChallengeResponse {
   expires_at: number;
 }
 
+export interface ScreenRequest {
+  recipient_address: string;
+  sender_address: string;
+  amount_units: string;
+}
+
+export interface ScreenResponse {
+  /** `unavailable`: the node has no list, or none read in the last 7 days. */
+  result: "clear" | "listed" | "unavailable";
+  listed: "recipient" | "own_wallet" | null;
+}
+
 export interface WalletRegisterRequest {
   message: string;
   signature: string;
@@ -160,6 +172,13 @@ export const stablecoinApi = {
     railFetch<ChallengeResponse>("/api/stablecoin/wallet/challenge", {
       method: "POST",
       body: JSON.stringify({ wallet_address: walletAddress }),
+    }),
+
+  /** The sanctions check before a send, answered from the node's own list. */
+  screen: (body: ScreenRequest) =>
+    railFetch<ScreenResponse>("/api/stablecoin/screen", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 
   registerWallet: (message: string, signature: string) =>

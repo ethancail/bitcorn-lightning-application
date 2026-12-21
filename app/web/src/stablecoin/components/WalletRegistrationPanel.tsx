@@ -34,6 +34,8 @@ import {
 } from "../client";
 import { DEFAULT_CHAIN, isWalletConnectConfigured } from "../wagmi";
 import { detectSecureContext, walletAvailability } from "../secureContext";
+import { LIST_UNAVAILABLE, OWN_WALLET_LISTED } from "../sanctionsCopy";
+import SupportText from "./SupportText";
 import {
   ensureWalletOnChain,
   isChainMismatchError,
@@ -95,6 +97,10 @@ function plainLinkApiError(err: unknown): string | null {
       return "The sign-in request expired. Click Try again to get a new one.";
     case "nonce_mismatch":
       return "A newer sign-in request replaced this one. Click Try again.";
+    case "wallet_sanctioned":
+      return OWN_WALLET_LISTED;
+    case "sanctions_list_unavailable":
+      return LIST_UNAVAILABLE;
     case "node_not_ready":
       return "Your node is still starting. Try again in a minute.";
     default:
@@ -974,7 +980,7 @@ function ConfirmStepView({
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 12 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
-          <div className="sub-alert-body">{step.message}</div>
+          <div className="sub-alert-body"><SupportText message={step.message} /></div>
         </div>
       )}
       {busyLabel && (

@@ -28,6 +28,7 @@ import { keccak256, toBytes, type Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import FeeDisplay from "./FeeDisplay";
+import SupportText from "./SupportText";
 import {
   ERC20_ABI,
   SETTLEMENT_ROUTER_ABI,
@@ -65,7 +66,7 @@ import {
   getPendingEntries,
   PENDING_CHANGED_EVENT,
 } from "../pendingStore";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
 
 type FormStep =
   | { kind: "idle" }
@@ -335,6 +336,12 @@ export default function SettlementForm({
         const outcome = await runnerRef.current.run(
           { amountUnits, chainLabel: chainName(DEFAULT_CHAIN.id), walletName },
           {
+            screen: () =>
+              stablecoinApi.screen({
+                recipient_address: recipientAddress,
+                sender_address: wallet,
+                amount_units: amountUnits.toString(),
+              }),
             readUsdcBalance: async () =>
               (await client.readContract({
                 address: usdc,
@@ -716,7 +723,7 @@ export default function SettlementForm({
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
-          <div className="sub-alert-body">{step.message}</div>
+          <div className="sub-alert-body"><SupportText message={step.message} /></div>
         </div>
       )}
       {step.kind === "notice" && (
