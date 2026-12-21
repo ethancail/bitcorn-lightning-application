@@ -25,7 +25,7 @@ describe("ensureWalletOnChain", () => {
       switchChain,
     });
     expect(switchChain).toHaveBeenCalledWith(BASE);
-    expect(result).toEqual({ kind: "wrong_chain", walletChainId: ETHEREUM });
+    expect(result).toMatchObject({ kind: "wrong_chain", walletChainId: ETHEREUM });
   });
 
   it("permits: the wallet started on Ethereum and the switch moved it to Base", async () => {

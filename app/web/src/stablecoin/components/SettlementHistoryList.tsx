@@ -53,7 +53,9 @@ const REVERT_POLL_INTERVAL_MS = 30_000;
 
 type View =
   | { kind: "loading" }
-  | { kind: "loaded"; rows: SettlementRow[] }
+  /** `error`: the latest refresh failed; `rows` are from the last one that
+   *  worked, kept on screen with the Pending rows. */
+  | { kind: "loaded"; rows: SettlementRow[]; error?: { detail?: string } }
   | { kind: "error"; detail?: string };
 
 interface Props {
@@ -68,7 +70,8 @@ interface Props {
    *  the list's own error banner in that case so the user sees a single
    *  offline surface, not two (Item 31a). */
   offline?: boolean;
-  onSendClick: () => void;
+  /** Absent when this member cannot send: the empty state shows no Send. */
+  onSendClick?: () => void;
 }
 
 export default function SettlementHistoryList({
@@ -106,7 +109,12 @@ export default function SettlementHistoryList({
       if (removed > 0) refreshPending();
     } catch (err) {
       const e = err as { detail?: string; message?: string };
-      setView({ kind: "error", detail: e.detail ?? e.message });
+      const detail = e.detail ?? e.message;
+      // A failed refresh keeps the rows already loaded (and the Pending rows
+      // always render), so one hiccup does not hide a payment in flight.
+      setView((prev) =>
+        prev.kind === "loaded" ? { ...prev, error: { detail } } : { kind: "error", detail },
+      );
     }
   }, [memberPubkey, refreshPending]);
 
@@ -187,7 +195,7 @@ export default function SettlementHistoryList({
     return <ColdStartSpinner />;
   }
 
-  if (view.kind === "error") {
+  if (view.kind === "error" && sortedPending.length === 0) {
     // When the page-level RailErrorBanner is already shown (offline), don't
     // surface a second "couldn't load history" banner — same root cause,
     // single user-actionable retry, less noise. The list will recover
@@ -210,8 +218,10 @@ export default function SettlementHistoryList({
     );
   }
 
-  const totalRows = sortedPending.length + view.rows.length;
-  if (totalRows === 0) {
+  const rows = view.kind === "loaded" ? view.rows : [];
+  const refreshError = view.kind === "loaded" ? view.error : view.kind === "error" ? view : undefined;
+  const totalRows = sortedPending.length + rows.length;
+  if (totalRows === 0 && !refreshError) {
     // Truly empty: no confirmed settlements AND no Pending entries.
     // Rendered here (rather than the parent) so a Pending row submitted
     // while the list is otherwise empty still shows — and so the list
@@ -228,6 +238,12 @@ export default function SettlementHistoryList({
           Refresh
         </button>
       </div>
+      {refreshError && !offline && (
+        <div className="stablecoin-submit-hint" style={{ marginBottom: 8 }}>
+          Couldn't refresh settlement history; showing what was last loaded.
+          {refreshError.detail ? <span className="sub-error-detail"> ({refreshError.detail})</span> : null}
+        </div>
+      )}
       <ul className="stablecoin-history-list">
         {sortedPending.map((entry) => (
           <PendingRow
@@ -241,7 +257,7 @@ export default function SettlementHistoryList({
             onDismiss={() => handleDismissPending(entry.tx_hash)}
           />
         ))}
-        {view.rows.map((row) => (
+        {rows.map((row) => (
           <SettledRow
             key={`${row.tx_hash}-${row.log_index}`}
             row={row}

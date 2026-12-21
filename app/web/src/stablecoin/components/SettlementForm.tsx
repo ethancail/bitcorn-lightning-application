@@ -43,9 +43,19 @@ import {
   isChainMismatchError,
   readWalletChainId,
   switchButtonLabel,
+  switchPromptLabel,
   wrongChainMessage,
 } from "../walletChain";
 import { createSettleRunner, type ReceiptOutcome } from "../settleFlow";
+import {
+  WALLET_HINT_AFTER_MS,
+  WALLET_TIMEOUT_MS,
+  abandonedPromptMessage,
+  isWalletWaitAbandoned,
+  plainWalletError,
+  waitForWallet,
+  walletHint,
+} from "../walletPrompt";
 import {
   addPendingEntry,
   getPendingEntries,
@@ -56,8 +66,10 @@ import type { ContractStateResponse, SyncCursorResponse } from "../client";
 type FormStep =
   | { kind: "idle" }
   | { kind: "validation_error"; message: string }
-  /** Reading balances and putting the wallet on the settlement chain. */
+  /** Reading balances and the wallet's network. */
   | { kind: "checking" }
+  /** The wallet's network-switch prompt is open. */
+  | { kind: "switching" }
   | { kind: "approving"; txHash?: Hex }
   | { kind: "settling"; txHash?: Hex }
   | { kind: "submitted"; txHash: Hex }
@@ -69,8 +81,11 @@ type FormStep =
    *  list, with now-misleading copy). */
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
   | { kind: "error"; message: string }
-  /** The wallet is on another network: stopped before any write. */
-  | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean };
+  /** The page stopped waiting on the wallet (Cancel or the time limit). */
+  | { kind: "notice"; message: string }
+  /** The wallet is on another network: stopped before any write. `reason`
+   *  says why a switch did not happen, when the wallet said. */
+  | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
 
 const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
 
@@ -123,7 +138,8 @@ export default function SettlementForm({
   onSubmitted: () => void;
   onClose: () => void;
 }) {
-  const { address: walletAddress, isConnected } = useAccount();
+  const { address: walletAddress, isConnected, connector } = useAccount();
+  const walletName = connector?.name ?? "your wallet";
   // Wagmi's CONFIG chain: only the pre-flight guard's message uses it. The
   // network-switch decision reads the wallet's own chain (walletChain.ts).
   const chainId = useChainId();
@@ -140,6 +156,8 @@ export default function SettlementForm({
   const [step, setStep] = useState<FormStep>({ kind: "idle" });
   // One send at a time, claimed synchronously (settleFlow.ts rule 0).
   const runnerRef = useRef(createSettleRunner());
+  // The "Switch to Base" button's own wait, so Cancel can abandon it.
+  const retrySwitchRef = useRef<AbortController | null>(null);
 
   // Always resolve USDC against the chain we actually settle on
   // (DEFAULT_CHAIN), not useChainId() — for a WalletConnect-connected
@@ -182,9 +200,25 @@ export default function SettlementForm({
   }, []);
 
   const submitting =
-    step.kind === "checking" || step.kind === "approving" || step.kind === "settling";
+    step.kind === "checking" ||
+    step.kind === "switching" ||
+    step.kind === "approving" ||
+    step.kind === "settling";
+  // A wallet prompt is open (not a chain wait): after a while, say where it is.
+  const promptOpen =
+    step.kind === "switching" ||
+    (step.kind === "wrong_chain" && step.switching) ||
+    ((step.kind === "approving" || step.kind === "settling") && !step.txHash);
+  const [showHint, setShowHint] = useState(false);
+  useEffect(() => {
+    setShowHint(false);
+    if (!promptOpen) return;
+    const id = setTimeout(() => setShowHint(true), WALLET_HINT_AFTER_MS);
+    return () => clearTimeout(id);
+  }, [promptOpen, step.kind]);
   // Inputs + submit are inert while a tx is in flight OR while the API is
-  // unreachable (offline). Cancel stays live so the user can still close.
+  // unreachable (offline). Cancel stays live: while the page waits on the
+  // wallet it stops the wait (handleCancel), otherwise it closes the form.
   const inert = submitting || disabled;
 
   // Item 36: while the form is parked on the "✓ submitted" panel, watch the
@@ -276,7 +310,7 @@ export default function SettlementForm({
         // RPC node that has not seen the approve yet and fall back to a gas
         // limit the chain rejects ("exceeds max transaction gas limit").
         const outcome = await runnerRef.current.run(
-          { amountUnits, chainLabel: chainName(DEFAULT_CHAIN.id) },
+          { amountUnits, chainLabel: chainName(DEFAULT_CHAIN.id), walletName },
           {
             readUsdcBalance: async () =>
               (await client.readContract({
@@ -286,11 +320,12 @@ export default function SettlementForm({
                 args: [wallet],
               })) as bigint,
             readEthBalance: () => client.getBalance({ address: wallet }),
-            ensureChain: () =>
+            ensureChain: (onSwitching) =>
               ensureWalletOnChain({
                 targetChainId: DEFAULT_CHAIN.id,
                 readChainId: () => readWalletChainId(config),
                 switchChain: (id) => switchChainAsync({ chainId: id }),
+                onSwitching,
               }),
             readAllowance: async () =>
               (await client.readContract({
@@ -361,10 +396,18 @@ export default function SettlementForm({
           case "busy":
             return;
           case "wrong_chain":
-            setStep({ kind: "wrong_chain", walletChainId: outcome.walletChainId, switching: false });
+            setStep({
+              kind: "wrong_chain",
+              walletChainId: outcome.walletChainId,
+              switching: false,
+              reason: plainWalletError(outcome.switchError, walletName) ?? undefined,
+            });
             return;
           case "refused":
             setStep({ kind: "error", message: outcome.message });
+            return;
+          case "abandoned":
+            setStep({ kind: "notice", message: outcome.message });
             return;
           case "submitted":
             setStep({ kind: "submitted", txHash: outcome.txHash });
@@ -386,7 +429,8 @@ export default function SettlementForm({
           return;
         }
         const e = err as { shortMessage?: string; message?: string };
-        const message = e.shortMessage ?? e.message ?? "Settlement failed";
+        const message =
+          plainWalletError(err, walletName) ?? e.shortMessage ?? e.message ?? "Settlement failed";
         setStep({ kind: "error", message });
       }
     },
@@ -407,27 +451,66 @@ export default function SettlementForm({
       switchChainAsync,
       usdcAddress,
       walletAddress,
+      walletName,
       writeContractAsync,
     ],
   );
 
   // The "Switch to Base" button. It only tries the switch: on success the form
   // goes back to idle with its input kept, and the member presses Send USDC
-  // again, so this button never sends anything.
+  // again, so this button never sends anything. Its wait can be abandoned
+  // (Cancel) and has the wallet-prompt time limit.
   const handleRetrySwitch = useCallback(async () => {
     if (step.kind !== "wrong_chain" || step.switching) return;
-    setStep({ ...step, switching: true });
-    const chain = await ensureWalletOnChain({
-      targetChainId: DEFAULT_CHAIN.id,
-      readChainId: () => readWalletChainId(config),
-      switchChain: (id) => switchChainAsync({ chainId: id }),
-    });
-    if (chain.kind === "wrong_chain") {
-      setStep({ kind: "wrong_chain", walletChainId: chain.walletChainId, switching: false });
+    setStep({ ...step, switching: true, reason: undefined });
+    const controller = new AbortController();
+    retrySwitchRef.current = controller;
+    try {
+      const chain = await waitForWallet(
+        ensureWalletOnChain({
+          targetChainId: DEFAULT_CHAIN.id,
+          readChainId: () => readWalletChainId(config),
+          switchChain: (id) => switchChainAsync({ chainId: id }),
+        }),
+        { signal: controller.signal, timeoutMs: WALLET_TIMEOUT_MS },
+      );
+      if (chain.kind === "wrong_chain") {
+        setStep({
+          kind: "wrong_chain",
+          walletChainId: chain.walletChainId,
+          switching: false,
+          reason: plainWalletError(chain.switchError, walletName) ?? undefined,
+        });
+        return;
+      }
+      setStep({ kind: "idle" });
+    } catch (err) {
+      setStep({
+        kind: "wrong_chain",
+        walletChainId: step.walletChainId,
+        switching: false,
+        reason: isWalletWaitAbandoned(err)
+          ? abandonedPromptMessage(err.reason, walletName)
+          : (plainWalletError(err, walletName) ?? undefined),
+      });
+    } finally {
+      retrySwitchRef.current = null;
+    }
+  }, [config, step, switchChainAsync, walletName]);
+
+  // Cancel: while the page waits on the wallet, it stops waiting (the form
+  // stays open with its input); otherwise it closes the form.
+  const handleCancel = useCallback(() => {
+    if (runnerRef.current.isBusy()) {
+      runnerRef.current.cancel();
       return;
     }
-    setStep({ kind: "idle" });
-  }, [config, step, switchChainAsync]);
+    if (retrySwitchRef.current) {
+      retrySwitchRef.current.abort();
+      return;
+    }
+    onClose();
+  }, [onClose]);
 
   // ─── Render ──────────────────────────────────────────────────────────
 
@@ -484,7 +567,8 @@ export default function SettlementForm({
         <div className="sub-alert sub-alert-amber" style={{ marginBottom: 12 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
           <div className="sub-alert-body">
-            Connect a wallet (Settings → Stablecoin Wallet) before sending a settlement.
+            Your wallet isn't connected in this browser. Use Reconnect wallet in the Stablecoin
+            Wallet panel above, then send.
           </div>
         </div>
       )}
@@ -575,11 +659,21 @@ export default function SettlementForm({
           <div className="sub-alert-body">{step.message}</div>
         </div>
       )}
+      {step.kind === "notice" && (
+        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
+          <span className="sub-alert-icon" aria-hidden>⚠</span>
+          <div className="sub-alert-body">{step.message}</div>
+        </div>
+      )}
       {step.kind === "wrong_chain" && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
           <div className="sub-alert-body">
             {wrongChainMessage(step.walletChainId, DEFAULT_CHAIN.id, "settle")}
+            {step.reason && <div style={{ marginTop: 4 }}>{step.reason}</div>}
+            {step.switching && (
+              <div style={{ marginTop: 4 }}>{switchPromptLabel(DEFAULT_CHAIN.id, walletName)}</div>
+            )}
             <div style={{ marginTop: 8 }}>
               <button
                 type="button"
@@ -593,8 +687,14 @@ export default function SettlementForm({
           </div>
         </div>
       )}
-      {(step.kind === "checking" || step.kind === "approving" || step.kind === "settling") && (
-        <StepProgress step={step} />
+      {(step.kind === "checking" ||
+        step.kind === "switching" ||
+        step.kind === "approving" ||
+        step.kind === "settling") && <StepProgress step={step} walletName={walletName} />}
+      {promptOpen && showHint && (
+        <div className="stablecoin-submit-hint" style={{ marginTop: 8 }}>
+          {walletHint(walletName)}
+        </div>
       )}
       {cursor?.staleness_label === "very_stale" && (
         // Spec amendment §7: when the sync cursor reaches very_stale
@@ -623,7 +723,7 @@ export default function SettlementForm({
         >
           {submitting ? "Working…" : "Send USDC"}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={submitting}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={handleCancel}>
           Cancel
         </button>
       </div>
@@ -633,19 +733,23 @@ export default function SettlementForm({
 
 function StepProgress({
   step,
+  walletName,
 }: {
-  step: Extract<FormStep, { kind: "checking" | "approving" | "settling" }>;
+  step: Extract<FormStep, { kind: "checking" | "switching" | "approving" | "settling" }>;
+  walletName: string;
 }) {
   const label =
     step.kind === "checking"
       ? "Checking your balance and network…"
+      : step.kind === "switching"
+      ? switchPromptLabel(DEFAULT_CHAIN.id, walletName)
       : step.kind === "approving"
       ? step.txHash
         ? "Step 1 of 2 — waiting for approval confirmation…"
-        : "Step 1 of 2 — sign approval in your wallet…"
+        : `Step 1 of 2 — sign approval in ${walletName}…`
       : step.txHash
       ? "Step 2 of 2 — settlement submitted, waiting for inclusion…"
-      : "Step 2 of 2 — sign settlement in your wallet…";
+      : `Step 2 of 2 — sign settlement in ${walletName}…`;
   return (
     <div className="sub-alert sub-alert-dashed" style={{ marginTop: 12 }}>
       <span className="sub-alert-icon" aria-hidden>·</span>

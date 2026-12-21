@@ -25,7 +25,7 @@
 // reach the API at all" (all reads reject), which renders RailErrorBanner
 // and disables the Send form.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   stablecoinApi,
@@ -60,15 +60,27 @@ export default function Stablecoin() {
   const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [showSendForm, setShowSendForm] = useState(false);
 
-  // Load local node identity once (member pubkey is the localStorage key
-  // namespace for the Pending store, per architectural decision-1).
-  useEffect(() => {
-    let cancelled = false;
-    void api.getNode().then((n) => { if (!cancelled) setNode(n); }).catch(() => { /* leave null */ });
-    return () => { cancelled = true; };
+  // Local node identity (member pubkey is the localStorage key namespace for
+  // the Pending store, per architectural decision-1). Read on every poll until
+  // it has a pubkey, not once: a page opened while the API restarts, or before
+  // the first LND sync (200 with no pubkey), used to lose the Send and Recent
+  // settlements panels for the whole visit.
+  const nodePubkeyRef = useRef<string | null>(null);
+  const fetchNodeUntilKnown = useCallback(async () => {
+    if (nodePubkeyRef.current) return;
+    try {
+      const n = await api.getNode();
+      if (n?.pubkey) {
+        nodePubkeyRef.current = n.pubkey;
+        setNode(n);
+      }
+    } catch {
+      // Try again on the next poll.
+    }
   }, []);
 
   const fetchAll = useCallback(async () => {
+    void fetchNodeUntilKnown();
     const results = await Promise.allSettled([
       stablecoinApi.getWalletStatus(),
       stablecoinApi.getContractState(),
@@ -116,7 +128,7 @@ export default function Stablecoin() {
     }
 
     setInitialLoadDone(true);
-  }, []);
+  }, [fetchNodeUntilKnown]);
 
   useEffect(() => {
     void fetchAll();
@@ -210,8 +222,10 @@ export default function Stablecoin() {
           and that asymmetry is the point — `hasWallet` is false while the
           page's first fetch is still in flight, so an ungated intro would
           flash "Register a wallet to get started" at a member who already has
-          one. Same reasoning as the nav entry failing OPEN in App.tsx. */}
-      {initialLoadDone && !hasWallet && (
+          one. Same reasoning as the nav entry failing OPEN in App.tsx. It also
+          waits for the wallet read itself: if only that read failed, the
+          member may well have a wallet, and the panel shows the error. */}
+      {initialLoadDone && walletStatus !== null && !hasWallet && (
         <p className="stablecoin-register-intro">
           <strong>Register a wallet to get started.</strong> Stablecoin settlements need a
           BASE wallet to send from and receive into. Choose one below — you'll be asked to
@@ -341,7 +355,9 @@ export default function Stablecoin() {
               chainId={chainId}
               contractState={contractState}
               offline={offline}
-              onSendClick={() => setShowSendForm(true)}
+              // No Send button in the empty state while gated: the Send panel
+              // it opens is hidden then, so the button did nothing.
+              onSendClick={gateNotice.render ? undefined : () => setShowSendForm(true)}
             />
           </div>
         </section>
