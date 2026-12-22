@@ -77,6 +77,9 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
   const endRun = useCallback((signal: AbortSignal) => {
     if (runRef.current?.signal === signal) runRef.current = null;
   }, []);
+  // Backing out ("Keep this wallet", leaving the page) is a Cancel: a signature
+  // given after it must not link the wallet.
+  useEffect(() => () => runRef.current?.abort(), []);
   const running = () => runRef.current !== null && !runRef.current.signal.aborted;
   const connectorName = activeConnector?.name ?? "your wallet";
 
