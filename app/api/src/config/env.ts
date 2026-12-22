@@ -10,8 +10,10 @@ export const ENV = {
 
     // "mainnet" | "testnet" | "regtest"
     bitcoinNetwork: process.env.BITCOIN_NETWORK || "mainnet",
-    // gRPC address of the LND node; on Umbrel this is the lightning service IP
-    lndGrpcHost: process.env.LND_GRPC_HOST || "lightning_lnd_1:10009",
+    // gRPC address of the LND node; on Umbrel this is the lightning service IP.
+    // An IP, not the Docker name: LND's TLS cert covers this IP and no Docker
+    // name, and the client refuses a cert that doesn't cover the host it dials.
+    lndGrpcHost: process.env.LND_GRPC_HOST || "10.21.21.9:10009",
     // REQUIRED: compressed public key of the treasury node (33-byte hex, 66 chars).
     // If unset, no node will be identified as treasury and all treasury endpoints
     // will return 403.
