@@ -2,7 +2,7 @@
 // runner over injected calls.
 //
 // Pure of React and wagmi so the money rules test without a renderer or a
-// wallet (same pattern as submitGuard.ts / walletChain.ts): SettlementForm
+// wallet (same pattern as submitGuard.ts / walletChain.ts): useSettle.ts
 // passes in the wallet writes, the public-client reads and the Pending-store
 // write, and renders the progress this reports.
 //
@@ -18,10 +18,20 @@
 //      by this node's API against its copy of OFAC's list. The one rule that
 //      fails CLOSED: only a "clear" answer goes on, so a list that is missing or
 //      over 7 days old, or an API that does not answer, is refused.
-//   1. Funds, read live on the settlement chain: USDC at least the amount, and
-//      some ETH for gas. A read that fails lets the send through (fail open):
-//      an RPC hiccup must never block a funded member, and the wallet and the
-//      chain still refuse an unfunded send.
+//   1. Funds, read live on the settlement chain: USDC at least the amount. A
+//      read that fails lets the send through (fail open): an RPC hiccup must
+//      never block a funded member, and the wallet and the chain still refuse
+//      an unfunded send.
+//   1a. A wallet with exactly 0 ETH can still pay, if it is one that takes its
+//      own fee in USDC (MetaMask). It charges that fee for each confirmation,
+//      out of what is left after the payment. So such a send needs: the fee
+//      shown on the page first; USDC for the amount plus
+//      WALLET_FEE_RESERVE_UNITS (here an unreadable balance refuses); and the
+//      one request of rule 2b, whatever the allowance. It never takes the
+//      two-step flow (3 to 5): a wallet that can't make the one request, or
+//      refuses it, ends the run.
+//   1b. The contract's limits: the most for one payment, and what is left of
+//      its rolling 24-hour total. Fail open too; rules 2b and 4 still simulate.
 //   2. The wallet's network (walletChain.ts ensureWalletOnChain): the first
 //      wallet prompt, if the wallet is elsewhere.
 //   2b. One request for both, when an approve is needed and the wallet can make
@@ -65,7 +75,7 @@ import type { Hex } from "viem";
 import { isChainMismatchError, type EnsureChainResult } from "./walletChain";
 import { isBatchRefusal, type BatchResult, type BatchSupport } from "./settleBatch";
 import type { ScreenResponse } from "./client";
-import { formatUsdcExact } from "./contract";
+import { formatUsdcGrouped } from "./contract";
 import { LIST_UNAVAILABLE, OWN_WALLET_LISTED, RECIPIENT_LISTED } from "./sanctionsCopy";
 import {
   WALLET_TIMEOUT_MS,
@@ -77,6 +87,9 @@ import {
 
 /** settle() is bounded (two transferFroms + an event, ~80–100k gas). */
 export const SETTLE_GAS_FLOOR = 250_000n;
+/** The USDC a wallet with no ETH must hold beyond the amount, for the wallet's own
+ *  fee: about 0.10 USDC when measured (2026-12-22), with room for it to move. */
+export const WALLET_FEE_RESERVE_UNITS = 250_000n;
 /** Estimate attempts straight after an approve, and the wait between them. */
 export const POST_APPROVE_ESTIMATE_ATTEMPTS = 3;
 export const POST_APPROVE_ESTIMATE_DELAY_MS = 2_000;
@@ -93,7 +106,7 @@ export type SettleProgress =
   /** The wallet's network-switch prompt is open. */
   | { kind: "switching" }
   /** The page explains the account upgrade and waits for the member's choice. */
-  | { kind: "upgrade_notice" }
+  | { kind: "upgrade_notice"; twoStepsOffered: boolean }
   /** The one request for both. `sent`: confirmed in the wallet, no result yet. */
   | { kind: "paying"; sent: boolean }
   | { kind: "approving"; txHash?: Hex }
@@ -107,6 +120,10 @@ export interface SettleCalls {
   screen: () => Promise<ScreenResponse>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
+  /** The most the contract takes in one payment. */
+  readPaymentLimit: () => Promise<bigint>;
+  /** What is left of the contract's rolling 24-hour limit, for everyone. */
+  readLeftToday: () => Promise<bigint>;
   /** Put the wallet on the settlement chain; call `onSwitching` just before
    *  the wallet's switch prompt opens (walletChain.ts ensureWalletOnChain). */
   ensureChain: (onSwitching: () => void) => Promise<EnsureChainResult>;
@@ -134,21 +151,26 @@ export interface SettleCalls {
 
 export interface SettleRequest {
   amountUnits: bigint;
-  /** The settlement chain's name, for the messages ("Base"). */
-  chainLabel: string;
   /** The connected wallet's name, for the messages ("MetaMask"). */
   walletName: string;
+  /** Whether that wallet can take its own fee in USDC when it holds no ETH. */
+  walletTakesFeeInUsdc: boolean;
+  /** Whether the page showed that fee before this send. */
+  walletFeeShown: boolean;
 }
+
+export type RefusalFix = "add_usdc" | "change_address" | "see_wallet_fee";
 
 export type SettleOutcome =
   | { kind: "submitted"; txHash: Hex }
   | { kind: "wrong_chain"; walletChainId: number; switchError?: unknown }
-  /** Stopped on purpose; `message` says why and what was (not) sent. `buy` is
-   *  what the wallet is short of, when buying it is the way forward. */
-  | { kind: "refused"; message: string; buy?: "USDC" | "ETH" }
+  /** Stopped on purpose, and no USDC was sent; `message` says why. `fix` is the
+   *  way forward, when the page has one. */
+  | { kind: "refused"; message: string; fix?: RefusalFix }
   /** The page stopped waiting (Cancel, or a wallet prompt's time limit);
-   *  `message` says what that means for the member's money. */
-  | { kind: "abandoned"; message: string }
+   *  `message` says what that means for the member's money. `mayBeSent`: the
+   *  payment may still go out, or already has. */
+  | { kind: "abandoned"; message: string; mayBeSent: boolean }
   /** Another run is in flight: this one did nothing. */
   | { kind: "busy" };
 
@@ -193,11 +215,11 @@ export function createSettleRunner(settlePrompt: SettlePromptState = sharedSettl
       return {
         kind: "refused",
         message: settlePrompt.sent
-          ? `You confirmed your last settlement in ${req.walletName}, and its result isn't in yet. ` +
-            `Check your history below before you send again. If it's still missing after a few ` +
+          ? `You approved your last payment in ${req.walletName}, and its result isn't in yet. ` +
+            `Look for it in your payments before you send again. If it's still missing after a few ` +
             `minutes, check ${req.walletName}, then reload this page.`
-          : `Your last settlement is still waiting in ${req.walletName}. Confirm or reject it ` +
-            `there first. If you confirm it, it will show in your history below.`,
+          : `Your last payment is still waiting in ${req.walletName}. Approve or reject it ` +
+            `there first. If you approve it, it will show in your payments.`,
       };
     }
     inFlight = true;
@@ -206,7 +228,11 @@ export function createSettleRunner(settlePrompt: SettlePromptState = sharedSettl
       return await runOnce(req, calls, controller.signal, settlePrompt);
     } catch (err) {
       if (err instanceof StageAbandoned) {
-        return { kind: "abandoned", message: abandonedMessage(err.reason, err.during, req.walletName) };
+        return {
+          kind: "abandoned",
+          message: abandonedMessage(err.reason, err.during, req.walletName),
+          mayBeSent: err.during === "settle" || err.during === "batch_result",
+        };
       }
       throw err;
     } finally {
@@ -238,11 +264,10 @@ class StageAbandoned extends Error {
 
 function abandonedMessage(reason: "timeout" | "cancelled", during: WaitStage, walletName: string): string {
   if (during === "settle") {
-    return reason === "cancelled"
-      ? `Stopped waiting for ${walletName}. If you confirm the settlement there, it will still be ` +
-          `sent and will show in your history below. Don't send it again.`
-      : `${walletName} didn't answer. If you confirm the settlement there, it will still be sent ` +
-          `and will show in your history below. Don't send it again.`;
+    return (
+      `${reason === "cancelled" ? "This page stopped waiting." : `${walletName} didn't answer, so this page stopped waiting.`} ` +
+      `If you approve the payment in ${walletName}, it will still be sent.`
+    );
   }
   if (during === "batch_result") return batchUnresolvedMessage(walletName);
   if (during === "approve_receipt") {
@@ -256,14 +281,29 @@ function abandonedMessage(reason: "timeout" | "cancelled", during: WaitStage, wa
 
 function batchUnresolvedMessage(walletName: string): string {
   return (
-    `You confirmed the settlement in ${walletName}, but its result isn't in yet. It will show in ` +
-    `your history below once it goes through. Don't send it again.`
+    `You approved the payment in ${walletName}, but its result isn't in yet. It will show in ` +
+    `your payments once it goes through.`
   );
 }
 
 const WOULD_FAIL_MESSAGE =
-  "This settlement would fail on-chain, so it was not sent. The amount may be over " +
-  "the per-settlement or daily limit, or settlements may be paused.";
+  "This payment would fail, so it wasn't sent. The amount may be over the limit for one payment " +
+  "or for today.";
+
+function cannotPayWithoutEthMessage(walletName: string, declined: boolean): string {
+  if (declined) {
+    return (
+      `${walletName} didn't take this as one confirmation, and it has to be one so the network fee ` +
+      `can come out of your USDC. If ${walletName} asked to upgrade your account, this payment ` +
+      `needs that. Nothing was sent.`
+    );
+  }
+  return (
+    `This payment has to be one confirmation with the network fee taken in USDC, and ${walletName} ` +
+    `can't do that for this account. An account kept on a hardware wallet can't either. ` +
+    `Nothing was sent.`
+  );
+}
 
 async function runOnce(
   req: SettleRequest,
@@ -271,7 +311,7 @@ async function runOnce(
   signal: AbortSignal,
   settlePrompt: SettlePromptState,
 ): Promise<SettleOutcome> {
-  const { amountUnits, chainLabel } = req;
+  const { amountUnits, walletName } = req;
   const sleep = calls.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const promptTimeoutMs = calls.promptTimeoutMs ?? WALLET_TIMEOUT_MS;
   /** Await `p`, abandonable by Cancel; a wallet prompt also has a time limit. */
@@ -299,7 +339,9 @@ async function runOnce(
         : screened.listed === "own_wallet"
         ? OWN_WALLET_LISTED
         : RECIPIENT_LISTED;
-    return { kind: "refused", message };
+    return message === RECIPIENT_LISTED
+      ? { kind: "refused", message, fix: "change_address" }
+      : { kind: "refused", message };
   }
 
   // 1. Funds, before any wallet prompt.
@@ -308,19 +350,72 @@ async function runOnce(
     return {
       kind: "refused",
       message:
-        `Your wallet holds ${formatUsdcExact(usdc)} USDC on ${chainLabel}, less than the ` +
-        `${formatUsdcExact(amountUnits)} USDC you're sending. Nothing was sent.`,
-      buy: "USDC",
+        `You have ${formatUsdcGrouped(usdc)} USDC, less than the ${formatUsdcGrouped(amountUnits)} ` +
+        `you're sending. Nothing was sent.`,
+      fix: "add_usdc",
     };
   }
+
+  // 1a. No ETH: the wallet's own fee comes out of the USDC.
   const eth = await wait(readOrNull(calls.readEthBalance), "check", false);
-  if (eth !== null && eth === 0n) {
+  const noEth = eth === 0n;
+  if (noEth) {
+    if (!req.walletTakesFeeInUsdc) {
+      return {
+        kind: "refused",
+        message:
+          `This wallet needs the network fee taken in USDC, and this page can only do that with ` +
+          `MetaMask, not ${walletName}. Nothing was sent.`,
+      };
+    }
+    if (usdc === null) {
+      return {
+        kind: "refused",
+        message: "We couldn't read your USDC balance. Try again in a minute. Nothing was sent.",
+      };
+    }
+    if (usdc < amountUnits + WALLET_FEE_RESERVE_UNITS) {
+      const most = usdc - WALLET_FEE_RESERVE_UNITS;
+      return {
+        kind: "refused",
+        message:
+          `${walletName} takes its own fee in USDC, so keep ` +
+          `${formatUsdcGrouped(WALLET_FEE_RESERVE_UNITS)} spare for it. You have ` +
+          `${formatUsdcGrouped(usdc)} USDC, so ` +
+          (most > 0n ? `the most you can send is ${formatUsdcGrouped(most)}. ` : `you need to add some first. `) +
+          `Nothing was sent.`,
+        fix: "add_usdc",
+      };
+    }
+    if (!req.walletFeeShown) {
+      return {
+        kind: "refused",
+        message:
+          `${walletName} will add its own fee to this payment, in USDC. Check the numbers again, ` +
+          `then send. Nothing was sent.`,
+        fix: "see_wallet_fee",
+      };
+    }
+  }
+
+  // 1b. The contract's own limits.
+  const paymentLimit = await wait(readOrNull(calls.readPaymentLimit), "check", false);
+  if (paymentLimit !== null && amountUnits > paymentLimit) {
     return {
       kind: "refused",
       message:
-        `Your wallet has no ETH on ${chainLabel} to pay the network fee. Add a little ETH on ` +
-        `${chainLabel}, then try again. Nothing was sent.`,
-      buy: "ETH",
+        `The most you can send in one payment is ${formatUsdcGrouped(paymentLimit)} USDC. ` +
+        `Nothing was sent.`,
+    };
+  }
+  const leftToday = await wait(readOrNull(calls.readLeftToday), "check", false);
+  if (leftToday !== null && amountUnits > leftToday) {
+    return {
+      kind: "refused",
+      message:
+        `All BitCorn payments share a limit for each 24 hours, and ` +
+        `${formatUsdcGrouped(leftToday)} USDC of it is left right now. Send less, or try again ` +
+        `later. Nothing was sent.`,
     };
   }
 
@@ -335,7 +430,9 @@ async function runOnce(
   }
   if (chain.kind === "unknown" && chain.switchError !== undefined) throw chain.switchError;
 
-  /** Rule 2b. "two_steps" only when the wallet has certainly sent nothing. */
+  /** Rule 2b. "two_steps" only when the wallet has certainly sent nothing. A
+   *  wallet with no ETH ends in a refusal instead (rule 1a, at the call). */
+  let walletDeclined = false;
   async function payInOneRequest(): Promise<SettleOutcome | "two_steps"> {
     let support: BatchSupport;
     try {
@@ -351,7 +448,7 @@ async function runOnce(
     if (wouldRevert) return { kind: "refused", message: WOULD_FAIL_MESSAGE };
 
     if (support === "ready") {
-      calls.onProgress({ kind: "upgrade_notice" });
+      calls.onProgress({ kind: "upgrade_notice", twoStepsOffered: !noEth });
       if ((await wait(calls.chooseUpgrade(), "check", false)) === "two_steps") return "two_steps";
     }
 
@@ -378,15 +475,19 @@ async function runOnce(
     try {
       await wait(request, "settle", true);
     } catch (err) {
-      if (isBatchRefusal(err)) return "two_steps";
+      if (isBatchRefusal(err)) {
+        walletDeclined = true;
+        return "two_steps";
+      }
       if (err instanceof StageAbandoned || walletErrorKind(err) !== "other" || isChainMismatchError(err)) {
         throw err;
       }
       return {
         kind: "abandoned",
         message:
-          `${req.walletName} reported a problem, and the settlement may or may not have been sent. ` +
-          `Check ${req.walletName} and your history below before you send again.`,
+          `${req.walletName} reported a problem, and the payment may or may not have been sent. ` +
+          `Check ${req.walletName} too.`,
+        mayBeSent: true,
       };
     }
     calls.onProgress({ kind: "paying", sent: true });
@@ -395,13 +496,16 @@ async function runOnce(
       settled = await wait(result, "batch_result", false);
     } catch (err) {
       if (err instanceof StageAbandoned) throw err;
-      return { kind: "abandoned", message: batchUnresolvedMessage(req.walletName) };
+      return { kind: "abandoned", message: batchUnresolvedMessage(req.walletName), mayBeSent: true };
     }
     if (settled.status === "failed") {
-      return { kind: "refused", message: "The settlement didn't go through. No USDC was sent." };
+      return {
+        kind: "refused",
+        message: `The payment didn't go through. Your ${formatUsdcGrouped(amountUnits)} USDC is still in your wallet.`,
+      };
     }
     if (!settled.txHash) {
-      return { kind: "abandoned", message: "Settlement sent. It will show in your history below soon." };
+      return { kind: "abandoned", message: "Payment sent. It will show in your payments soon.", mayBeSent: true };
     }
     return { kind: "submitted", txHash: settled.txHash };
   }
@@ -409,6 +513,12 @@ async function runOnce(
   // 3. Allowance and approve.
   let approvedNow = false;
   calls.onProgress({ kind: "checking" });
+  if (noEth) {
+    const paid = await payInOneRequest();
+    return paid === "two_steps"
+      ? { kind: "refused", message: cannotPayWithoutEthMessage(walletName, walletDeclined) }
+      : paid;
+  }
   const allowance = await wait(calls.readAllowance(), "check", false);
   if (allowance < amountUnits) {
     const paid = await payInOneRequest();
@@ -424,7 +534,7 @@ async function runOnce(
       };
     }
     if (receipt.status !== "success") {
-      return { kind: "refused", message: "The approval failed on-chain. No USDC was sent." };
+      return { kind: "refused", message: "The approval didn't go through. No USDC was sent." };
     }
     approvedNow = true;
   }

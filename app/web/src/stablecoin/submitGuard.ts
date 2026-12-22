@@ -141,7 +141,7 @@ export interface SubmitGuardInput {
  * the more actionable one. Telling them to connect a wallet would send them down
  * a path that ends in this same refusal.
  *
- * Every caller must run this BEFORE touching the wallet. In SettlementForm the
+ * Every caller must run this BEFORE touching the wallet. In useSettle.ts the
  * first wallet interaction is `switchChainAsync`, and this call sits above it —
  * so no rejected pre-flight can ever produce a wallet prompt.
  */

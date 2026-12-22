@@ -4,7 +4,10 @@
 // would revert, and a settle the page stopped waiting on is never lost or
 // doubled. And the sanctions check: only a clear answer opens a wallet prompt.
 // One refuse and one permit case per rule. "One request for both" catches a
-// payment sent twice, once in the batch and once step by step.
+// payment sent twice, once in the batch and once step by step. "A wallet with no
+// ETH" catches a member charged MetaMask's USDC fee twice, or left without the
+// USDC to pay it. "The contract's limits" catches a payment over a limit
+// reaching a wallet prompt.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -14,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BaseError, ContractFunctionRevertedError, parseAbi } from "viem";
 import {
   SETTLE_GAS_FLOOR,
+  WALLET_FEE_RESERVE_UNITS,
   createSettleRunner,
   type SettlePromptState,
   type SettleCalls,
@@ -21,7 +25,12 @@ import {
 } from "./settleFlow";
 import type { EnsureChainResult } from "./walletChain";
 
-const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base", walletName: "MetaMask" };
+const REQ: SettleRequest = {
+  amountUnits: 100_000_000n,
+  walletName: "MetaMask",
+  walletTakesFeeInUsdc: true,
+  walletFeeShown: true,
+};
 const APPROVE_HASH = ("0x" + "a".repeat(64)) as `0x${string}`;
 const SETTLE_HASH = ("0x" + "b".repeat(64)) as `0x${string}`;
 
@@ -44,6 +53,8 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
     screen: vi.fn().mockResolvedValue({ result: "clear", listed: null }),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
+    readPaymentLimit: vi.fn().mockResolvedValue(500_000_000_000n),
+    readLeftToday: vi.fn().mockResolvedValue(2_000_000_000_000n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
     readAllowance: vi.fn().mockResolvedValue(REQ.amountUnits),
     // A wallet that cannot do both in one request, unless a test says so.
@@ -148,19 +159,79 @@ describe("funds, before any wallet prompt", () => {
     expectNoPrompt(c);
   });
 
-  it("refuses: no ETH for gas", async () => {
-    const c = calls({ readEthBalance: vi.fn().mockResolvedValue(0n) });
-    const out = await createSettleRunner().run(REQ, c);
-    expect(out.kind).toBe("refused");
-    expectNoPrompt(c);
-  });
-
   it("permits: balance reads that fail let the send through (fail open)", async () => {
     const c = calls({
       readUsdcBalance: vi.fn().mockRejectedValue(new Error("rpc down")),
       readEthBalance: vi.fn().mockRejectedValue(new Error("rpc down")),
     });
     expect(await createSettleRunner().run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+  });
+});
+
+// MetaMask then takes its fee in USDC, once for each confirmation.
+describe("a wallet with no ETH", () => {
+  const NEEDED = REQ.amountUnits + WALLET_FEE_RESERVE_UNITS;
+  const noEth = (over: Partial<SettleCalls> = {}) =>
+    calls({
+      readEthBalance: vi.fn().mockResolvedValue(0n),
+      readUsdcBalance: vi.fn().mockResolvedValue(NEEDED),
+      readBatchSupport: vi.fn().mockResolvedValue("supported"),
+      ...over,
+    });
+  const run = (c: SettleCalls, req: Partial<SettleRequest> = {}) =>
+    createSettleRunner({ open: false }).run({ ...REQ, ...req }, c);
+
+  it("permits: exactly the amount plus the reserve, as one request, even with the allowance in place", async () => {
+    const c = noEth();
+    expect(await run(c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+    expect(c.sendBatch).toHaveBeenCalledTimes(1);
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["one unit short of the reserve", { readUsdcBalance: vi.fn().mockResolvedValue(NEEDED - 1n) }, {}],
+    ["a USDC balance that can't be read", { readUsdcBalance: vi.fn().mockRejectedValue(new Error("rpc down")) }, {}],
+    ["a wallet that can't take its fee in USDC", {}, { walletTakesFeeInUsdc: false }],
+    ["a wallet fee the page has not shown", {}, { walletFeeShown: false }],
+  ])("refuses, before any wallet prompt: %s", async (_name, over, req) => {
+    const c = noEth(over);
+    const out = await run(c, req);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expectNoPrompt(c);
+  });
+
+  // The permit cases for the two-step path, with some ETH, are in "one request for both".
+  it.each<[string, Partial<SettleCalls>]>([
+    ["the wallet can't do one request", { readBatchSupport: vi.fn().mockResolvedValue("unsupported") }],
+    ["the wallet refuses the one request", { sendBatch: vi.fn().mockRejectedValue(Object.assign(new Error("no"), { code: 5760 })) }],
+    ["the upgrade notice answers two steps", {
+      readBatchSupport: vi.fn().mockResolvedValue("ready"),
+      chooseUpgrade: vi.fn().mockResolvedValue("two_steps"),
+    }],
+  ])("refuses the two-step path: %s", async (_name, over) => {
+    const c = noEth(over);
+    const out = await run(c);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("the contract's limits, before any wallet prompt", () => {
+  it.each(["readPaymentLimit", "readLeftToday"] as const)("refuses: one unit over %s", async (limit) => {
+    const c = calls({ [limit]: vi.fn().mockResolvedValue(REQ.amountUnits - 1n) });
+    const out = await createSettleRunner().run(REQ, c);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expectNoPrompt(c);
+  });
+
+  it.each([
+    ["an amount equal to both limits", () => Promise.resolve(REQ.amountUnits)],
+    ["limits that can't be read (the simulation still guards)", () => Promise.reject(new Error("rpc down"))],
+  ])("permits: %s", async (_name, read) => {
+    const c = calls({ readPaymentLimit: read, readLeftToday: read });
+    expect((await createSettleRunner().run(REQ, c)).kind).toBe("submitted");
   });
 });
 

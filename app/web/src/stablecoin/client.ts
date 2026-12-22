@@ -135,7 +135,8 @@ export interface SettlementsResponse {
   next_before_block: number | null;
 }
 
-export type OnrampAsset = "USDC" | "ETH";
+/** The API also sells ETH; no page offers it (R-106: members pay in USDC only). */
+export type OnrampAsset = "USDC";
 
 /** `wallet_address` is the linked wallet, from the node's database. */
 export interface OnrampSessionResponse extends OnrampSession {
