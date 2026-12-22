@@ -23,13 +23,14 @@
 //   POST /base/contract-state — FULL-scope; allowlisted ABI read wrapper (handlers/base.ts)
 //   GET  /base/balance        — FULL-scope; convenience ERC-20 balanceOf (handlers/base.ts)
 //   POST /base/events         — FULL-scope; allowlisted eth_getLogs wrapper (handlers/base.ts)
+//   POST /base/onramp-session — FULL-scope; Coinbase session for USDC or ETH on Base (handlers/onramp.ts)
 //   (the three gated reads moved payment→full when the rail became a
 //    subscription benefit — see the rationale block at the route definitions)
 //
 // Deploy runbook, secret management, and architecture: docs/COINBASE_INTEGRATION.md.
 // Valuation engine runs on cron (wrangler.toml [triggers]); see valuation/cron.ts.
 
-import { handleOnramp } from "./handlers/onramp";
+import { handleBaseOnramp, handleOnramp } from "./handlers/onramp";
 import { handlePrices, handleCornHistory } from "./handlers/prices";
 import { handleFees } from "./handlers/fees";
 import { handleRecommendedPeers } from "./handlers/recommendedPeers";
@@ -213,6 +214,12 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/base/events") {
       return withJwtGate(request, env, "full", () => handleBaseEvents(request, env));
+    }
+    // Buying USDC or ETH on Base is part of the rail, so it takes the rail's
+    // scope. It is not a recovery path like POST /: a lapsed member renews with
+    // bitcoin, which stays at payment scope.
+    if (request.method === "POST" && url.pathname === "/base/onramp-session") {
+      return withJwtGate(request, env, "full", () => handleBaseOnramp(request, env));
     }
 
     // ── TIER-GATED endpoints (valuation reads) ────────────────────

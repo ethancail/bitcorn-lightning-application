@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import type { Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
+import { getBaseOnrampSessionToken, isBaseOnrampAsset } from "../api/coinbase-onramp";
 import { getNodeInfo } from "../api/read";
 import { readRawBody } from "../utils/request-replay";
 import {
@@ -40,6 +41,8 @@ import type {
     ChallengeRequest,
     ChallengeResponse,
     ContractStateResponse,
+    OnrampSessionRequest,
+    OnrampSessionResponse,
     ScreenRequest,
     ScreenResponse,
     SettlementRow,
@@ -367,6 +370,58 @@ export function handleBalance(_req: IncomingMessage, res: ServerResponse): void 
         as_of_at: row.asOfAt,
         staleness_seconds: railStalenessSeconds(row.asOfAt, now),
         staleness_label: classifyRailStaleness(row.asOfAt, now),
+    };
+    res.writeHead(200, JSON_CT);
+    res.end(JSON.stringify(response));
+}
+
+// POST /api/stablecoin/onramp-session  { asset: "USDC" | "ETH" }
+//
+// A Coinbase page that sells `asset` on Base and delivers it to the LINKED
+// wallet. The destination comes from member_base_wallet and nowhere else: the
+// request picks the asset only, so a caller cannot redirect a purchase. The
+// response names the destination so the page shows it before the member leaves.
+export async function handleOnrampSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const member = getLocalMemberPubkey();
+    if (!member) return jsonError(res, 503, "node_not_ready", "Your node isn't ready yet. Try again in a minute.");
+    const body = await readJsonBody<OnrampSessionRequest>(req);
+    const asset = body?.asset;
+    if (!isBaseOnrampAsset(asset)) return jsonError(res, 400, "invalid_asset", "asset must be USDC or ETH");
+    const mine = listActiveBaseWallets().find((w) => w.memberPubkey === member);
+    if (!mine) {
+        return jsonError(res, 404, "no_wallet", "Link a wallet first. What you buy is sent to your linked wallet.");
+    }
+    if (!ENV.coinbaseAppId || !ENV.coinbaseWorkerUrl) {
+        return jsonError(res, 503, "coinbase_not_configured", "Buying through Coinbase isn't set up on this node.");
+    }
+
+    const unavailable = "Couldn't open Coinbase just now. Nothing was bought. Try again in a minute.";
+    let token: Awaited<ReturnType<typeof getBaseOnrampSessionToken>>;
+    try {
+        token = await getBaseOnrampSessionToken(mine.walletAddress, asset);
+    } catch (err: any) {
+        console.error("[stablecoin onramp]", err?.message ?? err);
+        return jsonError(res, 502, "onramp_unavailable", unavailable);
+    }
+    if (!token.ok) {
+        console.error(`[stablecoin onramp] Worker answered ${token.status}`);
+        if (token.status === 403) {
+            return jsonError(res, 403, "membership_required", "Buying here needs an active BitCorn membership.");
+        }
+        return jsonError(res, 502, "onramp_unavailable", unavailable);
+    }
+
+    const params = new URLSearchParams({
+        appId: ENV.coinbaseAppId,
+        sessionToken: token.sessionToken,
+        defaultNetwork: "base",
+        defaultAsset: asset,
+    });
+    // Not logged or stored: the URL carries the single-use session token.
+    const response: OnrampSessionResponse = {
+        url: `https://pay.coinbase.com/buy/select-asset?${params}`,
+        wallet_address: mine.walletAddress,
+        asset,
     };
     res.writeHead(200, JSON_CT);
     res.end(JSON.stringify(response));

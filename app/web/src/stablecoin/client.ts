@@ -134,6 +134,16 @@ export interface SettlementsResponse {
   next_before_block: number | null;
 }
 
+export type OnrampAsset = "USDC" | "ETH";
+
+export interface OnrampSessionResponse {
+  /** Coinbase's page. Single use, and it expires after 5 minutes. */
+  url: string;
+  /** Where Coinbase delivers: the linked wallet, from the node's database. */
+  wallet_address: string;
+  asset: OnrampAsset;
+}
+
 async function railFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { "Content-Type": "application/json", ...options?.headers },
@@ -181,6 +191,12 @@ export const stablecoinApi = {
     railFetch<void>("/api/stablecoin/wallet", { method: "DELETE" }),
 
   getBalance: () => railFetch<BalanceResponse>("/api/stablecoin/balance"),
+
+  createOnrampSession: (asset: OnrampAsset) =>
+    railFetch<OnrampSessionResponse>("/api/stablecoin/onramp-session", {
+      method: "POST",
+      body: JSON.stringify({ asset }),
+    }),
 
   getContractState: () =>
     railFetch<ContractStateResponse>("/api/stablecoin/contract-state"),

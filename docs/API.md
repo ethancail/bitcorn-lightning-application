@@ -199,6 +199,7 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 | GET | `/api/stablecoin/wallet` | Wallet registration status |
 | DELETE | `/api/stablecoin/wallet` | Unlink the registered wallet |
 | GET | `/api/stablecoin/balance` | Cached USDC balance for the registered wallet (from the sync loop) |
+| POST | `/api/stablecoin/onramp-session` | Buy on Base through Coinbase. Body `{ asset: "USDC" \| "ETH" }` → `{ url, wallet_address, asset }`: a single-use Coinbase page (expires after 5 minutes) that delivers `asset` on Base to `wallet_address`. The destination is the linked wallet from `member_base_wallet`; an address in the request is ignored. 400 `invalid_asset`, 404 `no_wallet`, 403 `membership_required` (the Worker route is full scope), 503 `coinbase_not_configured`, 502 `onramp_unavailable` (also a Worker deployed before the route). `detail` is the sentence the page shows |
 | GET | `/api/stablecoin/contract-state` | Cached SettlementRouter governance state (feeBps, paused, fee recipient) + staleness |
 | GET | `/api/stablecoin/sync-cursor` | BASE sync-loop cursor + staleness signal |
 | GET | `/api/stablecoin/settlements` | Indexed settlement history for the registered wallet (query: `limit`, `before_block` paging) |

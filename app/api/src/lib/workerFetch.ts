@@ -14,7 +14,7 @@
 //   subscriber-base (any valid Bearer — payment or full)
 //     POST /, /prices, /prices/corn-history, /daybreak/edition
 //   tier-gated      (scope=full required)
-//     /valuation/{current,history,inputs,manual/*}
+//     /valuation/{current,history,inputs,manual/*}, /base/onramp-session
 //
 // The wrapper attaches the cached JWT unconditionally when one is
 // available; the Worker enforces scope per-endpoint. Public endpoints
