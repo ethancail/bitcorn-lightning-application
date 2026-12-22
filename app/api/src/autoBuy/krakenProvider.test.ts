@@ -211,7 +211,8 @@ describe("KC · order poll", () => {
   const poll = async (o: Record<string, unknown>) => {
     routes["POST /0/private/QueryOrders"] = () => ok0({ [TXID]: { ...ORDER, ...o } });
     const r = await kraken.getOrder(session(), TXID);
-    return r.ok ? r.order : r;
+    if (!r.ok) throw new Error(`getOrder failed: ${r.detail}`);
+    return r.order;
   };
 
   it("KC1 status mapping; anything executed is a fill (never stranded); USD is cost + fee; time from closetm", async () => {

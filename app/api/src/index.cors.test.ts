@@ -43,7 +43,7 @@ function call(method: string, url: string, origin: string | undefined): Promise<
     }),
   };
   (req as any).socket = { remoteAddress: "127.0.0.1" };
-  req.end();
+  (req as unknown as PassThrough).end();
 
   return new Promise((resolve) => {
     const headers: Record<string, string> = {};

@@ -258,7 +258,7 @@ function derive(seeds: Array<[file: string, name: string]> = OUTFLOW_PRIMITIVES)
       if (!ts.isIdentifier(nameNode)) continue;
       const bt = checker.getTypeAtLocation(nameNode);
       for (const s of bt?.getCallSignatures?.() ?? []) {
-        if (s.declaration && s.declaration !== d) decls.push(s.declaration);
+        if (s.declaration && (s.declaration as ts.Node) !== d) decls.push(s.declaration);
       }
     }
 
