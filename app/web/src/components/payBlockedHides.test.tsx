@@ -1,8 +1,7 @@
 // guards: trust, consent-text
-// G3 findings 1–3 (treasury-price-trust; ruled by Ethan 2026-11-11): while
+// G3 findings 2–3 (treasury-price-trust; ruled by Ethan 2026-11-11): while
 // payBlocked(status) holds (paymentTrust.ts), no surface asks for a payment
 // the node won't make. Hidden, with no new copy:
-//   1. the routing-denied notice's "Renew {price} to restore access." line;
 //   2. the dashboard tier banner's sentence asking for payment (every tier),
 //      and its Renew/Pay button is disabled; the headline and the S-state
 //      alert banners stay;
@@ -37,7 +36,6 @@ vi.mock("../api/client", async (importOriginal) => {
   return { ...actual, api: { ...(actual as any).api, ...stub } };
 });
 
-import RoutingDeniedNotice from "./RoutingDeniedNotice";
 import MemberSubscriptionBanner from "./MemberSubscriptionBanner";
 import SubscriptionPanel from "./SubscriptionPanel";
 import { trustCopy, trustStateOfStatus } from "./paymentTrust";
@@ -113,28 +111,6 @@ async function show(el: React.ReactElement) {
   await flush();
 }
 const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
-
-describe("G3 finding 1 — the routing-denied notice asks for no payment while blocked", () => {
-  it("the \"Renew {price} to restore access.\" line is absent when blocked, present when verified", async () => {
-    const payload = { tier: "routing_lapsed", paid_through: NOW - 10 * DAY, deposit_address: ADDR, price_sats: PRICE };
-    const notice = () => React.createElement(RoutingDeniedNotice, { payload, blockedAction: "receive" });
-    const ASK = "Renew 42,000 sats to restore access.";
-
-    for (const [name, labels] of Object.entries(BLOCKED)) {
-      stub.getSubscriptionStatus.mockResolvedValue(status("routing_lapsed", labels));
-      await show(notice());
-      expect(text(), `${name}: the notice asked for payment`).not.toContain(ASK);
-      expect(text(), `${name}: the standing line stays`).toContain("Services paused since");
-      expect(host.querySelector("[data-trust-state]"), `${name}: the S-state shows`).not.toBeNull();
-    }
-
-    // Anti-vacuity: verified and unrefused, the line renders.
-    stub.getSubscriptionStatus.mockResolvedValue(status("routing_lapsed", VERIFIED));
-    await show(notice());
-    expect(text()).toContain(ASK);
-    expect(host.querySelector("[data-trust-state]")).toBeNull();
-  });
-});
 
 describe("G3 finding 2 — the dashboard tier banner asks for no payment while blocked", () => {
   // Every tier that renders a banner, with its body's sentence asking for payment.
@@ -375,7 +351,7 @@ describe("G3 extension — the Settings panel invites no payment from another wa
     { tier: "prepay" as Tier, where: "prepay lead", ask: "isn't active yet. Pay 42,000 sats to start it.",
       blockedText: "Your membership isn't active yet." },
     { tier: "prepay" as Tier, where: "prepay \"Available now\" bullet",
-      ask: "Available now — Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
+      ask: "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
       blockedText: "Activates on first payment" },
   ];
   const ANY = /wallet you already have|to start it\.|address below for receiving your first payment/;

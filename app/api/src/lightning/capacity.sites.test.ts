@@ -47,7 +47,6 @@ vi.mock("./lnd", async (importOriginal) => {
     isKeysendEnabled: async () => true,
   };
 });
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 vi.mock("../api/read", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/read")>();
   return { ...actual, getNodeInfo: () => ({ node_role: "member", membership_status: "active" }) };

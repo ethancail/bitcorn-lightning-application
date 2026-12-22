@@ -250,12 +250,6 @@ export const ENV = {
     memberOnchainReserveSat: nonNegativeIntEnv("MEMBER_ONCHAIN_RESERVE_SAT", 50_000),
 
     // --- Subscription rail tier enforcement (Stage 3+) ---
-    // Tier 2 routing-gate: when true, payInvoice and invoice-generation
-    // routes refuse to act for members whose current_tier ∈
-    // {prepay, routing_lapsed, close_due}. Default: true (the wiring
-    // ships enabled per spec §10 step 6 "feature-flag-able"; set to
-    // "false" to disable the gate without code changes).
-    subscriptionTier2Enabled: process.env.SUBSCRIPTION_TIER2_ENABLED !== "false",
     // Tier 3 cooperative-close scheduler: this flag only labels its logs.
     // True prints "LIVE" at startup and is_dry_run: false in each
     // structured "would close" event; false (default) prints "DRY-RUN" and

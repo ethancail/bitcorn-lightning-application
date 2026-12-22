@@ -9,7 +9,7 @@
 // the banner + badge: keep the logic as data, not JSX, so the per-tier
 // mapping is the unit-tested surface and the components stay thin
 // renderers. Both descriptors share ONE tier→severity map (below) so the
-// banner, badge, and the 402 RoutingDeniedNotice can't drift in color.
+// banner and badge can't drift in color.
 //
 // Only the four payment-action tiers render. `current`, every
 // applicable:false reason, and a null (not-yet-fetched) status all
@@ -37,21 +37,13 @@ const SEVERITY_BY_TIER: Record<GatedTier, { banner: BannerSeverity; badge: Badge
   close_due: { banner: "orange", badge: "orange" },
 };
 
-/** Banner severity for a gated tier — imported by RoutingDeniedNotice so
- *  the point-of-block surface derives color from the same map. */
+/** Banner severity for a gated tier — imported by the rail notice
+ *  (stablecoin/railAccess.ts) so it derives color from the same map. */
 export function bannerSeverityForTier(tier: GatedTier): BannerSeverity {
   return SEVERITY_BY_TIER[tier].banner;
 }
 
-/** Same map as bannerSeverityForTier but tolerant of an arbitrary tier
- *  string (the 402 payload types tier as string). Returns null for any
- *  value outside the gated set. */
-export function bannerSeverityForTierName(tier: string): BannerSeverity | null {
-  return tier in SEVERITY_BY_TIER ? SEVERITY_BY_TIER[tier as GatedTier].banner : null;
-}
-
-// Presentation glue, shared by both the banner and the 402 notice so the
-// two surfaces can't drift in CSS variant or icon. Banner severity →
+// Presentation glue. Banner severity →
 // dashboard .alert variant class; → icon glyph (signal system §3: `i` for
 // the quiet info strip, `⚠` for action-needed, `✕` reserved for red).
 export const ALERT_VARIANT_CLASS: Record<BannerSeverity, string> = {

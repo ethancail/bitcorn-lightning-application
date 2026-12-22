@@ -125,9 +125,9 @@ export const MEMBERSHIP_COPY = {
 
   // "What's included" (before the first payment).
   availableNow:
-    "Available now — Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
+    "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
   activatesOnFirst:
-    "Activates on first payment — Lightning routing through the treasury, full hosted services, valuation engine, and complete dashboard.",
+    "Activates on first payment — Auto‑Buy, with its Valuation Chart, and Stablecoin settlements.",
 
   // "What happens next".
   ifRenew: (period: number) =>

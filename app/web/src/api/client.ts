@@ -68,7 +68,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
       status: res.status,
       detail: err.detail,
       code: err.error,
-      body: err, // full parsed error body — carries the 402 remediation payload
+      body: err, // full parsed error body
     });
   }
   return res.json();

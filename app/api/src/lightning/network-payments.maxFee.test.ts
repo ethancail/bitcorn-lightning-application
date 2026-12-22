@@ -63,7 +63,6 @@ vi.mock("./lnd", async (importOriginal) => {
     isKeysendEnabled: async () => true,
   };
 });
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline in test"); }));
 
 const { handleRequest } = await import("../index");

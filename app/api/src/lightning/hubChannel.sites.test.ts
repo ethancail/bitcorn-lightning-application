@@ -56,7 +56,6 @@ vi.mock("./lnd", async (importOriginal) => {
   };
 });
 
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 
 vi.mock("./loop", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./loop")>();

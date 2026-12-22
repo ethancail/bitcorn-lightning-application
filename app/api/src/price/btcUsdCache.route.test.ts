@@ -43,7 +43,6 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lightning/lnd")>();
   return { ...actual, getLndClient: () => ({ lnd: {} }) };
 });
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 
 const { handleRequest } = await import("../index");
 const { runMigrations } = await import("../db/migrate");

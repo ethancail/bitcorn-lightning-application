@@ -41,7 +41,6 @@ vi.mock("./lnd", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lnd")>();
   return { ...actual, getLndClient: () => ({ lnd: {} }), getLndPayment: ln.getLndPayment };
 });
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline in test"); }));
 
 const { runMigrations } = await import("../db/migrate");
