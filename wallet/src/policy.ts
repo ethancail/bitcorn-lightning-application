@@ -1,0 +1,151 @@
+// What a BitCorn wallet may do, and nothing else. The window uses this to work out what
+// it shows from the very bytes it will sign; the server uses it to decide what BitCorn
+// pays for. Anything not understood down to the last byte is refused.
+import {
+  concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, getContractAddress, isAddressEqual, keccak256,
+  pad, size, slice, zeroAddress, type Address, type Hex,
+} from "viem";
+import { createSiweMessage, parseSiweMessage } from "viem/siwe";
+import { CHAIN_ID, ENTRY_POINT, FACTORY, factoryAbi, ROUTER, routerAbi, USDC, usdcAbi, WALLET_CODE_HASH, walletAbi } from "./config.ts";
+
+interface Call { target: Address; value: bigint; data: Hex }
+/** What an operation does, before anyone signs or pays for it. */
+export interface Operation { sender: Address; initCode: Hex; callData: Hex }
+export interface PasskeyOnWallet { index: bigint; owner: Hex }
+
+export type Action =
+  /** `backup` is the second passkey. Without one, the key the wallet started from stays on it: the recovery words. */
+  | { kind: "create"; starter: Address; passkey: Hex; backup: Hex | null }
+  | { kind: "pay"; recipient: Address; amount: bigint; tradeRef: Hex }
+  | { kind: "send"; recipient: Address; amount: bigint }
+  | { kind: "recover"; passkey: Hex; removed: PasskeyOnWallet | null };
+
+export class Refused extends Error {}
+const refuse = (why: string): never => { throw new Refused(why); };
+
+/**
+ * A wallet's address follows from the one key it starts with. With recovery words that
+ * key is theirs, so the 12 words alone always lead back to the wallet.
+ */
+export function walletAddress(starter: Address): Address {
+  const salt = keccak256(encodeAbiParameters([{ type: "bytes[]" }, { type: "uint256" }], [[pad(starter)], 0n]));
+  return getContractAddress({ opcode: "CREATE2", from: FACTORY, salt, bytecodeHash: WALLET_CODE_HASH });
+}
+
+// ── Building ───────────────────────────────────────────────────────────────
+const call = (target: Address, data: Hex): Call => ({ target, value: 0n, data });
+const add = (self: Address, passkey: Hex) =>
+  call(self, encodeFunctionData({ abi: walletAbi, functionName: "addOwnerPublicKey", args: [slice(passkey, 0, 32), slice(passkey, 32, 64)] }));
+const remove = (self: Address, { index, owner }: PasskeyOnWallet) =>
+  call(self, encodeFunctionData({ abi: walletAbi, functionName: "removeOwnerAtIndex", args: [index, owner] }));
+
+/** The one operation that performs `action` for the wallet `self`. */
+export function build(action: Action, self: Address): Operation {
+  let initCode: Hex = "0x";
+  let calls: Call[];
+  if (action.kind === "create") {
+    initCode = concatHex([FACTORY, encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(action.starter)], 0n] })]);
+    calls = [add(self, action.passkey)];
+    // Two passkeys: the key it started from is thrown away in the same step.
+    if (action.backup) calls.push(add(self, action.backup), remove(self, { index: 0n, owner: pad(action.starter) }));
+  } else if (action.kind === "pay") {
+    calls = [
+      call(USDC, encodeFunctionData({ abi: usdcAbi, functionName: "approve", args: [ROUTER, action.amount] })),
+      call(ROUTER, encodeFunctionData({ abi: routerAbi, functionName: "settle", args: [action.recipient, action.amount, action.tradeRef] })),
+    ];
+  } else if (action.kind === "send") {
+    calls = [call(USDC, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [action.recipient, action.amount] }))];
+  } else {
+    calls = [add(self, action.passkey), ...(action.removed ? [remove(self, action.removed)] : [])];
+  }
+  // Small letters throughout: these bytes are compared, and an address inside them may carry capitals.
+  const callData = encodeFunctionData({ abi: walletAbi, functionName: "executeBatch", args: [calls] });
+  return { sender: self, initCode: initCode.toLowerCase() as Hex, callData: callData.toLowerCase() as Hex };
+}
+
+// ── Reading ────────────────────────────────────────────────────────────────
+
+/** Money sent to one of these is lost, or goes nowhere. */
+export const canReceive = (to: Address, self: Address): boolean =>
+  ![zeroAddress, USDC, ROUTER, FACTORY, ENTRY_POINT, self].some((a) => isAddressEqual(a, to));
+
+/** What the operation does, read from its bytes, or a refusal. */
+export function describe(op: Operation): Action {
+  let action: Action;
+  try {
+    action = read(op);
+  } catch (err) {
+    if (err instanceof Refused) throw err;
+    return refuse("not one of the wallet's five actions");
+  }
+  // Rebuilt from what was understood, it must come out the same to the last byte: a
+  // larger approval, a hidden extra or trailing data cannot get past this line.
+  const same = build(action, op.sender);
+  if (same.callData !== op.callData.toLowerCase() || same.initCode !== op.initCode.toLowerCase()) {
+    return refuse("holds something the wallet does not show");
+  }
+  return action;
+}
+
+function read(op: Operation): Action {
+  const outer = decodeFunctionData({ abi: walletAbi, data: op.callData });
+  if (outer.functionName !== "executeBatch") return refuse("not a wallet call");
+  const calls = outer.args[0];
+
+  if (op.initCode !== "0x") {
+    const made = decodeFunctionData({ abi: factoryAbi, data: slice(op.initCode, 20) });
+    const starter = getAddress(slice(made.args[0][0], 12));
+    if (!isAddressEqual(walletAddress(starter), op.sender)) return refuse("creates another wallet");
+    const [passkey, backup] = [added(calls[0]), calls.length > 1 ? added(calls[1]) : null];
+    if (backup === passkey) return refuse("the backup is the same passkey");
+    return { kind: "create", starter, passkey, backup };
+  }
+  if (isAddressEqual(calls[0].target, op.sender)) {
+    const removed = calls.length > 1 ? decodeFunctionData({ abi: walletAbi, data: calls[1].data }) : null;
+    if (removed && removed.functionName !== "removeOwnerAtIndex") return refuse("not a recovery");
+    // Only a passkey comes off: never the recovery words.
+    if (removed && size(removed.args[1]) !== 64) return refuse("takes off more than a passkey");
+    return { kind: "recover", passkey: added(calls[0]), removed: removed && { index: removed.args[0], owner: removed.args[1] } };
+  }
+
+  let to: Address;
+  let action: Action;
+  if (calls.length === 1) {
+    const transfer = decodeFunctionData({ abi: usdcAbi, data: calls[0].data });
+    if (transfer.functionName !== "transfer") return refuse("not a send");
+    to = transfer.args[0];
+    action = { kind: "send", recipient: to, amount: transfer.args[1] };
+  } else {
+    const settle = decodeFunctionData({ abi: routerAbi, data: calls[1].data });
+    if (settle.functionName !== "settle") return refuse("not a payment");
+    to = settle.args[0];
+    action = { kind: "pay", recipient: to, amount: settle.args[1], tradeRef: settle.args[2] };
+  }
+  if (action.amount === 0n || !canReceive(to, op.sender)) return refuse("no amount, or an address that can't receive");
+  return action;
+}
+
+function added(c: { data: Hex }): Hex {
+  const d = decodeFunctionData({ abi: walletAbi, data: c.data });
+  return d.functionName === "addOwnerPublicKey" ? concatHex([d.args[0], d.args[1]]) : refuse("adds something else");
+}
+
+// ── The link message ───────────────────────────────────────────────────────
+export const LINK_STATEMENT = "Bind this wallet to your Bitcorn membership.";
+export interface LinkDetails { member: string; page: string }
+
+/** The app's own link message, for this wallet and the page that asked, or a refusal. */
+export function describeLink(message: string, self: Address, pageOrigin: string): LinkDetails {
+  const m = parseSiweMessage(message);
+  const member = /^urn:bitcorn:member:(0[23][0-9a-f]{64})$/.exec(m.resources?.[0] ?? "")?.[1];
+  if (!m.address || !m.nonce || !m.issuedAt || !m.expirationTime || !member) return refuse("not a BitCorn link message");
+  if (m.expirationTime.getTime() <= Date.now()) return refuse("expired");
+  if (!isAddressEqual(m.address, self)) return refuse("names another wallet");
+  // Rebuilt with our own fixed words and network; every byte must match.
+  const rebuilt = createSiweMessage({
+    domain: new URL(pageOrigin).host, uri: pageOrigin, address: m.address, statement: LINK_STATEMENT, version: "1", chainId: CHAIN_ID,
+    nonce: m.nonce, issuedAt: m.issuedAt, expirationTime: m.expirationTime, resources: [`urn:bitcorn:member:${member}`],
+  });
+  if (rebuilt !== message) return refuse("not for the page that asked");
+  return { member, page: pageOrigin };
+}

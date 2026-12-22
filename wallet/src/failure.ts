@@ -1,0 +1,35 @@
+// Everything that can go wrong, as a short code. Each has plain words in words.ts: what
+// happened, whether anything was sent, and what to do.
+import type { ServerCode } from "./protocol.ts";
+
+export type FailureCode =
+  | ServerCode
+  // Passkeys and recovery
+  | "no_passkeys_here" | "passkey_cancelled" | "passkey_no_check" | "passkey_same_device" | "passkey_wrong_type" | "passkey_unknown"
+  | "wallet_unfinished" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
+  // Money
+  | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
+  | "fee_changed" | "fee_unknown" | "reverted" | "unsure" | "open_too_long" | "already_sent" | "already_unsure"
+  // Making or recovering a wallet
+  | "setup_failed" | "setup_unsure"
+  // The rest
+  | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
+
+export class Failure extends Error {
+  readonly code: FailureCode;
+  constructor(code: FailureCode, options?: ErrorOptions) { super(code, options); this.code = code; }
+}
+
+/** What went wrong, whoever threw it. `offline` is only for answers that never came. */
+export function asFailure(err: unknown): Failure {
+  if (err instanceof Failure) return err;
+  for (let e = err as { name?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+    // The browser gives one answer for "cancelled", "timed out" and "no passkey here".
+    if (e.name === "NotAllowedError" || e.name === "AbortError") return new Failure("passkey_cancelled", { cause: err });
+    if (e.name === "InvalidStateError") return new Failure("passkey_same_device", { cause: err });
+    if (e.name === "NotSupportedError") return new Failure("passkey_wrong_type", { cause: err });
+    if (e.name === "SecurityError") return new Failure("no_passkeys_here", { cause: err });
+    if (e.name === "HttpRequestError" || e.name === "TimeoutError") return new Failure("offline", { cause: err });
+  }
+  return new Failure("bug", { cause: err });
+}
