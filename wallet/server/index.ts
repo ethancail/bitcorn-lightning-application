@@ -1,0 +1,116 @@
+// The server behind the wallet window: the page's own files with strict headers, a
+// read-only way to the chain, and the sponsor relay. The page talks to nothing else.
+import { isAddress, isHex, size, toFunctionSelector } from "viem";
+import { entryPointAbi, NETWORK, routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
+import { No, prepare, send, status, type Services } from "./relay.ts";
+import type { Ledger } from "./ledger.ts";
+import type { Sanctions } from "./sanctions.ts";
+import { isSponsorFor, rpc, Unreachable, UpstreamError } from "./upstream.ts";
+
+export { Ledger } from "./ledger.ts";
+export { Sanctions } from "./sanctions.ts";
+
+export interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  LEDGER: DurableObjectNamespace<Ledger>;
+  SANCTIONS: DurableObjectNamespace<Sanctions>;
+  /** Secret. Coinbase's sponsor for this network. Unset: wallets can be opened and linked, nothing can be sent. */
+  SPONSOR_URL?: string;
+  /** Secret when it holds a key. Unset: Base's public one. */
+  RPC_URL?: string;
+}
+
+const HEADERS: Record<string, string> = {
+  "content-security-policy": [
+    "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "img-src 'self'", "connect-src 'self'",
+    "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'", "trusted-types 'none'",
+  ].join("; "),
+  // Must stay unsafe-none: anything stricter cuts the line to the page that opened the window.
+  "cross-origin-opener-policy": "unsafe-none",
+  "cross-origin-resource-policy": "same-origin",
+  "permissions-policy": "publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=()",
+  "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=63072000",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "cache-control": "no-store",
+};
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { ...HEADERS, "content-type": "application/json" } });
+
+/** The only questions the window may ask the chain: the reading functions it knows, by the first four bytes of a call. */
+const READS = new Set(
+  [...usdcAbi, ...routerAbi, ...walletAbi, ...entryPointAbi].filter((f) => f.stateMutability === "view").map((f) => toFunctionSelector(f)),
+);
+
+async function chainRead(body: unknown, chain: Services["chain"]): Promise<unknown> {
+  const { id = null, method, params } = (body ?? {}) as { id?: unknown; method?: unknown; params?: unknown };
+  const p = Array.isArray(params) ? params : [];
+  const answer = (result: unknown) => ({ jsonrpc: "2.0", id, result });
+  if (method === "eth_chainId") return answer(await chain(method, []));
+  if (method === "eth_getCode" && isAddress(p[0], { strict: false })) return answer(await chain(method, [p[0], "latest"]));
+  const { to, data } = (p[0] ?? {}) as { to?: unknown; data?: unknown };
+  if (method === "eth_call" && isAddress(String(to), { strict: false }) && isHex(data) && size(data) <= 100 && READS.has(data.slice(0, 10) as `0x${string}`)) {
+    return answer(await chain(method, [{ to, data }, "latest"]));
+  }
+  throw new No(403, "not_allowed");
+}
+
+/** One internet connection: an IPv4 address, or the /56 an IPv6 home line is given. */
+export function sourceOf(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  const n = groups.slice(0, 4).map((g) => parseInt(g, 16) || 0);
+  n[3] &= 0xff00;
+  return `${n.map((g) => g.toString(16)).join(":")}::/56`;
+}
+
+async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
+  const chain: Services["chain"] = (method, params) => rpc(env.RPC_URL || NETWORK.publicRpc, method, params);
+  if (path === "/rpc") return chainRead(body, chain);
+  if (!env.SPONSOR_URL) throw new No(503, "sponsor_off");
+  if (!isSponsorFor(env.SPONSOR_URL)) throw new No(503, "sponsor_off");
+  const services: Services = {
+    chain, sponsorUrl: env.SPONSOR_URL,
+    ledger: env.LEDGER.get(env.LEDGER.idFromName("everyone")), sanctions: env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")),
+    source: sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown"),
+  };
+  if (path === "/sponsor/prepare") return prepare(body, services);
+  if (path === "/sponsor/send") return send(body, services);
+  return status(body, services);
+}
+
+const API = new Set(["/rpc", "/sponsor/prepare", "/sponsor/send", "/sponsor/status"]);
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (!API.has(url.pathname)) {
+      const file = await env.ASSETS.fetch(request);
+      const headers = new Headers(file.headers);
+      for (const [k, v] of Object.entries(HEADERS)) headers.set(k, v);
+      return new Response(file.body, { status: file.status, headers });
+    }
+    try {
+      if (request.method !== "POST" || request.headers.get("origin") !== url.origin) throw new No(403, "own_page_only");
+      const text = await request.text();
+      let body: unknown;
+      try { body = text.length <= 20_000 ? JSON.parse(text) : null; } catch { body = null; }
+      if (typeof body !== "object" || body === null) throw new No(400, "bad_request");
+      return json(200, await api(url.pathname, body, request, env));
+    } catch (err) {
+      if (err instanceof No) return json(err.status, { error: err.code });
+      // The chain said no to a read, or didn't answer.
+      if (err instanceof UpstreamError) return json(200, { jsonrpc: "2.0", id: null, error: { code: err.code, message: "refused" } });
+      if (err instanceof Unreachable) return json(502, { error: "sponsor_down" });
+      console.error(`[server] ${(err as Error)?.name}`);
+      return json(500, { error: "sponsor_down" });
+    }
+  },
+  async scheduled(_: unknown, env: Env): Promise<void> {
+    await env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")).refresh();
+  },
+};
