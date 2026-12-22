@@ -10,11 +10,13 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ChannelClassification } from "./channelClassifier";
 import type { LoopAvailability } from "./loopAvailability";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-advisor-swap-limits-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-advisor-swap-limits-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 let computeRecommendation: typeof import("./recommendationEngine").computeRecommendation;
 

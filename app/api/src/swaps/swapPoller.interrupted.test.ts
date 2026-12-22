@@ -15,9 +15,11 @@ import os from "os";
 import path from "path";
 import crypto from "crypto";
 import type Database from "better-sqlite3";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-interrupted-test-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-interrupted-test-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 type Poller = typeof import("./swapPoller");
 let poller: Poller;

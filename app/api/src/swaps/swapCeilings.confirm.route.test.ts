@@ -18,10 +18,12 @@ import path from "path";
 import crypto from "crypto";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONFIRMATION_HEADER } from "../utils/action-confirmation";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-ceilings-confirm-test-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-ceilings-confirm-test-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 

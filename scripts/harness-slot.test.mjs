@@ -24,7 +24,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -436,7 +436,17 @@ test("(h) running under the Node major pinned in .nvmrc", () => {
 const MODULE = path.join(ROOT, "scripts", "harness-slot.mjs");
 const T0 = new Date("2026-11-10T20:00:00Z");
 const at = (minutes) => new Date(T0.getTime() + minutes * 60_000);
-const tmpHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-lock-"));
+// Every temp folder this file makes, removed at the end, pass or fail.
+const tempDirs = [];
+const tempDir = (prefix) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+const tmpHome = () => tempDir("harness-lock-");
 const lockPath = (home, name) => path.join(lockDir(home), name);
 const history = (home) => {
   const file = lockPath(home, "history.log");

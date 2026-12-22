@@ -8,9 +8,11 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-failure-reason-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-failure-reason-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 const loop = vi.hoisted(() => ({ swaps: [] as any[] }));
 vi.mock("../lightning/loop", async (importOriginal) => {

@@ -16,9 +16,10 @@ import os from "os";
 import path from "path";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-cors-test-"));
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;

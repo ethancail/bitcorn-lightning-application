@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const TREASURY = "02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca";
 const ENV_KEYS = ["SECRETS_DIR", "BITCOIN_NETWORK", "TREASURY_PUBKEY", "COINBASE_WORKER_URL"] as const;
+const tempDirs: string[] = [];
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 
 interface Captured {
@@ -37,6 +38,7 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
+  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
 // Runs the real modules on a fresh registry: generates a key in a scratch
@@ -45,6 +47,7 @@ afterEach(() => {
 async function capture(network: string | undefined): Promise<Captured> {
   vi.resetModules();
   const secrets = fs.mkdtempSync(path.join(os.tmpdir(), "keypair-log-"));
+  tempDirs.push(secrets);
   process.env.SECRETS_DIR = secrets;
   if (network === undefined) delete process.env.BITCOIN_NETWORK;
   else process.env.BITCOIN_NETWORK = network;

@@ -20,7 +20,7 @@
 //    the same DB_DIR (vi.resetModules), which is also what "an API restart"
 //    means for the in-memory alert snapshot.
 
-import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -120,7 +120,9 @@ const PRICE = 50_000;
 const ALERT = "SUBSCRIPTION_PAYMENT_UNCREDITED";
 
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-recredit-"));
+afterAll(() => fs.rmSync(TMP_DIR, { recursive: true, force: true }));
 const SNAP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-recredit-snap-"));
+afterAll(() => fs.rmSync(SNAP_DIR, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DIR;
 process.env.TREASURY_PUBKEY = process.env.TREASURY_PUBKEY ?? "02".padEnd(66, "a");
 const DB_FILES = ["bitcorn.sqlite", "bitcorn.sqlite-wal", "bitcorn.sqlite-shm"];

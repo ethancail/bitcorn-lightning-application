@@ -19,9 +19,10 @@ import path from "path";
 import crypto from "crypto";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-fee-rate-routes-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = TMP;
 const TREASURY = "02" + "11".repeat(32);
 process.env.TREASURY_PUBKEY = TREASURY;

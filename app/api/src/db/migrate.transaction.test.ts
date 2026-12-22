@@ -29,6 +29,13 @@ const F004 = "004_add_block_drift.sql";
 const F072 = "072_subscription_founding_member_credit.sql";
 
 type Runner = { runMigrations: () => void; db: Database.Database; SELF_TRANSACTING: unknown };
+// Every temp folder a case makes, removed after it, pass or fail.
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 const opened: Database.Database[] = [];
 // Where the runner's reads of REAL_MIGRATIONS_DIR go; null = the real directory.
 let redirectTo: string | null = null;
@@ -37,7 +44,7 @@ let redirectTo: string | null = null;
 async function loadRunner(migrationsDir: string | null = null, dbDir?: string): Promise<Runner> {
   vi.resetModules();
   redirectTo = migrationsDir;
-  process.env.DB_DIR = dbDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-tx-"));
+  process.env.DB_DIR = dbDir ?? tempDir("bitcorn-migrate-tx-");
   vi.doMock("fs", async () => {
     const actual = await vi.importActual<typeof import("fs")>("fs");
     const redirect = (p: any) =>
@@ -60,13 +67,14 @@ async function loadRunner(migrationsDir: string | null = null, dbDir?: string): 
 
 afterEach(() => {
   while (opened.length) opened.pop()!.close();
+  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
   vi.doUnmock("fs");
   redirectTo = null;
 });
 
 /** A fixture migrations directory holding `files` (name → SQL). */
 function fixtureDir(files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-tx-fixture-"));
+  const dir = tempDir("bitcorn-migrate-tx-fixture-");
   for (const [name, sql] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), sql);
   return dir;
 }
@@ -159,8 +167,8 @@ describe("T3: a boot killed (SIGKILL) inside a 040-shaped file", () => {
 
   it("the next boot applies the whole file: no tok_old, the row converted, the file marked", async () => {
     const dir = fixtureDir({ "001_base.sql": BASE, "002_rebuild.sql": SHAPE("SELECT die();") });
-    const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-tx-kill-"));
-    const child = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-tx-child-")), "boot.cjs");
+    const dbDir = tempDir("bitcorn-migrate-tx-kill-");
+    const child = path.join(tempDir("bitcorn-migrate-tx-child-"), "boot.cjs");
     fs.writeFileSync(child, `
       const fs = require("fs");
       const [dbDir, realDir, fixture, srcDb] = process.argv.slice(2);

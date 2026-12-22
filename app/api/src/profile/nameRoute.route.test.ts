@@ -20,9 +20,10 @@ import path from "path";
 import { PassThrough } from "stream";
 import type http from "http";
 import type Database from "better-sqlite3";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-name-route-test-"));
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;
 
 const MEMBER_PUBKEY = "03" + "a".repeat(64);
