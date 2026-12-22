@@ -51,7 +51,7 @@ BitCorn puts it on the network at once. The page won't use a wallet that isn't t
 | Ask | Fields | Answers |
 |---|---|---|
 | `open` | `address?` (the linked one) | `wallet {address}` |
-| `link` | `address`, `message` (from `/api/stablecoin/…challenge`, unchanged) | `linked {message, signature}` |
+| `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged) | `linked {message, signature}` |
 | `pay` | `address`, `recipient`, `amount`, `tradeRef` | `sending {userOpHash}`, then `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
 | `send` | `address`, `recipient`, `amount` | the same as `pay` |
 

@@ -52,7 +52,7 @@ async function simulator(p: Page) {
 }
 const logged = (p: Page, text: string) => p.locator("#log", { hasText: text }).waitFor();
 const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
-const problem = async (p: Page) => { const e = p.locator(".problem:not(:empty)"); await e.waitFor(); return e.innerText(); };
+const problem = async (p: Page, text: string) => { const e = p.locator(".problem", { hasText: text }); await e.waitFor(); return e.innerText(); };
 const open = async (p: Page, url: string) => { await p.goto(url); await p.locator("body[data-ready='1']").waitFor(); };
 const address = async (p: Page) => (await p.locator("#wallet").innerText()).slice(0, 42) as Address;
 const holds = (a: Address) => app.fork.client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
@@ -139,7 +139,7 @@ try {
     seller = await holds(SELLER);
     await app.fork.setFee(100);
     await w.click("#approve");
-    const changed = await problem(w);
+    const changed = await problem(w, "fee changed");
     await shot(w, "10-fee-changed");
     await w.click("#retry");
     await title(w, "Approve this payment");
@@ -169,7 +169,7 @@ try {
     await second.w.click("#approve");
     await title(second.w, "Sending");
     for (let i = 0; i < 70 && !(await second.w.locator(".problem").count()); i++) { await second.w.clock.runFor(2000); await second.w.waitForTimeout(60); }
-    const lost = await problem(second.w);
+    const lost = await problem(second.w, "hasn't answered");
     await shot(second.w, "12-unsure");
     await logged(page, "UNSURE");
     const once = (await holds(SELLER)) - seller;
@@ -182,7 +182,7 @@ try {
     // The sponsor is down (the trial's vague error)
     sponsorSays = () => { throw new Error("down"); };
     await page.click("#pay");
-    const down = await problem(second.w);
+    const down = await problem(second.w, "didn't answer");
     await shot(second.w, "13-sponsor-down");
     show("the sponsor is down: plain words, nothing sent", down.includes("didn't answer") && down.includes("Nothing was sent.") && !/Error|HTTP/.test(down), down);
     sponsorSays = null;
@@ -197,7 +197,7 @@ try {
     await third.w.click("#recover-words");
     await third.w.fill("#recovery-words", words.replace(/^\w+/, "zebraa"));
     await third.w.click("#words-open");
-    const typo = await problem(third.w);
+    const typo = await problem(third.w, "recovery words");
     await third.w.fill("#recovery-words", words);
     await shot(third.w, "15-type-words");
     await third.w.click("#words-open");
@@ -240,6 +240,9 @@ try {
     const usb = await key(first.cdp, "usb");
     await tab.click("#make-second");
     await title(tab, "Your wallet is ready");
+    // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
+    const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
+    await touch(false);
     await tab.click("#ready");
     await tab.locator("body[data-ready='1']").or(tab.locator("#approve")).first().waitFor();
     await tab.click("#approve");
@@ -262,6 +265,7 @@ try {
 
     // No node at all: the member goes straight to the wallet's address, with only the second passkey left
     await first.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first.id });
+    await touch(true);
     await tab.goto(WALLET);
     await tab.evaluate(() => localStorage.clear());
     await tab.reload();
@@ -270,12 +274,18 @@ try {
     await tab.click("#recover");
     await tab.click("#recover-device");
     await title(tab, "Create a new passkey");
-    await key(first.cdp, "internal");
+    const fresh = await key(first.cdp, "internal");
+    await touch(false);
     await tab.click("#make-passkey");
     await title(tab, "Now approve it");
     await shot(tab, "20-approve-new");
+    const hold = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: fresh, enabled });
+    await hold(false);
+    await touch(true);
     await tab.click("#approve");
     await title(tab, "You're back in");
+    await touch(false);
+    await hold(true);
     await tab.click("#ready");
     await tab.locator("#send-out").waitFor();
     await shot(tab, "21-balance");
@@ -287,7 +297,6 @@ try {
     await tab.click("#approve");
     await title(tab, "Sent");
     show("no node at all: the second passkey brings the wallet back and sends all of it out", (await holds(two)) === 0n);
-    void usb;
 
     // The page that asked must be known
     await tab.goto("about:blank");

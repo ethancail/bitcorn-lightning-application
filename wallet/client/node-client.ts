@@ -38,6 +38,11 @@ export function createWalletClient(o: Options) {
 
   /** Call it straight from a tap: browsers block a window opened later than that. */
   function ask(what: Ask, way: Way = nextWay ?? (isPhone() ? "tab" : "window")): void {
+    // One at a time. Letting a second request replace the first would lose the first one's answer, a payment's included.
+    if (pending) {
+      win?.focus();
+      return o.onAnswer({ type: "busy" }, what);
+    }
     nextWay = null;
     const id = newId();
     if (way === "window") {
