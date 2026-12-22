@@ -355,7 +355,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
         </div>
         {!failed && (
           <p className="hint">
-            It usually goes through within about a minute. You can close this page. If your payments still say "On its
+            It usually goes through within a few minutes. You can close this page. If your payments still say "On its
             way" after a few minutes, open Details before you send again.
           </p>
         )}
@@ -369,7 +369,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
 
 function balanceNote(balance: BalanceResponse | null, onItsWay: bigint, awaitingFirstSync: boolean): string {
   if (!balance) return awaitingFirstSync ? "Checking your balance…" : "We can't read your balance right now";
-  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is on its way out and still counted here`;
+  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is on its way out`;
   const seconds = Math.max(0, Math.floor(balance.staleness_seconds));
   if (seconds < 60) return `Updated ${plural(seconds, "second")} ago`;
   if (seconds < 3600) return `Updated ${plural(Math.floor(seconds / 60), "minute")} ago`;
