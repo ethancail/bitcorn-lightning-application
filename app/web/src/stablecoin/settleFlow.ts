@@ -143,8 +143,9 @@ export interface SettleRequest {
 export type SettleOutcome =
   | { kind: "submitted"; txHash: Hex }
   | { kind: "wrong_chain"; walletChainId: number; switchError?: unknown }
-  /** Stopped on purpose; `message` says why and what was (not) sent. */
-  | { kind: "refused"; message: string }
+  /** Stopped on purpose; `message` says why and what was (not) sent. `buy` is
+   *  what the wallet is short of, when buying it is the way forward. */
+  | { kind: "refused"; message: string; buy?: "USDC" | "ETH" }
   /** The page stopped waiting (Cancel, or a wallet prompt's time limit);
    *  `message` says what that means for the member's money. */
   | { kind: "abandoned"; message: string }
@@ -309,6 +310,7 @@ async function runOnce(
       message:
         `Your wallet holds ${formatUsdcExact(usdc)} USDC on ${chainLabel}, less than the ` +
         `${formatUsdcExact(amountUnits)} USDC you're sending. Nothing was sent.`,
+      buy: "USDC",
     };
   }
   const eth = await wait(readOrNull(calls.readEthBalance), "check", false);
@@ -318,6 +320,7 @@ async function runOnce(
       message:
         `Your wallet has no ETH on ${chainLabel} to pay the network fee. Add a little ETH on ` +
         `${chainLabel}, then try again. Nothing was sent.`,
+      buy: "ETH",
     };
   }
 
