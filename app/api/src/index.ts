@@ -332,7 +332,7 @@ export function bootSideEffects(): void {
       syncLndState()
         .then(() => scanSubscriptionDeposits())
         .catch(err =>
-          console.warn("[lnd] periodic sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "")
+          console.warn("[lnd] periodic sync failed:", lndFaultDetail(err))
         );
       // Drive-mode P3 (R40(8)): a read-only fee-estimate sample for "calm",
       // at most one per 10 minutes (transfers/feeSamples.ts). Off the sync
