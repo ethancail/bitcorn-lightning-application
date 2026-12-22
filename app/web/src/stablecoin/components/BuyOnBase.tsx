@@ -1,121 +1,91 @@
 // BuyOnBase — buy USDC (or ETH, for the network fee) through Coinbase, sent to
 // the linked wallet.
 //
-// Two clicks on purpose. The first asks the API for a Coinbase page; the API
-// picks the destination from its database and returns it. The second leaves for
-// Coinbase, and only after the page has shown that address in full: anyone on
-// the member's network can link a wallet, so the member checks it before paying.
+// Two clicks on purpose (onramp/onrampSession.ts). The API picks the
+// destination from its database and returns it, and the member leaves for
+// Coinbase only after the page has shown that address in full: anyone on the
+// member's network can link a wallet, so the member checks it before paying.
 
-import { useEffect, useState } from "react";
-import { stablecoinApi, type OnrampAsset, type OnrampSessionResponse } from "../client";
+import { stablecoinApi, type OnrampAsset } from "../client";
+import { OnrampNotice, ReadyStep } from "../../onramp/OnrampSteps";
+import { useOnrampSession } from "../../onramp/onrampSession";
 
-/** Coinbase's page works for 5 minutes; stop offering it a little before. */
-const SESSION_USABLE_MS = 4.5 * 60_000;
+const PANEL_ID = "buy-on-base";
 
-type BuyState =
-  | { kind: "idle" }
-  | { kind: "loading"; asset: OnrampAsset }
-  | { kind: "ready"; session: OnrampSessionResponse }
-  | { kind: "opened"; asset: OnrampAsset }
-  | { kind: "expired" }
-  | { kind: "error"; message: string };
+/** Take the member to the button that buys `asset`, or to the panel when a
+ *  purchase is already under way there. */
+export function goToBuy(asset: OnrampAsset): void {
+  const panel = document.getElementById(PANEL_ID);
+  const button = panel?.querySelector<HTMLElement>(`[data-buy="${asset}"]:not(:disabled)`);
+  panel?.scrollIntoView({ block: "center" });
+  (button ?? panel)?.focus({ preventScroll: true });
+}
 
-export default function BuyOnBase({ disabled }: { disabled: boolean }) {
-  const [state, setState] = useState<BuyState>({ kind: "idle" });
+/**
+ * Keyed on the linked wallet: a Coinbase page delivers to the wallet that was
+ * linked when it was made, so replacing the wallet drops one still on offer.
+ */
+export default function BuyOnBase({ walletAddress, disabled }: { walletAddress: string; disabled: boolean }) {
+  return <BuyPanel key={walletAddress.toLowerCase()} disabled={disabled} />;
+}
 
-  useEffect(() => {
-    if (state.kind !== "ready") return;
-    const id = setTimeout(() => setState({ kind: "expired" }), SESSION_USABLE_MS);
-    return () => clearTimeout(id);
-  }, [state]);
+const BUTTONS: Array<{ asset: OnrampAsset; label: string; className: string }> = [
+  { asset: "USDC", label: "Buy USDC", className: "btn btn-primary" },
+  { asset: "ETH", label: "Buy ETH for fees", className: "btn btn-outline" },
+];
 
-  async function start(asset: OnrampAsset) {
-    setState({ kind: "loading", asset });
-    try {
-      setState({ kind: "ready", session: await stablecoinApi.createOnrampSession(asset) });
-    } catch (err) {
-      const detail = (err as { detail?: string }).detail;
-      setState({
-        kind: "error",
-        message: detail ?? "Couldn't reach your node. Nothing was bought. Try again in a minute.",
-      });
-    }
-  }
-
+function BuyPanel({ disabled }: { disabled: boolean }) {
+  const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   const loading = state.kind === "loading";
+  // The button to come back to: the one that started this purchase.
+  const last = state.kind === "idle" ? "USDC" : state.asset;
   return (
-    <section className="panel ops">
+    <section className="panel ops" id={PANEL_ID} tabIndex={-1} aria-label="Buy USDC">
       <header className="panel-header">
         <div className="panel-title">
           <span className="icon">+</span>
           <h2>Buy USDC</h2>
         </div>
       </header>
-      <div className="panel-body">
+      <div className="panel-body" ref={rootRef}>
         {state.kind === "ready" ? (
-          <>
-            <p>
-              Coinbase will send your {state.session.asset} on Base to your linked wallet:
-            </p>
-            <p>
-              <code className="stablecoin-mini-address" style={{ wordBreak: "break-all" }}>
-                {state.session.wallet_address}
-              </code>
-            </p>
-            <p>Check that this is your wallet's address before you go on.</p>
-            <div className="stablecoin-actions" style={{ marginTop: 12 }}>
-              <a
-                className="btn btn-primary"
-                href={state.session.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setState({ kind: "opened", asset: state.session.asset })}
-              >
-                Continue to Coinbase
-              </a>
-              <button className="btn btn-ghost btn-sm" onClick={() => setState({ kind: "idle" })}>
-                Cancel
-              </button>
-            </div>
-          </>
+          <ReadyStep
+            session={state.session}
+            lead={<>Coinbase will send your {state.session.asset} on Base to your linked wallet:</>}
+            check="Check that this is your wallet's address before you go on."
+            onFollow={follow}
+            onCancel={cancel}
+          />
         ) : (
-          <>
-            <p>
-              Buy with your Coinbase account, sent straight to your linked wallet. You also need a
-              little ETH on Base to pay the network fee when you send.
-            </p>
-            {state.kind === "opened" && (
-              <p>
-                Coinbase opened in a new tab.{" "}
-                {state.asset === "USDC"
-                  ? "Your USDC shows in your balance here soon after Coinbase sends it."
-                  : "Your ETH shows in your wallet once Coinbase sends it."}
-              </p>
-            )}
-            {state.kind === "expired" && <p>That Coinbase page expired. Start again below.</p>}
-            {state.kind === "error" && (
-              <div className="sub-alert sub-alert-amber">
-                <span className="sub-alert-icon" aria-hidden>⚠</span>
-                <div className="sub-alert-body">{state.message}</div>
-              </div>
-            )}
-            <div className="stablecoin-actions" style={{ marginTop: 12 }}>
+          <p>
+            Buy with your Coinbase account, sent straight to your linked wallet. You also need a
+            little ETH on Base to pay the network fee when you send.
+          </p>
+        )}
+        <OnrampNotice
+          state={state}
+          opened={(asset) =>
+            asset === "USDC"
+              ? "Your USDC shows in your balance here soon after Coinbase sends it."
+              : "Your ETH shows in your wallet once Coinbase sends it."
+          }
+        />
+        {state.kind !== "ready" && (
+          <div className="stablecoin-actions" style={{ marginTop: 12 }}>
+            {BUTTONS.map(({ asset, label, className }) => (
               <button
-                className="btn btn-primary"
+                key={asset}
+                type="button"
+                className={className}
                 disabled={disabled || loading}
-                onClick={() => void start("USDC")}
+                data-buy={asset}
+                data-onramp-next={asset === last ? "" : undefined}
+                onClick={() => void start(asset)}
               >
-                {loading && state.asset === "USDC" ? "Opening…" : "Buy USDC"}
+                {loading && state.asset === asset ? "Opening…" : label}
               </button>
-              <button
-                className="btn btn-outline"
-                disabled={disabled || loading}
-                onClick={() => void start("ETH")}
-              >
-                {loading && state.asset === "ETH" ? "Opening…" : "Buy ETH for fees"}
-              </button>
-            </div>
-          </>
+            ))}
+          </div>
         )}
       </div>
     </section>

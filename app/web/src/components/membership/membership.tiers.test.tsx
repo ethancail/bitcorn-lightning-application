@@ -25,7 +25,6 @@ const stub = vi.hoisted(() => ({
   getExchangeRate: vi.fn(),
   getPayFromNodeQuote: vi.fn(),
   getPayFromNodePending: vi.fn(),
-  getCoinbaseOnrampUrl: vi.fn(),
 }));
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();

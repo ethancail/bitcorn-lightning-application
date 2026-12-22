@@ -3545,6 +3545,20 @@ div:has(> .action-confirm-input) + .dialog-actions {
   flex-wrap: wrap;
 }
 
+/* Buying through Coinbase (onramp/): the address and the link to Coinbase. */
+
+.onramp-destination { margin-bottom: 12px; }
+.onramp-destination p { margin: 0 0 8px; }
+.onramp-destination code { display: inline-block; word-break: break-all; }
+.onramp-bitcoin { min-width: 0; }
+/* In a row of buttons, the open steps take a line of their own. */
+.onramp-bitcoin:not([data-step="idle"]):not([data-step="loading"]) { flex-basis: 100%; }
+.sidebar .onramp-bitcoin { font-size: 0.8125rem; }
+.sidebar .onramp-bitcoin > .onramp-destination,
+.sidebar .onramp-bitcoin > .stablecoin-actions,
+.sidebar .onramp-bitcoin > [role="status"]:not(:empty) { padding: 0 12px; }
+.sidebar .onramp-bitcoin .sub-alert { font-size: 0.8125rem; }
+
 /* Send form ──────────────────────────────────────────────────── */
 
 .stablecoin-form {
