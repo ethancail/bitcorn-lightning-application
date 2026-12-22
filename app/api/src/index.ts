@@ -3614,15 +3614,25 @@ async function dispatchRequest(
         description: string; recommended_channel_size_sat: number; advanced: boolean;
       }>;
 
-      // Enrich with local LND state
-      const [lndPeers, lndChannels] = await Promise.all([
-        getLndPeers().then((p) => p.peers ?? []).catch(() => []),
-        getLndChannels().then((c) => c.channels ?? []).catch(() => []),
-      ]);
+      // Enrich with local LND state. A failed read is a 503, never an empty
+      // list: "no channel here" for a peer that has one invites a second open.
+      let lndPeers: any[];
+      let lndChannels: any[];
+      try {
+        [lndPeers, lndChannels] = await Promise.all([
+          getLndPeers().then((p) => p.peers ?? []),
+          getLndChannels().then((c) => c.channels ?? []),
+        ]);
+      } catch (err: any) {
+        console.warn("[recommended-peers] LND read failed:", lndFaultDetail(err));
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "lnd_unavailable" }));
+        return;
+      }
 
-      const connectedPubkeys = new Set((lndPeers as any[]).map((p: any) => p.public_key));
+      const connectedPubkeys = new Set(lndPeers.map((p) => p.public_key));
       const channelsByPeer = new Map<string, any[]>();
-      for (const ch of lndChannels as any[]) {
+      for (const ch of lndChannels) {
         const pk = ch.partner_public_key;
         if (!channelsByPeer.has(pk)) channelsByPeer.set(pk, []);
         channelsByPeer.get(pk)!.push(ch);
