@@ -57,7 +57,7 @@ export const T = {
   sendFinal: "Check the address. If it's wrong, nobody can get the money back. BitCorn takes no fee on this and pays the network fee.",
   approve: "Approve", approveSend: "Send", unlockHint: `Then unlock with ${UNLOCK}.`,
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
-  sentTitle: "Sent", sent: (amount: string) => `${amount} USDC is on its way. The network has it.`,
+  sentTitle: "Sent", sent: (amount: string) => `You sent ${amount} USDC. The network has confirmed it.`,
   newFigures: "Show me the new figures", showAgain: "Show it again",
 
   // On its own, with no node page
