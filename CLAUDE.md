@@ -176,7 +176,7 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 `app/api/src/config/env.ts` is authoritative. Variables worth knowing by heart:
 
 - `TREASURY_PUBKEY` — hard-coded in `docker-compose.yml` as `02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca`. Identifies the treasury node so all member installs get correct role detection automatically.
-- `LND_GRPC_HOST` — default `lightning_lnd_1:10009`
+- `LND_GRPC_HOST` — default `10.21.21.9:10009` (LND's TLS cert covers this IP, not the Docker name)
 - `REBALANCE_SCHEDULER_ENABLED` — default `false` (treasury-side Loop Out scheduler — edge-case + external-inbound maintenance only; off in steady state)
 - `RATE_LIMIT_MAX_SINGLE_PAYMENT` — default `50000000` sats
 - `COINBASE_APP_ID` + `COINBASE_WORKER_URL` — required for Fund Node button (503 if either unset)

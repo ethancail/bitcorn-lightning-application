@@ -95,7 +95,7 @@ export function invalidateLndClient(): void {
 }
 
 /**
- * Checks if LND files are available (TLS cert and readonly macaroon)
+ * Checks if LND files are available (TLS cert and admin macaroon)
  * @returns true if both files exist, false otherwise
  */
 export function isLndAvailable(): boolean {
@@ -114,7 +114,7 @@ export function isLndAvailable(): boolean {
  */
 export function getLndClient() {
   if (!isLndAvailable()) {
-    throw new Error("LND files not available: missing TLS cert or readonly macaroon");
+    throw new Error("LND files not available: missing TLS cert or admin macaroon");
   }
 
   try {
@@ -139,9 +139,6 @@ export function getLndClient() {
       cert: certBytes.toString("base64"),
       macaroon,
       socket: ENV.lndGrpcHost,
-      tls: {
-        rejectUnauthorized: false,
-      },
     });
     lndClientCertHash = certHash;
 
