@@ -94,6 +94,7 @@ Click **Save Strategy**.
 | `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active | Re-verify Step 3, wait the hold |
 | `paused_reason: no_credentials` | DB row missing or `master.key` rotated | Re-paste the CDP JSON |
 | Scheduler auto-paused after repeated fails (the master control names the threshold, 3 by default) | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` tripped | Diagnose underlying error, re-enable |
+| `paused_reason=invalid_limit:<NAME>` | That limit was set to zero, a negative or something that is not a plain number. It is never read as "no limit", so nothing is bought; bitcoin already bought is still sent to your node. Can't happen on a stock node, which sets none of them | Correct or remove the value, restart the app, click **Enable** |
 
 ## Kraken
 
