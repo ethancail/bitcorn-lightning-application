@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api, type TreasuryMetrics, type TreasuryAlert, type NodeBalances } from "../api/client";
+import BuyBitcoin from "../onramp/BuyBitcoin";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import SubscriptionRevenuePanel from "../components/SubscriptionRevenuePanel";
 import RailFeeRevenuePanel from "../components/RailFeeRevenuePanel";
@@ -32,8 +33,6 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [balances, setBalances] = useState<NodeBalances | null>(null);
   const [balFresh, setBalFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
-  const [fundLoading, setFundLoading] = useState(false);
-  const [fundError, setFundError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.allSettled([
@@ -71,24 +70,6 @@ export default function Dashboard() {
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
   }, []);
-
-  async function handleFund() {
-    setFundLoading(true);
-    setFundError(null);
-    try {
-      const { url } = await api.getCoinbaseOnrampUrl();
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch (e: any) {
-      const msg = e?.message ?? "failed";
-      setFundError(
-        msg === "coinbase_not_configured"
-          ? "Coinbase Onramp is not configured on this node."
-          : msg,
-      );
-    } finally {
-      setFundLoading(false);
-    }
-  }
 
   const balStatus = freshnessStatus(balFresh, balances != null);
   const m24 = metrics?.last_24h;
@@ -281,10 +262,7 @@ export default function Dashboard() {
                 </span>
               </div>
             </div>
-            <button className="btn btn-primary btn-block" onClick={handleFund} disabled={fundLoading}>
-              {fundLoading ? "Opening…" : "Fund Node →"}
-            </button>
-            {fundError && <div className="status-line">{fundError}</div>}
+            <BuyBitcoin buttonClassName="btn btn-primary btn-block" label="Fund Node →" />
           </div>
         </div>
 

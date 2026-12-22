@@ -382,6 +382,7 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/challenge" }, why: "SIWE nonce" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet registration" },
   { method: "DELETE", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet removal" },
+  { method: "POST", match: { kind: "exact", url: "/api/coinbase/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/fee-policy" }, why: "fee policy" },

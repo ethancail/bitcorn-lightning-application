@@ -2,7 +2,7 @@
 // REQUIRED vars have no safe default and must be set before starting.
 // All other vars have conservative defaults suitable for first-run operators.
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
-import { nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
+import { limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
@@ -25,8 +25,8 @@ export const ENV = {
     // These defaults are the only ones: utils/rate-limit.ts reads them as-is.
     // A value that is not a positive whole number gives the default, with a
     // warning (numberEnv.ts) — never NaN, which switched every limit off.
-    // The same holds for every numeric value below except the auto-buy caps
-    // (another arc): outside its grammar or range, a value gives its default
+    // The same holds for every numeric value below except the Auto-Buy limits
+    // (limitEnv): outside its grammar or range, a value gives its default
     // with one warning.
     // Max payments per member per minute
     rateLimitTxPerMinute: positiveIntEnv("RATE_LIMIT_TX_PER_MINUTE", 10),
@@ -92,10 +92,10 @@ export const ENV = {
 
     // --- Coinbase Onramp ---
     // Required to build Onramp URLs. Get from Coinbase Developer Platform.
-    // If unset, GET /api/coinbase/onramp-url returns 503.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseAppId: process.env.COINBASE_APP_ID || "",
     // Cloudflare Worker URL that generates Coinbase Onramp session tokens.
-    // If unset, GET /api/coinbase/onramp-url returns coinbase_not_configured.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseWorkerUrl: process.env.COINBASE_WORKER_URL || "",
 
     // --- This app's own release version (app-update-notice B2) ---
@@ -153,19 +153,22 @@ export const ENV = {
     // scheduled rows. Default false so a fresh install doesn't start buying
     // until the operator explicitly enables via POST /api/autobuy/enable.
     autoBuyEnabled: process.env.AUTOBUY_ENABLED === "true",
+    // The five limits below (F47): unset or empty gives the default; a zero,
+    // negative or malformed value is rejected (null), and Auto-Buy then pauses
+    // and buys nothing (autoBuy/caps.ts, checkLimits). Never "unlimited".
     // Max USD per single scheduled buy. Caps the result of
     // base_unit × multiplier. Row transitions to skipped_cap_hit on breach.
-    autoBuyMaxSingleBuyUsd: Number(process.env.AUTOBUY_MAX_SINGLE_BUY_USD ?? "1000"),
+    autoBuyMaxSingleBuyUsd: limitEnv("AUTOBUY_MAX_SINGLE_BUY_USD", 1000, { integer: false }),
     // Rolling 7-day cap on filled_usd across all completed runs.
-    autoBuyMax7dUsd: Number(process.env.AUTOBUY_MAX_7D_USD ?? "2000"),
+    autoBuyMax7dUsd: limitEnv("AUTOBUY_MAX_7D_USD", 2000, { integer: false }),
     // Rolling 30-day cap.
-    autoBuyMax30dUsd: Number(process.env.AUTOBUY_MAX_30D_USD ?? "5000"),
+    autoBuyMax30dUsd: limitEnv("AUTOBUY_MAX_30D_USD", 5000, { integer: false }),
     // Max base_unit the user can set via PATCH /api/autobuy/config.
     // Prevents a UI typo from setting $1,000,000 as the base.
-    autoBuyBaseUnitMaxUsd: Number(process.env.AUTOBUY_BASE_UNIT_MAX_USD ?? "500"),
+    autoBuyBaseUnitMaxUsd: limitEnv("AUTOBUY_BASE_UNIT_MAX_USD", 500, { integer: false }),
     // Auto-pause after N consecutive failed_buy or failed_withdraw transitions.
     // Operator must click Resume to re-enable. Reset on any successful sweep.
-    autoBuyFailurePauseThreshold: Number(process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD ?? "3"),
+    autoBuyFailurePauseThreshold: limitEnv("AUTOBUY_FAILURE_PAUSE_THRESHOLD", 3, { integer: true }),
 
     // --- LND sync-tick timing ---
     // "calls" (default) | "tick" | "off". ON by default and NOT gated behind

@@ -1,4 +1,5 @@
 import { API_BASE } from "../config/api";
+import type { OnrampSession } from "../onramp/onrampSession";
 import {
   CONFIRMATION_HEADER,
   confirmationFor,
@@ -80,7 +81,9 @@ export const api = {
   getNodeBalances: () => apiFetch<NodeBalances>("/api/node/balances"),
   getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address"),
   getOnChainStatus: () => apiFetch<OnChainStatus>("/api/node/onchain-status"),
-  getCoinbaseOnrampUrl: () => apiFetch<OnrampUrlResponse>("/api/coinbase/onramp-url"),
+  // A new on-chain address and a single-use Coinbase page, on every call.
+  createBitcoinOnrampSession: (signal?: AbortSignal) =>
+    apiFetch<OnrampSession>("/api/coinbase/onramp-session", { method: "POST", signal }),
   getCommodityPrices: () => apiFetch<CommodityPrices>("/api/commodity-prices"),
   getCornHistory: () => apiFetch<CornHistoryEntry[]>("/api/corn-history"),
   // Daybreak member read. No query string: the proxy matches the URL exactly
@@ -624,11 +627,6 @@ export type OnChainStatus = {
   confirmed_balance_sat: number;
   pending_balance_sat: number;
   recent_deposits: OnChainDeposit[];
-};
-
-export type OnrampUrlResponse = {
-  url: string;
-  wallet_address: string;
 };
 
 export type TreasuryInfo = {
@@ -1506,7 +1504,7 @@ export type AutoBuyConfig = {
   consecutive_failures: number;
   /**
    * The consecutive-failure count that pauses Auto-Buy (AUTOBUY_FAILURE_PAUSE_THRESHOLD);
-   * null when none is configured. Absent from an older API.
+   * null when its value was rejected (F47). Absent from an older API.
    */
   failure_pause_threshold?: number | null;
   /**

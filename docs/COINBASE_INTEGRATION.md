@@ -11,16 +11,21 @@ Coinbase Onramp requires a **server-side session token** (Secure Initialization 
 ## Flow
 
 ```
-Fund Node button (browser)
-  → GET /api/coinbase/onramp-url (API container)
+Fund Node button (browser), first click
+  → POST /api/coinbase/onramp-session (API container)
+    → a new on-chain address from LND
     → src/api/coinbase-onramp.ts
       → POST https://bitcorn-onramp.ethancail.workers.dev  (Cloudflare Worker)
         → signs ES256 JWT with CDP private key
         → POST https://api.developer.coinbase.com/onramp/v1/token
+          { addresses: [{ address, blockchains: ["bitcoin"] }], assets: ["BTC"] }
         → returns { sessionToken }
-    → builds https://pay.coinbase.com/buy/select-asset?appId=...&sessionToken=...
-  → window.open(url, '_blank', 'noopener,noreferrer')
+    → builds https://pay.coinbase.com/buy/select-asset?appId=...&sessionToken=...&defaultNetwork=bitcoin&defaultAsset=BTC
+    → returns { url, wallet_address }
+  → the page shows wallet_address and a "Continue to Coinbase" link (the second click)
 ```
+
+Every call makes a new address, failed ones included. Do not switch it to LND's "unused" address type to save them: that returns the last address handed out that nobody has paid, which on the treasury can be a member's subscription deposit address.
 
 ### Buying USDC or ETH on Base
 
@@ -35,7 +40,23 @@ Buy panel on the Stablecoin page (browser)
   → the page shows wallet_address, then links to url in a new tab
 ```
 
-The Worker must be deployed with this route before an app release that shows the panel; until then the API answers 502 `onramp_unavailable`.
+### When Coinbase can't be opened
+
+Both routes answer `{ error, detail }`, and `detail` is the sentence the page shows. Only a passing problem says to try again. The node logs the Worker's status and code (and Coinbase's status), never the address or the token. One map decides: `onrampFailureFor` in `app/api/src/api/coinbase-onramp.ts`.
+
+| The node answers | When | Passing? |
+|---|---|---|
+| 502 `onramp_unavailable` | Worker `coinbase_unavailable` (Coinbase timed out, was unreachable, 5xx or 429); any other Worker 5xx, 429 or 408; the Worker unreachable; no answer in 35 s; no membership token because the treasury didn't answer | yes |
+| 503 `wallet_unavailable` | Bitcoin only: LND gave no address | yes |
+| 502 `onramp_refused` | Worker `coinbase_refused`: Coinbase answered another 4xx (a revoked key, a project not enabled, a body it won't take) | no |
+| 503 `onramp_not_set_up` | Worker `cdp_key_unusable` or `service_unconfigured`; a Worker without the route (404); a Worker that won't take our request (400) | no |
+| 503 `membership_token_missing` | The Worker's gate answered 401, and the treasury refused this node a token or has no URL | no |
+| 403 `membership_required` | The Worker's gate answered 403 `scope_insufficient` | no |
+| 503 `coinbase_not_configured` | `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset on the node | no |
+
+Each limit outlasts the one inside it: Worker → Coinbase 10 s; node → treasury for a token 10 s; the node's whole wait 35 s; the page 45 s.
+
+**Nodes and the Worker update separately, in either order.** A Worker from before these codes answers its two Coinbase failures in plain text (502, 500); the node reads those as passing. A node from before them doesn't read the new codes, so it shows what it always showed for a failure.
 
 ## Cloudflare Worker
 
@@ -46,7 +67,7 @@ The Worker must be deployed with this route before an app release that shows the
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/` | Coinbase Onramp — accepts `{ address }` → returns `{ sessionToken }` |
+| POST | `/` | Coinbase Onramp, bitcoin only — accepts `{ address }` → returns `{ sessionToken }`. 400 `invalid_json` / `invalid_address`; 502 `coinbase_unavailable` (timed out after 10 s, unreachable, 5xx or 429) or `coinbase_refused` (any other 4xx), with `upstream_status` when Coinbase answered; 503 `cdp_key_unusable` |
 | GET | `/prices` | Live commodity futures prices (gold, corn, soybeans, wheat), cached 10 min in KV |
 | GET | `/prices/corn-history` | Historical monthly corn PRICE RECEIVED from USDA NASS (2014+), cached 24h in KV |
 | GET | `/fees` | Public (no token): projected mempool blocks from mempool.space's fixed path `/api/v1/fees/mempool-blocks`, as `{ fetched_at, blocks }` (`fetched_at` is the original fetch's ISO time). Cached 5 min in KV; last-good kept 30 min. `X-Fee-Source`: `live` / `cache` / `fallback` / `none` (`none` body: `{ fetched_at: null, blocks: null }`). Valid = an array, possibly empty, whose used blocks (indexes 0, 2, 5, or the last present) carry a finite positive `medianFee`; an invalid response never overwrites last-good. The upstream fetch times out after 4 s. A failed, timed-out or invalid fetch sets a 5-min backoff key, so mempool.space is fetched at most once per window even while it is down. Read by the API's `GET /api/fee-estimates` |
@@ -65,7 +86,7 @@ The Worker must be deployed with this route before an app release that shows the
 | GET | `/daybreak/editor` | Daybreak CMS read — **bearer secret** `DAYBREAK_EDITOR_SECRET` in `Authorization: Bearer` (constant time; not JWT-gated, not HMAC; `DAYBREAK_DRAFT_SECRET` and member JWTs are refused), checked before any KV read. Called only by the treasury API's proxy. Takes no date: returns both editable editions, `{ next, recent }` — `next` is N, the next due date (the earliest due date whose 6:00 AM Central is strictly after now), and `recent` is P, the most recent due date (the latest at or before now), published or not. Each is `{ date, published, content }` with the working copy, else the draft, its Worker-owned block rebuilt by the member read's allowlist (`sanitizeEditionContent`); or `{ date, published, code: "no_draft" }`. `published` is yes/no, never a time. Codes only: 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 503 `daybreak_editor_failed` |
 | POST | `/daybreak/editor/save` | Daybreak CMS save — same bearer, checked BEFORE the body is read. Body `{ date, sections }`, capped at 32 KiB; `date` must be N or P. Sections are validated against the section-key contract before anything is written (a supplied `workerOwned` is rejected, not discarded). With no draft for the date, the save first creates it through intake with the same sections (Yahoo closes, Worker-stamped Z — so a no-draft save for P can store an unavailable Z with `future_dated_close`), then writes `daybreak:<date>:working` via `saveWorking`. An available Z (working's, else the draft's) is kept frozen; when the Z it would copy is unavailable, the save fetches the closes again and recomputes it through intake's own computation — bands included, the draft key untouched — and a failed re-fetch stores unavailable with the new reason. No author or caller detail is stored. Codes only: 200 `{ date, z: { status, reason? } }` (the working key's Z after the save); 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` / `invalid_date` / `invalid_sections` / `unknown_section` / `invalid_section` / `invalid_link` (the last four and `invalid_body` may carry `field`); 422 `not_editable_date`; 503 `daybreak_editor_failed` |
 | POST | `/daybreak/editor/publish` | Daybreak CMS publish — same bearer, checked BEFORE the body is read. Body `{ date }`, capped at 32 KiB; `date` must be N or P. `publishEdition`: copies working, else draft, to `daybreak:<date>:published`, overwriting any earlier publish with no mark, time or author. Codes only: 200 `{ date }`; 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` (+ `field`) / `invalid_date`; 422 `not_editable_date`; 409 `nothing_to_publish`; 503 `daybreak_editor_failed` |
-| POST | `/base/onramp-session` | Stablecoin rail — **full-scope**: Coinbase Onramp for the linked wallet. Accepts `{ address, asset }`, `address` a 0x address and `asset` `USDC` or `ETH`, and asks Coinbase for that one asset on `base` only → `{ sessionToken }`. 400 `invalid_json` / `invalid_address` / `invalid_asset`. A separate path from `POST /`, which sells bitcoin only |
+| POST | `/base/onramp-session` | Stablecoin rail — **full-scope**: Coinbase Onramp for the linked wallet. Accepts `{ address, asset }`, `address` a 0x address and `asset` `USDC` or `ETH`, and asks Coinbase for that one asset on `base` only → `{ sessionToken }`. 400 `invalid_json` / `invalid_address` / `invalid_asset`; the same 502 and 503 codes as `POST /`. A separate path from `POST /`, which sells bitcoin only |
 | GET | `/base/contract-info` | Stablecoin rail — public: SettlementRouter address + live state |
 | POST | `/base/contract-state` | Stablecoin rail — payment-scope: allowlisted ABI read wrapper |
 | GET | `/base/balance` | Stablecoin rail — payment-scope: convenience ERC-20 `balanceOf` |
@@ -74,7 +95,7 @@ The Worker must be deployed with this route before an app release that shows the
 ### Secrets (stored in Cloudflare, never in git)
 
 - `CDP_KEY_NAME`
-- `CDP_PRIVATE_KEY` — SEC1 format (`-----BEGIN EC PRIVATE KEY-----`); Worker converts to PKCS#8 for the Web Crypto API via `sec1ToPkcs8Pem()`
+- `CDP_PRIVATE_KEY` — SEC1 format (`-----BEGIN EC PRIVATE KEY-----`); Worker converts to PKCS#8 for the Web Crypto API via `sec1ToPkcs8Pem()`. An **ECDSA** key only: see § Rotating the CDP key
 - `USDA_NASS_KEY`
 - `DAYBREAK_DRAFT_SECRET` — bearer secret for `POST /daybreak/draft`, held by Radar (the Daybreak drafting agent) in Hyperagent locked to this Worker's host. **Worker-only:** it is never on a member node, and no app, compose or `.env` configuration carries it. Set with `npx --no-install wrangler secret put DAYBREAK_DRAFT_SECRET` in `cloudflare-worker`, after `npm ci` there; unset → the route returns 503 `daybreak_draft_not_configured`
 - `DAYBREAK_EDITOR_SECRET` — bearer secret for the three CMS editor routes (`GET /daybreak/editor`, `POST /daybreak/editor/save`, `POST /daybreak/editor/publish`). The SAME value is held server-side by the **treasury** API, which proxies Kevin's editor to these routes; it never reaches the browser and is never handed to a member node. Distinct from `DAYBREAK_DRAFT_SECRET`: neither opens the other's routes. Set with `npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET` in `cloudflare-worker`, after `npm ci` there; unset → each editor route returns 503 `daybreak_editor_not_configured`
@@ -95,7 +116,7 @@ The live `/prices` surface is the TradingView **futures scanner** (`scanner.trad
 
 Required in the API container (`docker-compose.yml`):
 
-- `COINBASE_APP_ID` — Coinbase Developer Platform Project ID. **Not a secret** — embedded in the Onramp URL visible to users. If unset, `GET /api/coinbase/onramp-url` returns 503.
+- `COINBASE_APP_ID` — Coinbase Developer Platform Project ID. **Not a secret** — embedded in the Onramp URL visible to users. If unset, both onramp routes return 503 `coinbase_not_configured`.
 - `COINBASE_WORKER_URL` — URL of the Cloudflare Worker (e.g. `https://bitcorn-onramp.ethancail.workers.dev`). If unset, returns 503.
 - `DAYBREAK_EDITOR_SECRET` — **treasury only.** The bearer secret the treasury API's three proxies (`GET /api/daybreak/editor`, `POST /api/daybreak/editor/save`, `POST /api/daybreak/editor/publish`) send to the Worker's `/daybreak/editor*` routes, at `COINBASE_WORKER_URL`; the SAME value as the Worker's `DAYBREAK_EDITOR_SECRET` above. **Sensitive** — never commit. Set in the treasury's `bitcorn-lightning-node/.env` as shown below (`openssl rand -hex 32`, then `npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET` with the same value, then restart the app). The compose line ships empty to every node; it is never set on a member node. If unset, each proxy returns 503 `editor_not_configured`.
 
@@ -143,6 +164,16 @@ npx --no-install wrangler tail
 
 **Secret format:** paste the raw key name / raw PEM from the CDP JSON file — do **not** wrap in quotes.
 
+### Rotating the CDP key
+
+1. In the CDP portal, create a **Secret API key**. Under **Advanced Settings**, change the signature algorithm to **ECDSA**. The portal's default is Ed25519, which the Worker can't use.
+2. Check the key's file: `privateKey` starts with `-----BEGIN EC PRIVATE KEY-----`. A bare base64 string is an Ed25519 key; go back to step 1.
+3. Set `CDP_KEY_NAME` and `CDP_PRIVATE_KEY` as above. Both, since the name changes with the key.
+4. Open a Coinbase page from the app (Fund Node, then Continue to Coinbase) and close it without buying. That costs nothing.
+5. Delete the old key in the portal only after step 4 worked.
+
+If step 4 fails, `wrangler tail` says why. `CDP key unusable` is the wrong key type or a bad paste (the Worker answers 503 `cdp_key_unusable`). `Coinbase token API error: 401` is a name and key that don't match, or a deleted key (502 `coinbase_refused`).
+
 ## Clearing the Price Cache
 
 After changing API keys or forcing a refresh:
@@ -154,7 +185,12 @@ npx --no-install wrangler kv key delete commodity_prices --namespace-id=62c68c41
 
 ## UI Integration
 
-Both dashboards (`app/web/src/pages/Dashboard.tsx`, `MemberDashboard.tsx`) carry a "Fund Node →" button that calls `api.getCoinbaseOnrampUrl()` on click and opens the returned URL in a new tab. Each maps the machine-readable `coinbase_not_configured` API error to an operator-readable message. Top Up (`RefillChannel.tsx`) and the shell's Buy Bitcoin button (`App.tsx`) call the same endpoint.
+Every buy button takes two clicks, in `app/web/src/onramp/`. The first asks the node for a session. The second is a real link the member clicks, because a `window.open` after a wait is outside the click, and a browser may block it silently. In between, the page shows the address Coinbase will deliver to.
+
+- `BuyBitcoin.tsx`: "Fund Node" and "Buy Bitcoin" on both dashboards, the sidebar, Top Up and the Membership panel.
+- `stablecoin/components/BuyOnBase.tsx`: USDC and ETH on the Stablecoin page. It is keyed on the linked wallet, so replacing the wallet drops a page made for the old one. A send refused for too little USDC, or no ETH, links to it.
+- `onrampSession.ts` holds what they share: one request at a time, the 45 s limit, and expiry 4.5 minutes after the request, checked against the clock on the second click and on return to the page.
+- `onrampError.ts` words a failure. It shows the node's `detail`, says "couldn't reach your node" only when the node didn't answer, and never shows a code.
 
 ## Price Ticker (Worker `/prices`)
 
