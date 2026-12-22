@@ -60,7 +60,6 @@ import { useAutoPayConfig } from "./components/useAutoPayConfig";
 import SubscriptionPayments from "./pages/SubscriptionPayments";
 import Stablecoin, { TreasuryStablecoin } from "./pages/Stablecoin";
 import { RailScope } from "./stablecoin/RailScope";
-import { isStablecoinEntryHidden } from "./stablecoin/railAccess";
 import AdminMembers from "./pages/AdminMembers";
 import Liquidity from "./pages/Liquidity";
 import Daybreak from "./pages/Daybreak";
@@ -475,23 +474,6 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
     ? { to: "/refill", icon: "↙", label: "Top Up" }
     : { to: "/cashout", icon: "↗", label: "Withdraw" };
 
-  // ⚠ COSMETIC ONLY — THIS GATES NOTHING.
-  //
-  // Hiding the nav entry is tidiness, not enforcement. `/stablecoin` stays
-  // mounted as a route (see the Routes block below) and is directly navigable by
-  // URL, bookmark, or back button, so a gated member can always reach the page.
-  // The ONLY enforcement is the Worker's `full`-scope gate on
-  // /base/{contract-state,balance,events} — without it this line is decoration.
-  //
-  // The route is deliberately NOT gated alongside this. Redirecting a gated
-  // member to /dashboard would silently swallow the explanation: the Stablecoin
-  // page itself renders the "subscription required" notice (railGateNoticeFor),
-  // and a redirect would mean the one member who most needs that message is the
-  // only one who never sees it. Hide the entry, keep the door, explain inside.
-  //
-  // A `prepay` member keeps the entry: they can link a wallet while the
-  // membership payment confirms; sending stays gated (isStablecoinEntryHidden).
-  const stablecoinHidden = isStablecoinEntryHidden(subStatus);
   const navItems = [
     { to: "/dashboard", icon: "▤", label: "My Dashboard" },
     { to: "/charts", icon: "⟠", label: "Charts" },
@@ -502,9 +484,10 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
     { to: "/channels", icon: "◈", label: "My Channels" },
     { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
     { to: "/payments", icon: "↗", label: "My Payments" },
-    // Fails OPEN while subStatus is still null (first 60s of the poll) so the
-    // entry never blinks out for a healthy paying member — railAccess.ts.
-    ...(stablecoinHidden ? [] : [{ to: "/stablecoin", icon: "◇", label: "Stablecoin" }]),
+    // Always there, a lapsed member included: the page tells them why sending is
+    // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
+    // the Worker's full-scope gate do.
+    { to: "/stablecoin", icon: "◇", label: "Stablecoin" },
   ];
 
   return (
@@ -601,11 +584,8 @@ function MemberShell() {
             <Route path="/automatic-transfers" element={<AutomaticTransfers />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/subscription/payments" element={<SubscriptionPayments />} />
-            {/* Intentionally NOT gated — the nav entry above is hidden for a
-                gated member, but the route stays so a typed URL or bookmark
-                lands on the page's "subscription required" notice instead of a
-                silent redirect to /dashboard. Enforcement lives in the Worker's
-                full-scope gate, not here. */}
+            {/* Intentionally NOT gated: a lapsed member's page explains the lapse.
+                Enforcement lives in the Worker's full-scope gate, not here. */}
             <Route path="/stablecoin" element={<Stablecoin />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
