@@ -13,6 +13,7 @@
 // back via BigInt() at display time when arithmetic is needed.
 
 import { API_BASE } from "../config/api";
+import type { OnrampSession } from "../onramp/onrampSession";
 
 export type RailStalenessLabel = "never_synced" | "fresh" | "stale" | "very_stale";
 
@@ -136,11 +137,8 @@ export interface SettlementsResponse {
 
 export type OnrampAsset = "USDC" | "ETH";
 
-export interface OnrampSessionResponse {
-  /** Coinbase's page. Single use, and it expires after 5 minutes. */
-  url: string;
-  /** Where Coinbase delivers: the linked wallet, from the node's database. */
-  wallet_address: string;
+/** `wallet_address` is the linked wallet, from the node's database. */
+export interface OnrampSessionResponse extends OnrampSession {
   asset: OnrampAsset;
 }
 
@@ -192,10 +190,11 @@ export const stablecoinApi = {
 
   getBalance: () => railFetch<BalanceResponse>("/api/stablecoin/balance"),
 
-  createOnrampSession: (asset: OnrampAsset) =>
+  createOnrampSession: (asset: OnrampAsset, signal?: AbortSignal) =>
     railFetch<OnrampSessionResponse>("/api/stablecoin/onramp-session", {
       method: "POST",
       body: JSON.stringify({ asset }),
+      signal,
     }),
 
   getContractState: () =>

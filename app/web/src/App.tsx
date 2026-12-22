@@ -6,6 +6,7 @@ import bitcornLogo from "./assets/bitcorn-logo.svg";
 import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
 import { api, type NodeInfo, type TreasuryFeePolicy, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
 import { API_BASE } from "./config/api";
+import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
 import Wizard from "./pages/Wizard";
 import MemberDashboard from "./pages/MemberDashboard";
@@ -254,34 +255,6 @@ function Topbar({
 
 // ─── Treasury AppShell ─────────────────────────────────────────────────────
 
-function BuyBitcoinButton() {
-  const [loading, setLoading] = useState(false);
-
-  async function handleBuy() {
-    setLoading(true);
-    try {
-      const { url } = await api.getCoinbaseOnrampUrl();
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch {
-      // Silently fail — the dashboards' Fund Node button is the primary entry point
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <button
-      className="sidebar-item"
-      onClick={handleBuy}
-      disabled={loading}
-      style={{ width: "100%" }}
-    >
-      <span className="icon">₿</span>
-      {loading ? "Opening…" : "Buy Bitcoin"}
-    </button>
-  );
-}
-
 // Auto-Buy nav badge (Phase 2, spec §4a). Polls the lightweight badge-count
 // endpoint every 60s (consistent with the Dashboard alert poll) so the
 // always-mounted sidebar never fetches full alert bodies app-wide. Both
@@ -399,7 +372,11 @@ function Sidebar({
           {i === 0 && (
             <>
               <div className="sidebar-section">
-                <BuyBitcoinButton />
+                <BuyBitcoin
+                  buttonClassName="sidebar-item"
+                  label={<><span className="icon">₿</span>Buy Bitcoin</>}
+                  loadingLabel={<><span className="icon">₿</span>Opening…</>}
+                />
               </div>
               {afterFirst.map((extra) => (
                 <SidebarLink key={extra.to} item={extra} onClose={onClose} />

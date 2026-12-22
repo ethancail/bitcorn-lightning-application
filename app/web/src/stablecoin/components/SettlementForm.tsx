@@ -29,6 +29,7 @@ import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSw
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import FeeDisplay from "./FeeDisplay";
 import SupportText from "./SupportText";
+import { goToBuy } from "./BuyOnBase";
 import {
   ERC20_ABI,
   SETTLEMENT_ROUTER_ABI,
@@ -66,7 +67,7 @@ import {
   getPendingEntries,
   PENDING_CHANGED_EVENT,
 } from "../pendingStore";
-import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
+import { stablecoinApi, type ContractStateResponse, type OnrampAsset, type SyncCursorResponse } from "../client";
 
 type FormStep =
   | { kind: "idle" }
@@ -89,7 +90,7 @@ type FormStep =
    *  the success panel persisting alongside a Failed row in the history
    *  list, with now-misleading copy). */
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; buy?: OnrampAsset }
   /** The page stopped waiting on the wallet (Cancel or the time limit). */
   | { kind: "notice"; message: string }
   /** The wallet is on another network: stopped before any write. `reason`
@@ -459,7 +460,7 @@ export default function SettlementForm({
             });
             return;
           case "refused":
-            setStep({ kind: "error", message: outcome.message });
+            setStep({ kind: "error", message: outcome.message, buy: outcome.buy });
             return;
           case "abandoned":
             setStep({ kind: "notice", message: outcome.message });
@@ -723,7 +724,16 @@ export default function SettlementForm({
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
-          <div className="sub-alert-body"><SupportText message={step.message} /></div>
+          <div className="sub-alert-body">
+            <SupportText message={step.message} />
+            {step.buy && (
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => goToBuy(step.buy!)}>
+                  {step.buy === "ETH" ? "Buy ETH for fees" : "Buy USDC"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
       {step.kind === "notice" && (
