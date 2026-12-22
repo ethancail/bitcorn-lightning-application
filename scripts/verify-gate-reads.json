@@ -28,6 +28,9 @@
     "app/api/src/autoBuy/alertStore.test.ts": [
       "app/api/src/db/migrations/050_autobuy_alerts.sql"
     ],
+    "app/api/src/autoBuy/caps.limits.test.ts": [
+      "app/api/src/db/migrations/034_coinbase_autobuy.sql"
+    ],
     "app/api/src/autoBuy/coinbaseProvider.test.ts": [
       "app/api/src/db/migrations/034_coinbase_autobuy.sql"
     ],

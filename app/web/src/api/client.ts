@@ -1506,7 +1506,7 @@ export type AutoBuyConfig = {
   consecutive_failures: number;
   /**
    * The consecutive-failure count that pauses Auto-Buy (AUTOBUY_FAILURE_PAUSE_THRESHOLD);
-   * null when none is configured. Absent from an older API.
+   * null when its value was rejected (F47). Absent from an older API.
    */
   failure_pause_threshold?: number | null;
   /**

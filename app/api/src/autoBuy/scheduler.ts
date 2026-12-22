@@ -292,6 +292,16 @@ async function readBalances(
 
 async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const gate = caps.canSchedule(db);
+  const limits = caps.checkLimits();
+  if (!limits.ok) {
+    // F47: a rejected limit pauses, buying nothing, with the setting's name as
+    // the reason. A held buy may have filled, so it is still looked up each
+    // tick under this pause (resolveHeldBuy places nothing now): the bitcoin
+    // it bought is recorded and swept, not stranded.
+    if (!gate.ok && gate.reason === limits.reason) pauseWithReason(db, limits.reason);
+    if (readConfig(db).paused_reason?.startsWith(caps.INVALID_LIMIT)) await reconcileHeldBuys(db);
+    return;
+  }
   if (!gate.ok) return; // not enabled / paused / over failure threshold
 
   // kraken-unknown-outcome F-B: a buy whose outcome is unknown is looked up
@@ -737,7 +747,8 @@ function heldOrderedUsd(row: HeldRow): number {
  *                    holds; a scheduled slot advances; the failure counter
  *                    resets (decision 4)
  *   not found      → re-placed under the SAME client order id at the ORIGINAL
- *                    amount and currency, after entitlement and the caps only
+ *                    amount and currency, after entitlement and the caps only;
+ *                    while a limit is rejected (F47) it stays held instead
  *                    (decision 2: never re-sized, no price, tier, minimum or
  *                    funds gate). A gate that refuses settles the row as that
  *                    skip; the exchange's answer settles it as for any buy.
@@ -784,6 +795,9 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
     console.log(`[autobuy-scheduler] held buy ${clientOrderId} found: order=${found.orderId}`);
     return true;
   }
+
+  // Not found, and a limit is rejected (F47): nothing may be placed, so it stays held.
+  if (!caps.checkLimits().ok) return false;
 
   // Not found: the order never reached the exchange. Entitlement and the caps only.
   const ent = entitlementOf(db, Date.now());
@@ -1209,10 +1223,8 @@ export type CatchUpResult =
       actual?: { intervals: number; usd: number };
       /**
        * On rolling_cap_no_headroom: the window that bound, its cap, what is
-       * left under it, and the cost of one interval. `cap_usd` is finite here
-       * by construction — an unconfigured cap is +Infinity, which yields
-       * infinite headroom, which admits at least one interval, which means
-       * this refusal never fires.
+       * left under it, and the cost of one interval. `cap_usd` is a real limit:
+       * a rejected one refuses earlier, as not_schedulable (canSchedule).
        */
       cap?: { window: "7d" | "30d"; cap_usd: number; headroom_usd: number; unit_usd: number };
       /**

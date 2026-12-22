@@ -356,6 +356,22 @@ describe("B · sweep gates", () => {
     expect(cfg().enabled).toBe(0);
   });
 
+  it("F47 a limit set to 0: the due buy is not placed and Auto-Buy pauses naming the setting; the bitcoin already bought is still withdrawn", async () => {
+    vi.stubEnv("AUTOBUY_MAX_7D_USD", "0");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.resetModules();
+    sched = await import("./scheduler");
+    vi.unstubAllEnvs();
+    expect(logged).toHaveBeenCalledTimes(1);
+    seed({ next_run_at: nowSec() - 60 });
+    const id = assigned(0.001);
+    await sched.runTick(db);
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "invalid_limit:AUTOBUY_MAX_7D_USD" });
+    expect(stubs.placeWithdraw).toHaveBeenCalledTimes(1);
+    expect(run(id).status).toBe("withdraw_placed");
+  });
+
   it("B14 no credentials row -> paused no_credentials, no listAccounts (:1004)", async () => {
     seed({}, { creds: false });
     const id = assigned(0.001);
