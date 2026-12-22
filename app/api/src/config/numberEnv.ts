@@ -98,14 +98,15 @@ export function limitEnv(
 }
 
 /**
- * A limit that is OFF until someone sets it. Unset or empty gives null (off). A
- * whole number ≥ 0 is the limit, and 0 lets nothing through. A bad value gives
- * 0, with one error line: someone meant to set a limit, so it is never "off".
+ * A limit that is always on. Unset or empty gives the default. A whole number
+ * ≥ 0 is the limit, and 0 lets nothing through. A bad value gives 0, with one
+ * error line, not the default: someone meant to change the limit, and the
+ * default may be more than they meant to allow. No value means "off".
  */
-export function optionalLimitEnv(name: string, raw: string | undefined = process.env[name]): number | null {
+export function closedLimitEnv(name: string, defaultValue: number, raw: string | undefined = process.env[name]): number {
   const rule: NumberEnvRule = { integer: true, min: 0 };
   const text = raw?.trim() ?? "";
-  if (text === "") return null;
+  if (text === "") return defaultValue;
   const n = grammar(rule).test(text) ? Number(text) : NaN;
   if (inRange(n, rule)) return n;
   console.error(

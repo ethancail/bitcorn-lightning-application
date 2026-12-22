@@ -486,7 +486,7 @@ and releases the quote:
 | `channel_half_capacity` | At most half the channel's size in one swap | the automatic rebalance's 50% |
 | `swap_in_flight` | One manual swap at a time per channel | — |
 | `channel_unavailable` | The channel is active on this node | — |
-| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic | `TREASURY_MAX_DAILY_LOOP_OUT_SAT`. ⚠ **OFF: unset by default, no number is ruled** |
+| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
 
 With no `channel_id`, the swap is pinned to the fullest channel that passes
 these limits and has a route. One treasury Loop Out starts at a time; a second

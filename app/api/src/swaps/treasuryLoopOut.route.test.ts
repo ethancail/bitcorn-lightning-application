@@ -86,7 +86,7 @@ beforeEach(() => {
     db.prepare(`DELETE FROM ${t}`).run();
   }
   setLossCap(5_000);
-  ENV.treasuryMaxDailyLoopOutSat = null;
+  ENV.treasuryMaxDailyLoopOutSat = 100_000_000; // out of the way, but for its own cases
   s.channels = [channel(BIG, 4_000_000, 3_500_000)];
   s.loopOut.mockReset().mockImplementation(async () => ({ swap_hash: `h${++n}`, id: `h${n}`, server_message: "" }));
   s.address.mockReset().mockResolvedValue({ address: OWN_ADDRESS });
@@ -290,7 +290,7 @@ describe("the channel's own limits", () => {
   });
 });
 
-describe("the daily amount limit (off until TREASURY_MAX_DAILY_LOOP_OUT_SAT is set)", () => {
+describe("the daily amount limit", () => {
   beforeEach(() => {
     earlierSwap("completed", 500_000, BIG);
     db.prepare(`
@@ -299,12 +299,12 @@ describe("the daily amount limit (off until TREASURY_MAX_DAILY_LOOP_OUT_SAT is s
     `).run(Date.now());
   });
 
-  it("set: refuses what goes over it, counting manual and automatic swaps", async () => {
+  it("refuses what goes over it, counting manual and automatic swaps", async () => {
     ENV.treasuryMaxDailyLoopOutSat = 1_049_999;
     expect(await expectRefused(250_000, "daily_amount_limit", BIG)).toContain("249,999");
   });
 
-  it("set: admits what just fits", async () => {
+  it("admits what just fits", async () => {
     ENV.treasuryMaxDailyLoopOutSat = 1_050_000;
     await expectStarted(250_000, BIG);
   });

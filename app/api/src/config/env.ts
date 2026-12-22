@@ -2,7 +2,7 @@
 // REQUIRED vars have no safe default and must be set before starting.
 // All other vars have conservative defaults suitable for first-run operators.
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
-import { limitEnv, nonNegativeIntEnv, numberEnv, optionalLimitEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
+import { closedLimitEnv, limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
@@ -229,9 +229,9 @@ export const ENV = {
     // leaves by must keep (swaps/treasuryLoopOutGuards.ts).
     swapTreasuryEgressReserveSat: nonNegativeIntEnv("SWAP_TREASURY_EGRESS_RESERVE_SAT", 100_000),
     // The most the treasury may Loop Out in 24 hours, manual and automatic
-    // together, enforced on the manual button. ⚠ OFF (null) until set: no number
-    // has been ruled (2026-12-22). A malformed value gives 0, which refuses all.
-    treasuryMaxDailyLoopOutSat: optionalLimitEnv("TREASURY_MAX_DAILY_LOOP_OUT_SAT"),
+    // together, enforced on the manual button. Ethan's ruling, 2026-12-22 (R-114).
+    // Never off: unset gives the default, a malformed value gives 0 (refuses all).
+    treasuryMaxDailyLoopOutSat: closedLimitEnv("TREASURY_MAX_DAILY_LOOP_OUT_SAT", 2_000_000),
 
     // --- Member refill (Loop In) limits ---
     // Comma-separated list of Loop swap server pubkeys for route-probe preflight.

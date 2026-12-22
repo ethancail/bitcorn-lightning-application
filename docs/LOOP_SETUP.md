@@ -139,7 +139,7 @@ forward. That file is authoritative; this table is a copy and can drift.
 | `LOOP_MINER_FEE_MARGIN_PCT` | `50` | Before initiation, a fresh quote's miner fee above the quoted one plus this % refuses the swap |
 | `LOOP_MIN_REBALANCE_SATS` | `50000` | Minimum swap amount in auto mode |
 | `SWAP_TREASURY_EGRESS_RESERVE_SAT` | `100000` | What the channel a manual treasury Loop Out leaves by must keep |
-| `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | unset: **off** | The most the treasury may loop out in 24 hours. A malformed value gives 0, which refuses every manual swap |
+| `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | `2000000` | The most the treasury may loop out in 24 hours (ruled 2026-12-22). Never off: unset or empty gives the default, and a malformed value gives **0, not the default**, which refuses every manual swap |
 | `LOOP_CONF_TARGET` | `6` | On-chain confirmation target, in blocks |
 | `LOOP_SERVER_PUBKEYS` | Lightning Labs mainnet Loop server | Comma-separated pubkeys for the Loop In route-probe preflight, and the Loop Out route probe's fallback when the quote's `swap_payment_dest` finds no route |
 
@@ -231,7 +231,7 @@ keeps its retries.
 - **The manual button's own limits** (`src/swaps/treasuryLoopOutGuards.ts`): the
   50% rule below, one running swap per channel, a floor of
   `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000 sats) left in the channel, and a
-  daily amount limit, ⚠ OFF until `TREASURY_MAX_DAILY_LOOP_OUT_SAT` is set.
+  daily amount limit of `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000 sats).
   Codes in `docs/API.md`.
 - **Never swaps more than 50% of a channel's CAPACITY.** Not 50% of local
   balance — the check is `channel.capacity * 0.5`

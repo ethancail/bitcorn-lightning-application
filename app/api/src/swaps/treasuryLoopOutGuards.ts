@@ -2,8 +2,7 @@
 // the ones the automatic rebalance has (lightning/rebalance-loop.ts), read from
 // the same settings, plus a floor and a daily amount limit.
 //
-//   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat. OFF until it is set:
-//                          no number has been ruled.
+//   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat, in 24 hours. Always on.
 //   daily_loss_cap         capital policy max_daily_loss_sats, over the swap's
 //                          fees (swap + miner; the prepay is principal).
 //   channel_unavailable    the channel is active on this node, as in
@@ -64,17 +63,15 @@ export async function checkTreasuryLoopOutGuards(req: SwapRequest): Promise<Trea
   const amount = req.amount_sat;
 
   const dailyLimit = ENV.treasuryMaxDailyLoopOutSat;
-  if (dailyLimit !== null) {
-    const used = loopedOutTodaySat(req.id);
-    if (used + amount > dailyLimit) {
-      return {
-        ok: false,
-        code: "daily_amount_limit",
-        reason:
-          `Daily Loop Out limit: ${sats(dailyLimit)} in 24 hours. ${sats(used)} are already used, ` +
-          `so there is room for ${sats(Math.max(0, dailyLimit - used))}. This swap is ${sats(amount)}.`,
-      };
-    }
+  const used = loopedOutTodaySat(req.id);
+  if (used + amount > dailyLimit) {
+    return {
+      ok: false,
+      code: "daily_amount_limit",
+      reason:
+        `Daily Loop Out limit: ${sats(dailyLimit)} in 24 hours. ${sats(used)} are already used, ` +
+        `so there is room for ${sats(Math.max(0, dailyLimit - used))}. This swap is ${sats(amount)}.`,
+    };
   }
 
   try {

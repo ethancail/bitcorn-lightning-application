@@ -9,8 +9,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  closedLimitEnv,
   limitEnv,
-  optionalLimitEnv,
   numberEnv,
   nonNegativeIntEnv,
   percentEnv,
@@ -164,14 +164,14 @@ describe("limitEnv — an Auto-Buy limit (F47): a bad value is rejected (null), 
   });
 });
 
-describe("optionalLimitEnv — a limit that is off until set: a bad value lets nothing through, never \"off\"", () => {
+describe("closedLimitEnv — a limit that is always on: unset gives the default, a bad value lets nothing through", () => {
   it.each([
-    [undefined, null, 0], ["", null, 0], ["2000000", 2_000_000, 0], ["0", 0, 0],
-    ["2_000_000", 0, 1], ["abc", 0, 1],
+    [undefined, 700, 0], ["", 700, 0], ["  ", 700, 0], ["900", 900, 0], ["0", 0, 0],
+    ["2_000_000", 0, 1], ["off", 0, 1], ["-1", 0, 1],
   ])("%j → %j", (raw, value, errors) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     error.mockClear();
-    expect(optionalLimitEnv(NAME, raw)).toBe(value);
+    expect(closedLimitEnv(NAME, 700, raw)).toBe(value);
     expect(error).toHaveBeenCalledTimes(errors);
   });
 });
