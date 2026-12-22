@@ -18,6 +18,7 @@ import {
 import { getLiquidityHealth } from "../api/treasury-liquidity-health";
 import {
   assertDailyLossCapNotExceeded,
+  chargeDailyLoss,
   DailyLossCapError,
 } from "../utils/loss-cap";
 import {
@@ -25,7 +26,7 @@ import {
   updateRebalanceExecution,
   getRebalanceExecutions,
 } from "../api/treasury-rebalance-executions";
-import { insertRebalanceCost } from "../api/treasury-rebalance-costs";
+import { deleteRebalanceCost } from "../api/treasury-rebalance-costs";
 import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
 
@@ -57,6 +58,13 @@ export class LoopOutError extends Error {
     this.name = "LoopOutError";
     this.code = code;
   }
+}
+
+/** What a Loop Out costs: the swap fee and the miner fee. Not the quote's
+ *  total_cost_sats, which adds the prepay: that is an advance on the amount
+ *  swapped, not a fee (docs/LOOP_SETUP.md, "Prepay model"). */
+export function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
+  return quote.swap_fee_sat + quote.miner_fee;
 }
 
 // ─── Single swap execution ───────────────────────────────────────────────────
@@ -134,7 +142,7 @@ export async function checkLoopOutPreconditions(params: {
   }
 
   // 5. Daily loss cap
-  assertDailyLossCapNotExceeded(quote.total_cost_sats);
+  assertDailyLossCapNotExceeded(loopOutFeeSats(quote));
 
   // 6a. Fee-rate check: a fresh quote's miner fee against this call's quote
   // plus the margin. ⚠ CLOSE TO VACUOUS ON PATH C, kept on purpose (B14): the
@@ -185,8 +193,9 @@ export async function checkLoopOutPreconditions(params: {
  * Execute a Loop Out swap through a specific channel.
  *
  * 1–6. checkLoopOutPreconditions (above)
- * 7. Generate on-chain address
- * 8. Initiate swap, with ceilings from the step-4 quote
+ * 7. Generate on-chain address (this node's own wallet)
+ * 8. Charge the fees to the daily loss record, against the cap once more
+ * 9. Initiate swap, with ceilings from the step-4 quote
  *
  * Takes no ceiling overrides and no conf_target: every ceiling comes from the
  * in-call quote, and the sweep targets ENV.loopConfTarget (loop-fee-ceilings
@@ -203,13 +212,16 @@ export async function executeLoopOut(params: {
   // 7. Generate fresh on-chain address
   const { address } = await createLndChainAddress();
 
-  // 8. Create execution record
+  // 8. Charge the fees, then create the execution record. The charge is the
+  // quoted cost; monitorLoopSwaps puts the actual one on the execution row.
+  const feeSats = loopOutFeeSats(quote);
+  const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id);
   const execId = createRebalanceExecution({
     type: "loop_out",
     tokens: amount_sats,
     outgoing_channel: channel_id,
     incoming_channel: channel_id, // same channel — submarine swap
-    max_fee_sats: quote.total_cost_sats,
+    max_fee_sats: feeSats,
   });
 
   try {
@@ -232,14 +244,6 @@ export async function executeLoopOut(params: {
       null
     );
 
-    // Record estimated cost (actual cost updated by monitorLoopSwaps)
-    insertRebalanceCost(
-      "loop_out",
-      amount_sats,
-      quote.total_cost_sats,
-      channel_id
-    );
-
     return {
       ok: true,
       swap_id: swapResult.id,
@@ -247,12 +251,13 @@ export async function executeLoopOut(params: {
       amount_sats,
       swap_fee_sats: quote.swap_fee_sat,
       miner_fee_sats: quote.miner_fee,
-      total_cost_sats: quote.total_cost_sats,
+      total_cost_sats: feeSats,
       status: "initiated",
       on_chain_address: address,
     };
   } catch (err: any) {
     const msg = err?.message ?? String(err);
+    deleteRebalanceCost(costId);
     updateRebalanceExecution(execId, "failed", null, null, msg);
     return {
       ok: false,
