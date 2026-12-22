@@ -18,8 +18,8 @@
 // ─── THE TIMEOUT, AND WHY IT IS HERE RATHER THAN IN lndHealth.ts ────────────
 //
 // Neither the LND client nor runLndHealthProbe() has any deadline:
-// authenticatedLndGrpc (lnd.ts:130-137) is constructed with no deadline and no
-// keepalive, and runLndHealthProbe awaits a bare Promise.all (lndHealth.ts:378).
+// authenticatedLndGrpc (getLndClient in lnd.ts) is constructed with no deadline and no
+// keepalive, and runLndHealthProbe awaits a bare Promise.all.
 // So an LND that accepts the TCP connection but never answers — a wedged or
 // paused process, as opposed to a refused port — produces no fault at all. It
 // produces a hung await. On the 60s treasury-alerts poll that would hang every
@@ -35,13 +35,13 @@
 // So a timed-out probe is reported as `connectivity`, via the classifier's
 // EXISTING single funnel: withProbeTimeout rejects with a message beginning
 // "ETIMEDOUT:", probeScope catches it like any other thrown value, and
-// CONNECTIVITY_RE (lndHealth.ts:182-183) already lists ETIMEDOUT. No new kind,
+// CONNECTIVITY_RE (lndHealth.ts) already lists ETIMEDOUT. No new kind,
 // no new classification rule, no edit to lndHealth.ts.
 //
 // ⚠ THE COST OF THAT CHOICE, STATED RATHER THAN BURIED: a consumer switching
 // only on `kind` cannot distinguish "LND is wedged" from "the port is refused"
 // — both read `connectivity`. The distinction survives in `detail`, which is
-// why the classifier preserves it (lndHealth.ts:206-208 — kind is coarse,
+// why the classifier preserves it (classifyLndError — kind is coarse,
 // code/detail are kept so the case stays diagnosable). Where the distinction
 // changes what an operator would DO, the caller is expected to read `detail`
 // rather than infer from `kind`.
@@ -112,7 +112,7 @@ export function withProbeTimeout<T>(
  * Production deps for the probe, each bound by `timeoutMs`.
  *
  * THE IMPORT IS LAZY, AND IT IS A DYNAMIC import() RATHER THAN A require().
- * The goal is the one defaultLndProbeDeps() states (lndHealth.ts:392-396):
+ * The goal is the one defaultLndProbeDeps() states (lndHealth.ts):
  * keep lnd.ts — and so ln-service's gRPC client — out of this module's import
  * graph, so a test importing withProbeTimeout drags in neither that nor
  * better-sqlite3. But the mechanism there does not survive a test runner:
@@ -133,7 +133,7 @@ export function withProbeTimeout<T>(
  * inside each call.
  *
  * isAvailable is NOT timeout-wrapped: it is a synchronous fs.existsSync pair
- * (lnd.ts:93-101), so there is nothing to time out.
+ * (isLndAvailable in lnd.ts), so there is nothing to time out.
  */
 export async function timeoutBoundProbeDeps(
   timeoutMs: number = LND_PROBE_TIMEOUT_MS,
