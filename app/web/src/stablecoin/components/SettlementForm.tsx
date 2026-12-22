@@ -3,7 +3,8 @@
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §8.4
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md §5, §8
 //
-// Flow (two-step approve + settle for v1 — permit deferred):
+// Flow (approve and settle in one wallet request when the wallet can, else two
+// steps — permit deferred):
 //   1. User enters recipient, amount, optional trade reference
 //   2. Fee preview rendered from /contract-state (FeeDisplay variant="preview")
 //   3. User clicks Send USDC
@@ -24,8 +25,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keccak256, toBytes, type Hex } from "viem";
-import { useAccount, useChainId, useConfig, usePublicClient, useSwitchChain, useWriteContract } from "wagmi";
+import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
+import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import FeeDisplay from "./FeeDisplay";
+import SupportText from "./SupportText";
 import {
   ERC20_ABI,
   SETTLEMENT_ROUTER_ABI,
@@ -47,7 +50,8 @@ import {
   switchPromptLabel,
   wrongChainMessage,
 } from "../walletChain";
-import { createSettleRunner, type ReceiptOutcome } from "../settleFlow";
+import { batchSupportOf, buildSettleBatch, readBatchResult } from "../settleBatch";
+import { createSettleRunner, type ReceiptOutcome, type UpgradeChoice } from "../settleFlow";
 import {
   WALLET_HINT_AFTER_MS,
   WALLET_TIMEOUT_MS,
@@ -62,7 +66,7 @@ import {
   getPendingEntries,
   PENDING_CHANGED_EVENT,
 } from "../pendingStore";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
 
 type FormStep =
   | { kind: "idle" }
@@ -71,6 +75,10 @@ type FormStep =
   | { kind: "checking" }
   /** The wallet's network-switch prompt is open. */
   | { kind: "switching" }
+  /** The wallet will ask to upgrade the account: explained here first. */
+  | { kind: "upgrade_notice" }
+  /** The one request for approve and settle. */
+  | { kind: "paying"; sent: boolean }
   | { kind: "approving"; txHash?: Hex }
   | { kind: "settling"; txHash?: Hex }
   | { kind: "submitted"; txHash: Hex }
@@ -150,6 +158,7 @@ export default function SettlementForm({
   const publicClient = usePublicClient({ chainId: DEFAULT_CHAIN.id });
   const { switchChainAsync } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
+  const { sendCallsAsync } = useSendCalls();
 
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
@@ -157,6 +166,8 @@ export default function SettlementForm({
   const [step, setStep] = useState<FormStep>({ kind: "idle" });
   // One send at a time, claimed synchronously (settleFlow.ts rule 0).
   const runnerRef = useRef(createSettleRunner());
+  // Answers the upgrade notice (settleFlow.ts chooseUpgrade).
+  const upgradeChoiceRef = useRef<((choice: UpgradeChoice) => void) | null>(null);
   // The "Switch to Base" button's own wait, so Cancel can abandon it.
   const retrySwitchRef = useRef<AbortController | null>(null);
 
@@ -205,12 +216,15 @@ export default function SettlementForm({
   const submitting =
     step.kind === "checking" ||
     step.kind === "switching" ||
+    step.kind === "upgrade_notice" ||
+    step.kind === "paying" ||
     step.kind === "approving" ||
     step.kind === "settling";
   // A wallet prompt is open (not a chain wait): after a while, say where it is.
   const promptOpen =
     step.kind === "switching" ||
     (step.kind === "wrong_chain" && step.switching) ||
+    (step.kind === "paying" && !step.sent) ||
     ((step.kind === "approving" || step.kind === "settling") && !step.txHash);
   const [showHint, setShowHint] = useState(false);
   useEffect(() => {
@@ -294,6 +308,14 @@ export default function SettlementForm({
       // which is why this is an assertion rather than another branch.
       const client = publicClient!;
       const tradeRef = computeTradeRef(reference);
+      const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
+        wallet,
+        usdc,
+        router,
+        recipient: recipientAddress,
+        amountUnits,
+        tradeRef,
+      });
 
       try {
         // Every write names the account (`account: wallet`): if the wallet's
@@ -314,6 +336,12 @@ export default function SettlementForm({
         const outcome = await runnerRef.current.run(
           { amountUnits, chainLabel: chainName(DEFAULT_CHAIN.id), walletName },
           {
+            screen: () =>
+              stablecoinApi.screen({
+                recipient_address: recipientAddress,
+                sender_address: wallet,
+                amount_units: amountUnits.toString(),
+              }),
             readUsdcBalance: async () =>
               (await client.readContract({
                 address: usdc,
@@ -336,6 +364,31 @@ export default function SettlementForm({
                 functionName: "allowance",
                 args: [wallet, router],
               })) as bigint,
+            readBatchSupport: async () =>
+              batchSupportOf(
+                await getCapabilities(config, { account: wallet, chainId: DEFAULT_CHAIN.id }),
+              ),
+            batchWouldRevert: async () => {
+              const { results } = await client.simulateCalls({ account: wallet, calls: batch.calls });
+              return results.some((r) => r.status === "failure");
+            },
+            chooseUpgrade: () =>
+              new Promise((resolve) => {
+                upgradeChoiceRef.current = resolve;
+              }),
+            sendBatch: async () => (await sendCallsAsync(batch)).id,
+            waitForBatch: async (id) =>
+              readBatchResult(
+                // No time limit: Cancel stops the page's wait, and the result
+                // is still recorded when it comes.
+                await waitForCallsStatus(config, {
+                  id,
+                  timeout: 0,
+                  pollingInterval: 2_000,
+                  status: ({ statusCode }) => statusCode >= 200,
+                }),
+                router,
+              ),
             approve: (units) =>
               writeContractAsync({
                 chainId: DEFAULT_CHAIN.id,
@@ -449,6 +502,7 @@ export default function SettlementForm({
       reference,
       registeredWalletAddress,
       routerAddress,
+      sendCallsAsync,
       subscriptionStatus,
       switchChainAsync,
       usdcAddress,
@@ -669,7 +723,7 @@ export default function SettlementForm({
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
-          <div className="sub-alert-body">{step.message}</div>
+          <div className="sub-alert-body"><SupportText message={step.message} /></div>
         </div>
       )}
       {step.kind === "notice" && (
@@ -700,8 +754,38 @@ export default function SettlementForm({
           </div>
         </div>
       )}
+      {step.kind === "upgrade_notice" && (
+        <div className="sub-alert sub-alert-dashed" style={{ marginTop: 12 }}>
+          <span className="sub-alert-icon" aria-hidden>·</span>
+          <div className="sub-alert-body">
+            <strong>{walletName} may ask to upgrade your account first.</strong>
+            <div style={{ marginTop: 4 }}>
+              It may call this a "smart account". It lets you approve and pay with one confirmation
+              instead of two. Your address stays the same and your USDC stays in it. Nothing is sent
+              until you confirm in your wallet.
+            </div>
+            <div className="stablecoin-actions" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => upgradeChoiceRef.current?.("one_request")}
+              >
+                Continue in {walletName}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => upgradeChoiceRef.current?.("two_steps")}
+              >
+                Pay with two confirmations
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {(step.kind === "checking" ||
         step.kind === "switching" ||
+        step.kind === "paying" ||
         step.kind === "approving" ||
         step.kind === "settling") && <StepProgress step={step} walletName={walletName} />}
       {promptOpen && showHint && (
@@ -748,7 +832,7 @@ function StepProgress({
   step,
   walletName,
 }: {
-  step: Extract<FormStep, { kind: "checking" | "switching" | "approving" | "settling" }>;
+  step: Extract<FormStep, { kind: "checking" | "switching" | "paying" | "approving" | "settling" }>;
   walletName: string;
 }) {
   const label =
@@ -756,6 +840,10 @@ function StepProgress({
       ? "Checking your balance and network…"
       : step.kind === "switching"
       ? switchPromptLabel(DEFAULT_CHAIN.id, walletName)
+      : step.kind === "paying"
+      ? step.sent
+        ? "Confirmed in your wallet. Waiting for the settlement to go through…"
+        : `Confirm in ${walletName}. One confirmation approves the USDC and pays.`
       : step.kind === "approving"
       ? step.txHash
         ? "Step 1 of 2 — waiting for approval confirmation…"

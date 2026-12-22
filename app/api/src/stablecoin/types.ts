@@ -17,6 +17,23 @@ export interface SiweChallengeNonceRow {
     expiresAt: number;
 }
 
+// ─── /api/stablecoin/screen ──────────────────────────────────────────────
+
+export interface ScreenRequest {
+    recipient_address: string;
+    /** The member's own wallet, the one sending. */
+    sender_address: string;
+    /** USDC base units; kept on the hit row only. */
+    amount_units: string;
+}
+
+export interface ScreenResponse {
+    /** `unavailable`: no list, or none read in the last 7 days. */
+    result: "clear" | "listed" | "unavailable";
+    /** Whose address is listed, when `result` is `listed`. */
+    listed: "recipient" | "own_wallet" | null;
+}
+
 // ─── /api/stablecoin/wallet/challenge ────────────────────────────────────
 
 export interface ChallengeRequest {
@@ -206,4 +223,16 @@ export interface RailFeeRevenueResponse {
     fee_recipient_address: string | null;
     currency: "USDC";
     decimals: number;
+}
+
+export interface OnrampSessionRequest {
+    asset: "USDC" | "ETH";
+}
+
+export interface OnrampSessionResponse {
+    /** Coinbase's page. Single use, and it expires after 5 minutes. */
+    url: string;
+    /** Where Coinbase delivers: the linked wallet, from the node's database. */
+    wallet_address: string;
+    asset: "USDC" | "ETH";
 }

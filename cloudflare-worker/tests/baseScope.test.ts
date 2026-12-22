@@ -79,6 +79,12 @@ const GATED_ENDPOINTS = [
     request: () =>
       new Request("https://w/base/events", { method: "POST", body: "not-json" }),
   },
+  {
+    name: "POST /base/onramp-session",
+    handlerError: "invalid_json", // handlers/onramp.ts handleBaseOnramp
+    request: () =>
+      new Request("https://w/base/onramp-session", { method: "POST", body: "not-json" }),
+  },
 ];
 
 let signer: EntitlementSigner;

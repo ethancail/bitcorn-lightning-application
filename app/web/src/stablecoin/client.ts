@@ -26,6 +26,18 @@ export interface ChallengeResponse {
   expires_at: number;
 }
 
+export interface ScreenRequest {
+  recipient_address: string;
+  sender_address: string;
+  amount_units: string;
+}
+
+export interface ScreenResponse {
+  /** `unavailable`: the node has no list, or none read in the last 7 days. */
+  result: "clear" | "listed" | "unavailable";
+  listed: "recipient" | "own_wallet" | null;
+}
+
 export interface WalletRegisterRequest {
   message: string;
   signature: string;
@@ -122,6 +134,16 @@ export interface SettlementsResponse {
   next_before_block: number | null;
 }
 
+export type OnrampAsset = "USDC" | "ETH";
+
+export interface OnrampSessionResponse {
+  /** Coinbase's page. Single use, and it expires after 5 minutes. */
+  url: string;
+  /** Where Coinbase delivers: the linked wallet, from the node's database. */
+  wallet_address: string;
+  asset: OnrampAsset;
+}
+
 async function railFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { "Content-Type": "application/json", ...options?.headers },
@@ -152,6 +174,13 @@ export const stablecoinApi = {
       body: JSON.stringify({ wallet_address: walletAddress }),
     }),
 
+  /** The sanctions check before a send, answered from the node's own list. */
+  screen: (body: ScreenRequest) =>
+    railFetch<ScreenResponse>("/api/stablecoin/screen", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
   registerWallet: (message: string, signature: string) =>
     railFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
       method: "POST",
@@ -162,6 +191,12 @@ export const stablecoinApi = {
     railFetch<void>("/api/stablecoin/wallet", { method: "DELETE" }),
 
   getBalance: () => railFetch<BalanceResponse>("/api/stablecoin/balance"),
+
+  createOnrampSession: (asset: OnrampAsset) =>
+    railFetch<OnrampSessionResponse>("/api/stablecoin/onramp-session", {
+      method: "POST",
+      body: JSON.stringify({ asset }),
+    }),
 
   getContractState: () =>
     railFetch<ContractStateResponse>("/api/stablecoin/contract-state"),

@@ -22,6 +22,21 @@ Fund Node button (browser)
   → window.open(url, '_blank', 'noopener,noreferrer')
 ```
 
+### Buying USDC or ETH on Base
+
+```
+Buy panel on the Stablecoin page (browser)
+  → POST /api/stablecoin/onramp-session { asset } (API container)
+    → reads the linked wallet from member_base_wallet
+    → POST /base/onramp-session { address, asset } (Worker, full scope)
+      → POST https://api.developer.coinbase.com/onramp/v1/token
+        { addresses: [{ address, blockchains: ["base"] }], assets: [asset] }
+    → returns { url, wallet_address, asset }
+  → the page shows wallet_address, then links to url in a new tab
+```
+
+The Worker must be deployed with this route before an app release that shows the panel; until then the API answers 502 `onramp_unavailable`.
+
 ## Cloudflare Worker
 
 - Source: `cloudflare-worker/src/index.ts`
@@ -50,6 +65,7 @@ Fund Node button (browser)
 | GET | `/daybreak/editor` | Daybreak CMS read — **bearer secret** `DAYBREAK_EDITOR_SECRET` in `Authorization: Bearer` (constant time; not JWT-gated, not HMAC; `DAYBREAK_DRAFT_SECRET` and member JWTs are refused), checked before any KV read. Called only by the treasury API's proxy. Takes no date: returns both editable editions, `{ next, recent }` — `next` is N, the next due date (the earliest due date whose 6:00 AM Central is strictly after now), and `recent` is P, the most recent due date (the latest at or before now), published or not. Each is `{ date, published, content }` with the working copy, else the draft, its Worker-owned block rebuilt by the member read's allowlist (`sanitizeEditionContent`); or `{ date, published, code: "no_draft" }`. `published` is yes/no, never a time. Codes only: 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 503 `daybreak_editor_failed` |
 | POST | `/daybreak/editor/save` | Daybreak CMS save — same bearer, checked BEFORE the body is read. Body `{ date, sections }`, capped at 32 KiB; `date` must be N or P. Sections are validated against the section-key contract before anything is written (a supplied `workerOwned` is rejected, not discarded). With no draft for the date, the save first creates it through intake with the same sections (Yahoo closes, Worker-stamped Z — so a no-draft save for P can store an unavailable Z with `future_dated_close`), then writes `daybreak:<date>:working` via `saveWorking`. An available Z (working's, else the draft's) is kept frozen; when the Z it would copy is unavailable, the save fetches the closes again and recomputes it through intake's own computation — bands included, the draft key untouched — and a failed re-fetch stores unavailable with the new reason. No author or caller detail is stored. Codes only: 200 `{ date, z: { status, reason? } }` (the working key's Z after the save); 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` / `invalid_date` / `invalid_sections` / `unknown_section` / `invalid_section` / `invalid_link` (the last four and `invalid_body` may carry `field`); 422 `not_editable_date`; 503 `daybreak_editor_failed` |
 | POST | `/daybreak/editor/publish` | Daybreak CMS publish — same bearer, checked BEFORE the body is read. Body `{ date }`, capped at 32 KiB; `date` must be N or P. `publishEdition`: copies working, else draft, to `daybreak:<date>:published`, overwriting any earlier publish with no mark, time or author. Codes only: 200 `{ date }`; 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` (+ `field`) / `invalid_date`; 422 `not_editable_date`; 409 `nothing_to_publish`; 503 `daybreak_editor_failed` |
+| POST | `/base/onramp-session` | Stablecoin rail — **full-scope**: Coinbase Onramp for the linked wallet. Accepts `{ address, asset }`, `address` a 0x address and `asset` `USDC` or `ETH`, and asks Coinbase for that one asset on `base` only → `{ sessionToken }`. 400 `invalid_json` / `invalid_address` / `invalid_asset`. A separate path from `POST /`, which sells bitcoin only |
 | GET | `/base/contract-info` | Stablecoin rail — public: SettlementRouter address + live state |
 | POST | `/base/contract-state` | Stablecoin rail — payment-scope: allowlisted ABI read wrapper |
 | GET | `/base/balance` | Stablecoin rail — payment-scope: convenience ERC-20 `balanceOf` |

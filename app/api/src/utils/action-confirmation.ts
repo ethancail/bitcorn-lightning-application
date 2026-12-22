@@ -378,9 +378,11 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   // the login is tailnet membership.
   { method: "POST", match: { kind: "exact", url: "/api/daybreak/editor/save" }, why: "edition text, no money moves" },
   { method: "POST", match: { kind: "exact", url: "/api/daybreak/editor/publish" }, why: "edition publish, no money moves" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/screen" }, why: "sanctions check, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/challenge" }, why: "SIWE nonce" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet registration" },
   { method: "DELETE", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet removal" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/fee-policy" }, why: "fee policy" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/fees/apply-dynamic" }, why: "fee policy" },

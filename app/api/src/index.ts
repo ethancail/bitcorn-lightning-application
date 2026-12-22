@@ -212,14 +212,17 @@ import {
   handleBalance as handleStablecoinBalance,
   handleChallenge as handleStablecoinChallenge,
   handleContractState as handleStablecoinContractState,
+  handleScreen as handleStablecoinScreen,
   handleSettlements as handleStablecoinSettlements,
   handleSyncCursor as handleStablecoinSyncCursor,
   handleWalletRegister as handleStablecoinWalletRegister,
   handleWalletStatus as handleStablecoinWalletStatus,
   handleWalletUnregister as handleStablecoinWalletUnregister,
+  handleOnrampSession as handleStablecoinOnrampSession,
 } from "./stablecoin/handlers";
 import { handleRailFeeRevenue } from "./stablecoin/feeRevenue";
 import { sweepExpiredChallenges } from "./stablecoin/nonceStore";
+import { startSanctionsListRefresh } from "./stablecoin/sanctions";
 import { startKeypairSyncCheck } from "./subscription/keypairSyncCheck";
 import { isAcceptorRefusal, startChannelAcceptor } from "./lightning/channelAcceptor";
 import {
@@ -2031,6 +2034,9 @@ async function dispatchRequest(
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet/challenge") {
     return handleStablecoinChallenge(req, res);
   }
+  if (req.method === "POST" && req.url === "/api/stablecoin/screen") {
+    return handleStablecoinScreen(req, res);
+  }
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet") {
     return handleStablecoinWalletRegister(req, res);
   }
@@ -2042,6 +2048,9 @@ async function dispatchRequest(
   }
   if (req.method === "GET" && req.url === "/api/stablecoin/balance") {
     return handleStablecoinBalance(req, res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/onramp-session") {
+    return handleStablecoinOnrampSession(req, res);
   }
   if (req.method === "GET" && req.url === "/api/stablecoin/contract-state") {
     return handleStablecoinContractState(req, res);
@@ -5411,6 +5420,9 @@ function main(): void {
     // app-update-notice B2: the newest release from the Worker's public
     // /app-release, at boot and every 12 h, held in memory (appRelease.ts).
     startAppReleaseCheck();
+    // OFAC's sanctions list for stablecoin sends and wallet links, read at boot
+    // and every 6 h; the last good copy is in SQLite (stablecoin/sanctions.ts).
+    startSanctionsListRefresh();
     // Subscription auto-pay scheduler — member-node-local renewal. Runs on all
     // nodes but acts only on members; observes the member's own tier with the
     // browser closed and fires pay-from-node when a member who opted in is
