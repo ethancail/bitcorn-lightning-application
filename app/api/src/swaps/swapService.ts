@@ -233,7 +233,7 @@ async function startSwap(
   //             and every treasury limit
   const isTreasuryLoopOut = req.role === "treasury" && req.swap_type === "loop_out";
   let destination = destinationAddress;
-  let channelId = req.channel_id;
+  let channelIds: string[] = req.channel_id ? [req.channel_id] : [];
   let lossId: number | null = null;
   try {
     if (req.quote_expires_at && Date.now() > req.quote_expires_at) {
@@ -271,11 +271,11 @@ async function startSwap(
     }
 
     if (req.swap_type === "loop_out") {
-      channelId = await assertLoopOutPrechecks(req);
+      channelIds = await assertLoopOutPrechecks(req);
       if (isTreasuryLoopOut) {
         destination = await generateDestinationAddress();
         // Last, with no await before the loopd call: see chargeDailyLoss.
-        lossId = chargeTreasuryLoss(req, channelId);
+        lossId = chargeTreasuryLoss(req, onlyChannel(channelIds));
       }
     } else if (req.swap_type === "loop_in") {
       await assertLoopInPrechecks(req);
@@ -293,10 +293,11 @@ async function startSwap(
   const execId = crypto.randomUUID();
 
   // The address and channel this swap uses: a member's own address, or the
-  // treasury's new one and the channel that passed its limits.
+  // treasury's new one and the channel that passed its limits. With several,
+  // loopd chooses, so the row names none; the route_probed event lists them.
   if (destination) {
     db.prepare("UPDATE swap_requests SET destination_address = ?, channel_id = ?, updated_at = ? WHERE id = ?")
-      .run(destination, channelId, now, swapRequestId);
+      .run(destination, onlyChannel(channelIds), now, swapRequestId);
   }
 
   const updatedReq = getSwapRequest(swapRequestId)!;
@@ -315,7 +316,7 @@ async function startSwap(
         maxMinerFee: updatedReq.quoted_miner_fee_sat!,
         maxPrepay: updatedReq.quoted_prepay_sat!,
         confTarget: ENV.loopConfTarget,
-        channelIds: updatedReq.channel_id ? [updatedReq.channel_id] : undefined,
+        channelIds,
       }));
 
       db.prepare(`
@@ -363,6 +364,11 @@ async function startSwap(
   }
 
   return getSwapRequest(swapRequestId)!;
+}
+
+/** The channel a swap leaves by, when there is only one it may use. */
+function onlyChannel(channelIds: string[]): string | null {
+  return channelIds.length === 1 ? channelIds[0] : null;
 }
 
 /** The states initiateSwap may claim a row from. */
@@ -448,15 +454,19 @@ async function assertLoopInPrechecks(req: SwapRequest): Promise<void> {
  * also before initiation.
  *
  * A treasury swap first passes its limits (treasuryLoopOutGuards.ts). With no
- * channel chosen, each channel that passed them is probed in turn and the swap
- * is pinned to the first that routes, so the limits hold for the channel used.
+ * channel chosen, loopd gets every channel that passed them, once a probe finds
+ * a route over one: LND can't see another node's balance, so a probed route can
+ * still fail, and loopd can then use the others. Any split keeps to the limits.
+ * Both payments together move at most the amount and its highest fees, and each
+ * of these channels has room for all of that above its floor, and for the whole
+ * amount within half its size.
  *
- * Returns the channel to send from; null leaves it to loopd (a member swap).
+ * Returns the channels loopd may send from; none leaves it to loopd (a member swap).
  */
-async function assertLoopOutPrechecks(req: SwapRequest): Promise<string | null> {
+async function assertLoopOutPrechecks(req: SwapRequest): Promise<string[]> {
   const refuse = refuser(req.id);
 
-  let channelIds: Array<string | null> = [req.channel_id];
+  let channelIds: string[] = req.channel_id ? [req.channel_id] : [];
   if (req.role === "treasury") {
     const verdict = await checkTreasuryLoopOutGuards(req);
     if (!verdict.ok) throw refuse(verdict.code, verdict.reason, { reason: verdict.reason });
@@ -473,13 +483,13 @@ async function assertLoopOutPrechecks(req: SwapRequest): Promise<string | null> 
     );
   }
 
-  const probe = (channelId: string | null) => checkLoopOutRoutes({
+  const probe = (channelId: string | undefined) => checkLoopOutRoutes({
     swapPaymentDest: fresh.swap_payment_dest,
     amountSat: req.amount_sat,
     prepaySat: req.quoted_prepay_sat!,
-    outgoingChannel: channelId ?? undefined,
+    outgoingChannel: channelId,
   });
-  let channelId = channelIds[0];
+  let channelId: string | undefined = channelIds[0];
   let route = await probe(channelId);
   for (let i = 1; !route.ok && i < channelIds.length; i++) {
     channelId = channelIds[i];
@@ -509,13 +519,14 @@ async function assertLoopOutPrechecks(req: SwapRequest): Promise<string | null> 
   // Which branch ran is recorded: the post-deploy real Loop Out reads it
   // (spec §10, post-deploy (4)).
   recordSwapEvent(req.id, "route_probed", {
-    channel_id: channelId,
+    channel_id: channelId ?? null,
+    allowed_channel_ids: channelIds,
     branch: route.branch,
     target: route.target,
     swap_route_fee_sat: route.swapRouteFeeSat,
     prepay_route_fee_sat: route.prepayRouteFeeSat,
   });
-  return channelId;
+  return channelIds;
 }
 
 // ─── Status helpers ──────────────────────────────────────────────────────

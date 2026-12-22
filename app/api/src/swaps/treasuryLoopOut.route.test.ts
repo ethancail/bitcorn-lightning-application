@@ -279,14 +279,27 @@ describe("the channel's own limits", () => {
     await expectStarted(250_000, BIG);
   });
 
-  it("no channel chosen: sends from one that passes the limits and has a route, and only that one", async () => {
-    // The fullest has no route; the second is too small for the 50% rule.
+  it("no channel chosen: loopd may use every channel that passes the limits, and only those", async () => {
+    // The fullest has no route by LND's reckoning; the second is too small for the 50% rule.
     s.channels = [channel(BIG, 4_000_000, 3_900_000), channel(SMALL, 400_000, 390_000), channel("800000x3x0", 4_000_000, 2_000_000)];
     s.probe.mockImplementation(async (_dest: string, _amt: number, via: string) =>
       via === BIG ? { routable: false } : { routable: true, feeSat: 1 });
     const q = await expectStarted(250_000);
-    expect(s.loopOut.mock.calls[0][0].outgoing_chan_set).toEqual(["800000x3x0"]);
-    expect(row(q.swap_request.id).channel_id).toBe("800000x3x0");
+    const allowed = [BIG, "800000x3x0"];
+    expect(s.loopOut.mock.calls[0][0].outgoing_chan_set).toEqual(allowed);
+    // The record names no single channel, since loopd chooses; the event lists the ones it had.
+    expect(row(q.swap_request.id).channel_id).toBeNull();
+    const event = db.prepare("SELECT event_json FROM swap_events WHERE swap_request_id = ? AND event_type = 'route_probed'")
+      .get(q.swap_request.id) as { event_json: string };
+    expect(JSON.parse(event.event_json).allowed_channel_ids).toEqual(allowed);
+  });
+
+  it("no channel chosen: refuses when no channel that passes has a route", async () => {
+    s.channels = [channel(BIG, 4_000_000, 3_900_000), channel("800000x3x0", 4_000_000, 2_000_000)];
+    s.probe.mockResolvedValue({ routable: false });
+    const r = await execute(await quote(250_000));
+    expect(r).toMatchObject({ status: 409, body: { error: "route_not_found" } });
+    expect(s.loopOut).not.toHaveBeenCalled();
   });
 
   it("no channel chosen: refuses when none passes the limits", async () => {

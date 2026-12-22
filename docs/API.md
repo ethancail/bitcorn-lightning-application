@@ -491,8 +491,10 @@ and releases the quote:
 | `channel_unavailable` | The channel is active on this node | — |
 | `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic, a start loopd did not answer included | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
 
-With no `channel_id`, the swap is pinned to the fullest channel that passes
-these limits and has a route. One treasury Loop Out starts at a time, whichever
+With no `channel_id`, loopd may use every channel that passes these limits for
+the whole amount, once one of them has a route. The row's `channel_id` is then
+null unless only one passed; the `route_probed` event's `allowed_channel_ids`
+lists them all. One treasury Loop Out starts at a time, whichever
 way it came; a second gets `swap_in_progress`. The fees are recorded once in
 `treasury_rebalance_costs` as the swap starts, and taken back only when loopd
 itself refuses; if loopd does not answer, the swap may be running and they stay.
