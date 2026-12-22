@@ -469,6 +469,30 @@ and any other pre-initiation error release the quote back to its prior status
 as `failure_reason` (get a new quote). `quote_expired` marks it `expired` too,
 with no `failure_reason`, as before.
 
+**The treasury's manual Loop Out (`POST /api/admin/swaps/loop-out`)** always
+pays an address the server makes in the treasury's own LND wallet when the swap
+starts (ruled 2026-12-22). It takes no address: a body that carries
+`destination_address`, even empty, is `400 destination_address_not_accepted`,
+before the confirmation is checked. The member routes `/api/swaps/loop-out` and
+`/api/swaps/loop-out/quote` answer `403 treasury_uses_swap_operations` on the
+treasury node. It also has its own limits (`swaps/treasuryLoopOutGuards.ts`).
+The quote shows them in `policy_check`; execute answers `409`, starts nothing
+and releases the quote:
+
+| Code | Limit | Number from |
+|---|---|---|
+| `daily_loss_cap` | Fees (swap + miner, never the prepay) in 24 hours, manual and automatic | capital policy `max_daily_loss_sats` |
+| `channel_floor` | What the channel must keep after the swap and its highest fees | `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000) |
+| `channel_half_capacity` | At most half the channel's size in one swap | the automatic rebalance's 50% |
+| `swap_in_flight` | One manual swap at a time per channel | — |
+| `channel_unavailable` | The channel is active on this node | — |
+| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic | `TREASURY_MAX_DAILY_LOOP_OUT_SAT`. ⚠ **OFF: unset by default, no number is ruled** |
+
+With no `channel_id`, the swap is pinned to the fullest channel that passes
+these limits and has a route. One treasury Loop Out starts at a time; a second
+gets `swap_in_progress`. The fees are recorded once in
+`treasury_rebalance_costs` as the swap starts, and taken back if it does not.
+
 **Interrupted initiations.** A quote left `initiating` by a crash or restart
 mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a
 sweep at startup, once it is more than 10 minutes old. **The sweep runs once,
@@ -605,28 +629,24 @@ curl -sS -X POST http://localhost:3101/api/pay \
 
 ```bash
 # POST /api/admin/swaps/loop-out
-#   fields: swap_request_id, destination_address (optional text), then the
-#   quote's five ceilings (optional numbers; send them), echoed from the quote
-#   response's `ceilings` object
-# destination_address is in the hash because it is where the coins land;
-# omitting it means the default sweep address, which is a different act.
+#   fields: swap_request_id, then the quote's five ceilings (optional numbers;
+#   send them), echoed from the quote response's `ceilings` object
+# No address: the swap pays the treasury's own wallet, and a body that carries
+# destination_address is refused.
 # The ceilings are in the hash so a confirmation cannot be reused with
 # raised fee limits; the server also refuses any that differ from the
 # stored quote (ceiling_mismatch).
-BODY='{"swap_request_id":"swap-ghi","destination_address":"bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+BODY='{"swap_request_id":"swap-ghi",
        "max_swap_fee_sat":835,"max_prepay_amt_sat":30000,"max_miner_fee_sat":1200,
        "max_swap_routing_fee_sat":2500,"max_prepay_routing_fee_sat":300}'
 CONFIRM=$(jq -rj '"swap_request_id=" + .swap_request_id
-                + (if .destination_address == null then ""
-                   else "&destination_address=" + .destination_address end)
                 + "&max_swap_fee_sat=" + (.max_swap_fee_sat|tostring)
                 + "&max_prepay_amt_sat=" + (.max_prepay_amt_sat|tostring)
                 + "&max_miner_fee_sat=" + (.max_miner_fee_sat|tostring)
                 + "&max_swap_routing_fee_sat=" + (.max_swap_routing_fee_sat|tostring)
                 + "&max_prepay_routing_fee_sat=" + (.max_prepay_routing_fee_sat|tostring)' \
           <<<"$BODY" | sha256sum | cut -d' ' -f1)
-# with destination_address -> de271ca2e7ab251f673c7a333797b82f648d74eb81df779fa258ed8bb5482810
-# destination omitted      -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
+# -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
 ```
 
 ### `dry_run` is hashed on the two routes that accept it
