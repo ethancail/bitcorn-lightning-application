@@ -328,8 +328,8 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   // This node's own Bitcorn-level name, under a SECOND signature bound to this
   // challenge (D8; spec 2026-09-25-member-name-signed-transport §4). Read
   // through getNodeInfo().pubkey — member_profile's key, as LND returned it —
-  // not the lowercased localPubkey (§2 Q2). The treasury has no member_profile
-  // row, so its self-refresh sends nothing new and stays byte-identical.
+  // not the lowercased localPubkey (§2 Q2). On the treasury signOwnName returns
+  // null, so its self-refresh sends no name.
   // Sent as stored: the name route already normalized it. ⚠ If reading or
   // signing fails, the token is still requested — without the name.
   const named = await signOwnName(challenge);
@@ -474,8 +474,8 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
 
 /**
  * The local node's stored Bitcorn-level name and its signature over
- * buildNameSignedString(challenge, name), or null when there is no name or
- * anything fails. Never throws: the name must never cost the token.
+ * buildNameSignedString(challenge, name), or null when there is no name, this
+ * node is the treasury (it never names itself to itself), or anything fails. Never throws: the name must never cost the token.
  */
 async function signOwnName(
   challenge: string,
@@ -483,6 +483,7 @@ async function signOwnName(
   try {
     const profilePubkey = getNodeInfo()?.pubkey;
     if (!profilePubkey) return null;
+    if (profilePubkey.toLowerCase() === ENV.treasuryPubkey.toLowerCase()) return null;
     const name = getMemberProfile(profilePubkey)?.bitcorn_name;
     if (!name) return null;
     const name_signature = await lndSignMessage(buildNameSignedString(challenge, name));
