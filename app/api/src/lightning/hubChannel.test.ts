@@ -6,10 +6,12 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 // hubChannel.ts imports the db module, which opens DB_DIR on load.
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-hub-channel-unit-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-hub-channel-unit-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 const { compareShortChannelIds, parseShortChannelId } = await import("./hubChannel");
 
 describe("compareShortChannelIds — numeric, never text", () => {

@@ -21,6 +21,7 @@ import type Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-name-carrier-test-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = TMP;
 const TREASURY = "02" + "11".repeat(32);
 process.env.TREASURY_PUBKEY = TREASURY;

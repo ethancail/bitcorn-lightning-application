@@ -24,6 +24,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 // index.ts imports ./db, which opens SQLite at DB_DIR at module scope.
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-sweep-test-"));
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;
 
 vi.mock("./lightning/persist", async (importOriginal) => ({

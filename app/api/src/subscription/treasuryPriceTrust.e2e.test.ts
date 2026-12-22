@@ -24,6 +24,7 @@ import type http from "http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-tpt-e2e-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 

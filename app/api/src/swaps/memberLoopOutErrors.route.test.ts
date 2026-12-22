@@ -17,13 +17,14 @@ import path from "path";
 import crypto from "crypto";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRMATION_HEADER, deriveConfirmation, findConfirmedRoute } from "../utils/action-confirmation";
 import { loopAlertFor } from "../memberAdvisor/loopAlert";
 // Which site's sentence a body carries, not its wording (checked at capture).
 import { LOOP_FAILED_SENTENCE } from "./loopCallError";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-member-loop-out-errors-test-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 

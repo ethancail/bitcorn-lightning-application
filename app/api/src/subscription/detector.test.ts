@@ -13,7 +13,7 @@
 // pulled in via dynamic import only after env is set, mirroring the
 // lazy-import discipline from payFromNode. LND + BTC/USD are mocked.
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -85,6 +85,7 @@ const PRICE = 50_000;
 
 // Set env BEFORE any module that touches the DB is imported.
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-detector-"));
+afterAll(() => fs.rmSync(TMP_DIR, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DIR;
 process.env.TREASURY_PUBKEY =
   process.env.TREASURY_PUBKEY ?? "02".padEnd(66, "a");

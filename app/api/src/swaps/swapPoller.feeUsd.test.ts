@@ -11,9 +11,11 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-fee-usd-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-fee-usd-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 const live = vi.hoisted(() => ({ swaps: [] as any[], rate: { usd: 100_000 as number | null, state: "fresh" as string } }));
 vi.mock("../lightning/loop", async (importOriginal) => {

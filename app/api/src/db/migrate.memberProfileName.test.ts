@@ -42,13 +42,20 @@ const F056 = "056_member_profile_bitcorn_name_set_at.sql";
 
 type Runner = { runMigrations: () => void; db: Database.Database };
 
+// Every temp folder a case makes, removed after it, pass or fail.
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 const opened: Database.Database[] = [];
 
 /** Fresh module graph + fresh temp DB. With `migrationsDir`, the runner's
  *  reads of its own migrations/ directory are served from that directory. */
 async function loadRunner(migrationsDir?: string): Promise<Runner> {
   vi.resetModules();
-  process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-test-"));
+  process.env.DB_DIR = tempDir("bitcorn-migrate-test-");
   if (migrationsDir) {
     vi.doMock("fs", async () => {
       const actual = await vi.importActual<typeof import("fs")>("fs");
@@ -83,6 +90,7 @@ function applied(db: Database.Database): string[] {
 
 afterEach(() => {
   while (opened.length) opened.pop()!.close();
+  while (tempDirs.length) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
   vi.doUnmock("fs");
 });
 
@@ -117,7 +125,7 @@ describe("055/056 through the real runner", () => {
 
 describe("(d) THE HAZARD: a two-statement file whose first statement hits the swallow", () => {
   function fixtureDir(): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-fixture-"));
+    const dir = tempDir("bitcorn-migrate-fixture-");
     fs.writeFileSync(path.join(dir, "001_base.sql"), "CREATE TABLE t (a TEXT);");
     fs.writeFileSync(
       path.join(dir, "002_two_statements.sql"),

@@ -24,10 +24,11 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV } from "../config/env";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-loopin-parity-test-"));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 process.env.DB_DIR = tmp;
 
 const sent = vi.hoisted(() => ({ quotes: [] as any[], loopIns: [] as any[] }));
