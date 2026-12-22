@@ -1,4 +1,4 @@
-// guards: money, logic
+// guards: money, logic, consent-text
 // catches: a Coinbase page made for the old wallet still on offer after the
 // linked wallet changes; an expired page followed after the phone slept; two
 // clicks making two sessions; a request that never ends; and "couldn't reach
