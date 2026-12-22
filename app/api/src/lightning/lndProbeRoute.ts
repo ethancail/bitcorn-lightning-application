@@ -101,7 +101,8 @@ export function withProbeTimeout<T>(
       }, timeoutMs);
     });
 
-    return Promise.race([call(), deadline]).finally(() => {
+    // An async wrapper, as in withDeadline: a sync throw must still reach finally.
+    return Promise.race([(async () => call())(), deadline]).finally(() => {
       if (timer !== undefined) clearTimeout(timer);
     });
   };
