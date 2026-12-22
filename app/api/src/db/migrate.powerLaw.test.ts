@@ -121,7 +121,8 @@ describe("migration 090 (powerlaw-dca)", () => {
     expect(old).toEqual(before[0]);
     const appliedAfter = applied(db);
     expect(appliedAfter.slice(0, appliedBefore.length)).toEqual(appliedBefore);
-    expect(appliedAfter.slice(appliedBefore.length).map((r) => r.id)).toEqual([FILE]);
+    // 090 comes next; later migrations may follow it.
+    expect(appliedAfter[appliedBefore.length].id).toBe(FILE);
     upgraded.runMigrations();
     expect(applied(db)).toEqual(appliedAfter);
   });
