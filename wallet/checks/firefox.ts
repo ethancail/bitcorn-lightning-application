@@ -150,8 +150,9 @@ try {
   show("this browser forgot the wallet: found again from the passkey", true);
 
   await js("localStorage.clear()");
-  await send("WebDriver:Navigate", { url: `https://wallet.test:${PORTS.wallet}/#direct` });
-  await until("on its own", "return !document.querySelector('#asker').textContent && document.querySelector('#recover')");
+  await send("WebDriver:Navigate", { url: "about:blank" });
+  await send("WebDriver:Navigate", { url: `https://wallet.test:${PORTS.wallet}/` });
+  await click("#open-here"); // the page that opened this window says nothing now
   await click("#recover");
   await click("#recover-words");
   await until("type", "return document.querySelector('#recovery-words')");

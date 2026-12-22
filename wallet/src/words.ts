@@ -58,6 +58,7 @@ export const T = {
   approve: "Approve", approveSend: "Send", unlockHint: `Then unlock with ${UNLOCK}.`,
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
   sentTitle: "Sent", sent: (amount: string) => `You sent ${amount} USDC. The network has confirmed it.`,
+  unsureTitle: "Not confirmed yet",
   newFigures: "Show me the new figures", showAgain: "Show it again",
 
   // On its own, with no node page

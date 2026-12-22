@@ -31,5 +31,7 @@ export function asFailure(err: unknown): Failure {
     if (e.name === "SecurityError") return new Failure("no_passkeys_here", { cause: err });
     if (e.name === "HttpRequestError" || e.name === "TimeoutError") return new Failure("offline", { cause: err });
   }
+  // The passkey step failed and the browser gave no reason.
+  if (/CreateFailedError|SignFailedError/.test((err as Error | undefined)?.name ?? "")) return new Failure("passkey_cancelled", { cause: err });
   return new Failure("bug", { cause: err });
 }

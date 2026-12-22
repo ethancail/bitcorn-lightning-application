@@ -23,7 +23,7 @@ header { margin-bottom: 14px; }
 #asker { color: var(--text-2); font-size: 0.875rem; overflow-wrap: anywhere; }
 #test-banner { background: var(--amber-glow); border-left: 3px solid var(--amber); padding: 6px 10px; font-size: 0.875rem; }
 #test-banner:empty, #asker:empty, .problem:empty, .hint:empty { display: none; }
-h1 { font-size: 1.25rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; outline: none; }
+h1 { font-size: 1.25rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
 .hint { font-size: 0.875rem; color: var(--text-2); }
 button { font: inherit; font-weight: 600; width: 100%; min-height: 48px; padding: 10px 16px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
 button.main { background: var(--text); color: var(--bg); border-bottom: 2px solid var(--amber); }
@@ -39,6 +39,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .id, .address { font-family: "IBM Plex Mono", monospace; }
 .id { font-size: 0.875rem; }
 .address { display: flex; flex-wrap: wrap; gap: 0 0.6ch; line-height: 1.7; }
+h1:focus-visible { outline: none; } /* it takes the focus for screen readers only */
 input, textarea { font: inherit; width: 100%; min-height: 48px; padding: 12px 14px; color: var(--text); background: var(--bg-2); border: 1px solid var(--control); border-radius: 6px; resize: none; }
 .amounts { display: grid; gap: 8px; padding: 14px 0; border: solid var(--border); border-width: 1px 0; }
 .amounts div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }

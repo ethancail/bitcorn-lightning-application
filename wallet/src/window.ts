@@ -332,7 +332,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
             return true;
           }
           const after = afterSending(raw);
-          if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: hash }, T.sending, problem("unsure")), true;
+          if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("unsure")), true;
           if (ref) noteSent(localStorage, ref, hash, "nothing_moved");
           return finish(asker, { type: "failed", code: after.code }, pay ? T.payTitle : T.sendTitle, problem(after.code)), true;
         },
@@ -354,7 +354,7 @@ async function sentBefore(asker: Asker, hash: Hex, ref: string): Promise<void> {
       noteSent(localStorage, ref, hash, "nothing_moved");
       throw err;
     }
-    finish(asker, { type: "unsure", userOpHash: hash }, T.sending, problem("already_unsure"));
+    finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("already_unsure"));
   }
 }
 
