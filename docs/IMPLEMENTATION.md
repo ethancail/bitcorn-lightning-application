@@ -129,21 +129,25 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/pages/Payments.tsx` | Invoice-based payments (Request Payment + Pay Invoice) with QR |
 | `app/web/src/pages/Charts.tsx` | PowerLawChart + PriceTickerStrip + MovingAverages + CornBitcoin + CornMAs |
 | `app/web/src/pages/Contacts.tsx` | CRUD address book with tag editor and sync-from-peers. Accepts `?pubkey=` to open the add form with the Node ID prefilled — the landing point for the admin roster's unidentified marker |
-| `app/web/src/pages/Stablecoin.tsx` | Stablecoin Settlements page, `/stablecoin` in both shells. `Stablecoin` (member) is gated on the subscription status; `TreasuryStablecoin` never reads it and is never gated. Spec §9.1 kept it off the treasury; superseded 2026-12-21 |
+| `app/web/src/pages/Stablecoin.tsx` | Stablecoin page, `/stablecoin` in both shells (design A, MetaMask only; Ethan 2026-12-22): the balance with Send, Add USDC and Get paid, each opening in place; numbered steps for a new member; payments; the wallet on one line; fee and contract details folded away. `Stablecoin` (member) is gated on the subscription status, and a lapsed member keeps the menu entry; `TreasuryStablecoin` never reads it and is never gated. Spec §9.1 kept it off the treasury; superseded 2026-12-21 |
 | `app/web/src/stablecoin/RailScope.tsx` | Scoped WagmiProvider wrapper — keeps wagmi off the rest of the UI |
 | `app/web/src/stablecoin/wagmi.ts` | Wagmi v2 config: Coinbase Smart Wallet / MetaMask / WalletConnect; default chain from `VITE_BASE_CHAIN_ID` |
-| `app/web/src/stablecoin/contract.ts` | SettlementRouter + USDC bindings; BaseScan URL helpers (router address resolved at runtime) |
+| `app/web/src/stablecoin/contract.ts` | SettlementRouter + USDC bindings (the router's limits included); amount parsing and formatting; BaseScan URL helpers (router address resolved at runtime) |
 | `app/web/src/stablecoin/client.ts` | Rail HTTP client extensions (`/api/stablecoin/*`) |
 | `app/web/src/stablecoin/pendingStore.ts` | Pending-settlement localStorage adapter (frontend-only Pending state) |
 | `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs |
-| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, the sanctions check and funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded |
+| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time; the sanctions check, funds and the contract's limits (read from Base) before any wallet prompt; no settle whose estimate reverts; Cancel and a time limit on each wallet prompt; a late settle hash still recorded. A wallet with 0 ETH pays only by the one request, only with MetaMask (which takes its fee in USDC), with 0.25 USDC spare, and only after the page showed that fee |
+| `app/web/src/stablecoin/useSettle.ts` | The send wired to the member's wallet: supplies settleFlow's calls and says what is happening. With `components/ApproveInWallet.tsx`, the part another way of approving would replace |
+| `app/web/src/stablecoin/usePayments.ts` | Settled payments from the node, plus the ones on their way from this browser (reconciled, and checked every 30 s for a revert) |
+| `app/web/src/stablecoin/payments.ts` | What the page works out from them: people this wallet has paid (only payments it sent), what is on its way, a new member's next step |
+| `app/web/src/stablecoin/useConnectLinked.ts`, `metaMask.ts` | Connecting the linked wallet in this browser without a new signature; which connector is MetaMask |
 | `app/web/src/stablecoin/settleBatch.ts` | "Approve and pay" as one wallet request (EIP-5792): the exact calls, whether the wallet can do it, which wallet errors allow the two-step flow, and the settle's real hash |
 | `app/web/src/stablecoin/walletPrompt.ts` | Waiting on a wallet prompt (Cancel, 15 s hint, 2-minute limit) and wallet errors in plain words (4001, -32002) |
 | `app/web/src/stablecoin/sanctionsCopy.ts` | The three sanctions refusals, word for word as approved; `components/SupportText.tsx` links their "Contact support" |
 | `app/web/src/config/support.ts` | `SUPPORT_EMAIL`, the one support destination |
 | `app/web/src/stablecoin/walletChain.ts` | The wallet's real network and the switch before the link's challenge and the send's first write |
 | `app/web/src/stablecoin/revertClassifier.ts` | Maps `settle()` revert reasons to readable errors on the receipt-poll path |
-| `app/web/src/stablecoin/components/` | Rail UI: wallet registration (with Reconnect for a linked wallet), settlement form + history, buying USDC or ETH through Coinbase (`BuyOnBase.tsx`), stale/error banners, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
+| `app/web/src/stablecoin/components/` | Rail UI: linking a wallet (`LinkWalletStep.tsx`, the first step another wallet would replace), the numbered start (`GettingStarted.tsx`), Send with its check screen (`SettlementForm.tsx`), `PaymentsList.tsx`, `GetPaid.tsx`, Add USDC through Coinbase (`BuyOnBase.tsx`), Manage and the fee details (`WalletLines.tsx`), stale/offline notices, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
 
 ### Patterns
 
@@ -171,7 +175,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 
 ### Fund Node Panel
 
-Every "Fund Node" and "Buy Bitcoin" button (both dashboards, the sidebar, Top Up, the Membership panel) is `src/onramp/BuyBitcoin.tsx`; the Stablecoin page's Buy panel is `BuyOnBase.tsx`. Both run `src/onramp/onrampSession.ts`: the first click fetches, the second is a real link to Coinbase. See `docs/COINBASE_INTEGRATION.md` § UI Integration.
+Every "Fund Node" and "Buy Bitcoin" button (both dashboards, the sidebar, Top Up, the Membership panel) is `src/onramp/BuyBitcoin.tsx`; the Stablecoin page's Add USDC is `BuyOnBase.tsx`. Both run `src/onramp/onrampSession.ts`: the first click fetches, the second is a real link to Coinbase. See `docs/COINBASE_INTEGRATION.md` § UI Integration.
 
 ### Pending Channel Detection
 
