@@ -37,6 +37,10 @@ import { recordMemberNameStatus } from "./memberName";
 const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const INITIAL_DELAY_MS = 10 * 1000;
 const WORKER_DISCOVERY_TIMEOUT_MS = 3000;
+// The treasury's side of POST /api/subscription/token makes at most three LND
+// calls of 3 s each (LND_FAST_CALL_TIMEOUT_MS), so this outlasts them. A refresh
+// can run inside a member's click (lib/workerFetch.ts), which must not hang.
+const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
 
 // Exponential-backoff schedule for the first refresh attempt only.
 // On success the chain breaks and the 12h interval kicks in. On
@@ -284,6 +288,9 @@ interface RefreshDenied {
   status?: number;
   body?: unknown;
   error?: string;
+  /** A transport_error with no treasury URL to ask, which only a configuration
+   *  change ends. The others can clear by themselves. */
+  no_treasury_url?: true;
 }
 
 export type RefreshResult = RefreshOk | RefreshDenied;
@@ -342,6 +349,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   //  4. If all three fail, return a transport_error and let the next
   //     refresh tick retry.
   let baseUrl: string | null = null;
+  let discoveryAnswered = false;
   const onTreasury =
     !!ENV.treasuryPubkey && localPubkey === ENV.treasuryPubkey.toLowerCase();
   if (ENV.treasuryApiUrl) {
@@ -351,6 +359,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   } else {
     const treasuryInfo = await fetchTreasuryInfoFromWorker();
     if (treasuryInfo) {
+      discoveryAnswered = true;
       lastTreasuryInfoFetchAt = Date.now();
       if (treasuryInfo.subscription_public_key) {
         persistTreasuryPublicKey(JSON.stringify(treasuryInfo.subscription_public_key));
@@ -378,6 +387,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
         "treasury API URL not configured. Set TREASURY_API_URL on this node, " +
         "or have the treasury operator publish it via `wrangler secret put " +
         "TREASURY_API_URL` so members can discover it via /treasury-info.",
+      ...(discoveryAnswered || !ENV.coinbaseWorkerUrl ? { no_treasury_url: true as const } : {}),
     };
   }
   const url = `${baseUrl.replace(/\/+$/, "")}/api/subscription/token`;
@@ -391,6 +401,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
           ? { challenge, signature, name: named.name, name_signature: named.name_signature }
           : { challenge, signature },
       ),
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
     });
   } catch (err: any) {
     return { ok: false, reason: "transport_error", error: err?.message ?? String(err) };
@@ -399,6 +410,10 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     return { ok: false, reason: "denied", status: res.status, body };
+  }
+  // A 200 whose body was cut off, by the limit above or by the network.
+  if (body === null) {
+    return { ok: false, reason: "transport_error", error: "the treasury's answer was cut off" };
   }
   const payload = body as {
     jwt: string;
