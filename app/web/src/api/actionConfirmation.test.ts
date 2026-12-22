@@ -127,11 +127,6 @@ describe("the server accepts what the client computes", () => {
     ],
     ["swaps/loop-in", "/api/swaps/loop-in", { swap_request_id: "swap-def", ...LI_CEILINGS }],
     ["admin/swaps/loop-out", "/api/admin/swaps/loop-out", { swap_request_id: "swap-ghi", ...LO_CEILINGS }],
-    [
-      "admin/swaps/loop-out + dest",
-      "/api/admin/swaps/loop-out",
-      { swap_request_id: "swap-ghi", destination_address: "bc1qadmin", ...LO_CEILINGS },
-    ],
   ];
 
   for (const [label, url, body] of CASES) {

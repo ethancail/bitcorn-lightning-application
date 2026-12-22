@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   limitEnv,
+  optionalLimitEnv,
   numberEnv,
   nonNegativeIntEnv,
   percentEnv,
@@ -160,5 +161,17 @@ describe("limitEnv — an Auto-Buy limit (F47): a bad value is rejected (null), 
     expect(limit("250.5").value).toBe(250.5);
     expect(limit("2", true).value).toBe(2);
     expect(limit("2.5", true).value).toBeNull();
+  });
+});
+
+describe("optionalLimitEnv — a limit that is off until set: a bad value lets nothing through, never \"off\"", () => {
+  it.each([
+    [undefined, null, 0], ["", null, 0], ["2000000", 2_000_000, 0], ["0", 0, 0],
+    ["2_000_000", 0, 1], ["abc", 0, 1],
+  ])("%j → %j", (raw, value, errors) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    error.mockClear();
+    expect(optionalLimitEnv(NAME, raw)).toBe(value);
+    expect(error).toHaveBeenCalledTimes(errors);
   });
 });

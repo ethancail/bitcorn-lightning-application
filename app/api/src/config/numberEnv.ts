@@ -97,6 +97,23 @@ export function limitEnv(
   return null;
 }
 
+/**
+ * A limit that is OFF until someone sets it. Unset or empty gives null (off). A
+ * whole number ≥ 0 is the limit, and 0 lets nothing through. A bad value gives
+ * 0, with one error line: someone meant to set a limit, so it is never "off".
+ */
+export function optionalLimitEnv(name: string, raw: string | undefined = process.env[name]): number | null {
+  const rule: NumberEnvRule = { integer: true, min: 0 };
+  const text = raw?.trim() ?? "";
+  if (text === "") return null;
+  const n = grammar(rule).test(text) ? Number(text) : NaN;
+  if (inRange(n, rule)) return n;
+  console.error(
+    `[env] ${name}=${JSON.stringify(raw)} is not ${describeRule(rule)}; using 0, which lets nothing through, until it is corrected or removed`,
+  );
+  return 0;
+}
+
 /** A positive whole number (≥ 1): limits, caps, counts, expiries. */
 export function positiveIntEnv(name: string, defaultValue: number, raw?: string): number {
   return numberEnv(name, defaultValue, { integer: true, min: 1 }, raw);

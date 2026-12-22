@@ -4,10 +4,8 @@ import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import { API_BASE } from "../config/api";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
-// Reusing the pure challenge helpers rather than the generic modal: this dialog
-// is already stronger than the generic one (chunked address + verify checkbox),
-// so swapping it out would lose those. Only the typed-amount gate was missing,
-// and that logic stays in one place.
+// The pure challenge helpers, not the generic modal: this page has its own
+// dialog, and the typed-amount logic stays in one place.
 import {
   challengeSatisfied,
   challengePrompt,
@@ -80,16 +78,6 @@ function formatDate(epoch: number): string {
   if (!epoch) return "\u2014";
   const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-// Lightweight client-side shape check for the custom Loop Out destination \u2014
-// HRP prefix (bc/tb/bcrt) + bech32 charset + length. Full checksum validation
-// happens server-side (bech32 package \u2192 400 invalid_destination_address); this
-// only provides fast inline feedback before quoting.
-const DEST_ADDRESS_FORMAT = /^(bc1|tb1|bcrt1)[02-9ac-hj-np-z]{25,87}$/i;
-
-function chunkAddress(addr: string): string {
-  return addr.match(/.{1,4}/g)?.join(" ") ?? addr;
 }
 
 // ─── Channel Picker ─────────────────────────────────────────────────────────
@@ -225,21 +213,9 @@ function LoopOutTab({
   const [phase, setPhase] = useState<Phase>("form");
   const [amount, setAmount] = useState(250_000);
   const [channelId, setChannelId] = useState("");
-  const [destinationAddress, setDestinationAddress] = useState("");
-  const [destTouched, setDestTouched] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [typedAmount, setTypedAmount] = useState("");
-  const [destVerified, setDestVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Destination is REQUIRED on the treasury manual path: the backend has no
-  // auto-generate branch here (initiateSwap throws "Destination address
-  // required" without a stored destination — pre-existing, surfaced in the
-  // 2026-07-08 regtest pass). The auto-generate option is intentionally
-  // removed from this UI until the backend fix lands as a separate regtested
-  // pass; restore optional-empty gating and its copy then.
-  const destTrimmed = destinationAddress.trim();
-  const destValid = DEST_ADDRESS_FORMAT.test(destTrimmed);
 
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
   const [quoteDeadline, setQuoteDeadline] = useState<number | null>(null);
@@ -305,12 +281,9 @@ function LoopOutTab({
     setError(null);
     setPhase("initiating");
     try {
-      const fields: { swap_request_id: string; destination_address?: string } = {
-        swap_request_id: quoteResp.swap_request.id,
-      };
-      if (destinationAddress.trim()) fields.destination_address = destinationAddress.trim();
-      // The shared builder echoes the quote's ceilings unchanged (F4).
-      const body = swapExecuteBody(quoteResp, fields);
+      // No address: the server makes one in the treasury's own wallet. The
+      // shared builder echoes the quote's ceilings unchanged (F4).
+      const body = swapExecuteBody(quoteResp, { swap_request_id: quoteResp.swap_request.id });
       const resp = await api.adminLoopOut(body);
       setTrackingId(resp.swap_request.id);
       setTrackingSwap(resp.swap_request);
@@ -323,7 +296,7 @@ function LoopOutTab({
       // should retry. Not every 409 is that: the swap refusals before
       // initiation (requote_required, ceiling_mismatch, fee_rate_over_quote,
       // route_not_found, route_fee_over_cap, swap_in_progress,
-      // swap_not_executable) are 409s too. classifyConfirmError keys on the
+      // swap_not_executable, the treasury's own limits) are 409s too. classifyConfirmError keys on the
       // code, not the status, so those fall through to e.message, which keeps
       // the code on this operator page.
       const cf = classifyConfirmError(e);
@@ -334,7 +307,7 @@ function LoopOutTab({
   function handleReset() {
     setPhase("form"); setQuoteResp(null); setTrackingId(null); setTrackingSwap(null);
     setError(null); setCountdown("");
-    setConfirmOpen(false); setDestVerified(false); setDestTouched(false); setTypedAmount("");
+    setConfirmOpen(false); setTypedAmount("");
     if (pollRef.current) clearInterval(pollRef.current);
     if (countdownRef.current) clearInterval(countdownRef.current);
   }
@@ -365,31 +338,10 @@ function LoopOutTab({
 
           <AmountInput value={amount} onChange={setAmount} />
 
-          {/* Required field — not an "Advanced" expander: a control that gates
-             Get Quote must be visible, or the disabled button reads as broken. */}
-          <div>
-            <label className="form-label">Destination address</label>
-            <input
-              aria-label="Destination address"
-              type="text" className="form-input form-input-sm" value={destinationAddress}
-              onChange={(e) => { setDestinationAddress(e.target.value); setDestVerified(false); }}
-              onBlur={() => setDestTouched(true)}
-              placeholder="bc1q…"
-              style={{ fontFamily: "var(--font-id)" }}
-            />
-            {destTouched && !destValid && (
-              <div style={{ fontSize: "0.75rem", color: "var(--red)", marginTop: 4 }}>
-                {destTrimmed === ""
-                  ? "Enter the on-chain destination address for this Loop Out."
-                  : "Not a valid bech32 address (bc1…)."}
-              </div>
-            )}
-          </div>
-
           {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
 
           <button className="btn btn-primary" style={{ width: "100%" }} onClick={handleGetQuote}
-            disabled={phase === "quoting" || amount < 250_000 || !destValid}>
+            disabled={phase === "quoting" || amount < 250_000}>
             {phase === "quoting" ? "Getting quote..." : "Get Quote"}
           </button>
         </div>
@@ -404,44 +356,18 @@ function LoopOutTab({
     return (
       <>
       {/* Execute confirmation — same dialog pattern as the ChannelsPage close-
-         channel confirm. The operator-supplied destination renders in the
-         warning register with a required verification checkbox gating the
-         danger button. */}
+         channel confirm. */}
       {confirmOpen && (
         <div className="dialog-overlay">
           <div className="dialog-card">
             <div className="dialog-title">Execute Loop Out?</div>
             <div className="dialog-body">
               This swaps <strong>{q.amount_sat.toLocaleString()} sats</strong> of channel balance
-              into an on-chain payment. Estimated fee: ~{netFee.toLocaleString()} sats (swap + miner).
+              into the treasury's own bitcoin wallet. Estimated fee: ~{netFee.toLocaleString()} sats (swap + miner).
               {maxFees !== undefined && (
                 <> Most you authorize in fees: {maxFees.toLocaleString()} sats.</>
               )}{" "}
               Once the swap starts, the Bitcoin network fee follows the market, capped at 20% of the amount.
-            </div>
-            {/* Destination is always operator-supplied on this path (no
-               auto-generate — see the note above destValid), so the warning
-               register + verify checkbox is the only variant. */}
-            <div className="alert warning" style={{ marginTop: 14, marginBottom: 0 }}>
-              <span className="alert-icon">⚠</span>
-              <div className="alert-body">
-                <div className="alert-msg">
-                  Funds will be sent on-chain to:
-                  <div style={{ fontFamily: "var(--font-id)", fontSize: "0.8125rem", margin: "6px 0", wordBreak: "break-all", color: "var(--text)" }}>
-                    {chunkAddress(destTrimmed)}
-                  </div>
-                  On-chain sends cannot be reversed or refunded — a payment to a wrong address is unrecoverable.
-                </div>
-                <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10, fontSize: "0.8125rem", cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={destVerified}
-                    onChange={(e) => setDestVerified(e.target.checked)}
-                    style={{ marginTop: 2 }}
-                  />
-                  I have verified this address is correct
-                </label>
-              </div>
             </div>
             <div style={{ marginTop: 14 }}>
               <label htmlFor="swapops-typed-amount" style={{ display: "block", marginBottom: 6, fontSize: "0.8125rem" }}>
@@ -462,7 +388,7 @@ function LoopOutTab({
               <button className="btn btn-ghost" onClick={() => { setConfirmOpen(false); setTypedAmount(""); }}>Cancel</button>
               <button
                 className="btn btn-danger"
-                disabled={!destVerified || !challengeSatisfied({ kind: "amount", sats: q.amount_sat }, typedAmount)}
+                disabled={!challengeSatisfied({ kind: "amount", sats: q.amount_sat }, typedAmount)}
                 onClick={() => { setConfirmOpen(false); setTypedAmount(""); handleExecute(); }}
               >
                 Execute Loop Out
@@ -514,7 +440,7 @@ function LoopOutTab({
           {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn btn-primary" style={{ flex: 1 }}
-              onClick={() => { setDestVerified(false); setConfirmOpen(true); }}
+              onClick={() => setConfirmOpen(true)}
               disabled={phase === "initiating" || countdown === "Expired" || !quoteResp.policy_check.ok}>
               {phase === "initiating" ? "Executing..." : "Execute Loop Out"}
             </button>

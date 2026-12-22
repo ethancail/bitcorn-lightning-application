@@ -26,6 +26,7 @@ import {
   checkMemberLoopInPolicy,
   getMemberSwapLimits,
 } from "./swapPolicy";
+import { checkTreasuryLoopOutGuards } from "./treasuryLoopOutGuards";
 import { isLoopAvailable } from "./loopProvider";
 import { receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
@@ -74,12 +75,20 @@ function parseBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** The member Loop Out takes any address, so it is closed on the treasury,
+ *  whose Loop Out pays only its own wallet (Ethan's ruling, 2026-12-22). */
+const TREASURY_USES_SWAP_OPERATIONS = {
+  error: "treasury_uses_swap_operations",
+  detail: "The treasury's Loop Out runs from Swap Operations and pays only the treasury's own wallet.",
+};
+
 // ─── Member endpoints ────────────────────────────────────────────────────
 
 export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_USES_SWAP_OPERATIONS);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const amountSat = Number(body.amount_sat);
@@ -113,7 +122,7 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
   try {
     created = await createLoopOutQuote({
       nodePubkey: node.pubkey,
-      role: node.node_role === "treasury" ? "treasury" : "member",
+      role: "member",
       amountSat,
       destinationAddress,
     });
@@ -146,7 +155,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
 export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_USES_SWAP_OPERATIONS);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const swapRequestId = body.swap_request_id as string;
@@ -358,31 +368,33 @@ export async function handleAdminLoopOutQuote(req: IncomingMessage, res: Res): P
   });
 
   const treasuryNetFee = (quote.swap_fee_sat ?? 0) + (quote.miner_fee_sat ?? 0);
-  const policy = await checkTreasuryLoopOutPolicy({ amountSat, quotedFeeSat: treasuryNetFee });
+  let policy = await checkTreasuryLoopOutPolicy({ amountSat, quotedFeeSat: treasuryNetFee });
+  if (policy.ok) {
+    // The limits initiateSwap enforces, shown before the operator confirms.
+    const verdict = await checkTreasuryLoopOutGuards(swapRequest);
+    policy = verdict.ok ? { ok: true } : verdict;
+  }
   json(res, 200, { swap_request: swapRequest, quote, ceilings: ceilingsFor(swapRequest), policy_check: policy });
 }
 
+// Takes no address: initiateSwap makes one in the treasury's own wallet. A body
+// that carries destination_address never gets here; the confirmation gate
+// refuses it (refusedFields, utils/action-confirmation.ts).
 export async function handleAdminLoopOut(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   assertTreasury(node?.node_role);
 
   const body = JSON.parse(await parseBody(req));
   const swapRequestId = body.swap_request_id as string;
-  const destinationAddress = body.destination_address as string | undefined;
 
   if (!swapRequestId) return json(res, 400, { error: "swap_request_id_required" });
 
-  // A wrong custom destination is an irreversible-loss path — validate
-  // checksum + network before anything reaches loopd.
-  if (destinationAddress) {
-    const destCheck = validateOnchainAddress(destinationAddress, ENV.bitcoinNetwork);
-    if (!destCheck.ok) {
-      return json(res, 400, { error: "invalid_destination_address", detail: destCheck.detail });
-    }
-  }
-
+  // Only the treasury's own Loop Out quotes: initiateSwap's address and limits
+  // go by the row's role and type.
   const existing = getSwapRequest(swapRequestId);
-  if (!existing) return json(res, 404, { error: "swap_request_not_found" });
+  if (!existing || existing.role !== "treasury" || existing.swap_type !== "loop_out") {
+    return json(res, 404, { error: "swap_request_not_found" });
+  }
 
   const policy = await checkTreasuryLoopOutPolicy({
     amountSat: existing.amount_sat,
@@ -390,7 +402,7 @@ export async function handleAdminLoopOut(req: IncomingMessage, res: Res): Promis
   });
   if (!policy.ok) return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
 
-  const result = await initiateOrRefuse(res, swapRequestId, destinationAddress, body);
+  const result = await initiateOrRefuse(res, swapRequestId, undefined, body);
   if (!result) return;
   json(res, 200, { swap_request: result, execution: getSwapExecution(swapRequestId) });
 }

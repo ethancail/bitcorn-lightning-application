@@ -1,0 +1,305 @@
+// guards: money, trust, integrity
+// The treasury's manual Loop Out, POST /api/admin/swaps/loop-out (Ethan's
+// ruling, 2026-12-22): it pays the treasury's own wallet and nothing else, and
+// it obeys the limits the automatic rebalance obeys. One refuse and one permit
+// case per guard; every refusal is checked to have started no swap.
+//
+// Driven through the real handleRequest: the real confirmation gate, handlers,
+// swapService, guards and loss record, on a temp-dir database the real
+// migration runner builds. Only the node read and the loopd and LND calls are
+// stubbed.
+
+import fs from "fs";
+import os from "os";
+import path from "path";
+import crypto from "crypto";
+import { PassThrough } from "stream";
+import type http from "http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONFIRMATION_HEADER } from "../utils/action-confirmation";
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-treasury-loop-out-test-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+process.env.DB_DIR = path.join(TMP, "db");
+process.env.SECRETS_DIR = path.join(TMP, "secrets");
+
+const TREASURY = "02" + "11".repeat(32);
+const OWN_ADDRESS = "bc1qtreasuryownwallet";
+const OTHER_ADDRESS = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+const BIG = "800000x1x0";
+const SMALL = "800000x2x0";
+
+// The quote every case gets: 2,035 sats of fees and a 30,000-sat prepay, which
+// is part of the amount and not a fee.
+const SWAP_FEE = 835;
+const MINER_FEE = 1_200;
+const FEES = SWAP_FEE + MINER_FEE;
+const PREPAY = 30_000;
+
+const s = vi.hoisted(() => ({
+  channels: [] as any[],
+  loopOut: vi.fn(),
+  address: vi.fn(),
+  probe: vi.fn(),
+}));
+
+vi.mock("../api/read", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/read")>()),
+  getNodeInfo: () => ({ pubkey: TREASURY, node_role: "treasury", membership_status: "unknown" }),
+}));
+vi.mock("../lightning/loop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/loop")>()),
+  isLoopAvailable: async () => ({ available: true }),
+  getLoopOutTerms: async () => ({ min_swap_amount: 250_000, max_swap_amount: 10_000_000 }),
+  getLoopOutQuote: async () => ({
+    swap_fee_sat: SWAP_FEE, prepay_amt_sat: PREPAY, miner_fee: MINER_FEE,
+    total_cost_sats: FEES + PREPAY, conf_target: 6, swap_payment_dest: "03" + "fb".repeat(32),
+  }),
+  executeLoopOutSwap: s.loopOut,
+}));
+vi.mock("../lightning/lnd", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/lnd")>()),
+  getLndChannels: async () => ({ channels: s.channels }),
+  createLndChainAddress: s.address,
+  probeLoopOutPaymentRoute: s.probe,
+}));
+
+let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
+let db: import("better-sqlite3").Database;
+let ENV: typeof import("../config/env").ENV;
+
+beforeAll(async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  ({ handleRequest } = await import("../index"));
+  const { runMigrations } = await import("../db/migrate");
+  runMigrations();
+  ({ db } = await import("../db"));
+  ({ ENV } = await import("../config/env"));
+});
+
+const channel = (id: string, capacity: number, local: number) =>
+  ({ id, is_active: true, capacity, local_balance: local, remote_balance: capacity - local });
+
+let n = 0;
+beforeEach(() => {
+  for (const t of ["swap_requests", "swap_executions", "treasury_rebalance_costs", "treasury_rebalance_executions"]) {
+    db.prepare(`DELETE FROM ${t}`).run();
+  }
+  setLossCap(5_000);
+  ENV.treasuryMaxDailyLoopOutSat = null;
+  s.channels = [channel(BIG, 4_000_000, 3_500_000)];
+  s.loopOut.mockReset().mockImplementation(async () => ({ swap_hash: `h${++n}`, id: `h${n}`, server_message: "" }));
+  s.address.mockReset().mockResolvedValue({ address: OWN_ADDRESS });
+  s.probe.mockReset().mockResolvedValue({ routable: true, feeSat: 1 });
+});
+
+function setLossCap(sats: number) {
+  db.prepare("UPDATE treasury_capital_policy SET max_daily_loss_sats = ?").run(sats);
+}
+
+const sha = (v: string) => crypto.createHash("sha256").update(v, "utf8").digest("hex");
+
+function post(url: string, body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+  // As the page confirms: every field sent, in the order sent.
+  const confirm = sha(Object.entries(body).map(([k, v]) => `${k}=${v}`).join("&"));
+  const req = new PassThrough() as unknown as http.IncomingMessage;
+  (req as any).method = "POST";
+  (req as any).url = url;
+  (req as any).headers = { "content-type": "application/json", [CONFIRMATION_HEADER]: confirm };
+  (req as any).socket = { remoteAddress: "127.0.0.1" };
+  return new Promise((resolve) => {
+    let status = 0;
+    let out = "";
+    const res = {
+      setHeader() {}, getHeader() {},
+      writeHead(st: number) { status = st; return res; },
+      write(c: any) { out += c; return true; },
+      end(c?: any) { if (c) out += c; resolve({ status, body: out ? JSON.parse(out) : null }); },
+    } as unknown as http.ServerResponse;
+    void handleRequest(req, res);
+    setImmediate(() => (req as unknown as PassThrough).end(JSON.stringify(body)));
+  });
+}
+
+async function quote(amount: number, channelId?: string) {
+  const r = await post("/api/admin/swaps/loop-out/quote", { amount_sat: amount, ...(channelId ? { channel_id: channelId } : {}) });
+  expect(r.status).toBe(200);
+  return r.body as { swap_request: { id: string }; ceilings: Record<string, number>; policy_check: any };
+}
+
+const execute = (q: Awaited<ReturnType<typeof quote>>, extra: Record<string, unknown> = {}) =>
+  post("/api/admin/swaps/loop-out", { swap_request_id: q.swap_request.id, ...extra, ...q.ceilings });
+
+const row = (id: string) => db.prepare("SELECT * FROM swap_requests WHERE id = ?").get(id) as any;
+const losses = () =>
+  db.prepare("SELECT tokens, fee_paid_sats, related_channel FROM treasury_rebalance_costs").all() as any[];
+
+/** Refused with `code` at the quote and at execute; no swap, no loss, and the
+ *  quote is released, not left half-started. */
+async function expectRefused(amount: number, code: string, channelId?: string): Promise<string> {
+  const lossesBefore = losses().length;
+  const q = await quote(amount, channelId);
+  expect(q.policy_check).toMatchObject({ ok: false, code });
+  const r = await execute(q);
+  expect(r).toMatchObject({ status: 409, body: { error: code } });
+  expect(s.loopOut).not.toHaveBeenCalled();
+  expect(losses()).toHaveLength(lossesBefore);
+  expect(row(q.swap_request.id).status).toBe("quote_created");
+  return r.body.detail;
+}
+
+async function expectStarted(amount: number, channelId?: string) {
+  const q = await quote(amount, channelId);
+  expect(q.policy_check).toEqual({ ok: true });
+  const r = await execute(q);
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  expect(s.loopOut).toHaveBeenCalledTimes(1);
+  return q;
+}
+
+/** An earlier swap from the manual button. */
+function earlierSwap(status: string, amount: number, channelId: string) {
+  const now = Date.now();
+  db.prepare(`
+    INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, channel_id)
+    VALUES (?, ?, ?, ?, 'treasury', 'loop_out', 'lightning_to_chain', ?, ?, ?)
+  `).run(crypto.randomUUID(), now, now, TREASURY, status, amount, channelId);
+}
+
+describe("where the bitcoin goes", () => {
+  it("a request that carries an address is refused by name, and the quote is untouched", async () => {
+    const q = await quote(250_000, BIG);
+    const r = await execute(q, { destination_address: OTHER_ADDRESS });
+    expect(r).toMatchObject({ status: 400, body: { error: "destination_address_not_accepted" } });
+    expect(s.loopOut).not.toHaveBeenCalled();
+    expect(row(q.swap_request.id).status).toBe("quote_created");
+  });
+
+  it("pays the wallet's own new address, even for an older quote stored with another one", async () => {
+    const q = await quote(250_000, BIG);
+    db.prepare("UPDATE swap_requests SET destination_address = ? WHERE id = ?").run(OTHER_ADDRESS, q.swap_request.id);
+    expect((await execute(q)).status).toBe(200);
+    expect(s.loopOut.mock.calls[0][0].dest).toBe(OWN_ADDRESS);
+    expect(row(q.swap_request.id).destination_address).toBe(OWN_ADDRESS);
+  });
+
+  it("the member withdrawal route, which takes an address, is closed on the treasury", async () => {
+    const q = await quote(250_000, BIG);
+    const r = await post("/api/swaps/loop-out", {
+      swap_request_id: q.swap_request.id, destination_address: OTHER_ADDRESS, ...q.ceilings,
+    });
+    expect(r).toMatchObject({ status: 403, body: { error: "treasury_uses_swap_operations" } });
+    expect(s.loopOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("the daily loss cap", () => {
+  it("refuses a swap whose fees do not fit, and says how much room is left", async () => {
+    db.prepare("INSERT INTO treasury_rebalance_costs (type, tokens, fee_paid_sats, created_at) VALUES ('loop_out', 250000, 3000, ?)")
+      .run(Date.now());
+    expect(await expectRefused(250_000, "daily_loss_cap", BIG)).toContain("1,999");
+  });
+
+  it("admits one that fits, not counting the prepay, and records its fees once", async () => {
+    await expectStarted(250_000, BIG); // the 30,000 prepay alone is over the 5,000 cap
+    expect(losses()).toEqual([{ tokens: 250_000, fee_paid_sats: FEES, related_channel: BIG }]);
+  });
+
+  it("refuses at the last step when an automatic swap took the room after the first check", async () => {
+    const q = await quote(250_000, BIG);
+    s.address.mockImplementation(async () => {
+      db.prepare("INSERT INTO treasury_rebalance_costs (type, tokens, fee_paid_sats, created_at) VALUES ('loop_out', 1, 4000, ?)")
+        .run(Date.now());
+      return { address: OWN_ADDRESS };
+    });
+    expect(await execute(q)).toMatchObject({ status: 409, body: { error: "daily_loss_cap" } });
+    expect(s.loopOut).not.toHaveBeenCalled();
+    expect(losses()).toHaveLength(1); // the automatic one alone
+    expect(row(q.swap_request.id).status).toBe("quote_created");
+  });
+
+  it("a swap loopd refuses to start leaves no loss behind", async () => {
+    s.loopOut.mockRejectedValue(new Error("Loop RPC LoopOut failed"));
+    await execute(await quote(250_000, BIG));
+    expect(losses()).toEqual([]);
+  });
+});
+
+describe("the channel's own limits", () => {
+  // What leaves the channel at most: the amount, the swap fee and the two
+  // routing ceilings (1% of the amount, 1% of the prepay).
+  const leaves = (amount: number) => amount + SWAP_FEE + amount / 100 + PREPAY / 100;
+
+  it("floor: refuses a swap that would leave the channel under the kept reserve", async () => {
+    s.channels = [channel(BIG, 4_000_000, leaves(500_000) + 100_000 - 1)];
+    await expectRefused(500_000, "channel_floor", BIG);
+  });
+
+  it("floor: admits one that leaves exactly the reserve", async () => {
+    s.channels = [channel(BIG, 4_000_000, leaves(500_000) + 100_000)];
+    await expectStarted(500_000, BIG);
+  });
+
+  it("floor: two swaps confirmed at the same moment do not both go, when the channel has room for one", async () => {
+    s.channels = [channel(BIG, 4_000_000, leaves(250_000) + 100_000)];
+    // Hold each start past its checks, so the second is checked before the first has moved anything.
+    s.address.mockImplementation(() => new Promise((r) => setTimeout(() => r({ address: OWN_ADDRESS }), 100)));
+    const [a, b] = [await quote(250_000, BIG), await quote(250_000, BIG)];
+    const got = await Promise.all([execute(a), execute(b)]);
+    expect(got.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(s.loopOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("half: refuses more than half the channel's size", async () => {
+    await expectRefused(2_000_001, "channel_half_capacity", BIG);
+  });
+
+  it("half: admits exactly half", async () => {
+    await expectStarted(2_000_000, BIG);
+  });
+
+  it("refuses a second swap from a channel whose last one is still running", async () => {
+    earlierSwap("executing", 250_000, BIG);
+    await expectRefused(250_000, "swap_in_flight", BIG);
+  });
+
+  it("admits one when the last has finished", async () => {
+    earlierSwap("completed", 250_000, BIG);
+    await expectStarted(250_000, BIG);
+  });
+
+  it("no channel chosen: sends from one that passes the limits and has a route, and only that one", async () => {
+    // The fullest has no route; the second is too small for the 50% rule.
+    s.channels = [channel(BIG, 4_000_000, 3_900_000), channel(SMALL, 400_000, 390_000), channel("800000x3x0", 4_000_000, 2_000_000)];
+    s.probe.mockImplementation(async (_dest: string, _amt: number, via: string) =>
+      via === BIG ? { routable: false } : { routable: true, feeSat: 1 });
+    const q = await expectStarted(250_000);
+    expect(s.loopOut.mock.calls[0][0].outgoing_chan_set).toEqual(["800000x3x0"]);
+    expect(row(q.swap_request.id).channel_id).toBe("800000x3x0");
+  });
+
+  it("no channel chosen: refuses when none passes the limits", async () => {
+    s.channels = [channel(SMALL, 400_000, 390_000)];
+    await expectRefused(250_000, "channel_half_capacity");
+  });
+});
+
+describe("the daily amount limit (off until TREASURY_MAX_DAILY_LOOP_OUT_SAT is set)", () => {
+  beforeEach(() => {
+    earlierSwap("completed", 500_000, BIG);
+    db.prepare(`
+      INSERT INTO treasury_rebalance_executions (type, tokens, outgoing_channel, incoming_channel, max_fee_sats, status, created_at)
+      VALUES ('loop_out', 300000, 'x', 'x', 0, 'submitted', ?)
+    `).run(Date.now());
+  });
+
+  it("set: refuses what goes over it, counting manual and automatic swaps", async () => {
+    ENV.treasuryMaxDailyLoopOutSat = 1_049_999;
+    expect(await expectRefused(250_000, "daily_amount_limit", BIG)).toContain("249,999");
+  });
+
+  it("set: admits what just fits", async () => {
+    ENV.treasuryMaxDailyLoopOutSat = 1_050_000;
+    await expectStarted(250_000, BIG);
+  });
+});

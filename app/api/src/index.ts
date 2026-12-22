@@ -241,6 +241,7 @@ import {
   CONFIRMATION_HEADER,
   classifyMutation,
   findConfirmedRoute,
+  findRefusedField,
   verifyConfirmation,
 } from "./utils/action-confirmation";
 import { readRawBody, withReplayableBody } from "./utils/request-replay";
@@ -597,6 +598,13 @@ export async function handleRequest(
       // body if the caller retries with a valid confirmation.
       parsedBody = null;
     }
+  }
+
+  const refusedField = findRefusedField(route, parsedBody);
+  if (refusedField) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(refusedField));
+    return;
   }
 
   const verdictC = verifyConfirmation(route, { url, body: parsedBody }, req.headers[CONFIRMATION_HEADER]);

@@ -35,6 +35,9 @@ vi.mock("./swapPolicy", () => ({
   checkTreasuryLoopOutPolicy: vi.fn(async () => ({ ok: true })),
   checkMemberLoopInPolicy: vi.fn(async () => ({ ok: true })),
 }));
+vi.mock("./treasuryLoopOutGuards", () => ({
+  checkTreasuryLoopOutGuards: vi.fn(async () => ({ ok: true, channelIds: ["1x1x1"] })),
+}));
 vi.mock("./loopProvider", () => ({ isLoopAvailable: vi.fn() }));
 vi.mock("../api/read", () => ({ getNodeInfo: stubs.getNodeInfo }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
@@ -67,7 +70,7 @@ function response() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  stubs.getSwapRequest.mockReturnValue({ id: "r1", node_pubkey: MEMBER, amount_sat: 250_000, quoted_fee_sat: 2_035 });
+  stubs.getSwapRequest.mockReturnValue({ id: "r1", node_pubkey: MEMBER, role: "treasury", swap_type: "loop_out", amount_sat: 250_000, quoted_fee_sat: 2_035 });
   stubs.initiateSwap.mockRejectedValue(new SwapRefusalError("requote_required", "Get a new quote."));
 });
 
