@@ -82,7 +82,7 @@ export const CONNECT_TO_HUB_COPY = {
   // P19 (a): the row shows the live integer rates (components/fees ratesDetail).
   addressLabel: "BitCorn's address",
   optional: "(optional)",
-  addressPlaceholder: "e.g. 203.0.113.5:9735 — ask your operator",
+  addressPlaceholder: "e.g. 203.0.113.5:9735 — ask BitCorn",
   addressHint: "Enter BitCorn's address to connect, or leave it blank if you're already connected.",
 
   // Upgrade mode (no form until Ethan decides who pays). The current size is
