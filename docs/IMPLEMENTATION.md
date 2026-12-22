@@ -48,7 +48,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/memberAdvisor/loopAlert.ts` | Member-side, pure: the Loop-unavailable alert per direction (`loopAlert` on `/api/liquidity/status`), four cases, rendered API-side so the unavailability reason stays internal |
 | `src/memberAdvisor/liquidityAdvisorRoutes.ts` | Member-side: route handlers for `/api/liquidity/*` |
 | `src/memberAdvisor/advisorScheduler.ts` | Member-side: 15-min scheduler (skips treasury nodes) |
-| `src/api/coinbase-onramp.ts` | Calls Cloudflare Worker to obtain a Coinbase session token: bitcoin to the node's own address, or USDC / ETH on Base to the linked wallet |
+| `src/api/coinbase-onramp.ts` | Coinbase Onramp for both routes: asks the Worker for a session token (bitcoin to the node's own address, or USDC / ETH on Base to the linked wallet), builds the page's URL, and maps every failure once (`onrampFailureFor`). Holds the bitcoin route's handler |
 | `src/stablecoin/handlers.ts` | Stablecoin rail: member-facing `/api/stablecoin/*` route handlers (spec §8) |
 | `src/stablecoin/siwe.ts` | SIWE (EIP-4361) message build + verification for wallet registration (EOA + ERC-1271 smart wallet) |
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
@@ -102,6 +102,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/config/api.ts` | `API_BASE` constant |
 | `app/web/src/styles.css` | Full design system |
 | `app/web/src/components/BitcoinPriceGraph.tsx` | BTC/USD price graph (recharts AreaChart, Coinbase public API). On all three dashboards it sits immediately beneath the headline numbers (CHART). It measures its plot and fits the time labels to the width (X5); the plot is `--d-chart-h` (480px) tall, `--d-chart-h-ph` (240px) on a phone (X5a, K4) |
+| `app/web/src/onramp/onrampSession.ts` | `useOnrampSession()`: the two clicks of a Coinbase purchase — one request at a time with a 45 s limit, the 4.5-minute expiry checked against the clock, and where focus goes. `OnrampSteps.tsx` renders the shared parts, `onrampError.ts` words the failures |
 | `app/web/src/components/AlertRow.tsx` | X3: a treasury alert as one compact row — icon, the server's heading (SH1), the detail in a closed `<details>`, an optional action. Used by the treasury dashboard |
 | `app/web/src/components/pendingPayment.ts` | Drive-mode R45: `pendingPaymentView()` — whether "payment sent, waiting for confirmation" shows (hidden once a **verified** status shows the credit: the marker's txid, or a later `paid_through`; never on an unverified one) — and `pendingPaymentCopy()`, its words (sats only; "may have sent" with no txid) |
 | `app/web/src/components/usePendingPayment.ts` | Drive-mode R45: polls the pending route while enabled (the Settings panel every 15 s while applicable; the dashboard banner every 60 s while a tier banner shows); fail-silent, keeps the last answer |
@@ -170,7 +171,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 
 ### Fund Node Panel
 
-No longer rendered: the dashboards carry their own Fund Node button (the treasury's Balances tile, the member's Your node tile). The component calls `api.getNodeBalances()` on mount (one-shot, no poll). Button calls `api.getCoinbaseOnrampUrl()` → `window.open(url, '_blank', 'noopener,noreferrer')`. Maps `coinbase_not_configured` API error to operator-readable message. Falls back to `0 sats` on fetch error (no infinite shimmer).
+Every "Fund Node" and "Buy Bitcoin" button (both dashboards, the sidebar, Top Up, the Membership panel) is `src/onramp/BuyBitcoin.tsx`; the Stablecoin page's Buy panel is `BuyOnBase.tsx`. Both run `src/onramp/onrampSession.ts`: the first click fetches, the second is a real link to Coinbase. See `docs/COINBASE_INTEGRATION.md` § UI Integration.
 
 ### Pending Channel Detection
 
@@ -180,7 +181,7 @@ Member dashboard polls `/api/channels/pending` every 15s. Detects pending opens 
 
 Role is derived from identity + treasury channel state — **not** bearer tokens.
 
-- **Public**: health, node info, channels, pending channels, member stats, channel open, contacts, sync-peers, exchange rate, network invoice/decode/payments/sync-settlements, liquidity status/history/config, coinbase onramp URL, commodity prices, peers
+- **Public**: health, node info, channels, pending channels, member stats, channel open, contacts, sync-peers, exchange rate, network invoice/decode/payments/sync-settlements, liquidity status/history/config, coinbase onramp session, commodity prices, peers
 - **Member** (active treasury channel): `POST /api/pay`, `POST /api/network/pay`
 - **Treasury only**: all `/api/treasury/*` endpoints (metrics, fee policy, liquidity health, expansion, capital policy, rebalance Loop Out, peers)
 

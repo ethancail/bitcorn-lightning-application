@@ -1,10 +1,10 @@
 // Error-code → human message maps for the subscription action buttons.
 //
 // Source of truth: decisions/2026-06-11-subscription-panel-action-
-// button-behaviors.md §3 (Onramp visible errors) + § Backend endpoint
-// design (pay-from-node error contract). No silent failures: every code
-// maps to a clear sentence, and unknown codes surface the raw `detail`
-// rather than swallowing it.
+// button-behaviors.md § Backend endpoint design (pay-from-node error
+// contract). No silent failures: every code maps to a clear sentence, and
+// unknown codes surface the raw `detail` rather than swallowing it. The
+// Coinbase button's errors are in onramp/onrampError.ts.
 //
 // Codes arrive on the thrown Error's `.code` field (apiFetch sets
 // `code = err.error`); `.detail` carries the raw LND/backend detail.
@@ -52,11 +52,4 @@ export function payErrorMessage(code?: string, detail?: string, body?: unknown):
       // Unknown code: surface the detail rather than swallowing it.
       return detail ?? "Something went wrong sending the payment.";
   }
-}
-
-export function onrampErrorMessage(code?: string, fallback?: string): string {
-  if (code === "coinbase_not_configured") {
-    return "Coinbase Onramp is not configured on this node.";
-  }
-  return fallback ?? "Couldn't open Coinbase Onramp. Try again.";
 }

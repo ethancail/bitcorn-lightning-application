@@ -13,7 +13,13 @@ import type { IncomingMessage, ServerResponse } from "http";
 import type { Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
-import { getBaseOnrampSessionToken, isBaseOnrampAsset } from "../api/coinbase-onramp";
+import {
+    COINBASE_NOT_CONFIGURED,
+    isBaseOnrampAsset,
+    onrampConfigured,
+    openOnrampSession,
+    sendOnrampFailure,
+} from "../api/coinbase-onramp";
 import { getNodeInfo } from "../api/read";
 import { readRawBody } from "../utils/request-replay";
 import {
@@ -391,35 +397,13 @@ export async function handleOnrampSession(req: IncomingMessage, res: ServerRespo
     if (!mine) {
         return jsonError(res, 404, "no_wallet", "Link a wallet first. What you buy is sent to your linked wallet.");
     }
-    if (!ENV.coinbaseAppId || !ENV.coinbaseWorkerUrl) {
-        return jsonError(res, 503, "coinbase_not_configured", "Buying through Coinbase isn't set up on this node.");
-    }
+    if (!onrampConfigured()) return sendOnrampFailure(res, COINBASE_NOT_CONFIGURED);
 
-    const unavailable = "Couldn't open Coinbase just now. Nothing was bought. Try again in a minute.";
-    let token: Awaited<ReturnType<typeof getBaseOnrampSessionToken>>;
-    try {
-        token = await getBaseOnrampSessionToken(mine.walletAddress, asset);
-    } catch (err: any) {
-        console.error("[stablecoin onramp]", err?.message ?? err);
-        return jsonError(res, 502, "onramp_unavailable", unavailable);
-    }
-    if (!token.ok) {
-        console.error(`[stablecoin onramp] Worker answered ${token.status}`);
-        if (token.status === 403) {
-            return jsonError(res, 403, "membership_required", "Buying here needs an active BitCorn membership.");
-        }
-        return jsonError(res, 502, "onramp_unavailable", unavailable);
-    }
+    const session = await openOnrampSession({ asset, address: mine.walletAddress });
+    if (!session.ok) return sendOnrampFailure(res, session.failure);
 
-    const params = new URLSearchParams({
-        appId: ENV.coinbaseAppId,
-        sessionToken: token.sessionToken,
-        defaultNetwork: "base",
-        defaultAsset: asset,
-    });
-    // Not logged or stored: the URL carries the single-use session token.
     const response: OnrampSessionResponse = {
-        url: `https://pay.coinbase.com/buy/select-asset?${params}`,
+        url: session.url,
         wallet_address: mine.walletAddress,
         asset,
     };

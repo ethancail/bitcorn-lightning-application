@@ -309,7 +309,9 @@ function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null })
       )}
 
       {/* Buying is part of the rail, so it hides with Send while gated. */}
-      {hasWallet && !gateNotice.render && <BuyOnBase disabled={offline} />}
+      {hasWallet && !gateNotice.render && (
+        <BuyOnBase walletAddress={walletStatus!.wallet_address!} disabled={offline} />
+      )}
 
       {/* ─── Panel 2: Send USDC ─────────────────────────────────────
           Hidden entirely when gated, rather than rendered disabled. A greyed-out

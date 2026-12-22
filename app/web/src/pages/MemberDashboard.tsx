@@ -9,6 +9,7 @@ import {
 } from "../api/client";
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
 import type { ExchangeRate, MemberCosts, SwapLimits } from "../api/client";
+import BuyBitcoin from "../onramp/BuyBitcoin";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import MemberSubscriptionBanner from "../components/MemberSubscriptionBanner";
 import LinkWalletCard from "../stablecoin/components/LinkWalletCard";
@@ -88,8 +89,6 @@ export default function MemberDashboard() {
   const [pendingChannels, setPendingChannels] = useState<PendingChannel[] | null>(null);
   const [balances, setBalances] = useState<NodeBalances | null>(null);
   const [balFresh, setBalFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
-  const [fundLoading, setFundLoading] = useState(false);
-  const [fundError, setFundError] = useState<string | null>(null);
   // R45 Polar follow-up (2026-11-12): 15 s while the banner's waiting strip
   // shows, so the credit clears it as fast as the Settings panel does.
   const [subWaiting, setSubWaiting] = useState(false);
@@ -178,24 +177,6 @@ export default function MemberDashboard() {
     const id = setInterval(tick, 60_000);
     return () => clearInterval(id);
   }, []);
-
-  async function handleFund() {
-    setFundLoading(true);
-    setFundError(null);
-    try {
-      const { url } = await api.getCoinbaseOnrampUrl();
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch (e: any) {
-      const msg = e?.message ?? "failed";
-      setFundError(
-        msg === "coinbase_not_configured"
-          ? "Coinbase Onramp is not configured on this node."
-          : msg,
-      );
-    } finally {
-      setFundLoading(false);
-    }
-  }
 
   const ch = stats?.treasury_channel;
   const badge = statusBadge(stats?.membership_status ?? "");
@@ -827,10 +808,7 @@ export default function MemberDashboard() {
                 </div>
               )}
             </div>
-            <button className="btn btn-primary btn-block" onClick={handleFund} disabled={fundLoading}>
-              {fundLoading ? "Opening…" : "Fund Node →"}
-            </button>
-            {fundError && <div className="status-line">{fundError}</div>}
+            <BuyBitcoin buttonClassName="btn btn-primary btn-block" label="Fund Node →" />
           </div>
         </div>
 
