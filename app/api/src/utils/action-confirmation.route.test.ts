@@ -28,6 +28,8 @@ let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Prom
 
 beforeAll(async () => {
   ({ handleRequest } = await import("../index"));
+  const { runMigrations } = await import("../db/migrate");
+  runMigrations();
 });
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
