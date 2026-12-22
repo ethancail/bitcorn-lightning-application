@@ -815,19 +815,10 @@ async function dispatchRequest(
           verified,
         );
         const result = await issueTokenForPubkey(verified.verified_pubkey);
-        if (result.kind === "minted") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(
-            nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
-          ));
-        } else {
-          // 402 per spec §6.3 for worker_lapsed / routing_lapsed /
-          // close_due / no_subscription_row. Body carries paid_through
-          // + deposit_address so the member UI can render a uniform
-          // "your subscription needs attention" panel.
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "subscription_not_eligible", ...result.denial }));
-        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(
+          nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
+        ));
       } catch (err: any) {
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
