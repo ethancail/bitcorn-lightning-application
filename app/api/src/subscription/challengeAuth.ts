@@ -28,6 +28,7 @@
 // - The timestamp must be within ±CHALLENGE_SKEW_SEC of now.
 
 import { lndVerifyMessage } from "../lightning/lnd";
+import { lndFaultDetail } from "../lightning/lndHealth";
 import { CHALLENGE_PREFIX } from "./challengeGrammar";
 
 const CHALLENGE_SKEW_SEC = 60;
@@ -111,9 +112,16 @@ function assertTimestampInWindow(
   }
 }
 
+/** LND's two answers about the signature itself: it isn't decodable, or no key
+ *  comes out of it. Any other error (LND down, starting, locked, too slow) says
+ *  nothing about the signature. */
+const LND_REFUSED_THE_SIGNATURE = /failed to decode signature|ExpectedPublicKeyInVerifyMessageResponse/;
+
 /**
  * Verifies a challenge-signature pair and returns the verified pubkey
- * (lowercase hex). Throws `ChallengeAuthError` on any failure.
+ * (lowercase hex). Throws `ChallengeAuthError` when the challenge or its
+ * signature is refused, and LND's own error when LND couldn't check it: the
+ * route answers that with a 500, which a member's node retries.
  *
  * Network IO: calls LND's verifyMessage RPC. Pure-function callers
  * that need to test parsing in isolation should call `parseChallenge`
@@ -129,11 +137,9 @@ export async function verifyChallengeSignature(
   let signedBy: string;
   try {
     signedBy = await lndVerifyMessage(challenge, signature);
-  } catch (err: any) {
-    throw new ChallengeAuthError(
-      `signature failed LND verification: ${err?.message ?? String(err)}`,
-      "signature_invalid",
-    );
+  } catch (err) {
+    if (!LND_REFUSED_THE_SIGNATURE.test(lndFaultDetail(err))) throw err;
+    throw new ChallengeAuthError("the signature could not be verified", "signature_invalid");
   }
 
   if (signedBy.toLowerCase() !== parsed.claimed_pubkey) {
