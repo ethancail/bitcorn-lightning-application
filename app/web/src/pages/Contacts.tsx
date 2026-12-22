@@ -176,6 +176,7 @@ export default function Contacts() {
   const [editingPubkey, setEditingPubkey] = useState<string | null>(null);
   const [deletingPubkey, setDeletingPubkey] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<SyncCounts | null>(null);
+  const [syncFailed, setSyncFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [isTreasury, setIsTreasury] = useState(false);
 
@@ -213,6 +214,7 @@ export default function Contacts() {
   const handleSync = () => {
     setSyncing(true);
     setSyncResult(null);
+    setSyncFailed(false);
     api
       .syncPeers()
       .then((res) => {
@@ -225,7 +227,7 @@ export default function Contacts() {
         });
         loadContacts();
       })
-      .catch(() => setSyncResult(null))
+      .catch(() => setSyncFailed(true))
       .finally(() => setSyncing(false));
   };
 
@@ -341,6 +343,12 @@ export default function Contacts() {
       {syncResult && (
         <div className="alert info" style={{ marginBottom: 16 }}>
           {syncCompleteMessage(syncResult)}
+        </div>
+      )}
+
+      {syncFailed && (
+        <div className="alert warning" role="alert" style={{ marginBottom: 16 }}>
+          Couldn't sync your contacts. Try again.
         </div>
       )}
 

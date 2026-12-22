@@ -3939,7 +3939,9 @@ async function dispatchRequest(
       try {
         const { peers } = await getLndPeers();
         livePeerPubkeys = (peers ?? []).map((p: any) => p.public_key as string);
-      } catch {}
+      } catch (err) {
+        console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
+      }
 
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
