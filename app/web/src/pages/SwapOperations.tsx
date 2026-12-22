@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from "../api/client";
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
-import { API_BASE } from "../config/api";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 // The pure challenge helpers, not the generic modal: this page has its own
@@ -592,11 +591,11 @@ export default function SwapOperations() {
 
   const loadChannels = useCallback(() => {
     Promise.all([
-      fetch(`${API_BASE}/api/channels`).then((r) => r.json()) as Promise<any[]>,
+      api.getChannels(),
       api.getContacts().catch(() => [] as Contact[]),
     ]).then(([chs, contacts]) => {
       setChannels(
-        chs.filter((c: any) => c.active === 1).map((c: any) => ({
+        chs.filter((c) => c.active === 1).map((c) => ({
           ...c,
           peerName: resolveContactName(c.peer_pubkey, contacts),
           localPct: c.capacity_sat > 0 ? Math.round((c.local_balance_sat / c.capacity_sat) * 100) : 0,
