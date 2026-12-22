@@ -717,6 +717,9 @@ jobs:
             exit 1
           fi
           echo "Manifest and all $(printf '%s\n' $EXPECTED | wc -l) published image tags agree at $V."
+      # docker-publish.yml's gate runs only on PRs into main; its script's controls run on every PR.
+      - name: Release image check (its own controls)
+        run: node --test scripts/release-images.test.mjs
 
   conflict-markers:
     name: No conflict markers
@@ -1021,13 +1024,11 @@ jobs:
             cat <<'EOF'
 
           WHY THIS BLOCKS
-          Merging this to main fires docker-publish.yml, which reads the tag from
-          umbrel-app.yml. With the version unchanged that build RED-BUILDS rather
-          than republishing: get-version asserts that v<version> does not already
-          exist, and every build job declares `needs: get-version`, so the assert
-          trips before any of them starts and NOTHING is pushed to ghcr.io. The
-          cost of merging this as-is is a FAILED release, not a corrupted one —
-          still a release someone has to notice and unpick.
+          docker-publish.yml publishes a version once, from its PR into main. With
+          the version unchanged it builds nothing here, and after the merge its
+          release job refuses the existing v<version> tag. The cost of merging
+          this as-is is a FAILED release, not a corrupted one — still a release
+          someone has to notice and unpick.
 
           What that assert prevents — and what a same-tag republish still does,
           once the tag is deleted to force one deliberately — is a silent fleet
