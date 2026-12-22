@@ -146,7 +146,7 @@ export function grpcStatusCode(err: unknown): number | null {
 // ─── Classification ─────────────────────────────────────────────────────────
 //
 // PRECEDENCE IS LOAD-BEARING AND IS TESTED. In particular the app's OWN error
-// from lnd.ts:109 — "LND files not available: missing TLS cert or readonly
+// from lnd.ts:109 — "LND files not available: missing TLS cert or admin
 // macaroon" — contains the word "macaroon", so it MUST be matched as a
 // connect/file problem before any macaroon-text auth rule runs. Getting that
 // order wrong reports a missing file as a rejected credential.
