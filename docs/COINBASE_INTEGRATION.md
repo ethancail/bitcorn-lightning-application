@@ -137,8 +137,7 @@ sudo nano /home/umbrel/umbrel/app-data/bitcorn-lightning-node/.env
 cd cloudflare-worker
 npm ci
 npx --no-install wrangler secret put DAYBREAK_EDITOR_SECRET
-# paste the hex, Ctrl-D
-npx --no-install wrangler deploy
+# paste the hex, Ctrl-D (it applies at once; no deploy needed)
 
 # 4. Restart the app so the api container picks up the new env
 sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node
@@ -151,7 +150,7 @@ After restart, the treasury's Daybreak Editor page can load. (Until powerlaw-dca
 ```bash
 cd cloudflare-worker
 npm ci
-npx --no-install wrangler deploy          # redeploy code changes
+npm run deploy          # redeploy code changes: a clean checkout of main only (docs/RELEASE.md)
 
 # Update secrets (paste value, then Ctrl-D):
 npx --no-install wrangler secret put CDP_KEY_NAME

@@ -754,7 +754,7 @@ being untested.
 ## What this doc does NOT cover
 
 ### The Cloudflare Worker is a separate artifact — decoupled in BOTH directions
-`cloudflare-worker/` is deployed by hand with `wrangler deploy`. It has **no deploy
+`cloudflare-worker/` is deployed by hand with `npm run deploy`. It has **no deploy
 CI, no version number, and no coupling to the app release cycle.**
 
 "No *deploy* CI" is the precise claim, and the qualifier is load-bearing: Worker
@@ -765,14 +765,16 @@ that section's query, not from here.
 
 - **A Worker change does not reach nodes via an app release.** Merging
   `cloudflare-worker/**` to `main` ships nothing — that path is not in CI's `paths:`
-  filter, so no build even runs. Someone must run `wrangler deploy`.
-- **And the reverse:** the deployed Worker can be — and currently is — *ahead of*
-  `main`, because hand-deploys don't wait for merges. `main` is not a record of what
+  filter, so no build even runs. Someone must run `npm run deploy` there.
+- **And the reverse:** the deployed Worker can be *ahead of* `main`, because a direct
+  `wrangler deploy` doesn't wait for merges. `main` is not a record of what
   the Worker is running.
 
-⚠ `wrangler deploy` ships the **working tree**, not a committed ref. Check
-`git status` before running it. That mechanism is how unreleased code reached
-production on 2026-07-16. Worker *configuration* is set with `wrangler secret put`,
+⚠ `wrangler deploy` ships the **working tree**, not a committed ref. That mechanism is
+how unreleased code reached production on 2026-07-16. So `npm run deploy`
+(`cloudflare-worker/scripts/deploy.mjs`) refuses unless the tree is clean, HEAD is
+`origin/main`, and the Worker's typecheck and tests pass. Typing `wrangler deploy`
+directly skips that check, and nothing stops it. Worker *configuration* is set with `wrangler secret put`,
 which needs no deploy — keep it that way so deploy day never requires one.
 
 **One ordering does connect them:** the in-app update notice (below) needs the
