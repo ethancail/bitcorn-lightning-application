@@ -3,6 +3,7 @@ import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from 
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import { API_BASE } from "../config/api";
 import ErrorState from "../components/ErrorState";
+import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 // Reusing the pure challenge helpers rather than the generic modal: this dialog
 // is already stronger than the generic one (chunked address + verify checkbox),
 // so swapping it out would lose those. Only the typed-amount gate was missing,
@@ -73,14 +74,6 @@ export function statusText(status: string, failureReason: string | null): string
     case "failed": return `Swap failed${failureReason ? `: ${failureReason}` : ""}`;
     default: return status;
   }
-}
-
-function formatCountdown(expiresAt: number): string {
-  const diff = expiresAt - Date.now();
-  if (diff <= 0) return "Expired";
-  const mins = Math.floor(diff / 60_000);
-  const secs = Math.floor((diff % 60_000) / 1_000);
-  return `${mins}m ${secs}s`;
 }
 
 function formatDate(epoch: number): string {
@@ -249,6 +242,7 @@ function LoopOutTab({
   const destValid = DEST_ADDRESS_FORMAT.test(destTrimmed);
 
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
+  const [quoteDeadline, setQuoteDeadline] = useState<number | null>(null);
   const [countdown, setCountdown] = useState("");
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [trackingSwap, setTrackingSwap] = useState<SwapRequest | null>(null);
@@ -261,22 +255,20 @@ function LoopOutTab({
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    if (phase === "quoted" && quoteResp?.swap_request.quote_expires_at) {
-      const expiresMs = quoteResp.swap_request.quote_expires_at < 1e12
-        ? quoteResp.swap_request.quote_expires_at * 1000 : quoteResp.swap_request.quote_expires_at;
+    if (phase === "quoted" && quoteDeadline != null) {
       const tick = () => {
-        const remaining = expiresMs - Date.now();
-        if (remaining <= 0) {
-          setCountdown("Expired");
+        const left = formatCountdown(quoteDeadline, Date.now());
+        setCountdown(left);
+        if (left === "Expired") {
           setError("Quote has expired. Please get a new quote.");
           if (countdownRef.current) clearInterval(countdownRef.current);
-        } else setCountdown(formatCountdown(expiresMs));
+        }
       };
       tick();
       countdownRef.current = setInterval(tick, 1000);
       return () => { if (countdownRef.current) clearInterval(countdownRef.current); };
     }
-  }, [phase, quoteResp]);
+  }, [phase, quoteDeadline]);
 
   useEffect(() => {
     if (phase === "tracking" && trackingId) {
@@ -303,6 +295,7 @@ function LoopOutTab({
       if (channelId) body.channel_id = channelId;
       const resp = await api.adminLoopOutQuote(body);
       setQuoteResp(resp);
+      setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setPhase("quoted");
     } catch (e: any) { setError(e.message ?? "Failed to get quote"); setPhase("form"); }
   }
