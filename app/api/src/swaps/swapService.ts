@@ -21,8 +21,7 @@ import { loopCall } from "./loopCallError";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
 import { checkTreasuryLoopOutGuards } from "./treasuryLoopOutGuards";
-import { chargeDailyLoss, DailyLossCapError } from "../utils/loss-cap";
-import { deleteRebalanceCost } from "../api/treasury-rebalance-costs";
+import { chargeDailyLoss, DailyLossCapError, refundIfNotStarted } from "../utils/loss-cap";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -373,7 +372,7 @@ async function startSwap(
       throw new Error(`Unsupported swap type: ${updatedReq.swap_type}`);
     }
   } catch (err: any) {
-    if (lossId !== null) deleteRebalanceCost(lossId);
+    if (lossId !== null) refundIfNotStarted(lossId, err);
     updateSwapStatus(swapRequestId, "failed", err.message);
     recordSwapEvent(swapRequestId, "initiation_failed", { error: err.message });
     throw err;

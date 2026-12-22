@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { getCapitalPolicy } from "../api/treasury-capital-policy";
-import { insertRebalanceCost, type RebalanceCostType } from "../api/treasury-rebalance-costs";
+import { deleteRebalanceCost, insertRebalanceCost, type RebalanceCostType } from "../api/treasury-rebalance-costs";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -54,7 +54,7 @@ export function assertDailyLossCapNotExceeded(additionalSats: number = 0): void 
  * Check the cap and record the fees in one step, just before the swap starts.
  * There is no await between the two, so two swaps at the same moment cannot
  * both pass on the same room. This is the one place a swap's loss is recorded.
- * If the swap does not start, undo it with deleteRebalanceCost.
+ * If the start fails, call refundIfNotStarted.
  *
  * @returns the recorded row's id
  * @throws DailyLossCapError if the fees would reach the cap; nothing is recorded.
@@ -67,4 +67,15 @@ export function chargeDailyLoss(
 ): number {
   assertDailyLossCapNotExceeded(feeSats);
   return insertRebalanceCost(type, tokens, feeSats, channelId);
+}
+
+/** gRPC UNKNOWN: loopd answered, and its answer was an error (its handlers
+ *  return plain errors). A deadline (4), a lost connection (14) or an error
+ *  with no status says nothing about whether loopd started the swap. */
+const LOOPD_ANSWERED_WITH_AN_ERROR = 2;
+
+/** After a failed start: take the charge back only when loopd itself refused.
+ *  Otherwise the swap may be running, so its fees stay counted. */
+export function refundIfNotStarted(costId: number, err: unknown): void {
+  if ((err as { code?: unknown } | null)?.code === LOOPD_ANSWERED_WITH_AN_ERROR) deleteRebalanceCost(costId);
 }

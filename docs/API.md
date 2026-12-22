@@ -491,7 +491,8 @@ and releases the quote:
 With no `channel_id`, the swap is pinned to the fullest channel that passes
 these limits and has a route. One treasury Loop Out starts at a time; a second
 gets `swap_in_progress`. The fees are recorded once in
-`treasury_rebalance_costs` as the swap starts, and taken back if it does not.
+`treasury_rebalance_costs` as the swap starts, and taken back only when loopd
+itself refuses; if loopd does not answer, the swap may be running and they stay.
 
 **Interrupted initiations.** A quote left `initiating` by a crash or restart
 mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a

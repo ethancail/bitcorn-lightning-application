@@ -20,13 +20,13 @@ import {
   assertDailyLossCapNotExceeded,
   chargeDailyLoss,
   DailyLossCapError,
+  refundIfNotStarted,
 } from "../utils/loss-cap";
 import {
   createRebalanceExecution,
   updateRebalanceExecution,
   getRebalanceExecutions,
 } from "../api/treasury-rebalance-executions";
-import { deleteRebalanceCost } from "../api/treasury-rebalance-costs";
 import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
 
@@ -257,7 +257,7 @@ export async function executeLoopOut(params: {
     };
   } catch (err: any) {
     const msg = err?.message ?? String(err);
-    deleteRebalanceCost(costId);
+    refundIfNotStarted(costId, err);
     updateRebalanceExecution(execId, "failed", null, null, msg);
     return {
       ok: false,

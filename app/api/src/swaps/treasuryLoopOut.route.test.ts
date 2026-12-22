@@ -219,9 +219,15 @@ describe("the daily loss cap", () => {
   });
 
   it("a swap loopd refuses to start leaves no loss behind", async () => {
-    s.loopOut.mockRejectedValue(new Error("Loop RPC LoopOut failed"));
+    s.loopOut.mockRejectedValue(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 2 }));
     await execute(await quote(250_000, BIG));
     expect(losses()).toEqual([]);
+  });
+
+  it("a swap that may have started (loopd did not answer in time) keeps its loss", async () => {
+    s.loopOut.mockRejectedValue(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 4 }));
+    await execute(await quote(250_000, BIG));
+    expect(losses()).toEqual([{ tokens: 250_000, fee_paid_sats: FEES, related_channel: BIG }]);
   });
 });
 

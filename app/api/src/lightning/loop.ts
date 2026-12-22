@@ -96,8 +96,12 @@ function rpcCall<T>(
     client[method](request, { deadline }, (err: any, res: T) => {
       if (err) {
         reject(
-          new Error(
-            `Loop RPC ${method} failed: ${err.details || err.message} (code ${err.code})`
+          // `code` is gRPC's status, for refundIfNotStarted (utils/loss-cap.ts).
+          Object.assign(
+            new Error(
+              `Loop RPC ${method} failed: ${err.details || err.message} (code ${err.code})`
+            ),
+            { code: err.code }
           )
         );
       } else {
