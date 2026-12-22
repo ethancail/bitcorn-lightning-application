@@ -158,7 +158,7 @@ The older `sudo ~/umbrel/scripts/app restart <appId>` does not exist on newer Um
 
 | Port | Purpose |
 |------|---------|
-| 3101 | User/Admin API (JWT, Umbrel-aware) |
+| 3101 | User/Admin API (no login: LAN and tailnet only; Umbrel-aware) |
 | 3109 | Node-to-Node API — **reserved, no implementation** |
 | 3200 | Web UI |
 
@@ -167,7 +167,7 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 ## Security Constraints
 
 - Secrets generated on first run and stored under `/data/secrets` — never hardcode or commit
-- User/Admin API (3101): JWT auth
+- User/Admin API (3101): no caller authentication; the LAN and tailnet are the login. A request by a public name reaches only the three `PUBLIC_NAME_ROUTES` (`app/api/src/index.ts`), and routes that move money need the `x-bitcorn-confirm` header (`docs/API.md`)
 - Node-to-Node API (3109): reserved port, no implementation. Original design called for HMAC + timestamp + nonce; not built.
 - No `docker.sock` mounts, no privileged containers, no host networking
 

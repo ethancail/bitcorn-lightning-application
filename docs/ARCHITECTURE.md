@@ -62,7 +62,7 @@ The sync loop:
 
 | Port | Purpose |
 |------|---------|
-| 3101 | User/Admin API (JWT, Umbrel-aware) |
+| 3101 | User/Admin API (no login: LAN and tailnet only; Umbrel-aware) |
 | 3109 | Node-to-Node API — **reserved, no implementation** |
 | 3200 | Web UI |
 
