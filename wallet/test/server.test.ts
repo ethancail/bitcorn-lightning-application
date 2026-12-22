@@ -98,30 +98,40 @@ test("two requests at once can't both take the last new-wallet place from one co
 
 const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY, removed: null }, from);
 
-test("one wallet can't go past its own day", async () => {
-  const op = recovering(walletAddress(starter()));
+test("one wallet can't go past its own day, and keeps places for a recovery", async () => {
+  const from = walletAddress(starter());
   const all: string[] = [];
-  for (nonce = 0; nonce < LIMITS.perWallet.recover + 1; nonce++) all.push(await outcome("/sponsor/prepare", op, { ip: "203.0.113.6" }));
+  for (nonce = 0; nonce <= LIMITS.perWallet.move; nonce++) all.push(await outcome("/sponsor/prepare", sending(from), { ip: `203.0.113.${100 + (nonce % 4)}` }));
+  assert.deepEqual(all, [...Array(LIMITS.perWallet.move).fill("paid"), "limit_wallet"]);
+  assert.equal(await outcome("/sponsor/prepare", recovering(from), { ip: "203.0.113.6" }), "paid");
   nonce = 0;
-  assert.deepEqual(all, [...Array(LIMITS.perWallet.recover).fill("paid"), "limit_wallet"]);
 });
 
 test("a stranger asking about your wallet can't use up your day", async () => {
+  // What a stranger can't do is move your nonce: only your key does.
   const victim = walletAddress(starter());
   for (let i = 0; i < LIMITS.perWallet.recover + 2; i++) assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.20" }), "paid");
   assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.21" }), "paid");
 });
 
-test("one connection can't ask without end", async () => {
+test("one connection can't ask without end, or hold more than its share of a pot", async () => {
   const from = { ip: "203.0.113.22" };
   const op = sending(walletAddress(starter()));
   const all = await Promise.all(Array.from({ length: LIMITS.requestsPerSource + 2 }, () => outcome("/sponsor/prepare", op, from)));
   assert.equal(all.filter((x) => x === "limit_source").length, 2);
+  baseFee = 5_000_000 * 10; // a dearer day: a few fill the share
+  gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.4);
+  const others: string[] = [];
+  for (let i = 0; i < LIMITS.newWalletsPerSource; i++) others.push(await outcome("/sponsor/prepare", recovering(walletAddress(starter())), { ip: "203.0.113.23" }));
+  assert.deepEqual([others[0], others.at(-1)], ["paid", "limit_source"]);
+  baseFee = 5_000_000;
+  gas = 100_000;
 });
 
 test("everyone together can't go past the day's total, and one pot can't empty another", async () => {
   // Each at nearly the most one operation may be counted at. 0.014 gwei: the price the server works out from the mock chain.
   gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.99);
+  gas = Math.floor(gas * 0.8);
   baseFee = 5_000_000 * 10; // a dearer day, so it takes tens of wallets and not hundreds
   const all: string[] = [];
   while (all.at(-1) !== "limit_total" && all.length < 60) all.push(await outcome("/sponsor/prepare", making(), { ip: `198.51.100.${all.length}` }));
@@ -136,6 +146,21 @@ test("everyone together can't go past the day's total, and one pot can't empty a
   gas *= 2;
   assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.202" }), "sponsor_refused");
   gas = 100_000;
+});
+
+test("a clear no doesn't free a place that another request is still using", async () => {
+  // Two at once about the same new wallet: one is refused, the other agreed. The agreed one must still be counted.
+  const from = { ip: "203.0.113.30" };
+  let n = 0;
+  say = (m) => { if (m === "pm_getPaymasterData" && n++ === 0) throw new RpcError(-32001, "no"); };
+  for (let i = 0; i < LIMITS.newWalletsPerSource; i++) {
+    n = 0;
+    const op = sending(walletAddress(starter()));
+    const both = await Promise.all([outcome("/sponsor/prepare", op, from), outcome("/sponsor/prepare", op, from)]);
+    assert.deepEqual(both.sort(), ["paid", "sponsor_refused"]);
+  }
+  say = null;
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), from), "limit_new_wallets");
 });
 
 test("a clear no from Coinbase gives the place back; silence doesn't", async () => {

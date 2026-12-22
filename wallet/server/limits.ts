@@ -9,18 +9,19 @@
 export type Purpose = "create" | "move" | "recover";
 
 export const LIMITS = {
-  /** Operations per wallet. `move` is paying and sending together: a busy buyer pays 20 to 30 farmers a day. */
-  perWallet: { create: 3, move: 40, recover: 3 } satisfies Record<Purpose, number>,
+  /** Operations per wallet. `move` is paying and sending together: a busy buyer pays 20 to 30 farmers a day. The last few are kept for a recovery. */
+  perWallet: { move: 40, recover: 45 },
   /** New wallets per internet connection: a family or an office on one line. */
   newWalletsPerSource: 5,
   /** Requests of any kind per internet connection: two busy buyers behind one line, with room for second tries. */
   requestsPerSource: 100,
   /** Everyone together, in gwei. Three separate pots, so a flood of new wallets can't stop payments, or payments a recovery. */
-  total: { create: 4_000_000, move: 15_000_000, recover: 1_000_000 } satisfies Record<Purpose, number>,
-  /** The most one operation may cost, in gwei. Above it the network is unusually expensive, and we wait. */
-  perOperation: 500_000,
-  /** The most gas one operation may be counted at. An ordinary one is about 2,700,000 by the same count. */
+  total: { create: 4_000_000, move: 15_000_000, recover: 4_000_000 } satisfies Record<Purpose, number>,
+  /** The part of each pot one internet connection can hold: it takes ten to empty one. */
+  sharePerSource: 0.1,
+  /** The most one operation may cost, in gwei. Above it the network is unusually expensive, and we wait. No more than one share of the smallest pot. */
+  perOperation: 400_000,
+  /** The most gas one operation may be counted at. An ordinary one is about 2,900,000 by the same count. */
   gasPerOperation: 4_000_000,
 };
-export type Limits = typeof LIMITS;
 export const DAY_MS = 24 * 60 * 60 * 1000;

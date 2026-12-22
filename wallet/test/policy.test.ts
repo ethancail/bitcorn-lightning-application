@@ -50,7 +50,7 @@ test("anything else is refused", () => {
     "a new key on someone else's wallet": batch(add(EVE, KEY_A)),
     "taking the recovery words off": batch(add(ME, KEY_A), remove(pad(STARTER))),
     "making a wallet with one passkey twice, so no way back in": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_A }, ME),
-    "making someone else's wallet": { ...create, sender: EVE },
+    "making a wallet other than the one it is for": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: null }, EVE),
     "a payment that also makes a wallet": { ...pay, initCode: create.initCode },
     // Good on every network at once, mainnet included.
     "a call that skips the network check": { ...pay, callData: encodeFunctionData({ abi: parseAbi(["function executeWithoutChainIdValidation(bytes[] calls)"]), args: [[add(ME, KEY_A).data]] }) },

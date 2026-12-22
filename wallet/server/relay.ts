@@ -125,7 +125,7 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
   if (gasLimit > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = inGwei(gasLimit * big(op.maxFeePerGas));
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: BigInt(op.nonce).toString(), purpose, source: s.source, gwei });
+  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei });
   if ("refused" in claimed) throw new No(429, claimed.refused);
 
   try {
