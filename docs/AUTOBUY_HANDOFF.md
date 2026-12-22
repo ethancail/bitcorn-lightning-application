@@ -88,7 +88,9 @@ On-chain BTC → operator's LND wallet (via createLndChainAddress)
 
 ### Key safety rails
 
-The first six rails are **code defaults, not configurable on a node**. `app/api/src/config/env.ts` is the source of truth for their values. `bitcorn-lightning-node/docker-compose.yml` has no `${VAR:-}` line for any of them, so a value set in the Umbrel `.env` never reaches the API container. The variable names are listed only so you can find each one in `env.ts`.
+The first five rails are **code defaults, not configurable on a node**. `app/api/src/config/env.ts` is the source of truth for their values. `bitcorn-lightning-node/docker-compose.yml` has no `${VAR:-}` line for any of them, so a value set in the Umbrel `.env` never reaches the API container. The variable names are listed only so you can find each one in `env.ts`.
+
+**A limit is never "unlimited" (F47).** Unset, empty or only spaces: the code default. Zero, negative or malformed (`abc`, `1e3`, `$500`; a fraction for the failure threshold): rejected. While any of the five is rejected, nothing is scheduled or placed: the API logs one `[env]` line at startup, the next tick pauses Auto-Buy with `paused_reason` `invalid_limit:<NAME>[,<NAME>]`, which the page shows, and a catch-up is refused. Bitcoin already bought is still swept to the node, and a held Kraken buy is still looked up. After correcting the value and restarting the API, click **Enable**.
 
 | Rail | Name in `env.ts` | Effect |
 |---|---|---|
@@ -96,7 +98,6 @@ The first six rails are **code defaults, not configurable on a node**. `app/api/
 | Rolling 7d | `AUTOBUY_MAX_7D_USD` | sums `filled_usd` across counted states |
 | Rolling 30d | `AUTOBUY_MAX_30D_USD` | same |
 | Base unit config max | `AUTOBUY_BASE_UNIT_MAX_USD` | UI PATCH /config rejects higher |
-| Valuation freshness | `AUTOBUY_STALE_DATA_MAX_HOURS` | `skipped_stale_data` if older |
 | Consecutive failures | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` | auto-pauses, requires operator re-enable |
 | Kill switch | `AUTOBUY_ENABLED` | scheduler refuses to schedule if false |
 
@@ -127,10 +128,10 @@ Failure states (terminal but countable toward consecutive-failures threshold): `
 | `app/api/src/autoBuy/scheduler.ts` | 5-step state machine, 15-min tick, re-entrancy guard, NaN-safe parsing |
 | `app/api/src/autoBuy/coinbaseClient.ts` | ES256 JWT signing, 5 ops (listAccounts, placeMarketBuy, pollOrder, placeWithdraw, pollWithdraw), 30s AbortController |
 | `app/api/src/autoBuy/credentials.ts` | AES-256-GCM + HKDF from `/data/secrets/master.key` |
-| `app/api/src/autoBuy/caps.ts` | 7 exported check functions, CapResult discriminated union, safeCap helper for empty-string env defense |
+| `app/api/src/autoBuy/caps.ts` | The buy gate and cap checks (CapResult discriminated union); `checkLimits` refuses everything while a limit is rejected |
 | `app/api/src/autoBuy/valuationClient.ts` | Proxies Worker /valuation/* with 60-min cache + stale fallback |
 | `app/api/src/db/migrations/034_coinbase_autobuy.sql` | `coinbase_credentials`, `autobuy_config`, `autobuy_runs`, `autobuy_sweeps` tables |
-| `app/api/src/config/env.ts` | 7 `AUTOBUY_*` env vars declared in the auto-buy block (`// --- Coinbase Auto-Buy Executor ---`); find it with `grep -n AUTOBUY_ app/api/src/config/env.ts` |
+| `app/api/src/config/env.ts` | 6 `AUTOBUY_*` env vars declared in the auto-buy block (`// --- Coinbase Auto-Buy Executor ---`); find it with `grep -n AUTOBUY_ app/api/src/config/env.ts` |
 | `app/api/src/index.ts` | 12 `/api/autobuy/*` + `/api/valuation/*` routes. Search `"/api/autobuy"` to find |
 
 ### Frontend (React)

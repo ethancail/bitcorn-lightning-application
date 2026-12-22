@@ -15,6 +15,8 @@
 //   U3  G3: a failed lookup keeps the buy held (no failed_buy), then resolves
 //   U4  a catch-up whose outcome is unknown is resolved by the scheduler
 //   U5  a reconciled buy resets consecutive_failures
+//   F47 a rejected limit: a held buy that filled is still found and recorded;
+//       one that never reached Kraken is not placed, and stays held
 //   N1–N5 controls: never placed (re-placed under the same id, once), not
 //       found + a gate, pause/enable keeps the id, Coinbase's network error
 //       is unchanged
@@ -56,6 +58,7 @@ vi.mock("./coinbaseClient", () => ({
 vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==" }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
 
+import { ENV } from "../config/env";
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";
 
@@ -342,6 +345,38 @@ describe("the failure counter", () => {
     await tickAt(T0 + 900);
     expectReconciled();
     expect(config().consecutive_failures).toBe(0);
+  });
+});
+
+describe("F47: a rejected limit pauses Auto-Buy without stranding a held buy", () => {
+  const threshold = ENV.autoBuyFailurePauseThreshold;
+  afterEach(() => { ENV.autoBuyFailurePauseThreshold = threshold; });
+  const PAUSED = { enabled: 0, paused_reason: "invalid_limit:AUTOBUY_FAILURE_PAUSE_THRESHOLD" };
+
+  it("the order filled: a failed lookup does not end the lookups; the next tick records it, bought once", async () => {
+    await unknownFilledBuy();
+    ENV.autoBuyFailurePauseThreshold = null;
+    overrides["POST /0/private/OpenOrders"] = () => json({ error: ["EService:Unavailable"] }, 502);
+    await tickAt(T0 + 900);
+    expect(config()).toMatchObject(PAUSED);
+    delete overrides["POST /0/private/OpenOrders"];
+    await tickAt(T0 + 1800);
+    expectReconciled();
+    expect(config()).toMatchObject(PAUSED);
+  });
+
+  it("the order never reached Kraken: it is not placed, and is placed once the limit is valid and Auto-Buy is on again", async () => {
+    addOrderMode = "hang";
+    await tickAt(T0);
+    addOrderMode = "fill";
+    ENV.autoBuyFailurePauseThreshold = null;
+    await tickAt(T0 + 900);
+    expect(book).toEqual([]);
+    expect(buys().map((r) => r.status)).toEqual(["buy_outcome_unknown"]);
+    ENV.autoBuyFailurePauseThreshold = threshold;
+    db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL WHERE id = 1`).run();
+    await tickAt(T0 + 1800);
+    expect(book).toHaveLength(1);
   });
 });
 

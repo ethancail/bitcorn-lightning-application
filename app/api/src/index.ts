@@ -4992,11 +4992,8 @@ async function dispatchRequest(
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
           // F-E: the auto-pause threshold the web names (env-driven); null
-          // when it is not configured (unset or <= 0 reads as no threshold).
-          failure_pause_threshold:
-            Number.isFinite(ENV.autoBuyFailurePauseThreshold) && ENV.autoBuyFailurePauseThreshold > 0
-              ? ENV.autoBuyFailurePauseThreshold
-              : null,
+          // when its value was rejected (F47): Auto-Buy is then paused.
+          failure_pause_threshold: ENV.autoBuyFailurePauseThreshold,
           // F-G: a buy's outcome is unknown and is being looked up.
           buy_outcome_unknown: hasHeldBuy(db),
           paused_reason: cfg.paused_reason,
