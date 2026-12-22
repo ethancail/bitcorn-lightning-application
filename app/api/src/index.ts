@@ -79,7 +79,7 @@ import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
-import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
+import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
@@ -739,33 +739,9 @@ async function dispatchRequest(
     return;
   }
 
-  // Public — accessible to both treasury and member nodes.
-  // No role gate: both roles need on-chain funding capability.
-  if (req.method === "GET" && req.url === "/api/coinbase/onramp-url") {
-    try {
-      if (!ENV.coinbaseAppId || !ENV.coinbaseWorkerUrl) {
-        res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "coinbase_not_configured" }));
-        return;
-      }
-      const { address } = await createLndChainAddress();
-
-      const sessionToken = await getCoinbaseSessionToken(address);
-      const url =
-        `https://pay.coinbase.com/buy/select-asset` +
-        `?appId=${encodeURIComponent(ENV.coinbaseAppId)}` +
-        `&sessionToken=${encodeURIComponent(sessionToken)}`;
-
-      // Not persisted (code-audit-2 S7): the URL carries the session token and
-      // coinbase_onramp_sessions had no reader. The table stays (migration 019).
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ url, wallet_address: address }));
-    } catch (err) {
-      console.error("[coinbase onramp]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "failed_to_generate_onramp_url" }));
-    }
-    return;
+  // Both roles, no role gate: treasury and members alike fund on-chain.
+  if (req.method === "POST" && req.url === "/api/coinbase/onramp-session") {
+    return handleBitcoinOnrampSession(req, res);
   }
 
   // ── Subscription rail (Stage 2: detection) ─────────────────────────

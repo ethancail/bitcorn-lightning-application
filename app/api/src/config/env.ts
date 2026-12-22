@@ -90,10 +90,10 @@ export const ENV = {
 
     // --- Coinbase Onramp ---
     // Required to build Onramp URLs. Get from Coinbase Developer Platform.
-    // If unset, GET /api/coinbase/onramp-url returns 503.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseAppId: process.env.COINBASE_APP_ID || "",
     // Cloudflare Worker URL that generates Coinbase Onramp session tokens.
-    // If unset, GET /api/coinbase/onramp-url returns coinbase_not_configured.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseWorkerUrl: process.env.COINBASE_WORKER_URL || "",
 
     // --- This app's own release version (app-update-notice B2) ---
