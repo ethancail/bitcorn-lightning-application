@@ -296,8 +296,9 @@ interface RefreshDenied {
 export type RefreshResult = RefreshOk | RefreshDenied;
 
 /**
- * Runs a single refresh attempt: builds a signed challenge, posts to
- * the local /api/subscription/token, persists the JWT on success.
+ * Runs a single refresh attempt: builds a signed challenge, posts to the
+ * treasury's /api/subscription/token (on the treasury itself, to this node's
+ * own), persists the JWT on success.
  * Never throws — failures return a structured `RefreshDenied`.
  *
  * Also caches the treasury public-key JWK when /treasury-info is
