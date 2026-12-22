@@ -51,7 +51,7 @@ vi.mock("../api/treasury-rebalance-executions", () => ({
   updateRebalanceExecution: vi.fn(),
   getRebalanceExecutions: vi.fn(),
 }));
-vi.mock("../api/treasury-rebalance-costs", () => ({ insertRebalanceCost: vi.fn() }));
+vi.mock("../api/treasury-rebalance-costs", () => ({ insertRebalanceCost: vi.fn(), linkCostToSwap: vi.fn() }));
 // The two inputs of the real assertDailyLossCapNotExceeded:
 vi.mock("../api/treasury-capital-policy", () => ({
   getCapitalPolicy: () => ({ max_daily_loss_sats: CAP }),

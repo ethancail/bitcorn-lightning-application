@@ -21,6 +21,7 @@ import { loopCall } from "./loopCallError";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
+import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { chargeDailyLoss, DailyLossCapError, refundIfNotStarted } from "../utils/loss-cap";
 
 // ─── Types ───────────────────────────────────────────────────────────────
@@ -319,6 +320,7 @@ async function startSwap(
         channelIds,
       }));
 
+      if (lossId !== null) linkCostToSwap(lossId, result.swapHash, updatedReq.quoted_prepay_sat!);
       db.prepare(`
         INSERT INTO swap_executions
           (id, swap_request_id, provider, provider_swap_id, status, started_at)

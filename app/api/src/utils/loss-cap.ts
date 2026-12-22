@@ -1,6 +1,15 @@
 import { db } from "../db";
 import { getCapitalPolicy } from "../api/treasury-capital-policy";
-import { deleteRebalanceCost, insertRebalanceCost, type RebalanceCostType } from "../api/treasury-rebalance-costs";
+import {
+  closeLoopOutCost,
+  deleteRebalanceCost,
+  insertRebalanceCost,
+  openLoopOutCosts,
+  type OpenLoopOutCost,
+  type RebalanceCostType,
+} from "../api/treasury-rebalance-costs";
+import { getLndPaymentsSince } from "../lightning/lnd";
+import { loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -78,4 +87,35 @@ const LOOPD_ANSWERED_WITH_AN_ERROR = 2;
  *  Otherwise the swap may be running, so its fees stay counted. */
 export function refundIfNotStarted(costId: number, err: unknown): void {
   if ((err as { code?: unknown } | null)?.code === LOOPD_ANSWERED_WITH_AN_ERROR) deleteRebalanceCost(costId);
+}
+
+/** The one failure loopd reports only after both off-chain payments have ended
+ *  (loopout.go, executeAndFinalize, v0.33). After any other, one may still settle. */
+const FAILED_WITH_PAYMENTS_ENDED = "FAILURE_REASON_OFFCHAIN";
+
+/**
+ * Settle the charge of each treasury Loop Out that loopd reports over, once. The
+ * charge is taken back only when the swap failed at no cost. Otherwise it stays,
+ * or rises to loopd's cost when that is higher.
+ */
+export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
+  for (const cost of openLoopOutCosts()) {
+    const swap = swaps.find((s) => s.id === cost.swap_id);
+    if (!swap || loopSwapMayBeRunning(swap)) continue;
+
+    const ended = swap.state === "FAILED" && swap.failure_reason === FAILED_WITH_PAYMENTS_ENDED;
+    const reported = swap.cost_server + swap.cost_onchain + swap.cost_offchain;
+    if (ended && reported === 0 && !(await prepayWasPaid(cost))) {
+      deleteRebalanceCost(cost.id);
+    } else {
+      closeLoopOutCost(cost.id, ended ? Math.max(cost.fee_paid_sats, reported) : cost.fee_paid_sats);
+    }
+  }
+}
+
+/** loopd leaves a lost prepay out of a failed swap's cost, so LND is asked: has
+ *  it paid this amount since the charge? More payments than one page is a yes. */
+async function prepayWasPaid(cost: OpenLoopOutCost): Promise<boolean> {
+  const { payments, next } = await getLndPaymentsSince(new Date(cost.created_at).toISOString());
+  return next !== undefined || payments.some((p) => p.is_confirmed && p.tokens === cost.prepay_sat);
 }

@@ -43,6 +43,7 @@ const s = vi.hoisted(() => ({
   address: vi.fn(),
   probe: vi.fn(),
   loopdSwaps: [] as any[],
+  payments: [] as any[],
 }));
 
 vi.mock("../api/read", async (importOriginal) => ({
@@ -65,11 +66,13 @@ vi.mock("../lightning/lnd", async (importOriginal) => ({
   getLndChannels: async () => ({ channels: s.channels }),
   createLndChainAddress: s.address,
   probeLoopOutPaymentRoute: s.probe,
+  getLndPaymentsSince: async () => ({ payments: s.payments }),
 }));
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let db: import("better-sqlite3").Database;
 let ENV: typeof import("../config/env").ENV;
+let pollSwapStatuses: typeof import("./swapPoller").pollSwapStatuses;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -78,6 +81,7 @@ beforeAll(async () => {
   runMigrations();
   ({ db } = await import("../db"));
   ({ ENV } = await import("../config/env"));
+  ({ pollSwapStatuses } = await import("./swapPoller"));
 });
 
 const channel = (id: string, capacity: number, local: number) =>
@@ -92,6 +96,7 @@ beforeEach(() => {
   ENV.treasuryMaxDailyLoopOutSat = 100_000_000; // out of the way, but for its own cases
   s.channels = [channel(BIG, 4_000_000, 3_500_000)];
   s.loopdSwaps = [];
+  s.payments = [];
   s.loopOut.mockReset().mockImplementation(async () => ({ swap_hash: `h${++n}`, id: `h${n}`, server_message: "" }));
   s.address.mockReset().mockResolvedValue({ address: OWN_ADDRESS });
   s.probe.mockReset().mockResolvedValue({ routable: true, feeSat: 1 });
@@ -398,5 +403,50 @@ describe("a channel is busy only while loopd may still pay from it", () => {
     inLoopd("FAILED", [BIG], "FAILURE_REASON_OFFCHAIN");
     const r = await post("/api/treasury/rebalance/loop-out/auto", {});
     expect(r.body).toMatchObject({ results: [{ ok: true, channel_id: BIG, amount_sats: 1_500_000 }], skipped: [] });
+  });
+});
+
+describe("a swap that failed after it started, in the loss record", () => {
+  const OFFCHAIN = "FAILURE_REASON_OFFCHAIN";
+  const loopdReports = async (state: string, failure: string | null, cost = 0) => {
+    inLoopd(state, [BIG], failure);
+    Object.assign(s.loopdSwaps[0], { id: `h${n}`, cost_server: cost, cost_onchain: 0, cost_offchain: 0 });
+    await pollSwapStatuses();
+  };
+  const charged = [{ tokens: 250_000, fee_paid_sats: FEES, related_channel: BIG }];
+
+  // Catches: failures that cost nothing stopping every Loop Out for a day.
+  it.each([
+    ["the button", async () => { await expectStarted(250_000, BIG); }],
+    ["the API route", async () => { await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 250_000 }); }],
+  ])("%s: the charge is taken back when loopd reports it failed at no cost", async (_name, start) => {
+    await start();
+    await loopdReports("INITIATED", null); // a poll while it runs settles nothing
+    expect(losses()).toEqual(charged);
+    await loopdReports("FAILED", OFFCHAIN);
+    expect(losses()).toEqual([]);
+  });
+
+  // Catches: the loss cap forgetting sats that left, or still may.
+  it.each<[string, () => Promise<void>]>([
+    ["it is still running", () => loopdReports("INITIATED", null)],
+    ["loopd calls the failure temporary and resumes it", () => loopdReports("FAILED", "FAILURE_REASON_TEMPORARY")],
+    ["its payments may not have ended", () => loopdReports("FAILED", "FAILURE_REASON_TIMEOUT")],
+    ["LND paid the prepay, which loopd leaves out of the cost", async () => {
+      s.payments = [{ tokens: PREPAY, is_confirmed: true }];
+      await loopdReports("FAILED", OFFCHAIN);
+    }],
+    ["it succeeded", () => loopdReports("SUCCESS", null)],
+  ])("the charge stays when %s", async (_name, report) => {
+    await expectStarted(250_000, BIG);
+    await report();
+    expect(losses()).toEqual(charged);
+  });
+
+  it("a higher cost that loopd reports replaces the charge, once", async () => {
+    await expectStarted(250_000, BIG);
+    await loopdReports("FAILED", OFFCHAIN, 30_004);
+    await loopdReports("FAILED", OFFCHAIN, 0);
+    expect(losses()).toEqual([{ ...charged[0], fee_paid_sats: 30_004 }]);
   });
 });

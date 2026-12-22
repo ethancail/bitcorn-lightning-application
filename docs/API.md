@@ -496,8 +496,11 @@ the whole amount, once one of them has a route. The row's `channel_id` is then
 null unless only one passed; the `route_probed` event's `allowed_channel_ids`
 lists them all. One treasury Loop Out starts at a time, whichever
 way it came; a second gets `swap_in_progress`. The fees are recorded once in
-`treasury_rebalance_costs` as the swap starts, and taken back only when loopd
-itself refuses; if loopd does not answer, the swap may be running and they stay.
+`treasury_rebalance_costs` as the swap starts. They are taken back only when
+loopd itself refuses, or later reports the swap failed off-chain at no cost and
+LND shows no prepay paid (loopd leaves a lost prepay out of its cost). A higher
+cost loopd reports for such a failure replaces them. In every other case, a start
+loopd did not answer included, they stay.
 
 **Interrupted initiations.** A quote left `initiating` by a crash or restart
 mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a

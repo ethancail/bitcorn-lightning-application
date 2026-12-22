@@ -27,6 +27,7 @@ import {
   updateRebalanceExecution,
   getRebalanceExecutions,
 } from "../api/treasury-rebalance-executions";
+import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "../swaps/treasuryLoopOutGuards";
@@ -241,6 +242,7 @@ async function startLoopOut(params: {
       sweep_conf_target: confTarget,
     });
 
+    linkCostToSwap(costId, swapResult.swap_hash, quote.prepay_amt_sat);
     updateRebalanceExecution(
       execId,
       "submitted",

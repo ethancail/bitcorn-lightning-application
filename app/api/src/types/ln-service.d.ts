@@ -119,6 +119,11 @@ declare module "ln-service" {
     lnd: any;
   }): Promise<{ invoices: Invoice[] }>;
 
+  export function getPayments(options: {
+    lnd: any;
+    created_after?: string;
+  }): Promise<{ payments: Array<{ is_confirmed: boolean; tokens: number }>; next?: string }>;
+
   export interface Forward {
     created_at: string;
     fee: number;
