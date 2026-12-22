@@ -3550,7 +3550,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .onramp-destination { margin-bottom: 12px; }
 .onramp-destination p { margin: 0 0 8px; }
 .onramp-destination code { display: inline-block; word-break: break-all; }
-.onramp-bitcoin { min-width: 0; }
+/* Its own colour: inside Top Up's red alert these lines are not the error. */
+.onramp-bitcoin { min-width: 0; color: var(--text); }
+.onramp-bitcoin > [role="status"]:not(:empty) { margin-top: 8px; }
 /* In a row of buttons, the open steps take a line of their own. */
 .onramp-bitcoin:not([data-step="idle"]):not([data-step="loading"]) { flex-basis: 100%; }
 .sidebar .onramp-bitcoin { font-size: 0.8125rem; }

@@ -38,7 +38,7 @@ function BuyPanel({ disabled }: { disabled: boolean }) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   const loading = state.kind === "loading";
   // The button to come back to: the one that started this purchase.
-  const last = state.kind === "idle" ? "USDC" : state.asset;
+  const last = state.asset ?? "USDC";
   return (
     <section className="panel ops" id={PANEL_ID} tabIndex={-1} aria-label="Buy USDC">
       <header className="panel-header">

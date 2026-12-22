@@ -1,8 +1,8 @@
 // The two clicks of a Coinbase purchase, shared by every buy button.
 //
 // The first click asks the node for a Coinbase page. The second is a real link
-// the member clicks: a window.open after a wait is outside the click, and
-// Safari blocks it without a word. In between, the page shows where the money
+// the member clicks: a window.open after a wait is outside the click, and a
+// browser may block it without a word. In between, the page shows where the money
 // goes.
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
@@ -23,7 +23,8 @@ const SESSION_USABLE_MS = 4.5 * 60_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 
 export type OnrampState<A extends string, S extends OnrampSession> =
-  | { kind: "idle" }
+  /** `asset` after a cancel: the button to come back to. */
+  | { kind: "idle"; asset?: A }
   | { kind: "loading"; asset: A }
   /** `since` is when the request left, so before Coinbase's 5 minutes began. */
   | { kind: "ready"; asset: A; session: S; since: number }
@@ -81,7 +82,7 @@ export function useOnrampSession<A extends string, S extends OnrampSession>(
 
   const cancel = useCallback(() => {
     moveFocus.current = true;
-    setState({ kind: "idle" });
+    setState((was) => ({ kind: "idle", asset: was.asset }));
   }, []);
 
   const expire = useCallback((asset: A) => {
