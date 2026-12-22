@@ -88,9 +88,9 @@ Each limit outlasts the one inside it: Worker → Coinbase 10 s; node → treasu
 | POST | `/daybreak/editor/publish` | Daybreak CMS publish — same bearer, checked BEFORE the body is read. Body `{ date }`, capped at 32 KiB; `date` must be N or P. `publishEdition`: copies working, else draft, to `daybreak:<date>:published`, overwriting any earlier publish with no mark, time or author. Codes only: 200 `{ date }`; 503 `daybreak_editor_not_configured`; 401 `missing_bearer` / `invalid_bearer`; 413 `body_too_large`; 400 `invalid_json` / `invalid_body` (+ `field`) / `invalid_date`; 422 `not_editable_date`; 409 `nothing_to_publish`; 503 `daybreak_editor_failed` |
 | POST | `/base/onramp-session` | Stablecoin rail — **full-scope**: Coinbase Onramp for the linked wallet. Accepts `{ address, asset }`, `address` a 0x address and `asset` `USDC` or `ETH`, and asks Coinbase for that one asset on `base` only → `{ sessionToken }`. 400 `invalid_json` / `invalid_address` / `invalid_asset`; the same 502 and 503 codes as `POST /`. A separate path from `POST /`, which sells bitcoin only |
 | GET | `/base/contract-info` | Stablecoin rail — public: SettlementRouter address + live state |
-| POST | `/base/contract-state` | Stablecoin rail — payment-scope: allowlisted ABI read wrapper |
-| GET | `/base/balance` | Stablecoin rail — payment-scope: convenience ERC-20 `balanceOf` |
-| POST | `/base/events` | Stablecoin rail — payment-scope: allowlisted `eth_getLogs` wrapper |
+| POST | `/base/contract-state` | Stablecoin rail — **full-scope**: allowlisted ABI read wrapper |
+| GET | `/base/balance` | Stablecoin rail — **full-scope**: convenience ERC-20 `balanceOf` |
+| POST | `/base/events` | Stablecoin rail — **full-scope**: allowlisted `eth_getLogs` wrapper |
 
 ### Secrets (stored in Cloudflare, never in git)
 
