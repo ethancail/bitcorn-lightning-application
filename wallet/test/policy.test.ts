@@ -2,7 +2,7 @@
 // catches: signing or paying for anything that isn't one of the five actions, shown in full
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData, maxUint256, pad, parseAbi, type Address, type Hex } from "viem";
+import { encodeFunctionData, maxUint256, pad, parseAbi, toHex, type Address, type Hex } from "viem";
 import { checkOperation } from "../src/account.ts";
 import { assertChain, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
@@ -59,14 +59,14 @@ test("anything else is refused", () => {
 });
 
 test("the server can only add a price and a sponsor to what the window asked for", () => {
-  const given = { ...build(PAY, ME), nonce: "0x5" as Hex };
+  const given = build(PAY, ME);
   const back = {
-    ...given, signature: "0x" as Hex, paymasterAndData: EVE as Hex,
+    ...given, nonce: "0x5" as Hex, signature: "0x" as Hex, paymasterAndData: EVE as Hex,
     callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1",
   } as const;
   assert.deepEqual(checkOperation(back, given), PAY);
   const swapped = build({ ...PAY, recipient: EVE } as Action, ME).callData;
-  for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: "0x6" as Hex }, { paymasterAndData: "0x" as Hex }]) {
+  for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex }]) {
     assert.throws(() => checkOperation({ ...back, ...change }, given), Failure, JSON.stringify(Object.keys(change)));
   }
 });

@@ -2,12 +2,12 @@
 // member's passkey is one key on it and their recovery (12 words, or a second passkey) is
 // another. No key is ever kept by this page or sent anywhere.
 import {
-  bytesToHex, concatHex, getAddress, hexToBytes, isAddressEqual, pad, size, slice, stringToBytes, toHex,
+  bytesToHex, concatHex, getAddress, hexToBytes, isAddressEqual, pad, size, slice, stringToBytes,
   type Address, type Hex, type LocalAccount, type PublicClient, type Transport,
 } from "viem";
 import { createWebAuthnCredential, getUserOperationHash, toCoinbaseSmartAccount, toWebAuthnAccount, type UserOperation, type WebAuthnAccount } from "viem/account-abstraction";
 import { english, mnemonicToAccount } from "viem/accounts";
-import { ENTRY_POINT, entryPointAbi, walletAbi, type Network } from "./config.ts";
+import { ENTRY_POINT, walletAbi, type Network } from "./config.ts";
 import { Failure } from "./failure.ts";
 import { build, describe, walletAddress, type Action, type PasskeyOnWallet } from "./policy.ts";
 import type { Status, Unsponsored, WireOperation } from "./protocol.ts";
@@ -135,18 +135,19 @@ export interface Prepared { action: Action; op: WireOperation; wallet: Wallet; a
 
 export async function prepare(client: Client, server: Server, wallet: Wallet, wanted: Action): Promise<Prepared> {
   const { initCode, callData } = build(wanted, wallet.address);
-  const nonce = initCode === "0x"
-    ? await client.readContract({ address: ENTRY_POINT, abi: entryPointAbi, functionName: "getNonce", args: [wallet.address, 0n] })
-    : 0n;
   const signature = await (await toAccount(client, wallet)).getStubSignature();
-  const given: Unsponsored = { sender: wallet.address, nonce: toHex(nonce), initCode, callData, signature };
+  const given: Unsponsored = { sender: wallet.address, initCode, callData, signature };
   const op = await server.prepare(given);
   return { action: checkOperation(op, given), op, wallet, at: Date.now() };
 }
 
-/** The last look before signing. The server may only have added the price and the sponsor. */
+/**
+ * The last look before signing. The server may only have added the price, the sponsor and
+ * the place in line (the nonce). A nonce from any other line than the first is refused:
+ * one of them is for operations that are good on every network at once.
+ */
 export function checkOperation(op: WireOperation, given: Omit<Unsponsored, "signature">): Action {
-  const same = isAddressEqual(op.sender, given.sender) && BigInt(op.nonce) === BigInt(given.nonce) && op.initCode === given.initCode && op.callData === given.callData;
+  const same = isAddressEqual(op.sender, given.sender) && BigInt(op.nonce) < 2n ** 64n && op.initCode === given.initCode && op.callData === given.callData;
   if (!same) throw new Failure("bug");
   if (size(op.paymasterAndData) < 20) throw new Failure("sponsor_refused"); // nobody is paying
   return describe(op);

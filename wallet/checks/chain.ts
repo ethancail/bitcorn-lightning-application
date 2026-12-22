@@ -1,0 +1,138 @@
+// The wallet against the real contracts, through the real server, without a browser: a
+// local copy of the test network with a mock sponsor. Also reads the live network once.
+//   node checks/chain.ts        (needs Foundry)
+import { createWalletClient, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
+import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
+import { assertReady, openWithWords, prepare, readOwners, sign, signLink, submit, type Server, type Wallet } from "../src/account.ts";
+import { FACTORY, NETWORK, USDC, usdcAbi } from "../src/config.ts";
+import { asFailure, Failure } from "../src/failure.ts";
+import { assertPossible, readQuote, type MoneyAction } from "../src/money.ts";
+import { build, walletAddress, type Action } from "../src/policy.ts";
+import { clientFor, PUBLIC_RPC, startFork } from "../local/fork.ts";
+import { chainAt } from "../local/serve.ts";
+import { loadSiwe } from "../local/siwe.ts";
+import { gasUsed, startSponsor } from "../local/sponsor.ts";
+import { startWorker } from "../local/worker.ts";
+import { softPasskey } from "./softkey.ts";
+
+const SELLER: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+let failed = 0;
+const show = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail === "" ? "" : `  [${detail}]`}`); };
+const code = (p: Promise<unknown>) => p.then(() => "accepted", (e) => asFailure(e).code);
+
+const starters = Array.from({ length: 3 }, () => privateKeyToAccount(generatePrivateKey()).address);
+const factoryAbi = parseAbi(["function getAddress(bytes[] owners, uint256 nonce) view returns (address)", "function createAccount(bytes[] owners, uint256 nonce) payable returns (address)"]);
+const live = await Promise.all(starters.map((s) => clientFor(PUBLIC_RPC).readContract({ address: FACTORY, abi: factoryAbi, functionName: "getAddress", args: [[pad(s)], 0n] })));
+show("the address we work out ourselves is the live factory's own answer", live.every((a, i) => a === walletAddress(starters[i])));
+
+const fork = await startFork(8756);
+const worker = await startWorker({ chain: chainAt(fork.url), sponsor: await startSponsor(fork.url) });
+try {
+  const { client } = fork;
+  await fork.setFee(25);
+  let visitor = 0;
+  const post = async (path: string, body: unknown) => {
+    const r = await worker.mf.dispatchFetch(`https://wallet.test${path}`, { method: "POST", headers: { origin: "https://wallet.test", "cf-connecting-ip": `203.0.113.${visitor}` }, body: JSON.stringify(body) });
+    const answer = await r.json();
+    if (!r.ok) throw new Failure(answer.error);
+    return answer;
+  };
+  const server: Server = { prepare: (op) => post("/sponsor/prepare", op), send: (op) => post("/sponsor/send", op), status: (hash) => post("/sponsor/status", { hash }) };
+  const run = async (w: Wallet, a: Action) => { const { op, hash } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, hash, 20_000); };
+  const usdc = (a: Address) => client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
+  const pay = (amount: bigint, recipient = SELLER): MoneyAction => ({ kind: "pay", recipient, amount, tradeRef: toHex(1, { size: 32 }) });
+  const withPasskey = async (address: Address, signer = softPasskey()) => ({ address, signer, ownerIndex: Number((await readOwners(client, address))!.find((o) => o.owner === signer.publicKey)?.index ?? 1) }) satisfies Wallet;
+
+  // Words
+  const words = generateMnemonic(english);
+  const starter = mnemonicToAccount(words);
+  const address = walletAddress(starter.address);
+  const key = softPasskey();
+  await run({ address, signer: starter, ownerIndex: 0 }, { kind: "create", starter: starter.address, passkey: key.publicKey, backup: null });
+  const createGas = gasUsed.at(-1);
+  const wallet = await withPasskey(address, key);
+  await assertReady(client, wallet);
+  show("made: on the network at once, with the words and the passkey on it", (await readOwners(client, address))!.length === 2, `gas ${createGas}`);
+  show("a new wallet, its words typed in: opens with nothing else", (await openWithWords(client, `  ${words.toUpperCase()} `)).address === address);
+
+  // Link, by the app's own check
+  const siwe = await loadSiwe();
+  const link = async (w: Wallet) => {
+    const [now, nonce, member, page] = [Date.now(), siwe.newNonce(), `02${"ab".repeat(32)}`, "http://umbrel.local:3200"];
+    const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: 84532, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
+    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedChainId: 84532, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
+    return out.ok ? "accepted" : out.reason;
+  };
+  const stranger: Wallet = { ...wallet, signer: softPasskey() };
+  show("the app's own link check accepts it, and refuses another passkey", (await link(wallet)) === "accepted" && (await link(stranger)) === "signature_invalid");
+
+  // Money
+  await fork.giveUsdc(address, 100_000_000n);
+  const before = await usdc(SELLER);
+  const quote = await readQuote(client, pay(10_000_000n));
+  await run(wallet, pay(10_000_000n));
+  show("paid through the router: the seller got what the window would show", (await usdc(SELLER)) - before === quote.net && quote.net === 9_975_000n && (await usdc(address)) === 90_000_000n, `gas ${gasUsed.at(-1)}`);
+  await run(wallet, { kind: "send", recipient: SELLER, amount: 10_000_000n });
+  show("sent straight to an address, with no fee", (await usdc(SELLER)) - before === quote.net + 10_000_000n, `gas ${gasUsed.at(-1)}`);
+  show("the wallet never held any ETH", (await client.getBalance({ address })) === 0n);
+  const thief = await code(run(stranger, pay(1_000_000n)));
+  show("another passkey can't pay", thief !== "accepted", thief);
+  const [tooMuch, short] = [await code(run(wallet, pay(500_000_000n))), await code(assertPossible(client, address, pay(500_000_000n)))];
+  show("more than it holds: named before asking, and moves nothing if tried anyway", short === "too_little_usdc" && tooMuch === "reverted" && (await usdc(address)) === 80_000_000n, `${short}, ${tooMuch}`);
+  const listed = await code(run(wallet, { kind: "send", recipient: `0x${"de".repeat(20)}`, amount: 1n }));
+  show("a listed address is refused", listed === "recipient_listed", listed);
+
+  // Recovery, twice
+  let latest = wallet;
+  for (const time of ["first", "second"]) {
+    const byWords = await openWithWords(client, words);
+    const fresh = softPasskey();
+    await run(byWords, { kind: "recover", passkey: fresh.publicKey, removed: { index: BigInt(latest.ownerIndex), owner: (latest.signer as typeof key).publicKey } });
+    const renewed = await withPasskey(address, fresh);
+    await assertReady(client, renewed);
+    await run(renewed, pay(1_000_000n));
+    const old = await code(run(latest, pay(1_000_000n)));
+    show(`lost for the ${time} time: the 12 words alone put a new passkey on, and the lost one stops`, old !== "accepted" && (await readOwners(client, address))!.length === 2, `gas ${gasUsed.at(-3)}; old: ${old}`);
+    latest = renewed;
+  }
+  const other = await code(openWithWords(client, generateMnemonic(english)));
+  show("other words open nothing", other === "words_unknown", other);
+
+  // Two passkeys
+  visitor++;
+  const once = privateKeyToAccount(generatePrivateKey());
+  const two = walletAddress(once.address);
+  const [daily, backup] = [softPasskey(), softPasskey()];
+  await run({ address: two, signer: once, ownerIndex: 0 }, { kind: "create", starter: once.address, passkey: daily.publicKey, backup: backup.publicKey });
+  const keys = (await readOwners(client, two))!;
+  show("two passkeys: both on it, and the key it started from is gone", keys.length === 2 && keys.every((k) => [daily, backup].some((x) => x.publicKey === k.owner)), `gas ${gasUsed.at(-1)}`);
+  await fork.giveUsdc(two, 5_000_000n);
+  const replacement = softPasskey();
+  await run(await withPasskey(two, backup), { kind: "recover", passkey: replacement.publicKey, removed: keys.find((k) => k.owner === daily.publicKey)! });
+  await run(await withPasskey(two, replacement), pay(1_000_000n));
+  show("the second passkey replaces the lost one, and the new one pays", (await usdc(two)) === 4_000_000n);
+
+  // Someone else puts our wallet on the network first: harmless, but it has only one key until we finish.
+  const early = privateKeyToAccount(generatePrivateKey());
+  const at = walletAddress(early.address);
+  const [rich] = (await client.request({ method: "eth_accounts" as never })) as Address[];
+  await client.waitForTransactionReceipt({ hash: await createWalletClient({ account: rich, chain: NETWORK.chain, transport: http(fork.url) }).sendTransaction({ to: FACTORY, data: encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(early.address)], 0n] }) }) });
+  const half: Wallet = { address: at, signer: early, ownerIndex: 0 };
+  const notReady = await code(assertReady(client, half));
+  const late = softPasskey();
+  await run(half, { kind: "recover", passkey: late.publicKey, removed: null });
+  await assertReady(client, await withPasskey(at, late));
+  show("a wallet with no way back in can't be used, and setup picks up where it left off", notReady === "recovery_missing", notReady);
+
+  const op = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
+  const most = BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);
+  console.log(`     a payment is counted as ${most} gas, ${(most * BigInt(op.maxFeePerGas)) / 10n ** 9n} gwei at today's price, until its real cost is known`);
+} catch (err) {
+  show("ran to the end", false, err instanceof Error ? `${err.message} ${(err.cause as Error)?.message ?? ""} ${err.stack?.split("\n")[1]}` : err);
+  console.log(worker.logs.join("").slice(-1500));
+} finally {
+  await worker.stop();
+  fork.stop();
+}
+console.log(failed ? `\n${failed} FAILED` : "\nall ok");
+process.exit(failed ? 1 : 0);

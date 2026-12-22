@@ -45,6 +45,11 @@ export const FACTORY: Address = "0xBA5ED110eFDBa3D005bfC882d75358ACBbB85842";
 /** The factory's own initCodeHash(), fixed because the factory can't change. It lets us work out a wallet's address without asking anyone. */
 export const WALLET_CODE_HASH: Hex = "0xa53d9968113cdf38ec78edc985b30bcb1a274ddaa221624c1d15604f70b0761a";
 
+/** What every wallet from that factory looks like on the network: this code, pointing at this contract. */
+export const WALLET_CODE: Hex = "0x363d3d373d3d363d7f360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3";
+export const WALLET_CONTRACT: Address = "0x00000110dCdEdC9581cb5eCB8467282f2926534d";
+export const WALLET_CONTRACT_SLOT: Hex = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+
 export const usdcAbi = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
   "function transfer(address to, uint256 amount) returns (bool)",

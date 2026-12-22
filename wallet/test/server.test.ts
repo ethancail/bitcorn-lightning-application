@@ -2,9 +2,9 @@
 // catches: BitCorn paying for something it shouldn't, more than its limits, or the sponsor's address getting out
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { toHex, type Address, type Hex } from "viem";
+import { pad, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { networkFor } from "../src/config.ts";
+import { networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
 import { LIMITS } from "../server/limits.ts";
 import { readSdnFile, screen, MAX_AGE_MS } from "../server/sanctions-list.ts";
@@ -20,12 +20,19 @@ const ORIGIN = "https://wallet.test";
 let worker: Awaited<ReturnType<typeof startWorker>>;
 let asked: string[] = [];
 let gas = 100_000;
+let baseFee = 5_000_000;
 let say: ((method: string) => unknown) | null = null;
+let nonce = 0;
+let code: Hex = WALLET_CODE;
+let contract: Address = WALLET_CONTRACT;
 
 before(async () => {
   worker = await startWorker({
     listed: [LISTED],
-    chain: async (method) => (method === "eth_getBlockByNumber" ? { baseFeePerGas: toHex(5_000_000) } : method === "eth_chainId" ? "0x14a34" : toHex(1_000_000)),
+    chain: async (method) => ({
+      eth_getBlockByNumber: { baseFeePerGas: toHex(baseFee) }, eth_maxPriorityFeePerGas: toHex(1_000_000), eth_chainId: "0x14a34",
+      eth_getCode: code, eth_getStorageAt: pad(contract), eth_call: toHex(nonce, { size: 32 }),
+    })[method],
     sponsor: async (method) => {
       asked.push(method);
       const said = say?.(method);
@@ -41,7 +48,7 @@ after(() => worker.stop());
 let next = 0;
 /** A different wallet every time. */
 const starter = () => privateKeyToAddress(toHex(++next, { size: 32 }));
-const operation = (action: Action, self: Address) => ({ ...build(action, self), nonce: "0x0", signature: "0x00" });
+const operation = (action: Action, self: Address) => ({ ...build(action, self), signature: "0x00" });
 const making = (s = starter()) => operation({ kind: "create", starter: s, passkey: KEY, backup: null }, walletAddress(s));
 const sending = (from: Address, to: Address = BOB) => operation({ kind: "send", recipient: to, amount: 1n }, from);
 
@@ -60,6 +67,13 @@ test("pays for a wallet's five actions, and asks Coinbase about nothing else", a
     operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"00".repeat(32)}` }, from),
     operation({ kind: "recover", passkey: KEY, removed: null }, from),
   ]) assert.equal(await outcome("/sponsor/prepare", op, { ip: "203.0.113.2" }), "paid");
+  // Any other contract could take our call and burn gas with it.
+  code = "0x6001";
+  assert.equal(await outcome("/sponsor/prepare", sending(from)), "not_allowed");
+  code = WALLET_CODE;
+  contract = BOB;
+  assert.equal(await outcome("/sponsor/prepare", sending(from)), "not_allowed");
+  contract = WALLET_CONTRACT;
   asked = [];
   const op = sending(from);
   for (const bad of [{ ...op, callData: `${op.callData}00` }, { ...op, initCode: making().initCode }]) assert.equal(await outcome("/sponsor/prepare", bad), "not_allowed");
@@ -82,27 +96,45 @@ test("two requests at once can't both take the last new-wallet place from one co
   assert.equal(await outcome("/sponsor/prepare", making(), { ip: "203.0.113.5" }), "paid"); // someone else still can
 });
 
+const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY, removed: null }, from);
+
 test("one wallet can't go past its own day", async () => {
-  const from = walletAddress(starter());
-  const op = operation({ kind: "recover", passkey: KEY, removed: null }, from);
-  const all = await Promise.all(Array.from({ length: LIMITS.perWallet.recover + 2 }, () => outcome("/sponsor/prepare", op, { ip: "203.0.113.6" })));
-  assert.equal(all.filter((x) => x === "paid").length, LIMITS.perWallet.recover);
-  assert.equal(all.filter((x) => x === "limit_wallet").length, 2);
+  const op = recovering(walletAddress(starter()));
+  const all: string[] = [];
+  for (nonce = 0; nonce < LIMITS.perWallet.recover + 1; nonce++) all.push(await outcome("/sponsor/prepare", op, { ip: "203.0.113.6" }));
+  nonce = 0;
+  assert.deepEqual(all, [...Array(LIMITS.perWallet.recover).fill("paid"), "limit_wallet"]);
+});
+
+test("a stranger asking about your wallet can't use up your day", async () => {
+  const victim = walletAddress(starter());
+  for (let i = 0; i < LIMITS.perWallet.recover + 2; i++) assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.20" }), "paid");
+  assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.21" }), "paid");
+});
+
+test("one connection can't ask without end", async () => {
+  const from = { ip: "203.0.113.22" };
+  const op = sending(walletAddress(starter()));
+  const all = await Promise.all(Array.from({ length: LIMITS.requestsPerSource + 2 }, () => outcome("/sponsor/prepare", op, from)));
+  assert.equal(all.filter((x) => x === "limit_source").length, 2);
 });
 
 test("everyone together can't go past the day's total, and one pot can't empty another", async () => {
-  // Each at nearly the most one operation may cost.
-  const perGas = 0.014; // gwei: twice (1.2 x base fee + tip), as the server works it out
-  gas = Math.floor(LIMITS.perOperation / perGas / 5 * 0.95);
-  const cost = Math.ceil(gas * 5 * perGas);
-  const fits = Math.floor((LIMITS.total.create - 10 * 7_000) / cost); // earlier tests used a little
+  // Each at nearly the most one operation may be counted at. 0.014 gwei: the price the server works out from the mock chain.
+  gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.99);
+  baseFee = 5_000_000 * 10; // a dearer day, so it takes tens of wallets and not hundreds
   const all: string[] = [];
-  for (let i = 0; i < fits + 3; i++) all.push(await outcome("/sponsor/prepare", making(), { ip: `198.51.100.${i}` }));
-  assert.ok(all.includes("paid"));
+  while (all.at(-1) !== "limit_total" && all.length < 60) all.push(await outcome("/sponsor/prepare", making(), { ip: `198.51.100.${all.length}` }));
+  const each = Math.ceil(gas * 5 * 0.122);
+  const taken = all.filter((x) => x === "paid").length;
   assert.equal(all.at(-1), "limit_total");
+  assert.ok(taken > 0 && taken * each <= LIMITS.total.create, `${taken} at ${each}`);
   assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.200" }), "paid");
-  gas *= 2;
+  baseFee *= 10;
   assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.201" }), "network_busy");
+  baseFee = 5_000_000;
+  gas *= 2;
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.202" }), "sponsor_refused");
   gas = 100_000;
 });
 
@@ -110,18 +142,18 @@ test("a clear no from Coinbase gives the place back; silence doesn't", async () 
   const from = { ip: "203.0.113.7" };
   const tries = LIMITS.newWalletsPerSource + 1;
   say = (m) => { if (m === "pm_getPaymasterData") throw new RpcError(-32001, "called address not in allowlist"); };
-  for (let i = 0; i < tries; i++) assert.equal(await outcome("/sponsor/prepare", making(), from), "sponsor_refused");
+  for (let i = 0; i < tries; i++) assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), from), "sponsor_refused");
   say = (m) => { if (m === "pm_getPaymasterData") throw new Error("no answer"); };
-  for (let i = 0; i < tries - 1; i++) assert.equal(await outcome("/sponsor/prepare", making(), from), "sponsor_down");
+  for (let i = 0; i < tries - 1; i++) assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), from), "sponsor_down");
   say = null;
-  assert.equal(await outcome("/sponsor/prepare", making(), from), "limit_new_wallets");
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), from), "limit_new_wallets");
 });
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {
   say = (m) => { if (m === "pm_getPaymasterStubData") throw new RpcError(-32001, `bad key ${SPONSOR_KEY}`); };
-  await outcome("/sponsor/prepare", making(), { ip: "203.0.113.8" });
+  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "203.0.113.8" });
   say = (m) => { if (m === "pm_getPaymasterStubData") throw new RpcError(-32001, "gas policy says no"); };
-  await outcome("/sponsor/prepare", making(), { ip: "203.0.113.8" });
+  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "203.0.113.8" });
   say = null;
   await new Promise((r) => setTimeout(r, 200));
   const log = worker.logs.join("");

@@ -1,7 +1,7 @@
 // The server behind the wallet window: the page's own files with strict headers, a
 // read-only way to the chain, and the sponsor relay. The page talks to nothing else.
 import { isAddress, isHex, size, toFunctionSelector } from "viem";
-import { entryPointAbi, NETWORK, routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
+import { NETWORK, routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
 import { No, prepare, send, status, type Services } from "./relay.ts";
 import type { Ledger } from "./ledger.ts";
 import type { Sanctions } from "./sanctions.ts";
@@ -40,7 +40,7 @@ const json = (status: number, body: unknown) =>
 
 /** The only questions the window may ask the chain: the reading functions it knows, by the first four bytes of a call. */
 const READS = new Set(
-  [...usdcAbi, ...routerAbi, ...walletAbi, ...entryPointAbi].filter((f) => f.stateMutability === "view").map((f) => toFunctionSelector(f)),
+  [...usdcAbi, ...routerAbi, ...walletAbi].filter((f) => f.stateMutability === "view").map((f) => toFunctionSelector(f)),
 );
 
 async function chainRead(body: unknown, chain: Services["chain"]): Promise<unknown> {

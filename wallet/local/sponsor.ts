@@ -1,0 +1,46 @@
+// A MOCK of Coinbase's sponsor for the local copy of the chain: the same JSON-RPC calls,
+// answered with a small paymaster contract. It proves our side and the contracts. It
+// proves nothing about Coinbase's own rules, prices or estimates.
+import { createWalletClient, encodeDeployData, http as transport, parseAbi, parseEther, parseEventLogs, toHex, type Address, type Hex } from "viem";
+import { entryPoint06Abi, getUserOperationHash } from "viem/account-abstraction";
+import { ENTRY_POINT, NETWORK } from "../src/config.ts";
+import { clientFor, sponsorBytecode } from "./fork.ts";
+
+const NUMBERS = ["nonce", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas"] as const;
+export type MockSponsor = (method: string, params: any[]) => Promise<unknown>;
+
+export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
+  if (new URL(forkUrl).hostname !== "127.0.0.1") throw new Error("the mock sponsor only runs against a local copy");
+  const client = clientFor(forkUrl);
+  const [executor] = (await client.request({ method: "eth_accounts" as never })) as Address[];
+  const wallet = createWalletClient({ account: executor, chain: NETWORK.chain, transport: transport(forkUrl) });
+  const hash = await wallet.sendTransaction({ data: encodeDeployData({ abi: parseAbi(["constructor() payable"]), bytecode: sponsorBytecode() }), value: parseEther("1") });
+  const paymaster = (await client.waitForTransactionReceipt({ hash })).contractAddress!;
+  const sent = new Map<string, Hex>();
+
+  return async (method, params) => {
+    if (method === "pm_getPaymasterStubData" || method === "pm_getPaymasterData") return { paymasterAndData: paymaster };
+    // Fixed and generous. The real one works these out.
+    if (method === "eth_estimateUserOperationGas") return { preVerificationGas: toHex(80_000), verificationGasLimit: toHex(900_000), callGasLimit: toHex(400_000) };
+    if (method === "eth_sendUserOperation") {
+      const op = { ...params[0], ...Object.fromEntries(NUMBERS.map((f) => [f, BigInt(params[0][f])])) };
+      const userOpHash = getUserOperationHash({ chainId: NETWORK.chain.id, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: op });
+      const { request } = await client.simulateContract({
+        account: executor, address: ENTRY_POINT, abi: entryPoint06Abi, functionName: "handleOps", args: [[op], executor], gas: 5_000_000n,
+      });
+      sent.set(userOpHash, await wallet.writeContract(request));
+      return userOpHash;
+    }
+    if (method === "eth_getUserOperationReceipt") {
+      const tx = sent.get(params[0]);
+      const receipt = tx && (await client.getTransactionReceipt({ hash: tx }).catch(() => null));
+      if (!receipt) return null;
+      const [event] = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs });
+      gasUsed.push(event.args.actualGasUsed);
+      return { success: event.args.success, actualGasCost: toHex(event.args.actualGasCost), receipt: { transactionHash: tx } };
+    }
+    throw new Error(`no ${method}`);
+  };
+}
+/** Gas of each operation, newest last, for the report. */
+export const gasUsed: bigint[] = [];

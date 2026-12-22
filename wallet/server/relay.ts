@@ -2,8 +2,8 @@
 // four things about an operation; everything else, and everything sent to Coinbase, is
 // put together here from what was understood.
 import { getUserOperationHash } from "viem/account-abstraction";
-import { getAddress, isAddress, isHex, size, toHex, type Hex } from "viem";
-import { CHAIN_ID, ENTRY_POINT } from "../src/config.ts";
+import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
+import { CHAIN_ID, ENTRY_POINT, entryPointAbi, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT } from "../src/config.ts";
 import { describe, type Action } from "../src/policy.ts";
 import type { ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Ledger } from "./ledger.ts";
@@ -66,9 +66,23 @@ function refusal(err: unknown, step: string): No {
 
 const big = (x: unknown): bigint => { if (!isHex(x)) throw new Unreachable("not a number"); return BigInt(x); };
 
+/** Rounded up. */
+const inGwei = (wei: bigint): number => Number((wei + 999_999_999n) / 1_000_000_000n);
+
+/** The next nonce of a genuine wallet. Any other contract could take our call and burn gas with it, so it gets nothing. */
+async function nonceOf(sender: Address, s: Services): Promise<Hex> {
+  const [code, contract, nonce] = await Promise.all([
+    s.chain("eth_getCode", [sender, "latest"]), s.chain("eth_getStorageAt", [sender, WALLET_CONTRACT_SLOT, "latest"]),
+    s.chain("eth_call", [{ to: ENTRY_POINT, data: encodeFunctionData({ abi: entryPointAbi, functionName: "getNonce", args: [sender, 0n] }) }, "latest"]),
+  ]);
+  if (code !== WALLET_CODE || !isHex(contract) || size(contract) !== 32 || !isAddressEqual(slice(contract, 12), WALLET_CONTRACT)) throw new No(403, "not_allowed");
+  return toHex(big(nonce));
+}
+
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. */
 export async function prepare(body: unknown, s: Services): Promise<WireOperation> {
-  const given: Unsponsored = fields(body, ["sender", "nonce", "initCode", "callData", "signature"]);
+  const given: Unsponsored = fields(body, ["sender", "initCode", "callData", "signature"]);
+  if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
   const action = allowed(given);
   const purpose = PURPOSE[action.kind];
 
@@ -77,15 +91,17 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
   if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
-  // Price. The same allowance viem makes: the bundler refuses less.
   let op: WireOperation;
   try {
-    const [block, tip] = await Promise.all([s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", [])]);
+    const [block, tip, nonce] = await Promise.all([
+      s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", []),
+      given.initCode === "0x" ? nonceOf(given.sender, s) : "0x0" as Hex,
+    ]);
+    // The same allowance viem makes: the bundler refuses less.
     const priority = big(tip) * 2n;
     const max = (big((block as { baseFeePerGas?: unknown }).baseFeePerGas) * 12n * 2n) / 10n + priority;
     op = {
-      sender: given.sender, nonce: given.nonce, initCode: given.initCode, callData: given.callData, signature: given.signature,
-      callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
+      ...given, nonce, callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
       maxFeePerGas: toHex(max), maxPriorityFeePerGas: toHex(priority), paymasterAndData: "0x",
     };
   } catch (err) {
@@ -106,9 +122,10 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
 
   // The most EntryPoint 0.6 could take from the sponsor for this, rounded up.
   const gasLimit = big(op.callGasLimit) + 3n * big(op.verificationGasLimit) + big(op.preVerificationGas);
-  const gwei = Number((gasLimit * big(op.maxFeePerGas) + 999_999_999n) / 1_000_000_000n);
+  if (gasLimit > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
+  const gwei = inGwei(gasLimit * big(op.maxFeePerGas));
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), purpose, source: s.source, gwei });
+  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: BigInt(op.nonce).toString(), purpose, source: s.source, gwei });
   if ("refused" in claimed) throw new No(429, claimed.refused);
 
   try {
@@ -144,9 +161,11 @@ export async function status(body: unknown, s: Services): Promise<Status> {
   if (!isHex(hash) || size(hash) !== 32) throw new No(400, "bad_request");
   if (!(await s.ledger.isAgreed(hash))) throw new No(403, "not_allowed");
   try {
-    const r = await rpc(s.sponsorUrl, "eth_getUserOperationReceipt", [hash]) as { success?: unknown; receipt?: { transactionHash?: Hex } } | null;
+    const r = await rpc(s.sponsorUrl, "eth_getUserOperationReceipt", [hash]) as { success?: unknown; actualGasCost?: unknown; receipt?: { transactionHash?: Hex } } | null;
     const txHash = r?.receipt?.transactionHash;
-    return isHex(txHash) ? { state: "done", success: r?.success === true, txHash } : { state: "waiting" };
+    if (!isHex(txHash)) return { state: "waiting" };
+    if (isHex(r?.actualGasCost)) await s.ledger.cost(hash, inGwei(BigInt(r.actualGasCost)));
+    return { state: "done", success: r?.success === true, txHash };
   } catch {
     return { state: "waiting" };
   }

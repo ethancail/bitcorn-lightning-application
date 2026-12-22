@@ -80,6 +80,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   // What BitCorn pays for
   limit_wallet: no("This wallet has reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
   limit_new_wallets: no("Too many new wallets were made from this internet connection today.", "Try again tomorrow, or from another connection."),
+  limit_source: no("Too many requests came from this internet connection today.", "Try again tomorrow, or from another connection."),
   limit_total: no("BitCorn has reached the most it pays for in a day.", "Try again in a few hours. If it can't wait, call BitCorn."),
   network_busy: no("The network is unusually expensive right now, so BitCorn is waiting.", later),
   sponsor_off: no("BitCorn isn't paying network fees right now, so the wallet can't send.", "Try again later. Your money is safe in your wallet."),
