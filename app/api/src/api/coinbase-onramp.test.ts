@@ -80,6 +80,15 @@ describe("no token to send: whether the treasury could still give one decides it
     token.refreshLocalToken.mockResolvedValue({ ok: false, ...refresh });
     expect(await openOnrampSession(ORDER)).toMatchObject({ ok: false, failure: { error } });
   });
+
+  it("passing while another call is still asking the treasury, lasting once it has refused", async () => {
+    let answer!: (result: unknown) => void;
+    token.refreshLocalToken.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const first = openOnrampSession(ORDER);
+    expect(await openOnrampSession(ORDER)).toMatchObject({ ok: false, failure: { error: PASSING } });
+    answer({ ok: false, reason: "denied", status: 402 });
+    expect(await first).toMatchObject({ ok: false, failure: { error: "membership_token_missing" } });
+  });
 });
 
 describe("the wait is bounded, and a timeout is a passing problem", () => {

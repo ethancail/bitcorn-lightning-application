@@ -63,14 +63,29 @@ let lastNoTokenRefreshAt = 0;
 // Why the last inline refresh failed; null after one that worked. Kept between
 // calls because of the limit above: the next call may not try again.
 let lastRefreshFailure: Extract<RefreshResult, { ok: false }> | null = null;
+// Inline refreshes still waiting for an answer: until one ends, nothing says the
+// treasury refused this node.
+let refreshesInFlight = 0;
+
+async function refreshInline(): Promise<RefreshResult> {
+  refreshesInFlight++;
+  try {
+    const refresh = await refreshLocalToken();
+    lastRefreshFailure = refresh.ok ? null : refresh;
+    return refresh;
+  } finally {
+    refreshesInFlight--;
+  }
+}
 
 /**
  * For a caller that got a 401: true when the node has no usable token only
  * because the treasury or its own LND didn't answer (a timeout, the network, a
- * 5xx), so a later try can work. False when the treasury refused this node, or
- * there is no treasury URL to ask.
+ * 5xx) or hasn't yet, so a later try can work. False when the treasury refused
+ * this node, or there is no treasury URL to ask.
  */
 export function tokenRefreshMayRecover(): boolean {
+  if (refreshesInFlight > 0) return true;
   const failure = lastRefreshFailure;
   if (!failure || failure.no_treasury_url) return false;
   if (failure.reason !== "denied") return true;
@@ -137,8 +152,7 @@ export async function workerFetch(
       console.log(
         `[workerFetch] no cached token; attempting refresh before ${path}`,
       );
-      const refresh = await refreshLocalToken();
-      lastRefreshFailure = refresh.ok ? null : refresh;
+      const refresh = await refreshInline();
       if (!refresh.ok) {
         console.warn(
           `[workerFetch] inline refresh failed — reason=${refresh.reason}` +
@@ -166,8 +180,7 @@ export async function workerFetch(
       console.log(
         `[workerFetch] 401 ${reason} on ${path}; refreshing token + retrying once`,
       );
-      const refresh = await refreshLocalToken();
-      lastRefreshFailure = refresh.ok ? null : refresh;
+      const refresh = await refreshInline();
       if (refresh.ok) {
         response = await sendOnce();
       } else {
