@@ -526,7 +526,7 @@ function ContactCard({
           />
           <TagEditor tags={editTags} onChange={onEditTagsChange} isTreasury={isTreasury} />
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-primary" onClick={onSaveEdit} disabled={editSaving}>
+            <button className="btn btn-primary" onClick={onSaveEdit} disabled={editSaving || !editName.trim()}>
               {editSaving ? "Saving…" : "Save"}
             </button>
             <button className="btn btn-outline" onClick={onCancelEdit}>

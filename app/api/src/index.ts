@@ -4015,7 +4015,7 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "pubkey is required" }));
           return;
         }
-        if (!name || typeof name !== "string") {
+        if (typeof name !== "string" || !name.trim()) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "name is required" }));
           return;
@@ -4089,8 +4089,13 @@ async function dispatchRequest(
         const params: any[] = [];
 
         if (parsed.name !== undefined) {
+          if (typeof parsed.name !== "string" || !parsed.name.trim()) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "name is required" }));
+            return;
+          }
           sets.push("name = ?");
-          params.push(parsed.name);
+          params.push(parsed.name.trim());
         }
         if (parsed.notes !== undefined) {
           sets.push("notes = ?");
