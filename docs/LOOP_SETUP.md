@@ -138,8 +138,8 @@ forward. That file is authoritative; this table is a copy and can drift.
 | `LOOP_ROUTING_FEE_CAP_PPM` | `10000` | Routing-fee cap (1%), applied separately to the swap payment and the prepay; sent as both routing ceilings, and the pre-initiation route probe refuses a route over it |
 | `LOOP_MINER_FEE_MARGIN_PCT` | `50` | Before initiation, a fresh quote's miner fee above the quoted one plus this % refuses the swap |
 | `LOOP_MIN_REBALANCE_SATS` | `50000` | Minimum swap amount in auto mode |
-| `SWAP_TREASURY_EGRESS_RESERVE_SAT` | `100000` | What the channel a manual treasury Loop Out leaves by must keep |
-| `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | `2000000` | The most the treasury may loop out in 24 hours (ruled 2026-12-22). Never off: unset or empty gives the default, and a malformed value gives **0, not the default**, which refuses every manual swap |
+| `SWAP_TREASURY_EGRESS_RESERVE_SAT` | `100000` | What the channel a treasury Loop Out leaves by must keep |
+| `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | `2000000` | The most the treasury may loop out in 24 hours (ruled 2026-12-22). Never off: unset or empty gives the default, and a malformed value gives **0, not the default**, which refuses every treasury swap |
 | `LOOP_CONF_TARGET` | `6` | On-chain confirmation target, in blocks |
 | `LOOP_SERVER_PUBKEYS` | Lightning Labs mainnet Loop server | Comma-separated pubkeys for the Loop In route-probe preflight, and the Loop Out route probe's fallback when the quote's `swap_payment_dest` finds no route |
 
@@ -228,16 +228,21 @@ keeps its retries.
   over its fees: swap + miner, not the prepay. The check and the record are one
   step (`chargeDailyLoss`, `src/utils/loss-cap.ts`). Auto mode halts the whole
   run when the cap is reached.
-- **The manual button's own limits** (`src/swaps/treasuryLoopOutGuards.ts`): the
-  50% rule below, one running swap per channel, a floor of
+- **The other limits, the same for the button, the two API routes and the
+  scheduler** (`src/swaps/treasuryLoopOutGuards.ts`): the 50% rule below, an
+  active channel, one running swap per channel, a floor of
   `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000 sats) left in the channel, and a
   daily amount limit of `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000 sats).
-  Codes in `docs/API.md`.
+  One treasury Loop Out starts at a time. Codes in `docs/API.md`.
 - **Never swaps more than 50% of a channel's CAPACITY.** Not 50% of local
-  balance — the check is `channel.capacity * 0.5`
-  (`src/lightning/rebalance-loop.ts`).
-- **Auto mode skips channels with an in-flight swap**, so a slow swap cannot be
-  double-issued.
+  balance — the check is `channel.capacity * 0.5`.
+- **A channel with a swap in flight is refused**, so a slow swap cannot be
+  double-issued. loopd says which swaps are running and which channels they may
+  pay from, so a row left open in the database never blocks a channel. A failure
+  loopd calls temporary still counts: it resumes that swap when it restarts.
+- **Auto mode skips a channel that fails a limit** and gives the reason in
+  `skipped`. It swaps a channel down to half full in one go, so one that needs
+  more than the daily amount limit is skipped every time.
 - **Fee ceilings** are bound to the quote, and the pre-initiation checks
   (fee rate, route probe) refuse before any loopd call that moves money — see
   "Fee ceilings, as built" above. They do not bound the on-chain fee once a

@@ -20,7 +20,7 @@ import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
 import { loopCall } from "./loopCallError";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
-import { checkTreasuryLoopOutGuards } from "./treasuryLoopOutGuards";
+import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
 import { chargeDailyLoss, DailyLossCapError, refundIfNotStarted } from "../utils/loss-cap";
 
 // ─── Types ───────────────────────────────────────────────────────────────
@@ -183,24 +183,8 @@ export async function initiateSwap(
   if (req?.role !== "treasury" || req.swap_type !== "loop_out") {
     return startSwap(swapRequestId, destinationAddress, echoed);
   }
-  // One treasury Loop Out starts at a time. Its limits read the channel's
-  // balance and today's totals; two swaps starting together would both read
-  // them before either had moved anything.
-  if (treasuryLoopOutStarting) {
-    throw new SwapRefusalError(
-      "swap_in_progress",
-      "Another Loop Out is being started. Try again when it has."
-    );
-  }
-  treasuryLoopOutStarting = true;
-  try {
-    return await startSwap(swapRequestId, destinationAddress, echoed);
-  } finally {
-    treasuryLoopOutStarting = false;
-  }
+  return oneTreasuryLoopOutAtATime(() => startSwap(swapRequestId, destinationAddress, echoed));
 }
-
-let treasuryLoopOutStarting = false;
 
 async function startSwap(
   swapRequestId: string,

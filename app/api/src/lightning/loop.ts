@@ -431,7 +431,25 @@ export type SwapInfo = {
    *  field 14), e.g. "FAILURE_REASON_OFFCHAIN"; null when loopd gives none
    *  (FAILURE_REASON_NONE, or absent). Drive-mode P1 item 9. */
   failure_reason: string | null;
+  /** The channels a Loop Out may pay from. Empty: any channel. */
+  outgoing_channels: string[];
 };
+
+/** loopd reports these as FAILED but still holds the swap as pending: it
+ *  resumes it (loopdb/swapstate.go, SwapState.IsPending, at v0.33). */
+const FAILED_BUT_PENDING = ["FAILURE_REASON_TEMPORARY", "FAILURE_REASON_INCORRECT_AMOUNT"];
+
+/** Whether loopd may still move sats for this swap. */
+export function loopSwapMayBeRunning(swap: Pick<SwapInfo, "state" | "failure_reason">): boolean {
+  if (swap.state === "FAILED") return FAILED_BUT_PENDING.includes(swap.failure_reason ?? "");
+  return swap.state !== "SUCCESS";
+}
+
+/** The inverse of shortChannelIdToUint64. */
+function uint64ToShortChannelId(id: string): string {
+  const n = BigInt(id);
+  return `${n >> 40n}x${(n >> 16n) & 0xffffffn}x${n & 0xffffn}`;
+}
 
 /** List all Loop swaps (in-flight and completed). */
 export async function listLoopSwaps(): Promise<SwapInfo[]> {
@@ -453,6 +471,7 @@ export async function listLoopSwaps(): Promise<SwapInfo[]> {
       typeof s.failure_reason === "string" && s.failure_reason && s.failure_reason !== "FAILURE_REASON_NONE"
         ? s.failure_reason
         : null,
+    outgoing_channels: (s.outgoing_chan_set || []).map((id: unknown) => uint64ToShortChannelId(String(id))),
   }));
 }
 

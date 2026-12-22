@@ -225,11 +225,11 @@ export const ENV = {
     swapMemberRoutingBufferSat: nonNegativeIntEnv("SWAP_MEMBER_ROUTING_BUFFER_SAT", 50_000),
     // Reserve buffer subtracted from treasury external egress capacity (default: 100,000)
     // Ensures treasury retains minimum outbound on egress channels. 0 is kept.
-    // Also the floor of the treasury's manual Loop Out: what the channel it
+    // Also the floor of every treasury Loop Out: what the channel it
     // leaves by must keep (swaps/treasuryLoopOutGuards.ts).
     swapTreasuryEgressReserveSat: nonNegativeIntEnv("SWAP_TREASURY_EGRESS_RESERVE_SAT", 100_000),
     // The most the treasury may Loop Out in 24 hours, manual and automatic
-    // together, enforced on the manual button. Ethan's ruling, 2026-12-22 (R-114).
+    // together, enforced on both. Ethan's ruling, 2026-12-22 (R-114).
     // Never off: unset gives the default, a malformed value gives 0 (refuses all).
     treasuryMaxDailyLoopOutSat: closedLimitEnv("TREASURY_MAX_DAILY_LOOP_OUT_SAT", 2_000_000),
 

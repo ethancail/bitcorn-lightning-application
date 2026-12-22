@@ -6,7 +6,7 @@
  * Targets "critical" channels (>85% local on treasury side).
  */
 
-import { getLndChannels, createLndChainAddress } from "./lnd";
+import { createLndChainAddress } from "./lnd";
 import {
   isLoopAvailable,
   getLoopOutTerms,
@@ -29,6 +29,8 @@ import {
 } from "../api/treasury-rebalance-executions";
 import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
+import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "../swaps/treasuryLoopOutGuards";
+import { SwapRefusalError, type SwapRefusalCode } from "../swaps/swapRefusal";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -46,14 +48,11 @@ export type LoopOutResult = {
   error?: string;
 };
 
-/** A pre-initiation refusal's own code (loop-fee-ceilings spec §4: "Each
- *  refusal is a distinct error code"). The same names as the member/admin
- *  path's SwapRefusalCode. */
-export type LoopOutRefusalCode = "route_fee_over_cap" | "route_not_found" | "fee_rate_over_quote";
-
 export class LoopOutError extends Error {
-  readonly code?: LoopOutRefusalCode;
-  constructor(message: string, code?: LoopOutRefusalCode) {
+  /** A pre-initiation refusal's own code (loop-fee-ceilings spec §4: "Each
+   *  refusal is a distinct error code"), as on the member/admin path. */
+  readonly code?: SwapRefusalCode;
+  constructor(message: string, code?: SwapRefusalCode) {
     super(message);
     this.name = "LoopOutError";
     this.code = code;
@@ -70,21 +69,21 @@ export function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner
 // ─── Single swap execution ───────────────────────────────────────────────────
 
 /**
- * Every check executeLoopOut runs before money moves, steps 1–6 below. Throws
+ * Every check executeLoopOut runs before money moves, steps 1–5 below. Throws
  * LoopOutError (coded for the pre-initiation refusals) or DailyLossCapError;
  * returns the in-call quote whose components become the ceilings.
  *
  * Shared with the treasury quote preview, so its `acceptable` flag means
  * "execute would not refuse at this moment" (loop-fee-ceilings spec §4, B7).
- * Without a channel_id (the preview's channel is optional) steps 1 and 3 are
- * skipped and the probe is not pinned to a channel.
+ * Without a channel_id (the preview's channel is optional) step 3 asks whether
+ * any channel passes, and the probe is not pinned to a channel.
  *
- * 1. Validate channel exists and is active
- * 2. Check swap amount is within Loop terms
- * 3. Check amount ≤ 50% of local balance
- * 4. Get quote and sanity-check its swap fee
- * 5. Check daily loss cap
- * 6. Fee-rate check and route probe (before any money-moving loopd call)
+ * 1. Check swap amount is within Loop terms
+ * 2. Get quote and sanity-check its swap fee
+ * 3. The treasury's limits, the same ones as the button's
+ *    (swaps/treasuryLoopOutGuards.ts)
+ * 4. Fee-rate check
+ * 5. Route probe (before any money-moving loopd call)
  */
 export async function checkLoopOutPreconditions(params: {
   channel_id?: string;
@@ -96,17 +95,7 @@ export async function checkLoopOutPreconditions(params: {
     throw new LoopOutError("amount_sats must be a positive number");
   }
 
-  // 1. Find channel
-  let channel: any = null;
-  if (channel_id !== undefined) {
-    const { channels } = await getLndChannels();
-    channel = channels.find((c: any) => c.id === channel_id);
-    if (!channel) throw new LoopOutError(`Channel not found: ${channel_id}`);
-    if (!channel.is_active)
-      throw new LoopOutError(`Channel is not active: ${channel_id}`);
-  }
-
-  // 2. Check Loop terms
+  // 1. Check Loop terms
   const terms = await getLoopOutTerms();
   if (amount_sats < terms.min_swap_amount) {
     throw new LoopOutError(
@@ -119,17 +108,7 @@ export async function checkLoopOutPreconditions(params: {
     );
   }
 
-  // 3. Safety: never swap more than 50% of channel capacity
-  if (channel) {
-    const maxSafe = Math.floor(channel.capacity * 0.5);
-    if (amount_sats > maxSafe) {
-      throw new LoopOutError(
-        `Amount ${amount_sats} exceeds 50% of channel capacity (${channel.capacity}). Max: ${maxSafe}`
-      );
-    }
-  }
-
-  // 4. Get quote and sanity-check it. The 15% stays only as this policy
+  // 2. Get quote and sanity-check it. The 15% stays only as this policy
   // sanity check on the quote (F5); the ceilings sent are the quote itself.
   const confTarget = ENV.loopConfTarget;
   const quote = await getLoopOutQuote(amount_sats, confTarget);
@@ -141,10 +120,22 @@ export async function checkLoopOutPreconditions(params: {
     );
   }
 
-  // 5. Daily loss cap
-  assertDailyLossCapNotExceeded(loopOutFeeSats(quote));
+  // 3. The treasury's limits. The loss cap keeps its own error: it halts auto.
+  const verdict = await checkTreasuryLoopOutGuards({
+    swap_type: "loop_out",
+    amount_sat: amount_sats,
+    channel_id: channel_id ?? null,
+    quoted_fee_sat: loopOutFeeSats(quote),
+    quoted_swap_fee_sat: quote.swap_fee_sat,
+    quoted_prepay_sat: quote.prepay_amt_sat,
+    quoted_miner_fee_sat: quote.miner_fee,
+  });
+  if (!verdict.ok) {
+    if (verdict.code === "daily_loss_cap") throw new DailyLossCapError(verdict.reason);
+    throw new LoopOutError(verdict.reason, verdict.code);
+  }
 
-  // 6a. Fee-rate check: a fresh quote's miner fee against this call's quote
+  // 4. Fee-rate check: a fresh quote's miner fee against this call's quote
   // plus the margin. ⚠ CLOSE TO VACUOUS ON PATH C, kept on purpose (B14): the
   // quote it is checked against was taken seconds ago in this same call, so
   // it can only catch a fee spike inside that window. On path C the route
@@ -157,7 +148,7 @@ export async function checkLoopOutPreconditions(params: {
     );
   }
 
-  // 6b. Route probe, over this channel: the quote's swap_payment_dest, then
+  // 5. Route probe, over this channel: the quote's swap_payment_dest, then
   // the configured Loop servers; refuse over the cap or if neither routes.
   const route = await checkLoopOutRoutes({
     swapPaymentDest: quote.swap_payment_dest,
@@ -192,10 +183,12 @@ export async function checkLoopOutPreconditions(params: {
 /**
  * Execute a Loop Out swap through a specific channel.
  *
- * 1–6. checkLoopOutPreconditions (above)
- * 7. Generate on-chain address (this node's own wallet)
- * 8. Charge the fees to the daily loss record, against the cap once more
- * 9. Initiate swap, with ceilings from the step-4 quote
+ * 1–5. checkLoopOutPreconditions (above)
+ * 6. Generate on-chain address (this node's own wallet)
+ * 7. Charge the fees to the daily loss record, against the cap once more
+ * 8. Initiate swap, with ceilings from the step-2 quote
+ *
+ * One treasury Loop Out starts at a time, the button's included.
  *
  * Takes no ceiling overrides and no conf_target: every ceiling comes from the
  * in-call quote, and the sweep targets ENV.loopConfTarget (loop-fee-ceilings
@@ -205,14 +198,26 @@ export async function executeLoopOut(params: {
   channel_id: string;
   amount_sats: number;
 }): Promise<LoopOutResult> {
+  try {
+    return await oneTreasuryLoopOutAtATime(() => startLoopOut(params));
+  } catch (e) {
+    if (e instanceof SwapRefusalError) throw new LoopOutError(e.message, e.code);
+    throw e;
+  }
+}
+
+async function startLoopOut(params: {
+  channel_id: string;
+  amount_sats: number;
+}): Promise<LoopOutResult> {
   const { channel_id, amount_sats } = params;
   const quote = await checkLoopOutPreconditions({ channel_id, amount_sats });
   const confTarget = ENV.loopConfTarget;
 
-  // 7. Generate fresh on-chain address
+  // 6. Generate fresh on-chain address
   const { address } = await createLndChainAddress();
 
-  // 8. Charge the fees, then create the execution record. The charge is the
+  // 7. Charge the fees, then create the execution record. The charge is the
   // quoted cost; monitorLoopSwaps puts the actual one on the execution row.
   const feeSats = loopOutFeeSats(quote);
   const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id);
@@ -303,31 +308,10 @@ export async function autoLoopOutRebalance(): Promise<AutoLoopOutResult> {
   // Get Loop terms once for bounds checking
   const terms = await getLoopOutTerms();
 
-  // Find in-flight Loop Out executions to avoid double-swapping
-  const executions = getRebalanceExecutions(100);
-  const inFlightChannels = new Set(
-    executions
-      .filter(
-        (e) =>
-          e.type === "loop_out" &&
-          (e.status === "requested" || e.status === "submitted")
-      )
-      .map((e) => e.outgoing_channel)
-  );
-
   const results: LoopOutResult[] = [];
   const skipped: Array<{ channel_id: string; reason: string }> = [];
 
   for (const ch of criticalChannels) {
-    // Skip channels with in-flight swaps
-    if (inFlightChannels.has(ch.channel_id)) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: "In-flight Loop Out swap already exists",
-      });
-      continue;
-    }
-
     // Calculate target: push toward 50% local ratio
     const targetLocal = Math.floor(ch.capacity_sats * 0.5);
     const excess = ch.local_sats - targetLocal;
@@ -354,16 +338,7 @@ export async function autoLoopOutRebalance(): Promise<AutoLoopOutResult> {
       continue;
     }
 
-    // Safety: skip if amount exceeds 50% of channel capacity
-    const maxSafe = Math.floor(ch.capacity_sats * 0.5);
-    if (amount > maxSafe) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: `Amount ${amount} exceeds 50% of capacity ${ch.capacity_sats}`,
-      });
-      continue;
-    }
-
+    // executeLoopOut refuses a channel that is busy or fails a limit.
     try {
       const result = await executeLoopOut({
         channel_id: ch.channel_id,

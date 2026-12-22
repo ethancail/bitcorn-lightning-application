@@ -1,30 +1,34 @@
-// The limits on the treasury's manual Loop Out (Ethan's ruling, 2026-12-22):
-// the ones the automatic rebalance has (lightning/rebalance-loop.ts), read from
-// the same settings, plus a floor and a daily amount limit.
+// The limits on every treasury Loop Out (Ethan's rulings, 2026-12-22): the Swap
+// Operations button (swapService.ts), POST /api/treasury/rebalance/loop-out,
+// its /auto twin and the scheduler (all three lightning/rebalance-loop.ts).
 //
 //   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat, in 24 hours. Always on.
 //   daily_loss_cap         capital policy max_daily_loss_sats, over the swap's
 //                          fees (swap + miner; the prepay is principal).
-//   channel_unavailable    the channel is active on this node, as in
-//                          checkLoopOutPreconditions step 1.
-//   swap_in_flight         no other manual swap is running on the channel, as
-//                          autoLoopOutRebalance skips such channels.
-//   channel_half_capacity  at most 50% of the channel's capacity, as in step 3.
+//   channel_unavailable    the channel is active on this node.
+//   swap_in_flight         no other treasury Loop Out is running on the channel.
+//   channel_half_capacity  at most 50% of the channel's capacity.
 //   channel_floor          the channel keeps ENV.swapTreasuryEgressReserveSat.
 //
-// Loop's own terms and the 15% fee check are checkTreasuryLoopOutPolicy's; the
-// fee-rate check and the route probe are initiateSwap's, for every swap.
+// Loop's own terms, the 15% fee check, the fee-rate check and the route probe
+// are each path's own.
 //
-// Reads only. The quote route shows the answer before the operator confirms;
-// initiateSwap enforces it, whichever route the swap came by.
+// checkTreasuryLoopOutGuards only reads. The quote routes show its answer
+// first; both paths enforce it inside oneTreasuryLoopOutAtATime.
 
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getLndChannels } from "../lightning/lnd";
+import { listLoopSwaps, loopSwapMayBeRunning } from "../lightning/loop";
 import { assertDailyLossCapNotExceeded, DailyLossCapError } from "../utils/loss-cap";
 import { ceilingsFor } from "./swapCeilings";
-import type { SwapRefusalCode } from "./swapRefusal";
+import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
 import type { SwapRequest } from "./swapService";
+
+export type TreasuryLoopOut = Pick<
+  SwapRequest,
+  "swap_type" | "amount_sat" | "channel_id" | "quoted_fee_sat" | "quoted_swap_fee_sat" | "quoted_prepay_sat" | "quoted_miner_fee_sat"
+>;
 
 export type TreasuryLoopOutVerdict =
   /** The channels the swap may leave by, fullest first: the chosen one, or
@@ -32,38 +36,53 @@ export type TreasuryLoopOutVerdict =
   | { ok: true; channelIds: string[] }
   | { ok: false; code: SwapRefusalCode; reason: string };
 
+let starting = false;
+
+/**
+ * One treasury Loop Out starts at a time, whichever way it came. The limits
+ * read the channel's balance and today's totals; two swaps starting together
+ * would both read them before either had moved anything. Hold it from before
+ * the check until loopd has answered.
+ */
+export async function oneTreasuryLoopOutAtATime<T>(start: () => Promise<T>): Promise<T> {
+  if (starting) {
+    throw new SwapRefusalError("swap_in_progress", "Another Loop Out is being started. Try again when it has.");
+  }
+  starting = true;
+  try {
+    return await start();
+  } finally {
+    starting = false;
+  }
+}
+
+const DAY_MS = 86_400_000;
+
 const sats = (n: number) => `${n.toLocaleString("en-US")} sats`;
 
-/** Loop Out sats in the last 24 hours, manual and automatic, without this
- *  swap's own row. */
-function loopedOutTodaySat(ownId: string): number {
-  const since = Date.now() - 86_400_000;
-  const manual = db.prepare(`
-    SELECT COALESCE(SUM(amount_sat), 0) AS v FROM swap_requests
-    WHERE role = 'treasury' AND swap_type = 'loop_out' AND created_at >= ? AND id != ?
-      AND status IN ('initiating', 'initiated', 'executing', 'confirming', 'completed')
-  `).get(since, ownId) as { v: number };
-  const automatic = db.prepare(`
-    SELECT COALESCE(SUM(tokens), 0) AS v FROM treasury_rebalance_executions
-    WHERE type = 'loop_out' AND created_at >= ? AND status IN ('requested', 'submitted', 'succeeded')
-  `).get(since) as { v: number };
-  return manual.v + automatic.v;
+/** Loop Out sats in the last 24 hours. Both paths write the loss record once as
+ *  a swap starts (chargeDailyLoss), and it stays when loopd did not answer, so a
+ *  swap that may be running counts. */
+function loopedOutTodaySat(): number {
+  const row = db.prepare(`
+    SELECT COALESCE(SUM(tokens), 0) AS v FROM treasury_rebalance_costs
+    WHERE type = 'loop_out' AND created_at >= ?
+  `).get(Date.now() - DAY_MS) as { v: number };
+  return row.v;
 }
 
-function channelsWithRunningSwap(ownId: string): Set<string> {
-  const rows = db.prepare(`
-    SELECT DISTINCT channel_id FROM swap_requests
-    WHERE role = 'treasury' AND swap_type = 'loop_out' AND channel_id IS NOT NULL AND id != ?
-      AND status IN ('initiated', 'executing', 'confirming')
-  `).all(ownId) as Array<{ channel_id: string }>;
-  return new Set(rows.map((r) => r.channel_id));
+/** The Loop Outs loopd may still pay for. loopd is asked, not our rows: only the
+ *  scheduler, off by default, closes the automatic ones, and a start loopd did
+ *  not answer has no swap id. */
+async function runningLoopOuts() {
+  return (await listLoopSwaps()).filter((swap) => swap.type === "LOOP_OUT" && loopSwapMayBeRunning(swap));
 }
 
-export async function checkTreasuryLoopOutGuards(req: SwapRequest): Promise<TreasuryLoopOutVerdict> {
+export async function checkTreasuryLoopOutGuards(req: TreasuryLoopOut): Promise<TreasuryLoopOutVerdict> {
   const amount = req.amount_sat;
 
   const dailyLimit = ENV.treasuryMaxDailyLoopOutSat;
-  const used = loopedOutTodaySat(req.id);
+  const used = loopedOutTodaySat();
   if (used + amount > dailyLimit) {
     return {
       ok: false,
@@ -87,7 +106,9 @@ export async function checkTreasuryLoopOutGuards(req: SwapRequest): Promise<Trea
   const mostLeaving =
     amount + (c?.max_swap_fee_sat ?? 0) + (c?.max_swap_routing_fee_sat ?? 0) + (c?.max_prepay_routing_fee_sat ?? 0);
   const floor = ENV.swapTreasuryEgressReserveSat;
-  const running = channelsWithRunningSwap(req.id);
+  const swaps = await runningLoopOuts();
+  const isBusy = (id: string) =>
+    swaps.some((swap) => swap.outgoing_channels.length === 0 || swap.outgoing_channels.includes(id));
 
   const { channels } = await getLndChannels();
   const considered = (channels as any[])
@@ -95,7 +116,7 @@ export async function checkTreasuryLoopOutGuards(req: SwapRequest): Promise<Trea
     .map((ch) => {
       const half = Math.floor(ch.capacity * 0.5);
       const aboveFloor = Math.max(0, ch.local_balance - floor - (mostLeaving - amount));
-      const room = running.has(ch.id) ? 0 : Math.min(half, aboveFloor);
+      const room = isBusy(ch.id) ? 0 : Math.min(half, aboveFloor);
       return { id: ch.id as string, local: ch.local_balance as number, half, aboveFloor, room };
     });
   if (considered.length === 0) {
@@ -114,7 +135,7 @@ export async function checkTreasuryLoopOutGuards(req: SwapRequest): Promise<Trea
   // None passes: explain the one that comes closest.
   const best = considered.reduce((a, b) => (b.room > a.room ? b : a));
   const most = `The most channel ${best.id} can send now is ${sats(best.room)}. This swap is ${sats(amount)}.`;
-  if (running.has(best.id)) {
+  if (isBusy(best.id)) {
     return {
       ok: false,
       code: "swap_in_flight",

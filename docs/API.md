@@ -388,19 +388,20 @@ The manual circular rebalance route (`POST /api/treasury/rebalance/circular`) wa
 
 **The preview's `acceptable`** means the manual swap would not be refused at
 that moment: the preview runs the same pre-checks the swap runs before any
-money moves (Loop terms; the channel checks when `channel_id` is given; the
-15% swap-fee sanity check; the daily loss cap; the fee-rate check; the route
-probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
-is one of the refusal codes below, `daily_loss_cap`, or `null` for an
-uncoded check (terms, channel, 15%). Running it costs two loopd quotes and up
-to a few route queries; it moves nothing.
+money moves (Loop terms; the 15% swap-fee sanity check; the treasury's limits;
+the fee-rate check; the route probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
+is one of the refusal codes below, or `null` for an uncoded check (terms, 15%).
+Without a `channel_id` it says whether any channel passes the limits. Running it
+costs two loopd quotes and up to a few route queries; it moves nothing.
 
 **Manual swap body.** Only `channel_id` and `amount_sats` are read. The
 `max_swap_fee_sats`, `max_miner_fee_sats` and `conf_target` body fields were
 dropped (loop-fee-ceilings F6, ruling 1): the ceilings come from the swap's
 own in-call quote and the sweep targets `LOOP_CONF_TARGET` (default 6). A
 coded refusal answers `409 { error: <code>, detail }`; other refusals keep
-`400 { error }`.
+`400 { error }`, and the loss cap `429 { error }`. It obeys the same limits as
+`POST /api/admin/swaps/loop-out` (the table below), from the same code; `/auto`
+and the scheduler do too, and skip a channel that fails one.
 
 ### Loop fee ceilings (swaps)
 
@@ -475,7 +476,9 @@ starts (ruled 2026-12-22). It takes no address: a body that carries
 `destination_address`, even empty, is `400 destination_address_not_accepted`,
 before the confirmation is checked. The member routes `/api/swaps/loop-out` and
 `/api/swaps/loop-out/quote` answer `403 treasury_uses_swap_operations` on the
-treasury node. It also has its own limits (`swaps/treasuryLoopOutGuards.ts`).
+treasury node. Every treasury Loop Out, from the button, the two
+`/api/treasury/rebalance/loop-out` routes or the scheduler, has these limits
+(`swaps/treasuryLoopOutGuards.ts`).
 The quote shows them in `policy_check`; execute answers `409`, starts nothing
 and releases the quote:
 
@@ -484,13 +487,13 @@ and releases the quote:
 | `daily_loss_cap` | Fees (swap + miner, never the prepay) in 24 hours, manual and automatic | capital policy `max_daily_loss_sats` |
 | `channel_floor` | What the channel must keep after the swap and its highest fees | `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000) |
 | `channel_half_capacity` | At most half the channel's size in one swap | the automatic rebalance's 50% |
-| `swap_in_flight` | One manual swap at a time per channel | — |
+| `swap_in_flight` | One swap at a time per channel, manual or automatic, while loopd may still pay from that channel | — |
 | `channel_unavailable` | The channel is active on this node | — |
-| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
+| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic, a start loopd did not answer included | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
 
 With no `channel_id`, the swap is pinned to the fullest channel that passes
-these limits and has a route. One treasury Loop Out starts at a time; a second
-gets `swap_in_progress`. The fees are recorded once in
+these limits and has a route. One treasury Loop Out starts at a time, whichever
+way it came; a second gets `swap_in_progress`. The fees are recorded once in
 `treasury_rebalance_costs` as the swap starts, and taken back only when loopd
 itself refuses; if loopd does not answer, the swap may be running and they stay.
 

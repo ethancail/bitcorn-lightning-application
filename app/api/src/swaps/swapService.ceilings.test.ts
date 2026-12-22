@@ -53,6 +53,11 @@ vi.mock("../lightning/lnd", () => ({
   }),
 }));
 
+vi.mock("../lightning/loop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/loop")>()),
+  listLoopSwaps: async () => [], // no other swap is running
+}));
+
 // The quote's swap_payment_dest, and the configured Loop server (the
 // fallback). Neither is the other.
 const PAYMENT_DEST = "03" + "fb".repeat(32);

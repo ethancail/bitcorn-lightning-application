@@ -4,9 +4,8 @@
 //
 // "Acceptable" means execute would not refuse at that moment, so the flag runs
 // the same pre-checks executeLoopOut runs before any money moves (terms, the
-// 15% sanity check, the daily loss cap, the fee-rate check and the route
-// probe; the channel checks when a channel_id is given). It no longer reads
-// the deleted 20,000-sat miner-fee setting (ruling 12).
+// 15% sanity check, the treasury's limits, the fee-rate check and the route
+// probe). It no longer reads the deleted 20,000-sat miner-fee setting (ruling 12).
 //
 // Driven through the real handleRequest and the real executeLoopOut
 // pre-checks; only loopd and the LND probe/channel reads are replaced.
@@ -50,10 +49,12 @@ vi.mock("./lightning/loop", async (importOriginal) => ({
   isLoopAvailable: async () => ({ available: true }),
   getLoopOutTerms: async () => ({ min_swap_amount: 250_000, max_swap_amount: 5_000_000 }),
   getLoopOutQuote: async () => s.quotes.shift() ?? quote(),
+  listLoopSwaps: async () => [],
 }));
 vi.mock("./lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lightning/lnd")>()),
   probeLoopOutPaymentRoute: s.probe,
+  getLndChannels: async () => ({ channels: [{ id: "1x1x1", is_active: true, capacity: 4_000_000, local_balance: 3_500_000 }] }),
 }));
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;

@@ -24,7 +24,7 @@ const s = vi.hoisted(() => ({ dailyLossSats: 0 }));
 
 vi.mock("./lnd", () => ({
   getLndChannels: vi.fn(async () => ({
-    channels: [{ id: "842391119757312", is_active: true, capacity: 2_000_000 }],
+    channels: [{ id: "842391119757312", is_active: true, capacity: 2_000_000, local_balance: 1_900_000 }],
   })),
   createLndChainAddress: vi.fn(async () => ({ address: "bc1qtestonly" })),
   // The pre-initiation route probe (loop-fee-ceilings), routable and cheap, so
@@ -43,7 +43,7 @@ vi.mock("./loop", () => ({
   })),
   routingFeeCeilingSat: (amountSat: number) => Math.floor(amountSat / 100),
   executeLoopOutSwap: vi.fn(async () => ({ id: "swap-1", swap_hash: "ab", server_message: "" })),
-  listLoopSwaps: vi.fn(),
+  listLoopSwaps: vi.fn(async () => []),
 }));
 vi.mock("../api/treasury-liquidity-health", () => ({ getLiquidityHealth: vi.fn() }));
 vi.mock("../api/treasury-rebalance-executions", () => ({

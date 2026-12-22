@@ -1,8 +1,9 @@
 // guards: money, trust, integrity
-// The treasury's manual Loop Out, POST /api/admin/swaps/loop-out (Ethan's
-// ruling, 2026-12-22): it pays the treasury's own wallet and nothing else, and
-// it obeys the limits the automatic rebalance obeys. One refuse and one permit
-// case per guard; every refusal is checked to have started no swap.
+// The treasury's Loop Outs (Ethan's rulings, 2026-12-22): the button, POST
+// /api/admin/swaps/loop-out, pays the treasury's own wallet and nothing else,
+// and every way in (the button, POST /api/treasury/rebalance/loop-out and its
+// /auto twin) obeys the same limits. One refuse and one permit case per guard;
+// every refusal is checked to have started no swap.
 //
 // Driven through the real handleRequest: the real confirmation gate, handlers,
 // swapService, guards and loss record, on a temp-dir database the real
@@ -41,6 +42,7 @@ const s = vi.hoisted(() => ({
   loopOut: vi.fn(),
   address: vi.fn(),
   probe: vi.fn(),
+  loopdSwaps: [] as any[],
 }));
 
 vi.mock("../api/read", async (importOriginal) => ({
@@ -56,6 +58,7 @@ vi.mock("../lightning/loop", async (importOriginal) => ({
     total_cost_sats: FEES + PREPAY, conf_target: 6, swap_payment_dest: "03" + "fb".repeat(32),
   }),
   executeLoopOutSwap: s.loopOut,
+  listLoopSwaps: async () => s.loopdSwaps,
 }));
 vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
@@ -82,12 +85,13 @@ const channel = (id: string, capacity: number, local: number) =>
 
 let n = 0;
 beforeEach(() => {
-  for (const t of ["swap_requests", "swap_executions", "treasury_rebalance_costs", "treasury_rebalance_executions"]) {
+  for (const t of ["swap_requests", "swap_executions", "treasury_rebalance_costs", "treasury_rebalance_executions", "lnd_channels"]) {
     db.prepare(`DELETE FROM ${t}`).run();
   }
   setLossCap(5_000);
   ENV.treasuryMaxDailyLoopOutSat = 100_000_000; // out of the way, but for its own cases
   s.channels = [channel(BIG, 4_000_000, 3_500_000)];
+  s.loopdSwaps = [];
   s.loopOut.mockReset().mockImplementation(async () => ({ swap_hash: `h${++n}`, id: `h${n}`, server_message: "" }));
   s.address.mockReset().mockResolvedValue({ address: OWN_ADDRESS });
   s.probe.mockReset().mockResolvedValue({ routable: true, feeSat: 1 });
@@ -157,14 +161,15 @@ async function expectStarted(amount: number, channelId?: string) {
   return q;
 }
 
-/** An earlier swap from the manual button. */
-function earlierSwap(status: string, amount: number, channelId: string) {
-  const now = Date.now();
-  db.prepare(`
-    INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, channel_id)
-    VALUES (?, ?, ?, ?, 'treasury', 'loop_out', 'lightning_to_chain', ?, ?, ?)
-  `).run(crypto.randomUUID(), now, now, TREASURY, status, amount, channelId);
-}
+/** What loopd lists for an earlier swap. */
+const inLoopd = (state: string, channels: string[], failure: string | null = null) => {
+  s.loopdSwaps = [{ id: "aa", type: "LOOP_OUT", state, failure_reason: failure, outgoing_channels: channels }];
+};
+
+/** An earlier swap in the loss record, which every start writes, whichever way it came. */
+const alreadyLoopedOut = (amount: number) =>
+  db.prepare("INSERT INTO treasury_rebalance_costs (type, tokens, fee_paid_sats, created_at) VALUES ('loop_out', ?, 0, ?)")
+    .run(amount, Date.now());
 
 describe("where the bitcoin goes", () => {
   it("a request that carries an address is refused by name, and the quote is untouched", async () => {
@@ -265,12 +270,12 @@ describe("the channel's own limits", () => {
   });
 
   it("refuses a second swap from a channel whose last one is still running", async () => {
-    earlierSwap("executing", 250_000, BIG);
+    inLoopd("HTLC_PUBLISHED", [BIG]);
     await expectRefused(250_000, "swap_in_flight", BIG);
   });
 
   it("admits one when the last has finished", async () => {
-    earlierSwap("completed", 250_000, BIG);
+    inLoopd("SUCCESS", [BIG]);
     await expectStarted(250_000, BIG);
   });
 
@@ -292,11 +297,8 @@ describe("the channel's own limits", () => {
 
 describe("the daily amount limit", () => {
   beforeEach(() => {
-    earlierSwap("completed", 500_000, BIG);
-    db.prepare(`
-      INSERT INTO treasury_rebalance_executions (type, tokens, outgoing_channel, incoming_channel, max_fee_sats, status, created_at)
-      VALUES ('loop_out', 300000, 'x', 'x', 0, 'submitted', ?)
-    `).run(Date.now());
+    alreadyLoopedOut(500_000);
+    alreadyLoopedOut(300_000);
   });
 
   it("refuses what goes over it, counting manual and automatic swaps", async () => {
@@ -307,5 +309,81 @@ describe("the daily amount limit", () => {
   it("admits what just fits", async () => {
     ENV.treasuryMaxDailyLoopOutSat = 1_050_000;
     await expectStarted(250_000, BIG);
+  });
+
+  it("counts a start loopd did not answer: that swap may be running", async () => {
+    ENV.treasuryMaxDailyLoopOutSat = 1_250_000;
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 4 }));
+    await execute(await quote(250_000, BIG));
+    s.loopOut.mockClear();
+    await expectRefused(250_000, "daily_amount_limit", BIG);
+  });
+});
+
+// What each case below catches: money leaving by the API route, or by the
+// automatic rebalance, that the button would have refused.
+describe("POST /api/treasury/rebalance/loop-out has the button's limits", () => {
+  const viaApi = (amount: number) =>
+    post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: amount });
+  const leaves = (amount: number) => amount + SWAP_FEE + amount / 100 + PREPAY / 100;
+
+  it.each<[string, number, () => void]>([
+    ["channel_floor", 500_000, () => { s.channels = [channel(BIG, 4_000_000, leaves(500_000) + 100_000 - 1)]; }],
+    ["daily_amount_limit", 250_000, () => { ENV.treasuryMaxDailyLoopOutSat = 249_999; }],
+    ["channel_half_capacity", 2_000_001, () => {}],
+    ["channel_unavailable", 250_000, () => { s.channels[0].is_active = false; }],
+    ["swap_in_flight", 250_000, () => inLoopd("INITIATED", [BIG])],
+  ])("refuses: %s", async (code, amount, arrange) => {
+    arrange();
+    const r = await viaApi(amount);
+    expect(r).toMatchObject({ status: 409, body: { error: code } });
+    expect(s.loopOut).not.toHaveBeenCalled();
+    expect(losses()).toEqual([]);
+  });
+
+  it("admits a swap that just fits every one of them", async () => {
+    s.channels = [channel(BIG, 1_000_000, leaves(500_000) + 100_000)];
+    inLoopd("SUCCESS", [BIG]);
+    alreadyLoopedOut(250_000);
+    ENV.treasuryMaxDailyLoopOutSat = 750_000;
+    expect(await viaApi(500_000)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(s.loopOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts one at a time with the button: the second is refused, not queued", async () => {
+    s.address.mockImplementation(() => new Promise((r) => setTimeout(() => r({ address: OWN_ADDRESS }), 100)));
+    const q = await quote(250_000, BIG);
+    const got = await Promise.all([execute(q), viaApi(250_000)]);
+    expect(got.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(got.find((r) => r.status === 409)!.body.error).toBe("swap_in_progress");
+    expect(s.loopOut).toHaveBeenCalledTimes(1);
+  });
+});
+
+// loopd is asked, not our rows: nothing closes an automatic row while the
+// scheduler is off, and one could block its channel for good.
+describe("a channel is busy only while loopd may still pay from it", () => {
+  it.each<[string, string, string[], string | null]>([
+    ["one of several channels a running swap may use", "INITIATED", [SMALL, BIG], null],
+    ["a running swap that may use any channel", "INITIATED", [], null],
+    ["a failure loopd calls temporary: it resumes the swap", "FAILED", [BIG], "FAILURE_REASON_TEMPORARY"],
+  ])("refused: %s", async (_name, state, channels, failure) => {
+    inLoopd(state, channels, failure);
+    await expectRefused(250_000, "swap_in_flight", BIG);
+  });
+
+  it("the automatic rebalance starts again although an old row was left \"submitted\"", async () => {
+    db.prepare(`
+      INSERT INTO lnd_channels (channel_id, peer_pubkey, capacity_sat, local_balance_sat, remote_balance_sat, active, private, updated_at)
+      VALUES (?, 'peer', 4000000, 3500000, 500000, 1, 0, ?)
+    `).run(BIG, Date.now());
+    db.prepare(`
+      INSERT INTO treasury_rebalance_executions
+        (type, tokens, outgoing_channel, incoming_channel, max_fee_sats, status, payment_hash, created_at)
+      VALUES ('loop_out', 250000, ?, ?, 0, 'submitted', 'aa', ?)
+    `).run(BIG, BIG, Date.now() - 3_600_000);
+    inLoopd("FAILED", [BIG], "FAILURE_REASON_OFFCHAIN");
+    const r = await post("/api/treasury/rebalance/loop-out/auto", {});
+    expect(r.body).toMatchObject({ results: [{ ok: true, channel_id: BIG, amount_sats: 1_500_000 }], skipped: [] });
   });
 });
