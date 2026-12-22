@@ -831,7 +831,7 @@ async function dispatchRequest(
       } catch (err: any) {
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "token_issuance_failed" }));
+        res.end(JSON.stringify({ error: "token_issuance_failed" }));
       }
     });
     return;
@@ -1065,7 +1065,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] status read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "status_read_failed" }));
+      res.end(JSON.stringify({ error: "status_read_failed" }));
     }
     return;
   }
@@ -1192,7 +1192,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "payments_read_failed" }));
+      res.end(JSON.stringify({ error: "payments_read_failed" }));
     }
     return;
   }
