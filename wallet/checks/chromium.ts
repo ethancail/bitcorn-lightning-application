@@ -301,6 +301,26 @@ try {
     // The page that asked must be known
     await tab.goto("about:blank");
     await tab.goto(`${WALLET}/#ask=e30`);
+    // A key that checks nobody: no PIN, no face, no fingerprint.
+    const bare = await browser.newContext();
+    const bareTab = await bare.newPage();
+    watch(bareTab);
+    const bareCdp = await bare.newCDPSession(bareTab);
+    await bareCdp.send("WebAuthn.enable");
+    await bareCdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: false, automaticPresenceSimulation: true } });
+    await bareTab.addInitScript(() => { window.open = () => null; });
+    await open(bareTab, NODE);
+    for (const id of ["#link", "#create", "#backup-device", "#make-passkey"]) await bareTab.click(id);
+    await bareTab.waitForTimeout(2500);
+    show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Now create your passkey");
+
+    // Mainnet, with the switch off
+    await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));
+    await bareTab.goto(WALLET);
+    const mainnet = await problem(bareTab, "wrong network");
+    show("on chain 8453 the window won't open", (await bareTab.locator("main button").count()) === 0, mainnet);
+    await bare.close();
+
     show("same tab with no page to vouch for it: just the member's own wallet screen", (await tab.locator("#asker").innerText()) === "");
   }
 } catch (err) {
