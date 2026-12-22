@@ -94,7 +94,7 @@ describe("D25: one initiation log line with the ceilings sent, amounts only", ()
     await loopOut();
     const lines = initiationLines("LoopOut");
     expect(lines).toHaveLength(1);
-    const payload = lines[0][1];
+    const payload = lines[0][1] as Record<string, number>;
     for (const k of [
       "amt",
       "max_swap_fee",
@@ -114,7 +114,7 @@ describe("D25: one initiation log line with the ceilings sent, amounts only", ()
     await loopIn();
     const lines = initiationLines("LoopIn");
     expect(lines).toHaveLength(1);
-    const payload = lines[0][1];
+    const payload = lines[0][1] as Record<string, number>;
     for (const k of ["amt", "max_swap_fee", "max_miner_fee"]) {
       expect(payload?.[k], k).toBe(Number(sent.LoopIn[k]));
     }

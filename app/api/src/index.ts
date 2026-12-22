@@ -822,23 +822,14 @@ async function dispatchRequest(
           verified,
         );
         const result = await issueTokenForPubkey(verified.verified_pubkey);
-        if (result.kind === "minted") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(
-            nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
-          ));
-        } else {
-          // 402 per spec §6.3 for worker_lapsed / routing_lapsed /
-          // close_due / no_subscription_row. Body carries paid_through
-          // + deposit_address so the member UI can render a uniform
-          // "your subscription needs attention" panel.
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "subscription_not_eligible", ...result.denial }));
-        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(
+          nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
+        ));
       } catch (err: any) {
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "token_issuance_failed" }));
+        res.end(JSON.stringify({ error: "token_issuance_failed" }));
       }
     });
     return;
@@ -1072,7 +1063,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] status read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "status_read_failed" }));
+      res.end(JSON.stringify({ error: "status_read_failed" }));
     }
     return;
   }
@@ -1199,7 +1190,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "payments_read_failed" }));
+      res.end(JSON.stringify({ error: "payments_read_failed" }));
     }
     return;
   }
@@ -3928,7 +3919,9 @@ async function dispatchRequest(
       try {
         const { peers } = await getLndPeers();
         livePeerPubkeys = (peers ?? []).map((p: any) => p.public_key as string);
-      } catch {}
+      } catch (err) {
+        console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
+      }
 
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
@@ -4004,7 +3997,7 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "pubkey is required" }));
           return;
         }
-        if (!name || typeof name !== "string") {
+        if (typeof name !== "string" || !name.trim()) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "name is required" }));
           return;
@@ -4078,8 +4071,13 @@ async function dispatchRequest(
         const params: any[] = [];
 
         if (parsed.name !== undefined) {
+          if (typeof parsed.name !== "string" || !parsed.name.trim()) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "name is required" }));
+            return;
+          }
           sets.push("name = ?");
-          params.push(parsed.name);
+          params.push(parsed.name.trim());
         }
         if (parsed.notes !== undefined) {
           sets.push("notes = ?");

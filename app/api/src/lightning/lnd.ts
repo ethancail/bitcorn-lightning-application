@@ -695,6 +695,10 @@ export async function lndSignMessage(message: string): Promise<string> {
  * Used by the treasury's challenge-auth middleware on
  * `/api/subscription/token` to authenticate the requester. The pubkey
  * the caller claims must equal the pubkey returned by this call.
+ *
+ * ⚠ LND's `valid` flag is ignored on purpose. It is true only when the signer
+ * is in the public graph with active channels, and members are not in it, so
+ * honouring it would refuse every member. `signed_by` alone is the check.
  */
 export async function lndVerifyMessage(
   message: string,

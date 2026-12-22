@@ -354,8 +354,8 @@ const eventsBase = {
     contract: ROUTER,
     from_block: 41_851_566,
     to_block: 41_851_936,
-    logs: [],
-    decode_errors: [],
+    logs: [] as Array<typeof settledLogFixture>,
+    decode_errors: [] as Array<{ tx_hash: string; log_index: string; error: string }>,
     as_of_block_number: 41_852_000,
 };
 

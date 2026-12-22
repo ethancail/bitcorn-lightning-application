@@ -17,7 +17,8 @@ export const ENV = {
     // REQUIRED: compressed public key of the treasury node (33-byte hex, 66 chars).
     // If unset, no node will be identified as treasury and all treasury endpoints
     // will return 403.
-    treasuryPubkey: process.env.TREASURY_PUBKEY || "",
+    // Lowercased here, as LND spells a pubkey, because some readers compare it exactly.
+    treasuryPubkey: (process.env.TREASURY_PUBKEY || "").trim().toLowerCase(),
 
     // --- Rate limits (member payment API) ---
     // Grain transactions can exceed $20k (~30M sats at current prices).

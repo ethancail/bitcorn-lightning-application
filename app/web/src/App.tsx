@@ -5,7 +5,6 @@ import "./styles.css";
 import bitcornLogo from "./assets/bitcorn-logo.svg";
 import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
 import { api, type NodeInfo, type TreasuryFeePolicy, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
-import { API_BASE } from "./config/api";
 import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
 import Wizard from "./pages/Wizard";
@@ -1368,7 +1367,7 @@ function ChannelsPage() {
   useEffect(() => {
     api.getNode().then((n) => setNodeRole(n.node_role)).catch(() => {});
     Promise.all([
-      fetch(`${API_BASE}/api/channels`).then((r) => r.json()),
+      api.getChannels(),
       api.getContacts().catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
@@ -1387,7 +1386,7 @@ function ChannelsPage() {
 
   function refreshChannels() {
     Promise.all([
-      fetch(`${API_BASE}/api/channels`).then((r) => r.json()),
+      api.getChannels(),
       api.getContacts().catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
@@ -2108,13 +2107,7 @@ function ChannelsPage() {
       )}
 
       {/* Treasury: Open Channel panel */}
-      {nodeRole === "treasury" && <TreasuryOpenChannelPanel contacts={contacts} rate={feeRateInfo} onChannelOpened={() => {
-        // Refresh channel list after opening
-        Promise.all([
-          fetch(`${API_BASE}/api/channels`).then((r) => r.json()),
-          api.getContacts().catch(() => [] as Contact[]),
-        ]).then(([ch, ct]) => { setChannels(ch); setContacts(ct); });
-      }} />}
+      {nodeRole === "treasury" && <TreasuryOpenChannelPanel contacts={contacts} rate={feeRateInfo} onChannelOpened={refreshChannels} />}
 
       {/* RecommendedPeersPanel removed — hub-and-spoke model uses intentionally
          unbalanced merchant/farmer lanes; members don't need external peers */}

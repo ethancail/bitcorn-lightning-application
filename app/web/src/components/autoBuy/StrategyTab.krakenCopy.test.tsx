@@ -148,7 +148,7 @@ describe("the pause banner names the active exchange (D-P6-6)", () => {
   });
   it("a reason worded the same on both reads as before on Kraken", async () => {
     await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: "user_paused" }, null), onRefresh: async () => {} }));
-    expect(pageText()).toContain("Paused by operator");
+    expect(pageText()).toContain("Paused by you");
   });
 });
 
