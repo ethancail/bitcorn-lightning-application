@@ -151,7 +151,7 @@ export function bannerFor(
         render: true,
         severity: "info",
         headline: "Welcome to BitCorn — activate your membership",
-        body: `Pay ${amount.text} to unlock Lightning routing.`,
+        body: `Pay ${amount.text} to unlock Auto\u2011Buy, with its Valuation Chart, and Stablecoin settlements.`,
         actionLabel: `Pay ${amount.label}`,
       };
     }

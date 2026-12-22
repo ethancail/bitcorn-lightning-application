@@ -96,7 +96,7 @@ describe("R45 A1: the banner buttons follow the amount rules", () => {
   });
 
   it("with a rate: prepay's body is dollars first, the sats beside them (Q3)", () => {
-    expect(bannerFor(status("prepay"), P, RATE).body).toBe("Pay $30.00 (50,000 sats) to unlock Lightning routing.");
+    expect(bannerFor(status("prepay"), P, RATE).body).toBe("Pay $30.00 (50,000 sats) to unlock Auto\u2011Buy, with its Valuation Chart, and Stablecoin settlements.");
   });
 
   it("no rate: sats, every tier, and no dollar sign anywhere", () => {
@@ -104,7 +104,7 @@ describe("R45 A1: the banner buttons follow the amount rules", () => {
     expect(bannerFor(status("close_due"), P + 61 * DAY, null).actionLabel).toBe("Renew 50,000 sats");
     const prepay = bannerFor(status("prepay"), P, null);
     expect(prepay.actionLabel).toBe("Pay 50,000 sats");
-    expect(prepay.body).toBe("Pay 50,000 sats to unlock Lightning routing.");
+    expect(prepay.body).toBe("Pay 50,000 sats to unlock Auto\u2011Buy, with its Valuation Chart, and Stablecoin settlements.");
     for (const t of ["prepay", "routing_lapsed", "close_due"] as const) {
       const d = bannerFor(status(t), t === "prepay" ? P : P + 31 * DAY, null);
       expect(`${d.body} ${d.actionLabel}`).not.toContain("$");

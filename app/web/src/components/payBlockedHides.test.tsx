@@ -117,7 +117,7 @@ describe("G3 finding 2 — the dashboard tier banner asks for no payment while b
   const TIERS: Array<{ name: string; s: (l: Record<string, unknown>) => any; ask: string; context: string | null; headline: string }> = [
     { name: "pre-pause (current, from P)", s: (l) => status("current", l, { paid_through: NOW - DAY, worker_until: NOW + 9 * DAY }),
       ask: "Renew for 42,000 sats before then to keep them running.", context: null, headline: "Hosted services pause on" },
-    { name: "prepay", s: (l) => status("prepay", l), ask: "Pay 42,000 sats to unlock Lightning routing.", context: null,
+    { name: "prepay", s: (l) => status("prepay", l), ask: "Pay 42,000 sats to unlock Auto\u2011Buy, with its Valuation Chart, and Stablecoin settlements.", context: null,
       headline: "Welcome to BitCorn — activate your membership" },
     { name: "worker_lapsed", s: (l) => status("worker_lapsed", l), ask: "Renew for 42,000 sats to restore.",
       context: "Hosted services are paused; your channel and routing still work.", headline: "Action needed: hosted services lapsed" },
