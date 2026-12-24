@@ -8,8 +8,8 @@ interface Props {
   onDismiss: (id: number) => Promise<void> | void;
 }
 
-// Persistent banner region at the top of the Auto-Buy page (spec §4b),
-// modelled on ValuationInputAlertBanner. Stacks one .alert block per active
+// Persistent banner region at the top of the Auto-Buy page (spec §4b).
+// Stacks one .alert block per active
 // alert (critical-before-warning, newest first via orderActiveAlerts), each
 // with a severity icon, summary copy, scenario context, and a Dismiss button.
 // Reuses the app's .alert.critical / .alert.warning classes so the colour
