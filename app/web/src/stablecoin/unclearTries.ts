@@ -14,12 +14,13 @@
 
 import type { Hex } from "viem";
 import { load, save } from "./browserStore";
-import type { SettlementRow, SyncCursorResponse } from "./client";
+import type { SettlementRow, SettlementsResponse, SyncCursorResponse } from "./client";
 import { PENDING_CHANGED_EVENT } from "./pendingStore";
 import { newTradeRef } from "./tradeRef";
 
 const KEY_PREFIX = "bitcorn:stablecoin:unclear:";
 const MOST = 50;
+const MOST_PAGES = 10;
 /** How long an unclear try is shown whatever the member is doing. One for the
  *  same address and amount is shown however old it is. */
 const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -30,6 +31,8 @@ const RECENT_MS = 24 * 60 * 60 * 1000;
 // 128 s at Base's 2 s a block), looks once a minute (base/sync.ts), and the list
 // is read every 15 s: up to 3 min 23 s when all goes well.
 
+const DEPTH_BLOCKS = 64;
+const BLOCK_MS = 2_000;
 const MINUTE = 60_000;
 /** A look at Base this long after a payment has read its block: the 128 s, and
  *  room for a payment that takes a while to get into a block. */
@@ -103,16 +106,16 @@ function isFor(t: UnclearTry, p: Payment): boolean {
   );
 }
 
-/** The references under which this same payment may have gone. */
-export function refsOf(memberPubkey: string, p: Payment): Hex[] {
+/** The tries under which this same payment may have gone, and none of their references is known to have. */
+export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
   const tries = read(memberPubkey).filter((t) => isFor(t, p));
   const went = new Set(tries.filter((t) => t.sent || t.went).map((t) => t.ref));
-  return tries.map((t) => t.ref).filter((ref) => !went.has(ref));
+  return tries.filter((t) => !went.has(t.ref));
 }
 
 /** This payment's reference: the one it was tried with when that try may have gone, else a new one. */
 export function refFor(memberPubkey: string, p: Payment): Hex {
-  return refsOf(memberPubkey, p)[0] ?? newTradeRef(p.note);
+  return triesOf(memberPubkey, p)[0]?.ref ?? newTradeRef(p.note);
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id. */
@@ -251,31 +254,65 @@ export function holdOn(tries: UnclearTry[], p: Payment, look: number | null, now
   return look !== null && look >= ended + LOOK_HAS_IT_MS ? null : { kind: "node_behind" };
 }
 
+/** The node and Base, as checkEarlier reads them. */
+export interface EarlierReads {
+  cursor: () => Promise<SyncCursorResponse>;
+  /** The newest block on Base. */
+  tip: () => Promise<bigint>;
+  /** The member's list, newest first. */
+  page: (beforeBlock?: number) => Promise<SettlementsResponse>;
+}
+
+/** lastLook(), or earlier when the node's last block says so: after a long stop
+ *  the node counts a look as good that read only part of what it missed. */
+async function lookOf(reads: EarlierReads): Promise<number> {
+  const readAt = Date.now();
+  const cursor = await reads.cursor();
+  // Base not answering here: the node's own word is left.
+  const tip = await reads.tip().catch(() => null);
+  const missed = tip === null ? 0 : Number(tip) - cursor.last_synced_block_number - DEPTH_BLOCKS;
+  return Math.min(lastLook(cursor, readAt), readAt - Math.max(0, missed) * BLOCK_MS);
+}
+
+/** Every reference sent since a day before `since` (the node has another clock). */
+async function refsSince(since: number, reads: EarlierReads): Promise<string[]> {
+  const rows = new Map<string, SettlementRow>();
+  let before: number | undefined;
+  for (let i = 0; i < MOST_PAGES; i++) {
+    const { settlements, next_before_block } = await reads.page(before);
+    for (const row of settlements) rows.set(`${row.tx_hash} ${row.log_index}`, row);
+    const oldest = settlements[settlements.length - 1];
+    if (next_before_block === null || !oldest || oldest.discovered_at < since - RECENT_MS) return sentRefs([...rows.values()]);
+    before = next_before_block + 1; // that block's other rows may be on the next page
+  }
+  throw new Error("The list is too long to read.");
+}
+
 /**
  * An earlier try for this same payment, read afresh: `went`, it is in the list;
- * a Hold, it can't be ruled out yet; null, nothing stands in the way. `kept`: the
- * references (refsOf) when this run began, since the list on the page may have
- * found the payment, and dropped its entry, while an approval was confirming.
+ * a Hold, it can't be ruled out yet; null, nothing stands in the way. `kept`:
+ * triesOf() when this run began, since the list on the page may have found the
+ * payment, and dropped its entry, while an approval was confirming.
  */
 export async function checkEarlier(
   memberPubkey: string,
   p: Payment,
-  kept: readonly Hex[],
-  node: { cursor: () => Promise<SyncCursorResponse>; sentRefs: () => Promise<string[]> },
+  kept: readonly UnclearTry[],
+  reads: EarlierReads,
 ): Promise<{ kind: "went" } | Hold | null> {
   const held = (look: number | null) => holdOn(unclearTries(memberPubkey), p, look);
-  const now = refsOf(memberPubkey, p);
-  if (kept.length === 0 && now.length === 0 && !held(null)) return null;
+  const tries = [...kept, ...triesOf(memberPubkey, p)];
+  if (tries.length === 0 && !held(null)) return null;
   try {
     // The node's last look first: the list read after it is at least as new.
-    const readAt = Date.now();
-    const look = lastLook(await node.cursor(), readAt);
-    const listed = await node.sentRefs();
+    const look = await lookOf(reads);
+    const listed = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
     forgetListed(memberPubkey, listed);
-    return [...kept, ...now].some((ref) => listed.includes(ref)) ? { kind: "went" } : held(look);
+    return tries.some((t) => listed.includes(t.ref)) ? { kind: "went" } : held(look);
   } catch {
     // The node doesn't answer. An entry that is gone may have been found in the list.
-    return held(null) ?? (kept.some((ref) => !now.includes(ref)) ? { kind: "node_behind" } : null);
+    const left = new Set(triesOf(memberPubkey, p).map((t) => t.ref));
+    return held(null) ?? (kept.some((t) => !left.has(t.ref)) ? { kind: "node_behind" } : null);
   }
 }
 

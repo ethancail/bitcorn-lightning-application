@@ -76,9 +76,8 @@ import {
   lastLook,
   putAway,
   refFor,
-  refsOf,
-  sentRefs,
   stoppedWaiting,
+  triesOf,
   tryAsked,
   tryEnded,
   tryToLookFor,
@@ -325,7 +324,7 @@ export default function SettlementForm({
       const client = publicClient!;
       const payment = { recipient: recipientAddress, amountUnits, note: reference };
       const tradeRef = refFor(memberPubkey, payment);
-      const keptRefs = refsOf(memberPubkey, payment);
+      const keptTries = triesOf(memberPubkey, payment);
       let tryId = "";
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
@@ -362,9 +361,10 @@ export default function SettlementForm({
                 amount_units: amountUnits.toString(),
               }),
             checkEarlier: () =>
-              checkEarlier(memberPubkey, payment, keptRefs, {
+              checkEarlier(memberPubkey, payment, keptTries, {
                 cursor: stablecoinApi.getSyncCursor,
-                sentRefs: async () => sentRefs((await stablecoinApi.getSettlements({ limit: 50 })).settlements),
+                tip: () => client.getBlockNumber({ cacheTime: 0 }),
+                page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
               }),
             readUsdcBalance: async () =>
               (await client.readContract({

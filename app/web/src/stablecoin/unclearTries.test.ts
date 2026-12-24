@@ -5,9 +5,9 @@
 // didn't go wiping out an earlier one that may have.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { SyncCursorResponse } from "./client";
+import type { SettlementRow, SyncCursorResponse } from "./client";
 import {
-  checkEarlier, forgetListed, holdOn, lastLook, putAway, refFor, refsOf, stoppedWaiting, tryAsked, tryEnded,
+  checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, putAway, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded,
   tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
@@ -26,11 +26,19 @@ function attempt(p = PAY, end?: TryEnd) {
 const cursor = (over: Partial<SyncCursorResponse> = {}): SyncCursorResponse => ({
   last_synced_block_number: 1, last_synced_at: 1, staleness_seconds: 20, staleness_label: "fresh", ...over,
 });
-/** A node whose list has `listed`. */
-const node = (listed: string[], over: Partial<SyncCursorResponse> = {}) => ({
-  cursor: async () => cursor(over), sentRefs: async () => listed,
+/** A node whose list has `listed`, newest first, `size` rows to a page. */
+const node = (listed: string[], over: Partial<SyncCursorResponse> = {}, size = 50): EarlierReads => ({
+  cursor: async () => cursor(over),
+  tip: async () => 100n,
+  page: async (before = Infinity) => {
+    const rows = listed.map((trade_ref, i) => ({
+      trade_ref, tx_hash: `0x${i}`, log_index: 0, block_number: 1000 - i, direction: "sent", discovered_at: Date.now(),
+    }) as SettlementRow).filter((r) => r.block_number < before);
+    const settlements = rows.slice(0, size);
+    return { settlements, next_before_block: rows.length > size ? settlements[size - 1].block_number : null };
+  },
 });
-const down = { cursor: () => Promise.reject(new Error("down")), sentRefs: async () => [] };
+const down: EarlierReads = { ...node([]), cursor: () => Promise.reject(new Error("down")) };
 
 beforeEach(() => {
   localStorage.clear();
@@ -113,7 +121,7 @@ it("a try the wallet never answered is cleared by the member's word only, not by
   attempt(PAY, "unclear");
   const ref = attempt(); // no answer
   later(30 * MIN);
-  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([]))).toEqual({ kind: "ask" });
+  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([]))).toEqual({ kind: "ask" });
 });
 
 it("one put away isn't held up or shown, but still counts for the words, and is found if it went after all", async () => {
@@ -125,18 +133,30 @@ it("one put away isn't held up or shown, but still counts for the words, and is 
   putAway(ME, asked.ref as `0x${string}`);
   expect(tryToLookFor(unclearTries(ME), PAY)).toBeUndefined();
   expect(unclearTries(ME)).toHaveLength(1);
-  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([]))).toBeNull();
-  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([asked.ref]))).toEqual({ kind: "went" });
+  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([]))).toBeNull();
+  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([asked.ref]))).toEqual({ kind: "went" });
 });
 
 // Catches a second payment asked for after the list on the page found the first.
 it("an earlier try found in the list during a run stops it, also when its entry is already gone", async () => {
   const first = attempt(PAY, "unclear");
-  const kept = refsOf(ME, PAY);
+  const kept = triesOf(ME, PAY);
   forgetListed(ME, [first]); // the list's own refresh
   expect(await checkEarlier(ME, PAY, kept, node([first]))).toEqual({ kind: "went" });
   expect(await checkEarlier(ME, PAY, kept, down)).toEqual({ kind: "node_behind" });
-  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([first]))).toBeNull(); // the next payment
+  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([first]))).toBeNull(); // the next payment
+});
+
+// Catches a payment that is past the first page, or in blocks the node hasn't read, taken for one that didn't go.
+it("a payment further down the list is found, and a node that read only part of what it missed proves nothing", async () => {
+  const first = attempt(PAY, "unclear");
+  later(30 * MIN);
+  const others = Array.from({ length: 7 }, (_, i) => `0x${i}`);
+  const check = (n: EarlierReads) => checkEarlier(ME, PAY, triesOf(ME, PAY), n);
+  expect(await check({ ...node([]), tip: async () => 5_000n })).toEqual({ kind: "node_behind" });
+  expect(await check(node(others, {}, 3))).toBeNull();
+  expect(await check(node(Array(40).fill("0x"), {}, 2))).toEqual({ kind: "node_behind" }); // too long to read
+  expect(await check(node([...others, first], {}, 3))).toEqual({ kind: "went" });
 });
 
 // Catches an open request forgotten because another with its reference was listed.
