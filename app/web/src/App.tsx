@@ -2555,7 +2555,9 @@ function Root() {
 
   return (
     <Routes>
-      <Route path="/setup" element={<Wizard />} />
+      {/* The treasury's setup page. On a member node both its saves are refused,
+          so the address goes to the dashboard, as any unknown one does. */}
+      {status !== "node" && <Route path="/setup" element={<Wizard />} />}
       {status === "treasury_setup" ? (
         <Route path="*" element={<Navigate to="/setup" replace />} />
       ) : status === "treasury" ? (
