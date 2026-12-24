@@ -37,9 +37,6 @@
     "app/api/src/autoBuy/credentials.labels.test.ts": [],
     "app/api/src/autoBuy/credentials.route.test.ts": [],
     "app/api/src/autoBuy/credentials.test.ts": [],
-    "app/api/src/autoBuy/exchangeBoundary.test.ts": [
-      "app/api/src/autoBuy/scheduler.ts"
-    ],
     "app/api/src/autoBuy/krakenClient.test.ts": [
       "app/api/src/autoBuy/krakenClient.ts"
     ],
@@ -150,13 +147,7 @@
     "app/api/src/lightning/bypassSites.test.ts": [
       "app/api/src/**"
     ],
-    "app/api/src/lightning/certExpiry.p2.test.ts": [
-      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
-    ],
     "app/api/src/lightning/certExpiry.test.ts": [
-      "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
-    ],
-    "app/api/src/lightning/certExpiryCheck.test.ts": [
       "app/api/src/lightning/__fixtures__/lnd-tls-a.crt"
     ],
     "app/api/src/lightning/heldCalls.test.ts": [
@@ -230,17 +221,11 @@
       "app/api/src/vitestRunGuards.fixture.test.ts",
       "app/api/vitest.config.ts"
     ],
-    "app/web/src/App.treasuryCapacity.test.tsx": [
-      "app/web/src/App.tsx"
-    ],
     "app/web/src/App.tsx": [
       "app/web/src/assets/bitcorn-logo-light.svg",
       "app/web/src/assets/bitcorn-logo.svg",
       "app/web/src/font.css",
       "app/web/src/styles.css"
-    ],
-    "app/web/src/amberWords.guard.test.ts": [
-      "app/web/src/**"
     ],
     "app/web/src/api/swapExecuteBody.test.ts": [
       "app/web/src/pages/RefillChannel.tsx",
@@ -250,16 +235,6 @@
     "app/web/src/autoBuy/noModelCopy.test.ts": [
       "app/api/src/autoBuy/powerLaw.ts",
       "app/web/src/**"
-    ],
-    "app/web/src/buttonStates.test.ts": [
-      "app/web/src/**"
-    ],
-    "app/web/src/colourContrast.test.ts": [
-      "app/web/src/components/autoBuy/InputsTab.tsx",
-      "app/web/src/components/autoBuy/ValuationTab.tsx",
-      "app/web/src/components/valuation/MonthGrid.tsx",
-      "app/web/src/components/valuation/YearHeatmap.tsx",
-      "app/web/src/styles.css"
     ],
     "app/web/src/components/CornBitcoinChart.tsx": [
       "app/web/src/data/power-law-data.json"
@@ -281,10 +256,6 @@
       "app/web/src/components/membership/membershipDescriptor.ts",
       "app/web/src/components/subscriptionBanner.ts"
     ],
-    "app/web/src/components/actionConfirm/memberSwapError.test.ts": [
-      "app/web/src/pages/RefillChannel.tsx",
-      "app/web/src/pages/WithdrawBitcoin.tsx"
-    ],
     "app/web/src/components/actionConfirm/wiring.test.ts": [
       "app/web/src/App.tsx",
       "app/web/src/components/PayFromNodeModal.tsx",
@@ -295,64 +266,22 @@
       "app/web/src/pages/SwapOperations.tsx",
       "app/web/src/pages/WithdrawBitcoin.tsx"
     ],
-    "app/web/src/components/chartTooltip.test.tsx": [
-      "app/web/src/components/BitcoinPriceGraph.tsx",
-      "app/web/src/components/CornBitcoinChart.tsx",
-      "app/web/src/components/CornMovingAveragesChart.tsx",
-      "app/web/src/components/MovingAveragesChart.tsx",
-      "app/web/src/components/PowerLawChart.tsx"
-    ],
     "app/web/src/components/firstRun/ConnectToHub.activateMembership.test.tsx": [
       "app/web/src/components/firstRun/ConnectToHub.tsx",
       "app/web/src/components/firstRun/connectToHubDescriptor.ts",
       "app/web/src/components/firstRun/useConnectToHub.ts"
     ],
-    "app/web/src/components/priceChartFormat.test.ts": [
-      "app/web/src/components/BitcoinPriceGraph.tsx"
-    ],
-    "app/web/src/confirmInput.test.ts": [
-      "app/web/src/App.tsx",
-      "app/web/src/components/actionConfirm/ActionConfirmModal.tsx",
-      "app/web/src/pages/SwapOperations.tsx"
-    ],
     "app/web/src/controlLabels.test.ts": [
       "app/web/src/**"
     ],
-    "app/web/src/daybreak/daybreakCopy.test.ts": [
-      "app/web/src/components/certExpiryNotice.test.ts"
-    ],
-    "app/web/src/daybreak/noBandTable.test.ts": [
-      "app/web/src/**"
-    ],
-    "app/web/src/daybreakEditor/editorCopy.test.ts": [
-      "app/web/src/components/certExpiryNotice.test.ts",
-      "app/web/src/daybreak/daybreakCopy.test.ts"
-    ],
-    "app/web/src/deadDashboardCss.test.ts": [
-      "app/web/src/**"
-    ],
+    "app/web/src/daybreakEditor/editorCopy.test.ts": [],
     "app/web/src/fonts.guard.test.ts": [
       "app/web/src/**",
       "app/web/index.html"
     ],
-    "app/web/src/identifiers.guard.test.tsx": [
-      "app/web/src/**"
-    ],
-    "app/web/src/inputZoom.test.ts": [
-      "app/web/src/**"
-    ],
     "app/web/src/localCopy.guard.test.tsx": [
       "app/web/src/pages/**",
       "app/web/src/components/withdraw/withdrawDescriptor.ts"
-    ],
-    "app/web/src/logoCrop.test.ts": [
-      "app/web/src/assets/bitcorn-logo-light.svg",
-      "app/web/src/assets/bitcorn-logo.svg"
-    ],
-    "app/web/src/logoTheme.test.ts": [
-      "app/web/src/assets/bitcorn-logo-light.svg",
-      "app/web/src/assets/bitcorn-logo.svg",
-      "app/web/src/styles.css"
     ],
     "app/web/src/noFeePercent.static.test.ts": [
       "app/web/src/**"
@@ -363,15 +292,6 @@
       "app/web/src/pages/AutoBuy.tsx",
       "app/web/src/pages/DaybreakEditor.tsx"
     ],
-    "app/web/src/phoneTables.css.test.ts": [
-      "app/web/src/**"
-    ],
-    "app/web/src/rootSize.test.ts": [
-      "app/web/src/styles.css"
-    ],
-    "app/web/src/sentenceCase.test.ts": [
-      "app/web/src/**"
-    ],
     "app/web/src/styleRules.testutil.ts": [
       "app/web/src/font.css",
       "app/web/src/styles.css"
@@ -380,18 +300,9 @@
       "app/web/src/pages/RefillChannel.tsx",
       "app/web/src/pages/WithdrawBitcoin.tsx"
     ],
-    "app/web/src/testSetup/environmentMatch.test.ts": [
-      "app/web/src/**"
-    ],
     "app/web/src/testSetup/vitestRunGuards.test.ts": [
       "app/web/src/testSetup/vitestRunGuards.fixture.test.ts",
       "app/web/vitest.config.ts"
-    ],
-    "app/web/src/typeFloor.test.ts": [
-      "app/web/src/**"
-    ],
-    "app/web/src/typeShrink.test.ts": [
-      "app/web/src/styles.css"
     ]
   }
 }
