@@ -211,7 +211,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
             <li>Toggle <strong>Allow list</strong> on if it isn't already</li>
             <li>Click <strong>Add address</strong> → asset <strong>Bitcoin (BTC)</strong> → paste the address below → label it (e.g. "BitCorn Lightning Node")</li>
             <li>Confirm with 2FA — Coinbase enforces this in their UI, not ours</li>
-            <li>Wait the activation hold (typically 24–72h) before the first withdrawal can land</li>
+            <li>Wait 48 hours: Coinbase holds a new address that long before it can send to it</li>
           </ol>
           <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
             {qr && <img src={qr} alt="QR code" style={{ width: 160, height: 160, borderRadius: 4, background: "white", padding: 8 }} />}

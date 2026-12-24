@@ -2,7 +2,7 @@
 
 A checklist for wiring up Auto-Buy on a BitCorn Lightning node: on Coinbase (Steps 1–5 below), or on Kraken ([§ Kraken](#kraken)).
 
-**Active work: ~30 minutes.** Two waiting periods land in between: Coinbase's address activation hold (24–72h) and the first sweep after a buy (72h). The hands-on steps fit in one sitting.
+**Active work: ~30 minutes.** Two waiting periods land in between: Coinbase's hold on a new address (48 hours) and the first sweep after a buy (72h). The hands-on steps fit in one sitting.
 
 ## Prerequisites
 
@@ -42,7 +42,7 @@ The address in the BitCorn card has to be on Coinbase's withdrawal allowlist. **
 3. Toggle **Allow list** on if it isn't already.
 4. Click **Add address** → asset **Bitcoin (BTC)** → paste the BitCorn deposit address → label it `BitCorn Lightning Node`.
 5. Confirm with 2FA. Coinbase enforces this — there's no API path around it.
-6. **Coinbase holds new addresses 24–72h before the first withdrawal will succeed.** This activation hold runs in parallel with the rest of setup; nothing else blocks on it.
+6. **Coinbase holds a new address for 48 hours before it can send to it** ([Coinbase's page](https://help.coinbase.com/en/coinbase/managing-my-account/other/address-book-allowlist)). Its **Date added** column shows when the address is ready. This activation hold runs in parallel with the rest of setup; nothing else blocks on it.
 7. Back in BitCorn → click **I've whitelisted this in Coinbase**. Card flips to "Connected & Whitelisted".
 
 ## Step 4 — Configure Strategy
@@ -67,7 +67,7 @@ Click **Save Strategy**.
 
 ## Step 5 — Enable & First Buy
 
-1. **Wait for the activation hold from Step 3.6 to clear** (24–72h). Don't trigger Execute Now before this — the buy will succeed but the eventual sweep at T+72h will be rejected by Coinbase.
+1. **Check that the address was added in Step 3.** Its 48-hour hold ends before the first sweep, which comes 72 hours or more after the buy. If the address isn't on the allowlist, or was added later than that allows, the buy still succeeds but Coinbase rejects the sweep.
 2. Click the **Enable** button in the master control at the top of the DCA Strategy tab.
 3. Click **Execute Now** and confirm. It places your next scheduled buy now, and the schedule restarts from it. It is refused while Auto-Buy is paused, while a tick is running, and while a buy's outcome is being checked.
 4. Watch the Purchase History row walk through the states:
