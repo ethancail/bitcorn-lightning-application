@@ -223,6 +223,9 @@ it("the note is the one the member had last before the payment went, and shows o
   expect(kept()).toBe("corn");
   await ask(4, "c", { note: "" });
   expect(kept()).toBeNull();
+  // Anyone on the member's network can post a note. It takes no payment in doubt off the list.
+  await call("POST", "/api/stablecoin/payments/note", payment(4));
+  expect(await asked()).toEqual([[ref(4), "maybe"]]);
 });
 
 it("a wallet linked on another network counts as not linked, wherever its address could be used", async () => {

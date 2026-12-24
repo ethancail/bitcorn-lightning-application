@@ -68,10 +68,11 @@ it("no token: only the treasury's own no is about the member", async () => {
   expect(await why()).toBe("unreachable");
 });
 
-it("a key that refuses every token costs the treasury one new token, not one for each ask", async () => {
+it("a key that refuses every token costs the treasury one new token, and the log one line, not one for each ask", async () => {
   server(401, "bad_signature");
   for (let i = 0; i < 20; i++) await why();
   expect(token.refreshLocalToken).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(console.error)).toHaveBeenCalledTimes(1); // nor does it fill the log
   // Later the treasury may have a new key of its own: then a new token helps.
   vi.setSystemTime(Date.now() + 11 * 60_000);
   await why();

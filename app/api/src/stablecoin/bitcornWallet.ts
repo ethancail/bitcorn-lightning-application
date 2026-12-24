@@ -154,11 +154,17 @@ async function getTicket(url: string, wallet: string | null): Promise<TicketResp
     if (res.status === 429) return { ticket: null, why: "limit" };
     // The treasury gave this node a token, and the wallet's server can't read it. That is BitCorn's to put right.
     if (body?.error === "service_unconfigured" || (res.status === 401 && typeof body?.error === "string" && NOT_READ.has(body.error) && !tokenRefreshMayRecover())) {
-        console.error(`[bitcorn-wallet] the wallet's server can't check this node's membership token (${res.status} ${body.error}): its SUBSCRIPTION_PUBLIC_KEY is missing or wrong. BitCorn has to fix that; the membership is not the problem`);
+        if (Date.now() - toldOfKeyAt > LOG_AGAIN_MS) {
+            toldOfKeyAt = Date.now();
+            console.error(`[bitcorn-wallet] the wallet's server can't check this node's membership token (${res.status} ${body.error}): its SUBSCRIPTION_PUBLIC_KEY is missing or wrong. BitCorn has to fix that; the membership is not the problem`);
+        }
         return { ticket: null, why: "not_set_up" };
     }
     return { ticket: null, why: "unreachable" };
 }
+/** When that was last logged: anything on the member's network can ask again and again. */
+const LOG_AGAIN_MS = 10 * 60_000;
+let toldOfKeyAt = 0;
 /** What the wallet's server says about a token of the treasury's own when it has the wrong key. */
 const NOT_READ = new Set(["bad_signature", "malformed", "bad_issuer", "bad_subject"]);
 
