@@ -756,18 +756,15 @@ const inSafari: typeof attacks = {
     const { said, asks } = await s.reload();
     x.show("not asked again, and told that it went", !asks && said.includes("already sent") && x.w.moved.length === 1, said);
   },
-  "r4 safari cancelled, then back to the page": async (x) => {
+  "r4 safari cancelled, then the page is loaded again": async (x) => {
     const s = await x.safari();
     for (const what of [x.PAY(8), x.PAY(0, { type: "send", tradeRef: undefined })]) {
       await s.ask(what);
-      x.w.nodeTakes = 0;
-      await s.p.click("#cancel");
-      await s.p.waitForURL(s.node);
-      await s.p.goBack({ waitUntil: "commit" });
-      await sleep(1500);
-      // The same request is posted once more. The node has heard that nothing was sent.
-      if (await x.there(s.p, "#approve")) await s.approve();
-      x.show(`a ${what.type}: the node was told nothing went, and nothing does`, x.w.moved.length === 0, `${x.w.moved.length} moved / ${await x.screen(s.p)}`);
+      // The answer is on its way to a node that is slow, so the wallet's page is still there to be loaded again: the same request, once more.
+      await s.p.evaluate(() => { setTimeout(() => document.querySelector<HTMLElement>("#cancel button, #cancel")!.click(), 50); });
+      await sleep(1000);
+      const { said, asks } = await s.reload();
+      x.show(`a ${what.type}: the node hears that nothing was sent, so it isn't asked for again`, !asks && said.includes("already cancelled") && x.w.moved.length === 0, said);
     }
     await s.ask(x.PAY(8));
     await s.approve();
