@@ -399,10 +399,12 @@ export default function RefillChannel() {
       setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
-      const msg = e.message ?? "";
-      if (msg.includes("loop_unavailable")) {
+      // The policy check's refusals share one error, policy_violation, and name
+      // the cause in the body's `code`. Only a missing route is the treasury's.
+      const cause = e.code === "policy_violation" ? e.body?.code : e.code;
+      if (cause === "loop_unavailable") {
         setWarning("Loop service is temporarily unavailable. Try again in a few minutes.");
-      } else if (msg.includes("route_unavailable") || e.status === 503) {
+      } else if (cause === "route_unavailable") {
         setWarning(`Treasury has no inbound capacity for ${amount.toLocaleString()} sats right now. Try a smaller amount or check back shortly.`);
       } else {
         setError(memberSwapErrorText(e, "Failed to get quote"));
