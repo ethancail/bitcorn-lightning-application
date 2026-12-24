@@ -244,7 +244,7 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 | **Settings (`SettingsPage` in App.tsx)** | v1.9.40-43 made it compact, which packed everything in — now feels dense. Clear winner for polish. |
 | `Contacts.tsx` (638 lines) | Table-heavy; inline editing needs visual separation from display rows. |
 | `Peers.tsx` | Treasury-only; "recommended peers" cards could be more informative. |
-| `Wizard.tsx` | Onboarding; first-run experience, matters for new members. Feels dated. |
+| `Wizard.tsx` | Treasury-only first-run setup; members never see it. Feels dated. |
 | `DepositBitcoin.tsx` | Simple but QR + address layout is cramped. |
 | **Channels page (defined in App.tsx as `ChannelsPage`)** | Lane tables got column-alignment fixes in v1.9.31-32 but still a lot of information density. |
 | **Liquidity page (`LiquidityPage`)** | v1.9.35 reduced it to just the network graph, which is great, but the graph itself could use tooltips/legend polish. |
@@ -254,7 +254,7 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 ## Suggested attack order (highest impact first)
 
 1. **Settings** — operators see it on every install, high frequency, currently dense.
-2. **Wizard / onboarding** — first impression, gates new member adoption.
+2. **Wizard (treasury first-run setup)** — a new treasury operator's first impression; members go straight to their dashboard.
 3. **Dashboard (treasury + member)** — daily-use pages, subtle polish compounds.
 4. **Channels page** — lane tables are the operator's main read of node state.
 5. **Contacts** — frequent for anyone using the address book.
