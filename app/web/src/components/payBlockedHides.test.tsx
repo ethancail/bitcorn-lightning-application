@@ -354,7 +354,7 @@ describe("G3 extension — the Settings panel invites no payment from another wa
       ask: "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address above for receiving your first payment.",
       blockedText: "Activates on first payment" },
   ];
-  const ANY = /wallet you already have|to start it\.|address below for receiving your first payment/;
+  const ANY = /wallet you already have|to start it\.|address (above|below) for receiving your first payment/;
   const button = () => host.querySelector(".membership-button") as HTMLButtonElement | null;
 
   it("each site is absent under unsigned and S6, and present under verified and unrefused", async () => {
