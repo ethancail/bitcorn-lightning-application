@@ -784,11 +784,9 @@ In the Polar UI:
 2. Click the **+** in the network sidebar to add a new node. Choose **LND** (NOT Terminal/litd — Polar's pure LND nodes are what we use; matches the production role's image).
 3. Name it `External-Peer-1`.
 4. Restart the network. Wait for green status on all five nodes (the existing four plus the new one).
-5. Click `External-Peer-1` → Connect tab. Capture:
-   - **Pubkey** (66-char hex) → goes into `EXTERNAL_PEER_PUBKEY`
-   - **gRPC** port (e.g. `127.0.0.1:10007`) → goes into `EXTERNAL_PEER_LND_GRPC`
+5. Click `External-Peer-1` → Connect tab. Capture the **pubkey** (66-char hex): Step C tags it, and it goes into `LOOP_SERVER_PUBKEYS` in Step E.
 
-Polar appends a numeric suffix and creates the LND data directory at `~/.polar/networks/<id>/volumes/lnd/External-Peer-1/` — that path goes into `EXTERNAL_PEER_LND_DIR`.
+Polar creates the LND data directory at `~/.polar/networks/<id>/volumes/lnd/External-Peer-1/`.
 
 ### Step B: Open and fund the Treasury↔External-Peer-1 channel
 
@@ -851,28 +849,9 @@ You also need to be in the `docker` group to run the loopserver container — `s
 
 ### Step E: Configure `.env.dev.*` with the Loop layer vars
 
-Add the new env vars to each of the three `.env.dev.*` files. Per-role values:
-
-```bash
-# In .env.dev.treasury / .env.dev.member-a / .env.dev.member-b — same in all three:
-LOOPSERVER_HOST=localhost:11009
-EXTERNAL_PEER_PUBKEY=<from-Step-A>
-EXTERNAL_PEER_LND_GRPC=127.0.0.1:<port-from-Step-A>
-EXTERNAL_PEER_LND_DIR=/home/<you>/.polar/networks/<id>/volumes/lnd/External-Peer-1
-
-# Per-role (different value in each .env.dev.*):
-LOOPD_DIR_TREASURY=/home/<you>/.bitcorn-dev/treasury/loopd
-LOOPD_DIR_MEMBER_A=/home/<you>/.bitcorn-dev/member-a/loopd
-LOOPD_DIR_MEMBER_B=/home/<you>/.bitcorn-dev/member-b/loopd
-
-LOOPD_RPC_TREASURY=11010
-LOOPD_RPC_MEMBER_A=11020
-LOOPD_RPC_MEMBER_B=11030
-```
-
 Create the three loopd data directories: `mkdir -p ~/.bitcorn-dev/{treasury,member-a,member-b}/loopd`.
 
-You also need to wire each role's API process to its corresponding loopd. Add these to each `.env.dev.*` file with role-specific values:
+Then wire each role's API process to its corresponding loopd. Add these to each `.env.dev.*` file with role-specific values:
 
 `.env.dev.treasury`:
 ```bash
