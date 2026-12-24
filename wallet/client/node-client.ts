@@ -1,5 +1,5 @@
-// The node page's side of the conversation with the wallet window. Part 2 uses this from
-// the app; local/node-page uses it now. The page is plain HTTP, so nothing here needs what
+// The node page's side of the conversation with the wallet window. The app has a
+// copy of this file (README.md); local/node-page uses it from here. The page is plain HTTP, so nothing here needs what
 // browsers keep for secure pages (crypto.subtle, crypto.randomUUID, the clipboard).
 //
 // A phone goes to the wallet in the same tab and comes back; a computer opens a window.

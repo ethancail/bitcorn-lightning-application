@@ -53,6 +53,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/stablecoin/handlers.ts` | Stablecoin rail: member-facing `/api/stablecoin/*` route handlers (spec §8) |
 | `src/stablecoin/siwe.ts` | SIWE (EIP-4361) message build + verification for wallet registration (EOA + ERC-1271 smart wallet) |
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
+| `src/stablecoin/bitcornWallet.ts` | The BitCorn wallet's side of the node: whether it is on, the ticket for its page, the payments asked of it and the member's notes |
 | `src/stablecoin/staleness.ts` | Rail-specific staleness thresholds for the UI banner |
 | `src/stablecoin/sanctions.ts` | OFAC's sanctions list: the 6-hourly read, the last good copy, and the check behind `/api/stablecoin/screen` and the wallet challenge |
 | `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, balance + governance-state caching (spec §7) |
@@ -138,7 +139,12 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/pendingStore.ts` | Pending-settlement localStorage adapter (frontend-only Pending state) |
 | `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs |
 | `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time; the sanctions check, funds and the contract's limits (read from Base) before any wallet prompt; no settle whose estimate reverts; Cancel and a time limit on each wallet prompt; a late settle hash still recorded. A wallet with 0 ETH pays only by the one request, only with MetaMask (which takes its fee in USDC), with 0.25 USDC spare, and only after the page showed that fee |
-| `app/web/src/stablecoin/useSettle.ts` | The send wired to the member's wallet: supplies settleFlow's calls and says what is happening. With `components/ApproveInWallet.tsx`, the part another way of approving would replace |
+| `app/web/src/stablecoin/useSettle.ts` | The send wired to the member's wallet: supplies settleFlow's calls and says what is happening. With `components/ApproveInWallet.tsx`, MetaMask's way of approving |
+| `app/web/src/stablecoin/useBitcornWallet.ts` | The BitCorn wallet wired to the page, null where it is off: the one client for its window, what was last asked of it, and the payments that may have been sent |
+| `app/web/src/stablecoin/walletTrips.ts` | What may be said after the wallet's answer or its silence: only its own word makes a payment unsent, and anything unclear is looked for on the chain first |
+| `app/web/src/stablecoin/useBitcornSettle.ts` | The send form's other way to pay (`Sender` in `useSettle.ts`): the checks when the check screen opens, then the wallet, straight from the tap |
+| `app/web/src/stablecoin/tradeRef.ts` | A random reference for each payment, and finding a payment on the chain by it |
+| `app/web/src/bitcorn-wallet/` | A copy of the wallet's own client (`wallet/client`, `wallet/src`), held to it byte for byte by `copy.test.ts`. Never edit it here |
 | `app/web/src/stablecoin/usePayments.ts` | Settled payments from the node, plus the ones on their way from this browser (reconciled, and checked every 30 s for a revert) |
 | `app/web/src/stablecoin/payments.ts` | What the page works out from them: people this wallet has paid (only payments it sent), what is on its way, a new member's next step |
 | `app/web/src/stablecoin/useConnectLinked.ts`, `metaMask.ts` | Connecting the linked wallet in this browser without a new signature; which connector is MetaMask |
@@ -148,7 +154,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/config/support.ts` | `SUPPORT_EMAIL`, the one support destination |
 | `app/web/src/stablecoin/walletChain.ts` | The wallet's real network and the switch before the link's challenge and the send's first write |
 | `app/web/src/stablecoin/revertClassifier.ts` | Maps `settle()` revert reasons to readable errors on the receipt-poll path |
-| `app/web/src/stablecoin/components/` | Rail UI: linking a wallet (`LinkWalletStep.tsx`, the first step another wallet would replace), the numbered start (`GettingStarted.tsx`), Send with its check screen (`SettlementForm.tsx`), `PaymentsList.tsx`, `GetPaid.tsx`, Add USDC through Coinbase (`BuyOnBase.tsx`), Manage and the fee details (`WalletLines.tsx`), stale/offline notices, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
+| `app/web/src/stablecoin/components/` | Rail UI: linking a wallet (`LinkWalletStep.tsx` is MetaMask's; `BitcornWalletStep.tsx` puts the BitCorn wallet first where it is on), the numbered start (`GettingStarted.tsx`), Send with its check screen (`SettlementForm.tsx`), what the BitCorn wallet was asked and what became of it (`WalletTripPanel.tsx`), USDC straight out of it (`SendOut.tsx`), `PaymentsList.tsx`, `GetPaid.tsx`, Add USDC through Coinbase (`BuyOnBase.tsx`), Manage and the fee details (`WalletLines.tsx`), stale/offline notices, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
 
 ### Patterns
 

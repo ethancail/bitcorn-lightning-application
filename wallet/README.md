@@ -21,7 +21,11 @@ node checks/chromium.ts [browser] [host] [quick]     # the whole window in Chrom
 node checks/attacks.ts                               # the independent reviews' attacks, replayed
 node checks/firefox.ts                               # the main steps in Firefox
 node checks/webkit.ts                                # Safari's engine: opening and talking only (attacks.ts has its reload button)
+node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window and a phone's one tab
+node checks/off.ts <commit>                          # with the setting unset, the app side by side with an earlier one
 ```
+
+Run one of these at a time: each builds `dist/` anew.
 
 | Path | What |
 |---|---|
@@ -31,9 +35,10 @@ node checks/webkit.ts                                # Safari's engine: opening 
 | `src/conversation.ts`, `src/origin.ts` | which page may ask, and where the answer goes |
 | `src/window.ts`, `src/ui.ts` | the screens |
 | `server/relay.ts`, `server/ledger.ts` | what BitCorn pays for, and the book of it |
+| `server/membership.ts` | whether a membership token is one BitCorn pays for |
 | `server/record.ts` | what the network's own record says became of an operation |
-| `client/node-client.ts` | the node page's side, for the app |
-| `local/` | a local network copy, a **mock** sponsor and a stand-in node page |
+| `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts` and `src/origin.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. A test there fails when they differ. **This is the source** |
+| `local/` | a local network copy, a **mock** sponsor, a stand-in node page, and the real app for `checks/app.ts` |
 
 ## How a wallet is made
 
@@ -52,32 +57,37 @@ If making it stops halfway, "Try again" finishes it in one step. If the member l
 unlock once first. Every passkey is its own entry on a device, so making one never writes over another. This browser remembers which keys a wallet had
 when it was last opened here, and tells the member when they have changed.
 
-## The contract with the app (part 2)
+## The contract with the app
 
-**The membership token (rule 9) is required before mainnet.** Without it anyone at all can use up what BitCorn pays for, or the room their neighbours share.
-What only the token stops: [SECURITY.md](SECURITY.md), "What only the membership token can stop".
+The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.ts`, and `app/api/src/stablecoin/bitcornWallet.ts`.
+**It is off on every node** until `BITCORN_WALLET_URL` is set to this page's address (`docs/API.md`), and always off on the treasury.
 
 `client/node-client.ts` is the whole of the page's side: `createWalletClient(options)`, then `ask()` straight from a tap and
 `resume()` once at page load. Messages are `src/conversation.ts`, version `bitcorn-wallet/1`. Unknown or extra fields are refused.
 
 | Ask | Fields | Answers |
 |---|---|---|
-| `open` | `address?` (the linked one) | `wallet {address}` |
-| `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
-| `send` | `address`, `recipient`, `amount` | the same as `pay` |
+| `open` | `address?` (the linked one), `ticket?` | `wallet {address}` |
+| `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `ticket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
+| `send` | `address`, `recipient`, `amount`, `ticket?` | the same as `pay` |
 
 `unsent` means that nothing of this payment has left from this browser so far. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent".
 Any of them can also answer `cancelled`, `failed {code}` or `busy`. Amounts are whole millionths of a USDC, as text.
 
+**The ticket.** BitCorn pays for members. The member's node trades its membership token for a ticket, server to server: `POST /ticket`,
+`Authorization: Bearer <token>`, body `{"wallet": "0x…" | null}`, answer `{ticket, until}`. The page passes only the ticket on, through the client's `ticket`
+option, which is asked right after the tap while the window opens. It is good for an hour, 10 tries, and that one wallet; with `null`, for making a new one. Without a ticket the server
+pays for two things, on a wallet that a member's ticket once paid for: getting back in, and sending out.
+
 The app must:
 
-1. **Keep the wallet's address, and nothing else.** No list of the wallet's keys: the chain has it.
+1. **Keep the wallet's address and which kind of wallet it is, and nothing else.** No list of the wallet's keys: the chain has it.
 2. **Make a new `tradeRef` for every intended payment, and use the same one when asking again for that payment.** Not a hash of what the member typed: two
    payments with the same words, or none, would share it. An empty one is refused (`no_reference`), and so is one that another payment had, to another address or
    for another amount (`reference_used`): nothing was sent for the new one. The window never sends the same one twice from the same browser, in any tab, unless the first try moved
-   nothing: the network's record says so, or Coinbase or our server turned it away before it could run. The app's own duplicate guard still matters: another browser, or a private window,
-   doesn't know. Nor does this one once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
+   nothing: the network's record says so, or Coinbase or our server turned it away before it could run. **Another browser, or a private window, doesn't know,** so the app
+   lets only the browser that asked for a payment ask for it again. Nor does this one know once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
    A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
 3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first. A `send` has no `tradeRef`: send the member to
    their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
@@ -85,12 +95,27 @@ The app must:
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.
    See "In one tab" below.
 5. **Check the link signature as today.** `verifySiwe` accepts it unchanged; it reads the chain, so a slow chain is a "try again".
-6. **Drop the "you need ETH" check** for a BitCorn wallet, and allow a sender that is a contract.
+6. **Have no "you need ETH" check** for a BitCorn wallet, and allow a sender that is a contract.
 7. **Be opened by IP address, `localhost` or a `.local` name.** The window refuses any other page, as the API does.
-8. **Ask before a linked wallet is replaced** (5b in the backlog, for part 2): when the node already has a wallet linked and another is about to take
-   its place, the wallet window asks the member first. The window can't tell today: `open` without an `address` looks like a first link. Part 2 adds that to the request.
-9. **Pass on the membership token** (part 2; **required before mainnet**), so BitCorn pays only for members' wallets. The server's place for it is marked in `server/relay.ts`. Not built.
+8. **Say which wallet is linked now** (`linked`) when asking to link another. The window then asks the member before that one is replaced, with both addresses in full. Without it a page
+   could have a wallet replaced unasked, and the window can't tell: it goes by what the page says.
+9. **Get a ticket for each request that BitCorn pays for,** from its own node, and keep the membership token off the page.
 10. **Let its page post a form to the wallet.** If the page ever gets a content security policy with `form-action`, the wallet's address has to be in it.
+
+### Where the app keeps them
+
+| Rule | Where | Shown by |
+|---|---|---|
+| 1 | `member_base_wallet.wallet_address` and `kind` (migration 093), nothing else | `bitcornWallet.http.test.ts`; `checks/app.ts` |
+| 2 | `tradeRef.ts` `newTradeRef`; one per payment in `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
+| 3 | `walletTrips.ts` `unclear`; the node's list of payments that may have left (`stablecoin_payment`) | `walletTrips.test.ts`; `checks/app.ts` (an answer that never comes, a second browser) |
+| 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
+| 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |
+| 6 | `useBitcornSettle.ts`, `checkForBitcornWallet` in `settleFlow.ts` | `checks/app.ts` (a wallet with no ETH pays) |
+| 7 | nothing to do: the API refuses other pages already | `index.publicName.test.ts` |
+| 8 | `walletTrips.ts` `link` | `walletTrips.test.ts`; `checks/app.ts` (a replaced wallet) |
+| 9 | `bitcornWallet.ts` `getTicket`, and only for the linked wallet | `bitcornWallet.http.test.ts`; `test/server.test.ts`; `checks/app.ts` (a lapsed member) |
+| 10 | the app's page has no such policy today | |
 
 ### In one tab: the usual way on an iPhone
 

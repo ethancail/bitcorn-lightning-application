@@ -3,6 +3,7 @@
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
 what doesn't. File names are where to look. Written 2026-12-22; corrected three times by 2026-12-24, after independent reviews by AI agents.
 They found ten faults in the code, then twenty-three, then three, and each time sentences here that were wrong. No outside firm has audited this, and none is planned.
+The membership ticket (2026-12-24) came after the third review: **no reviewer has read it yet.**
 
 ## What there is
 
@@ -45,6 +46,7 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 | `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits | `server/relay.ts` |
 | `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 4 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
+| `POST /ticket` | A member's node, with a membership token the treasury signed, that hasn't ended and has full scope. A browser is refused: it puts a page's name on every post. The answer is a ticket | `server/index.ts`, `server/membership.ts` |
 | Two timers | One reads the US sanctions list. The other gives back places nobody used | `server/sanctions.ts`, `server/ledger.ts` |
 
 There is no login, no cookie, no admin page, and no route that changes a limit.
@@ -94,7 +96,8 @@ member has to compare it with the one the seller gave them. The app has the same
 ### Someone on the farm's Wi-Fi
 **Could:** read and change the node page, because it is plain HTTP. That makes them "a hostile node", above. A link message altered in its words, page, wallet or network is
 refused. **One with their own node's ID in place of the member's is not:** the window shows the ID, and only the member can see it is wrong. The attacker's node could then show the member's
-wallet as linked to it. No money moves by that. They could also link **their own** wallet to the node if the node's API lets them; that is the API's to stop, as today.
+wallet as linked to it. No money moves by that. They can also link **their own** wallet to the node, because the node's API has no login (accepted for now, Ethan, 2026-12-23). When it is the member who links another
+BitCorn wallet, the window asks first and shows both addresses, but it hears of the old one from the node page, so a page that was altered can leave it out.
 **Can't:** read or change the window or anything it sends, once it is open over HTTPS, or use a passkey.
 **Not fully stopped: the very first visit.** Our server answers plain HTTP only with a redirect to HTTPS, and a browser that has been here
 once refuses plain HTTP for two years (HSTS). But someone who controls the farm's Wi-Fi and alters the node page can send a *first-time*
@@ -139,23 +142,37 @@ notice for a browser that never opened the wallet, or when the thief used that s
 ### Someone who finds the 12 words
 They have the wallet, for good. The window can't replace the words. **What the member does:** make a new wallet and send everything to it.
 
-### A stranger who wants to spend BitCorn's money
-See `server/limits.ts`. In any 24 hours, whatever they do, the most BitCorn can be made to pay is the three totals added up:
+### Someone who wants to spend BitCorn's money
+See `server/limits.ts`. In any 24 hours, whatever anyone does, the most BitCorn can be made to pay is the four totals added up:
 **0.023 ETH, about $34**, plus Coinbase's 7%. Every operation takes a place at its worst cost before Coinbase is asked to pay for it, in one
 book that answers one request at a time. Every call to Coinbase is counted before it is made, the estimates and the sends included; what
 became of an operation is read from the Base node, so asking about it costs Coinbase nothing.
 
-| From | Calls to Coinbase in an hour, before a yes | For recoveries, apart | Of each pot at one time |
-|---|---|---|---|
-| One connection: an IPv4 address or an IPv6 /56 | 300, 100 payments | 60 | a tenth |
-| The /24 or IPv6 /48 around it | 900 | 180 | a fifth |
-| The /16 or IPv6 /32 around that | 3,000 | 600 | half |
+**BitCorn pays on a member's ticket,** and counts it to that member wherever they are:
 
-A yes adds at most 3 sends, counted for that operation and not for the connection. What is really spent stays counted for the day, so one connection can spend a tenth of the pots, about $3.40 a day.
+| One member | |
+|---|---|
+| In an hour | 60 tickets, 300 calls to Coinbase (100 payments) |
+| In a day | 40 payments and sends, 3 new wallets, 5 recoveries |
+| Of each pot at one time | a tenth |
+| Ever | 20 wallets that BitCorn remembers as theirs |
 
-They can't: be paid for anything but the five actions; name a member's wallet to use up
-that member's day (it is counted in nonces, which only the member's key can move); or learn the sponsor's address (never in an answer, and
-kept out of the log even when Coinbase repeats it). A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the operation on. An owner who
+**Without a ticket** it pays for two things, because whoever lost everything may have no node, and a membership may have lapsed: getting back into a wallet, and sending its money out. Only on a
+wallet that a member's ticket once paid for, 5 and 10 times a day for all of one member's wallets together, and from one part of the internet only so much:
+
+| From | Calls to Coinbase in an hour, before a yes | Of each of those two pots at one time |
+|---|---|---|
+| One connection: an IPv4 address or an IPv6 /56 | 60 | a tenth |
+| The /24 or IPv6 /48 around it | 180 | a fifth |
+| The /16 or IPv6 /32 around that | 600 | half |
+
+A wallet has 9 more calls an hour of its own, for when its neighbours have used those up. A yes adds at most 3 sends, counted for that operation and not for the connection. What is really spent stays counted for the day.
+
+**A stranger can't** be paid for anything: not a new wallet, not a payment, not a wallet no member had. They can name a member's wallet, and that takes the one place that wallet has at its
+present nonce, which is the member's own place too: it is never in the member's way. They can't use up a member's day (without a ticket it is counted in what really ran, which only the member's keys can
+cause), or learn the sponsor's address (never in an answer, and kept out of the log even when Coinbase repeats it).
+**A member who means harm** can have BitCorn pay for about 60 operations a day, some 30 cents at the price of 2026-12-22, and we know who they are. Of their own wallets without a ticket, what ran is counted a few minutes late, so a
+handful more can slip through before it is. A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the operation on. An owner who
 points a wallet at another contract after that, or hands the operation to another bundler, can still have BitCorn pay for something else, up to the gas already agreed. The ceiling is the real limit.
 
 **A place nobody uses comes back by itself.** Coinbase's yes lasts two minutes. A minute after it ends the server looks, on a timer, at what ran at that wallet's nonce (`alarm` in
@@ -163,23 +180,29 @@ points a wallet at another contract after that, or hands the operation to anothe
 a thousand times nor a full pot holds up another. Two kinds of place stay for the whole day, to keep the ceiling true: one whose yes has no end we can read, and one where
 Coinbase never answered.
 
-**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 3 to send one, 4 to say what became of one, 1 for a plain read, and 37 each time the timer runs (12 places, 3 each, and 1). Cloudflare's
+**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 3 to send one, 4 to say what became of one, 1 for a plain read, none for a ticket, and 37 each time the timer runs (12 places, 3 each, and 1). Cloudflare's
 free plan allows 50.
 
-### What only the membership token can stop
-Part 2 gives members' nodes a signed membership token, and the server will check it before anything is counted. **It is required before mainnet.** Its place is marked in `prepare` in `server/relay.ts`; nothing is
-built. Until then nobody proves who they are, so all of this stays open:
+### The membership token and the ticket: where they go, and what a stolen one does
+The **membership token** goes from the treasury to the member's node, and from the node to our own servers, always over HTTPS. The node page never has it: that page is plain HTTP and the node's API has no login, so whatever the page
+could read, any device on the farm's network could. The wallet's page never has it either. Our server reads it for one request and doesn't keep it.
+**A stolen one** would have to come out of the node, the treasury or our servers. For up to 24 hours it reads what BitCorn hosts for that member (prices, valuation, Daybreak, balances and payments on the chain, and their billing record at the
+treasury), opens Coinbase buying pages in BitCorn's name, and gets tickets for any wallet, so 40 payments and 3 wallets a day at BitCorn's cost, counted to that member. It moves nobody's money.
 
-1. **Filling a pot by asking, over and over.** By our own arithmetic, at the prices of 2026-12-22 (about 100 places in each small pot, and 3 minutes until one comes back), keeping it full takes about 20
-   connections in 3 unrelated networks for new wallets, 100 in 10 for recoveries, and 80 in 8 for payments. It costs them nothing. While it lasts members can't join, recover or pay through BitCorn, and a few minutes after it stops they can.
-2. **A stranger behind the same address using up what neighbours share,** on purpose and in seconds: a phone company or a satellite service puts many members behind one address. The calls come back on the hour, and they can use them up again.
-   A place in a pot comes back about 3 minutes after it was taken, and they can take it again each time. **So it lasts for as long as they keep asking,** and is over within the hour after they stop, or a day after for a place whose operation really ran (that takes wallets of their own). What still works meanwhile:
-   sending something already agreed, and everything from an unrelated connection. While only the calls are gone, and not the share in 3, a wallet made here also has three tries an hour of its own at a recovery, unless they name that very wallet.
-3. **A neighbour holding the connection's share of the recovery pot.** One address may hold a tenth of it. A stranger behind that address can fill the tenth by asking for recoveries of about nine wallets
-   BitCorn already knows: they only name them, and sign nothing. Then **nobody behind that address can get back into a wallet through BitCorn,** a wallet's own three tries included, until the stranger stops and a place comes back, minutes
-   later. From an unrelated connection it works at once, and the 12 words work with other software. We keep the limit as it is: if wallets BitCorn knows could pass it, one connection that names enough of them could fill the whole pot, for everybody.
-4. **Spending BitCorn's money on wallets that aren't members',** up to the ceiling above, each day.
-5. **Using up the calls** Coinbase and the Base node allow us.
+The **ticket** goes from our server to the node, to its page, and to this window: as a message only this address can receive, or in a posted form. Never in an address, never in a browser's storage. On the farm's own network it travels in plain HTTP.
+**A stolen one** for a linked wallet pays only for that wallet, whose keys the thief doesn't have. They can use up its 10 tries, 30 of the member's 300 calls that hour. One for a new wallet makes a wallet at BitCorn's cost, one of the
+member's 3 that day. After an hour it is nothing. It never touches another member's room.
+
+**What this doesn't stop: a device on the member's own network** can ask the node for tickets itself. It can use up that member's 60 an hour, and the 3 new wallets a day, for as long as it likes, and so keep that member from paying through BitCorn, or fill their 20 wallets, after which someone at BitCorn has to help. If it links a wallet of
+its own to the node, BitCorn pays the network fee for that one, within that member's day. No other member notices, and getting back in and sending out still work.
+
+### What the ticket closed, and what is left of it
+Before the ticket anybody could fill the pots for new wallets and payments by asking, use up the calls that neighbours behind one address share, and have BitCorn pay for wallets that aren't members'. A member with a ticket
+is no longer held up by any of that. Left over, for whoever has **no** ticket:
+
+1. **The calls a connection shares** can be used up by a stranger behind the same address (a phone company or a satellite service puts many members behind one). The 9 calls of the wallet itself remain, unless they name that very wallet.
+2. **A connection's share of the two pots** can be held by a stranger there who names about nine wallets of members, for as long as they keep asking. From an unrelated connection, or from a node whose membership is active, it works at once, and the 12 words work with other software.
+3. **If the book is ever lost** (Cloudflare's storage), it no longer knows which wallets are members'. A member with an active membership puts theirs back by using it once. One without can only use the 12 words with other software until then.
 
 Members' money stays safe through all of it, and the 12 words, while they are still on the wallet, work with other software.
 
@@ -200,11 +223,11 @@ With two passkeys and no words, the member **does** depend on our address stayin
    window is opened, for whatever reason, it looks up those nobody has settled and shows them before anything else. One that isn't settled is never forgotten to make room.
    **Loading the page again never asks again for something that already left.** Safari's reload button sends the node page's request a second time. The record says which request it was for, so the page shows what became of it instead, also after
    the network confirmed it or turned it down. A new request from the node for the same send is a new send: only a payment has a reference that tells the two apart. That record comes through our server (see "What the window trusts").
-   **Another browser, a private window, or the app doesn't know what this browser sent,** and neither does this one if its stored data is cleared: Safari may do that after a week without a visit.
+   **Another browser or a private window doesn't know what this browser sent,** and neither does this one if its stored data is cleared: Safari may do that after a week without a visit.
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
 4. **Plain reads of the chain (`/rpc`) aren't rate-limited** by this code, and 1,000 questions to `/sponsor/status` are up to 4,000 reads. A stranger can use up our Base node's allowance. A Cloudflare rule should cap both.
-5. **Internet addresses** are kept for about an hour to count calls and new wallets, and for up to a day with a place in the pots. They are cleared at the next request after that.
+5. **Internet addresses** are kept only of whoever comes without a ticket, and of questions about what became of an operation: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared at the next request after that. With a ticket it is the member's node ID that is kept, for a day, and which wallets were theirs, for good.
 6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
 8. **Very many keys.** One recovery can take off about 80 keys by the size our server accepts, but when a passkey approves it, the gas limit comes first, at about 45 to 50 (the review's measurement; we tried 13). A thief who first added more
@@ -221,4 +244,4 @@ While it is off the window opens no wallet on chain 8453, signs only for 84532 e
 ## To check it yourself
 
 `npm test` runs the rules and the real server in Cloudflare's own runtime. `checks/` runs it all against the real contracts and in real browsers.
-`checks/attacks.ts` replays all three reviews' attacks.
+`checks/attacks.ts` replays all three reviews' attacks. `checks/app.ts` runs it in the app itself.
