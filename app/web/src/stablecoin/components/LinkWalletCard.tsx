@@ -29,6 +29,8 @@ const DISMISSED_KEY = "bitcorn_link_wallet_card_dismissed";
 
 export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionStatus | null }) {
   const [noWallet, setNoWallet] = useState(false);
+  /** Whether this node offers the BitCorn wallet. */
+  const [bitcorn, setBitcorn] = useState(false);
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "1");
 
   useEffect(() => {
@@ -37,7 +39,9 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
     stablecoinApi
       .getWalletStatus()
       .then((s) => {
-        if (!cancelled) setNoWallet(!hasRegisteredWallet(s));
+        if (cancelled) return;
+        setNoWallet(!hasRegisteredWallet(s));
+        setBitcorn(s.bitcorn_wallet_url !== undefined);
       })
       .catch(() => {
         // Leave the card hidden.
@@ -50,19 +54,21 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
   if (dismissed || !noWallet || isLinkWalletCardHidden(subStatus)) return null;
   const access = railAccessFor(subStatus);
   const prepay = access.kind === "gated" && access.tier === "prepay";
+  // BitCorn pays to set a new wallet up, so before the first payment the card is the one it was.
+  const create = bitcorn && !prepay;
 
   return (
     <div className={`alert ${ALERT_VARIANT_CLASS.info} member-sub-banner`} data-link-wallet>
       <span className="alert-icon" aria-hidden>{SEVERITY_ICON.info}</span>
       <div className="member-sub-banner-body">
-        <div className="member-sub-banner-headline">Link your Base wallet</div>
+        <div className="member-sub-banner-headline">{create ? "Create your BitCorn wallet" : "Link your Base wallet"}</div>
         <div>
-          Send and receive USDC with other Bitcorn members. Linking asks your wallet for one
-          signature and costs nothing.
+          Send and receive USDC with other Bitcorn members.{" "}
+          {create ? "It's free, and there's no app to install." : "Linking asks your wallet for one signature and costs nothing."}
           {prepay && " You can do it now, while your membership payment confirms."}
         </div>
         <Link className="member-sub-banner-link" to="/stablecoin">
-          Link your Base wallet →
+          {create ? "Create your BitCorn wallet" : "Link your Base wallet"} →
         </Link>
       </div>
       <button

@@ -11,7 +11,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { shortAddress } from "../address";
-import type { SettlementRow } from "../client";
+import type { AskedPayment, SettlementRow } from "../client";
 import {
   basescanBlockUrl,
   basescanTxUrl,
@@ -20,6 +20,7 @@ import {
 } from "../contract";
 import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
+import type { BitcornWallet } from "../useBitcornWallet";
 import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
 
@@ -28,6 +29,8 @@ export default function PaymentsList({
   feeBps,
   offline,
   onPayAgain,
+  bitcorn = null,
+  onAskWallet,
 }: {
   payments: Payments;
   /** For what a payment on its way will deliver; null when not known. */
@@ -36,12 +39,17 @@ export default function PaymentsList({
   offline: boolean;
   /** Absent when this member cannot send. */
   onPayAgain?: (address: string) => void;
+  /** null on a node that doesn't offer the BitCorn wallet. */
+  bitcorn?: BitcornWallet | null;
+  /** Ask the BitCorn wallet what became of a payment. */
+  onAskWallet?: (payment: AskedPayment) => void;
 }) {
   const { view, rows, pending } = payments;
+  const maybe = bitcorn?.maybe ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const toggle = (key: string) => setOpen((was) => (was === key ? null : key));
   const failedRead = view.kind === "error" || (view.kind === "loaded" && view.error !== undefined);
-  const empty = rows.length + pending.length === 0;
+  const empty = rows.length + pending.length + maybe.length === 0;
 
   return (
     <section>
@@ -58,6 +66,9 @@ export default function PaymentsList({
       )}
       {!empty && (
         <ul className="pays">
+          {maybe.map((p) => (
+            <MaybeRow key={p.trade_ref} payment={p} here={bitcorn!.askedHere(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
+          ))}
           {pending.map((entry) => (
             <PendingRow
               key={entry.tx_hash}
@@ -70,7 +81,7 @@ export default function PaymentsList({
           ))}
           {rows.map((row) => {
             const key = `${row.tx_hash}-${row.log_index}`;
-            return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} />;
+            return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} randomRefs={bitcorn !== null} />;
           })}
         </ul>
       )}
@@ -80,6 +91,33 @@ export default function PaymentsList({
         shows in your balance.
       </p>
     </section>
+  );
+}
+
+/** After this long, a payment nobody has seen may be taken off the list by hand. */
+const DISMISS_AFTER_MS = 60 * 60_000;
+
+/** A payment that may have been sent. It is never called unpaid: it stays until the wallet or the chain settles it. */
+function MaybeRow({ payment, here, onAsk, onDismiss }: { payment: AskedPayment; here: boolean; onAsk?: () => void; onDismiss: () => void }) {
+  const old = Date.now() - payment.asked_at > DISMISS_AFTER_MS;
+  return (
+    <li data-maybe={payment.trade_ref}>
+      <div>
+        <div className="t">To <span className="ident">{shortAddress(payment.recipient_address)}</span></div>
+        <div className="s wait">
+          <span>May have been sent</span>
+          {here && onAsk && <button type="button" className="txt" onClick={onAsk}>Ask my wallet</button>}
+          {old && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+        </div>
+        <div className="s">
+          {here
+            ? "We're looking for it on the network. Don't pay it again until this says what became of it."
+            : "It was asked for in another browser or on another device. Your wallet there can say what became of it. Don't pay it again before that."}
+        </div>
+        {payment.note && <div className="s">Note: {payment.note}</div>}
+      </div>
+      <div><div className="a">{formatUsdcGrouped(BigInt(payment.amount_units_raw))}</div></div>
+    </li>
   );
 }
 
@@ -122,7 +160,7 @@ function PendingRow({
         <div className="s wait">
           <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : "On its way"}</span>
           <DetailsButton open={open} onToggle={onToggle} />
-          {(failed || open) && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+          {(failed || open) && !entry.onNode && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
         </div>
       </div>
       <div>
@@ -152,11 +190,14 @@ function SettledRow({
   open,
   onToggle,
   onPayAgain,
+  randomRefs,
 }: {
   row: SettlementRow;
   open: boolean;
   onToggle: () => void;
   onPayAgain?: (address: string) => void;
+  /** Payments have a reference of their own here; before, it was made from the note. */
+  randomRefs: boolean;
 }) {
   const sent = row.direction === "sent";
   const other = sent ? row.recipient_address : row.sender_address;
@@ -187,7 +228,8 @@ function SettledRow({
           <Detail label={sent ? "Left your wallet" : "They sent"}>{groupThousands(exact.gross)} USDC</Detail>
           <Detail label="BitCorn's fee">{groupThousands(exact.fee)} USDC</Detail>
           <Detail label={sent ? "They received" : "You received"}>{groupThousands(exact.net)} USDC</Detail>
-          <Detail label="Note's code"><span className="ident">{row.trade_ref}</span></Detail>
+          {row.note && <Detail label="Your note">{row.note}</Detail>}
+          <Detail label={randomRefs ? "Reference" : "Note's code"}><span className="ident">{row.trade_ref}</span></Detail>
           <Detail label="Transaction">
             <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, row.tx_hash)}>{row.tx_hash}</ScanLink>
           </Detail>

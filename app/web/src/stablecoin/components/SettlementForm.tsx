@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
 import { shortAddress } from "../address";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
 import { formatUsdcGrouped, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit } from "../feePreview";
 import { timesPaid, type PaidPerson } from "../payments";
@@ -24,7 +24,10 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { useSettle } from "../useSettle";
+import { newTradeRef } from "../tradeRef";
+import { useBitcornSettle } from "../useBitcornSettle";
+import type { BitcornWallet } from "../useBitcornWallet";
+import { useSettle, type Sender, type SenderOptions } from "../useSettle";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
 import { walletHint } from "../walletPrompt";
@@ -45,21 +48,7 @@ export interface SentPayment {
 
 type Phase = "who" | "amount" | "check";
 
-export default function SettlementForm({
-  contractState,
-  cursor,
-  memberPubkey,
-  registeredWalletAddress,
-  subscriptionStatus,
-  balance,
-  people,
-  pending,
-  payAgainTo,
-  disabled = false,
-  onSent,
-  onClose,
-  onAddUsdc,
-}: {
+interface Props {
   contractState: ContractStateResponse | null;
   cursor: SyncCursorResponse | null;
   memberPubkey: string;
@@ -73,11 +62,39 @@ export default function SettlementForm({
   payAgainTo: string | null;
   /** The node can't be reached: the input stays, sending is off. */
   disabled?: boolean;
+  /** null on a node that doesn't offer the BitCorn wallet. */
+  bitcorn?: BitcornWallet | null;
   onSent: (payment: SentPayment) => void;
   /** Close, and look at the payments. */
   onClose: () => void;
   onAddUsdc: () => void;
-}) {
+}
+
+/** One form, and the linked wallet's own way to send. The key: a form keeps the way it was opened with. */
+export default function SettlementForm(props: Props) {
+  return props.bitcorn?.linked
+    ? <Form key="bitcorn" {...props} useSender={useBitcornSettle} viaBitcorn />
+    : <Form key="metamask" {...props} useSender={useSettle} viaBitcorn={false} />;
+}
+
+function Form({
+  contractState,
+  cursor,
+  memberPubkey,
+  registeredWalletAddress,
+  subscriptionStatus,
+  balance,
+  people,
+  pending,
+  payAgainTo,
+  disabled = false,
+  bitcorn = null,
+  onSent,
+  onClose,
+  onAddUsdc,
+  useSender,
+  viaBitcorn,
+}: Props & { useSender: (options: SenderOptions) => Sender; viaBitcorn: boolean }) {
   const [phase, setPhase] = useState<Phase>(payAgainTo ? "amount" : "who");
   const [recipient, setRecipient] = useState(payAgainTo ?? "");
   const [amount, setAmount] = useState("");
@@ -91,7 +108,9 @@ export default function SettlementForm({
   const plainAmount = withoutThousandsCommas(amount);
   const split = useMemo(() => feePreviewSplit(contractState, plainAmount), [contractState, plainAmount]);
   const isPaused = contractState?.is_paused ?? false;
-  const settle = useSettle({
+  const settle = useSender({
+    bitcorn,
+    onAsked: onClose,
     memberPubkey,
     registeredWalletAddress,
     subscriptionStatus,
@@ -105,6 +124,13 @@ export default function SettlementForm({
     },
   });
   const { step } = settle;
+
+  // One payment, one reference: the same for as long as it is the same payment.
+  const refFor = useRef<{ payment: string; tradeRef: `0x${string}` } | null>(null);
+  function referenceFor(payment: string): `0x${string}` {
+    if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef() };
+    return refFor.current.tradeRef;
+  }
 
   // Each screen replaces the control just used: focus goes to its title.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -129,7 +155,7 @@ export default function SettlementForm({
     settle.clear();
     if (next === "check") {
       checkShownAt.current = Date.now();
-      settle.readNoEth();
+      settle.atCheckScreen({ recipient, amount: plainAmount });
     }
     setPhase(next);
   }
@@ -149,7 +175,14 @@ export default function SettlementForm({
       return;
     }
     if (Date.now() - checkShownAt.current < CHECK_SCREEN_SETTLES_MS) return;
-    void settle.submit({ recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee });
+    const input = { recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee };
+    if (!bitcorn || !split) return void settle.submit(input);
+    const tradeRef = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
+    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes.
+    if (!viaBitcorn && reference.trim() !== "") {
+      void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipient, amount_units: split.senderPays.toString(), note: reference.trim() }).catch(() => {});
+    }
+    void settle.submit({ ...input, tradeRef });
   }
 
   // A refusal goes back to the numbers, where it can be put right; one that
@@ -231,8 +264,18 @@ export default function SettlementForm({
   const onItsWay = pending.find(
     (p) => p.status === "submitted" && p.recipient_address.toLowerCase() === recipient.trim().toLowerCase(),
   );
+  const maybeSent = bitcorn?.maybe.find((p) => p.recipient_address.toLowerCase() === recipient.trim().toLowerCase());
   const paidBefore = (
     <>
+      {maybeSent && (
+        <div className="mark warn">
+          <i aria-hidden>⚠</i>
+          <span>
+            A payment of {formatUsdcGrouped(BigInt(maybeSent.amount_units_raw))} to this address may already have been
+            sent. Look for it in your payments before you pay again.
+          </span>
+        </div>
+      )}
       {person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
@@ -378,12 +421,16 @@ export default function SettlementForm({
               maxLength={120}
               autoComplete="off"
             />
-            <div className="hint">Only a code made from it goes with the payment. Keep your own copy of the words.</div>
+            <div className="hint">
+              {bitcorn
+                ? "Only you see it. It stays on your node and doesn't go with the payment."
+                : "Only a code made from it goes with the payment. Keep your own copy of the words."}
+            </div>
           </div>
           {numbers}
           {problem && <Problem>{problem}</Problem>}
-          {!linkedConnected && link.message && <Problem>{link.message}</Problem>}
-          {!isConnected ? (
+          {!viaBitcorn && !linkedConnected && link.message && <Problem>{link.message}</Problem>}
+          {!viaBitcorn && !isConnected ? (
             <>
               <div className="mark warn">
                 <i aria-hidden>⚠</i>
@@ -412,7 +459,7 @@ export default function SettlementForm({
                 {refused?.fix === "add_usdc" && (
                   <button type="button" className="btn btn-outline btn-lg" onClick={onAddUsdc}>Add USDC</button>
                 )}
-                {!linkedConnected && problem && (
+                {!viaBitcorn && !linkedConnected && problem && (
                   <button type="button" className="btn btn-outline btn-lg" onClick={link.connect} disabled={link.connecting}>
                     Connect the linked account
                   </button>
@@ -434,14 +481,21 @@ export default function SettlementForm({
           {numbers}
           {reference.trim() !== "" && <p className="hint">Note: {reference.trim()}</p>}
           <div className="acts">
-            <button type="submit" className="btn btn-primary btn-lg wide-ph" disabled={!canSend || !split}>
-              Send {split ? formatUsdcGrouped(split.senderPays) : ""} USDC
+            <button type="submit" className="btn btn-primary btn-lg wide-ph" disabled={!canSend || !split || !settle.ready}>
+              {settle.ready ? "Send " : "Checking "}{split ? formatUsdcGrouped(split.senderPays) : ""} USDC
             </button>
           </div>
-          <p>
-            {settle.walletName} opens next. It shows BitCorn's payment contract, not the person you're paying, so
-            check the address here. Payments can't be undone.
-          </p>
+          {viaBitcorn ? (
+            <p>
+              Your BitCorn wallet opens next. It shows this address and amount again: check that they are the same
+              before you approve. Payments can't be undone. BitCorn pays the network fee.
+            </p>
+          ) : (
+            <p>
+              {settle.walletName} opens next. It shows BitCorn's payment contract, not the person you're paying, so
+              check the address here. Payments can't be undone.
+            </p>
+          )}
         </>
       )}
     </form>

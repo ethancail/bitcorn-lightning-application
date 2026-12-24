@@ -9,6 +9,7 @@ export default function GettingStarted({
   onAddUsdc,
   onGetPaid,
   disabled,
+  linkTitle = "Link your wallet",
 }: {
   step: "link" | "add";
   /** The first step's own controls: however a member gets a wallet. */
@@ -16,6 +17,7 @@ export default function GettingStarted({
   onAddUsdc: () => void;
   onGetPaid: () => void;
   disabled: boolean;
+  linkTitle?: string;
 }) {
   const linked = step === "add";
   return (
@@ -26,7 +28,7 @@ export default function GettingStarted({
           <li className={linked ? "done" : "now"}>
             <span className="num" aria-hidden>{linked ? "✓" : "1"}</span>
             <div>
-              <h3>{linked ? "Wallet linked" : "Link your wallet"}</h3>
+              <h3>{linked ? "Wallet linked" : linkTitle}</h3>
               {!linked && <div className="b">{linkWallet}</div>}
             </div>
           </li>

@@ -8,7 +8,8 @@
 // cannot succeed, what a wallet with no ETH may do) live in submitGuard.ts and
 // settleFlow.ts with their tests; this supplies the wallet and RPC calls and
 // says what is happening. SettlementForm.tsx draws it. Another way to approve a
-// payment replaces this file and ApproveInWallet.tsx, not the form.
+// payment replaces this file and ApproveInWallet.tsx, not the form: the BitCorn
+// wallet does, with useBitcornSettle.ts and WalletTripPanel.tsx.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keccak256, toBytes, type Hex } from "viem";
@@ -21,7 +22,8 @@ import { isMetaMask } from "./metaMask";
 import { addPendingEntry } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
 import { createSettleRunner, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
-import { validateSettlementSubmit } from "./submitGuard";
+import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
+import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { ensureWalletOnChain, isChainMismatchError, readWalletChainId } from "./walletChain";
 import {
@@ -61,6 +63,44 @@ export interface SettleInput {
   reference: string;
   /** Whether the check screen showed the wallet's own fee. */
   walletFeeShown: boolean;
+  /** This payment's own reference, on a node that offers the BitCorn wallet (tradeRef.ts). Without one it is made from the note, as before. */
+  tradeRef?: Hex;
+}
+
+export interface SenderOptions {
+  memberPubkey: string;
+  /** The wallet this member linked (GET /wallet). The connected account must
+   *  be this one to send (submitGuard.ts). */
+  registeredWalletAddress: string;
+  subscriptionStatus: SubscriptionStatus | null;
+  routerAddress: `0x${string}` | undefined;
+  isPaused: boolean;
+  /** See submitGuard.ts's field doc. */
+  railLoopHasRun: boolean;
+  onSubmitted: (txHash: Hex) => void;
+  /** Only for the BitCorn wallet (useBitcornSettle.ts): the wallet, and what to do once it has been asked. */
+  bitcorn?: BitcornWallet | null;
+  onAsked?: () => void;
+}
+
+/** What the send form needs of a way to approve a payment: this file's, or useBitcornSettle.ts's. */
+export interface Sender {
+  step: SettleStep;
+  waiting: boolean;
+  /** Everything that must be known before the "Send" tap is. */
+  ready: boolean;
+  showHint: boolean;
+  walletName: string;
+  /** The wallet will add its own fee, in USDC, on top of the payment. */
+  walletAddsFee: boolean;
+  guard: (input: { recipient: string; amount: string }) => SubmitGuardResult;
+  submit: (input: SettleInput) => Promise<void>;
+  retrySwitch: () => Promise<void>;
+  stop: () => void;
+  clear: () => void;
+  chooseUpgrade: (choice: UpgradeChoice) => void;
+  /** The check screen has just opened. */
+  atCheckScreen: (input: { recipient: string; amount: string }) => void;
 }
 
 const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
@@ -86,18 +126,7 @@ export function useSettle({
   isPaused,
   railLoopHasRun,
   onSubmitted,
-}: {
-  memberPubkey: string;
-  /** The wallet this member linked (GET /wallet). The connected account must
-   *  be this one to send (submitGuard.ts). */
-  registeredWalletAddress: string;
-  subscriptionStatus: SubscriptionStatus | null;
-  routerAddress: `0x${string}` | undefined;
-  isPaused: boolean;
-  /** See submitGuard.ts's field doc. */
-  railLoopHasRun: boolean;
-  onSubmitted: (txHash: Hex) => void;
-}) {
+}: SenderOptions): Sender {
   const { address: walletAddress, connector } = useAccount();
   const walletName = connector?.name ?? "MetaMask";
   // Wagmi's CONFIG chain: only the pre-flight guard's message uses it. The
@@ -202,7 +231,7 @@ export function useSettle({
       // function. The guard's hasPublicClient check already proved it non-null,
       // which is why this is an assertion rather than another branch.
       const client = publicClient!;
-      const tradeRef = computeTradeRef(input.reference);
+      const tradeRef = input.tradeRef ?? computeTradeRef(input.reference);
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -483,6 +512,7 @@ export function useSettle({
   return {
     step,
     waiting,
+    ready: true,
     showHint,
     walletName,
     /** The wallet will add its own fee, in USDC, on top of the payment. With none
@@ -494,6 +524,6 @@ export function useSettle({
     stop,
     clear: () => setStep({ kind: "idle" }),
     chooseUpgrade: (choice: UpgradeChoice) => upgradeChoiceRef.current?.(choice),
-    readNoEth,
+    atCheckScreen: readNoEth,
   };
 }

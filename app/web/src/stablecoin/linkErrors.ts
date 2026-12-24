@@ -26,6 +26,14 @@ export function plainLinkApiError(err: unknown): string | null {
   }
 }
 
+/** The same for the BitCorn wallet. The API's own words for a chain it can't reach recommend another wallet. */
+export function bitcornLinkError(err: unknown): string {
+  if ((err as { code?: unknown })?.code === "smart_wallet_verification_unavailable") {
+    return "Your node couldn't reach the Base network to check the signature. Try again in a minute.";
+  }
+  return linkErrorMessage(err, "your BitCorn wallet", "The wallet could not be linked. Try again in a minute.");
+}
+
 /** The message for a failed wallet or API step. */
 export function linkErrorMessage(err: unknown, walletName: string, fallback: string): string {
   const e = err as { message?: string; shortMessage?: string; detail?: string };

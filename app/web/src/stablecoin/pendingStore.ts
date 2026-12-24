@@ -55,6 +55,8 @@ export interface PendingEntry {
   /** Populated when status flips to "failed" — surfaced in the row's
    *  "Failed: <reason>" copy. */
   revert_reason?: string;
+  /** From the node's list and not this browser's (useBitcornWallet.ts): it goes when the node has indexed it. */
+  onNode?: true;
 }
 
 function keyFor(memberPubkey: string): string {

@@ -17,6 +17,8 @@ interface Props {
   disabled: boolean;
   /** Ask for the Coinbase page as soon as this shows. */
   startNow?: boolean;
+  /** Where the member can see this address again before they pay: "your MetaMask" when not said. */
+  walletName?: string;
   onClose?: () => void;
 }
 
@@ -28,7 +30,7 @@ export default function BuyOnBase(props: Props) {
   return <BuyPanel key={props.walletAddress.toLowerCase()} {...props} />;
 }
 
-function BuyPanel({ disabled, startNow = false, onClose }: Props) {
+function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", onClose }: Props) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   // In a timer, so React's development double mount starts one request, not two.
   useEffect(() => {
@@ -51,7 +53,7 @@ function BuyPanel({ disabled, startNow = false, onClose }: Props) {
         <>
           <p>You buy from Coinbase, with your own Coinbase account. It sends the USDC to your wallet:</p>
           <AddressInFours address={state.session.wallet_address} label="Your wallet address" boxed />
-          <p id="sc-buy-check">Check that this is the address in your MetaMask before you go on.</p>
+          <p id="sc-buy-check">Check that this is the address in {walletName} before you go on.</p>
         </>
       ) : (
         state.kind !== "opened" && (

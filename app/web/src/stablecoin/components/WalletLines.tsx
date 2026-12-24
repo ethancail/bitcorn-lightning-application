@@ -11,25 +11,38 @@ import { DEFAULT_CHAIN } from "../wagmi";
 import { chainName } from "../walletChain";
 import AddressInFours from "./AddressInFours";
 import { CopyAddress } from "./GetPaid";
+import type { BitcornWallet } from "../useBitcornWallet";
+import BitcornWalletStep from "./BitcornWalletStep";
 import LinkWalletStep from "./LinkWalletStep";
+import SendOut from "./SendOut";
 
 export default function WalletLines({
   wallet,
   contractState,
   title,
+  bitcorn = null,
+  member = true,
+  balanceUnits = null,
   onChanged,
 }: {
   wallet: WalletStatusResponse;
   contractState: ContractStateResponse | null;
   /** "Your wallet", or the treasury's. */
   title: string;
+  /** null on a node that doesn't offer the BitCorn wallet. */
+  bitcorn?: BitcornWallet | null;
+  /** Whether BitCorn pays for this member. */
+  member?: boolean;
+  balanceUnits?: bigint | null;
   /** The linked wallet changed or was unlinked. */
   onChanged: () => void;
 }) {
   const address = wallet.wallet_address!;
   const { connector } = useAccount();
-  const connected = useLinkedConnected(address);
+  const isBitcorn = bitcorn?.linked ?? false;
+  const connected = useLinkedConnected(address) || isBitcorn;
   const [replacing, setReplacing] = useState(false);
+  const [sendingOut, setSendingOut] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,7 +68,7 @@ export default function WalletLines({
           <span className="grow">
             <span>{title} <span className="ident">{shortAddress(address)}</span></span>
             <span className="quiet">
-              {connected ? `${connector?.name ?? "Wallet"}, connected` : "MetaMask isn't connected in this browser"}
+              {isBitcorn ? "BitCorn wallet" : connected ? `${connector?.name ?? "Wallet"}, connected` : "MetaMask isn't connected in this browser"}
             </span>
           </span>
           <span className="more">Manage</span>
@@ -69,13 +82,30 @@ export default function WalletLines({
           {replacing ? (
             <>
               <p>Payments from this wallet no longer show here once you link another.</p>
-              <LinkWalletStep onLinked={() => { setReplacing(false); onChanged(); }} />
+              {bitcorn
+                ? <BitcornWalletStep wallet={bitcorn} member={member} disabled={false} onLinked={() => { setReplacing(false); onChanged(); }} />
+                : <LinkWalletStep onLinked={() => { setReplacing(false); onChanged(); }} />}
               <div className="acts">
                 <button type="button" className="btn btn-outline" onClick={() => setReplacing(false)}>Keep this wallet</button>
               </div>
             </>
+          ) : bitcorn && sendingOut ? (
+            <SendOut wallet={bitcorn} address={address} balanceUnits={balanceUnits} onClose={() => setSendingOut(false)} />
           ) : (
             <>
+              {bitcorn && isBitcorn && (
+                <>
+                  <div className="acts">
+                    <button type="button" className="btn btn-outline" onClick={() => bitcorn.start({ type: "open", address: address as `0x${string}` })}>Open my wallet</button>
+                    <button type="button" className="btn btn-outline" onClick={() => setSendingOut(true)}>Send USDC out</button>
+                  </div>
+                  <p>
+                    Your wallet also has its own page, with your balance and the way back in if you lose a device:{" "}
+                    <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>.
+                    It works without your node.
+                  </p>
+                </>
+              )}
               <div className="acts">
                 <CopyAddress address={address} className="btn btn-outline" />
                 <button type="button" className="btn btn-outline" onClick={() => setReplacing(true)} disabled={unlinking}>

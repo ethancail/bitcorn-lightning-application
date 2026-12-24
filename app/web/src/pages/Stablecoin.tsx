@@ -5,6 +5,11 @@
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §9.1
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md
 //
+// The BitCorn wallet comes first on a node that offers it, with MetaMask as the
+// other way (BitcornWalletStep.tsx, useBitcornWallet.ts). Everything of it hangs on
+// `bitcorn`, which is null where it is off, and on the treasury: then the page is
+// design A as below.
+//
 // Design A, MetaMask only (Ethan, 2026-12-22). The member's money first, with
 // Send, Add USDC and Get paid; each of those opens in place. Then their
 // payments, their wallet on one line, and the fee and contract details folded
@@ -31,6 +36,7 @@ import {
 import { api, type SubscriptionStatus } from "../api/client";
 import { useSubscriptionStatus } from "../components/useSubscriptionStatus";
 import { railGateNoticeFor } from "../stablecoin/railAccess";
+import BitcornWalletStep from "../stablecoin/components/BitcornWalletStep";
 import BuyOnBase from "../stablecoin/components/BuyOnBase";
 import GetPaid from "../stablecoin/components/GetPaid";
 import GettingStarted from "../stablecoin/components/GettingStarted";
@@ -40,9 +46,11 @@ import RailErrorBanner from "../stablecoin/components/RailErrorBanner";
 import SettlementForm, { type SentPayment } from "../stablecoin/components/SettlementForm";
 import StaleBanner from "../stablecoin/components/StaleBanner";
 import WalletLines from "../stablecoin/components/WalletLines";
+import WalletTripPanel from "../stablecoin/components/WalletTripPanel";
 import { basescanTxUrl, formatUsdcGrouped, groupThousands } from "../stablecoin/contract";
 import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments";
-import { usePayments } from "../stablecoin/usePayments";
+import { askAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
+import { usePayments, type Payments } from "../stablecoin/usePayments";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
 
@@ -159,7 +167,10 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   }, [fetchAll]);
 
   const walletAddress = hasRegisteredWallet(walletStatus) ? walletStatus!.wallet_address! : null;
-  const payments = usePayments({ memberPubkey, walletAddress, contractState });
+  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll() });
+  const fromHere = usePayments({ memberPubkey, walletAddress, contractState });
+  // On their way: from this browser, and those the node keeps for the BitCorn wallet.
+  const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 
   // A task belongs to the wallet it was opened for.
   useEffect(() => {
@@ -185,7 +196,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const startStep = initialLoadDone && walletStatus !== null
     ? nextStartStep({
         hasWallet: walletAddress !== null,
-        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length : null,
+        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) : null,
         balanceUnits: balance ? BigInt(balance.balance_units_raw) : null,
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })
@@ -193,6 +204,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render;
   // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
   const openTask = canAct ? task : null;
+
+  // While the wallet is open on something, or has just said what became of it, that is what this page is about.
+  const trip = bitcorn?.trip ?? null;
 
   // Opening or closing a task replaces the button just used: focus goes to the
   // task's title, or back to the page's.
@@ -270,6 +284,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
         </section>
       )}
 
+      {bitcorn && trip && <WalletTripPanel wallet={bitcorn} trip={trip} contractState={contractState} linkedAddress={walletAddress} />}
+
       {openTask && walletAddress && memberPubkey ? (
         <section className="panel ops">
           <div className="panel-body">
@@ -285,6 +301,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 pending={payments.pending}
                 payAgainTo={openTask.to}
                 disabled={offline}
+                bitcorn={bitcorn}
                 onSent={(payment) => {
                   setSent(payment);
                   setTask(null);
@@ -295,7 +312,13 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
               />
             )}
             {openTask.kind === "add" && (
-              <BuyOnBase walletAddress={walletAddress} disabled={offline} startNow onClose={close} />
+              <BuyOnBase
+                walletAddress={walletAddress}
+                disabled={offline}
+                startNow
+                walletName={bitcorn?.linked ? "your BitCorn wallet" : undefined}
+                onClose={close}
+              />
             )}
             {openTask.kind === "getpaid" && <GetPaid walletAddress={walletAddress} feeBps={feeBps} onClose={close} />}
           </div>
@@ -306,7 +329,10 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
           {startStep !== null && (startStep === "link" || canAct) ? (
             <GettingStarted
               step={startStep}
-              linkWallet={<LinkWalletStep onLinked={() => void fetchAll()} />}
+              linkWallet={bitcorn
+                ? <BitcornWalletStep wallet={bitcorn} member={!gateNotice.render} disabled={offline} onLinked={() => void fetchAll()} />
+                : <LinkWalletStep onLinked={() => void fetchAll()} />}
+              linkTitle={bitcorn ? "Get your wallet" : undefined}
               onAddUsdc={addUsdc}
               onGetPaid={() => setTask({ kind: "getpaid" })}
               disabled={offline}
@@ -318,6 +344,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 feeBps={feeBps}
                 offline={offline}
                 onPayAgain={canAct && !offline ? sendTo : undefined}
+                bitcorn={bitcorn}
+                onAskWallet={bitcorn?.linked && !offline ? (p) => { bitcorn.start(askAgain(p, walletAddress as `0x${string}`)); } : undefined}
               />
             )
           )}
@@ -333,6 +361,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
           wallet={walletStatus!}
           contractState={contractState}
           title={treasury ? "Treasury wallet" : "Your wallet"}
+          bitcorn={bitcorn}
+          member={!gateNotice.render}
+          balanceUnits={balance ? BigInt(balance.balance_units_raw) : null}
           onChanged={() => void fetchAll()}
         />
       )}
