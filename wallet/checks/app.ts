@@ -39,6 +39,8 @@ const browser = await chromium.launch({
 
 /** What each member's status says, as the treasury would (its signed answer isn't what is looked at here). */
 const tier = new Map<Member, "current" | "worker_lapsed">([[desk, "current"], [phone, "current"]]);
+/** How long the node takes to get a ticket: a wallet's window shows nothing until then. */
+let ticketTakes = 0;
 /** Set to cut a page off from the network, as a farm's internet does. */
 const blind = new Set<BrowserContext>();
 async function visitor(m: Member, options: Parameters<typeof browser.newContext>[0] = {}) {
@@ -50,6 +52,7 @@ async function visitor(m: Member, options: Parameters<typeof browser.newContext>
     const answer = await fetch(net.fork.url, { method: "POST", headers: { "content-type": "application/json" }, body: r.request().postData()! });
     await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: await answer.text() });
   });
+  await c.route("**/api/stablecoin/wallet/ticket", async (r) => { if (ticketTakes) await sleep(ticketTakes); await r.continue(); });
   await c.route("**/api/subscription/status", (r) => r.fulfill({ headers: { "access-control-allow-origin": m.page }, json: {
     applicable: true, member_pubkey: "02", current_tier: tier.get(m), paid_through: Date.now(), price_sats: 50_000, period_days: 30, deposit_address: "bcrt1q", last_payment_at: null, last_payment_txid: null,
     grace: { fresh_until: 0, worker_until: 0, routing_until: 0, close_at: 0 }, treasury_signature: "verified",
@@ -287,6 +290,58 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await left.w.getByText("already cancelled or stopped").waitFor();
   show("cancelled in one window: nothing was sent, and the other one can't send it any more", (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await m.payments()).at(-1)!.state === "not_sent");
   await left.w.close();
+
+  // Cancelled in the first tab's window while the second one's is still loading. That one can still send it, and does.
+  await button(p, "Close").click();
+  await button(tab, "Close").click();
+  before = await net.holds(SELLER);
+  send = await fillIn(p, SELLER, "8");
+  const early = await popup(p, () => send.click(), keys);
+  await title(early.w, "Approve this payment");
+  await tab.reload();
+  await tab.locator("[data-maybe]").waitFor(SOON);
+  ticketTakes = 4000;
+  const late = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(), keys);
+  await early.w.click("#cancel");
+  await p.locator("[data-maybe]").waitFor(SOON);
+  const told = await text(p);
+  ticketTakes = 0;
+  await title(late.w, "Approve this payment");
+  await button(p, "Send").click();
+  await p.fill("#sc-who", SELLER);
+  await button(p, "Next").click();
+  const warned = await text(p);
+  await button(p, "Close").click();
+  show("cancelled in one window while another is loading: not called unsent, and its row and the warning are there", !unpaid(told) && told.includes("May have been sent") && warned.includes("may already have been sent"), unpaid(told) ?? "");
+  await late.w.click("#approve");
+  await trip(tab, "sent");
+  await trip(p, "sent");
+  show("the other window sends it, and both tabs say so", (await net.holds(SELLER)) - before === 7_980_000n && !unpaid(await text(p)) && (await m.payments()).at(-1)!.state === "sent", unpaid(await text(p)) ?? "");
+  await button(p, "Close").click();
+  await m.sync();
+  const seen: number[] = [];
+  for (let i = 0; i < 100; i++) { seen.push(await p.locator(".pays li", { hasText: "8.00" }).count()); await sleep(180); }
+  show("while its row goes from on its way to settled, it is never shown twice", seen.every((n) => n <= 1) && !(await text(p)).includes("On its way"), [...new Set(seen)].join());
+  await late.w.close();
+  await early.w.close().catch(() => {});
+
+  // Open in two windows, and one can't be unlocked. Then cancelled there: that holds for both.
+  before = await net.holds(SELLER);
+  send = await fillIn(p, SELLER, "1.5");
+  const locked = await popup(p, () => send.click());
+  await title(locked.w, "Approve this payment");
+  await tab.reload();
+  const idle = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON), keys);
+  await title(idle.w, "Approve this payment");
+  await locked.w.click("#approve");
+  const notHere = await locked.w.locator(".problem:not(:empty)").first().innerText();
+  await locked.w.screenshot({ path: `${SHOTS}/desktop-16-not-from-this-window.png`, fullPage: true });
+  await locked.w.click("#leave");
+  await trip(p, "failed");
+  await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
+  show("a cancelled unlock speaks for its own window alone; the wallet's answer then holds for both, and settles the payment", !notHere.includes("Nothing was sent") && notHere.includes("wasn't sent from this window") && (await text(p)).includes("Nothing was sent") && (await m.payments()).at(-1)!.state === "not_sent" && (await net.holds(SELLER)) === before, notHere);
+  await idle.w.close();
+  await locked.w.close().catch(() => {});
   await tab.close();
   await p.reload();
 
@@ -309,7 +364,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await title(out.w, "Send this USDC?");
   await out.w.click("#approve");
   await trip(p, "sent");
-  show("sent out: all of it arrives, and it isn't a payment", (await net.holds(COINBASE)) - before === 5_000_000n && (await m.payments()).length === 6);
+  show("sent out: all of it arrives, and it isn't a payment", (await net.holds(COINBASE)) - before === 5_000_000n && (await m.payments()).length === 8);
   await out.w.close();
   await button(p, "Close").click();
 
@@ -453,6 +508,22 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "sent");
   show("asked again it is the same payment, with the same reference, and goes once", (await net.holds(SELLER)) - before === 3_990_000n && (await m.payments()).length === 2);
   await ask.w.close();
+  await button(p, "Close").click();
+
+  // Again, and the page is loaded anew before the member asks from the row. This time they cancel.
+  before = await net.holds(SELLER);
+  send = await fillIn(p, SELLER, "3");
+  await send.click();
+  await title(p, "Approve this payment");
+  await p.goBack();
+  await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
+  await p.reload();
+  await p.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON);
+  await title(p, "Approve this payment");
+  await p.click("#cancel");
+  await trip(p, "cancelled");
+  await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
+  show("one tab: asked again from the row after a reload, and cancelled: that settles it", (await text(p)).includes("Nothing was sent") && (await m.payments()).at(-1)!.state === "not_sent" && (await net.holds(SELLER)) === before);
   await button(p, "Close").click();
 
   before = await net.holds(COINBASE);
