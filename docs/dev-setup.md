@@ -116,6 +116,7 @@ TREASURY_PUBKEY=<treasury-pubkey>
 PORT=3102
 DB_DIR=/home/user/.bitcorn-dev/member-a/db
 SECRETS_DIR=/home/user/.bitcorn-dev/member-a/secrets
+TREASURY_API_URL=http://localhost:3101
 ```
 
 `.env.dev.member-b`:
@@ -127,11 +128,14 @@ TREASURY_PUBKEY=<treasury-pubkey>
 PORT=3103
 DB_DIR=/home/user/.bitcorn-dev/member-b/db
 SECRETS_DIR=/home/user/.bitcorn-dev/member-b/secrets
+TREASURY_API_URL=http://localhost:3101
 ```
 
 A few notes:
 
 `TREASURY_PUBKEY` is the **same value across all three files** — it's the public identifier of the treasury node. The treasury instance recognizes itself because its local LND pubkey matches; the members detect themselves via the channel-to-treasury check.
+
+`TREASURY_API_URL` goes in the two member files only: it is where a member's API asks the treasury's for its membership token and status.
 
 The Polar gRPC ports are assigned per node by Polar — don't assume `10001`–`10003`. On the dev machine's `bitcorn-dev` network (id 1) the host gRPC ports are Farmer1 `10004`, Treasury `10005`, Merchant1 `10006` (External-Peer-1 `10007`), which is what the examples above use. Confirm in each node's Connect tab, or in the `ports:` mappings (`<host port>:10009`) of `~/.polar/networks/<id>/docker-compose.yml`.
 
@@ -204,6 +208,25 @@ Open three browser tabs:
 The treasury tab should show treasury-only features; the member tabs should show the member view. If either tab shows the "external/degraded" view, see the troubleshooting section.
 
 To stop everything: `Ctrl+C` in the terminal running `dev:all`. Then release the lock and paste its report (below).
+
+### Once per fresh slot: four steps before its first gate or capture
+
+A slot set up by the steps above still fails any check that needs the treasury's screens, a payment or a membership token. (Found 2026-11-18, when the OptiPlex's slot 1 failed three conditions of its first gate.) With the APIs running and the slot's lock held:
+
+1. **The treasury's fee policy.** Until its rate is above 0, the treasury tab goes to the setup wizard. Set it there or with the API; base 0 and 500 ppm is what the OptiPlex's slot 1 was given:
+
+   ```bash
+   curl -X POST http://localhost:3101/api/treasury/fee-policy -H 'Content-Type: application/json' -d '{"base_fee_msat":0,"fee_rate_ppm":500}'
+   ```
+2. **The first-run acknowledgement.** Until it is made, the treasury issues no membership token. **Tag Farmer1 `farmer` and Merchant1 `merchant` on the treasury's Contacts page first**: only the first acknowledgement grandfathers the existing members, and it skips an untagged one (`skipped_out_of_scope` in the reply).
+
+   ```bash
+   curl -X POST http://localhost:3101/api/admin/subscription/acknowledge-first-run
+   ```
+3. **Sats for Merchant1 to send.** When Treasury opened the channel, everything starts on Treasury's side. Make an invoice on Merchant1's node and pay it from Treasury's, with `lncli` or in Polar; the OptiPlex's slot 1 used 2,000,000 sats.
+4. **The capture browser**, for captures: [Captures](#captures).
+
+If the LNDs are unsynced, mine a block first ([Stale tip](#stale-tip)). In slot N, the treasury's API is on `3101 + 10(N−1)`.
 
 ## The harness lock
 
