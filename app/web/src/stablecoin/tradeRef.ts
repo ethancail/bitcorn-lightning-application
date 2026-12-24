@@ -45,6 +45,8 @@ export async function findPayment(
   const before = searched.get(tradeRef);
   // Heard since that it was asked for earlier than we knew: from there, then.
   let from = before && before.since <= askedAt ? before.next : newest - back;
+  // A node of the network's that is behind the one asked before: its newest blocks, so that a search always gets somewhere.
+  if (from > newest) from = newest - NOT_SURE_YET;
   if (from < 0n) from = 0n;
   for (let n = 0n; n < MOST_SEARCHES && from <= newest; n++) {
     const last = from + BLOCKS_AT_ONCE - 1n;

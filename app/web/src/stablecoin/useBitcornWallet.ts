@@ -218,9 +218,10 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
       looking = true;
       for (const p of open) {
         if (right.has(p.trade_ref)) continue;
-        // One asked for days ago takes many searches: all of them now, so that it doesn't take the member's whole day.
+        // One asked for days ago takes many searches: all of them now when it was asked here, where that can settle it. This browser keeps how far
+        // it came, so it is done once. For any other, one look at a time: the network's node is everybody's.
         let txHash: Hex | null | undefined | "unread";
-        do txHash = await it.find({ address: p.wallet_address, tradeRef: p.trade_ref }).catch(() => "unread" as const); while (txHash === undefined && !stopped);
+        do txHash = await it.find({ address: p.wallet_address, tradeRef: p.trade_ref }).catch(() => "unread" as const); while (txHash === undefined && !stopped && here.of(p.trade_ref));
         if (stopped) return;
         if (txHash === null && p.state === "maybe") {
           // Not there. If every request for it is over, however long ago the wallet said so, that settles it.

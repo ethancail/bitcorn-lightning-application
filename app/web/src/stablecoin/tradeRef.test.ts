@@ -1,8 +1,11 @@
 // guards: money, integrity
 // catches: two payments sharing a reference, or a payment on the chain not found
-// because only the newest blocks were searched, however long ago it was asked for.
+// because only the newest blocks were searched, however long ago it was asked for;
+// and a search that never ends, because the network's node fell behind, or because
+// a phone loads the page anew on each trip to the wallet.
 
 import { expect, it, vi } from "vitest";
+import { askedHere } from "./askedHere";
 import { findPayment, newTradeRef, type Searched } from "./tradeRef";
 
 const A = `0x${"11".repeat(20)}` as const;
@@ -56,4 +59,25 @@ it("looks that follow each other cover all of it, a day back, and start again wh
   const look = (at: bigint) => findPayment(chain(at).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, searched);
   expect([await look(-1n), await look(100_000n - 5n)]).toEqual([null, TX]);
   expect(await looks(100_000n - 20_000n, [now, now, ...Array(12).fill(now - day)])).not.toBeNull();
+  // Whoever goes on until all is searched gets there too when this node is behind the one before it.
+  const ahead: Searched = new Map([[tradeRef, { since: now, next: 100_500n, whole: false }]]);
+  await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, ahead);
+  expect(ahead.get(tradeRef)!.whole).toBe(true);
+});
+
+it("a page loaded anew goes on where the last one stopped", async () => {
+  const kept = new Map<string, string>();
+  const tradeRef = newTradeRef();
+  const page = () => askedHere(() => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }) as unknown as Storage);
+  page().askAnew(tradeRef);
+  const now = 1_900_000_000_000;
+  let pages = 0;
+  for (let whole = false; !whole && pages < 20; pages++) {
+    const [here, searched] = [page(), new Map() as Searched];
+    here.searchFrom(tradeRef, searched);
+    await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now - 86_400_000 }, now, searched);
+    here.searchedTo(tradeRef, searched);
+    whole = searched.get(tradeRef)!.whole;
+  }
+  expect(pages).toBeLessThan(15); // a day back, some two hours at a time
 });
