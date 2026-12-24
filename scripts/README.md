@@ -119,8 +119,8 @@ that weakens them is caught mechanically:
   the filesystem holding `/tmp` or the lock's home has under 5120 MB free
   (`HARNESS_HEAVY_MIN_FREE_DISK_MB`; case 13b, with a fake figure,
   `HARNESS_HEAVY_TEST_DISKFREE`), `--exclusive` for
-  every slot — is documented in `docs/dev-setup.md` § The heavy lock and
-  tested by `scripts/harness-slot-heavy.test.mjs`. So is the lock order,
+  every slot — is documented in `docs/dev-setup.md` § The heavy lock
+  (`scripts/harness-slot.test.mjs` tests part of it). So is the lock order,
   heavy first, then the slot (`docs/dev-setup.md` § The lock order):
   `lock acquire --slot N` from a command whose job holds no heavy takes one
   heavy slot (every slot with `--exclusive`) before the slot, under the same
@@ -181,7 +181,8 @@ Exit codes are three-valued, as in `loopd-guard-exec.sh`: **0** every check pass
 **1** at least one failed, **2** it could not look. 2 wins over 1, and a check that
 could not run never prints PASS.
 
-**polar-preflight.test.mjs** runs every probe through a fake, so it needs no
+**polar-preflight.test.mjs** covers the ledger check, network 1's declared
+extension and what `--repair` says about peers, through fakes, so it needs no
 harness. Run the pinned Node 24 binary (`.nvmrc`) by its path; `npx` and `npm`
 re-resolve `node` from `PATH`:
 

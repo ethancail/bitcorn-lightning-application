@@ -240,7 +240,7 @@ export default function MemberDashboard() {
   // "Room to receive" is room_to_receive_sats for every role that shows it,
   // the unknown role included, so the label means one thing (R33 finding 6).
   // The unknown role's balance stays the local balance.
-  // Pinned by MemberDashboard.topRegion.test.tsx (D2.2).
+  // MemberDashboard.headline.test.tsx holds these figures.
   // Drive-mode P3: a member's Total counts the balance in inactive channels
   // too — it is still theirs. total_sats is active-only (the treasury
   // dashboard reads it), so the member page adds lightning_inactive_sats.

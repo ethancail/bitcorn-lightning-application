@@ -209,9 +209,7 @@
       "app/api/src/**"
     ],
     "app/api/src/subscription/detector.confirmationTime.test.ts": [],
-    "app/api/src/subscription/keypairLog.network.test.ts": [
-      "app/api/src/subscription/__fixtures__/keypair-log-mainnet.json"
-    ],
+    "app/api/src/subscription/keypairLog.network.test.ts": [],
     "app/api/src/subscription/priceCap.test.ts": [
       "app/api/src/**",
       "docs/API.md"

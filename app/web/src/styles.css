@@ -4019,8 +4019,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
    The three dashboards (Dashboard.tsx, MemberDashboard.tsx) are one column
    of sections: notices, the page header, H2's headline numbers, the Bitcoin
    price chart IMMEDIATELY beneath them (CHART), then the detail grid. Sizes
-   that vary with density read --d-* tokens from the DENSITY block below.
-   dashLayout.test.ts pins these rules. */
+   that vary with density read --d-* tokens from the DENSITY block below. */
 .dash {
   display: flex;
   flex-direction: column;

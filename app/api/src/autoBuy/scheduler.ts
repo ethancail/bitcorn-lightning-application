@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { createLndChainAddress } from "../lightning/lnd";
 import * as caps from "./caps";
 // The scheduler reaches the exchange only through ./exchange (kraken-autobuy
-// spec §2), never through a provider's client; exchangeBoundary.test.ts asserts it.
+// spec §2), never through a provider's client.
 import * as exchange from "./exchange";
 import type { ErrorClass, ExchangeSession } from "./exchangeProvider";
 import {

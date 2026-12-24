@@ -3342,9 +3342,9 @@ async function dispatchRequest(
       // that state — its two live reads are swallowed into lnd_live_read_ok
       // above and everything else is SQLite — and the cert itself needs no LND
       // at all (readCertExpiry.ts reads /lnd/tls.cert, a live bind mount). So
-      // the fact and its carrier are both available during the fault. Pinned by
-      // api/memberStatsCertExpiry.http.test.ts, which asserts one body carrying
-      // lnd_live_read_ok:false AND a non-null cert_expiry together.
+      // the fact and its carrier are both available during the fault.
+      // api/memberStatsCertExpiry.http.test.ts holds that cert_expiry is never
+      // null: a file it can't read is level "unknown".
       //
       // ⚠ COMPUTED PER REQUEST, deliberately. maybeCheckCertExpiry() is
       // rate-limited to once a day and retains no outcome, so calling it here

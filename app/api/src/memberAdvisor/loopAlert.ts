@@ -31,8 +31,8 @@
  * this state on every restart.
  * The two terms-failed sentences are the ones the engine already ships
  * (recommendationEngine.ts), unchanged by D2's own ruling.
- * No daemon internals and no transport vocabulary in any case; pinned by
- * loopAlert.test.ts.
+ * No daemon internals and no transport vocabulary in any case. No test holds
+ * the wording.
  */
 
 import type { LoopAvailability } from "./loopAvailability";
