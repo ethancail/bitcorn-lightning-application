@@ -27,6 +27,8 @@ node checks/off.ts <commit>                          # with the setting unset, t
 
 Run one of these at a time: each builds `dist/` anew.
 
+**The book's tables have changed since the first commits, and nothing changes old ones over,** because nothing has shipped. A test deployment from before 2026-12-24 must have its storage deleted, or its requests fail: delete that test Worker, with its Durable Objects, and publish it again.
+
 | Path | What |
 |---|---|
 | `src/policy.ts` | the five things a wallet may do; used by the window **and** the server |
@@ -69,19 +71,20 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 |---|---|---|
 | `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
 | `send` | `address`, `recipient`, `amount`, `ticket?` or `noTicket?` | the same as `pay` |
 
 `unsent` means that nothing of this payment had left from this browser when the window took it up. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent". It isn't taken back when another window sends the
-same payment later, so it only speaks for its own window.
-`cancelled` and `failed` hold for every window of this browser that had the same payment open: none of them sends it after that (`takeBack` in `src/money.ts`).
+same payment later, so it only speaks for its own request.
+`cancelled` and `failed` hold for every request up to `upTo`, by its `nth`: none of them sends the payment after that, one whose window is still loading included (`takeBack` in `src/money.ts`). A later request still can. Without `nth` they hold only for the requests whose window had
+already taken the payment up.
 Every answer and every silence comes with the id of the request it is about.
-Any of them can also answer `cancelled`, `failed {code}` or `busy`. Amounts are whole millionths of a USDC, as text.
+Any of them can also answer `cancelled {upTo?}`, `failed {code, upTo?}` or `busy`. Amounts are whole millionths of a USDC, as text.
 
 **The ticket.** BitCorn pays for members. The member's node trades its membership token for a ticket, server to server: `POST /ticket`,
 `Authorization: Bearer <token>`, body `{"wallet": "0x…" | null}`, answer `{ticket, until}`. The page passes only the ticket on, through the client's `ticket`
 option, which is asked right after the tap while the window opens. It is good for an hour, 10 tries, and that one wallet. With `null` it is for making one new wallet and finishing that same one, and for getting back into a wallet already known as
-that member's. Without a ticket the server pays for two things, on a wallet that a member's ticket once paid for: getting back in, and sending out.
+that member's. A wallet that a ticket was to make is known once the network's record shows that our operation made it. Without a ticket the server pays for two things, on a wallet that a member's ticket once paid for: getting back in, and sending out.
 `noTicket` says why there is none when that isn't about the membership: `unchecked`, nobody could be asked or something is wrong on BitCorn's side; or `other_wallet`, it isn't the linked one any more. It only picks the words.
 
 The app must:
@@ -93,8 +96,9 @@ The app must:
    nothing: the network's record says so, or Coinbase or our server turned it away before it could run. **Another browser, or a private window, doesn't know,** so the app
    lets only the browser that asked for a payment ask for it again. Nor does this one know once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
    A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
-3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first, from the first time it was asked for. Silence after `unsent` is "not sent" only when that window is the only one the payment was ever asked in: another
-   tab's window may have sent it since. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must not say that nothing has left. A `send` has no `tradeRef`: send the member to
+3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first, from the first time it was asked for. Number the requests for one payment (`nth`), in all tabs together, and never start over. Silence after `unsent` ends that one request;
+   a no ends all up to its `upTo`. Say "not sent" only while every request ever made is over, and take it back when another is made: another tab's window may send it. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must
+   not say that nothing has left. A `send` has no `tradeRef`: send the member to
    their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
    window's answer can still follow.
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.
@@ -113,7 +117,7 @@ The app must:
 |---|---|---|
 | 1 | `member_base_wallet.wallet_address`, `kind` and `chain_id` (migration 093), nothing else; `listActiveBaseWallets` | `bitcornWallet.http.test.ts`; `checks/app.ts` |
 | 2 | `tradeRef.ts` `newTradeRef`; one per payment in `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
-| 3 | `walletTrips.ts` `unclear`, `notSent`, `asking`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each) |
+| 3 | `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each, one of them still loading) |
 | 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
 | 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |
 | 6 | `useBitcornSettle.ts`, `checkForBitcornWallet` in `settleFlow.ts` | `checks/app.ts` (a wallet with no ETH pays) |

@@ -1,9 +1,9 @@
 # Security of the BitCorn wallet
 
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
-what doesn't. File names are where to look. Written 2026-12-22; corrected four times by 2026-12-24, after independent reviews by AI agents.
-They found ten faults in the code, then twenty-three, then three, and in the wallet's place in the app, with the membership ticket, nineteen; and each time sentences here that were wrong.
-**What was changed after the fourth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
+what doesn't. File names are where to look. Written 2026-12-22; corrected five times by 2026-12-24, after independent reviews by AI agents.
+They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; and each time sentences here that were wrong.
+**What was changed after the fifth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -162,7 +162,7 @@ became of an operation is read from the Base node, so asking about it costs Coin
 What a ticket can't pay for any more goes on as if there were none, where that is possible. So a ticket never leaves a member worse off than having none.
 
 **Without a ticket** it pays for two things, because whoever lost everything may have no node, and a membership may have lapsed: getting back into a wallet, and sending its money out. Only on a
-wallet that a member's ticket once paid for. All of one member's wallets share a day of 5 and 10. **But each wallet has its own first 2 and 2, whatever the others have used,** because a wallet counted to a member
+wallet that a member's ticket once paid for; one that a ticket was to make counts once the network's record shows that our own operation made it. All of one member's wallets share a day of 5 and 10. **But each wallet has its own first 2 and 2, whatever the others have used,** because a wallet counted to a member
 doesn't have to be theirs: whoever once held a new-wallet ticket of theirs has made it. From one part of the internet it is only so much:
 
 | From | Calls to Coinbase in an hour, before a yes | Of each of those two pots at one time |
@@ -174,12 +174,13 @@ doesn't have to be theirs: whoever once held a new-wallet ticket of theirs has m
 A wallet has 9 more calls an hour of its own, for when its neighbours have used those up. A yes adds at most 3 sends, counted for that operation and not for the connection. What is really spent stays counted for the day.
 
 **A stranger can't** be paid for anything: not a new wallet, not a payment, not a wallet no member had. They can name a member's wallet, and that takes the one place that wallet has at its
-present nonce, which is the member's own place too: it is never in the member's way. They can't use up a member's day by asking: it is counted in what ran, and in what was handed to us to be sent and not turned away, and only a wallet's own key can sign
-either. They can't learn the sponsor's address (never in an answer, and kept out of the log even when Coinbase repeats it).
+present nonce, which is the member's own place too: it is never in the member's way. They can't use up a member's day by asking: it is counted in what ran, and in what was handed to us to be sent and not turned away. Only a wallet's own key can sign
+either, and before anything handed to us counts, we ask the wallet's own contract whether its key signed it (`assertSigned` in `server/relay.ts`). An ask at a nonce the wallet has used since doesn't count either. They can't learn the sponsor's address (never in an answer, and kept out of the log even when Coinbase repeats it).
 **Someone who once held a new-wallet ticket of a member's** has made one wallet with it, which counts as that member's for good. With it they can use up the 5 and 10 that the member's wallets share, day after day. They can't touch the first 2 and 2 of any other
 wallet, so the member can still get back in and send everything out. It takes one of that member's 20 places for wallets. Nothing here can take a wallet off a member again yet.
 **A member who means harm** can have BitCorn pay for up to about 145 operations a day, with 20 wallets: 40 payments, 9 tries at new wallets, 48 recoveries and 48 sends out. That is some 70 cents at the price of 2026-12-22, and we know who they are. If they hand operations to another
-bundler instead of to us, those count only once the network's record has been read, about three minutes later, and until then more can slip through; the pots hold that. A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the
+bundler instead of to us, those count only once the network's record has been read, about three minutes later, for the wallet's own 2 and 2 as well, and until then more can slip through. Each still takes three of the calls an hour that a connection has (60) and a place in the pots,
+and those hold it. A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the
 operation on. An owner who points a wallet at another contract after that, or hands the operation to another bundler, can still have BitCorn pay for something else, up to the gas already agreed. The ceiling is the real limit.
 
 **A place nobody uses comes back by itself.** Coinbase's yes lasts two minutes. A minute after it ends the server looks, on a timer, at what ran at that wallet's nonce (`alarm` in
@@ -187,7 +188,7 @@ operation on. An owner who points a wallet at another contract after that, or ha
 a thousand times, nor a full pot, nor someone who asks without a pause holds up another. When Coinbase never answered, the timer looks 11 minutes after we asked, and if something ran there it is counted. One kind of place stays for the whole day, to keep the ceiling true: one whose
 yes has no end we can read.
 
-**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 3 to send one, 4 to say what became of one, 1 for a plain read, none for a ticket, and 37 each time the timer runs (12 places, 3 each, and 1). Cloudflare's
+**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one, 4 to say what became of one, 1 for a plain read, none for a ticket, and 37 each time the timer runs (12 places, 3 each, and 1). Cloudflare's
 free plan allows 50.
 
 ### The membership token and the ticket: where they go, and what a stolen one does
@@ -199,14 +200,14 @@ ticket. It moves nobody's money.
 
 The **ticket** goes from our server to the node, to its page, and to this window: as a message only this address can receive, or in a posted form. Never in an address, never in a browser's storage. On the farm's own network it travels in plain HTTP.
 **A stolen one** for a linked wallet pays only for that wallet, whose keys the thief doesn't have. They can use up its 10 tries, 30 of the member's 300 calls that hour. One for a new wallet makes **one** wallet at BitCorn's cost, and finishes that same one. It
-also pays for getting back into wallets known as that member's, whose keys the thief doesn't have, and for no other wallet. After an hour the ticket is nothing, but the wallet it made stays counted to the member: "someone who once held a ticket", above, says what that does and doesn't do. It never touches another
+also pays for getting back into wallets known as that member's, whose keys the thief doesn't have, and for no other wallet. Asking to make a wallet that is there already, or having it agreed to and never sent, makes it nobody's. After an hour the ticket is nothing, but the wallet it made stays counted to the member: "someone who once held a ticket", above, says what that does and doesn't do. It never touches another
 member's room.
 
 **What this doesn't stop: a device on the member's own network** can ask the node for tickets itself. It can use up that member's 60 an hour, and the 3 new wallets a day, for as long as it likes, and so keep that member from paying through BitCorn, or fill their 20 wallets, after which they can't make another one: nothing here can take one off yet. If it links a wallet of
 its own to the node, BitCorn pays the network fee for that one, within that member's day. No other member notices. Getting back in and sending out still work for the wallets BitCorn already knows, from the wallet's own page: that needs no ticket, and each has room of its own.
 
 **When our own key is missing or wrong** (`SUBSCRIPTION_PUBLIC_KEY`), nobody gets a ticket. The server says so in its log, and answers 503 when it isn't a key at all. A key that is one, but not the treasury's, it can't tell from a forged token: then the log says that too, and the node, which has just had the token from the
-treasury, puts it down to us. Neither tells a member that they aren't one, and the node asks the treasury for a new token at most every 10 minutes because of it.
+treasury, puts it down to us. Neither tells a member that they aren't one, and the node asks the treasury for a new token at most every 10 minutes because of it, however many ask at once and whether or not it gets one.
 
 ### What the ticket closed, and what is left of it
 Before the ticket anybody could fill the pots for new wallets and payments by asking, use up the calls that neighbours behind one address share, and have BitCorn pay for wallets that aren't members'. A member with a ticket
@@ -232,14 +233,19 @@ With two passkeys and no words, the member **does** depend on our address stayin
 1. **The fee.** The router has no "at most this fee". The window reads the fee just before signing, and again after signing and before
    sending, and stops if it moved. What is left is the few seconds between sending and the network running it. The most it could cost the
    seller is the difference up to 1%. What leaves the member's wallet can't change. Only the 2-of-3 Safe can change the fee.
-2. **"Did it go?"** The window says "nothing was sent" only when it is known: the payment was turned away before it could run, for a reason that is
+2. **"Did it go?"** The window says "nothing was sent" only when it is known: it never left this browser, it was turned away before it could run, for a reason that is
    about the payment itself, or the network's own record shows that it didn't run and can't any more. Any other answer, or none, and the window
    looks in that record for up to 160 seconds. If the record still doesn't settle it, the window says it doesn't know. **Every payment and send is written down in this browser right before it goes.** The next time the
    window is opened, for whatever reason, it looks up those nobody has settled and shows them before anything else. One that isn't settled is never forgotten to make room.
    **Loading the page again never asks again for something that already left.** Safari's reload button sends the node page's request a second time. The record says which request it was for, so the page shows what became of it instead, also after
    the network confirmed it or turned it down. A new request from the node for the same send is a new send: only a payment has a reference that tells the two apart. That record comes through our server (see "What the window trusts").
-   **When the window tells the node page that nothing was sent, that holds for every window of this browser** that had the same payment open, and for the same request loaded again: none of them sends it any more (`takeBack` in `money.ts`). Asked for anew, it is a new try.
-   A window that is simply closed can say nothing for another one. So the node's page calls a payment unsent after silence only when that was the one window it was ever asked in, and looks at the chain first.
+   **Every "no" of the window goes through one check** (`sayFor` in `window.ts`), on a screen of its own, under a button, when the 90 seconds run out or the unlock is cancelled. If the payment has left from another window of this browser, it says that instead, also when it leaves
+   after the "no" was put on screen. While another window has it open, or had it and never said how that ended, this one says only that it wasn't sent from here.
+   **When the window tells the node page that nothing was sent, that holds for every request made before it** for the same payment: those open in other windows, those whose window is still loading (the page numbers its requests, `nth`), and the same request loaded again. None of them sends it any more
+   (`takeBack` in `money.ts`). Asked for anew, it is a new try, and a "no" from a request that was already over doesn't stop that.
+   A window that is simply closed ends its own request and no other. **The node's page says "nothing was sent" only while every request this browser ever made for that payment is over, in whatever tab** (`askedHere.ts`), and the chain, searched from the first of them, doesn't have it. Only for the wallet's own no to
+   the one request there ever was it doesn't look at the chain first. It takes the words back when any tab asks again, and as long as the node calls the payment "may have been sent", its row stays.
+   Left over: when a browser itself copies a tab that has a posted request in it, two windows share one request, and one can say "nothing was sent" while the other still can; it corrects itself when the other one sends.
    **Another browser or a private window doesn't know what this browser sent,** and neither does this one if its stored data is cleared: Safari may do that after a week without a visit.
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
