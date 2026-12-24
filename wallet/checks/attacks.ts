@@ -2,7 +2,7 @@
 // only that one does), with real local servers and redirects, simulated passkeys, and a simulated chain and server, so each can go
 // wrong in exactly the way it did for the reviewer. Those named r1 failed on f2f29cf, r2 on 8abc838 and r3 on 0711a3c, the code each
 // review read: reports/bitcorn-wallet-fixes*.md. r4 is the review of the wallet in the app (4ab2f34) and r5 that of its fixes (2f882c4); most of
-// what they found is held by test/server.test.ts and the app's own tests.
+// what they found is held by test/server.test.ts and the app's own tests. r6 is the look after that (0581a6d).
 //   node checks/attacks.ts [part of a name]
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build } from "esbuild";
@@ -636,6 +636,31 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await x.title(win, "Sent");
     await sleep(400);
     x.show("told at once that it may be sent, and then that it was", first === "silence true" && (await x.nodeLog(p)).endsWith("sent") && x.w.moved.length === 1, await x.nodeLog(p));
+  },
+  // Firefox really does it once the page comes without `no-store`; Chromium never keeps this page, so here it is only told that it did.
+  "r6 the wallet's page brought back from memory, as it was left": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    for (const [n, end] of [[8, "cancel"], [9, "approve"]] as const) {
+      const q = await c.newPage();
+      await (await x.device(q)).put((await d.keys())[0]);
+      await x.fromNode(q, x.PAY(n, { nth: 1 }));
+      await x.title(q, "Approve this payment");
+      await p.goto(`${x.NODE}/stablecoin`);
+      const win = await x.openWindow(p, d, x.PAY(n, { nth: 2 }));
+      await x.title(win, "Approve this payment");
+      await win.click(`#${end}`);
+      await sleep(1200);
+      await q.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+      await sleep(1500);
+      const said = await x.screen(q);
+      x.show(`over since (${end}): not offered any more, nor called unsent`, !(await q.locator("#approve").count()) && !said.includes("Nothing was sent"), said);
+      await q.close();
+      if (!win.isClosed()) await win.close();
+    }
+    x.show("one payment went", x.w.moved.length === 1, x.w.moved.length);
   },
   "r2 conversation-4 cancel, then approve": async (x) => {
     const p = await (await x.visitor()).newPage();

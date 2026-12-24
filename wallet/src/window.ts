@@ -517,6 +517,14 @@ function sendForm(wallet: Wallet, has: bigint): void {
 }
 
 // ── Start ──────────────────────────────────────────────────────────────────
+// The browser's Back or Forward can bring this page back from memory as it was left, with its Approve button and its old figures, for something that
+// was paid or cancelled in another window meanwhile. `no-store` asks browsers not to keep it, and not all have to listen. So it starts anew, as when it is loaded again.
+addEventListener("pageshow", (e) => {
+  if (!e.persisted) return;
+  busy(T.homeTitle);
+  location.reload();
+});
+
 async function handle(request: Request, from: Asker): Promise<void> {
   const before = () => (request.type === "pay" || request.type === "send" ? findSent(localStorage, request satisfies Asked) : undefined);
   const asker: Asker = {
