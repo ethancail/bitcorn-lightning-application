@@ -180,14 +180,25 @@ function Form({
     if (!bitcorn || !split) return void settle.submit(input);
     const its = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
     const { tradeRef } = its;
-    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes. Turned
-    // down there and sent again, the payment is the same one, with the note as it is now: an emptied one too.
+    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes. Sent
+    // again from this form, the payment is the same one, with the note as it is now: an emptied one too. When the first try went
+    // after all, though the page heard an error, it gets the newer note: the two are the same to MetaMask and on the chain.
     if (!viaBitcorn && (reference.trim() !== "" || its.noted)) {
       its.noted = true;
       void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipient, amount_units: split.senderPays.toString(), note: reference.trim() }).catch(() => {});
     }
     void settle.submit({ ...input, tradeRef });
   }
+
+  // MetaMask, asked for this payment, gave an error that doesn't say whether it went. A refusal after that, with its "Nothing was sent",
+  // is about the later try alone. Only where the BitCorn wallet is on: off, this page is as it was.
+  const [unclear, setUnclear] = useState<string | null>(null);
+  const thisPayment = `${recipient.trim().toLowerCase()} ${split?.senderPays}`;
+  useEffect(() => {
+    if (bitcorn && step.kind === "error" && !step.notSent) setUnclear(thisPayment);
+    // Only when the answer comes, not when the member types.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
 
   // A refusal goes back to the numbers, where it can be put right; one that
   // only asks for another look at them stays on the check screen.
@@ -305,9 +316,10 @@ function Form({
     <div className="alert-in red" role="alert">
       <i aria-hidden>✕</i>
       <div>
-        {refused.notSent && <strong>Not sent</strong>}
+        {refused.notSent && <strong>{unclear === thisPayment ? "This try wasn't sent" : "Not sent"}</strong>}
         <SupportText message={refused.message} />
         {!refused.notSent && <> Look for this payment in your list before you send it again.</>}
+        {refused.notSent && unclear === thisPayment && <> An earlier try may have gone. Look for it in your list before you send it again.</>}
       </div>
     </div>
   );

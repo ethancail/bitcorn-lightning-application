@@ -168,8 +168,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   }, [fetchAll]);
 
   const walletAddress = hasRegisteredWallet(walletStatus) ? walletStatus!.wallet_address! : null;
-  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll() });
   const fromHere = usePayments({ memberPubkey, walletAddress, contractState });
+  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll(), rows: fromHere.rows });
   // On their way: from this browser, and those the node keeps for the BitCorn wallet.
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 

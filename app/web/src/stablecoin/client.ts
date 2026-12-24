@@ -233,7 +233,7 @@ export const stablecoinApi = {
       signal: AbortSignal.timeout(12_000),
     }),
 
-  getAskedPayments: () => railFetch<{ payments: AskedPayment[] }>("/api/stablecoin/payments/asked"),
+  getAskedPayments: () => railFetch<{ payments: AskedPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
 
   /** The note of a payment by another wallet than the BitCorn one. */
   keepNote: (payment: PaymentRequest) =>
@@ -244,6 +244,7 @@ export const stablecoinApi = {
     railFetch<void>("/api/stablecoin/payments/ended", {
       method: "POST",
       body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash, attempt }),
+      signal: AbortSignal.timeout(12_000),
     }),
 
   unregisterWallet: () =>

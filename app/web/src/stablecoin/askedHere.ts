@@ -1,0 +1,88 @@
+// What this browser knows of the payments it asked the BitCorn wallet for, in all
+// its tabs together. Only it can ask its wallet again without risking a second
+// payment, and only it can say that nothing was sent.
+//
+// THE ONE CHECK. "Nothing was sent" may be said of a payment only while
+// saysNoneSent() holds: every request ever made for it is over, whichever tab made
+// it, and the chain has been searched since the first of them where that is needed.
+// A new request, from any tab, makes it untrue again by itself, so nobody has to
+// take the words back.
+//
+// Requests are counted, and the count never goes back: `nth` is the one the wallet is
+// told, and a "no" from the wallet holds for every request up to the one it names
+// (conversation.ts, `upTo`), a window that is still loading included.
+
+import type { Searched } from "./tradeRef";
+
+const KEY = "bitcorn:stablecoin:asked-here";
+const PAYMENTS = 500;
+const IDS = 10;
+
+export interface Here {
+  ref: string;
+  /** When it was first asked for. */
+  first: number;
+  /** How often, ever. */
+  times: number;
+  /** Every request up to this one is over: nothing leaves by it any more. */
+  over: number;
+  /** For so many requests it is certain that none sent it. */
+  none: number;
+  /** The last requests' names, as the node knows them. */
+  ids: string[];
+  /** How far the chain has been searched for it, so that a page loaded again goes on from there. */
+  searched?: { since: number; next: string };
+}
+
+export function askedHere(store: () => Storage) {
+  const all = (): Here[] => {
+    try {
+      const kept: unknown = JSON.parse(store().getItem(KEY) ?? "[]");
+      if (!Array.isArray(kept)) return [];
+      return kept.filter((x) => typeof x?.ref === "string" && typeof x.first === "number" && typeof x.times === "number").map((x): Here => ({ over: 0, none: 0, ids: [], ...x }));
+    } catch {
+      return [];
+    }
+  };
+  const of = (ref: string): Here | undefined => all().find((x) => x.ref === ref);
+  const keep = (is: Here): void => store().setItem(KEY, JSON.stringify([...all().filter((x) => x.ref !== is.ref), is].slice(-PAYMENTS)));
+  const change = (ref: string, how: (was: Here) => Partial<Here>): void => { const was = of(ref); if (was) keep({ ...was, ...how(was) }); };
+  const allOver = (ref: string): boolean => { const it = of(ref); return it !== undefined && it.over >= it.times; };
+
+  return {
+    KEY, of, allOver,
+    /** One more request. `last`: the one it follows on this page, for when the store was emptied since. */
+    askAnew(ref: string, last = 0): number {
+      const was = of(ref);
+      const nth = Math.max(was?.times ?? 0, was?.over ?? 0, last) + 1;
+      keep({ ...(was ?? { ref, first: Date.now(), over: 0, none: 0, ids: [] }), times: nth });
+      return nth;
+    },
+    /** What that request is called. */
+    named: (ref: string, id: string) => change(ref, (was) => ({ ids: [...was.ids, id].slice(-IDS) })),
+    /** The wallet's own no, for every request up to this one. */
+    isOver: (ref: string, upTo: number) => change(ref, (was) => ({ over: Math.max(was.over, upTo) })),
+    /** The window of this one request was closed with nothing sent. It speaks for no other, so it only counts when those before it are over. */
+    wasClosed: (ref: string, nth: number) => change(ref, (was) => (was.over >= nth - 1 ? { over: Math.max(was.over, nth) } : {})),
+    /** The chain has been searched and doesn't have it, or needn't be. The names of the requests that this settles; none when one was made meanwhile. */
+    noneSent(ref: string): string[] {
+      if (!allOver(ref)) return [];
+      change(ref, (was) => ({ none: was.times }));
+      return of(ref)!.ids;
+    },
+    saysNoneSent: (ref: string): boolean => { const it = of(ref); return it !== undefined && it.none >= it.times; },
+    /** Is this the newest request there is? */
+    isNewest: (ref: string, nth: number): boolean => (of(ref)?.times ?? Infinity) <= nth,
+
+    /** Take up the search where a page loaded before this one left it. */
+    searchFrom(ref: string, searched: Searched): void {
+      const at = of(ref)?.searched;
+      if (at && !searched.has(ref)) searched.set(ref, { since: at.since, next: BigInt(at.next), whole: false });
+    },
+    searchedTo(ref: string, searched: Searched): void {
+      const at = searched.get(ref);
+      if (at) change(ref, () => ({ searched: { since: at.since, next: String(at.next) } }));
+    },
+  };
+}
+export type AskedHere = ReturnType<typeof askedHere>;

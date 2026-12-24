@@ -4,17 +4,21 @@
 // (useBitcornWallet.ts supplies both). wallet/README.md, "The contract with the
 // app", is the source of the rules:
 //
-//   - Only two things mean that a payment didn't go. The wallet's own "cancelled"
-//     or "failed": it holds for every window that payment was open in. Or a window
-//     that said nothing had left and was then closed, when it is the only one that
-//     payment was ever asked in: a closed window can't speak for another. In both,
-//     the chain is looked at first when the payment was asked for before. The node is
-//     told so, in the name of that one request.
+//   - Only two things end a request with nothing sent. The wallet's own "cancelled"
+//     or "failed": it holds for every request up to the one it names. Or its window
+//     said that nothing had left and was then closed: that is the end of that one
+//     request, and of no other.
+//   - A payment wasn't sent only when every request ever made for it has ended so,
+//     in any tab, and the chain, searched since the first of them, doesn't have it.
+//     The one look that is left out: the wallet's own no to the only request there
+//     ever was. askedHere.ts keeps count, and is asked again each time it is said
+//     (`stillTrue`), because another tab can ask for the same payment at any time.
 //   - "unsure", or silence when something may have left, is looked up on the chain
 //     by the payment's reference before anything is said. Not found is "we can't
 //     tell yet", never "not paid". The node keeps it as maybe sent.
 //   - Asked again about a payment that may have gone, nothing is said about what is
-//     still in the wallet until it answers.
+//     still in the wallet until it answers. It may have, unless all that was asked
+//     before is known to have sent nothing.
 //   - A send has no reference. Only the wallet knows what became of it, so the
 //     member is sent there.
 //   - One at a time. A second request never takes the first one's place.
@@ -22,6 +26,7 @@
 import type { Address, Hex } from "viem";
 import type { Ask } from "../bitcorn-wallet/client/node-client.ts";
 import type { Answer } from "../bitcorn-wallet/src/conversation.ts";
+import type { AskedHere } from "./askedHere";
 
 export type { Ask };
 export type PayAsk = Extract<Ask, { type: "pay" }>;
@@ -40,7 +45,7 @@ export interface Trip {
     /** Looking for the payment on the chain. */
     | "looking"
     | "sent" | "linked" | "opened"
-    /** For certain, nothing was sent. `closed`: the wallet was closed without an answer. */
+    /** This request sent nothing. `closed`: the wallet was closed without an answer. For a payment it is only shown as long as it holds for all of it: `stillTrue`. */
     | "cancelled" | "closed" | "failed"
     /** It may have been sent. */
     | "unknown";
@@ -61,12 +66,12 @@ export interface TripDeps {
   register(message: string, signature: Hex, replaces: Address | null): Promise<unknown>;
   onLinked(): void;
   linkError(err: unknown): string;
-  /** Tell the node how a payment ended. `request`: whose "no" it is. */
-  end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, request?: string): Promise<unknown>;
-  /** How often this browser has asked for this payment since the last certain no, this time included, in any tab. Anything but 1 may mean another window. */
-  asked?(tradeRef: Hex): number;
-  /** The payment on the chain, or null when it isn't there yet. */
-  find(ask: PayAsk): Promise<Hex | null>;
+  /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
+  end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
+  /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
+  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "noneSent">;
+  /** The payment on the chain; null when it isn't there; undefined when there is more to search: ask again. It throws when the chain can't be read. */
+  find(ask: PayAsk): Promise<Hex | null | undefined>;
   show(trip: Trip): void;
   sleep?(ms: number): Promise<void>;
 }
@@ -80,22 +85,22 @@ export function createTrips(d: TripDeps) {
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let trip: Trip | null = null;
   const show = (next: Trip) => { trip = next; d.show(next); };
-  // The node hears of it if it can. If not, the payment stays "maybe" there, and the chain settles it.
-  const end = (ask: Ask, state: "not_sent" | "sent", txHash?: Hex, request?: string) => {
-    if (ask.type === "pay") void d.end(ask.tradeRef, state, txHash, request).catch(() => {});
+  // The node hears of it if it can. If not, the payment stays "maybe" there. One that went is then found on the chain by whichever page looks next.
+  // One that didn't isn't on it: this browser remembers that, and tells the node when it has searched again (useBitcornWallet.ts). Any other can
+  // only wait for that, or take it off the list.
+  const end = (ask: Ask, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]) => {
+    if (ask.type === "pay") void d.end(ask.tradeRef, state, txHash, requests).catch(() => {});
   };
-  const onlyOnce = (ask: PayAsk) => d.asked?.(ask.tradeRef) === 1;
 
-  /** From a tap. False: the wallet is still busy with something else, and nothing was asked. */
-  function start(what: Ask): boolean {
+  /** From a tap. `firstTry`: nothing asked before can have sent this. False: the wallet is still busy with something else, and nothing was asked. */
+  function start(what: Ask, firstTry = what.type !== "pay"): boolean {
     if (isLive(trip)) return false;
-    // Asked for before, and nobody has said a certain no since: it may have gone.
-    show(what.type === "pay" && !onlyOnce(what) ? { ask: what, state: "asking", mayHaveGone: true } : { ask: what, state: "waiting" });
+    show(firstTry ? { ask: what, state: "waiting" } : { ask: what, state: "asking", mayHaveGone: true });
     d.ask(what);
     return true;
   }
 
-  function onAnswer(a: Answer, ask: Ask, request = ""): void {
+  function onAnswer(a: Answer, ask: Ask): void {
     switch (a.type) {
       case "unsent": return;
       // Nothing was asked, or the wallet has something else open. It says nothing about this payment.
@@ -105,29 +110,34 @@ export function createTrips(d: TripDeps) {
       case "sending": return show({ ask, state: "sending", ...(trip && (trip.mayHaveGone || trip.state === "looking" || trip.state === "unknown") ? { mayHaveGone: true } : {}) });
       case "sent": return sent(ask, a.txHash);
       case "unsure": return void unclear(ask);
-      case "cancelled": return void notSent({ ask, state: "cancelled" }, request);
-      case "failed": return void notSent({ ask, state: "failed", code: a.code }, request);
+      case "cancelled": return void notSent({ ask, state: "cancelled" }, a.upTo);
+      case "failed": return void notSent({ ask, state: "failed", code: a.code }, a.upTo);
     }
   }
 
-  function onSilence(ask: Ask, maybeSent: boolean, request = ""): void {
+  function onSilence(ask: Ask, maybeSent: boolean): void {
     if (maybeSent) return void unclear(ask);
-    void notSent({ ask, state: "closed" }, request);
+    void notSent({ ask, state: "closed" });
   }
 
-  /** Nothing was sent, it seems. Said only once the chain has been looked at, but for a wallet's own no to the first request there was. */
-  async function notSent(so: Trip, request: string): Promise<void> {
+  /** This request sent nothing. `upTo`: nor did any other up to that one. */
+  async function notSent(so: Trip, upTo = 0): Promise<void> {
     const { ask } = so;
-    if (ask.type === "pay" && (so.state === "closed" || !onlyOnce(ask))) {
-      const looking: Trip = { ask, state: "looking" };
-      show(looking);
-      const found = await d.find(ask).catch(() => undefined);
-      if (trip !== looking) return;
+    if (ask.type !== "pay") return show(so);
+    const nth = ask.nth ?? 0;
+    if (so.state === "closed") d.here?.wasClosed(ask.tradeRef, nth);
+    else d.here?.isOver(ask.tradeRef, Math.max(nth, upTo));
+    if (!d.here?.allOver(ask.tradeRef)) return void unclear(ask);
+    if (so.state === "closed" || nth !== 1) {
+      const found = await look(ask);
+      if (found === "answered") return;
       if (found) return sent(ask, found);
-      // Asked for in another window by now, or before; and for that one there is only the wallet's own word, or the chain's.
-      if (!onlyOnce(ask) && (so.state === "closed" || found === undefined)) return void unclear(ask);
+      // Not searched to the end. It isn't said yet (stillTrue), and the search goes on without this panel.
+      if (found === undefined) return show(so);
     }
-    end(ask, "not_sent", undefined, request);
+    // None: another tab has asked for it meanwhile.
+    const requests = d.here.noneSent(ask.tradeRef);
+    if (requests.length) end(ask, "not_sent", undefined, requests);
     show(so);
   }
 
@@ -139,16 +149,34 @@ export function createTrips(d: TripDeps) {
   /** It may have gone. Look before saying anything; and what is then said is never "not paid". */
   async function unclear(ask: Ask): Promise<void> {
     if (ask.type !== "pay") return show({ ask, state: ask.type === "send" ? "unknown" : "closed" });
+    const found = await look(ask, true);
+    if (found === "answered") return;
+    if (found) return sent(ask, found);
+    show({ ask, state: "unknown" });
+  }
+
+  /**
+   * Look on the chain, a few times. null: it isn't there. undefined: nobody could say. "answered": the wallet has answered after all, or something
+   * else was asked. `mayCome`: it may be on its way, so "not there" isn't the end of it.
+   */
+  async function look(ask: PayAsk, mayCome = false): Promise<Hex | null | undefined | "answered"> {
     const looking: Trip = { ask, state: "looking" };
     show(looking);
+    let found: Hex | null | undefined;
     for (let i = 0; i < LOOKS; i++) {
-      const txHash = await d.find(ask).catch(() => null);
-      if (trip !== looking) return; // the wallet has answered after all, or something else was asked
-      if (txHash) return sent(ask, txHash);
-      if (i < LOOKS - 1) await sleep(BETWEEN_LOOKS_MS);
-      if (trip !== looking) return;
+      let wait = mayCome;
+      found = await d.find(ask).catch(() => { wait = true; return undefined; });
+      if (trip !== looking) return "answered";
+      if (found || (found === null && !mayCome)) return found;
+      if (wait && i < LOOKS - 1) await sleep(BETWEEN_LOOKS_MS);
+      if (trip !== looking) return "answered";
     }
-    show({ ask, state: "unknown" });
+    return found;
+  }
+
+  /** Found on the chain, by whoever looked. */
+  function found(tradeRef: Hex, txHash: Hex): void {
+    if (trip?.ask.type === "pay" && trip.ask.tradeRef === tradeRef && !isLive(trip) && trip.state !== "sent") show({ ask: trip.ask, state: "sent", txHash });
   }
 
   async function link(ask: Ask, address: Address): Promise<void> {
@@ -178,5 +206,20 @@ export function createTrips(d: TripDeps) {
     }
   }
 
-  return { start, onAnswer, onSilence, clear: () => { if (!isLive(trip)) trip = null; } };
+  return { start, onAnswer, onSilence, found, clear: () => { if (!isLive(trip)) trip = null; } };
+}
+
+/**
+ * What may be said of a trip now. It was true of its own request when it was shown; another tab can have asked for the same payment since.
+ * `noneSent`: askedHere.ts's one check, and the node doesn't say otherwise. `newest`: no other request came after it. `settled`: its transaction, once
+ * the node has it from the chain.
+ */
+export function stillTrue(trip: Trip, now: { noneSent: boolean; newest: boolean; settled?: Hex }): Trip {
+  const { ask, state } = trip;
+  if (ask.type !== "pay") return trip;
+  if (state === "waiting") return now.newest && !now.settled ? trip : { ask, state: "asking", mayHaveGone: true };
+  if (isLive(trip) || state === "sent") return trip;
+  if (now.settled) return { ask, state: "sent", txHash: now.settled };
+  if (state === "unknown") return now.noneSent ? { ask, state: "closed" } : trip;
+  return state === "looking" || now.noneSent ? trip : { ask, state: "unknown" };
 }

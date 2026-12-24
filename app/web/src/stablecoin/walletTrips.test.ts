@@ -1,29 +1,39 @@
 // guards: money, trust
-// catches: a payment that may have left being called unsent, on this page or on
-// the node, with two tabs and two wallet windows too; "nothing has left yet" said
-// of one that may have; a second request taking the place of one still open; and a
-// linked wallet replaced without its member being asked about that very one.
+// catches: a payment that may have left, or that another tab or window can still
+// send, being called unsent, on this page or on the node; "nothing has left yet"
+// said of one that may have; a certain no that settles nothing; a second request
+// taking the place of one still open; and a linked wallet replaced without its
+// member being asked about that very one.
 
 import { describe, expect, it, vi } from "vitest";
-import { createTrips, type Ask, type Trip } from "./walletTrips";
+import { askedHere } from "./askedHere";
+import { createTrips, stillTrue, type Ask, type PayAsk, type Trip } from "./walletTrips";
 
 const ME = `0x${"a1".repeat(20)}` as const;
 const NEW = `0x${"b2".repeat(20)}` as const;
 const TX = `0x${"77".repeat(32)}` as const;
 const REF = `0x${"01".repeat(32)}` as const;
-const PAY: Ask = { type: "pay", address: ME, recipient: NEW, amount: "5", tradeRef: REF };
+const PAY: PayAsk = { type: "pay", address: ME, recipient: NEW, amount: "5", tradeRef: REF, nth: 1 };
 const SEND: Ask = { type: "send", address: ME, recipient: NEW, amount: "5" };
 
-/** `asked`: how often this browser has asked for the payment, in all its tabs. */
-function setup({ onChain = null as `0x${string}` | null, linked = null as `0x${string}` | null, asked = 1 } = {}) {
+/** What a browser remembers, in all its tabs. */
+const browser = () => {
+  const kept = new Map<string, string>();
+  return askedHere(() => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }) as unknown as Storage);
+};
+/** One tab. `asked`: how often this browser had asked for the payment, this tab's request included. */
+function setup({ onChain = null as `0x${string}` | null, linked = null as `0x${string}` | null, asked = 1, here = browser() } = {}) {
   const shown: Trip[] = [];
-  const count = { n: asked };
+  const ask = (): PayAsk => { const nth = here.askAnew(REF); here.named(REF, `r${nth}`); return { ...PAY, nth }; };
+  const pay = Array.from({ length: asked }, ask).at(-1) ?? PAY;
   const d = {
     ask: vi.fn(), linked: () => linked, challenge: vi.fn(async () => ({ message: "m" })), register: vi.fn(async () => ({})), onLinked: vi.fn(),
-    linkError: () => "why", end: vi.fn(async () => {}), find: vi.fn(async () => onChain), show: (t: Trip) => { shown.push(t); }, sleep: async () => {}, asked: () => count.n,
+    linkError: () => "why", end: vi.fn(async () => {}), find: vi.fn(async (): Promise<`0x${string}` | null | undefined> => onChain), show: (t: Trip) => { shown.push(t); }, sleep: async () => {}, here,
   };
   const trips = createTrips(d);
-  return { d, trips, count, states: () => shown.map((t) => t.state), settle: () => new Promise((r) => setTimeout(r, 5)) };
+  /** What the page says now. */
+  const says = () => { const t = shown.at(-1)!; return stillTrue(t, { noneSent: here.saysNoneSent(REF), newest: here.isNewest(REF, (t.ask as PayAsk).nth!) }).state; };
+  return { d, trips, here, pay, ask, says, states: () => shown.map((t) => t.state), settle: () => new Promise((r) => setTimeout(r, 5)) };
 }
 
 describe("a payment nobody has said the end of", () => {
@@ -70,69 +80,94 @@ describe("a payment nobody has said the end of", () => {
   });
 });
 
-const says = {
-  cancelled: (t: ReturnType<typeof setup>["trips"]) => t.onAnswer({ type: "cancelled" }, PAY, "r1"),
-  failed: (t: ReturnType<typeof setup>["trips"]) => t.onAnswer({ type: "failed", code: "reverted" }, PAY, "r1"),
-  closed: (t: ReturnType<typeof setup>["trips"]) => t.onSilence(PAY, false, "r1"),
+const ends = {
+  cancelled: (t: ReturnType<typeof setup>, ask = t.pay) => t.trips.onAnswer({ type: "cancelled" }, ask),
+  failed: (t: ReturnType<typeof setup>, ask = t.pay) => t.trips.onAnswer({ type: "failed", code: "reverted" }, ask),
+  closed: (t: ReturnType<typeof setup>, ask = t.pay) => t.trips.onSilence(ask, false),
 };
-it.each(Object.entries(says))("%s, in the only window it was ever asked in: unsent, in that request's name", async (state, happens) => {
-  const { d, trips, states, settle } = setup();
-  happens(trips);
-  await settle();
-  expect([states().at(-1), d.end.mock.calls]).toEqual([state, [[REF, "not_sent", undefined, "r1"]]]);
+it.each(Object.entries(ends))("%s, in the only window it was ever asked in: unsent", async (state, happens) => {
+  const t = setup();
+  happens(t);
+  await t.settle();
+  expect([t.says(), t.d.end.mock.calls]).toEqual([state, [[REF, "not_sent", undefined, ["r1"]]]]);
 });
 
-describe("another window has the same payment, or had it", () => {
-  it.each(Object.entries(says))("%s here: the chain is looked at first, and what is on it was sent", async (_, happens) => {
-    const { d, trips, states, settle } = setup({ asked: 2, onChain: TX });
-    happens(trips);
-    await settle();
-    expect([states(), d.end.mock.calls]).toEqual([["looking", "sent"], [[REF, "sent", TX, undefined]]]);
+describe("another request for the same payment was made, in whatever tab", () => {
+  it.each(Object.entries(ends))("%s here: the chain is looked at, and what is on it was sent", async (_, happens) => {
+    const t = setup({ asked: 2, onChain: TX });
+    happens(t);
+    await t.settle();
+    expect([t.says(), t.d.end.mock.calls]).toEqual(["sent", [[REF, "sent", TX, undefined]]]);
   });
 
-  it("a window that is closed says nothing for the other one; the wallet's own no does, once the chain could be read", async () => {
-    const closed = setup({ asked: 2 });
-    says.closed(closed.trips);
-    await closed.settle();
-    expect([closed.states().at(-1), closed.d.end.mock.calls.length]).toEqual(["unknown", 0]);
-
-    const no = setup({ asked: 2 });
-    says.cancelled(no.trips);
-    await no.settle();
-    expect([no.states(), no.d.end.mock.calls]).toEqual([["looking", "cancelled"], [[REF, "not_sent", undefined, "r1"]]]);
-
-    const blind = setup({ asked: 2 });
-    blind.d.find.mockRejectedValue(new Error("down"));
-    says.cancelled(blind.trips);
-    await blind.settle();
-    expect([blind.states().at(-1), blind.d.end.mock.calls.length]).toEqual(["unknown", 0]);
+  it("the older one's no says nothing for a newer one, whose window may only be loading; the newest one's holds for all", async () => {
+    const here = browser();
+    const [a, b] = [setup({ here }), setup({ here })];
+    ends.cancelled(a);
+    await a.settle();
+    expect([a.says(), a.d.end.mock.calls.length]).toEqual(["unknown", 0]);
+    // Tried again there, and closed: b's can still send it.
+    ends.closed(a, a.ask());
+    await a.settle();
+    expect([a.says(), a.d.end.mock.calls.length]).toEqual(["unknown", 0]);
+    // The wallet says how far its no holds.
+    b.trips.onAnswer({ type: "cancelled", upTo: 3 }, b.pay);
+    await b.settle();
+    expect([b.says(), b.d.end.mock.calls]).toEqual(["cancelled", [[REF, "not_sent", undefined, ["r1", "r2", "r3"]]]]);
   });
 
-  it("one opened while the chain is being looked at counts too", async () => {
-    const { d, trips, count, states, settle } = setup();
-    d.find.mockImplementationOnce(async () => { count.n = 2; return null; });
-    says.closed(trips);
-    await settle();
-    expect([states().at(-1), d.end.mock.calls.length]).toEqual(["unknown", 0]);
+  it("asked for again after a certain no, from any tab: the no isn't said any more", async () => {
+    const here = browser();
+    const [a, b] = [setup({ here }), setup({ here, asked: 0 })];
+    ends.cancelled(a);
+    await a.settle();
+    expect(a.says()).toBe("cancelled");
+    const again = b.ask();
+    expect(a.says()).toBe("unknown");
+    ends.closed(b, again);
+    await b.settle();
+    expect([a.says(), b.says()]).toEqual(["cancelled", "closed"]); // every request is over now
+  });
+
+  it("'nothing has left yet' goes as soon as another tab asks", () => {
+    const here = browser();
+    const a = setup({ here });
+    a.trips.start(a.pay, true);
+    expect(a.says()).toBe("waiting");
+    setup({ here });
+    expect(a.says()).toBe("asking");
+  });
+
+  it("a certain no for an old payment isn't lost when the search takes longer, or the chain can't be read", async () => {
+    for (const answer of [async () => undefined, async () => { throw new Error("down"); }]) {
+      const t = setup({ asked: 2 });
+      t.d.find.mockImplementation(answer);
+      ends.cancelled(t);
+      await t.settle();
+      expect([t.says(), t.d.end.mock.calls.length]).toEqual(["unknown", 0]);
+      // The page goes on looking; and what the wallet said is kept, for a page loaded anew too.
+      expect(t.here.noneSent(REF)).toEqual(["r1", "r2"]);
+      expect(t.says()).toBe("cancelled");
+    }
   });
 });
 
 it("asked again about a payment that may have gone, it is 'asking', on its way too, until there is an answer", () => {
   const { trips, states, d } = setup({ asked: 2 });
   trips.start(PAY);
-  trips.onAnswer({ type: "unsent" }, PAY, "r1");
+  trips.onAnswer({ type: "unsent" }, PAY);
   expect(states()).toEqual(["asking"]);
-  trips.onAnswer({ type: "sending", userOpHash: TX }, PAY, "r1");
+  trips.onAnswer({ type: "sending", userOpHash: TX }, PAY);
   expect([states().at(-1), d.end.mock.calls.length]).toEqual(["sending", 0]);
 });
 
 it("while one request is open a second is not asked, and changes nothing on screen", () => {
   const { d, trips, states } = setup();
-  expect(trips.start(PAY)).toBe(true);
+  expect(trips.start(PAY, true)).toBe(true);
   expect(trips.start({ ...PAY, amount: "6" })).toBe(false);
   trips.onAnswer({ type: "busy" }, SEND);
   expect([d.ask.mock.calls.length, states()]).toEqual([1, ["waiting"]]);
-  trips.onAnswer({ type: "cancelled" }, PAY, "r1");
+  trips.onAnswer({ type: "cancelled" }, PAY);
   expect(trips.start(PAY)).toBe(true);
 });
 
