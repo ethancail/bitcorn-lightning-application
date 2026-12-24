@@ -117,6 +117,10 @@ type FormStep =
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
 
+/** Leaving the page stopped a payment: said when the form is opened again. */
+let stoppedByLeaving = false;
+const STOPPED_BY_LEAVING = "Your last payment stopped when you left this page. No USDC was sent.";
+
 export default function SettlementForm({
   contractState,
   cursor,
@@ -169,22 +173,33 @@ export default function SettlementForm({
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
-  const [step, setStep] = useState<FormStep>({ kind: "idle" });
+  const [step, setStep] = useState<FormStep>(() =>
+    stoppedByLeaving ? { kind: "notice", message: STOPPED_BY_LEAVING, mayBeSent: false } : { kind: "idle" },
+  );
   // One send at a time, claimed synchronously (settleFlow.ts rule 0).
   const runnerRef = useRef(createSettleRunner());
   // Answers the upgrade notice (settleFlow.ts chooseUpgrade).
   const upgradeChoiceRef = useRef<((choice: UpgradeChoice) => void) | null>(null);
   // The "Switch to Base" button's own wait, so Cancel can abandon it.
   const retrySwitchRef = useRef<AbortController | null>(null);
-  // Leaving the page doesn't end a payment on its way: from then on it may have gone.
+  /** Stop the run, or the wait for the network. False when there was neither. */
+  const stopRun = useCallback(() => {
+    if (runnerRef.current.isBusy()) runnerRef.current.cancel();
+    else if (retrySwitchRef.current) retrySwitchRef.current.abort();
+    else return false;
+    return true;
+  }, []);
+  // Leaving the page ends a run that hasn't asked for its payment yet. One that
+  // has may have gone from then on, and the wallet's answer is still recorded.
   const leftRef = useRef(false);
   useEffect(() => {
-    leftRef.current = false;
+    leftRef.current = stoppedByLeaving = false;
     return () => {
       leftRef.current = true;
+      stopRun();
       stoppedWaiting();
     };
-  }, []);
+  }, [stopRun]);
 
   // Always resolve USDC against the chain we actually settle on
   // (DEFAULT_CHAIN), not useChainId() — for a WalletConnect-connected
@@ -470,7 +485,6 @@ export default function SettlementForm({
               }),
             onPaymentAsked: () => {
               tryId = tryAsked(memberPubkey, tradeRef, payment);
-              if (leftRef.current) stoppedWaiting();
             },
             onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
             onProgress: (progress) => {
@@ -495,6 +509,7 @@ export default function SettlementForm({
             setStep({ kind: "error", message: outcome.message, buy: outcome.buy });
             return;
           case "abandoned":
+            if (leftRef.current && !outcome.mayBeSent) stoppedByLeaving = true;
             setStep({ kind: "notice", message: outcome.message, mayBeSent: outcome.mayBeSent });
             return;
           case "held":
@@ -591,6 +606,7 @@ export default function SettlementForm({
       setStep({ kind: "idle" });
       switched = true;
     } catch (err) {
+      if (leftRef.current) stoppedByLeaving = true;
       setStep({
         kind: "wrong_chain",
         walletChainId: step.walletChainId,
@@ -608,16 +624,8 @@ export default function SettlementForm({
   // Cancel: while the page waits on the wallet, it stops waiting (the form
   // stays open with its input); otherwise it closes the form.
   const handleCancel = useCallback(() => {
-    if (runnerRef.current.isBusy()) {
-      runnerRef.current.cancel();
-      return;
-    }
-    if (retrySwitchRef.current) {
-      retrySwitchRef.current.abort();
-      return;
-    }
-    onClose();
-  }, [onClose]);
+    if (!stopRun()) onClose();
+  }, [onClose, stopRun]);
 
   // Payments that may have gone (unclearTries.ts), read again when one changes.
   const [, readAgain] = useReducer((n: number) => n + 1, 0);

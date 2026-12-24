@@ -59,8 +59,8 @@
 //      tries (unclearTries.ts), however late the wallet answers.
 //
 // NOTHING WAITS FOREVER (walletPrompt.ts). Every await can be abandoned by
-// `cancel()` (the form's Cancel), and each wallet prompt (switch, approve,
-// settle) gives up after a time limit. Abandoning the settle prompt does not
+// `cancel()` (the form's Cancel, and leaving the page), and each wallet prompt
+// (switch, approve, settle) gives up after a time limit. Abandoning the settle prompt does not
 // abandon the settle: the member may still confirm it in the wallet, so the
 // wallet's late answer is still recorded through `onSettleSent`, and until the
 // wallet answers, a new run is refused (rule 0b) rather than opening a second
