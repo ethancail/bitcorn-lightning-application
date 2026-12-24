@@ -114,6 +114,18 @@ test("a no holds for every request made before it, one still loading too, and fo
   await assert.rejects(writeDown(other, pay("0xab"), SENT, "r2"), { code: "withdrawn" });
 });
 
+// catches: a window whose stored data was cleared while it was open, sending what another window's no called unsent
+test("a request that nothing here knows of any more can't send: its data was cleared while it was open", async () => {
+  const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  let store = memory();
+  await takeUp(store, one);
+  store = memory(); // cleared
+  await takeUp(store, two);
+  assert.equal(await takeBack(store, two), undefined);
+  await assert.rejects(writeDown(store, pay("0xab"), SENT, "r1"), { code: "withdrawn" });
+  assert.equal(await writeDown(store, pay("0xab"), SENT, null), true); // the member's own, for no page
+});
+
 // catches: "nothing was sent" said in one window of a payment that another one has open, and can still send
 test("a window knows whether another one can still send the same payment, and then doesn't say that nothing was sent", async () => {
   const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
@@ -145,6 +157,7 @@ test("the same request again is what already left, however it ended; a new reque
   const asked = (id: string) => ({ id, address: BOB, recipient: BOB, amount: "5" }) as const;
   for (const end of [null, "0x99", "reverted", "never_ran"] as const) {
     const store = memory();
+    for (const id of ["r1", "r2"]) await takeUp(store, asked(id));
     assert.equal(await writeDown(store, send, SENT, "r1"), true);
     if (end) await noteEnd(store, SENT.hash, end);
     assert.equal(findSent(store, asked("r1"))?.hash, SENT.hash, String(end));
@@ -154,6 +167,7 @@ test("the same request again is what already left, however it ended; a new reque
   }
   // A payment that moved nothing answers only its own request. Asked for anew it can go, and then that is what the first one is told.
   const store = memory();
+  for (const id of ["r1", "r2"]) await takeUp(store, asks("0xab", { id }));
   await writeDown(store, pay("0xab"), SENT, "r1");
   await noteEnd(store, SENT.hash, "reverted");
   assert.deepEqual([findSent(store, asks("0xab"))?.ended, findSent(store, asks("0xab", { id: "r2" }))], ["reverted", undefined]);

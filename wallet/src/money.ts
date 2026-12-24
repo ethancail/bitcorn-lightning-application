@@ -201,7 +201,8 @@ export function assertNewRef(store: Storage, ref: Hex): void {
 }
 /**
  * Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference,
- * and nothing is changed. It throws when it was taken back since this request took it up.
+ * and nothing is changed. It throws when it was taken back since this request took it up. Every request takes it up first (`takeUp`), so when
+ * nothing says that this one did, this browser's data was cleared since, and a "no" can have been said that nobody here knows of.
  */
 export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
@@ -211,8 +212,8 @@ export async function writeDown(store: Storage, action: MoneyAction, sent: Sent,
   let takenBack = false;
   await change(store, (all) => {
     const t = turns(store);
-    const mineNow = id !== null && t.at.find((r) => r.id === id);
-    takenBack = mineNow ? isOver(backOf(t, mineNow.what), mineNow) : false;
+    const mineNow = t.at.find((r) => r.id === id);
+    takenBack = id !== null && (!mineNow || isOver(backOf(t, mineNow.what), mineNow));
     if (takenBack) return all;
     mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
     return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;
