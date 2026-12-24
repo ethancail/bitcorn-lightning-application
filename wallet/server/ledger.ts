@@ -78,7 +78,7 @@ export class Ledger extends DurableObject {
     this.ctx.storage.sql.exec("INSERT INTO used (hour, what, n, source0, source1, source2) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
       Date.now() - (Date.now() % HOUR_MS), what, n, ...source);
   }
-  /** The room one wallet we know has of its own, for getting back into it. No neighbour of its member can use it up. */
+  /** The room one wallet we know has of its own, for getting back into it. No neighbour of its member can use it up, but it is for calls only: `claim` still holds it to the connection's share. */
   useOwn(wallet: string, n: number): boolean {
     this.forget(Date.now());
     const room = this.number("COUNT(*) AS n FROM wallet WHERE address = ?", wallet) > 0

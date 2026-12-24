@@ -232,7 +232,7 @@ test("one connection can't ask without end, or hold more than its share; its nei
   for (let i = 0; i < LIMITS.perSource[0].recoveries / 3 + LIMITS.ownRecoveries / 3; i++) await outcome("/sponsor/prepare", lost, from);
   assert.equal(await outcome("/sponsor/prepare", lost, from), "limit_source");
   assert.equal(await outcome("/sponsor/prepare", recovering(walletAddress(member)), from), "paid");
-  // And within the hour it is over for the rest too.
+  // And the calls come back on the hour for the rest too.
   await at.stop();
   at = await startWorker(outside, { keep, ahead: 60 * 60 * 1000 });
   assert.equal(await outcome("/sponsor/prepare", op, { ...from, at }), "paid");
@@ -243,6 +243,29 @@ test("one connection can't ask without end, or hold more than its share; its nei
   assert.deepEqual([others[0], others.at(-1)], ["paid", "limit_source"]);
   baseFee = 5_000_000;
   gas = 100_000;
+});
+
+// catches: a wallet's own room for a recovery passing its connection's share, so that one connection could fill the whole pot by naming wallets
+test("wallets BitCorn knows are held to their connection's share of the recovery pot too; from elsewhere they aren't", async (t) => {
+  const at = await startWorker(outside);
+  t.after(() => at.stop());
+  [gas, baseFee] = [Math.floor((LIMITS.gasPerOperation / 5) * 0.4), 5_000_000 * 10]; // a dearer day: a few fill the share
+  t.after(() => { [gas, baseFee] = [100_000, 5_000_000]; });
+  const known: Address[] = [];
+  for (let i = 0; i < 6; i++) {
+    const s = starter();
+    assert.equal(await outcome("/sponsor/prepare", making(s), { ip: `${60 + i}.0.0.1`, at }), "paid");
+    known.push(walletAddress(s));
+  }
+  const [member, ...others] = known;
+  const shared = { ip: "100.1.1.1", at };
+  const said: string[] = [];
+  for (const w of others) said.push(await outcome("/sponsor/prepare", recovering(w), shared));
+  assert.deepEqual([said[0], said.at(-1)], ["paid", "limit_source"]);
+  // With the connection's calls gone as well, it is the wallet's own room that is used.
+  for (let i = 0; i < LIMITS.perSource[0].recoveries / 3; i++) await outcome("/sponsor/prepare", recovering(others[0]), shared);
+  assert.equal(await outcome("/sponsor/prepare", recovering(member), shared), "limit_source");
+  assert.equal(await outcome("/sponsor/prepare", recovering(member), { ip: "120.0.0.1", at }), "paid");
 });
 
 test("everyone together can't go past the day's total, and one pot can't empty another", async () => {
