@@ -1234,14 +1234,10 @@ jobs:
         # 230 against a suite that has grown to 400 would permit a 42% collapse.
         #
         # ⚠ AND IT STRUCTURALLY CANNOT SEE A FILE THE INCLUDE PATTERN NEVER
-        # MATCHED. app/web/vitest.config.ts pins `include: ["src/**/*.test.ts"]`,
-        # which EXCLUDES `.test.tsx`. An uncollected file contributes nothing to
-        # numTotalTests and nothing to this expectation, so a component test
-        # written as `.test.tsx` is silently absent and this floor stays green.
-        # Measured 2026-08-14: disk 20 == collected 20 (`git ls-files
-        # 'app/web/src/**/*.test.ts' | wc -l` → 20, `…*.test.tsx` → 0), so the
-        # gap is LATENT, not live. Broadening the include is a separate backlog
-        # item and deliberately not done here.
+        # MATCHED. app/web/vitest.config.ts includes `src/**/*.test.ts` and
+        # `src/**/*.test.tsx`, so component tests are collected and counted. A
+        # test file under any other name, or outside src/, contributes nothing
+        # to numTotalTests: it is silently absent and this floor stays green.
         #
         # ⚠ IF YOU REACH FOR A FILE-BASED FLOOR INSTEAD, READ THIS FIRST.
         # `numTotalTestSuites` IS NOT A FILE COUNT — vitest counts describe
