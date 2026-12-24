@@ -1,12 +1,12 @@
 import { db } from "../db";
 
-export type RebalanceCostType = "keysend" | "loop_out" | "loop_in" | "manual";
+export type RebalanceCostType = "loop_out" | "loop_in" | "manual";
 
 /**
  * Log a rebalance cost for true net accounting.
  * Called through chargeDailyLoss (utils/loss-cap.ts), for the treasury's Loop
  * Outs, manual and automatic. Rows written earlier can carry the types of removed paths
- * (e.g. 'circular'); every reader sums all rows regardless of type, so they
+ * ('circular', 'keysend'); every reader sums all rows regardless of type, so they
  * still count toward `net_sats` and the daily loss cap.
  */
 export function insertRebalanceCost(

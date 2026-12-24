@@ -9,7 +9,7 @@ import { payInvoice } from "./lightning/pay";
 import { getHubChannelForDisplay } from "./lightning/hubChannel";
 import { capacityOf } from "./lightning/capacity";
 import { getBtcUsd, startBtcUsdRefresh } from "./price/btcUsdCache";
-import { assertActiveMember } from "./utils/membership";
+import { assertActiveMember, isMembershipRefusal } from "./utils/membership";
 import { assertRateLimit } from "./utils/rate-limit";
 import {
   CONTACT_PUBKEY_REFUSAL,
@@ -3772,8 +3772,8 @@ async function dispatchRequest(
       } catch (err: any) {
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
-        // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
-        const isMembership = msg.includes("Node is not authorized to participate in Bitcorn network");
+        // 403, as on /api/pay.
+        const isMembership = isMembershipRefusal(err);
         // Already paid, or being paid: refused before LND (lightning-tx A2).
         const isSendRefused = err?.name === "SendRefused";
         // More than the channel can carry: refused before LND, so not a fault.
@@ -4177,7 +4177,7 @@ async function dispatchRequest(
   // ─── Member Loop In (refill) ──────────────────────────────────────────
   if (req.method === "POST" && req.url === "/api/swaps/loop-in/quote") {
     try { await handleMemberLoopInQuote(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4185,7 +4185,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/api/swaps/loop-in") {
     try { await handleMemberLoopIn(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;

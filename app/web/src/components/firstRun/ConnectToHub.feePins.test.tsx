@@ -213,7 +213,7 @@ describe("the confirm summary's rate equals the hashed rate (CONFIRM-RULING)", (
       await confirmModal();
       const body = stub.openMemberChannel.mock.calls[0][0];
       // The hash apiFetch derives from exactly this body.
-      const d = confirmationFor(findUiConfirmedRoute("POST", "/api/member/open-channel")!, "/api/member/open-channel", JSON.stringify(body));
+      const d = confirmationFor(findUiConfirmedRoute("POST", "/api/member/open-channel")!, JSON.stringify(body));
       expect(d.ok).toBe(true);
       expect(body.fee_rate).toBe(rowRate);
       if (d.ok) expect(d.canonical).toContain(`fee_rate=${rowRate}`);

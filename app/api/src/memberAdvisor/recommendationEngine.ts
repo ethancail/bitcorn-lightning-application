@@ -314,16 +314,9 @@ function recommendMerchant(
     action: "manual_recovery",
     suggestedAmountSats: null,
     projectedMemberLocalPct: null,
-    // D4: this sentence used to direct the merchant to add the Loop software
-    // before using Top Up, which put the absent-software claim OUTSIDE the
-    // ternary and therefore past the discriminator entirely — so a merchant
-    // whose loopd was fine but whose Loop In terms fetch had failed was told to
-    // go and add software already present, in the same breath as being told it
-    // was merely unavailable. The claim is gone; the sentence keeps its
-    // function, which is to route them to Top Up.
-    reason:
-      `${stateLabel}. To restore your ability to pay, use Top Up to add sending balance, ` +
-      `or open a new channel. ${noLoopReason}`,
+    // No Top Up advice here: this branch is the one where Top Up can't be used,
+    // and noLoopReason says so.
+    reason: `${stateLabel}. To restore your ability to pay, open a new channel. ${noLoopReason}`,
     urgency: depleted ? "high" : c.urgency,
     loopAvailable: false,
     generatedAt: now,

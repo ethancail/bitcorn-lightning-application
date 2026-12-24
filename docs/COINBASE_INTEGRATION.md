@@ -182,6 +182,8 @@ cd cloudflare-worker && npm ci
 npx --no-install wrangler kv key delete commodity_prices --namespace-id=62c68c41830141cc8b0b6e7cdb193461
 ```
 
+The next read then fetches live. A second key, `commodity_prices_fallback`, keeps the last good prices for 24 hours and is served only when that live fetch fails. To stop those being served as well, delete it with the same command.
+
 ## UI Integration
 
 Every buy button takes two clicks, in `app/web/src/onramp/`. The first asks the node for a session. The second is a real link the member clicks, because a `window.open` after a wait is outside the click, and a browser may block it silently. In between, the page shows the address Coinbase will deliver to.
@@ -193,7 +195,7 @@ Every buy button takes two clicks, in `app/web/src/onramp/`. The first asks the 
 
 ## Price Ticker (Worker `/prices`)
 
-`PriceTickerStrip` in `app/web/src/components/CommodityPricesPanel.tsx` renders a 5-ticker strip (BTC, Gold, Corn, Soy, Wheat) below the Power Law chart on the Charts page. BTC comes from Coinbase Spot (client-side); commodities come from `api.getCommodityPrices()` with 60-minute refresh. `/api/commodity-prices` (in `app/api/src/index.ts`) proxies `GET` requests to the Worker's `/prices` endpoint. Returns 503 if `COINBASE_WORKER_URL` is unset, 502 if the Worker is down.
+`PriceTickerStrip` in `app/web/src/components/CommodityPricesPanel.tsx` renders a 5-ticker strip (BTC, Gold, Corn, Soy, Wheat) below the Power Law chart on the Charts page. BTC comes from Coinbase Spot (client-side); commodities come from `api.getCommodityPrices()` with 10-minute refresh, matching the Worker's cache. `/api/commodity-prices` (in `app/api/src/index.ts`) proxies `GET` requests to the Worker's `/prices` endpoint. Returns 503 if `COINBASE_WORKER_URL` is unset (`commodity_prices_not_configured`) or the Worker can't be reached, and 502 if the Worker answers with an error (both `commodity_prices_unavailable`).
 
 ## Known Upstream Quirks
 

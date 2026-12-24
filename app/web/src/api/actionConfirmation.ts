@@ -52,15 +52,14 @@ export type FieldKind = "text" | "number" | "boolean";
 
 export type Field = {
   name: string;
-  from: "body" | "path";
+  from: "body";
   kind: FieldKind;
   optional?: boolean;
 };
 
 export type Matcher =
   | { kind: "exact"; url: string }
-  | { kind: "prefix"; url: string }
-  | { kind: "wrap"; prefix: string; suffix: string };
+  | { kind: "prefix"; url: string };
 
 export type ConfirmedRoute = { method: string; match: Matcher; fields: Field[] };
 
@@ -191,8 +190,6 @@ function matches(m: Matcher, url: string): boolean {
       return url === m.url;
     case "prefix":
       return url.startsWith(m.url);
-    case "wrap":
-      return url.startsWith(m.prefix) && url.endsWith(m.suffix);
   }
 }
 
@@ -202,11 +199,6 @@ export function findUiConfirmedRoute(method: string, url: string): ConfirmedRout
 }
 
 const UNSAFE = /[&=\r\n]/;
-
-function pathSegment(m: Matcher, url: string): string | null {
-  if (m.kind !== "wrap") return null;
-  return url.slice(m.prefix.length, url.length - m.suffix.length);
-}
 
 export type DeriveResult =
   | { ok: true; value: string; canonical: string }
@@ -226,7 +218,6 @@ export type DeriveResult =
  */
 export function confirmationFor(
   route: ConfirmedRoute,
-  url: string,
   serializedBody: string | null | undefined
 ): DeriveResult {
   let parsed: unknown = null;
@@ -238,15 +229,14 @@ export function confirmationFor(
     }
   }
 
-  const needsBody = route.fields.some((f) => f.from === "body");
-  if (needsBody && (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))) {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { ok: false, reason: "not_an_object" };
   }
-  const bag = (parsed ?? {}) as Record<string, unknown>;
+  const bag = parsed as Record<string, unknown>;
 
   const parts: string[] = [];
   for (const f of route.fields) {
-    const raw = f.from === "path" ? pathSegment(route.match, url) : bag[f.name];
+    const raw = bag[f.name];
 
     if (raw === undefined || raw === null) {
       if (f.optional) continue;

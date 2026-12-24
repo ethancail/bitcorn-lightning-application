@@ -18,27 +18,9 @@ import { summarizePayInvoice } from "../components/actionConfirm/confirmAction";
 import { rateNote } from "../api/rate";
 import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
+import { copyText } from "../components/copyText";
 
 type Tab = "request" | "pay";
-
-/** Copy text to clipboard with HTTP fallback (navigator.clipboard requires HTTPS). */
-function copyToClipboard(text: string): void {
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
-  } else {
-    fallbackCopy(text);
-  }
-}
-function fallbackCopy(text: string): void {
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  document.body.removeChild(ta);
-}
 
 export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
@@ -270,9 +252,11 @@ function RequestPaymentForm({
 
   const handleCopy = () => {
     if (!invoice) return;
-    copyToClipboard(invoice.payment_request);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(invoice.payment_request).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
 
   const handleReset = () => {
@@ -593,42 +577,38 @@ function PayInvoiceForm({
     );
   }
 
-  if (result) {
+  // Success only: a failed payment answers 402, which apiFetch throws, so its
+  // reason shows in the warning line below.
+  if (result?.ok) {
     return (
-      <div className={`payment-result ${result.ok ? "success" : "failed"}`}>
+      <div className="payment-result success">
         <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: 8 }}>
-          {result.ok ? "Payment Sent!" : "Payment Failed"}
+          Payment Sent!
         </div>
-        {result.ok ? (
-          <>
-            <div>
-              <strong>Amount:</strong> {fmtSats(result.amount_sats)}
-              {result.amount_usd != null && (
-                <span className="text-dim"> (${result.amount_usd.toFixed(2)})</span>
-              )}
-            </div>
-            <div>
-              <strong>Fee:</strong> {fmtSats(result.fee_sats)}
-            </div>
-            <div>
-              <strong>To:</strong> <span className="ident">{resolveContactName(result.destination, contacts)}</span>
-            </div>
-            {result.memo && (
-              <div>
-                <strong>Memo:</strong> {result.memo}
-              </div>
-            )}
-            <div style={{ marginTop: 8 }}>
-              <TechnicalDetails>
-                <TechRow label="Payment hash"><span className="ident">{result.payment_hash}</span></TechRow>
-              </TechnicalDetails>
-            </div>
-          </>
-        ) : (
-          <div className="text-dim">{result.error}</div>
+        <div>
+          <strong>Amount:</strong> {fmtSats(result.amount_sats)}
+          {result.amount_usd != null && (
+            <span className="text-dim"> (${result.amount_usd.toFixed(2)})</span>
+          )}
+        </div>
+        <div>
+          <strong>Fee:</strong> {fmtSats(result.fee_sats)}
+        </div>
+        <div>
+          <strong>To:</strong> <span className="ident">{resolveContactName(result.destination, contacts)}</span>
+        </div>
+        {result.memo && (
+          <div>
+            <strong>Memo:</strong> {result.memo}
+          </div>
         )}
+        <div style={{ marginTop: 8 }}>
+          <TechnicalDetails>
+            <TechRow label="Payment hash"><span className="ident">{result.payment_hash}</span></TechRow>
+          </TechnicalDetails>
+        </div>
         <button className="btn btn-outline" onClick={handleReset} style={{ marginTop: 16 }}>
-          {result.ok ? "New Payment" : "Try Again"}
+          New Payment
         </button>
       </div>
     );
@@ -841,9 +821,11 @@ function PaymentDetail({
 
   const handleCopy = () => {
     if (!p.payment_request) return;
-    copyToClipboard(p.payment_request);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(p.payment_request).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
 
   const handleDelete = async () => {

@@ -330,10 +330,13 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
 
   const url = new URL(req.url ?? "", "http://localhost");
   const limit = Number(url.searchParams.get("limit")) || 20;
+  const type = url.searchParams.get("type");
 
   const treasury = node.node_role === "treasury";
   const swaps = listSwapRequests({
     nodePubkey: treasury ? undefined : node.pubkey,
+    swapType: type === "loop_out" || type === "loop_in" ? type : undefined,
+    startedOnly: url.searchParams.get("started") === "true",
     limit,
   });
 
@@ -359,6 +362,11 @@ export async function handleAdminLoopOutQuote(req: IncomingMessage, res: Res): P
   const amountSat = Number(body.amount_sat);
   const channelId = body.channel_id as string | undefined;
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
+
+  // Loop down: the member quotes' code. The detail is the daemon's own text,
+  // which the treasury's routes show the operator (loop-out-errors R12).
+  const loopStatus = await isLoopAvailable();
+  if (!loopStatus.available) return json(res, 503, { error: "loop_unavailable", detail: loopStatus.error });
 
   const { swapRequest, quote } = await createLoopOutQuote({
     nodePubkey: node!.pubkey,

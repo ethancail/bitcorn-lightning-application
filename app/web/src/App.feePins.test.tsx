@@ -244,7 +244,7 @@ describe("the close dialog's \"Fee rate proposed\" row equals the hashed rate (C
       const rowRate = Number(/~(\d+) sat\/vB/.exec(closeSummaryLine()!)![1]);
       const body = await confirmClose();
       const url = "/api/treasury/rotation/execute";
-      const d = confirmationFor(findUiConfirmedRoute("POST", url)!, url, JSON.stringify(body));
+      const d = confirmationFor(findUiConfirmedRoute("POST", url)!, JSON.stringify(body));
       expect(d.ok).toBe(true);
       expect(body.fee_rate).toBe(rowRate);
       if (d.ok) expect(d.canonical).toContain(`fee_rate=${rowRate}`);
@@ -326,7 +326,7 @@ describe("the open summary's \"Fee rate\" row equals the hashed rate (CONFIRM-RU
       await confirmOpenModal();
       const body = stub.treasuryOpenChannel.mock.calls[0][0];
       const url = "/api/treasury/expansion/execute";
-      const d = confirmationFor(findUiConfirmedRoute("POST", url)!, url, JSON.stringify(body));
+      const d = confirmationFor(findUiConfirmedRoute("POST", url)!, JSON.stringify(body));
       expect(d.ok).toBe(true);
       expect(body.fee_rate).toBe(rowRate);
       if (d.ok) expect(d.canonical).toContain(`fee_rate=${rowRate}`);

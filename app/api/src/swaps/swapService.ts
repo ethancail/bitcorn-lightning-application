@@ -556,12 +556,19 @@ export function getSwapExecution(swapRequestId: string): SwapExecution | null {
 export function listSwapRequests(params: {
   nodePubkey?: string;
   role?: string;
+  swapType?: "loop_out" | "loop_in";
+  /** Leave out quotes that were never started. */
+  startedOnly?: boolean;
   limit?: number;
 }): SwapRequest[] {
   let sql = `SELECT ${SWAP_REQUEST_COLUMNS} FROM swap_requests WHERE 1=1`;
   const args: unknown[] = [];
   if (params.nodePubkey) { sql += " AND node_pubkey = ?"; args.push(params.nodePubkey); }
   if (params.role) { sql += " AND role = ?"; args.push(params.role); }
+  if (params.swapType) { sql += " AND swap_type = ?"; args.push(params.swapType); }
+  // 'expired' is only ever set before the loopd call (the poller's quote
+  // clean-up, initiateSwap's refusals), so no started swap carries it.
+  if (params.startedOnly) sql += " AND status NOT IN ('quote_created', 'expired')";
   sql += " ORDER BY created_at DESC";
   if (params.limit) { sql += " LIMIT ?"; args.push(params.limit); }
   return db.prepare(sql).all(...args) as SwapRequest[];

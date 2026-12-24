@@ -182,7 +182,7 @@ Member dashboard polls `/api/channels/pending` every 15s. Detects pending opens 
 
 Role is derived from identity + treasury channel state — **not** bearer tokens.
 
-- **Public**: health, node info, channels, pending channels, member stats, channel open, contacts, sync-peers, exchange rate, network invoice/decode/payments/sync-settlements, liquidity status/history/config, coinbase onramp session, commodity prices, peers
+- **Public**: health, node info, channels, pending channels, member stats, channel open, contacts, sync-peers, exchange rate, network invoice/decode/payments/sync-settlements, liquidity status/history/config, coinbase onramp session, commodity prices (no role check on the node; the Worker behind it requires the node's subscription token, any scope), peers
 - **Member** (active treasury channel): `POST /api/pay`, `POST /api/network/pay`
 - **Treasury only**: all `/api/treasury/*` endpoints (metrics, fee policy, liquidity health, expansion, capital policy, rebalance Loop Out, peers)
 

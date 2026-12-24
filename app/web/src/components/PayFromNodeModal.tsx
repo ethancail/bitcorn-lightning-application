@@ -47,6 +47,7 @@ import {
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
 import { bip21Uri } from "./bip21";
 import { classifyConfirmError } from "./actionConfirm/confirmErrors";
+import { copyText } from "./copyText";
 import {
   INITIAL_PAY_MODAL_STATE,
   acksOf,
@@ -95,30 +96,6 @@ function truncMiddle(s: string, head = 12, tail = 8): string {
   if (!s) return "—";
   if (s.length <= head + tail + 1) return s;
   return `${s.slice(0, head)}…${s.slice(-tail)}`;
-}
-
-// Clipboard with the document.execCommand fallback — navigator.clipboard
-// fails silently on plain HTTP (Tailscale IPs), see CLAUDE.md.
-function copyText(text: string): void {
-  const fallback = () => {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); } catch { /* clipboard unavailable */ }
-    document.body.removeChild(ta);
-  };
-  try {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(fallback);
-    } else {
-      fallback();
-    }
-  } catch {
-    fallback();
-  }
 }
 
 export default function PayFromNodeModal({
@@ -285,9 +262,11 @@ export default function PayFromNodeModal({
   }
 
   function handleCopyTxid(txid: string) {
-    copyText(txid);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    void copyText(txid).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
   }
 
   // treasury-price-trust C15: a status not verified and pinned shows its
