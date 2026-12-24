@@ -317,13 +317,14 @@ export function bootSideEffects(): void {
 
   (async () => {
     try {
-      await syncLndState();
+      const sync = await syncLndState();
       // Subscription detection runs after LND sync resolves so the
       // address-set / channel-state it joins on is fresh. No-op (with a
       // skipped_reason) when the operator hasn't acknowledged the
       // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
       await scanSubscriptionDeposits();
-      console.log("[lnd] initial sync complete");
+      if (sync.ok) console.log("[lnd] initial sync complete");
+      else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
