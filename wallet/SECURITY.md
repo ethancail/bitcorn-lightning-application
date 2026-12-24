@@ -1,8 +1,8 @@
 # Security of the BitCorn wallet
 
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
-what doesn't. File names are where to look. Written 2026-12-22; corrected twice on 2026-12-23, after independent reviews by AI agents.
-The first found ten faults in the code, the second twenty-three, and both found sentences here that were wrong. No outside firm has audited this, and none is planned.
+what doesn't. File names are where to look. Written 2026-12-22; corrected three times by 2026-12-24, after independent reviews by AI agents.
+They found ten faults in the code, then twenty-three, then three, and each time sentences here that were wrong. No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -56,8 +56,8 @@ passkeys (`policy.ts`). For each operation, `describe()` reads the bytes, rebuil
 unless the result is identical. The server runs the same function before it pays.
 
 **A payment or a send** is drawn on screen from what `describe()` returned, after the server's last chance to change anything. **Making
-and recovering** use fixed sentences instead. What they say *afterwards* (how many passkeys were turned off, what opens the wallet now)
-is read from the chain, never from what was asked for.
+and recovering** use fixed sentences instead. What they say *afterwards* is said only once the chain shows it. What opens the wallet now is read
+from the chain. How many passkeys were turned off is the number the operation that ran took off, and it is said only when the chain shows that none of them is left.
 
 It never signs a call that is good on several networks at once, an approval larger than the payment, a call carrying ETH, or a contract
 upgrade. **No screen of it takes the recovery words off a wallet.** Finishing a second-device wallet does take a key off: the one it started from, which nobody holds. The bytes
@@ -122,8 +122,9 @@ fingerprint each time. The contract itself doesn't insist on that; the window do
 **What the member does, and the page says it in this order:**
 1. **Take the lost phone out of the Apple or Google account.** A passkey kept in such an account copies itself to every device still in it, a new one too, and is only as safe as that account.
 2. On another device, use the 12 words or another passkey. That puts a new passkey on and, in the same operation, takes off **every** key but the
-   new one, the one approving it and the 12 words. Before anything is made, the page says how many that is and that a second device is among them. It says how many went only after
-   reading the chain again, and if a key was added at the same moment it says so and offers to start over.
+   new one, the one approving it and the 12 words. Before anything is made, the page says how many that is and that a second device is among them. **If the keys change while the member is doing this,** it says so and shows the new
+   figures before they approve; with the 12 words it asks for a tap that it otherwise doesn't need. A key that comes on after that, while the operation is on its way, is found by reading the
+   chain again: the page says so and offers to start over. How many it says were turned off is the number that operation took off.
 3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do.
 
 If the thief is quicker, the money is gone. There is no freeze, by us or anyone.
@@ -171,10 +172,14 @@ built. Until then nobody proves who they are, so all of this stays open:
 
 1. **Filling a pot by asking, over and over.** By our own arithmetic, at the prices of 2026-12-22 (about 100 places in each small pot, and 3 minutes until one comes back), keeping it full takes about 20
    connections in 3 unrelated networks for new wallets, 100 in 10 for recoveries, and 80 in 8 for payments. It costs them nothing. While it lasts members can't join, recover or pay through BitCorn, and a few minutes after it stops they can.
-2. **A stranger behind the same address using up what neighbours share,** on purpose and in seconds: a phone company or a satellite service puts many members behind one address. It is over within the hour, and they can do it
-   again the next. What still works meanwhile: sending something already agreed, and three tries an hour at getting back into a wallet made here, unless they name that very wallet.
-3. **Spending BitCorn's money on wallets that aren't members',** up to the ceiling above, each day.
-4. **Using up the calls** Coinbase and the Base node allow us.
+2. **A stranger behind the same address using up what neighbours share,** on purpose and in seconds: a phone company or a satellite service puts many members behind one address. The calls come back on the hour, and they can use them up again.
+   A place in a pot comes back about 3 minutes after it was taken, and they can take it again each time. **So it lasts for as long as they keep asking,** and is over within the hour after they stop, or a day after for a place whose operation really ran (that takes wallets of their own). What still works meanwhile:
+   sending something already agreed, and everything from an unrelated connection. While only the calls are gone, and not the share in 3, a wallet made here also has three tries an hour of its own at a recovery, unless they name that very wallet.
+3. **A neighbour holding the connection's share of the recovery pot.** One address may hold a tenth of it. A stranger behind that address can fill the tenth by asking for recoveries of about nine wallets
+   BitCorn already knows: they only name them, and sign nothing. Then **nobody behind that address can get back into a wallet through BitCorn,** a wallet's own three tries included, until the stranger stops and a place comes back, minutes
+   later. From an unrelated connection it works at once, and the 12 words work with other software. We keep the limit as it is: if wallets BitCorn knows could pass it, one connection that names enough of them could fill the whole pot, for everybody.
+4. **Spending BitCorn's money on wallets that aren't members',** up to the ceiling above, each day.
+5. **Using up the calls** Coinbase and the Base node allow us.
 
 Members' money stays safe through all of it, and the 12 words, while they are still on the wallet, work with other software.
 
@@ -192,7 +197,9 @@ With two passkeys and no words, the member **does** depend on our address stayin
 2. **"Did it go?"** The window says "nothing was sent" only when it is known: the payment was turned away before it could run, for a reason that is
    about the payment itself, or the network's own record shows that it didn't run and can't any more. Any other answer, or none, and the window
    looks in that record for up to 160 seconds. If the record still doesn't settle it, the window says it doesn't know. **Every payment and send is written down in this browser right before it goes.** The next time the
-   window is opened, for whatever reason, it looks up those nobody has settled and shows them before anything else. One that isn't settled is never forgotten to make room. That record comes through our server (see "What the window trusts").
+   window is opened, for whatever reason, it looks up those nobody has settled and shows them before anything else. One that isn't settled is never forgotten to make room.
+   **Loading the page again never asks again for something that already left.** Safari's reload button sends the node page's request a second time. The record says which request it was for, so the page shows what became of it instead, also after
+   the network confirmed it or turned it down. A new request from the node for the same send is a new send: only a payment has a reference that tells the two apart. That record comes through our server (see "What the window trusts").
    **Another browser, a private window, or the app doesn't know what this browser sent,** and neither does this one if its stored data is cleared: Safari may do that after a week without a visit.
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
@@ -214,4 +221,4 @@ While it is off the window opens no wallet on chain 8453, signs only for 84532 e
 ## To check it yourself
 
 `npm test` runs the rules and the real server in Cloudflare's own runtime. `checks/` runs it all against the real contracts and in real browsers.
-`checks/attacks.ts` replays both reviews' attacks.
+`checks/attacks.ts` replays all three reviews' attacks.

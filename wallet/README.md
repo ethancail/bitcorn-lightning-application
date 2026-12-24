@@ -18,9 +18,9 @@ These need Foundry or a browser. Run them through `node ../scripts/harness-slot.
 ```bash
 node checks/chain.ts                                 # the real contracts, through the real server
 node checks/chromium.ts [browser] [host] [quick]     # the whole window in Chromium, Chrome or Brave
-node checks/attacks.ts                               # both independent reviews' attacks, replayed
+node checks/attacks.ts                               # the independent reviews' attacks, replayed
 node checks/firefox.ts                               # the main steps in Firefox
-node checks/webkit.ts                                # Safari's engine: opening and talking only
+node checks/webkit.ts                                # Safari's engine: opening and talking only (attacks.ts has its reload button)
 ```
 
 | Path | What |
@@ -78,6 +78,7 @@ The app must:
    for another amount (`reference_used`): nothing was sent for the new one. The window never sends the same one twice from the same browser, in any tab, unless the first try moved
    nothing: the network's record says so, or Coinbase or our server turned it away before it could run. The app's own duplicate guard still matters: another browser, or a private window,
    doesn't know. Nor does this one once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
+   A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
 3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first. A `send` has no `tradeRef`: send the member to
    their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
    window's answer can still follow.
