@@ -351,7 +351,7 @@ describe("G3 extension — the Settings panel invites no payment from another wa
     { tier: "prepay" as Tier, where: "prepay lead", ask: "isn't active yet. Pay 42,000 sats to start it.",
       blockedText: "Your membership isn't active yet." },
     { tier: "prepay" as Tier, where: "prepay \"Available now\" bullet",
-      ask: "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
+      ask: "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address above for receiving your first payment.",
       blockedText: "Activates on first payment" },
   ];
   const ANY = /wallet you already have|to start it\.|address below for receiving your first payment/;

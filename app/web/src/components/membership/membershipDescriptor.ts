@@ -125,7 +125,7 @@ export const MEMBERSHIP_COPY = {
 
   // "What's included" (before the first payment).
   availableNow:
-    "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address below for receiving your first payment.",
+    "Available now — sending and receiving Lightning payments, Coinbase Onramp for buying BTC, BTC/USD price reads, and the address above for receiving your first payment.",
   activatesOnFirst:
     "Activates on first payment — Auto‑Buy, with its Valuation Chart, and Stablecoin settlements.",
 
