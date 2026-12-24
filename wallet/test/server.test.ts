@@ -690,15 +690,18 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   }
   await fill("recover", now() - 61);
   // What we agreed to did run, perhaps through another bundler: it was paid for, and counts.
-  await fill("create", now() - 61, (wallet, hash) => {
+  const paidFor = await fill("create", now() - 61, (wallet, hash) => {
     nonces.set(wallet.toLowerCase(), 1);
     ran.set(hash, { at: START + 500, success: true, cost: LIMITS.perOperation * 1e9, nonce: 0, sender: wallet });
   });
   // Still good, and only just over: either may yet run.
   assert.ok((await fill("move", now() + 120)) > 0);
   await new Promise((r) => setTimeout(r, 8000));
-  // All of the first pot; of the second, only the place where something else ran; none of the third.
-  assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation - 1, 1, 0]); // and the one still held in the first
+  // All of the first pot, but for the one still held; of the second, all but what ran, so the place where something else ran too; none of the third.
+  // The timer runs all the while. If it gives that one place back before the pot is full, one more was paid for there.
+  const all = LIMITS.total.create / LIMITS.perOperation;
+  assert.ok(paidFor === all - 1 || paidFor === all, String(paidFor));
+  assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation - 1, all - paidFor, 0]);
   assert.deepEqual([await book.knows(once.toLowerCase()), await book.knows(twice.toLowerCase())], [false, true]);
   [began, head] = [1_800_000_000, START];
 });
