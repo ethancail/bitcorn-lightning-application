@@ -92,6 +92,15 @@ export interface AskedPayment {
   tx_hash: `0x${string}` | null;
 }
 
+/** The member's own name for an address, from the node. Anything on their network can change one: the wallet's window checks it. */
+export interface SavedName {
+  /** Small letters. */
+  address: string;
+  name: string;
+  /** Their account elsewhere, not somebody they pay. */
+  place: boolean;
+}
+
 export interface BalanceResponse {
   wallet_address: string;
   balance_units_raw: string;
@@ -238,6 +247,10 @@ export const stablecoinApi = {
   /** The note of a payment by another wallet than the BitCorn one. */
   keepNote: (payment: PaymentRequest) =>
     railFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
+
+  getNames: () => railFetch<{ names: SavedName[] }>("/api/stablecoin/names"),
+  saveName: (name: SavedName) => railFetch<SavedName>("/api/stablecoin/names", { method: "POST", body: JSON.stringify(name) }),
+  removeName: (address: string) => railFetch<void>(`/api/stablecoin/names/${address}`, { method: "DELETE" }),
 
   /** `attempt`: whose "no" it is. The node takes only the last request's. */
   endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string, attempt?: string) =>

@@ -1,8 +1,11 @@
 // Every sentence a member reads in the wallet window. Ethan approves these; nothing is
 // worded anywhere else.
+import { MAINNET_ON } from "./config.ts";
 import type { FailureCode } from "./failure.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+/** Where USDC has to be sent on. */
+const BASE = MAINNET_ON ? "the Base network" : "the Base Sepolia test network";
 const UNLOCK = "your face, a fingerprint or a PIN";
 
 export const T = {
@@ -85,7 +88,7 @@ export const T = {
   leaves: "You pay", receives: "They get", fee: (rate: string) => `BitCorn's fee (${rate}%)`, to: "To",
   moves: "You move", noFee: "BitCorn's fee", none: "None",
   payFinal: "It's paid in USDC, a digital dollar. BitCorn covers the network fee. Payments can't be undone.",
-  sendFinal: "It goes as USDC on the Base network. If the address is wrong, or that place doesn't take USDC on Base, nobody can get the money back. BitCorn covers the network fee.",
+  sendFinal: `It goes as USDC on ${BASE}. If the address is wrong, or that place doesn't take USDC there, nobody can get the money back. BitCorn covers the network fee.`,
   approve: "Approve", approveSend: "Move it", unlockHint: `Then unlock with ${UNLOCK}.`,
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
   sentTitle: "Sent", sent: (amount: string, name?: string) => `You sent ${amount}${name ? ` to ${name}` : ""}. The network has confirmed it.`,
@@ -113,8 +116,8 @@ export const T = {
 
   // On its own, with no node page
   homeTitle: "Your BitCorn wallet", homeIntro: "Open your wallet to see your money or move it out. To make a new wallet, start from your BitCorn node.",
-  balance: "Your money", held: "Held as USDC, a digital dollar, on the Base network.", address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
-  sendOut: "Move money out", sendWhere: "To", sendHint: "The address starts with 0x. For a Coinbase account, use its USDC address on the Base network.", amount: "How much?", all: "All of it", review: "Check it",
+  balance: "Your money", held: `Held as USDC, a digital dollar, on ${BASE}.`, address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
+  sendOut: "Move money out", sendWhere: "To", sendHint: `The address starts with 0x. For a Coinbase account, use its USDC address on ${BASE}.`, amount: "How much?", all: "All of it", review: "Check it",
   sentHome: "Back to my wallet",
   lastSent: "Last sent from this browser", lastSentText: (amount: string, to: string) => `${amount} to ${to.slice(0, 6)}…${to.slice(-4)}`,
 } as const;

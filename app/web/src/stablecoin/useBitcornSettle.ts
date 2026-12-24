@@ -2,7 +2,7 @@
 // linked wallet is one. The wallet has no ETH check and no fee of its own: BitCorn
 // pays the network fee.
 //
-// The checks run when the check screen opens and not on "Send", because the
+// The checks run while the member types the amount and not on "Pay", because the
 // wallet has to be opened by the tap itself: browsers block a window opened
 // later. They are the MetaMask flow's own (settleFlow.ts), sanctions first and
 // failing closed. The wallet's window and its server check everything again.
@@ -17,7 +17,7 @@ import { validateSettlementSubmit } from "./submitGuard";
 import type { SettleInput, SettleStep, Sender, SenderOptions } from "./useSettle";
 import { DEFAULT_CHAIN } from "./wagmi";
 
-export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, routerAddress, isPaused, railLoopHasRun, bitcorn, onAsked }: SenderOptions): Sender {
+export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, routerAddress, isPaused, railLoopHasRun, bitcorn, onAsked, recipientName }: SenderOptions): Sender {
   const client = usePublicClient({ chainId: DEFAULT_CHAIN.id });
   const usdcAddress = USDC_ADDRESS_BY_CHAIN[DEFAULT_CHAIN.id];
   const [step, setStep] = useState<SettleStep>({ kind: "idle" });
@@ -63,10 +63,11 @@ export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, 
     if (!ready || !bitcorn || !input.tradeRef) return;
     const asked = bitcorn.start({
       type: "pay", address: checked.walletAddress, recipient: checked.recipientAddress, amount: checked.amountUnits.toString(), tradeRef: input.tradeRef,
+      ...(recipientName ? { name: recipientName } : {}),
     }, input.reference);
     if (asked) onAsked?.();
-    else setStep({ kind: "error", message: "Your BitCorn wallet is still open on something else. Finish that or close it first. Nothing was sent.", notSent: true });
-  }, [bitcorn, guard, onAsked, ready]);
+    else setStep({ kind: "error", message: "Your wallet is still open on something else. Finish that or close it first. Nothing was sent.", notSent: true });
+  }, [bitcorn, guard, onAsked, ready, recipientName]);
 
   return {
     step, ready, guard, submit, atCheckScreen,

@@ -13,12 +13,15 @@ export default function BitcornWalletStep({
   member,
   disabled,
   onLinked,
+  feePct = null,
 }: {
   wallet: BitcornWallet;
   /** Whether BitCorn pays for this member. Making a wallet costs BitCorn; opening one doesn't. */
   member: boolean;
   disabled: boolean;
   onLinked: () => void;
+  /** BitCorn's fee as the contract has it, or null when not known. */
+  feePct?: string | null;
 }) {
   const [metaMask, setMetaMask] = useState(false);
   const busy = disabled || isLive(wallet.trip);
@@ -36,7 +39,12 @@ export default function BitcornWalletStep({
   }
   return (
     <>
-      <p>A wallet holds your USDC. BitCorn never holds it, and can't open your wallet or move your money.</p>
+      <p>Pay and get paid in dollars, straight from this page. You open your wallet with your face, a fingerprint or a PIN.</p>
+      <ul className="ticks">
+        <li>Only you can open it. BitCorn can't, and never holds your money.</li>
+        <li>It's free to make, and there's no app to install.</li>
+        {feePct !== null && <li>One fee when you pay someone: {feePct}%.</li>}
+      </ul>
       {!member && (
         <div className="mark warn">
           <i aria-hidden>⚠</i>
@@ -44,17 +52,16 @@ export default function BitcornWalletStep({
         </div>
       )}
       <div className="acts">
-        <button type="button" className={member ? "btn btn-primary btn-lg" : "btn btn-outline btn-lg"} disabled={busy} onClick={open}>
-          {member ? "Create your BitCorn wallet" : "Link a BitCorn wallet I have"}
-        </button>
-        <button type="button" className={member ? "btn btn-outline btn-lg" : "btn btn-primary btn-lg"} disabled={busy} onClick={() => setMetaMask(true)}>
-          Use MetaMask instead
+        <button type="button" className={member ? "btn btn-primary btn-lg wide-ph" : "btn btn-outline btn-lg wide-ph"} disabled={busy} onClick={open}>
+          {member ? "Create my wallet" : "Link a BitCorn wallet I have"}
         </button>
       </div>
       <p className="hint">
-        It's free, and there's no app to install. It opens on its own page, {new URL(wallet.url).host}, where you unlock
-        it with your face, a fingerprint or a PIN. {member && "Already have one? The same button opens it."}
+        It opens on its own page, {new URL(wallet.url).host}. {member && "Already have a BitCorn wallet? The same button opens it."}
       </p>
+      <div>
+        <button type="button" className="txt" disabled={busy} onClick={() => setMetaMask(true)}>I already use MetaMask</button>
+      </div>
     </>
   );
 }

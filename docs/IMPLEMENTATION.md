@@ -54,6 +54,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/stablecoin/siwe.ts` | SIWE (EIP-4361) message build + verification for wallet registration (EOA + ERC-1271 smart wallet) |
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
 | `src/stablecoin/bitcornWallet.ts` | The BitCorn wallet's side of the node: whether it is on, the ticket for its page, the payments asked of it and the member's notes |
+| `src/stablecoin/payeeNames.ts`, `names.ts` | The member's own names for addresses, where the BitCorn wallet is on. `names.ts` is a copy of `wallet/src/names.ts` |
 | `src/stablecoin/staleness.ts` | Rail-specific staleness thresholds for the UI banner |
 | `src/stablecoin/sanctions.ts` | OFAC's sanctions list: the 6-hourly read, the last good copy, and the check behind `/api/stablecoin/screen` and the wallet challenge |
 | `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, balance + governance-state caching (spec §7) |
@@ -156,6 +157,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/walletChain.ts` | The wallet's real network and the switch before the link's challenge and the send's first write |
 | `app/web/src/stablecoin/revertClassifier.ts` | Maps `settle()` revert reasons to readable errors on the receipt-poll path |
 | `app/web/src/stablecoin/components/` | Rail UI: linking a wallet (`LinkWalletStep.tsx` is MetaMask's; `BitcornWalletStep.tsx` puts the BitCorn wallet first where it is on), the numbered start (`GettingStarted.tsx`), Send with its check screen (`SettlementForm.tsx`), what the BitCorn wallet was asked and what became of it (`WalletTripPanel.tsx`), USDC straight out of it (`SendOut.tsx`), `PaymentsList.tsx`, `GetPaid.tsx`, Add USDC through Coinbase (`BuyOnBase.tsx`), Manage and the fee details (`WalletLines.tsx`), stale/offline notices, the member dashboard's "Link your Base wallet" card (`LinkWalletCard.tsx`) |
+| `app/web/src/stablecoin/components/WalletHome.tsx` | The whole page for a member with the BitCorn wallet, or with none where it is offered: three buttons, payments, Manage. `MoneyForm.tsx` pays or moves money out; `NameIt.tsx`, `SavedNames.tsx` and `useNames.ts` are the names. A member linked with MetaMask keeps `pages/Stablecoin.tsx` and `SettlementForm.tsx` |
 
 ### Patterns
 

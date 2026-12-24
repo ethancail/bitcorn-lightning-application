@@ -1,5 +1,5 @@
-// SettlementForm: "Send USDC", in place on the Stablecoin page. Who, how much,
-// a check screen, then the wallet.
+// SettlementForm: "Send USDC" with MetaMask, in place on the Stablecoin page. Who,
+// how much, a check screen, then the wallet. The BitCorn wallet's is MoneyForm.tsx.
 //
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §8.4
 //
@@ -25,9 +25,8 @@ import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
 import { newTradeRef } from "../tradeRef";
-import { useBitcornSettle } from "../useBitcornSettle";
 import type { BitcornWallet } from "../useBitcornWallet";
-import { useSettle, type Sender, type SenderOptions } from "../useSettle";
+import { useSettle } from "../useSettle";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
 import { walletHint } from "../walletPrompt";
@@ -72,14 +71,7 @@ interface Props {
   onAddUsdc: () => void;
 }
 
-/** One form, and the linked wallet's own way to send. The key: a form keeps the way it was opened with. */
-export default function SettlementForm(props: Props) {
-  return props.bitcorn?.linked
-    ? <Form key="bitcorn" {...props} useSender={useBitcornSettle} viaBitcorn />
-    : <Form key="metamask" {...props} useSender={useSettle} viaBitcorn={false} />;
-}
-
-function Form({
+export default function SettlementForm({
   contractState,
   cursor,
   memberPubkey,
@@ -94,9 +86,7 @@ function Form({
   onSent,
   onClose,
   onAddUsdc,
-  useSender,
-  viaBitcorn,
-}: Props & { useSender: (options: SenderOptions) => Sender; viaBitcorn: boolean }) {
+}: Props) {
   const [phase, setPhase] = useState<Phase>(payAgainTo ? "amount" : "who");
   const [recipient, setRecipient] = useState(payAgainTo ?? "");
   const [amount, setAmount] = useState("");
@@ -110,9 +100,7 @@ function Form({
   const plainAmount = withoutThousandsCommas(amount);
   const split = useMemo(() => feePreviewSplit(contractState, plainAmount), [contractState, plainAmount]);
   const isPaused = contractState?.is_paused ?? false;
-  const settle = useSender({
-    bitcorn,
-    onAsked: onClose,
+  const settle = useSettle({
     memberPubkey,
     registeredWalletAddress,
     subscriptionStatus,
@@ -182,10 +170,10 @@ function Form({
     if (!bitcorn || !split) return void settle.submit(input);
     const its = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
     const { tradeRef } = its;
-    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes. Sent
+    // The note is kept on the node on its own; without it the payment still goes. Sent
     // again from this form, the payment is the same one, with the note as it is now: an emptied one too. When the first try went
     // after all, though the page heard an error, it gets the newer note: the two are the same to MetaMask and on the chain.
-    if (!viaBitcorn && (reference.trim() !== "" || its.noted)) {
+    if (reference.trim() !== "" || its.noted) {
       its.noted = true;
       void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipient, amount_units: split.senderPays.toString(), note: reference.trim() }).catch(() => {});
     }
@@ -451,8 +439,8 @@ function Form({
           </div>
           {numbers}
           {problem && <Problem>{problem}</Problem>}
-          {!viaBitcorn && !linkedConnected && link.message && <Problem>{link.message}</Problem>}
-          {!viaBitcorn && !isConnected ? (
+          {!linkedConnected && link.message && <Problem>{link.message}</Problem>}
+          {!isConnected ? (
             <>
               <div className="mark warn">
                 <i aria-hidden>⚠</i>
@@ -481,7 +469,7 @@ function Form({
                 {refused?.fix === "add_usdc" && (
                   <button type="button" className="btn btn-outline btn-lg" onClick={onAddUsdc}>Add USDC</button>
                 )}
-                {!viaBitcorn && !linkedConnected && problem && (
+                {!linkedConnected && problem && (
                   <button type="button" className="btn btn-outline btn-lg" onClick={link.connect} disabled={link.connecting}>
                     Connect the linked account
                   </button>
@@ -507,17 +495,10 @@ function Form({
               {settle.ready ? "Send " : "Checking "}{split ? formatUsdcGrouped(split.senderPays) : ""} USDC
             </button>
           </div>
-          {viaBitcorn ? (
-            <p>
-              Your BitCorn wallet opens next. It shows this address and amount again: check that they are the same
-              before you approve. Payments can't be undone. BitCorn pays the network fee.
-            </p>
-          ) : (
-            <p>
-              {settle.walletName} opens next. It shows BitCorn's payment contract, not the person you're paying, so
-              check the address here. Payments can't be undone.
-            </p>
-          )}
+          <p>
+            {settle.walletName} opens next. It shows BitCorn's payment contract, not the person you're paying, so
+            check the address here. Payments can't be undone.
+          </p>
         </>
       )}
     </form>

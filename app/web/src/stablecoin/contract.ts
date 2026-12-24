@@ -103,6 +103,9 @@ export function formatUsdcGrouped(units: bigint): string {
   return groupThousands(formatUsdcExact(units));
 }
 
+/** As dollars, exact: 1850375000n → "$1,850.375". A USDC is a dollar; where money goes to or comes from another place the page says USDC too. */
+export const dollars = (units: bigint): string => `$${formatUsdcGrouped(units)}`;
+
 /**
  * What a member typed as an amount, without its thousands commas. Only commas
  * in the right places go: "1,85" stays as typed, so parseUsdcAmount refuses it

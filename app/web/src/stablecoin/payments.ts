@@ -1,7 +1,7 @@
 // What the Stablecoin page works out from the member's payments. Pure, so it
 // tests without a renderer.
 
-import type { SettlementRow } from "./client";
+import type { SavedName, SettlementRow } from "./client";
 import type { PendingEntry } from "./pendingStore";
 
 export interface PaidPerson {
@@ -27,6 +27,22 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
     else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw) });
   }
   return [...people.values()];
+}
+
+export interface Choice { address: string; name: string | null; paid: PaidPerson | undefined }
+
+/**
+ * Whom to offer: the people the member has named or paid, the latest paid first;
+ * or, for money moved out, their own places. Never somebody who has only paid
+ * them, unless they gave that one a name themselves (see paidPeople).
+ */
+export function whoToOffer(out: boolean, names: readonly SavedName[], people: readonly PaidPerson[]): Choice[] {
+  const paid = (address: string) => people.find((p) => p.address === address);
+  const named = names.filter((n) => n.place === out).map((n): Choice => ({ address: n.address, name: n.name, paid: paid(n.address) }));
+  if (out) return named;
+  const rest = people.filter((p) => !names.some((n) => n.address === p.address)).map((p): Choice => ({ address: p.address, name: null, paid: p }));
+  const lately = (c: Choice) => (c.paid ? people.indexOf(c.paid) : people.length);
+  return [...named, ...rest].sort((a, b) => lately(a) - lately(b));
 }
 
 export function timesPaid(n: number): string {

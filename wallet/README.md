@@ -35,11 +35,12 @@ Run one of these at a time: each builds `dist/` anew.
 | `src/account.ts` | passkeys, recovery words, signing |
 | `src/money.ts` | the figures, and the steps from tap to network |
 | `src/conversation.ts`, `src/origin.ts` | which page may ask, and where the answer goes |
+| `src/names.ts` | what a saved name may be made of, and when two are the same to the eye |
 | `src/window.ts`, `src/ui.ts` | the screens |
 | `server/relay.ts`, `server/ledger.ts` | what BitCorn pays for, and the book of it |
 | `server/membership.ts` | whether a membership token is one BitCorn pays for |
 | `server/record.ts` | what the network's own record says became of an operation |
-| `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts` and `src/origin.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. A test there fails when they differ. **This is the source** |
+| `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts`, `src/origin.ts` and `src/names.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. The API has one of `src/names.ts`. A test there fails when they differ. **This is the source** |
 | `local/` | a local network copy, a **mock** sponsor, a stand-in node page, and the real app for `checks/app.ts` |
 
 ## How a wallet is made
@@ -71,8 +72,11 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 |---|---|---|
 | `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
-| `send` | `address`, `recipient`, `amount`, `ticket?` or `noTicket?` | the same as `pay` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
+| `send` | `address`, `recipient`, `amount`, `name?`, `ticket?` or `noTicket?` | the same as `pay` |
+
+`name` is made of plain letters, numbers and a few signs, 40 at most (`src/names.ts`); anything else and the whole request is refused. The window shows it as the node's word, always with the full address, and compares it
+with what this browser itself remembers. Leave it out when the member gave none: never make one up. What it can and can't catch: [SECURITY.md](SECURITY.md), "A saved name".
 
 `unsent` means that nothing of this payment had left from this browser when the window took it up. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent". It isn't taken back when another window sends the
 same payment later, so it only speaks for its own request.
@@ -116,7 +120,7 @@ The app must:
 | Rule | Where | Shown by |
 |---|---|---|
 | 1 | `member_base_wallet.wallet_address`, `kind` and `chain_id` (migration 093), nothing else; `listActiveBaseWallets` | `bitcornWallet.http.test.ts`; `checks/app.ts` |
-| 2 | `tradeRef.ts` `newTradeRef`; one per payment in `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
+| 2 | `tradeRef.ts` `newTradeRef`; one per payment in `MoneyForm.tsx` and `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
 | 3 | `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `broughtBack.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each, one of them still loading, Back after paying) |
 | 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
 | 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |

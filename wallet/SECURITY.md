@@ -3,7 +3,7 @@
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
 what doesn't. File names are where to look. Written 2026-12-22; corrected five times by 2026-12-24, after independent reviews by AI agents.
 They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; and each time sentences here that were wrong.
-**What was changed after the fifth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
+**What was changed after the fifth review, no reviewer has read yet:** "A saved name" and the shorter way to make a wallet among it. No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -14,10 +14,10 @@ They found ten faults in the code, then twenty-three, then three, in the wallet'
   Code4rena, all dated from December 2023 to April 2024. We haven't checked that they cover v1.1's exact code.
 - **The keys:** a passkey on the member's device, and a recovery: 12 written words, or a passkey on a second device.
   No key is stored by the page or sent anywhere. The browser keeps the wallet's address, which kind of recovery it has, the
-  passkey's public key and its id, the public keys each wallet had when it was last opened, and what was sent: to whom, how much, its reference, and what it takes to look it up.
+  passkey's public key and its id, the public keys each wallet had when it was last opened, and what was sent: to whom, by what name, how much, its reference, and what it takes to look it up.
 
 The node page (plain HTTP, on the farm's network) can ask. It can't sign, and it isn't believed about what is signed. It is believed about two things that only change what the window says: which wallet is linked now, and why
-there is no ticket.
+there is no ticket. It also says what it calls the person being paid. That is shown as its word, and compared.
 
 ## What the window trusts
 
@@ -92,7 +92,30 @@ a wallet's address is shared only after a tap, though a page that already knows 
 ask and in whatever case it is written, unless the first try moved nothing: the network's record says so, or it was turned away before it could run (README, rule 2, has the limits of this);
 the same reference for another address or amount is refused, and never called sent.
 **Not stopped:** a node that swaps the seller's address *before* the member looks. The window shows the swapped address, truthfully. The
-member has to compare it with the one the seller gave them. The app has the same limit with MetaMask.
+member has to compare it with the one the seller gave them. The app has the same limit with MetaMask. Once this browser has paid that seller, "A saved name", below, helps.
+
+### A saved name that leads somewhere else
+A member can give an address a name and pick it next time. The names are kept on the node, whose API has no login, so **any device on the farm's network can point "Dave's Elevator" at an address of its own.** The node and its page can't
+know. The window goes by what it remembers by itself, on its own HTTPS site, where nothing on that network can write: with every payment and send that leaves, the name it was approved under is written down beside the address (`recall` in `money.ts`).
+
+| What the window finds | What the member sees |
+|---|---|
+| This name's last payment went to another address | A screen of its own **before** anything can be approved: "“Dave's Elevator” has a different address now", both in full, and "Stop, don't send" first |
+| The same address as last time | "Same address as last time" |
+| It paid this address before, under another name | Both names, and "Check that it's the right one" |
+| It doesn't know the address | "This browser doesn't remember paying this address. Check it with them, by phone or in person" |
+
+The address is on the approve screen every time, in full. Capitals, accents, spaces, signs and letters that look alike (1, l and I; 0 and O; rn and m) don't make another name, and a name in any other alphabet is refused. A request alone teaches the window nothing: only a payment that the
+member approved with their passkey, and that the network didn't turn down, does.
+
+**What it can't catch:**
+- **The first payment to somebody from this browser.** There is nothing to compare with. On another phone, in a private window, after the browser's data was cleared (Safari may do that after a week without a visit), or more than 2,000 payments later, everybody is new again. It says so each time, and the member has to check.
+- **A name changed to a really different one,** like "Dave's Elevator Co". The page then shows a name the member may take for the old one. The window knows neither the name nor the address and says the last line of the table: a member who has paid Dave ten times should stop there.
+- **A page altered on the farm's Wi-Fi** can leave the name out, or show one name and send another. The window's own words are still about the address the money goes to.
+- **A wrong address from the start:** one the seller never gave, saved by the member or before their first payment.
+- **A member who taps "I checked it: use the new address"** without checking. From then on that address is the one it remembers.
+
+A device on the network can also delete or rename names, or fill the 500 places for them. No money moves by that. Names are only the node's: they are on no network and go to nobody but this window.
 
 ### Someone on the farm's Wi-Fi
 **Could:** read and change the node page, because it is plain HTTP. That makes them "a hostile node", above. A link message altered in its words, page, wallet or network is

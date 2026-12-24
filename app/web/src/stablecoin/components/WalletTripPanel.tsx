@@ -8,23 +8,28 @@
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
 import type { ContractStateResponse } from "../client";
-import { basescanTxUrl, formatUsdcGrouped } from "../contract";
+import { basescanTxUrl, dollars } from "../contract";
 import type { BitcornWallet } from "../useBitcornWallet";
+import type { Names } from "../useNames";
 import { isLive, type Ask, type Trip } from "../walletTrips";
 import { DEFAULT_CHAIN } from "../wagmi";
 import AddressInFours from "./AddressInFours";
+import NameIt from "./NameIt";
 
 type MoneyAsk = Extract<Ask, { type: "pay" | "send" }>;
 const isMoney = (ask: Ask): ask is MoneyAsk => ask.type === "pay" || ask.type === "send";
 
-export default function WalletTripPanel({ wallet, trip, contractState, linkedAddress }: {
+export default function WalletTripPanel({ wallet, trip, contractState, linkedAddress, names }: {
   wallet: BitcornWallet;
   trip: Trip;
   contractState: ContractStateResponse | null;
   linkedAddress: string | null;
+  names: Names;
 }) {
   const { ask, state } = trip;
-  const said = words(trip, contractState?.current_fee_bps ?? null);
+  // The name it was asked with. One given since, on this very panel, counts too.
+  const name = isMoney(ask) ? ask.name ?? names.of(ask.recipient) : null;
+  const said = words(trip, contractState?.current_fee_bps ?? null, name);
   const openWallet = linkedAddress && (() => { wallet.start({ type: "open", address: linkedAddress as `0x${string}` }); });
   return (
     <section className="panel ops">
@@ -38,8 +43,14 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
           <div className="f">
             <div className="lab">To</div>
             {/* In the same capitals as the wallet shows it: the member is asked to compare the two. */}
-            <AddressInFours address={getAddress(ask.recipient)} label="Paying" boxed />
+            <div className="addrbox">
+              {name && <div className="who-name">{name}</div>}
+              <AddressInFours address={getAddress(ask.recipient)} label="Paying" />
+            </div>
           </div>
+        )}
+        {isMoney(ask) && state === "sent" && names.of(ask.recipient) === null && (
+          <div><NameIt address={ask.recipient} names={names} place={ask.type === "send"} label="Save a name for next time" /></div>
         )}
         {trip.txHash && (
           <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, trip.txHash)} target="_blank" rel="noopener noreferrer">
@@ -58,7 +69,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
             {(state === "cancelled" || state === "closed" || state === "failed") && trip.code !== "not_linked_now" && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask.type === "link" ? { type: "open" } : ask)}>Try again</button>
             )}
-            <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>Close</button>
+            <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>{said.good ? "Done" : "Close"}</button>
           </div>
         )}
       </div>
@@ -73,38 +84,39 @@ const REASONS: Record<string, string> = {
   not_linked_now: "It was asked of a wallet that isn't linked to your node any more. If you still want to pay, start a new payment.",
   ticket_ended: "It was open for too long.",
   withdrawn: "It was already cancelled or stopped, here or in another window of your wallet.",
-  too_little_usdc: "Your wallet doesn't hold that much USDC.",
+  too_little_usdc: "Your wallet doesn't hold that much money.",
   recipient_listed: "That address is on a sanctions list.",
   reverted: "The network turned it down.",
   never_ran: "The network never took it.",
 };
 
-function words({ ask, state, code, message }: Trip, feeBps: number | null): { title: string; text?: ReactNode; good?: boolean } {
-  const amount = isMoney(ask) ? `${formatUsdcGrouped(BigInt(ask.amount))} USDC` : "";
+function words({ ask, state, code, message }: Trip, feeBps: number | null, name: string | null): { title: string; text?: ReactNode; good?: boolean } {
+  const amount = isMoney(ask) ? dollars(BigInt(ask.amount)) : "";
+  const whom = name ? ` to ${name}` : "";
   const nothingSent = isMoney(ask) ? ` Nothing was sent. Your ${amount} is still in your wallet.` : "";
   switch (state) {
     case "waiting":
       return isMoney(ask)
-        ? { title: `Approve ${amount} in your BitCorn wallet`, text: "Check that it shows the same address and amount. Nothing has left your wallet yet." }
-        : { title: "Go on in your BitCorn wallet", text: "It's open in its own window. If you don't see it, look behind this one." };
+        ? { title: `Approve ${amount}${whom} in your wallet`, text: "Check the amount and the address there. Nothing has left your wallet yet." }
+        : { title: "Go on in your wallet", text: "It's open in its own window. If you don't see it, look behind this one." };
     case "asking":
       return { title: `Asking your wallet what became of ${amount}`, text: "It may already have been sent, so don't pay it again. Your wallet tells you if it went. If it didn't, you can approve it there now." };
     case "sending":
-      return { title: "Waiting for it to go through", text: `You approved ${amount}. It takes a few seconds.` };
+      return { title: "Waiting for it to go through", text: `You approved ${amount}${whom}. It takes a few seconds.` };
     case "linking":
       return { title: "Linking your wallet…" };
     case "looking":
       return { title: "Looking for your payment on the network…", text: `Your ${amount} may have been sent, so don't pay again yet.` };
     case "sent": {
-      if (ask.type !== "pay") return { good: true, title: `You sent ${amount}.` };
+      if (ask.type !== "pay") return { good: true, title: `You moved ${amount}${whom}.`, text: "The network has confirmed it. Your balance here catches up in a minute or two." };
       const units = BigInt(ask.amount);
-      const gets = feeBps === null ? "" : ` They receive ${formatUsdcGrouped(units - (units * BigInt(feeBps)) / 10_000n)} USDC.`;
-      return { good: true, title: `You paid ${amount}.${gets}`, text: "The network has confirmed it. It shows in your payments as on its way until your node has seen it, a few minutes from now." };
+      const gets = feeBps === null ? "" : `They get ${dollars(units - (units * BigInt(feeBps)) / 10_000n)}. `;
+      return { good: true, title: name ? `You paid ${name} ${amount}.` : `You paid ${amount}.`, text: `${gets}The network has confirmed it. Your list says “On its way” until your node has seen it, in a few minutes.` };
     }
     case "linked":
-      return { good: true, title: "Your BitCorn wallet is linked." };
+      return { good: true, title: "Your wallet is ready and linked." };
     case "opened":
-      return { good: true, title: "Your BitCorn wallet opens on this device." };
+      return { good: true, title: "Your wallet opens on this device." };
     case "cancelled":
       return { title: `You cancelled.${nothingSent}` };
     case "closed":

@@ -19,6 +19,8 @@ interface Props {
   startNow?: boolean;
   /** Where the member can see this address again before they pay: "your MetaMask" when not said. */
   walletName?: string;
+  /** The BitCorn wallet's page says "Add money". */
+  title?: string;
   onClose?: () => void;
 }
 
@@ -30,7 +32,7 @@ export default function BuyOnBase(props: Props) {
   return <BuyPanel key={props.walletAddress.toLowerCase()} {...props} />;
 }
 
-function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", onClose }: Props) {
+function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", title = "Add USDC", onClose }: Props) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   // In a timer, so React's development double mount starts one request, not two.
   useEffect(() => {
@@ -44,7 +46,7 @@ function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", on
   return (
     <div className="sc-task" ref={rootRef}>
       <div className="task-h">
-        <h2 tabIndex={-1} data-task-title>Add USDC</h2>
+        <h2 tabIndex={-1} data-task-title>{title}</h2>
         {state.kind !== "ready" && onClose && (
           <button type="button" className="txt" onClick={onClose}>Close</button>
         )}

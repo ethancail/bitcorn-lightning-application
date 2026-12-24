@@ -14,7 +14,8 @@ import { CopyAddress } from "./GetPaid";
 import type { BitcornWallet } from "../useBitcornWallet";
 import BitcornWalletStep from "./BitcornWalletStep";
 import LinkWalletStep from "./LinkWalletStep";
-import SendOut from "./SendOut";
+import SavedNames from "./SavedNames";
+import type { Names } from "../useNames";
 
 export default function WalletLines({
   wallet,
@@ -22,7 +23,7 @@ export default function WalletLines({
   title,
   bitcorn = null,
   member = true,
-  balanceUnits = null,
+  names = null,
   onChanged,
 }: {
   wallet: WalletStatusResponse;
@@ -33,7 +34,8 @@ export default function WalletLines({
   bitcorn?: BitcornWallet | null;
   /** Whether BitCorn pays for this member. */
   member?: boolean;
-  balanceUnits?: bigint | null;
+  /** The member's names for addresses, with the BitCorn wallet. */
+  names?: Names | null;
   /** The linked wallet changed or was unlinked. */
   onChanged: () => void;
 }) {
@@ -42,7 +44,6 @@ export default function WalletLines({
   const isBitcorn = bitcorn?.linked ?? false;
   const connected = useLinkedConnected(address) || isBitcorn;
   const [replacing, setReplacing] = useState(false);
-  const [sendingOut, setSendingOut] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,6 +60,27 @@ export default function WalletLines({
       setUnlinking(false);
     }
   }
+
+  // On the page for MetaMask; with the BitCorn wallet it is under Manage, like everything a member rarely needs.
+  const feeDetails = contractState && (
+    <details className="wline">
+      <summary>
+        <span className="grow">Fee and contract details</span>
+        <span className="more"><span className="when-shut">Show</span><span className="when-open">Hide</span></span>
+      </summary>
+      <div className="in">
+        <p>
+          BitCorn's fee is {formatFeeRatePct(contractState.current_fee_bps)}%. It comes out of what the recipient
+          gets, not on top of what you send.
+        </p>
+        <p>
+          Payments are {contractState.is_paused ? "paused" : "running"}. They go through BitCorn's payment contract{" "}
+          <span className="ident">{shortAddress(contractState.settlement_router_address)}</span>.{" "}
+          <ScanLink address={contractState.settlement_router_address} />
+        </p>
+      </div>
+    </details>
+  );
 
   return (
     <div>
@@ -83,27 +105,24 @@ export default function WalletLines({
             <>
               <p>Payments from this wallet no longer show here once you link another.</p>
               {bitcorn
-                ? <BitcornWalletStep wallet={bitcorn} member={member} disabled={false} onLinked={() => { setReplacing(false); onChanged(); }} />
+                ? <BitcornWalletStep wallet={bitcorn} member={member} disabled={false} feePct={contractState && formatFeeRatePct(contractState.current_fee_bps)} onLinked={() => { setReplacing(false); onChanged(); }} />
                 : <LinkWalletStep onLinked={() => { setReplacing(false); onChanged(); }} />}
               <div className="acts">
                 <button type="button" className="btn btn-outline" onClick={() => setReplacing(false)}>Keep this wallet</button>
               </div>
             </>
-          ) : bitcorn && sendingOut ? (
-            <SendOut wallet={bitcorn} address={address} balanceUnits={balanceUnits} onClose={() => setSendingOut(false)} />
           ) : (
             <>
               {bitcorn && isBitcorn && (
                 <>
                   <div className="acts">
                     <button type="button" className="btn btn-outline" onClick={() => bitcorn.start({ type: "open", address: address as `0x${string}` })}>Open my wallet</button>
-                    <button type="button" className="btn btn-outline" onClick={() => setSendingOut(true)}>Send USDC out</button>
                   </div>
                   <p>
-                    Your wallet also has its own page, with your balance and the way back in if you lose a device:{" "}
-                    <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>.
-                    It works without your node.
+                    Lost a device? Your wallet has its own page, with your money and the way back in. It works without your node:{" "}
+                    <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>
                   </p>
+                  {names && <SavedNames names={names} />}
                 </>
               )}
               <div className="acts">
@@ -120,29 +139,12 @@ export default function WalletLines({
                 Unlinking only removes the wallet from BitCorn. Your USDC stays in it. If you use a different wallet,
                 payments from this one no longer show here.
               </p>
+              {isBitcorn && feeDetails}
             </>
           )}
         </div>
       </details>
-      {contractState && (
-        <details className="wline">
-          <summary>
-            <span className="grow">Fee and contract details</span>
-            <span className="more"><span className="when-shut">Show</span><span className="when-open">Hide</span></span>
-          </summary>
-          <div className="in">
-            <p>
-              BitCorn's fee is {formatFeeRatePct(contractState.current_fee_bps)}%. It comes out of what the recipient
-              gets, not on top of what you send.
-            </p>
-            <p>
-              Payments are {contractState.is_paused ? "paused" : "running"}. They go through BitCorn's payment contract{" "}
-              <span className="ident">{shortAddress(contractState.settlement_router_address)}</span>.{" "}
-              <ScanLink address={contractState.settlement_router_address} />
-            </p>
-          </div>
-        </details>
-      )}
+      {!isBitcorn && feeDetails}
     </div>
   );
 }

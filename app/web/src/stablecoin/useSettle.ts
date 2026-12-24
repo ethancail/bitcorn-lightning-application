@@ -81,6 +81,8 @@ export interface SenderOptions {
   /** Only for the BitCorn wallet (useBitcornSettle.ts): the wallet, and what to do once it has been asked. */
   bitcorn?: BitcornWallet | null;
   onAsked?: () => void;
+  /** The member's own name for the address, which that wallet shows too. */
+  recipientName?: string | null;
 }
 
 /** What the send form needs of a way to approve a payment: this file's, or useBitcornSettle.ts's. */

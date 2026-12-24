@@ -84,7 +84,7 @@ async function walk(m: Member, on = false): Promise<Map<string, string>> {
   const tap = (name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" }).first().click();
 
   await p.goto(`${m.page}/stablecoin`);
-  if (on) await tap("Use MetaMask instead");
+  if (on) await tap("I already use MetaMask");
   await p.getByRole("button", { name: "Link MetaMask" }).waitFor();
   await look("no wallet yet");
   await tap("Link MetaMask");
