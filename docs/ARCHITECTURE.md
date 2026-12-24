@@ -52,6 +52,10 @@ The sync loop:
 8. Asks LND for each pending receive no `payments_inbound` row matches (`reconcilePendingReceives`, `getInvoice`): a settled invoice gets its `payments_inbound` row (step 5 reads only LND's 100 newest invoices), a cancelled one (LND cancels at expiry) marks the row `expired`; then auto-settles inbound network payments by matching against `payments_inbound`
 9. Settles pending sends against LND's own record (`reconcilePendingSends`, `getPayment`): a payment whose stream broke, or whose API process restarted mid-payment. Rows a payment call in this process is still paying are skipped
 
+## Member Public Alias
+
+A member's public Lightning alias is set while LND runs, not in `lnd.conf`: `updateNodeAlias` (`src/lightning/lnd.ts`) calls ln-service's `updateAlias`, which needs an LND built with the `peersrpc` tag. LND forgets it at restart, so the alias is stored in `member_profile` and `reassertMemberAlias` (`src/index.ts`) applies it again when the API starts. It tries once per start; after a failure the next start, or saving the alias again, retries. An LND restart without an API restart therefore leaves the alias unapplied until then. The treasury's own alias comes from Umbrel/`lnd.conf`, and app code never touches it.
+
 ## Three-Layer Pattern
 
 1. `src/lightning/` — LND gRPC integration via `ln-service`
