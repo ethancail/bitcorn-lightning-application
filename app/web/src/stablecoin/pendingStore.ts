@@ -15,6 +15,8 @@
 // multiple members on the same browser (e.g., a dev switching .env files)
 // don't see each other's Pending entries.
 
+import { load, save } from "./browserStore";
+
 const KEY_PREFIX = "bitcorn:stablecoin:pending:";
 
 /**
@@ -88,8 +90,7 @@ function isPendingEntry(v: unknown): v is PendingEntry {
 }
 
 export function getPendingEntries(memberPubkey: string): PendingEntry[] {
-  if (typeof localStorage === "undefined") return [];
-  return safeParse(localStorage.getItem(keyFor(memberPubkey)));
+  return safeParse(load(keyFor(memberPubkey)));
 }
 
 export function addPendingEntry(
@@ -100,7 +101,7 @@ export function addPendingEntry(
   // Dedupe by tx_hash — re-submitting a tx with the same hash is a no-op.
   const filtered = entries.filter((e) => e.tx_hash !== entry.tx_hash);
   filtered.push(entry);
-  localStorage.setItem(keyFor(memberPubkey), JSON.stringify(filtered));
+  save(keyFor(memberPubkey), JSON.stringify(filtered));
   broadcastPendingChanged();
 }
 
@@ -111,7 +112,7 @@ export function removePendingEntry(
   const entries = getPendingEntries(memberPubkey);
   const filtered = entries.filter((e) => e.tx_hash !== txHash);
   if (filtered.length === entries.length) return;
-  localStorage.setItem(keyFor(memberPubkey), JSON.stringify(filtered));
+  save(keyFor(memberPubkey), JSON.stringify(filtered));
   broadcastPendingChanged();
 }
 
@@ -124,7 +125,7 @@ export function markPendingFailed(
   const updated = entries.map((e) =>
     e.tx_hash === txHash ? { ...e, status: "failed" as const, revert_reason: revertReason } : e,
   );
-  localStorage.setItem(keyFor(memberPubkey), JSON.stringify(updated));
+  save(keyFor(memberPubkey), JSON.stringify(updated));
   broadcastPendingChanged();
 }
 
@@ -142,6 +143,6 @@ export function reconcileAgainstSettled(
     (e) => !settledTxHashes.has(e.tx_hash.toLowerCase()),
   );
   if (survivors.length === entries.length) return { removed: 0 };
-  localStorage.setItem(keyFor(memberPubkey), JSON.stringify(survivors));
+  save(keyFor(memberPubkey), JSON.stringify(survivors));
   return { removed: entries.length - survivors.length };
 }
