@@ -7,7 +7,7 @@
 // in the same tab that came back with no answer makes the next one a window.
 import { decode, encode, VERSION, type Answer, type Request } from "../src/conversation.ts";
 
-type WithoutId<R> = R extends unknown ? Omit<R, "id"> : never;
+type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket"> : never;
 export type Ask = WithoutId<Request>;
 type Way = "window" | "tab";
 /** `maybe`: it may have left, for all this page knows. */
@@ -18,6 +18,12 @@ export interface Options {
   walletOrigin: string;
   /** Where the same-tab trip comes back to on this site: a plain path. */
   back: string;
+  /**
+   * A ticket for this request, from the member's node: BitCorn pays only for members. Asked for right after the tap, while the
+   * wallet opens. It goes to the wallet and nowhere else: not into this browser's storage, not into an address. With none the
+   * request still goes, and the wallet says what BitCorn won't pay for.
+   */
+  ticket?(ask: Ask): Promise<string | undefined>;
   onAnswer(answer: Answer, ask: Ask): void;
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
@@ -50,30 +56,37 @@ export function createWalletClient(o: Options) {
     nextWay = null;
     const id = newId();
     const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
+    const withTicket = () => Promise.resolve(o.ticket?.(what)).catch(() => undefined).then((ticket) => (ticket ? { ...what, ticket } : what));
     if (way === "window") {
       if (win && !win.closed) win.focus();
       else win = window.open(`${o.walletOrigin}/`, "bitcorn-wallet", "popup,width=460,height=760");
       if (!win) return ask(what, "tab");
       sessionStorage.setItem(KEY, JSON.stringify(mine));
       pending = mine;
-      return knock(mine, win);
+      return knock(mine, win, withTicket());
     }
+    pending = mine;
+    void withTicket().then((request) => leave(mine, request));
+  }
+
+  /** To the wallet in this tab. A form, because browsers put this page's own name on one, and nobody else can (see fromTab in conversation.ts). */
+  function leave(mine: Pending, request: object): void {
     sessionStorage.setItem(KEY, JSON.stringify(mine));
-    // A form, because browsers put this page's own name on one, and nobody else can (see fromTab in conversation.ts).
+    pending = null; // from here on it is resume() that hears of it
     const form = document.createElement("form");
     form.method = "POST";
     form.action = `${o.walletOrigin}/`;
     const field = document.createElement("input");
     field.type = "hidden";
     field.name = "ask";
-    field.value = encode({ v: VERSION, id, back: o.back, ...what });
+    field.value = encode({ v: VERSION, id: mine.id, back: o.back, ...request });
     form.append(field);
     document.body.append(form);
     form.submit();
   }
 
   /** Say hello until the window has loaded and says it is ready, and notice if it is closed. */
-  function knock(mine: Pending, w: Window): void {
+  function knock(mine: Pending, w: Window, request: Promise<object>): void {
     const timer = setInterval(() => {
       if (pending !== mine) return clearInterval(timer);
       if (w.closed) {
@@ -87,7 +100,7 @@ export function createWalletClient(o: Options) {
     ready = () => {
       if (greeted) return;
       greeted = true;
-      w.postMessage({ v: VERSION, id: mine.id, ...mine.ask }, o.walletOrigin);
+      void request.then((it) => { if (pending === mine) w.postMessage({ v: VERSION, id: mine.id, ...it }, o.walletOrigin); });
     };
   }
   let ready: () => void = () => {};

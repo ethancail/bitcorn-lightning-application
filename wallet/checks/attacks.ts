@@ -27,12 +27,14 @@ const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript"
 const NUMBERS = ["nonce", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ref = (n: number): Hex => toHex(n, { size: 32 });
+/** The pretend server here pays for everyone, so any ticket will do: test/server.test.ts and checks/chromium.ts have the real one. */
+const TICKET = "ab".repeat(24);
 
 await buildWindow();
 const client = (wallet: string) => build({ bundle: true, write: false, format: "iife", target: "es2022", logLevel: "error", stdin: { resolveDir: ROOT, loader: "ts", contents: `
   import { createWalletClient } from "./client/node-client.ts";
   const log = (t) => { sessionStorage.setItem("log", (sessionStorage.getItem("log") ?? "") + t + "\\n"); };
-  const client = createWalletClient({ walletOrigin: "${wallet}", back: "/stablecoin",
+  const client = createWalletClient({ walletOrigin: "${wallet}", back: "/stablecoin", ticket: async () => "${TICKET}",
     onAnswer: (a) => log((a.type + " " + (a.code ?? "")).trim()), onSilence: (_, maybe) => log("silence " + maybe) });
   (window as any).ask = (what, way) => client.ask(what, way);
   client.resume();` } }).then((r) => r.outputFiles[0].text);
@@ -97,7 +99,8 @@ async function world() {
   function serverSays(route: string, body: any): [number, unknown] {
     if (route === "/rpc") return w.readsFail && body.method !== "eth_chainId" ? [502, { error: "sponsor_down" }] : [200, rpc(body)];
     if (route === "/sponsor/prepare") {
-      const op = { ...body, nonce: toHex(on(body.sender)?.nonce ?? 0), callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", paymasterAndData: `0x${"99".repeat(20)}` };
+      const { ticket: _, ...given } = body;
+      const op = { ...given, nonce: toHex(on(body.sender)?.nonce ?? 0), callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", paymasterAndData: `0x${"99".repeat(20)}` };
       return [200, { op, block: "0x1", until: 0 }];
     }
     if (route === "/sponsor/send") {

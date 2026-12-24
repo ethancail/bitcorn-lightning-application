@@ -5,12 +5,14 @@
 import { webkit } from "playwright-core";
 import { homedir } from "node:os";
 import { chainAt, certificate, PORTS, serveNodePage } from "../local/serve.ts";
+import { askTicket, treasury } from "../local/member.ts";
 import { startWorker } from "../local/worker.ts";
 import { PUBLIC_RPC } from "../local/fork.ts";
 
 const NODE = `http://127.0.0.1:${PORTS.node}`;
-const worker = await startWorker({ chain: chainAt(PUBLIC_RPC) }, { https: { ...certificate(), port: PORTS.wallet } });
-const stopNode = await serveNodePage(`https://localhost:${PORTS.wallet}`, PUBLIC_RPC);
+const treasurer = treasury();
+const worker = await startWorker({ chain: chainAt(PUBLIC_RPC) }, { bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey }, https: { ...certificate(), port: PORTS.wallet } });
+const stopNode = await serveNodePage(`https://localhost:${PORTS.wallet}`, PUBLIC_RPC, (wallet) => askTicket(worker.mf.dispatchFetch.bind(worker.mf), wallet, treasurer.token()));
 const browser = await webkit.launch({ executablePath: `${homedir()}/.cache/ms-playwright/webkit-2368/pw_run.sh` });
 let failed = 0;
 const show = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}  [${detail}]`); };

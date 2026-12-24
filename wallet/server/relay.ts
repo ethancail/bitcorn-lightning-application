@@ -1,12 +1,12 @@
 // The sponsor relay: it IS the policy for what BitCorn pays for. The window hands over
-// four things about an operation; everything else, and everything sent to Coinbase, is
+// four things about an operation, and the ticket it came with; everything else, and everything sent to Coinbase, is
 // put together here from what was understood.
 import { getUserOperationHash } from "viem/account-abstraction";
 import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
 import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT, walletAbi } from "../src/config.ts";
 import { approvalEnds, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
-import type { Ledger, Source } from "./ledger.ts";
+import type { By, Ledger, Source } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
 import { big, nonceAt, outcome } from "./record.ts";
 import type { Sanctions } from "./sanctions.ts";
@@ -28,6 +28,8 @@ export interface Services {
 }
 
 const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", finish: "recover", recover: "recover" };
+/** What also works without a ticket, for a wallet that belonged to a member: whoever lost everything may have no node. */
+const ALONE: Partial<Record<Action["kind"], "recover" | "out">> = { send: "out", finish: "recover", recover: "recover" };
 /** viem's floor for a passkey-signed operation; the estimate alone is too low for it. */
 const PASSKEY_CHECK_GAS = 800_000n;
 
@@ -86,24 +88,39 @@ async function assertUnfinished(wallet: Address, { chain }: Services): Promise<v
   if (big(await chain("eth_call", [{ to: wallet, data: encodeFunctionData({ abi: walletAbi, functionName: "nextOwnerIndex" }) }, "latest"])) !== 1n) throw new No(403, "not_allowed");
 }
 
+/**
+ * Who this is counted to: the member whose ticket it came with, or, for getting back in and sending out, where it came from. The
+ * three calls to Coinbase it takes are counted here, before the first of them is made.
+ */
+async function countTo(ticket: unknown, kind: Action["kind"], sender: Address, { ledger, source }: Services): Promise<{ by: By; purpose: Purpose }> {
+  const wallet = sender.toLowerCase();
+  const member = typeof ticket === "string" ? await ledger.redeem(ticket, wallet, PURPOSE[kind]) : null;
+  if (member) {
+    if (!(await ledger.use("calls", 3, [[member, LIMITS.perMember.calls]]))) throw new No(429, "limit_member");
+    return { by: { member }, purpose: PURPOSE[kind] };
+  }
+  const purpose = ALONE[kind];
+  if (!purpose) throw new No(403, ticket === undefined ? "members_only" : "ticket_ended");
+  if (!(await ledger.knows(wallet))) throw new No(403, "members_only");
+  // When neighbours have used up a connection's calls, the wallet still has a few of its own. The connection's share of the pot still holds (claim).
+  const { perSource, perWallet } = LIMITS.withoutTicket;
+  const counted = (await ledger.use("alone", 3, source.map((s, i) => [s, perSource[i].calls]))) || (await ledger.use("own", 3, [[wallet, perWallet.calls]]));
+  if (!counted) throw new No(429, "limit_source");
+  return { by: { source }, purpose };
+}
+
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. At most 9 calls outside: 6 to the Base node and 3 to Coinbase. */
 export async function prepare(body: unknown, s: Services): Promise<Offer> {
-  const given: Unsponsored = fields(body, ["sender", "initCode", "callData", "signature"]);
+  const { ticket, ...asked } = (body ?? {}) as Record<string, unknown>;
+  const given: Unsponsored = fields(asked, ["sender", "initCode", "callData", "signature"]);
   if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
   const action = allowed(given);
-  const purpose = PURPOSE[action.kind];
-
   const moves = action.kind === "pay" || action.kind === "send";
   const screened = await s.sanctions.screen(given.sender, moves ? action.recipient : null);
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
   if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
-  // Part 2 checks a member's membership token here, before anything is counted: then the pots below are for members only.
-
-  // The three calls to Coinbase below, counted before the first of them is made.
-  // When neighbours have used up a connection's calls for recoveries, a wallet we know still has a few of its own. The connection's share of the pot still holds (claim).
-  const counted = (await s.ledger.use(s.source, purpose === "recover" ? "recoveries" : "calls", 3)) || (purpose === "recover" && (await s.ledger.useOwn(given.sender.toLowerCase(), 3)));
-  if (!counted) throw new No(429, "limit_source");
+  const { by, purpose } = await countTo(ticket, action.kind, given.sender, s);
 
   let op: WireOperation;
   let block: Hex;
@@ -140,7 +157,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei });
+  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, by, gwei });
   if ("refused" in claimed) throw new No(429, claimed.refused);
 
   try {
@@ -179,7 +196,7 @@ export async function status(body: unknown, s: Services): Promise<Status> {
   const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
   if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
     || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
-  if (!(await s.ledger.use(s.source, "looks", 1))) throw new No(429, "limit_source");
+  if (!(await s.ledger.use("looks", 1, s.source.map((x, i) => [x, LIMITS.looks[i]])))) throw new No(429, "limit_source");
   const { status: said, gwei } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
   if (gwei !== undefined) await s.ledger.cost(hash, gwei);
   return said;

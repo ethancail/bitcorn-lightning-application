@@ -6,10 +6,10 @@ import { isPrivateOrigin } from "./origin.ts";
 export const VERSION = "bitcorn-wallet/1";
 
 export type Request =
-  | { type: "open"; id: string; address?: Address }
-  | { type: "link"; id: string; address: Address; message: string }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex }
-  | { type: "send"; id: string; address: Address; recipient: Address; amount: string };
+  | { type: "open"; id: string; address?: Address; ticket?: string }
+  | { type: "link"; id: string; address: Address; message: string; linked?: Address }
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; ticket?: string }
+  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; ticket?: string };
 
 export type Answer =
   | { type: "wallet"; address: Address }
@@ -27,15 +27,17 @@ export type Answer =
   | { type: "busy" };
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
-  open: { need: ["id"], may: ["address"] },
-  link: { need: ["id", "address", "message"], may: [] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: [] },
-  send: { need: ["id", "address", "recipient", "amount"], may: [] },
+  open: { need: ["id"], may: ["address", "ticket"] },
+  link: { need: ["id", "address", "message"], may: ["linked"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["ticket"] },
+  send: { need: ["id", "address", "recipient", "amount"], may: ["ticket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
 const VALID: Record<string, (x: unknown) => boolean> = {
   id: (x) => typeof x === "string" && /^[\w-]{1,64}$/.test(x),
   address, recipient: address,
+  linked: address, // the wallet the node has linked now, when this one would take its place
+  ticket: (x) => typeof x === "string" && /^[0-9a-f]{48}$/.test(x), // from our own server, through the member's node: who BitCorn pays for
   message: (x) => typeof x === "string" && x.length <= 2000,
   amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
   tradeRef: (x) => isHex(x) && size(x) === 32,

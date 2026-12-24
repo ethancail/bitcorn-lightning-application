@@ -15,7 +15,7 @@ import {
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
-import { server } from "./server.ts";
+import { hasTicket, payWith, server } from "./server.ts";
 import { address, amounts, busy, button, el, hint, input, labelled, p, problem, report, show } from "./ui.ts";
 import { T } from "./words.ts";
 
@@ -171,7 +171,11 @@ function chooser(asker: Asker, wanted: Address | undefined, then: Then): void {
   const lost = button("recover", T.lostPasskey, () => recover(asker, () => chooser(asker, wanted, then), right, arrive), { look: "plain" });
   // Only a node can ask for a new wallet, and only when it has none linked.
   if (asker.page && !wanted) {
-    show(T.createTitle, p(T.create1), p(T.create2), button("create", T.createButton, () => chooseBackup(asker, arrive)), hint(T.createHint),
+    show(T.createTitle, p(T.create1), p(T.create2), button("create", T.createButton, () => {
+      // Before anyone writes 12 words down for a wallet that BitCorn won't pay for.
+      if (!hasTicket()) throw new Failure("members_only");
+      chooseBackup(asker, arrive);
+    }), hint(T.createHint),
       open(T.haveOne, "plain"), lost, cancel(asker));
   } else {
     show(asker.page ? T.openTitle : T.homeTitle, p(asker.page ? T.openText : T.homeIntro), open(T.openButton, "main"), lost, asker.page !== null && cancel(asker));
@@ -370,7 +374,8 @@ function keysOf(owners: KeyOnWallet[], wallet: Wallet): HTMLElement {
 }
 
 // ── Linking ────────────────────────────────────────────────────────────────
-async function link(asker: Asker, wallet: Wallet, message: string, failed?: Failure): Promise<void> {
+/** `linked`: the wallet the node has linked now. When it is another one, the member is asked whether this one may take its place, with both in full. */
+async function link(asker: Asker, wallet: Wallet, message: string, linked: Address | undefined, failed?: Failure): Promise<void> {
   let d;
   try {
     d = describeLink(message, wallet.address, asker.page!);
@@ -378,14 +383,17 @@ async function link(asker: Asker, wallet: Wallet, message: string, failed?: Fail
     throw new Failure(err instanceof Refused && err.message === "expired" ? "link_expired" : "link_refused", { cause: err });
   }
   await assertWhole(client, wallet);
-  show(T.linkTitle, failed ? problem(failed.code) : p(T.link), labelled(T.linkNode, el("div", { class: "id" }, d.member)), labelled(T.linkPage, d.page), labelled(T.linkWallet, address(wallet.address)),
-    button("approve", T.linkButton, async () => {
+  const old = linked && !isAddressEqual(linked, wallet.address) ? linked : null;
+  show(old ? T.replaceLinkTitle : T.linkTitle, failed ? problem(failed.code) : p(T.link), old && p(T.replaceLink),
+    old && labelled(T.linkedNow, address(getAddress(old))), labelled(old ? T.linkNew : T.linkWallet, address(wallet.address)),
+    labelled(T.linkNode, el("div", { class: "id" }, d.member)), labelled(T.linkPage, d.page),
+    button("approve", old ? T.replaceLinkButton : T.linkButton, async () => {
       const signature = await signLink(client, wallet, message);
       const answer: Answer = { type: "linked", message, signature };
       if (asker.live) finish(asker, answer, T.linkedTitle, p(T.linked));
       else leave(asker, answer);
-    }, { slow: true, onFailure: (f) => { void attempt(asker, () => link(asker, wallet, message, f)); return true; } }),
-    failed ? another(wallet.address, (w) => link(asker, w, message)) : hint(T.unlockHint), cancel(asker));
+    }, { slow: true, onFailure: (f) => { void attempt(asker, () => link(asker, wallet, message, linked, f)); return true; } }),
+    failed ? another(wallet.address, (w) => link(asker, w, message, linked)) : hint(T.unlockHint), cancel(asker));
 }
 
 // ── Paying and sending ─────────────────────────────────────────────────────
@@ -504,6 +512,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
     },
   };
   await attempt(asker, async () => {
+    payWith(request.type === "link" ? undefined : request.ticket);
     const asked = before();
     if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
     else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });
@@ -511,7 +520,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
       if (before()) return handle(request, from); // sent from another tab while this one looked
       if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
       return withWallet(asker, request.address, async (w) => {
-        if (request.type === "link") return link(asker, w, request.message);
+        if (request.type === "link") return link(asker, w, request.message, request.linked);
         if (request.type === "open") {
           await assertWhole(client, w);
           const answer: Answer = { type: "wallet", address: w.address };

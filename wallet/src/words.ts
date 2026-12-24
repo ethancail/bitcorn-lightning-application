@@ -77,6 +77,10 @@ export const T = {
   // Linking
   linkTitle: "Link this wallet to your node?", link: "You sign one message. It costs nothing and moves no money.",
   linkNode: "Your node's ID", linkPage: "Your node's page", linkWallet: "Your wallet", linkButton: "Link my wallet",
+  // Only when the node has another wallet linked already
+  replaceLinkTitle: "Replace the wallet linked to your node?",
+  replaceLink: "Your node has another wallet linked. If you go on, this new one takes its place: your node shows its payments, and people should pay you at the new address. The old wallet and the money in it stay as they are.",
+  linkedNow: "Linked now", linkNew: "The new one", replaceLinkButton: "Replace it",
   linkedTitle: "Signed", linked: "Your node is checking it now. You can close this window.",
 
   // Money
@@ -119,8 +123,11 @@ const later = "Try again in a few minutes.";
 
 export const FAILURES: Record<FailureCode, Said> = {
   // What BitCorn pays for
-  limit_wallet: no("This wallet has reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
-  limit_new_wallets: no("Too many new wallets were made from this internet connection in the last hour.", "Try again in an hour, or from another connection."),
+  members_only: no("BitCorn pays the network fee for its members, and your node couldn't show that your membership is active.", "Check your membership on your node, then start again from there. You can still send your money out from the wallet's own page."),
+  ticket_ended: no("This was open for too long, or was tried too many times.", "Close it and start again from your node."),
+  limit_wallet: no("You've reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
+  limit_new_wallets: no("You've reached the number of new wallets BitCorn covers in a day.", "Try again tomorrow."),
+  limit_member: no("Too many requests were made with your membership.", "Try again in an hour."),
   limit_source: no("Too many requests came from this internet connection.", "Try again in an hour, or from another connection."),
   limit_total: no("BitCorn has reached the most it pays for.", "Try again in a few minutes. If that doesn't help, try again in a few hours, or call BitCorn."),
   network_busy: no("The network is unusually expensive right now, so BitCorn is waiting.", later),

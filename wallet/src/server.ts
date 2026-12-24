@@ -1,7 +1,7 @@
 // The page's own server, and nothing else (connect-src 'self' holds it to that).
 import type { Server } from "./account.ts";
 import { Failure, type FailureCode } from "./failure.ts";
-import type { ServerCode } from "./protocol.ts";
+import type { Asking, ServerCode } from "./protocol.ts";
 import { FAILURES } from "./words.ts";
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -18,8 +18,13 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   throw new Failure(Object.hasOwn(FAILURES, code) ? code : "sponsor_down");
 }
 
+let ticket: string | undefined;
+/** The ticket the node page's request came with, for what is prepared from here on. None: only getting back in and sending out are paid for. */
+export const payWith = (given: string | undefined): void => { ticket = given; };
+export const hasTicket = (): boolean => ticket !== undefined;
+
 export const server: Server = {
-  prepare: (op) => post("/sponsor/prepare", op),
+  prepare: (op) => post("/sponsor/prepare", { ...op, ticket } satisfies Asking),
   send: (op) => post("/sponsor/send", op),
   status: ({ hash, sender, nonce, block, until }) => post("/sponsor/status", { hash, sender, nonce, block, until }),
 };

@@ -9,12 +9,16 @@ export interface WireOperation {
 }
 /** What the window sends to have an operation sponsored. `signature` is a stand-in of the right length. */
 export type Unsponsored = Pick<WireOperation, "sender" | "initCode" | "callData" | "signature">;
+/** The same, with the ticket the node page gave: which member BitCorn pays for. */
+export type Asking = Unsponsored & { ticket?: string };
 
 /** Why the server said no. The window has plain words for each one (words.ts). */
 export type ServerCode =
   | "own_page_only" | "bad_request" | "not_allowed"
   | "recipient_listed" | "own_wallet_listed" | "list_unavailable"
-  | "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_total" | "network_busy"
+  | "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_member" | "limit_total" | "network_busy"
+  /** BitCorn pays for members: no ticket came with it, or one that has ended, is used up, or is for another wallet. */
+  | "members_only" | "ticket_ended"
   | "sponsor_off" | "sponsor_refused" | "sponsor_down" | "would_fail"
   /** The network's answer never came: it may have been sent. */
   | "send_unsure";

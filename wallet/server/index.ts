@@ -3,6 +3,7 @@
 import { isAddress, isHex, size, toFunctionSelector } from "viem";
 import { routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
 import { withAsk } from "../src/conversation.ts";
+import { memberOf } from "./membership.ts";
 import { No, prepare, send, status, type Services } from "./relay.ts";
 import type { Ledger, Source } from "./ledger.ts";
 import type { Sanctions } from "./sanctions.ts";
@@ -19,6 +20,8 @@ export interface Env {
   SPONSOR_URL?: string;
   /** Secret when it holds a key. Unset: Base's public one. */
   RPC_URL?: string;
+  /** The treasury's public key, the same value as on the rail's Worker. Unset: no member can be told from a stranger, so nobody gets a ticket. */
+  SUBSCRIPTION_PUBLIC_KEY?: string;
 }
 
 const HEADERS: Record<string, string> = {
@@ -70,6 +73,25 @@ export function sourceOf(ip: string): Source {
   return [block(4, 56), block(3, 48), block(2, 32)];
 }
 
+/**
+ * A member's node asks for a ticket, server to server: its membership token in, a ticket out. The page carries only the ticket,
+ * so the token is never on a page, or on the farm's own network. The answers are the rail's Worker's, so the node treats them alike.
+ */
+async function ticket(request: Request, env: Env): Promise<Response> {
+  // A browser puts a page's name on a post. No page has any business with this token.
+  if (request.method !== "POST" || request.headers.has("origin")) return json(403, { error: "nodes_only" });
+  const token = /^bearer (\S{1,2000})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) return json(401, { error: "missing" });
+  const said = await memberOf(token, env.SUBSCRIPTION_PUBLIC_KEY);
+  if ("refused" in said) return json(said.refused === "service_unconfigured" ? 503 : said.refused === "scope_insufficient" ? 403 : 401, { error: said.refused });
+  const text = await request.text();
+  let wallet: unknown;
+  try { wallet = text.length <= 200 ? (JSON.parse(text) as { wallet?: unknown }).wallet : undefined; } catch { wallet = undefined; }
+  if (wallet !== null && !(typeof wallet === "string" && isAddress(wallet, { strict: false }))) return json(400, { error: "bad_request" });
+  const given = await env.LEDGER.get(env.LEDGER.idFromName("everyone")).ticket(said.member, wallet?.toLowerCase() ?? null);
+  return given ? json(200, given) : json(429, { error: "limit_member" });
+}
+
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
   const chain = baseNode(env);
   if (path === "/rpc") return chainRead(body, chain);
@@ -95,6 +117,7 @@ export default {
       url.protocol = "https:";
       return new Response(null, { status: 308, headers: { location: url.href } });
     }
+    if (url.pathname === "/ticket") return ticket(request, env);
     if (!API.has(url.pathname)) {
       // A node page asking in the same tab (fromTab in conversation.ts). The page gets what was posted, and whom the browser names as posting it.
       const posted = url.pathname === "/" && request.method === "POST" ? await request.text() : null;

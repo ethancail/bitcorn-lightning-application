@@ -10,6 +10,7 @@ import { assertPossible, readQuote, type MoneyAction } from "../src/money.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
 import { clientFor, PUBLIC_RPC, startFork } from "../local/fork.ts";
 import { chainAt } from "../local/serve.ts";
+import { askTicket, treasury } from "../local/member.ts";
 import { loadSiwe } from "../local/siwe.ts";
 import { gasUsed, startSponsor } from "../local/sponsor.ts";
 import { startWorker } from "../local/worker.ts";
@@ -29,6 +30,7 @@ const fork = await startFork(8756);
 const mock = await startSponsor(fork.url);
 /** Set to have the next operation run out of gas while it runs. */
 let starve = false;
+const treasurer = treasury();
 const worker = await startWorker({
   chain: chainAt(fork.url),
   async sponsor(method, params) {
@@ -37,18 +39,21 @@ const worker = await startWorker({
     starve = false;
     return { ...answer, callGasLimit: toHex(30_000) };
   },
-});
+}, { bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey } });
 try {
   const { client } = fork;
   await fork.setFee(25);
-  let visitor = 0;
+  let members = 0;
+  const newMember = () => treasurer.token(`02${(++members).toString(16).padStart(64, "0")}`);
   const post = async (path: string, body: unknown) => {
-    const r = await worker.mf.dispatchFetch(`https://wallet.test${path}`, { method: "POST", headers: { origin: "https://wallet.test", "cf-connecting-ip": `203.0.113.${visitor}` }, body: JSON.stringify(body) });
+    const r = await worker.mf.dispatchFetch(`https://wallet.test${path}`, { method: "POST", headers: { origin: "https://wallet.test", "cf-connecting-ip": "203.0.113.1" }, body: JSON.stringify(body) });
     const answer = await r.json();
     if (!r.ok) throw new Failure(answer.error);
     return answer;
   };
-  const server: Server = { prepare: (op) => post("/sponsor/prepare", op), send: (op) => post("/sponsor/send", op), status: (sent) => post("/sponsor/status", sent) };
+  /** Each asked for by another member, so that no day of theirs runs out here. */
+  const prepareFor = async (op: Parameters<Server["prepare"]>[0]) => post("/sponsor/prepare", { ...op, ticket: (await askTicket(worker.mf.dispatchFetch.bind(worker.mf), op.initCode === "0x" ? op.sender : null, newMember())).ticket });
+  const server: Server = { prepare: prepareFor, send: (op) => post("/sponsor/send", op), status: (sent) => post("/sponsor/status", sent) };
   const run = async (w: Wallet, a: Action) => { const { op, sent } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, sent, 20_000); };
   const usdc = (a: Address) => client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
   const pay = (amount: bigint, recipient = SELLER): MoneyAction => ({ kind: "pay", recipient, amount, tradeRef: toHex(1, { size: 32 }) });
@@ -121,7 +126,6 @@ try {
   show("other words open nothing", other === "words_unknown", other);
 
   // Two passkeys
-  visitor++;
   const once = privateKeyToAccount(generatePrivateKey());
   const two = walletAddress(once.address);
   const [daily, backup] = [softPasskey(), softPasskey()];
@@ -137,7 +141,6 @@ try {
   show("the second passkey replaces the lost one, and the new one pays", (await usdc(two)) === 4_000_000n);
 
   // The making of one runs out of gas halfway
-  visitor++;
   const thrown = privateKeyToAccount(generatePrivateKey());
   const third = walletAddress(thrown.address);
   const making = { starter: thrown.address, passkey: softPasskey().publicKey, backup: softPasskey().publicKey };
