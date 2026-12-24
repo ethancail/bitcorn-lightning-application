@@ -98,7 +98,7 @@ function loopDown(reason: "credentials_absent" | "unreachable"): LoopAvailabilit
 
 /**
  * The daemon IS up, and only the terms fetch failed (loopAvailability.ts's
- * bare catches, reached after loopDaemonRunning is already true). There is no
+ * terms catches, reached after loopDaemonRunning is already true). There is no
  * unavailability reason, because the daemon is not unavailable.
  */
 function loopUpTermsFailed(): LoopAvailability {

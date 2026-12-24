@@ -305,7 +305,7 @@ function recommendMerchant(
       ? LOOP_CREDENTIALS_ABSENT
       : LOOP_UNREACHABLE
     : // Fourth case: the daemon is UP and only the terms fetch failed
-      // (loopAvailability.ts's bare catches). Already honest, unchanged.
+      // (loopAvailability.ts logs why). Already honest, unchanged.
       "Top Up is currently unavailable.";
 
   return {
@@ -431,7 +431,7 @@ function recommendFarmer(
       ? LOOP_CREDENTIALS_ABSENT
       : LOOP_UNREACHABLE
     : // Fourth case: the daemon is UP and only the terms fetch failed
-      // (loopAvailability.ts's bare catches). Already honest, unchanged.
+      // (loopAvailability.ts logs why). Already honest, unchanged.
       "Withdrawals are currently unavailable.";
 
   return {

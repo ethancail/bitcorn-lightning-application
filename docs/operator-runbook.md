@@ -434,3 +434,23 @@ Two `curl` habits now fail: `curl -X POST <url>` alone sends no Content-Type, an
 **By such a hostname, reads are refused too**, in every release after v1.18.50: anything but the three member paths, asked for by a name that is not an IP address, `localhost` or `.local`, gets **421 `{"error":"host_not_served"}`**. That includes `curl` from a script. Use the node's IP or `umbrel.local`.
 
 Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for private origins.
+
+---
+
+## Sync Timing Lines in the API Log
+
+**Applies from:** v1.18.8 onward.
+**Reference:** `app/api/src/lightning/syncTiming.ts`.
+
+Every 15 seconds the API reads the node's state from LND, and each read (a tick) logs one line, on every node and with no setup:
+
+```
+[lnd-timing] tick=412ms getLndInfo=35ms persistPeers=48ms persistChannels=61ms …
+```
+
+- `tick` is the whole read. The other figures are its steps, in the order they ran.
+- A step's figure includes its database writes, so it is the most LND can have taken, not LND's own time.
+- A tick that failed is logged too. The last step shown is the one that failed; the `[lnd]` line beside it says why.
+- A `tick` near or above 15000ms means the reads are taking as long as the gap between them. A single step at several seconds points at the LND call to look into.
+
+**How much is logged is the same for every node, and changes only with a release.** `LND_SYNC_TIMING_LEVEL` takes `calls` (the default: the line above), `tick` (the total only) or `off`; anything else counts as `calls`. To change it, change the default in `syncTiming.ts`, or set the variable in `bitcorn-lightning-node/docker-compose.yml`, and ship it. Never ask a member to set it on their node.

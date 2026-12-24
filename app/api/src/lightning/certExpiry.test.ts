@@ -102,7 +102,7 @@ describe("certExpiryLevel — classification", () => {
     const inspection = inspectCertBytes(CERT_A, now);
 
     expect(certExpiryLevel(inspection)).toBe("ok");
-    expect(certExpiryMessage(inspection, now)).toBeNull();
+    expect(certExpiryMessage(inspection)).toBeNull();
   });
 
   it("classifies the SAME cert as expired once the clock passes notAfter — so the ok above is not a constant", () => {
@@ -132,6 +132,6 @@ describe("certExpiryLevel — classification", () => {
     expect(certExpiryLevel(bad)).toBe("unknown");
     expect(certExpiryLevel(bad)).not.toBe("ok");
     // Unknown is not silent either: an unreadable cert still raises a notice.
-    expect(certExpiryMessage(bad, Date.UTC(2026, 0, 1))).not.toBeNull();
+    expect(certExpiryMessage(bad)).not.toBeNull();
   });
 });

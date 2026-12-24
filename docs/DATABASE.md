@@ -162,7 +162,7 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 
 **Subscription (member, on-chain)**
 - `subscription_policy` — single-row policy: price (sats), period (days), tier grace windows, underpay tolerance
-- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`
+- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So a member who left still counts in the revenue view's `member_count`, which is every row, and stays in the admin roster; for members paying now, read `active_paid_member_count` (`src/subscription/revenueHandler.ts`)
 - `subscription_payment` — append-only ledger; `kind ∈ {onchain, admin_override}`; UNIQUE (txid, vout) where txid is non-null
 - `subscription_pending_attribution` — confirmed receipts that fell below the underpay tolerance, awaiting admin resolution
 

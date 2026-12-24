@@ -169,7 +169,7 @@ export function certExpiryLevel(
  * decisions/2026-08-26-cert-fault-remediation-loop-step-moves.md; that record
  * marks step 2's NECESSITY as accepted on evidence, not proven in-repo.
  */
-export function certExpiryMessage(inspection: CertInspection, nowMs: number): string | null {
+export function certExpiryMessage(inspection: CertInspection): string | null {
   const level = certExpiryLevel(inspection);
   if (level === "ok") return null;
 
