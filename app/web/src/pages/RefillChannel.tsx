@@ -388,8 +388,16 @@ export default function RefillChannel() {
       setError(minR == null ? "Top Up limits are unavailable — try again shortly" : `Minimum top up is ${minR.toLocaleString()} sats`);
       return;
     }
-    if (maxRefill != null && amount > maxRefill) {
-      setError("Amount exceeds available on-chain balance");
+    // available_now_sats is the least of three limits, so the refusal names the
+    // one this amount passes. The room to receive is overCapacity's line, which
+    // disables the button.
+    if (limits && availableNow != null && amount > availableNow) {
+      const { max_sats, daily_remaining_sats } = limits.loop_in;
+      setError(
+        amount > max_sats ? `Maximum top up is ${max_sats.toLocaleString()} sats`
+          : amount > daily_remaining_sats ? `The daily limit allows ${daily_remaining_sats.toLocaleString()} sats more right now. It frees up over the next 24 hours.`
+          : "Amount exceeds available on-chain balance",
+      );
       return;
     }
     setStage("quoting");
@@ -774,7 +782,7 @@ export default function RefillChannel() {
               className="btn btn-primary"
               style={{ width: "100%" }}
               onClick={handleGetQuote}
-              disabled={stage === "quoting" || connectionDown || insufficientOnchain || minR == null || amount < minR}
+              disabled={stage === "quoting" || connectionDown || insufficientOnchain || overCapacity || minR == null || amount < minR}
             >
               {stage === "quoting" ? "Getting quote..." : "Get Quote"}
             </button>
