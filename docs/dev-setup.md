@@ -491,9 +491,9 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 1. Install check, right after `npm ci` in `app/api` ([Install check](#install-check)).
 2. Pre-flight.
-3. DB backup.
+3. DB backup ([DB backup and restore](#db-backup-and-restore)).
 4. The spec's checks. Before a check that swaps with Loop, run the "Verify reachability" commands in [Step F](#step-f-start-the-loop-layer) (slot N: its own loopd ports): the pre-flight looks at neither loopserver nor loopd.
-5. Teardown with a sha256 restore, then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
+5. Teardown: [stop the slot's processes](#stopping-a-slots-processes), then the [sha256 restore](#db-backup-and-restore), then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
 6. Post-run harness state.
 7. Pre-flight again.
 
@@ -564,6 +564,34 @@ for g in $(lsof -t -nP -iTCP:$P -sTCP:LISTEN | xargs -r ps -o pgid= -p | tr -d '
 done
 lsof -nP -iTCP:$P -sTCP:LISTEN || echo "ports free"
 ```
+
+### DB backup and restore
+
+One method, so every gate's "restored by sha256" means the same thing: a sha256 list and a tar of the slot's `db` directories, first used on 2026-11-17. **Stop the slot's processes first, both times** ([Stopping a slot's processes](#stopping-a-slots-processes)): a running API writes to these files.
+
+**Backup** (phase 3), into a new directory outside the four:
+
+```bash
+cd ~   # the list's and the tar's paths are relative to it
+B=<backup dir, absolute>; mkdir -p "$B"
+DBS=(.bitcorn-dev/{treasury,member-a,member-b,alert-test}/db)   # slot N: (.bitcorn-dev/slot-N/{treasury,member-a,member-b}/db)
+find "${DBS[@]}" -type f -print0 | sort -z | xargs -0 sha256sum > "$B/manifest.sha256"
+tar -cpf "$B/db-dirs.tar" "${DBS[@]}"
+```
+
+Slot 1's fourth directory, `alert-test`, belongs to no script on this page; leave it out on a host that has none. Add `member-c` when the gate starts [member-c](#network-1s-extension-r-76-r-79-farmer2-and-member-c).
+
+**Restore** (phase 5), with `B` and `DBS` set as above:
+
+```bash
+cd ~
+tar -xpf "$B/db-dirs.tar"
+sha256sum -c "$B/manifest.sha256"      # every line OK
+find "${DBS[@]}" -type f | wc -l       # the same number as the next line
+wc -l < "$B/manifest.sha256"
+```
+
+`tar` puts files back but removes none. A higher count means a file the gate made is still there, and a leftover `-wal` beside a restored `bitcorn.sqlite` can change what the DB holds. Delete each extra file by its exact name, then run the last three commands again, before anything opens the DB.
 
 ### Reading a backup
 
