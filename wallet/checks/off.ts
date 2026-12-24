@@ -39,6 +39,7 @@ const browser = await chromium.launch({
 const same = (s: string) => s.replaceAll(/:87\d\d/g, ":PORT").replaceAll(/\b\d+ seconds? ago/g, "N seconds ago").replaceAll(/Nonce: \w+|"nonce":"\w+"/g, "NONCE")
   .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME").replaceAll(/"(\w+_at|staleness_seconds|as_of_block_number|last_synced_block_number|discovered_at)":\d+/g, '"$1":N').replaceAll(/0x[0-9a-f]{130}\b/g, "SIGNATURE");
 
+const BUYING = "buying USDC on a test network";
 /** Everything one version did on its way through the page. */
 async function walk(m: Member, on = false): Promise<Map<string, string>> {
   const seen = new Map<string, string>();
@@ -98,7 +99,12 @@ async function walk(m: Member, on = false): Promise<Map<string, string>> {
   await tap("Details");
   await look("a payment's details");
   await tap("Get paid"); await look("get paid"); await tap("Close");
-  await tap("Add USDC"); await p.getByText("Continue to Coinbase").waitFor(); await look("add USDC"); await tap("Cancel");
+  // The one wanted difference: on a test network, as here, nobody buys real USDC any more.
+  await tap("Add USDC");
+  const [buys, refused] = [p.getByText("Continue to Coinbase"), p.getByText("nothing was bought")];
+  await buys.or(refused).first().waitFor();
+  seen.set(BUYING, (await buys.count()) ? "Coinbase" : "refused");
+  await tap((await buys.count()) ? "Cancel" : "Close");
   await p.locator(".wline summary").first().click();
   await look("manage");
   await tap("Use a different wallet"); await look("use a different wallet"); await tap("Keep this wallet");
@@ -135,6 +141,8 @@ try {
     ]);
     try {
       const [a, b] = await Promise.all([walk(was), walk(is)]);
+      show(`${who}: on a test network, buying real USDC was possible before and is refused now`, a.get(BUYING) === "Coinbase" && b.get(BUYING) === "refused", `${a.get(BUYING)}, ${b.get(BUYING)}`);
+      for (const x of [a, b]) x.delete(BUYING);
       const differ = [...a.keys()].filter((k) => same(a.get(k)!) !== same(b.get(k) ?? "missing"));
       show(`${who}: ${a.size} things looked at, all the same as before`, a.size === b.size && differ.length === 0, differ.join("; "));
       for (const k of differ) {
