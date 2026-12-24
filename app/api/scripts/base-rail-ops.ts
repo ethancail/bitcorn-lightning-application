@@ -31,6 +31,7 @@ import {
     countSettlementEvents,
 } from "../src/base/store";
 import { runOneTick } from "../src/base/sync";
+import { isAddress } from "viem";
 
 function ensureSchema() {
     runMigrations();
@@ -52,6 +53,12 @@ async function cmdRegister(memberPubkey: string, walletAddress: string) {
     }
     if (!/^0x[0-9a-f]{40}$/i.test(walletAddress)) {
         console.error(`[ops] wallet_address must be 0x + 40 hex chars; got "${walletAddress}"`);
+        process.exit(1);
+    }
+    // Capitals that don't fit are a mistyped letter. All small or all capitals has no such check.
+    const hex = walletAddress.slice(2);
+    if (hex !== hex.toLowerCase() && hex !== hex.toUpperCase() && !isAddress(walletAddress)) {
+        console.error(`[ops] one of the letters in wallet_address is wrong; got "${walletAddress}"`);
         process.exit(1);
     }
     upsertMemberBaseWallet(memberPubkey.toLowerCase(), walletAddress.toLowerCase(), Date.now());
