@@ -195,7 +195,7 @@ To change it, edit that line and ship a release. Raise the cap in a release **be
 
 ## Stablecoin Endpoints (node-local)
 
-The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the treasury (**pre-mainnet** — currently runs against Base Sepolia). Identity is the local node's own pubkey — same trust model as the subscription endpoints: local-node identity + local-network CORS, not role checks or bearer tokens. See `docs/ARCHITECTURE.md` § Stablecoin Rail.
+The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the treasury (live on Base mainnet, chain 8453; a local build uses Base Sepolia unless told otherwise). Identity is the local node's own pubkey — same trust model as the subscription endpoints: local-node identity + local-network CORS, not role checks or bearer tokens. See `docs/ARCHITECTURE.md` § Stablecoin Rail.
 
 | Method | Path | Purpose |
 |--------|------|---------|

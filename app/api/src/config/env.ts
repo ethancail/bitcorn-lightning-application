@@ -106,9 +106,9 @@ export const ENV = {
 
     // --- BASE chain selection (SIWE wallet binding) ---
     // Numeric chainId the SIWE challenge/verify flow pins member wallet
-    // signatures to. Default: Base Sepolia (84532) — the current live
-    // deployment. Base mainnet (8453) is flipped via env at deploy day,
-    // never baked in code (mainnet-preflight runbook §B1). Guarded parse:
+    // signatures to. The rail is live on Base mainnet (8453), which every
+    // node gets from bitcorn-lightning-node/docker-compose.yml. This default,
+    // Base Sepolia (84532), is for a local run without it. Guarded parse:
     // unset, empty (compose ${VAR:-} interpolation yields ""), or garbage
     // all fall back to 84532 — Number("") is 0 and Number("abc") is NaN;
     // neither may reach SIWE verification.

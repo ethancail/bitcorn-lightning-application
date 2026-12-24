@@ -3,7 +3,7 @@
 //
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md §2
 //
-// The amendment specifies the four properties the message must carry:
+// The amendment specifies the five properties the message must carry:
 //   1. The member's Lightning pubkey
 //   2. The connected wallet's address
 //   3. The current treasury hostname / domain identifier
