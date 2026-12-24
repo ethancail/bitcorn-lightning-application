@@ -54,6 +54,7 @@ import {
   settingsBadgeFor,
   autoPayBadgeSeverity,
   combineBadges,
+  type BadgeDescriptor,
   type BadgeSeverity,
 } from "./components/subscriptionBanner";
 import { useAutoPayConfig } from "./components/useAutoPayConfig";
@@ -201,11 +202,13 @@ function Topbar({
   node,
   role,
   onMenuToggle,
+  menuMark,
   displayName,
 }: {
   node: NodeInfo | null;
   role: "TREASURY" | "MEMBER";
   onMenuToggle: () => void;
+  menuMark: MenuMark | null;
   /** The member's Bitcorn-level name, shown in place of the public alias when
    *  set (D8 call 7). Only MemberShell passes it; the treasury's bar is
    *  unchanged. */
@@ -215,8 +218,13 @@ function Topbar({
 
   return (
     <header className="topbar">
-      <button className="hamburger-btn" onClick={onMenuToggle} aria-label="Toggle menu">
+      <button
+        className="hamburger-btn"
+        onClick={onMenuToggle}
+        aria-label={menuMark ? `Toggle menu. ${menuMark.label}` : "Toggle menu"}
+      >
         ☰
+        {menuMark && <span className={`hamburger-mark hamburger-mark-${menuMark.severity}`} aria-hidden />}
       </button>
       <div className="topbar-logo">
         {/* Two assets, one per theme; styles.css shows the one matching
@@ -257,8 +265,8 @@ function Topbar({
 
 // Auto-Buy nav badge (Phase 2, spec §4a). Polls the lightweight badge-count
 // endpoint every 60s (consistent with the Dashboard alert poll) so the
-// always-mounted sidebar never fetches full alert bodies app-wide. Both
-// sidebars share this hook.
+// always-mounted shells never fetch full alert bodies app-wide. Each shell
+// calls it once, for its sidebar's badge and its menu button's mark.
 function useAutoBuyBadge(): AutoBuyAlertBadge {
   const [badge, setBadge] = useState<AutoBuyAlertBadge>({ active_count: 0, highest_severity: null });
   useEffect(() => {
@@ -273,13 +281,16 @@ function useAutoBuyBadge(): AutoBuyAlertBadge {
 // Count chip on the Auto-Buy nav item. Red if any active alert is critical,
 // amber if all are warnings, nothing if zero — reusing the existing badge CSS
 // primitives (no new colours). Right-aligned via marginLeft:auto.
+const autoBuyBadgeLabel = (badge: AutoBuyAlertBadge) =>
+  `${badge.active_count} active Auto-Buy alert${badge.active_count === 1 ? "" : "s"}`;
+
 function NavAlertBadge({ badge }: { badge: AutoBuyAlertBadge }) {
   if (badge.active_count <= 0) return null;
   return (
     <span
       className={`badge ${badge.highest_severity === "critical" ? "badge-red" : "badge-amber"}`}
       style={{ marginLeft: "auto", fontSize: "0.6875rem" }}
-      aria-label={`${badge.active_count} active Auto-Buy alert${badge.active_count === 1 ? "" : "s"}`}
+      aria-label={autoBuyBadgeLabel(badge)}
     >
       {badge.active_count}
     </span>
@@ -300,23 +311,39 @@ const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
   red: "!",
 };
 
-function SubscriptionNavBadge({ status }: { status: ReturnType<typeof useSubscriptionStatus> }) {
-  // Combine the tier signal with the auto-pay signal (active alert OR pending
-  // price change), taking the higher severity (§7C). The badge now also fires
-  // for an opted-in member with a failed auto-pay or an unacknowledged price
-  // change, even when their tier is healthy.
-  const { cfg } = useAutoPayConfig();
-  const badge = combineBadges(settingsBadgeFor(status), autoPayBadgeSeverity(cfg));
+const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
+  `Subscription status: ${severity === "blue" ? "activation pending" : "action needed"}`;
+
+function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;
   return (
     <span
       className={`badge badge-${badge.severity}`}
       style={{ marginLeft: "auto", fontSize: "0.6875rem" }}
-      aria-label={`Subscription status: ${badge.severity === "blue" ? "activation pending" : "action needed"}`}
+      aria-label={subscriptionBadgeLabel(badge.severity)}
     >
       {SUB_BADGE_GLYPH[badge.severity]}
     </span>
   );
+}
+
+// On a phone the sidebar's badges are off-screen until the menu opens, so the
+// menu button carries one mark while either shows: the higher severity's
+// colour, and the badges' own labels for a screen reader.
+type MenuMark = { severity: BadgeSeverity; label: string };
+
+function menuMarkFor(autoBuy: AutoBuyAlertBadge, subscription: BadgeDescriptor = { show: false }): MenuMark | null {
+  const alerts = autoBuy.active_count > 0;
+  const { severity } = combineBadges(
+    subscription,
+    alerts ? (autoBuy.highest_severity === "critical" ? "red" : "amber") : null,
+  );
+  if (!severity) return null;
+  const labels = [
+    ...(alerts ? [autoBuyBadgeLabel(autoBuy)] : []),
+    ...(subscription.show && subscription.severity ? [subscriptionBadgeLabel(subscription.severity)] : []),
+  ];
+  return { severity, label: labels.join(". ") };
 }
 
 type NavItem = { to: string; icon: string; label: string };
@@ -347,16 +374,16 @@ function Sidebar({
   onClose,
   items,
   afterFirst,
+  autoBuyBadge,
   settingsBadge,
 }: {
   open: boolean;
   onClose: () => void;
   items: NavItem[];
   afterFirst: NavItem[];
+  autoBuyBadge: AutoBuyAlertBadge;
   settingsBadge?: React.ReactNode;
 }) {
-  const autoBuyBadge = useAutoBuyBadge();
-
   return (
     <nav className={`sidebar ${open ? "open" : ""}`}>
       <div className="sidebar-mobile-header">
@@ -401,7 +428,7 @@ const DEPOSIT: NavItem = { to: "/deposit", icon: "↙", label: "Deposit Bitcoin"
 // shell-level read is added for it.
 const AUTOMATIC_TRANSFERS: NavItem = { to: "/automatic-transfers", icon: "↻", label: "Automatic transfers" };
 
-function TreasurySidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+function TreasurySidebar({ open, onClose, autoBuyBadge }: { open: boolean; onClose: () => void; autoBuyBadge: AutoBuyAlertBadge }) {
   const navItems = [
     { to: "/dashboard", icon: "▤", label: "Dashboard" },
     { to: "/charts", icon: "⟠", label: "Charts" },
@@ -418,12 +445,13 @@ function TreasurySidebar({ open, onClose }: { open: boolean; onClose: () => void
     { to: "/admin/members", icon: "◆", label: "Members" },
   ];
 
-  return <Sidebar open={open} onClose={onClose} items={navItems} afterFirst={[DEPOSIT]} />;
+  return <Sidebar open={open} onClose={onClose} items={navItems} afterFirst={[DEPOSIT]} autoBuyBadge={autoBuyBadge} />;
 }
 
 function AppShell() {
   const [node, setNode] = useState<NodeInfo | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const autoBuyBadge = useAutoBuyBadge();
 
   useEffect(() => {
     const load = () => api.getNode().then(setNode).catch(() => {});
@@ -437,9 +465,9 @@ function AppShell() {
   return (
     <RailScope>
       <div className="app-shell">
-        <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} />
+        <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} menuMark={menuMarkFor(autoBuyBadge)} />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
-        <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+        <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} autoBuyBadge={autoBuyBadge} />
         <main className="main-content">
           <Routes>
             <Route path="/dashboard" element={<Dashboard />} />
@@ -466,8 +494,21 @@ function AppShell() {
 
 // ─── Member AppShell ───────────────────────────────────────────────────────
 
-function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose: () => void; channelRole: string }) {
-  const subStatus = useSubscriptionStatus();
+function MemberSidebar({
+  open,
+  onClose,
+  channelRole,
+  subStatus,
+  autoBuyBadge,
+  subscriptionBadge,
+}: {
+  open: boolean;
+  onClose: () => void;
+  channelRole: string;
+  subStatus: ReturnType<typeof useSubscriptionStatus>;
+  autoBuyBadge: AutoBuyAlertBadge;
+  subscriptionBadge: BadgeDescriptor;
+}) {
   const isMerchant = channelRole === "merchant";
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
   // (Knot 2, updated: "Withdraw" = farmer Loop Out; "Top Up" = merchant Loop In).
@@ -513,7 +554,8 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
       onClose={onClose}
       items={navItems}
       afterFirst={[DEPOSIT, liquidity, AUTOMATIC_TRANSFERS]}
-      settingsBadge={<SubscriptionNavBadge status={subStatus} />}
+      autoBuyBadge={autoBuyBadge}
+      settingsBadge={<SubscriptionNavBadge badge={subscriptionBadge} />}
     />
   );
 }
@@ -523,6 +565,14 @@ function MemberShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [channelRole, setChannelRole] = useState("unknown");
   const [bitcornName, setBitcornName] = useState<string | null>(null);
+  const autoBuyBadge = useAutoBuyBadge();
+  const subStatus = useSubscriptionStatus();
+  // Combine the tier signal with the auto-pay signal (active alert OR pending
+  // price change), taking the higher severity (§7C). The badge also fires for
+  // an opted-in member with a failed auto-pay or an unacknowledged price
+  // change, even when their tier is healthy.
+  const { cfg: autoPay } = useAutoPayConfig();
+  const subscriptionBadge = combineBadges(settingsBadgeFor(subStatus), autoPayBadgeSeverity(autoPay));
 
   useEffect(() => {
     // The top bar shows the member's Bitcorn-level name, else the public alias
@@ -582,9 +632,22 @@ function MemberShell() {
   return (
     <RailScope>
       <div className="app-shell">
-        <Topbar node={node} role="MEMBER" displayName={bitcornName} onMenuToggle={() => setMenuOpen((v) => !v)} />
+        <Topbar
+          node={node}
+          role="MEMBER"
+          displayName={bitcornName}
+          onMenuToggle={() => setMenuOpen((v) => !v)}
+          menuMark={menuMarkFor(autoBuyBadge, subscriptionBadge)}
+        />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
-        <MemberSidebar open={menuOpen} onClose={() => setMenuOpen(false)} channelRole={channelRole} />
+        <MemberSidebar
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          channelRole={channelRole}
+          subStatus={subStatus}
+          autoBuyBadge={autoBuyBadge}
+          subscriptionBadge={subscriptionBadge}
+        />
         <main className="main-content">
           <Routes>
             <Route path="/dashboard" element={<MemberDashboard />} />

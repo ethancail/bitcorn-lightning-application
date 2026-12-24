@@ -1627,6 +1627,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 
 /* ─── Mobile hamburger button ─────────────────────────────────── */
 .hamburger-btn {
+  position: relative;
   display: none;
   align-items: center;
   justify-content: center;
@@ -1642,6 +1643,19 @@ div:has(> .action-confirm-input) + .dialog-actions {
   transition: background 0.15s;
 }
 .hamburger-btn:hover { background: var(--bg-2); }
+/* A sidebar badge is showing behind the closed menu; its colours. */
+.hamburger-mark {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--amber);
+}
+.hamburger-mark-blue { background: var(--blue); }
+.hamburger-mark-orange { background: var(--orange); }
+.hamburger-mark-red { background: var(--red); }
 
 /* ─── Mobile sidebar overlay ──────────────────────────────────── */
 .sidebar-overlay {
