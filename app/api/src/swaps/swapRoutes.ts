@@ -360,6 +360,11 @@ export async function handleAdminLoopOutQuote(req: IncomingMessage, res: Res): P
   const channelId = body.channel_id as string | undefined;
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
 
+  // Loop down: the member quotes' code. The detail is the daemon's own text,
+  // which the treasury's routes show the operator (loop-out-errors R12).
+  const loopStatus = await isLoopAvailable();
+  if (!loopStatus.available) return json(res, 503, { error: "loop_unavailable", detail: loopStatus.error });
+
   const { swapRequest, quote } = await createLoopOutQuote({
     nodePubkey: node!.pubkey,
     role: "treasury",

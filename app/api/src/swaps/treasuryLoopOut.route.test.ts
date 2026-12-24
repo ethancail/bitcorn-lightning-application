@@ -42,6 +42,7 @@ const s = vi.hoisted(() => ({
   loopOut: vi.fn(),
   address: vi.fn(),
   probe: vi.fn(),
+  loopUp: true,
   loopdSwaps: [] as any[],
   payments: [] as any[],
 }));
@@ -52,7 +53,7 @@ vi.mock("../api/read", async (importOriginal) => ({
 }));
 vi.mock("../lightning/loop", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/loop")>()),
-  isLoopAvailable: async () => ({ available: true }),
+  isLoopAvailable: async () => (s.loopUp ? { available: true } : { available: false, error: "loopd is down" }),
   getLoopOutTerms: async () => ({ min_swap_amount: 250_000, max_swap_amount: 10_000_000 }),
   getLoopOutQuote: async () => ({
     swap_fee_sat: SWAP_FEE, prepay_amt_sat: PREPAY, miner_fee: MINER_FEE,
@@ -95,6 +96,7 @@ beforeEach(() => {
   setLossCap(5_000);
   ENV.treasuryMaxDailyLoopOutSat = 100_000_000; // out of the way, but for its own cases
   s.channels = [channel(BIG, 4_000_000, 3_500_000)];
+  s.loopUp = true;
   s.loopdSwaps = [];
   s.payments = [];
   s.loopOut.mockReset().mockImplementation(async () => ({ swap_hash: `h${++n}`, id: `h${n}`, server_message: "" }));
@@ -175,6 +177,16 @@ const inLoopd = (state: string, channels: string[], failure: string | null = nul
 const alreadyLoopedOut = (amount: number) =>
   db.prepare("INSERT INTO treasury_rebalance_costs (type, tokens, fee_paid_sats, created_at) VALUES ('loop_out', ?, 0, ?)")
     .run(amount, Date.now());
+
+describe("the quote while Loop is down", () => {
+  // Catches: an unclassified 500, or a quote row stored for a Loop that is not there.
+  it("answers 503 loop_unavailable and stores nothing", async () => {
+    s.loopUp = false;
+    const r = await post("/api/admin/swaps/loop-out/quote", { amount_sat: 250_000, channel_id: BIG });
+    expect(r).toMatchObject({ status: 503, body: { error: "loop_unavailable" } });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM swap_requests").get()).toEqual({ n: 0 });
+  });
+});
 
 describe("where the bitcoin goes", () => {
   it("a request that carries an address is refused by name, and the quote is untouched", async () => {
