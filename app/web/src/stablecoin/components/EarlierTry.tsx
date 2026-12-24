@@ -18,8 +18,8 @@ function nextStep(hold: Hold | null, walletName: string): string {
     }
     case "node_behind":
       return (
-        "It takes longer now, because your node is behind or not answering. You can send it again " +
-        "here once the node has caught up, if it isn't there then."
+        "It takes longer now: your node is behind, or can't be checked. You can send it again here " +
+        "once the node has caught up, if it isn't there then."
       );
     case "ask":
       return `${walletName} hasn't told this page how it ended. You can send it again here once you've said below that it didn't go.`;

@@ -264,28 +264,35 @@ export interface EarlierReads {
 }
 
 /** lastLook(), or earlier when the node's last block says so: after a long stop
- *  the node counts a look as good that read only part of what it missed. */
-async function lookOf(reads: EarlierReads): Promise<number> {
+ *  the node counts a look as good that read only part of what it missed. Null
+ *  when Base doesn't answer: that can't be told then. */
+async function lookOf(reads: EarlierReads): Promise<number | null> {
   const readAt = Date.now();
   const cursor = await reads.cursor();
-  // Base not answering here: the node's own word is left.
   const tip = await reads.tip().catch(() => null);
-  const missed = tip === null ? 0 : Number(tip) - cursor.last_synced_block_number - DEPTH_BLOCKS;
+  if (tip === null) return null;
+  const missed = Number(tip) - cursor.last_synced_block_number - DEPTH_BLOCKS;
   return Math.min(lastLook(cursor, readAt), readAt - Math.max(0, missed) * BLOCK_MS);
 }
 
-/** Every reference sent since a day before `since` (the node has another clock). */
-async function refsSince(since: number, reads: EarlierReads): Promise<string[]> {
+/** The references sent since a day before `since` (the node has another clock).
+ *  `all` is false when some of them may not have been read. */
+async function refsSince(since: number, reads: EarlierReads): Promise<{ refs: string[]; all: boolean }> {
   const rows = new Map<string, SettlementRow>();
+  let all = true;
   let before: number | undefined;
   for (let i = 0; i < MOST_PAGES; i++) {
-    const { settlements, next_before_block } = await reads.page(before);
+    const { settlements, next_before_block: last } = await reads.page(before);
     for (const row of settlements) rows.set(`${row.tx_hash} ${row.log_index}`, row);
     const oldest = settlements[settlements.length - 1];
-    if (next_before_block === null || !oldest || oldest.discovered_at < since - RECENT_MS) return sentRefs([...rows.values()]);
-    before = next_before_block + 1; // that block's other rows may be on the next page
+    if (last === null || !oldest || oldest.discovered_at < since - RECENT_MS) {
+      return { refs: sentRefs([...rows.values()]), all };
+    }
+    // That block's other rows are on the next page, unless one block fills a page.
+    if (before === last + 1) all = false;
+    before = before === last + 1 ? last : last + 1;
   }
-  throw new Error("The list is too long to read.");
+  return { refs: sentRefs([...rows.values()]), all: false };
 }
 
 /**
@@ -306,9 +313,9 @@ export async function checkEarlier(
   try {
     // The node's last look first: the list read after it is at least as new.
     const look = await lookOf(reads);
-    const listed = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
-    forgetListed(memberPubkey, listed);
-    return tries.some((t) => listed.includes(t.ref)) ? { kind: "went" } : held(look);
+    const { refs, all } = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
+    forgetListed(memberPubkey, refs);
+    return tries.some((t) => refs.includes(t.ref)) ? { kind: "went" } : held(all ? look : null);
   } catch {
     // The node doesn't answer. An entry that is gone may have been found in the list.
     const left = new Set(triesOf(memberPubkey, p).map((t) => t.ref));

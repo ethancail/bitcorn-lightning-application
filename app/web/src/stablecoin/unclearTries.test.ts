@@ -154,8 +154,10 @@ it("a payment further down the list is found, and a node that read only part of 
   const others = Array.from({ length: 7 }, (_, i) => `0x${i}`);
   const check = (n: EarlierReads) => checkEarlier(ME, PAY, triesOf(ME, PAY), n);
   expect(await check({ ...node([]), tip: async () => 5_000n })).toEqual({ kind: "node_behind" });
+  expect(await check({ ...node([]), tip: () => Promise.reject(new Error("down")) })).toEqual({ kind: "node_behind" });
   expect(await check(node(others, {}, 3))).toBeNull();
   expect(await check(node(Array(40).fill("0x"), {}, 2))).toEqual({ kind: "node_behind" }); // too long to read
+  expect(await check(node(others, {}, 1))).toEqual({ kind: "node_behind" }); // one block fills a page
   expect(await check(node([...others, first], {}, 3))).toEqual({ kind: "went" });
 });
 
