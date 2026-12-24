@@ -11,6 +11,7 @@
 
 import type { IncomingMessage, ServerResponse } from "http";
 import type { Hex } from "viem";
+import { SiweInvalidMessageFieldError } from "viem/siwe";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import {
@@ -123,6 +124,10 @@ function siweSite(req: IncomingMessage): { domain: string; uri: string } | null 
 const ORIGIN_REQUIRED_DETAIL =
     "wallet registration must come from the BitCorn web app (no Origin header was sent)";
 
+// The page shows this as written.
+const PAGE_ADDRESS_DETAIL =
+    "A wallet can't be linked from this page's address. Open the app at its .local name, or at an address like 192.168.1.5, and try again.";
+
 function isLowercaseHexAddress(s: unknown): s is string {
     return typeof s === "string" && /^0x[0-9a-f]{40}$/.test(s);
 }
@@ -182,16 +187,23 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
     const issuedAt = Date.now();
     const expiresAt = issuedAt + NONCE_LIFETIME_MS;
     const nonce = newNonce();
-    const message = buildSiweMessage({
-        memberPubkey: member,
-        walletAddress,
-        domain: site.domain,
-        uri: site.uri,
-        chainId,
-        nonce,
-        issuedAtMs: issuedAt,
-        expiresAtMs: expiresAt,
-    });
+    let message: string;
+    try {
+        message = buildSiweMessage({
+            memberPubkey: member,
+            walletAddress,
+            domain: site.domain,
+            uri: site.uri,
+            chainId,
+            nonce,
+            issuedAtMs: issuedAt,
+            expiresAtMs: expiresAt,
+        });
+    } catch (err) {
+        // viem refuses an IPv6 page address as the message's domain. Uncaught, that stopped the API.
+        if (!(err instanceof SiweInvalidMessageFieldError)) throw err;
+        return jsonError(res, 400, "page_address_unsupported", PAGE_ADDRESS_DETAIL);
+    }
 
     upsertChallengeNonce(member, walletAddress, nonce, issuedAt, expiresAt);
 
