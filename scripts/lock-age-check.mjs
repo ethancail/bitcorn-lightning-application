@@ -34,11 +34,8 @@ export const REGISTRY_PREFIX = "https://registry.npmjs.org/";
 // app/web/runtime is serve's manifest for the web image's runtime stage.
 export const PACKAGE_DIRS = [".", "app/api", "app/web", "cloudflare-worker", "app/web/runtime", "wallet"];
 
-// Tracked package.json files that are not packages, each with its reason.
-export const EXCLUDED_MANIFESTS = {
-  "app/web/.vite/deps/package.json":
-    'Vite dependency-cache stub, {"type":"module"}. It declares no dependencies and has no lock.',
-};
+// Tracked package.json files that are not packages, as { path: reason }. None today.
+export const EXCLUDED_MANIFESTS = {};
 
 export const DIRECT_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"];
 const KINDS = new Set(["overrule", "security-fix", "new-dependency"]);
