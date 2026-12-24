@@ -2,7 +2,7 @@
 // Catches: a member told that they aren't one because the key on the wallet's
 // server is missing or wrong; a member whom the treasury turned down not told so;
 // and each ask then fetching a new token from the treasury, which any device on the
-// member's network could keep doing.
+// member's network could keep doing, one after another or many at once.
 //
 // Through handleRequest and the real workerFetch: the wallet's server is a stubbed
 // fetch, the treasury a stubbed subscription/tokenRefresh.
@@ -77,4 +77,20 @@ it("a key that refuses every token costs the treasury one new token, and the log
   vi.setSystemTime(Date.now() + 11 * 60_000);
   await why();
   expect(token.refreshLocalToken).toHaveBeenCalledTimes(2);
+});
+
+it.each([[true, "not_set_up"], [false, "unreachable"]])("many asks at once are one new token too, whether or not it can be had (%s), and none more for 10 minutes", async (ok, said) => {
+  server(401, "bad_signature");
+  token.refreshLocalToken.mockImplementation(async () => { await new Promise((r) => setTimeout(r, 20)); return ok ? { ok } : { ok, reason: "transport_error" }; });
+  expect(new Set(await Promise.all(Array.from({ length: 50 }, why)))).toEqual(new Set([said]));
+  vi.setSystemTime(Date.now() + 9 * 60_000);
+  await why();
+  expect(token.refreshLocalToken).toHaveBeenCalledTimes(1);
+});
+
+it("a node that had no token doesn't fetch a second one because the first is refused", async () => {
+  token.getCachedTokenIfFresh.mockReturnValueOnce(null);
+  server(401, "bad_signature");
+  await why();
+  expect(token.refreshLocalToken).toHaveBeenCalledTimes(1);
 });

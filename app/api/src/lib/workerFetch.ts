@@ -61,10 +61,20 @@ const NO_TOKEN_REFRESH_MIN_INTERVAL_MS = 30 * 1000;
 let lastNoTokenRefreshAt = 0;
 
 // The BitCorn wallet's server checks the same tokens with a key of its own. When that key is set wrong it refuses every token,
-// a new one too, and any device on the member's network can ask again and again. So for that server a refused token is renewed at
-// most this often; after a refresh that didn't work, as often as with no token.
+// a new one too, and any device on the member's network can ask again and again, many at once too. So for that server a refused token is
+// renewed at most this often, counted from when the refresh starts and whether or not it works. Whoever asks while it runs waits for that one.
 const OTHER_WORKER_REFRESH_MIN_INTERVAL_MS = 10 * 60 * 1000;
 let otherWorkerRefreshNotBefore = 0;
+let otherWorkerRefresh: Promise<RefreshResult> | null = null;
+
+/** The one refresh for that server that is running, or a new one; null when it isn't time for one. */
+function refreshForOtherWorker(): Promise<RefreshResult> | null {
+  if (otherWorkerRefresh) return otherWorkerRefresh;
+  if (Date.now() < otherWorkerRefreshNotBefore) return null;
+  otherWorkerRefreshNotBefore = Date.now() + OTHER_WORKER_REFRESH_MIN_INTERVAL_MS;
+  otherWorkerRefresh = refreshInline().finally(() => { otherWorkerRefresh = null; });
+  return otherWorkerRefresh;
+}
 
 // Why the last inline refresh failed; null after one that worked. Kept between
 // calls because of the limit above: the next call may not try again.
@@ -78,6 +88,8 @@ async function refreshInline(): Promise<RefreshResult> {
   try {
     const refresh = await refreshLocalToken();
     lastRefreshFailure = refresh.ok ? null : refresh;
+    // A server that refuses the token the treasury gave just now won't take the next one either.
+    if (refresh.ok) otherWorkerRefreshNotBefore = Date.now() + OTHER_WORKER_REFRESH_MIN_INTERVAL_MS;
     return refresh;
   } finally {
     refreshesInFlight--;
@@ -190,12 +202,12 @@ export async function workerFetch(
       .catch(() => null)) as { error?: string } | null;
     const reason = body?.error ?? "";
     const other = worker !== ENV.coinbaseWorkerUrl;
-    if ((reason === "bad_signature" || reason === "expired") && !(other && Date.now() < otherWorkerRefreshNotBefore)) {
+    const refreshing = reason !== "bad_signature" && reason !== "expired" ? null : other ? refreshForOtherWorker() : refreshInline();
+    if (refreshing) {
       console.log(
         `[workerFetch] 401 ${reason} on ${path}; refreshing token + retrying once`,
       );
-      const refresh = await refreshInline();
-      if (other) otherWorkerRefreshNotBefore = Date.now() + (refresh.ok ? OTHER_WORKER_REFRESH_MIN_INTERVAL_MS : NO_TOKEN_REFRESH_MIN_INTERVAL_MS);
+      const refresh = await refreshing;
       if (refresh.ok) {
         response = await sendOnce();
       } else {
