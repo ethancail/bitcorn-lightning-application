@@ -23,6 +23,21 @@ export const p = (text: string) => el("p", {}, text);
 export const hint = (text: string) => el("p", { class: "hint" }, text);
 export const busy = (title: string, text: string = T.working) => show(title, el("p", { role: "status", class: "busy" }, text));
 
+// Every failure is said through here, on a screen of its own or under a button. Many of them say that nothing was sent, and for a payment another
+// window can make that untrue, before or after it is said. So the window sets how a failure is said for what it has open (sayFor in window.ts), and it
+// is said anew whenever another window has changed what this browser knows.
+let say: (code: FailureCode) => string = (code) => failureText(code);
+export function speak(how?: (code: FailureCode) => string): void { say = how ?? ((code) => failureText(code)); sayAgain(); }
+function write(e: HTMLElement, code: FailureCode): HTMLElement {
+  e.dataset.code = code;
+  const text = say(code);
+  if (e.textContent !== text) e.textContent = text;
+  return e;
+}
+export const sayAgain = (): void => { for (const e of main.querySelectorAll<HTMLElement>("[data-code]")) write(e, e.dataset.code as FailureCode); };
+addEventListener("storage", sayAgain);
+addEventListener("pageshow", sayAgain); // a page the browser had put aside heard nothing meanwhile
+
 let working = false;
 interface ButtonOptions {
   look?: "main" | "plain" | "quiet";
@@ -42,12 +57,13 @@ export function button(id: string, label: string, onTap: () => Promise<void> | v
     if (working) return;
     working = b.disabled = true;
     note.textContent = "";
+    delete note.dataset.code;
     try {
       await onTap();
     } catch (err) {
       const f = asFailure(err);
       report(f);
-      if (!onFailure?.(f)) note.textContent = failureText(f.code);
+      if (!onFailure?.(f)) write(note, f.code);
     } finally {
       working = b.disabled = false;
     }
@@ -55,7 +71,7 @@ export function button(id: string, label: string, onTap: () => Promise<void> | v
   return el("div", { class: "do" }, b, note);
 }
 
-export const problem = (code: FailureCode) => el("p", { class: "problem", role: "alert" }, failureText(code));
+export const problem = (code: FailureCode) => write(el("p", { class: "problem", role: "alert" }), code);
 /** The detail behind a failure, for whoever helps the member. It never holds a key or a word. */
 export const report = (f: Failure) => console.info(`[wallet] ${f.code}`, f.code === "bug" || f.code === "offline" ? (f.cause as Error | undefined)?.name ?? "" : "");
 

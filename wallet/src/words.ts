@@ -200,7 +200,11 @@ const SENT: Record<Said["sent"], string> = {
   returned: "No money left your wallet.",
   yes: "It went through once.",
 };
-export const failureText = (code: FailureCode): string => {
+/** When another window has, or had, the same payment open: this one can only speak for itself. */
+const NOT_FROM_HERE = "It wasn't sent from this window, but it was open in another one too.";
+export const failureText = (code: FailureCode, elsewhere = false): string => {
   const { what, sent, next } = FAILURES[code];
-  return [what, SENT[sent], next].filter(Boolean).join(" ");
+  return [what, elsewhere && saysUnsent(code) ? NOT_FROM_HERE : SENT[sent], next].filter(Boolean).join(" ");
 };
+/** Does it say that no money left? */
+export const saysUnsent = (code: FailureCode): boolean => FAILURES[code].sent === "no" || FAILURES[code].sent === "returned";

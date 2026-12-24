@@ -8,16 +8,16 @@ import {
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
-import { asFailure, Failure } from "./failure.ts";
+import { asFailure, Failure, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, takeBack, takeUp, unsettled, writeDown,
   type Asked, type Ended, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
 import { hasTicket, noTicket, payWith, server } from "./server.ts";
-import { address, amounts, busy, button, el, hint, input, labelled, p, problem, report, show } from "./ui.ts";
-import { T } from "./words.ts";
+import { address, amounts, busy, button, el, hint, input, labelled, p, problem, report, sayAgain, show, speak } from "./ui.ts";
+import { failureText, saysUnsent, T } from "./words.ts";
 
 const client = createPublicClient({ chain: NETWORK.chain, transport: http(`${location.origin}/rpc`, { retryCount: 1, timeout: 20_000 }) }) as Client;
 
@@ -64,6 +64,17 @@ const outcome = (r: SentRecord): Promise<"sent" | Ended | "unsure"> =>
   });
 const answerFor = ({ hash, txHash, ended }: SentRecord): Answer =>
   (txHash ? { type: "sent", txHash, userOpHash: hash } : ended ? { type: "failed", code: ended } : { type: "unsure", userOpHash: hash });
+
+/**
+ * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
+ * left from another window is told instead, and while another one could still send it, this one speaks for itself alone.
+ */
+const sayFor = (asked: Asked) => (code: FailureCode): string => {
+  if (!saysUnsent(code)) return failureText(code);
+  const it = findSent(localStorage, asked);
+  if (it && !it.ended) return failureText(it.txHash ? "already_sent" : "unsure");
+  return failureText(code, openElsewhere(localStorage, asked));
+};
 
 /** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: what already left for the request `id`. It isn't asked for again. */
 async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord, id?: string): Promise<void> {
@@ -400,13 +411,17 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
 
-/** `id`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
-async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, id: string | null, restart: () => Promise<void>): Promise<void> {
-  const again = () => money(asker, wallet, wanted, id, restart);
+/** `asked`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
+async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: Asked | null, restart: () => Promise<void>): Promise<void> {
+  const id = asked?.id ?? null;
+  /** It left from another window, or may have. Then that is what is told, and it isn't offered for approval again. */
+  const left = () => { const it = asked && findSent(localStorage, asked); return Boolean(it && !it.ended); };
+  const again = () => (left() ? restart() : money(asker, wallet, wanted, asked, restart));
   const heading = wanted.kind === "pay" ? T.payTitle : T.sendTitle;
   const stop = (f: Failure, label: string = T.again) => {
     report(f);
-    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, id, restart)),
+    if (left()) return void restart();
+    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, asked, restart)),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
   };
   busy(T.gettingReady);
@@ -510,9 +525,13 @@ async function handle(request: Request, from: Asker): Promise<void> {
     // happened here. And if none has, none may any more once the page has heard that nothing was sent.
     answer(a) {
       if ((a.type !== "cancelled" && a.type !== "failed") || (request.type !== "pay" && request.type !== "send")) return from.answer(a);
-      return takeBack(localStorage, request satisfies Asked).then((it) => from.answer(it ? answerFor(it) : a));
+      return takeBack(localStorage, request satisfies Asked).then((it) => {
+        sayAgain(); // no other window sends it any more
+        return from.answer(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a);
+      });
     },
   };
+  speak(request.type === "pay" || request.type === "send" ? sayFor(request) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = (request.type !== "pay" && request.type !== "send") || (await takeUp(localStorage, request));
@@ -534,7 +553,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
         }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          request.id, () => handle(request, from));
+          request, () => handle(request, from));
       });
     }, asked, request.id);
   });
@@ -570,7 +589,7 @@ try {
         },
       });
     });
-    const alone = () => { window.removeEventListener("message", channel.receive); return onItsOwn(); };
+    const alone = () => { window.removeEventListener("message", channel.receive); speak(); return onItsOwn(); };
     window.addEventListener("message", channel.receive);
     show(T.waitingTitle, p(T.waiting), button("open-here", T.openHere, alone, { look: "quiet", slow: true }));
   } else void onItsOwn();

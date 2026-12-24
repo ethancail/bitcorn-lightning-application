@@ -1,8 +1,8 @@
 // What four independent reviews did to this wallet, replayed on the built window in a real Chromium (and Safari's engine, for what
 // only that one does), with real local servers and redirects, simulated passkeys, and a simulated chain and server, so each can go
 // wrong in exactly the way it did for the reviewer. Those named r1 failed on f2f29cf, r2 on 8abc838 and r3 on 0711a3c, the code each
-// review read: reports/bitcorn-wallet-fixes*.md. r4 is the review of the wallet in the app (4ab2f34); most of what it found is
-// held by test/server.test.ts and the app's own tests.
+// review read: reports/bitcorn-wallet-fixes*.md. r4 is the review of the wallet in the app (4ab2f34) and r5 that of its fixes (2f882c4); most of
+// what they found is held by test/server.test.ts and the app's own tests.
 //   node checks/attacks.ts [part of a name]
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build } from "esbuild";
@@ -424,6 +424,79 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await x.pay(p, x.PAY(3));
     await p.waitForURL(`${x.NODE}/stablecoin`);
     x.show("asked for again, the same payment goes", x.w.moved.length === 1 && (await x.nodeLog(p)).endsWith("sent"), await x.nodeLog(p));
+  },
+  "r5 window-1 one window says no, another one sends it": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    const [q, r] = [await c.newPage(), await c.newPage()];
+    await (await x.device(q)).put((await d.keys())[0]);
+    await x.device(r); // a device without the passkey
+    for (const t of [p, q]) { await x.fromNode(t, x.PAY(3)); await x.title(t, "Approve this payment"); }
+    // One on a screen of its own, one under a button. Window q can still send it.
+    x.w.readsFail = true;
+    await p.click("#approve");
+    const own = await x.problem(p);
+    x.w.readsFail = false;
+    await q.evaluate(() => { const s = localStorage.getItem("bitcorn-wallet")!; localStorage.removeItem("bitcorn-wallet"); (window as any).kept = s; });
+    await x.fromNode(r, x.PAY(3));
+    await r.click("#find");
+    const under = await x.problem(r);
+    await q.evaluate(() => localStorage.setItem("bitcorn-wallet", (window as any).kept));
+    x.show("while another window can still send it, neither says that nothing was sent", x.w.moved.length === 0 && [own, under].every((s) => !s.includes("Nothing was sent") && s.includes("wasn't sent from this window")), `${own} // ${under}`);
+    await q.click("#approve");
+    await q.waitForURL(`${x.NODE}/stablecoin`);
+    await sleep(300);
+    const later = [await x.problem(p), await x.problem(r)];
+    x.show("once it has gone, both say so by themselves", x.w.moved.length === 1 && later.every((s) => s.includes("already sent this payment") && !s.includes("Nothing was sent")), later.join(" // "));
+    await p.click("#retry");
+    await x.title(p, "Sent");
+    x.show("and it isn't offered for approval again", !(await p.locator("#approve").count()), await x.screen(p));
+    await p.click("#leave, #close");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    await sleep(300);
+    x.show("its page is told that it was sent", (await x.nodeLog(p)).endsWith("sent"), await x.nodeLog(p));
+  },
+  "r5 window-1 the same, when the 90 seconds run out": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    const q = await c.newPage();
+    await (await x.device(q)).put((await d.keys())[0]);
+    for (const t of [p, q]) { await x.fromNode(t, x.PAY(3)); await x.title(t, "Approve this payment"); }
+    await q.click("#approve");
+    await q.waitForURL(`${x.NODE}/stablecoin`);
+    await p.locator(".problem:not(:empty)").first().waitFor({ timeout: 100_000 });
+    const said = await x.screen(p);
+    x.show("it says that it went, and offers nothing to approve", x.w.moved.length === 1 && said.includes("already sent this payment") && !said.includes("Nothing was sent") && !(await p.locator("#approve, #retry").count()), said);
+  },
+  "r5 window-5 a forgotten window's no, and one that loads after a no": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    const [q, r, s] = [await c.newPage(), await c.newPage(), await c.newPage()];
+    for (const t of [q, r, s]) await (await x.device(t)).put((await d.keys())[0]);
+    for (const t of [p, q]) { await x.fromNode(t, x.PAY(3)); await x.title(t, "Approve this payment"); }
+    await q.click("#cancel");
+    await q.waitForURL(`${x.NODE}/stablecoin`);
+    await x.fromNode(r, x.PAY(3));
+    await x.title(r, "Approve this payment");
+    await p.click("#cancel");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    await r.click("#approve");
+    await r.waitForURL(`${x.NODE}/stablecoin`);
+    x.show("the new try goes", x.w.moved.length === 1, x.w.moved.length);
+    // As the app counts its requests: the second is cancelled before the first one's window has loaded.
+    await x.fromNode(q, x.PAY(4, { nth: 2 }));
+    await x.title(q, "Approve this payment");
+    await q.click("#cancel");
+    await q.waitForURL(`${x.NODE}/stablecoin`);
+    await x.fromNode(s, x.PAY(4, { nth: 1 }));
+    const said = await x.problem(s).catch(() => x.screen(s));
+    x.show("the first can't send it any more", x.w.moved.length === 1 && said.includes("already cancelled") && !(await s.locator("#approve").count()), said);
   },
   "r1+r2 a public site can't ask in a private page's name": async (x) => {
     const p = await (await x.visitor()).newPage();

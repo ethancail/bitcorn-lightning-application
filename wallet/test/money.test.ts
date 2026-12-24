@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, assertNewRef, figures, findSent, noteEnd, parseAmount, parseRecipient, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, assertNewRef, figures, findSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -91,6 +91,41 @@ test("once a page is told that nothing was sent, no request that had it can send
     assert.equal((await takeBack(store, asked("three")))?.hash, SENT.hash);
     assert.equal(await takeUp(store, asked("three")), true);
   }
+});
+
+// catches: a window that was still loading when the page was told that nothing was sent, sending it after all; and a forgotten window's no stopping a newer try
+test("a no holds for every request made before it, one still loading too, and for none made after it", async () => {
+  const [one, two, three] = [1, 2, 3].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  const store = memory();
+  assert.equal(await takeUp(store, two), true);
+  assert.equal(await takeBack(store, two), undefined);
+  assert.equal(noUpTo(store, two), 2);
+  assert.equal(await takeUp(store, one), false); // asked first, loaded last
+  await assert.rejects(writeDown(store, pay("0xab"), SENT, "r1"), { code: "withdrawn" });
+  assert.equal(await takeUp(store, three), true);
+  for (const late of [one, two]) assert.equal(await takeBack(store, late), undefined); // they were over already
+  assert.equal(noUpTo(store, one), 2);
+  assert.equal(await writeDown(store, pay("0xab"), SENT, "r3"), true);
+  // One that is open when an older one says no is over too, and the page hears so.
+  const other = memory();
+  for (const r of [one, two]) await takeUp(other, r);
+  await takeBack(other, one);
+  assert.equal(noUpTo(other, one), 2);
+  await assert.rejects(writeDown(other, pay("0xab"), SENT, "r2"), { code: "withdrawn" });
+});
+
+// catches: "nothing was sent" said in one window of a payment that another one has open, and can still send
+test("a window knows whether another one can still send the same payment, and then doesn't say that nothing was sent", async () => {
+  const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  const store = memory();
+  await takeUp(store, one);
+  assert.equal(openElsewhere(store, one), false);
+  await takeUp(store, two);
+  await takeUp(store, asks("0xcd", { id: "r9" })); // another payment
+  assert.deepEqual([one, two].map((r) => openElsewhere(store, r)), [true, true]);
+  await takeBack(store, two);
+  assert.deepEqual([one, two].map((r) => openElsewhere(store, r)), [false, false]);
+  for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) assert.doesNotMatch(failureText(code, true), /Nothing was sent\.|No money left/, code);
 });
 
 // catches: a debt called paid because an earlier, different payment had the same reference

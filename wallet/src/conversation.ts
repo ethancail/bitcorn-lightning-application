@@ -10,7 +10,7 @@ export type NoTicket = "unchecked" | "other_wallet";
 export type Request =
   | { type: "open"; id: string; address?: Address; ticket?: string; noTicket?: NoTicket }
   | { type: "link"; id: string; address: Address; message: string; linked?: Address }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; ticket?: string; noTicket?: NoTicket }
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; ticket?: string; noTicket?: NoTicket }
   | { type: "send"; id: string; address: Address; recipient: Address; amount: string; ticket?: string; noTicket?: NoTicket };
 
 export type Answer =
@@ -23,15 +23,18 @@ export type Answer =
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
   /** It may still go through. Never treat this as "not paid". */
   | { type: "unsure"; userOpHash: Hex }
-  /** For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every window it was open in: none of them sends it any more. */
-  | { type: "failed"; code: string }
-  | { type: "cancelled" }
+  /**
+   * For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every request
+   * up to `upTo` (its `nth`): none of them sends it any more, one whose window is still loading included. A later request can.
+   */
+  | { type: "failed"; code: string; upTo?: number }
+  | { type: "cancelled"; upTo?: number }
   | { type: "busy" };
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
   open: { need: ["id"], may: ["address", "ticket", "noTicket"] },
   link: { need: ["id", "address", "message"], may: ["linked"] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["ticket", "noTicket"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "ticket", "noTicket"] },
   send: { need: ["id", "address", "recipient", "amount"], may: ["ticket", "noTicket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
@@ -44,6 +47,7 @@ const VALID: Record<string, (x: unknown) => boolean> = {
   message: (x) => typeof x === "string" && x.length <= 2000,
   amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
   tradeRef: (x) => isHex(x) && size(x) === 32,
+  nth: (x) => Number.isSafeInteger(x) && (x as number) > 0,
 };
 
 /** The request, or null when it is not exactly one of ours. */

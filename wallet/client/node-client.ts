@@ -31,7 +31,7 @@ export interface Options {
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
    * have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
-   * False: this window said that nothing had left, and then was closed. It doesn't speak for another window with the same payment.
+   * False: this window said that nothing had left, and then was closed. That speaks for this one request, and for no other for the same payment.
    */
   onSilence(ask: Ask, maybeSent: boolean, id: string): void;
 }
