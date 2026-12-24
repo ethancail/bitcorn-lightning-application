@@ -3347,11 +3347,9 @@ async function dispatchRequest(
       //
       // ⚠ COMPUTED PER REQUEST, deliberately. maybeCheckCertExpiry() is
       // rate-limited to once a day and retains no outcome, so calling it here
-      // would return nulls on ~95 of every 96 calls. Reading directly also
-      // sidesteps a live defect: certExpiryMessage's nowMs parameter is
-      // accepted but never read (certExpiry.ts:157-180), so a message rendered
-      // from a cached inspection would carry a daysRemaining frozen at check
-      // time. A fresh read makes that unreachable rather than worked around.
+      // would return nulls on ~95 of every 96 calls. The message's day count is
+      // fixed when the cert is inspected (certExpiry.ts), so one rendered from
+      // a cached inspection would go stale; a fresh read cannot.
       // Cost is one readFileSync + one X509 parse — the same order as the two
       // existsSync calls isLndAvailable() already makes on the LND hot path.
       //
@@ -3370,7 +3368,7 @@ async function dispatchRequest(
         const inspection = readLocalCertExpiry(Date.now());
         certExpiry = {
           level: certExpiryLevel(inspection),
-          message: certExpiryMessage(inspection, Date.now()),
+          message: certExpiryMessage(inspection),
           not_after_ms: inspection.ok ? inspection.notAfterMs : null,
         };
       } catch (err) {
