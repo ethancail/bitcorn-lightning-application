@@ -52,9 +52,9 @@ The tests hold these: `colourContrast.test.ts` computes every ruled pairing in b
 
 ### Typography
 
-- `--mono`: `'IBM Plex Mono', monospace` — numbers, pubkeys, addresses, code
-- `--sans`: `'IBM Plex Sans', sans-serif` — everything else
-- Operators can override via Settings (Inter, Source, system). Any custom font-family in JSX breaks this — use `var(--mono)` or `var(--sans)`.
+- `--font`: Inter — the one UI font, for text, labels and numbers (tabular digits). `--sans` and `--mono` are both `var(--font)`; `--mono` is a kept name, not a monospace.
+- `--font-id`: IBM Plex Mono — identifiers only: node IDs, pubkeys, txids, addresses, invoices, hashes. The `.ident` class sets it.
+- Both are set in `font.css`, the only file that names a face. There is no font setting. In JSX use these variables, never a face's name.
 - Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`, so the parser guards keep reading real sizes. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, the allowlisted `0.5625rem` gauge labels, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
 - No font size under 9px at text 1.0 (UI redesign P5; PR 9) — the hard limit the tests enforce, under the steps' floor. SVG text in a scaled viewBox is judged by its rendered size at 390px and 1440px. `typeFloor.test.ts`, `typeShrink.test.ts` and `LiquidityTopology.test.tsx` hold it.
 - The root is `calc(14px * var(--text-scale))`, pinned by `rootSize.test.ts`. Daybreak inherits it, and six tests model the 14px literally — a change re-values every screen (see that test's list).
