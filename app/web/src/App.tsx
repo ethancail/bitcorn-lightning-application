@@ -36,6 +36,7 @@ import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
 import { Choice } from "./components/Choice";
 import { FeeCost } from "./components/amount/FeeCost";
+import { NoRateNote } from "./components/amount/NoRateNote";
 import {
   DEFAULT_FEE_OPTION,
   FEE_COPY,
@@ -1469,6 +1470,8 @@ function ChannelsPage() {
               ) : closeStatus === "unavailable" ? (
                 <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
               ) : null}
+              {/* The costs above are in sats alone: say why, once. */}
+              {closeOptions && closeShown && <NoRateNote rate={feeRateInfo} />}
               {(() => {
                 const age = shownDataAgeMinutes(closeShown?.estimates ?? null, closeShown?.fetchedAtMs ?? null, Date.now());
                 return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;

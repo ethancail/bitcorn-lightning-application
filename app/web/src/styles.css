@@ -2059,6 +2059,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .amount-hero .amount-figure { font-size: 2.25rem; line-height: 1.1; letter-spacing: -0.02em; }
 .amount-hero .amount-sub { font-size: 1.25rem; color: var(--text-2); }
 .amount-page-note { margin: 0; font-size: 0.8125rem; color: var(--text-2); }
+.dialog-card .amount-page-note { margin-top: 8px; }
 
 /* ─── Connect card (components/firstRun/ConnectToHub.tsx) ─────────
    Member-first-run-ui slice 2. ONE container (the panel): no nested
