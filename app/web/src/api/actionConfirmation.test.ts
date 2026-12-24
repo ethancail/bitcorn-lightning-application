@@ -50,13 +50,13 @@ const LI_CEILINGS = { max_swap_fee_sat: 500, max_miner_fee_sat: 900 };
 
 /** Derive the way apiFetch does: from the serialized body string. */
 const derive = (url: string, body: unknown) =>
-  confirmationFor(route("POST", url), url, body === undefined ? null : JSON.stringify(body));
+  confirmationFor(route("POST", url), body === undefined ? null : JSON.stringify(body));
 
 describe("the client hashes the SERIALIZED body it is about to send", () => {
   it("takes a string, not an object — there is no second source of truth", () => {
     const url = "/api/network/pay";
     const serialized = JSON.stringify({ payment_request: "lnbc1pjxyzqqdq" });
-    const d = confirmationFor(route("POST", url), url, serialized);
+    const d = confirmationFor(route("POST", url), serialized);
     expect(d.ok).toBe(true);
     if (!d.ok) return;
     expect(d.canonical).toBe("payment_request=lnbc1pjxyzqqdq");
@@ -66,8 +66,8 @@ describe("the client hashes the SERIALIZED body it is about to send", () => {
     // Two objects that serialize differently must hash differently, even when a
     // human would call them the same request.
     const url = "/api/network/pay";
-    const a = confirmationFor(route("POST", url), url, '{"payment_request":"lnbc1"}');
-    const b = confirmationFor(route("POST", url), url, '{"payment_request":"lnbc1 "}');
+    const a = confirmationFor(route("POST", url), '{"payment_request":"lnbc1"}');
+    const b = confirmationFor(route("POST", url), '{"payment_request":"lnbc1 "}');
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
     expect(a.value).not.toBe(b.value);
@@ -75,8 +75,8 @@ describe("the client hashes the SERIALIZED body it is about to send", () => {
 
   it("extra body fields the route does not declare do not change the value", () => {
     const url = "/api/network/pay";
-    const bare = confirmationFor(route("POST", url), url, '{"payment_request":"lnbc1"}');
-    const extra = confirmationFor(route("POST", url), url, '{"payment_request":"lnbc1","ui_note":"x"}');
+    const bare = confirmationFor(route("POST", url), '{"payment_request":"lnbc1"}');
+    const extra = confirmationFor(route("POST", url), '{"payment_request":"lnbc1","ui_note":"x"}');
     expect(bare.ok && extra.ok).toBe(true);
     if (!bare.ok || !extra.ok) return;
     expect(bare.value).toBe(extra.value);
@@ -84,7 +84,7 @@ describe("the client hashes the SERIALIZED body it is about to send", () => {
 
   it("a malformed body is reported, not hashed into something plausible", () => {
     const url = "/api/network/pay";
-    expect(confirmationFor(route("POST", url), url, "{not json")).toEqual({
+    expect(confirmationFor(route("POST", url), "{not json")).toEqual({
       ok: false,
       reason: "body_not_json",
     });
@@ -150,41 +150,6 @@ describe("the server accepts what the client computes", () => {
       expect(v.status).toBe(409);
     });
   }
-
-  // SYNTHETIC Shape-2 route, one descriptor per side. The only live path-field
-  // route (member-liquidity …/approve) was deleted by ruling D2 of
-  // decisions/2026-10-13-dormant-money-paths-dispositions-d1-d4.md; both
-  // derivations still support `from: "path"` on a `wrap` matcher, so their
-  // agreement is pinned against the derivation code itself.
-  const SYNTH_MATCH = { kind: "wrap" as const, prefix: "/api/test-only/things/", suffix: "/act" };
-  const SYNTH_FIELDS = [{ name: "thing_id", from: "path" as const, kind: "text" as const }];
-  const synthClient = { method: "POST", match: SYNTH_MATCH, fields: SYNTH_FIELDS };
-  const synthServer: ServerRoute = {
-    method: "POST",
-    match: SYNTH_MATCH,
-    shape: 2,
-    fields: SYNTH_FIELDS,
-    note: "test-only",
-  };
-  const deriveSynth = (url: string, body: unknown) => confirmationFor(synthClient, url, JSON.stringify(body));
-
-  it("the Shape-2 path field is read from the URL, and the server agrees", () => {
-    const url = "/api/test-only/things/rec-42/act";
-    const body = { estimateId: "est-7" };
-    const d = deriveSynth(url, body);
-    expect(d.ok).toBe(true);
-    if (!d.ok) return;
-    expect(d.canonical).toBe("thing_id=rec-42");
-    expect(verifyConfirmation(synthServer, { url, body }, d.value)).toEqual({ ok: true });
-  });
-
-  it("a different path id is a different confirmation", () => {
-    const a = deriveSynth("/api/test-only/things/rec-42/act", {});
-    const b = deriveSynth("/api/test-only/things/rec-99/act", {});
-    expect(a.ok && b.ok).toBe(true);
-    if (!a.ok || !b.ok) return;
-    expect(a.value).not.toBe(b.value);
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -26,7 +26,7 @@ function confirmationValueFor(path: string, options?: RequestInit): string | nul
   const route = findUiConfirmedRoute(method, path);
   if (!route) return null;
   const body = typeof options?.body === "string" ? options.body : null;
-  const derived = confirmationFor(route, path, body);
+  const derived = confirmationFor(route, body);
   return derived.ok ? derived.value : null;
 }
 
