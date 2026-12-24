@@ -170,13 +170,21 @@ All timestamps are stored as milliseconds unless noted in a migration.
 
 ## Querying the DB on Umbrel
 
-`sqlite3` is not installed inside the API Docker image. From the Umbrel host:
+`sqlite3` is on neither the Umbrel host nor the API image. Read through the API container's own
+`better-sqlite3`, opened read-only. From the Umbrel host, with the app running, put your query on the last line:
 
 ```bash
-sudo sqlite3 /home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/bitcorn.sqlite
+sudo docker exec bitcorn-lightning-node_api_1 node -e '
+const db = require("better-sqlite3")("/data/db/bitcorn.sqlite", { readonly: true, fileMustExist: true });
+for (const row of db.prepare(process.argv[1]).all()) console.log(row);
+' "SELECT id, applied_at FROM migrations ORDER BY id DESC LIMIT 5"
 ```
 
-`sudo` is required — the `data/db/` directory is owned by root. Without sudo, `ls` shows an empty directory.
+Keep `readonly: true`: this is the live database, and with it SQLite refuses every write. Never open the file
+read-write by hand. On "No such container", read the name off `sudo docker ps`.
+
+On the host the file is under `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/`, owned by root:
+without `sudo`, `ls` shows an empty directory.
 
 ## Seed Scripts
 

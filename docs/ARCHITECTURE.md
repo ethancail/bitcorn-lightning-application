@@ -72,7 +72,7 @@ Do not reuse ports 3001 or 3009. Do not expose port 3109 via Umbrel app-proxy. *
 
 SQLite at `data/db/bitcorn.sqlite` (mounted at `/data` inside the API container; on Umbrel host: `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/bitcorn.sqlite`). Migrations run automatically on API startup. Migrations must be idempotent. Never mutate schema manually.
 
-`sqlite3` is not installed in the API Docker image — to query the DB directly, use `sudo sqlite3` on the Umbrel host (the `data/db/` directory is owned by root).
+To query the live DB, use the read-only command in `docs/DATABASE.md` § Querying the DB on Umbrel. `sqlite3` is on neither the host nor the API image.
 
 See `docs/DATABASE.md` for the full migration and table list.
 
