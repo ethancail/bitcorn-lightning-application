@@ -274,4 +274,21 @@ describe("scanSubscriptionDeposits — orchestration guards (audit §3/§6/§7)"
     const days = Math.round((paidThroughOf(MEMBER) - Date.now()) / MS_PER_DAY);
     expect(days).toBe(60);
   });
+
+  // Catches: a scan reporting an earlier scan's errors as its own.
+  it("a payment seen after a failed scan is credited once, and that scan reports no old error", async () => {
+    seedMember(MEMBER, ADDR, Date.now() - MS_PER_DAY);
+    lndState.utxos = [utxo({ address: ADDR, txid: "tx_after_fault", tokens: PRICE })];
+    const { getLndUtxos } = await import("../lightning/lnd");
+    vi.mocked(getLndUtxos).mockRejectedValueOnce(new Error("lnd down"));
+
+    const failed = await scanSubscriptionDeposits();
+    expect(failed.credits_written).toBe(0);
+    expect(failed.errors).toEqual([{ context: "getLndUtxos", error: "lnd down" }]);
+
+    const next = await scanSubscriptionDeposits();
+    expect(next.credits_written).toBe(1);
+    expect(paymentRowsFor("tx_after_fault")).toBe(1);
+    expect(next.errors).toEqual([]);
+  });
 });
