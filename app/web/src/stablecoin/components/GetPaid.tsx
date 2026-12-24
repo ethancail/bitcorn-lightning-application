@@ -9,11 +9,14 @@ import AddressInFours from "./AddressInFours";
 export default function GetPaid({
   walletAddress,
   feeBps,
+  testNetwork = false,
   onClose,
 }: {
   walletAddress: string;
   /** null when not known. */
   feeBps: number | null;
+  /** This node isn't on Base's main network. */
+  testNetwork?: boolean;
   onClose: () => void;
 }) {
   const [qrUrl, setQrUrl] = useState<string | null>(null);
@@ -32,6 +35,12 @@ export default function GetPaid({
         <h2 tabIndex={-1} data-task-title>Get paid</h2>
         <button type="button" className="txt" onClick={onClose}>Close</button>
       </div>
+      {testNetwork && (
+        <div className="mark warn" role="status">
+          <i aria-hidden>⚠</i>
+          <span>This node is on a test network. Don't have anyone send real USDC here: it could be lost for good.</span>
+        </div>
+      )}
       <p>Give this address to whoever is paying you.</p>
       <AddressInFours address={walletAddress} label="Your address" boxed />
       {qrUrl && <img className="qr" src={qrUrl} alt={`QR code for ${walletAddress}`} width={148} height={148} />}
@@ -39,7 +48,7 @@ export default function GetPaid({
         <CopyAddress address={walletAddress} className="btn btn-primary btn-lg" />
       </div>
       <p className="hint">
-        Ask them to send USDC on the Base network. If they pay through BitCorn, a{" "}
+        Ask them to send {testNetwork ? "test USDC on the Base Sepolia test network" : "USDC on the Base network"}. If they pay through BitCorn, a{" "}
         {feeBps === null ? "" : `${formatFeeRatePct(feeBps)}% `}fee comes out of what you receive and the payment shows
         in your list. Any other way, it only shows in your balance.
       </p>

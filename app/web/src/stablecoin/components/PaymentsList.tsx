@@ -31,6 +31,7 @@ export default function PaymentsList({
   onPayAgain,
   bitcorn = null,
   onAskWallet,
+  linkedAddress = null,
 }: {
   payments: Payments;
   /** For what a payment on its way will deliver; null when not known. */
@@ -43,6 +44,8 @@ export default function PaymentsList({
   bitcorn?: BitcornWallet | null;
   /** Ask the BitCorn wallet what became of a payment. */
   onAskWallet?: (payment: AskedPayment) => void;
+  /** The linked wallet, in small letters. */
+  linkedAddress?: string | null;
 }) {
   const { view, rows, pending } = payments;
   const maybe = bitcorn?.maybe ?? [];
@@ -67,7 +70,7 @@ export default function PaymentsList({
       {!empty && (
         <ul className="pays">
           {maybe.map((p) => (
-            <MaybeRow key={p.trade_ref} payment={p} here={bitcorn!.askedHere(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
+            <MaybeRow key={p.trade_ref} payment={p} otherWallet={p.wallet_address !== linkedAddress} here={bitcorn!.askedHere(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
           ))}
           {pending.map((entry) => (
             <PendingRow
@@ -98,7 +101,7 @@ export default function PaymentsList({
 const DISMISS_AFTER_MS = 60 * 60_000;
 
 /** A payment that may have been sent. It is never called unpaid: it stays until the wallet or the chain settles it. */
-function MaybeRow({ payment, here, onAsk, onDismiss }: { payment: AskedPayment; here: boolean; onAsk?: () => void; onDismiss: () => void }) {
+function MaybeRow({ payment, otherWallet, here, onAsk, onDismiss }: { payment: AskedPayment; /** Asked of a wallet that isn't the linked one any more. */ otherWallet: boolean; here: boolean; onAsk?: () => void; onDismiss: () => void }) {
   const old = Date.now() - payment.asked_at > DISMISS_AFTER_MS;
   return (
     <li data-maybe={payment.trade_ref}>
@@ -114,6 +117,7 @@ function MaybeRow({ payment, here, onAsk, onDismiss }: { payment: AskedPayment; 
             ? "We're looking for it on the network. Don't pay it again until this says what became of it."
             : "It was asked for in another browser or on another device. Your wallet there can say what became of it. Don't pay it again before that."}
         </div>
+        {otherWallet && <div className="s">From the wallet you had linked before, <span className="ident">{shortAddress(payment.wallet_address)}</span></div>}
         {payment.note && <div className="s">Note: {payment.note}</div>}
       </div>
       <div><div className="a">{formatUsdcGrouped(BigInt(payment.amount_units_raw))}</div></div>

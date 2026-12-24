@@ -28,6 +28,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   stablecoinApi,
+  type AskedPayment,
   type BalanceResponse,
   type ContractStateResponse,
   type SyncCursorResponse,
@@ -220,6 +221,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
     (title ?? rootRef.current?.querySelector<HTMLElement>("h1"))?.focus();
   }, [taskKind]);
 
+  const onAskWallet = bitcorn && !offline ? (p: AskedPayment) => { bitcorn.start(askAgain(p)); } : undefined;
   const close = () => setTask(null);
   const addUsdc = () => setTask({ kind: "add" });
   const sendTo = (to: string | null) => {
@@ -320,7 +322,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 onClose={close}
               />
             )}
-            {openTask.kind === "getpaid" && <GetPaid walletAddress={walletAddress} feeBps={feeBps} onClose={close} />}
+            {openTask.kind === "getpaid" && <GetPaid walletAddress={walletAddress} feeBps={feeBps} testNetwork={walletStatus?.test_network} onClose={close} />}
           </div>
         </section>
       ) : (
@@ -345,9 +347,14 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 offline={offline}
                 onPayAgain={canAct && !offline ? sendTo : undefined}
                 bitcorn={bitcorn}
-                onAskWallet={bitcorn?.linked && !offline ? (p) => { bitcorn.start(askAgain(p, walletAddress as `0x${string}`)); } : undefined}
+                onAskWallet={onAskWallet}
+                linkedAddress={walletAddress}
               />
             )
+          )}
+          {/* No wallet is linked, or a new one: a payment from the one before that may have been sent isn't settled by that. */}
+          {startStep !== null && bitcorn && bitcorn.maybe.length > 0 && (
+            <PaymentsList payments={payments} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} linkedAddress={walletAddress} />
           )}
           {startStep === "link" && (
             <p className="quiet">This is optional. Lightning payments and your membership work without it.</p>

@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
-import { shortAddress } from "../address";
+import { hasTypo, shortAddress, TYPO } from "../address";
 import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
 import { formatUsdcGrouped, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit } from "../feePreview";
@@ -126,10 +126,10 @@ function Form({
   const { step } = settle;
 
   // One payment, one reference: the same for as long as it is the same payment.
-  const refFor = useRef<{ payment: string; tradeRef: `0x${string}` } | null>(null);
-  function referenceFor(payment: string): `0x${string}` {
-    if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef() };
-    return refFor.current.tradeRef;
+  const refFor = useRef<{ payment: string; tradeRef: `0x${string}`; /** The node has a note for it. */ noted: boolean } | null>(null);
+  function referenceFor(payment: string) {
+    if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef(), noted: false };
+    return refFor.current;
   }
 
   // Each screen replaces the control just used: focus goes to its title.
@@ -164,7 +164,8 @@ function Form({
     e.preventDefault();
     if (disabled || settle.waiting) return;
     if (phase === "who") {
-      if (isAddressLike(recipient)) goTo("amount");
+      if (bitcorn && isAddressLike(recipient) && hasTypo(recipient)) setProblem(TYPO);
+      else if (isAddressLike(recipient)) goTo("amount");
       else setProblem("That isn't a full address. It starts with 0x and has 42 characters.");
       return;
     }
@@ -177,9 +178,12 @@ function Form({
     if (Date.now() - checkShownAt.current < CHECK_SCREEN_SETTLES_MS) return;
     const input = { recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee };
     if (!bitcorn || !split) return void settle.submit(input);
-    const tradeRef = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
-    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes.
-    if (!viaBitcorn && reference.trim() !== "") {
+    const its = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
+    const { tradeRef } = its;
+    // The BitCorn wallet's note goes with its ticket. MetaMask's is kept on its own; without it the payment still goes. Turned
+    // down there and sent again, the payment is the same one, with the note as it is now: an emptied one too.
+    if (!viaBitcorn && (reference.trim() !== "" || its.noted)) {
+      its.noted = true;
       void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipient, amount_units: split.senderPays.toString(), note: reference.trim() }).catch(() => {});
     }
     void settle.submit({ ...input, tradeRef });
@@ -264,7 +268,7 @@ function Form({
   const onItsWay = pending.find(
     (p) => p.status === "submitted" && p.recipient_address.toLowerCase() === recipient.trim().toLowerCase(),
   );
-  const maybeSent = bitcorn?.maybe.find((p) => p.recipient_address.toLowerCase() === recipient.trim().toLowerCase());
+  const maybeSent = bitcorn?.inDoubt.find((p) => p.recipient_address.toLowerCase() === recipient.trim().toLowerCase());
   const paidBefore = (
     <>
       {maybeSent && (

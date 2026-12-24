@@ -43,6 +43,8 @@ export interface WalletRegisterRequest {
   message: string;
   signature: string;
   kind?: "bitcorn";
+  /** With that kind: the wallet the member was asked about replacing, or null. */
+  replaces?: string | null;
 }
 
 export interface WalletRegisterResponse {
@@ -54,10 +56,12 @@ export interface WalletStatusResponse {
   wallet_address: string | null;
   registered_at: number | null;
   is_active: boolean;
-  /** Both only on a node that offers the BitCorn wallet (docs/API.md). */
+  /** All three only on a node that offers the BitCorn wallet (docs/API.md). */
   bitcorn_wallet_url?: string;
   /** Which wallet is linked; `other` is MetaMask. */
   wallet_kind?: "bitcorn" | "other" | null;
+  /** Not Base's main network: no real money belongs at this address. */
+  test_network?: boolean;
 }
 
 /** A payment as it is asked of a wallet, by the random reference it goes out with. */
@@ -65,18 +69,23 @@ export interface PaymentRequest {
   trade_ref: string;
   recipient_address: string;
   amount_units: string;
-  /** The member's own words. They stay on the node. */
+  /** The member's own words. They stay on the node. Left out: whatever the node has stays. */
   note?: string | null;
 }
 
-export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest };
+export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest; attempt: string };
+/** Only `not_a_member` is about the member. */
+export type TicketResponse = { ticket: string } | { ticket: null; why: "not_a_member" | "limit" | "unreachable" | "not_set_up" | "other_wallet" };
 
 /** A payment that left, or may have, and that the node hasn't seen on the chain yet. */
 export interface AskedPayment {
   trade_ref: `0x${string}`;
+  /** The wallet it was asked of: not always the one linked now. */
+  wallet_address: `0x${string}`;
   recipient_address: `0x${string}`;
   amount_units_raw: string;
   note: string | null;
+  /** The first time. */
   asked_at: number;
   /** `maybe`: nobody has said how it ended. Never "not paid". */
   state: "maybe" | "sent";
@@ -210,15 +219,15 @@ export const stablecoinApi = {
       body: JSON.stringify(body),
     }),
 
-  registerWallet: (message: string, signature: string, kind?: "bitcorn") =>
+  registerWallet: (message: string, signature: string, kind?: "bitcorn", replaces?: string | null) =>
     railFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
       method: "POST",
-      body: JSON.stringify({ message, signature, kind } satisfies WalletRegisterRequest),
+      body: JSON.stringify({ message, signature, kind, replaces } satisfies WalletRegisterRequest),
     }),
 
   /** Just before the BitCorn wallet is asked for something BitCorn pays for. A payment is written down on the node by it. */
   getTicket: (body: TicketRequest) =>
-    railFetch<{ ticket: string | null }>("/api/stablecoin/wallet/ticket", {
+    railFetch<TicketResponse>("/api/stablecoin/wallet/ticket", {
       method: "POST",
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(12_000),
@@ -230,10 +239,11 @@ export const stablecoinApi = {
   keepNote: (payment: PaymentRequest) =>
     railFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
 
-  endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string) =>
+  /** `attempt`: whose "no" it is. The node takes only the last request's. */
+  endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string, attempt?: string) =>
     railFetch<void>("/api/stablecoin/payments/ended", {
       method: "POST",
-      body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash }),
+      body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash, attempt }),
     }),
 
   unregisterWallet: () =>

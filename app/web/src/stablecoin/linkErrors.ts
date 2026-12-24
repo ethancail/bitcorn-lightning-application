@@ -31,6 +31,9 @@ export function bitcornLinkError(err: unknown): string {
   if ((err as { code?: unknown })?.code === "smart_wallet_verification_unavailable") {
     return "Your node couldn't reach the Base network to check the signature. Try again in a minute.";
   }
+  if ((err as { code?: unknown })?.code === "linked_changed") {
+    return "Another wallet was linked to your node while this was open, so nothing was changed. Try again: your wallet then shows you both addresses and asks you first.";
+  }
   return linkErrorMessage(err, "your BitCorn wallet", "The wallet could not be linked. Try again in a minute.");
 }
 

@@ -55,7 +55,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
             {state === "unknown" && ask.type === "send" && openWallet && (
               <button type="button" className="btn btn-primary btn-lg" onClick={openWallet}>Open my wallet</button>
             )}
-            {(state === "cancelled" || state === "closed" || state === "failed") && (
+            {(state === "cancelled" || state === "closed" || state === "failed") && trip.code !== "not_linked_now" && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask.type === "link" ? { type: "open" } : ask)}>Try again</button>
             )}
             <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>Close</button>
@@ -69,7 +69,10 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
 /** What the wallet's own window has already explained is only named here. */
 const REASONS: Record<string, string> = {
   members_only: "BitCorn pays the network fee for active members, and your node couldn't show that your membership is active.",
+  membership_unchecked: "BitCorn couldn't check your membership just now. That isn't about your membership or your money. Try again in a few minutes.",
+  not_linked_now: "It was asked of a wallet that isn't linked to your node any more. If you still want to pay, start a new payment.",
   ticket_ended: "It was open for too long.",
+  withdrawn: "It was already cancelled or stopped, here or in another window of your wallet.",
   too_little_usdc: "Your wallet doesn't hold that much USDC.",
   recipient_listed: "That address is on a sanctions list.",
   reverted: "The network turned it down.",
@@ -84,12 +87,14 @@ function words({ ask, state, code, message }: Trip, feeBps: number | null): { ti
       return isMoney(ask)
         ? { title: `Approve ${amount} in your BitCorn wallet`, text: "Check that it shows the same address and amount. Nothing has left your wallet yet." }
         : { title: "Go on in your BitCorn wallet", text: "It's open in its own window. If you don't see it, look behind this one." };
+    case "asking":
+      return { title: `Asking your wallet what became of ${amount}`, text: "It may already have been sent, so don't pay it again. Your wallet tells you if it went. If it didn't, you can approve it there now." };
     case "sending":
       return { title: "Waiting for it to go through", text: `You approved ${amount}. It takes a few seconds.` };
     case "linking":
       return { title: "Linking your wallet…" };
     case "looking":
-      return { title: "Looking for your payment on the network…", text: `Your wallet didn't say what became of ${amount}. It may have been sent, so don't pay again yet.` };
+      return { title: "Looking for your payment on the network…", text: `Your ${amount} may have been sent, so don't pay again yet.` };
     case "sent": {
       if (ask.type !== "pay") return { good: true, title: `You sent ${amount}.` };
       const units = BigInt(ask.amount);
@@ -103,7 +108,10 @@ function words({ ask, state, code, message }: Trip, feeBps: number | null): { ti
     case "cancelled":
       return { title: `You cancelled.${nothingSent}` };
     case "closed":
-      return { title: `Your wallet was closed before it finished.${nothingSent}` };
+      // The page may have been loaded again with the wallet still open: then it isn't closed, and its answer still counts.
+      return isMoney(ask)
+        ? { title: `Your wallet was closed before it finished.${nothingSent}` }
+        : { title: "Your wallet hasn't finished.", text: "If its window is still open, go on there. If not, try again." };
     case "failed":
       return { title: `${isMoney(ask) ? "The payment didn't go through." : "That didn't work."}${nothingSent}`, text: message ?? (code && REASONS[code]) };
     case "unknown":

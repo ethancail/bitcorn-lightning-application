@@ -1,4 +1,14 @@
-// Showing a 0x address.
+// Showing a 0x address, and checking one that was typed.
+
+import { isAddress } from "viem";
+
+/**
+ * One of its letters is wrong. The capitals in an address are a check against
+ * typing mistakes; one without any has none. The BitCorn wallet's own form refuses
+ * the same (wallet/src/money.ts, parseRecipient).
+ */
+export const hasTypo = (address: string): boolean => address !== address.toLowerCase() && !isAddress(address);
+export const TYPO = "One of the letters in that address is wrong. Copy it again from where you got it. Don't type it by hand.";
 
 /** "0xc25d…059f". Never where a member checks who they pay: use the full one. */
 export function shortAddress(address: string): string {
