@@ -79,7 +79,7 @@ Click **Save Strategy**.
 5. Live debug from Umbrel:
 
    ```bash
-   sudo docker logs -f bitcorn-lightning-node-api-1 | grep autobuy
+   sudo docker logs -f bitcorn-lightning-node_api_1 | grep autobuy
    ```
 
 ## Common Failure Modes

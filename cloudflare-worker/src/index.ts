@@ -199,7 +199,7 @@ export default {
     // `paid_through`. A PAYING merchant 8 days late on a 50,000-sat
     // subscription therefore loses the ability to send a six-figure grain
     // settlement — the send path needs `routerAddress`, which comes from the
-    // API's contract-state cache, which is populated via the payment-scoped
+    // API's contract-state cache, which is populated via the full-scope
     // `feeRecipient()` read below. The +7-day threshold was sized for
     // Lightning-side hosted services (prices, valuation, Onramp) where losing
     // access is proportionate; losing settlement capability over a ~$40 late
