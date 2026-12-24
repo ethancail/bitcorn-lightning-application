@@ -36,11 +36,7 @@ export interface LoopAvailability {
    * `recommendationEngine.ts`; nothing switches on the value and nothing may
    * start to without superseding
    * `decisions/2026-09-02-loop-unavailability-classification-taxonomy-and-copy.md`
-   * D2 and adding a union type plus a test pin. `LOOP_NOT_INSTALLED` is the
-   * cautionary case: emitted at `treasury-alerts.ts`, no consumer switches on
-   * it, typed as a bare string, printed raw — and `docs/LOOP_SETUP.md`
-   * nonetheless asserts renaming it would break an API contract. An identifier
-   * with no consumer acquires a phantom contract in documentation.
+   * D2 and adding a union type plus a test pin.
    *
    * The statement lives here, on the type, and not only in the decisions
    * record, because a decisions record is not read by whoever next edits this
