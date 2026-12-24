@@ -55,6 +55,21 @@ export interface LoopAvailability {
   unavailableReason: LoopUnavailableReason | null;
 }
 
+// ─── The cause of a failed terms read, for the log ───────────────────────────
+
+// The result says only "not available", so without this line a fired gRPC
+// deadline reads as Loop having no offer. The member shell asks every 15 s, so
+// a cause is logged when it appears or changes, not on every poll; a good read
+// clears it, so the same fault coming back is logged again.
+const lastTermsError: Record<"Out" | "In", string | null> = { Out: null, In: null };
+
+function noteTermsError(side: "Out" | "In", err: any): void {
+  const cause: string = err?.message ?? String(err);
+  if (lastTermsError[side] === cause) return;
+  lastTermsError[side] = cause;
+  console.warn(`[loop] Loop ${side} shown as unavailable: its terms could not be read: ${cause}`);
+}
+
 // ─── Detection ───────────────────────────────────────────────────────────────
 
 export async function checkLoopAvailability(): Promise<LoopAvailability> {
@@ -97,6 +112,7 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
   // Step 2: Try to fetch Loop Out terms
   try {
     const terms = await getLoopOutTerms();
+    lastTermsError.Out = null;
     if (terms.min_swap_amount > 0 && terms.max_swap_amount > 0) {
       result.loopOutAvailable = true;
       result.loopOutTerms = {
@@ -104,8 +120,9 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
         maxSats: terms.max_swap_amount,
       };
     }
-  } catch {
+  } catch (err) {
     // Loop Out not available — leave as false
+    noteTermsError("Out", err);
   }
 
   // Loop In availability — real gRPC check
@@ -114,10 +131,12 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
   try {
     const { getLoopInTerms } = await import("../lightning/loop");
     const terms = await getLoopInTerms();
+    lastTermsError.In = null;
     loopInAvailable = true;
     loopInTerms = { minSats: terms.min_swap_amount, maxSats: terms.max_swap_amount };
-  } catch {
+  } catch (err) {
     // Loop In not available
+    noteTermsError("In", err);
   }
 
   result.loopInAvailable = loopInAvailable;

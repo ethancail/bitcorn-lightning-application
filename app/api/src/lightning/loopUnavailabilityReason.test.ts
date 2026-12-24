@@ -261,4 +261,28 @@ describe("checkLoopAvailability — the reason survives propagation", () => {
     expect(r.loopOutAvailable).toBe(false);
     expect(r.loopInAvailable).toBe(false);
   });
+
+  // catches: a fired deadline swallowed, so it looks like Loop having no offer.
+  it("logs why the terms could not be read, once per cause, for each side", async () => {
+    await checkLoopAvailability(); // a good read, so no cause is remembered
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const deadline = (cb: RpcHandler) => cb({ code: 4, details: "Deadline exceeded" });
+      rpc.LoopOutTerms = deadline;
+      rpc.GetLoopInTerms = deadline;
+      await checkLoopAvailability();
+      await checkLoopAvailability(); // the next 15 s poll adds nothing
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines.filter((l) => /LoopOutTerms.*Deadline exceeded/.test(l))).toHaveLength(1);
+      expect(lines.filter((l) => /GetLoopInTerms.*Deadline exceeded/.test(l))).toHaveLength(1);
+
+      rpc.LoopOutTerms = TERMS_OK;
+      await checkLoopAvailability();
+      rpc.LoopOutTerms = deadline;
+      await checkLoopAvailability(); // the same fault, back after a good read
+      expect(warn.mock.calls.filter(([l]) => /LoopOutTerms/.test(String(l)))).toHaveLength(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
