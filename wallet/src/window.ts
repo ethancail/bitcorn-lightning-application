@@ -517,7 +517,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = (request.type !== "pay" && request.type !== "send") || (await takeUp(localStorage, request));
     if (request.type === "link") payWith(undefined);
-    else payWith(request.ticket, request.unchecked);
+    else payWith(request.ticket, request.noTicket);
     const asked = before();
     if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
     else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });

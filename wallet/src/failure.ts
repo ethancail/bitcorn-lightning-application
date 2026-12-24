@@ -13,7 +13,7 @@ export type FailureCode =
   // Making or recovering a wallet
   | "setup_failed" | "setup_unsure" | "keys_left"
   // No ticket, and not because of the membership
-  | "membership_unchecked"
+  | "membership_unchecked" | "not_linked_now"
   // The rest
   | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
 

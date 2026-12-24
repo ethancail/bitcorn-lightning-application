@@ -5,9 +5,9 @@
 // A phone goes to the wallet in the same tab and comes back; a computer opens a window.
 // Each falls back to the other: a blocked window becomes the same tab at once, and a trip
 // in the same tab that came back with no answer makes the next one a window.
-import { decode, encode, VERSION, type Answer, type Request } from "../src/conversation.ts";
+import { decode, encode, VERSION, type Answer, type NoTicket, type Request } from "../src/conversation.ts";
 
-type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket" | "unchecked"> : never;
+type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket" | "noTicket"> : never;
 export type Ask = WithoutId<Request>;
 type Way = "window" | "tab";
 /** `maybe`: it may have left, for all this page knows. */
@@ -21,11 +21,11 @@ export interface Options {
   /**
    * A ticket for this request, from the member's node: BitCorn pays only for members. Asked for right after the tap, while the
    * wallet opens. It goes to the wallet and nowhere else: not into this browser's storage, not into an address. With none the
-   * request still goes, and the wallet says what BitCorn won't pay for. None means: not a member. When nobody could be asked, or
-   * something is wrong on BitCorn's side, throw: the wallet then doesn't put it down to the membership.
+   * request still goes, and the wallet says what BitCorn won't pay for. undefined means: not a member. For anything else say why
+   * (throwing is `unchecked`): the wallet then doesn't put it down to the membership.
    * Not asked for a link, which costs BitCorn nothing.
    */
-  ticket?(ask: Exclude<Ask, { type: "link" }>, id: string): Promise<string | undefined>;
+  ticket?(ask: Exclude<Ask, { type: "link" }>, id: string): Promise<string | undefined | { none: NoTicket }>;
   /** `id`: this one request's, new for every ask(). The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
   onAnswer(answer: Answer, ask: Ask, id: string): void;
   /**
@@ -63,10 +63,10 @@ export function createWalletClient(o: Options) {
     const withTicket = async (): Promise<object> => {
       if (what.type === "link" || !o.ticket) return what;
       try {
-        const ticket = await o.ticket(what, id);
-        return ticket ? { ...what, ticket } : what;
+        const got = await o.ticket(what, id);
+        return typeof got === "object" ? { ...what, noTicket: got.none } : got ? { ...what, ticket: got } : what;
       } catch {
-        return { ...what, unchecked: true };
+        return { ...what, noTicket: "unchecked" };
       }
     };
     if (way === "window") {

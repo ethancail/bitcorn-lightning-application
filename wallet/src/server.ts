@@ -1,6 +1,7 @@
 // The page's own server, and nothing else (connect-src 'self' holds it to that).
 import type { Server } from "./account.ts";
 import { Failure, type FailureCode } from "./failure.ts";
+import type { NoTicket } from "./conversation.ts";
 import type { Asking, ServerCode } from "./protocol.ts";
 import { FAILURES } from "./words.ts";
 
@@ -19,15 +20,15 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 let ticket: string | undefined;
-let unchecked = false;
+let why: NoTicket | undefined;
 /**
  * The ticket the node page's request came with, for what is prepared from here on. None: only getting back in and sending out are
- * paid for. `couldNotAsk`: there is none because nobody could be asked, which says nothing about the member.
+ * paid for. `none`: why there is none, when that says nothing about the member.
  */
-export const payWith = (given: string | undefined, couldNotAsk = false): void => { [ticket, unchecked] = [given, couldNotAsk]; };
+export const payWith = (given: string | undefined, none?: NoTicket): void => { [ticket, why] = [given, none]; };
 export const hasTicket = (): boolean => ticket !== undefined;
 /** Why BitCorn doesn't pay for a request that came without one. */
-export const noTicket = (): FailureCode => (unchecked ? "membership_unchecked" : "members_only");
+export const noTicket = (): FailureCode => (why === "unchecked" ? "membership_unchecked" : why === "other_wallet" ? "not_linked_now" : "members_only");
 
 export const server: Server = {
   prepare: (op) => post("/sponsor/prepare", { ...op, ticket } satisfies Asking),
