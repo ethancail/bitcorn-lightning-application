@@ -418,7 +418,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     const told = await x.nodeLog(q);
     await p.click("#approve");
     const said = await x.problem(p).catch(() => x.screen(p));
-    x.show("the node was told that nothing was sent, and nothing is, from either", told.endsWith("cancelled") && x.w.moved.length === 0 && said.includes("another window") && said.includes("Nothing was sent"), `${x.w.moved.length} moved / ${said}`);
+    x.show("the node was told that nothing was sent, and nothing is, from either", told.endsWith("cancelled") && x.w.moved.length === 0 && said.includes("already cancelled") && said.includes("Nothing was sent"), `${x.w.moved.length} moved / ${said}`);
     await p.click("#close");
     await p.waitForURL(`${x.NODE}/stablecoin`);
     await x.pay(p, x.PAY(3));
@@ -755,6 +755,23 @@ const inSafari: typeof attacks = {
     await s.approve();
     const { said, asks } = await s.reload();
     x.show("not asked again, and told that it went", !asks && said.includes("already sent") && x.w.moved.length === 1, said);
+  },
+  "r4 safari cancelled, then back to the page": async (x) => {
+    const s = await x.safari();
+    for (const what of [x.PAY(8), x.PAY(0, { type: "send", tradeRef: undefined })]) {
+      await s.ask(what);
+      x.w.nodeTakes = 0;
+      await s.p.click("#cancel");
+      await s.p.waitForURL(s.node);
+      await s.p.goBack({ waitUntil: "commit" });
+      await sleep(1500);
+      // The same request is posted once more. The node has heard that nothing was sent.
+      if (await x.there(s.p, "#approve")) await s.approve();
+      x.show(`a ${what.type}: the node was told nothing went, and nothing does`, x.w.moved.length === 0, `${x.w.moved.length} moved / ${await x.screen(s.p)}`);
+    }
+    await s.ask(x.PAY(8));
+    await s.approve();
+    x.show("asked for anew, it goes", x.w.moved.length === 1, x.w.moved.length);
   },
   "r3 safari the network turned it down, then the page is loaded again": async (x) => {
     const s = await x.safari();

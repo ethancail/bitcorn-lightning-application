@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, assertNewRef, figures, findSent, noteEnd, parseAmount, parseRecipient, timesWithdrawn, unsettled, withdraw, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, assertNewRef, figures, findSent, noteEnd, parseAmount, parseRecipient, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -74,16 +74,23 @@ test("one reference is one payment: a second tab can't take it, or erase the fir
   assert.equal(await writeDown(store, pay("0xcd"), SENT, null), true);
 });
 
-// catches: "nothing was sent" said about a payment that another window of the wallet then still sends
-test("once a page is told that nothing was sent, no window that had the payment open can send it; asked for anew, it can go", async () => {
-  const store = memory();
-  const turn = timesWithdrawn(store, "0xAB"); // two windows take it up
-  assert.equal(await withdraw(store, asks("0xab")), undefined); // one says no
-  await assert.rejects(writeDown(store, pay("0xab"), SENT, "r1", turn), { code: "withdrawn" });
-  assert.equal(await writeDown(store, pay("0xab"), SENT, "r2", timesWithdrawn(store, "0xab")), true);
-  // It has left now: a "no" from the other window is answered with that, and takes nothing back.
-  assert.equal((await withdraw(store, asks("0xab")))?.hash, SENT.hash);
-  assert.equal(timesWithdrawn(store, "0xab"), turn + 1);
+// catches: "nothing was sent" said about a payment or a send that another window of the wallet, or the same request loaded again, then still sends
+test("once a page is told that nothing was sent, no request that had it can send it; asked for anew, it can go", async () => {
+  const send = { kind: "send", recipient: BOB, amount: 5n } as MoneyAction;
+  for (const [what, asked] of [[pay("0xab"), (id: string) => asks("0xAB", { id })], [send, (id: string) => ({ id, address: BOB, recipient: BOB, amount: "5" }) as const]] as const) {
+    const store = memory();
+    for (const id of ["one", "two"]) assert.equal(await takeUp(store, asked(id)), true);
+    assert.equal(await takeBack(store, asked("one")), undefined);
+    // The same request again, as Safari posts it when the member goes back to this page.
+    assert.equal(await takeUp(store, asked("one")), false);
+    await assert.rejects(writeDown(store, what, SENT, "one"), { code: "withdrawn" });
+    if (what.kind === "pay") await assert.rejects(writeDown(store, what, SENT, "two"), { code: "withdrawn" });
+    assert.equal(await takeUp(store, asked("three")), true);
+    assert.equal(await writeDown(store, what, SENT, "three"), true);
+    // It has left now: a "no" is answered with that, and takes nothing back.
+    assert.equal((await takeBack(store, asked("three")))?.hash, SENT.hash);
+    assert.equal(await takeUp(store, asked("three")), true);
+  }
 });
 
 // catches: a debt called paid because an earlier, different payment had the same reference

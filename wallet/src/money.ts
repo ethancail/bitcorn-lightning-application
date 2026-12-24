@@ -134,19 +134,39 @@ function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: 
   return same.find((r) => !r.ended) ?? same.at(-1);
 }
 
-// A page can be told "nothing was sent" about a payment while another window still shows it, with its Approve button. So a "no"
-// takes the payment back from every window that had it open. Asked for again after that, it is a new try.
-const WITHDRAWN_KEY = "bitcorn-wallet-withdrawn";
-const withdrawn = (store: Storage): [ref: string, times: number][] => { try { return JSON.parse(store.getItem(WITHDRAWN_KEY) ?? "[]") as [string, number][]; } catch { return []; } };
-/** How often this payment was taken back so far. Read when a request is taken up, and compared right before it goes. */
-export const timesWithdrawn = (store: Storage, ref: string): number => withdrawn(store).find(([r]) => r === ref.toLowerCase())?.[1] ?? 0;
+// A page can be told "nothing was sent" while another window still shows the same payment, with its Approve button; and Safari can
+// load this page again with a request that was already answered. So a "no" takes the payment or send back from every request that had
+// taken it up. Asked for anew after that, by a new request, it is a new try.
+const TURNS_KEY = "bitcorn-wallet-turns";
+/** `back`: how often each payment or send was taken back. `at`: how often it had been when each request took it up. */
+interface Turns { back: [what: string, times: number][]; at: [id: string, times: number][] }
+const turns = (store: Storage): Turns => { try { return { back: [], at: [], ...(JSON.parse(store.getItem(TURNS_KEY) ?? "{}") as Partial<Turns>) }; } catch { return { back: [], at: [] }; } };
+/** A payment is told by its reference, whoever asks. A send has none: each request is one of its own. */
+const nameOf = ({ id, tradeRef }: Pick<Asked, "id" | "tradeRef">) => tradeRef?.toLowerCase() ?? `send ${id}`;
+const timesBack = (t: Turns, what: string) => t.back.find(([w]) => w === what)?.[1] ?? 0;
+const keep = (store: Storage, t: Turns) => store.setItem(TURNS_KEY, JSON.stringify({ back: t.back.slice(-REMEMBER), at: t.at.slice(-REMEMBER) }));
+
+/** This request has the payment or send now. The same request again, on a page loaded again, is where it was and not a new try. False: it was taken back since. */
+export async function takeUp(store: Storage, asked: Pick<Asked, "id" | "tradeRef">): Promise<boolean> {
+  let good = false;
+  await navigator.locks.request(SENT_KEY, () => {
+    const t = turns(store);
+    const now = timesBack(t, nameOf(asked));
+    const then = t.at.find(([id]) => id === asked.id)?.[1];
+    if (then === undefined) keep(store, { ...t, at: [...t.at, [asked.id, now]] });
+    good = then === undefined || then === now;
+  });
+  return good;
+}
 /** The page is about to be told that nothing was sent. What already left for this after all, if anything; if not, from here on nothing will. */
-export async function withdraw(store: Storage, asked: Asked): Promise<SentRecord | undefined> {
+export async function takeBack(store: Storage, asked: Asked): Promise<SentRecord | undefined> {
   let left: SentRecord | undefined;
   await navigator.locks.request(SENT_KEY, () => {
     left = match(sentRecords(store), asked);
-    const ref = asked.tradeRef?.toLowerCase();
-    if (ref && (!left || left.ended)) store.setItem(WITHDRAWN_KEY, JSON.stringify([...withdrawn(store).filter(([r]) => r !== ref), [ref, timesWithdrawn(store, ref) + 1]].slice(-500)));
+    if (left && !left.ended) return;
+    const t = turns(store);
+    const what = nameOf(asked);
+    keep(store, { ...t, back: [...t.back.filter(([w]) => w !== what), [what, timesBack(t, what) + 1]] });
   });
   return left;
 }
@@ -161,17 +181,19 @@ export function assertNewRef(store: Storage, ref: Hex): void {
   if (withRef(sentRecords(store), ref)) throw new Failure("reference_used");
 }
 /**
- * Write it down, right before sending. `id`: the page's request. `turn`: how often this payment had been taken back when that was taken up.
- * False: another tab already sent one for it, or with its reference, and nothing is changed. It throws when it was taken back since.
+ * Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference,
+ * and nothing is changed. It throws when it was taken back since this request took it up.
  */
-export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null, turn?: number): Promise<boolean> {
+export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
   const { recipient } = action;
   const amount = String(action.amount);
   let mine = false;
   let takenBack = false;
   await change(store, (all) => {
-    takenBack = tradeRef !== undefined && turn !== undefined && timesWithdrawn(store, tradeRef) !== turn;
+    const t = turns(store);
+    const then = t.at.find(([x]) => x === id)?.[1];
+    takenBack = id !== null && then !== undefined && then !== timesBack(t, nameOf({ id, tradeRef }));
     if (takenBack) return all;
     mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
     return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;

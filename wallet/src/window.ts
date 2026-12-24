@@ -10,8 +10,7 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, timesWithdrawn, unsettled, withdraw,
-  writeDown,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, takeBack, takeUp, unsettled, writeDown,
   type Asked, type Ended, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
@@ -401,13 +400,13 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
 
-/** `id`: the page's request, when a page asked, and `turn` as in writeDown. `restart`: from the top, when another tab turns out to have sent this very payment. */
-async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, id: string | null, restart: () => Promise<void>, turn?: number): Promise<void> {
-  const again = () => money(asker, wallet, wanted, id, restart, turn);
+/** `id`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
+async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, id: string | null, restart: () => Promise<void>): Promise<void> {
+  const again = () => money(asker, wallet, wanted, id, restart);
   const heading = wanted.kind === "pay" ? T.payTitle : T.sendTitle;
   const stop = (f: Failure, label: string = T.again) => {
     report(f);
-    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, id, restart, turn)),
+    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, id, restart)),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
   };
   busy(T.gettingReady);
@@ -428,7 +427,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, id: stri
         quote: () => readQuote(client, action),
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent, id, turn))) throw new Failure("already_sent");
+          if (!(await writeDown(localStorage, action, sent, id))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText);
@@ -503,7 +502,7 @@ function sendForm(wallet: Wallet, has: bigint): void {
 }
 
 // ── Start ──────────────────────────────────────────────────────────────────
-async function handle(request: Request, from: Asker, turn = request.type === "pay" ? timesWithdrawn(localStorage, request.tradeRef) : undefined): Promise<void> {
+async function handle(request: Request, from: Asker): Promise<void> {
   const before = () => (request.type === "pay" || request.type === "send" ? findSent(localStorage, request satisfies Asked) : undefined);
   const asker: Asker = {
     ...from,
@@ -511,17 +510,20 @@ async function handle(request: Request, from: Asker, turn = request.type === "pa
     // happened here. And if none has, none may any more once the page has heard that nothing was sent.
     answer(a) {
       if ((a.type !== "cancelled" && a.type !== "failed") || (request.type !== "pay" && request.type !== "send")) return from.answer(a);
-      return withdraw(localStorage, request satisfies Asked).then((it) => from.answer(it ? answerFor(it) : a));
+      return takeBack(localStorage, request satisfies Asked).then((it) => from.answer(it ? answerFor(it) : a));
     },
   };
   await attempt(asker, async () => {
+    // First of all, so that a "no" said anywhere from here on holds for this window too.
+    const good = (request.type !== "pay" && request.type !== "send") || (await takeUp(localStorage, request));
     if (request.type === "link") payWith(undefined);
     else payWith(request.ticket, request.unchecked);
     const asked = before();
     if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
     else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });
     await lookBack(asker, () => {
-      if (before()) return handle(request, from, turn); // sent from another tab while this one looked
+      if (before()) return handle(request, from); // sent from another tab while this one looked
+      if (!good) throw new Failure("withdrawn");
       if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
       return withWallet(asker, request.address, async (w) => {
         if (request.type === "link") return link(asker, w, request.message, request.linked);
@@ -532,7 +534,7 @@ async function handle(request: Request, from: Asker, turn = request.type === "pa
         }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          request.id, () => handle(request, from, turn), turn);
+          request.id, () => handle(request, from));
       });
     }, asked, request.id);
   });

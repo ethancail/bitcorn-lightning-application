@@ -179,7 +179,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   never_ran: no("The network never took this payment, and it can't any more.", "You can try again."),
   unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: lookAgain },
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
-  withdrawn: no("This payment was cancelled or stopped in another window of your wallet.", "If you still want to pay, start again from your node."),
+  withdrawn: no("This was already cancelled or stopped, here or in another window of your wallet.", "If you still want to send it, start again from your node."),
   no_reference: no("Your node didn't give this payment a reference, so nothing would stop it going twice.", "Start again from your node. If it keeps happening, call BitCorn."),
   reference_used: { what: "Your node gave this payment the reference of another one that already left your wallet.", sent: "not this", next: "Start again from your node. If it keeps happening, call BitCorn." },
 
