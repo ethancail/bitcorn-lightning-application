@@ -9,32 +9,42 @@
 //
 // Nor is a place kept for someone who only asked. Coinbase's yes ends after two minutes.
 // Once it has, and the network's record doesn't hold that operation, it can never run,
-// whoever has it: the place is given back (relay.ts asks the chain, this only keeps the book).
+// whoever has it: the place is given back. The book does that by itself, on a timer (alarm),
+// whoever asks next or doesn't, and whatever else is in the book.
 import { DurableObject } from "cloudflare:workers";
 import { DAY_MS, LIMITS, type Counted, type Purpose } from "./limits.ts";
+import { blockAt, whatRan, type Place } from "./record.ts";
+import { baseNode, type Chain } from "./upstream.ts";
 
 /** One internet connection, and the two blocks of addresses around it. */
 export type Source = [string, string, string];
 /** `nonce` is the wallet's next one, as the chain says. */
 export interface Claim { wallet: string; nonce: number; purpose: Purpose; source: Source; gwei: number }
 export type Claimed = { id: number } | { refused: "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_total" };
-/** An operation we agreed to, whose sponsor's yes has ended. `block` and `until` (in seconds) are as in protocol.ts. */
-export interface Ended { hash: string; wallet: string; nonce: number; block: string; until: number }
+/** An operation we agreed to. `block` and `until` (in seconds) are as in protocol.ts. */
+export interface Agreed { hash: string; block: string; until: number }
 
 const COLUMNS = ["source0", "source1", "source2"] as const;
 /** Clocks differ a little, and a node can be a little behind. */
 const MARGIN_SECONDS = 60;
 const HOUR_MS = 60 * 60 * 1000;
+/** Places looked at in one go. Each takes at most 3 calls to the Base node, after 1 for the newest block: 37, and Cloudflare's free plan allows 50. */
+const AT_ONCE = 12;
+const RETRY_SECONDS = 60;
+const seconds = () => Math.floor(Date.now() / 1000);
 
 export class Ledger extends DurableObject {
+  private readonly chain: Chain;
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    // `asking`: requests Coinbase hasn't answered yet. `until`: when its yes ends, 0 when that isn't known or no longer matters.
+    this.chain = baseNode(env as { RPC_URL?: string });
+    // `asking`: requests Coinbase hasn't answered yet. `look`: when to see what became of the place, in seconds, or 0: there is
+    // nothing to see. `searched`: the blocks before this one hold nothing. `until`: when Coinbase's yes ends.
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS claim (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, wallet TEXT NOT NULL, nonce INTEGER NOT NULL,
         purpose TEXT NOT NULL, source0 TEXT NOT NULL, source1 TEXT NOT NULL, source2 TEXT NOT NULL, gwei INTEGER NOT NULL, asking INTEGER NOT NULL,
-        UNIQUE (wallet, nonce, purpose));
-      CREATE TABLE IF NOT EXISTS agreed (hash TEXT PRIMARY KEY, claim INTEGER NOT NULL, block TEXT NOT NULL, until INTEGER NOT NULL);
+        look INTEGER NOT NULL DEFAULT 0, searched INTEGER NOT NULL DEFAULT 0, UNIQUE (wallet, nonce, purpose));
+      CREATE TABLE IF NOT EXISTS agreed (hash TEXT PRIMARY KEY, claim INTEGER NOT NULL, block INTEGER NOT NULL, until INTEGER NOT NULL, sends INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS used (hour INTEGER NOT NULL, what TEXT NOT NULL, n INTEGER NOT NULL, source0 TEXT NOT NULL, source1 TEXT NOT NULL, source2 TEXT NOT NULL,
         PRIMARY KEY (hour, what, source0));
       CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL, first_at INTEGER NOT NULL, source0 TEXT, source1 TEXT, source2 TEXT);
@@ -45,17 +55,17 @@ export class Ledger extends DurableObject {
     return Number(this.ctx.storage.sql.exec<{ n: number }>(`SELECT ${query}`, ...args).one().n);
   }
 
-  /** Forget what is over a day old. Internet addresses are kept only while they count. */
+  /** Forget what no longer counts: places after a day, internet addresses after an hour, unless a place still has them. */
   private forget(now: number): void {
     const sql = this.ctx.storage.sql;
     const since = now - DAY_MS;
     sql.exec("DELETE FROM claim WHERE at <= ?", since);
     sql.exec("DELETE FROM agreed WHERE claim NOT IN (SELECT id FROM claim)");
-    sql.exec("DELETE FROM used WHERE hour <= ?", since - HOUR_MS); // the whole hour is over a day old
-    sql.exec("UPDATE wallet SET source0 = NULL, source1 = NULL, source2 = NULL WHERE first_at <= ?", since);
+    sql.exec("DELETE FROM used WHERE hour <> ?", now - (now % HOUR_MS));
+    sql.exec("UPDATE wallet SET source0 = NULL, source1 = NULL, source2 = NULL WHERE first_at <= ?", now - HOUR_MS);
   }
 
-  /** Count `n` calls before they are made. False: that would be too many for this connection or a block around it, so none may be made. */
+  /** Count `n` calls before they are made. False: that would be too many this hour for this connection or a block around it, so none may be made. */
   use(source: Source, what: Counted, n: number): boolean {
     const now = Date.now();
     this.forget(now);
@@ -72,7 +82,7 @@ export class Ledger extends DurableObject {
     const now = Date.now();
     this.forget(now);
 
-    // Any wallet we meet for the first time takes a new-wallet place, however it was made.
+    // A wallet we meet for the first time takes a new-wallet place, however it was made.
     const known = this.number("COUNT(*) AS n FROM wallet WHERE address = ?", c.wallet) > 0;
     if (!known && LIMITS.perSource.some(({ newWallets }, i) => this.number(`COUNT(*) AS n FROM wallet WHERE ${COLUMNS[i]} = ?`, c.source[i]) >= newWallets)) return { refused: "limit_new_wallets" };
 
@@ -92,6 +102,8 @@ export class Ledger extends DurableObject {
        ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, asking = asking + 1, source0 = ?6, source1 = ?7, source2 = ?8 RETURNING id`,
       now, c.wallet, c.nonce, c.purpose, gwei, ...c.source,
     ).one();
+    // The nonce is still free, so what we agreed to there before, and has ended, never ran.
+    this.forgetEnded(id, seconds());
     if (!known) sql.exec("INSERT INTO wallet (address, first_claim, first_at, source0, source1, source2) VALUES (?, ?, ?, ?, ?, ?)", c.wallet, id, now, ...c.source);
     return { id };
   }
@@ -115,28 +127,66 @@ export class Ledger extends DurableObject {
     this.drop(id);
   }
 
-  /** The sponsor agreed to exactly this operation. */
-  agreed(id: number, { hash, block, until }: Pick<Ended, "hash" | "block" | "until">): void {
-    this.ctx.storage.sql.exec("UPDATE claim SET asking = asking - 1 WHERE id = ?", id);
-    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO agreed (hash, claim, block, until) VALUES (?, ?, ?, ?)", hash, id, block, until);
-  }
-
-  /** Operations nobody can run any more, unless they already did: those of the one asking first, then the oldest. */
-  ended(source: Source): Ended[] {
-    return this.ctx.storage.sql.exec<Ended & Record<string, SqlStorageValue>>(
-      `SELECT a.hash, c.wallet, c.nonce, a.block, a.until FROM agreed a JOIN claim c ON c.id = a.claim WHERE a.until > 0 AND a.until <= ?
-       ORDER BY c.source0 = ? DESC, c.source1 = ? DESC, c.source2 = ? DESC, a.until LIMIT 20`, Math.floor(Date.now() / 1000) - MARGIN_SECONDS, ...source,
-    ).toArray();
-  }
-  /** The chain says these never ran. */
-  neverRan(hashes: string[]): void {
+  /** The sponsor agreed to exactly this operation. When its yes can't be read for an end (`until` 0), the place is kept the whole day. */
+  agreed(id: number, { hash, block, until }: Agreed): void {
     const sql = this.ctx.storage.sql;
-    for (const hash of hashes) for (const { claim } of sql.exec<{ claim: number }>("DELETE FROM agreed WHERE hash = ? RETURNING claim", hash).toArray()) this.drop(claim);
+    sql.exec("UPDATE claim SET asking = asking - 1 WHERE id = ?", id);
+    sql.exec("INSERT OR IGNORE INTO agreed (hash, claim, block, until) VALUES (?, ?, ?, ?)", hash, id, Number(block), until || seconds() + DAY_MS / 1000);
+    this.lookAt(id, 0);
+    this.wake();
   }
 
-  /** Did we agree to pay for this one? */
-  isAgreed(hash: string): boolean {
-    return this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", hash) > 0;
+  /** May this one go to the bundler, and is it one we agreed to? Counted before it goes. */
+  maySend(hash: string): "yes" | "not agreed" | "often enough" {
+    if (!this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", hash)) return "not agreed";
+    return this.ctx.storage.sql.exec("UPDATE agreed SET sends = sends + 1 WHERE hash = ? AND sends < ? RETURNING sends", hash, LIMITS.sendsPerOperation).toArray().length ? "yes" : "often enough";
+  }
+
+  // ── Giving places back ─────────────────────────────────────────────────
+  /** Look at this place at `when`, but not before the last yes on it has ended. With no yes left there is nothing to look for. */
+  private lookAt(id: number, when: number): void {
+    this.ctx.storage.sql.exec("UPDATE claim SET look = COALESCE((SELECT MAX(?2, MAX(until) + ?3) FROM agreed WHERE claim = ?1), 0) WHERE id = ?1", id, when, MARGIN_SECONDS);
+  }
+  private forgetEnded(id: number, now: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM agreed WHERE claim = ? AND until <= ?", id, now - MARGIN_SECONDS);
+    this.lookAt(id, 0);
+  }
+  private wake(): void {
+    const next = this.number("COALESCE(MIN(look), 0) AS n FROM claim WHERE look > 0");
+    if (next) void this.ctx.storage.setAlarm(Math.max(next * 1000, Date.now() + 1000));
+  }
+
+  /** The places due, those waiting longest first: a full pot, or one that is hard to settle, never holds up another. */
+  private due(now: number): Place[] {
+    return this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
+      `SELECT c.id, c.wallet, c.nonce, MAX(c.searched, MIN(a.block)) AS "from", MAX(a.until) AS until FROM claim c JOIN agreed a ON a.claim = c.id
+       WHERE c.look > 0 AND c.look <= ? GROUP BY c.id ORDER BY c.look, c.id LIMIT ?`, now, AT_ONCE,
+    ).toArray() as unknown as Place[];
+  }
+
+  /** See what became of the places whose yes has ended, and give back those nobody used. */
+  async alarm(): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const now = seconds();
+    this.forget(Date.now());
+    const places = this.due(now);
+    // No answer: this place later, the others now.
+    const head = places.length ? await blockAt(this.chain, "latest").catch(() => null) : null;
+    const seen = await Promise.all(places.map((p) => (head ? whatRan(p, head, this.chain).catch(() => null) : null)));
+    for (const [i, { id }] of places.entries()) {
+      const s = seen[i];
+      if (s === null) this.lookAt(id, now + RETRY_SECONDS);
+      else if (s !== "nothing" && "from" in s) {
+        sql.exec("UPDATE claim SET searched = ? WHERE id = ?", s.from, id);
+        this.lookAt(id, now + 1);
+      } else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei);
+      else {
+        // Not ours, or nothing at all. Only what had ended when we looked: a new request may be using the place again.
+        this.forgetEnded(id, now);
+        this.drop(id);
+      }
+    }
+    this.wake();
   }
 
   /** It ran, and this is what it really cost, by the network's own record. Nothing else at that nonce can run any more. */
@@ -144,7 +194,7 @@ export class Ledger extends DurableObject {
     const sql = this.ctx.storage.sql;
     const ran = sql.exec<{ id: number; wallet: string; nonce: number }>("SELECT c.id, c.wallet, c.nonce FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ?", hash).toArray()[0];
     if (!ran) return;
-    sql.exec("UPDATE agreed SET until = 0 WHERE hash = ?", hash);
+    sql.exec("UPDATE claim SET look = 0 WHERE wallet = ? AND nonce = ?", ran.wallet, ran.nonce);
     sql.exec("UPDATE claim SET gwei = MIN(gwei, ?) WHERE id = ?", gwei, ran.id);
     sql.exec("UPDATE claim SET gwei = 0 WHERE wallet = ? AND nonce = ? AND id <> ?", ran.wallet, ran.nonce, ran.id);
   }

@@ -27,6 +27,9 @@ export async function rpc(url: string, method: string, params: unknown[], timeou
   return answer.result;
 }
 
+export type Chain = (method: string, params: unknown[]) => Promise<unknown>;
+export const baseNode = (env: { RPC_URL?: string }): Chain => (method, params) => rpc(env.RPC_URL || NETWORK.publicRpc, method, params);
+
 /** The other side's words, for our own log, unless they repeat any part of the address we called. */
 function withoutAddress(message: string, url: string): string {
   const parts = url.split(/[/?&=]/).filter((p) => p.length >= 8);

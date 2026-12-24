@@ -39,16 +39,20 @@ const answered = async (request: Request, rpc: Rpc) => {
   }
 };
 
-export async function startWorker(outside: Outside, extra: { bindings?: Record<string, string>; https?: { key: string; cert: string; port: number } } = {}) {
-  await buildWindow();
+/** Once: a second worker in the same run must not take the files from under the first. */
+let built: Promise<string> | null = null;
+export async function startWorker(outside: Outside, extra: { bindings?: Record<string, string>; /** Where to keep the book, and how far ahead its clock is, in ms: stop one and start the next to let time go by. */ keep?: string; ahead?: number; https?: { key: string; cert: string; port: number } } = {}) {
+  await (built ??= buildWindow());
   const bundle = await build({
     entryPoints: [path.join(ROOT, "server/index.ts")], bundle: true, format: "esm", target: "es2022", platform: "browser",
     external: ["cloudflare:*"], write: false, logLevel: "error",
+    ...(extra.ahead ? { banner: { js: `const realNow = Date.now; Date.now = () => realNow() + ${extra.ahead};` } } : {}),
   });
   const logs: string[] = [];
   const mf = new Miniflare({
     name: "wallet", modules: [{ type: "ESModule", path: "index.js", contents: bundle.outputFiles[0].text }], compatibilityDate: "2025-07-01",
     durableObjects: { LEDGER: { className: "Ledger", useSQLite: true }, SANCTIONS: { className: "Sanctions", useSQLite: true } },
+    ...(extra.keep ? { durableObjectsPersist: extra.keep } : {}),
     assets: { directory: path.join(ROOT, "dist"), binding: "ASSETS", routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: true } },
     bindings: { SPONSOR_URL, ...extra.bindings },
     host: "127.0.0.1", ...(extra.https ? { port: extra.https.port, https: true, httpsKey: extra.https.key, httpsCert: extra.https.cert } : {}),
