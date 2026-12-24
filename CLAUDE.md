@@ -87,7 +87,7 @@ Frontend deps: `react`, `react-dom`, `react-router-dom`, `recharts`, `date-fns`,
 
 ## Branching & Deployment
 
-- `main` — production; pushes trigger Docker image builds via GitHub Actions (only for paths in `docker-publish.yml`'s `paths:` filter)
+- `main` — production; nodes offer a version as soon as `main` names it, so a PR into `main` publishes that version's images before the merge, and the push to `main` only tags (`docker-publish.yml`; `docs/RELEASE.md` step 2.5). Open the release PR when the change is final: an app change after its images are published needs another bump
 - `develop` — integration branch
 - `feature/*` — feature branches
 
@@ -104,9 +104,9 @@ Frontend deps: `react`, `react-dom`, `react-router-dom`, `recharts`, `date-fns`,
 
 **Large multi-commit work that must accumulate before shipping → `feature/*` → `develop` → `main`,** promoted as one release. The stablecoin rail is the live example.
 
-⚠ **NEVER PROMOTE APP CODE TO `main` WITHOUT A VERSION BUMP.** The build fires on any push to `main` touching `docker-publish.yml`'s filtered paths, and the published image tag is read from `umbrel-app.yml`'s version. **Since `ce0080d` (2026-08-12) the consequence is a RED BUILD, not a republish:** `get-version` asserts that `refs/tags/v<version>` does not already exist, and every build job declares `needs: get-version`, so the assert trips before `build-api`, `build-web` or `build-loopd` starts and **nothing reaches ghcr.io.** The rule stands — you still must bump — but forgetting it now blocks the release loudly instead of shipping quietly. Re-derive rather than trusting this paragraph: `grep -n 'Assert the release tag does not exist' -A 30 .github/workflows/docker-publish.yml` and `grep -n 'needs: get-version' .github/workflows/docker-publish.yml`. This is not specific to `develop`.
+⚠ **NEVER PROMOTE APP CODE TO `main` WITHOUT A VERSION BUMP.** A version is published once. With the version unchanged, the PR into `main` builds nothing, and after the merge the `release` job's assert that `refs/tags/v<version>` does not exist **fails the run: no image and no tag is written.** The rule stands — you still must bump — but forgetting it blocks the release loudly. Re-derive rather than trusting this paragraph: `grep -n 'Assert the release tag does not exist' -A 30 .github/workflows/docker-publish.yml`. This is not specific to `develop`.
 
-**What that assert prevents** — described here in the present tense because it is still exactly what a same-tag republish does, not because it can still happen by accident: nodes already on that version see no update — the version string didn't change, so `umbreld` has nothing to offer — and keep their cached image, while any fresh install or re-pull gets the new content under the same tag. Two nodes then report the same version while running different code, and **nothing on either node distinguishes them.** It is the same mechanism as the same-tag hotfix in § Umbrel Gotchas below, which is deliberate and remains reachable by deleting the tag first. What changed in `ce0080d` is only that CI no longer lets it happen unnoticed.
+**What that assert prevents** — described here in the present tense because it is still exactly what a same-tag republish does, not because it can still happen by accident: nodes already on that version see no update — the version string didn't change, so `umbreld` has nothing to offer — and keep their cached image, while any fresh install or re-pull gets the new content under the same tag. Two nodes then report the same version while running different code, and **nothing on either node distinguishes them.** It is the same mechanism as the same-tag hotfix in § Umbrel Gotchas below, which is deliberate and remains reachable by deleting the git tag and the images first (`docs/RELEASE.md`). What changed in `ce0080d` is only that CI no longer lets it happen unnoticed.
 
 **It has already happened.** `1.17.19` has been published three times, from three different trees, all builds succeeding: `887d814` (the actual v1.17.19 release, 2026-06-18), then `34c20c2` (PR #224, 2026-07-21) and `f323faf` (PR #227, 2026-07-21) — both of which changed `app/api/**` and `app/web/**` with no bump. So `1.17.19` does not uniquely identify a build, and a node reporting it could be running any of the three. Re-derive rather than trusting this paragraph: walk `git log --first-parent --merges main` and, for each merge, check `git diff <m>^1 <m> --name-only` for `app/` paths against whether `umbrel-app.yml`'s version changed in that same merge.
 
@@ -134,15 +134,15 @@ Do not take that from this paragraph — it is exactly the class of volatile fac
 
 ### Umbrel Gotchas (read before releasing)
 
-**The full release procedure is `docs/RELEASE.md`** — nine steps, which are MANUAL vs AUTOMATED, the GHCR verification step that prevents the 0%-install failure below, the `develop`-release footgun (merging without a version bump — which since `ce0080d` fails at `get-version`'s tag assert rather than overwriting the current release's image tags), and an honest untested-rollback section. The gotchas below are the recovery commands; the doc is the procedure.
+**The full release procedure is `docs/RELEASE.md`** — nine steps, which are MANUAL vs AUTOMATED, the image gate that prevents the 0%-install failure below, the `develop`-release footgun (merging without a version bump — which since `ce0080d` fails at the tag assert rather than overwriting the current release's image tags), and an honest untested-rollback section. The gotchas below are the recovery commands; the doc is the procedure.
 
 **Version must match in two files.** Bump `umbrel-app.yml` AND `bitcorn-lightning-node/docker-compose.yml` image tags together. Drift → Umbrel pulls stale images.
 
-**If install fails (flips back to "Install" at 0%):** Docker images likely don't exist on ghcr.io yet. Check `gh run list` for a failed build. Common cause: transient npm 403 errors (e.g. the web image's `npm ci` of serve in `app/web/runtime` rate-limited). Re-run with `gh run rerun <run-id> --failed`. Always verify the build is green after a version bump.
+**If install fails (flips back to "Install" at 0%):** an image of that version is missing from ghcr.io. The `Release images published (hard gate)` check prevents it while the ruleset on `main` requires it. Find which one with `docs/RELEASE.md` step 3a. A failed build on the release PR is usually a transient npm 403: `gh run rerun <run-id> --failed`.
 
 **If install reaches ~50% then resets:** Port conflict. Check `sudo journalctl -u umbreld -n 100` for "already allocated". Remove conflicting container (`sudo docker rm -f <name>`) and retry.
 
-**Half-installed after early user click:** If the user triggers Umbrel update before ghcr.io images finish building, app gets stuck. Fix: `sudo docker pull ghcr.io/ethancail/bitcorn-lightning-application/<api|web>:<version>` then `sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node`.
+**Half-installed after early user click:** If the user triggers the Umbrel update while an image is missing from ghcr.io, the app gets stuck (up to v1.18.53, images were built after the merge). Fix, once the images exist: `sudo docker pull ghcr.io/ethancail/bitcorn-lightning-application/<api|web>:<version>` then `sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node`.
 
 **Hotfix under same tag:** Umbrel won't auto-detect image changes for an unchanged tag. Force-pull + restart with the same commands as above.
 
@@ -158,7 +158,7 @@ The older `sudo ~/umbrel/scripts/app restart <appId>` does not exist on newer Um
 
 | Port | Purpose |
 |------|---------|
-| 3101 | User/Admin API (JWT, Umbrel-aware) |
+| 3101 | User/Admin API (no login: LAN and tailnet only; Umbrel-aware) |
 | 3109 | Node-to-Node API — **reserved, no implementation** |
 | 3200 | Web UI |
 
@@ -167,7 +167,7 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 ## Security Constraints
 
 - Secrets generated on first run and stored under `/data/secrets` — never hardcode or commit
-- User/Admin API (3101): JWT auth
+- User/Admin API (3101): no caller authentication; the LAN and tailnet are the login. A request by a public name reaches only the three `PUBLIC_NAME_ROUTES` (`app/api/src/index.ts`), and routes that move money need the `x-bitcorn-confirm` header (`docs/API.md`)
 - Node-to-Node API (3109): reserved port, no implementation. Original design called for HMAC + timestamp + nonce; not built.
 - No `docker.sock` mounts, no privileged containers, no host networking
 
@@ -176,7 +176,7 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 `app/api/src/config/env.ts` is authoritative. Variables worth knowing by heart:
 
 - `TREASURY_PUBKEY` — hard-coded in `docker-compose.yml` as `02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca`. Identifies the treasury node so all member installs get correct role detection automatically.
-- `LND_GRPC_HOST` — default `lightning_lnd_1:10009`
+- `LND_GRPC_HOST` — default `10.21.21.9:10009` (LND's TLS cert covers this IP, not the Docker name)
 - `REBALANCE_SCHEDULER_ENABLED` — default `false` (treasury-side Loop Out scheduler — edge-case + external-inbound maintenance only; off in steady state)
 - `RATE_LIMIT_MAX_SINGLE_PAYMENT` — default `50000000` sats
 - `COINBASE_APP_ID` + `COINBASE_WORKER_URL` — required for Fund Node button (503 if either unset)

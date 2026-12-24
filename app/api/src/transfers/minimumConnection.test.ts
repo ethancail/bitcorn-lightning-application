@@ -13,9 +13,12 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import type { TransferStrategy } from "./transferSettings";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-minconn-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-minconn-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 const { minimumConnection, minimumsForRole, usdCentsToSats } = await import("./minimumConnection");
 const { funderHeadroomSats } = await import("../lightning/capacity");
 
@@ -78,7 +81,7 @@ describe("golden figures (the plan's table, + H + Q)", () => {
   });
 
   it("Manual only computes as Save on fees (R21(1))", () => {
-    expect(minimumConnection({ ...farmer, strategy: "manual" })!.sats).toBe(406_055);
+    expect(minimumConnection({ ...farmer, strategy: "manual" as TransferStrategy })!.sats).toBe(406_055);
   });
 
   it("Keep room open is always the larger (R17(1))", () => {

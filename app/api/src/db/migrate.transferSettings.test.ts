@@ -29,10 +29,13 @@ const COLUMNS = ["id", "updated_at", "strategy", "fee_limit_pct_bps", "fee_limit
 
 type Runner = { runMigrations: () => void; db: Database.Database };
 const opened: Database.Database[] = [];
+const tempDirs: string[] = [];
 
 async function loadRunner(migrationsDir?: string): Promise<Runner> {
   vi.resetModules();
-  process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-transfer-"));
+  const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-migrate-transfer-"));
+  tempDirs.push(dbDir);
+  process.env.DB_DIR = dbDir;
   if (migrationsDir) {
     vi.doMock("fs", async () => {
       const actual = await vi.importActual<typeof import("fs")>("fs");
@@ -66,6 +69,7 @@ const statements = (file: string) =>
 
 afterAll(() => {
   for (const db of opened) db.close();
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 describe("migrations 074–079", () => {

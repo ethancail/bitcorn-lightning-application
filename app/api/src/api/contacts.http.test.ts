@@ -417,6 +417,21 @@ describe("DW-16 (API half): a legacy row whose stored pubkey needs URL encoding"
   });
 });
 
+// Catches: an edit that blanks a contact's name, or stores a value that is not text.
+describe("PATCH refuses a blank or non-text name", () => {
+  it.each([["blank", "   "], ["a number", 7]])("%s → 400, the stored name is kept", async (_l, name) => {
+    const id = seedContact(LOWER, "manual", "Kept", null);
+    expect((await patch(LOWER, { name })).status).toBe(400);
+    expect(rowById(id)?.name).toBe("Kept");
+  });
+
+  it("a real name is stored", async () => {
+    const id = seedContact(LOWER, "manual", "Kept", null);
+    expect((await patch(LOWER, { name: "New Name" })).status).toBe(200);
+    expect(rowById(id)?.name).toBe("New Name");
+  });
+});
+
 describe("DW-17: a parameter that fails to URL-decode gets 404, and the API keeps serving", () => {
   // A malformed percent-escape: decodeURIComponent cannot decode it.
   const UNDECODABLE = "/api/contacts/%E0%A4%A";

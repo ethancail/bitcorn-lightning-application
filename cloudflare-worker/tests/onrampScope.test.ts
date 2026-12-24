@@ -82,7 +82,8 @@ async function expectReachedOnramp(res: Response): Promise<void> {
   const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
   expect(String(url)).toBe(COINBASE_TOKEN_URL);
   expect(JSON.parse(String(init.body))).toEqual({
-    destination_wallets: [{ address: ADDRESS, blockchains: ["bitcoin"] }],
+    addresses: [{ address: ADDRESS, blockchains: ["bitcoin"] }],
+    assets: ["BTC"],
   });
 }
 
@@ -144,6 +145,45 @@ describe("POST /base/onramp-session: USDC or ETH, on Base only", () => {
     ["a bitcoin address", { address: ADDRESS, asset: "USDC" }],
   ])("refuses %s, and never reaches Coinbase", async (_name, body) => {
     expect((await post(body)).status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+// Catches: a lasting failure sent as a passing one, or the reverse. The node
+// tells the member to try again, or not to, from these codes alone.
+describe("a failure's code says whether trying again can help", () => {
+  async function post(env: Env = makeEnv()): Promise<{ status: number; body: any }> {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await worker.fetch(withAuth(onrampRequest(), await signer.token("payment")), env, {} as any);
+    return { status: res.status, body: await res.json() };
+  }
+
+  it.each([400, 401, 403])("lasting: Coinbase answers %i", async (upstream) => {
+    fetchSpy.mockImplementation(async () => new Response("no", { status: upstream }));
+    expect(await post()).toEqual({ status: 502, body: { error: "coinbase_refused", upstream_status: upstream } });
+  });
+
+  it.each([429, 503])("passing: Coinbase answers %i", async (upstream) => {
+    fetchSpy.mockImplementation(async () => new Response("later", { status: upstream }));
+    expect(await post()).toEqual({ status: 502, body: { error: "coinbase_unavailable", upstream_status: upstream } });
+  });
+
+  it("passing: Coinbase never answers, and the Worker stops waiting", async () => {
+    // A timer that fires at once, so the call has to carry the signal to end.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new Error("timed out")));
+    fetchSpy.mockImplementation(
+      (_url: unknown, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          if (init?.signal?.aborted) reject(init.signal.reason);
+        }),
+    );
+    expect(await post()).toEqual({ status: 502, body: { error: "coinbase_unavailable" } });
+  });
+
+  it("lasting: a CDP key that can't sign (Ed25519, the portal's default) has its own code", async () => {
+    const ed25519 = btoa("k".repeat(64));
+    const out = await post({ ...makeEnv(), CDP_PRIVATE_KEY: ed25519 } as Env);
+    expect(out).toEqual({ status: 503, body: { error: "cdp_key_unusable" } });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

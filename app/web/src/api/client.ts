@@ -1,4 +1,5 @@
 import { API_BASE } from "../config/api";
+import type { OnrampSession } from "../onramp/onrampSession";
 import {
   CONFIRMATION_HEADER,
   confirmationFor,
@@ -67,7 +68,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
       status: res.status,
       detail: err.detail,
       code: err.error,
-      body: err, // full parsed error body — carries the 402 remediation payload
+      body: err, // full parsed error body
     });
   }
   return res.json();
@@ -80,7 +81,9 @@ export const api = {
   getNodeBalances: () => apiFetch<NodeBalances>("/api/node/balances"),
   getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address"),
   getOnChainStatus: () => apiFetch<OnChainStatus>("/api/node/onchain-status"),
-  getCoinbaseOnrampUrl: () => apiFetch<OnrampUrlResponse>("/api/coinbase/onramp-url"),
+  // A new on-chain address and a single-use Coinbase page, on every call.
+  createBitcoinOnrampSession: (signal?: AbortSignal) =>
+    apiFetch<OnrampSession>("/api/coinbase/onramp-session", { method: "POST", signal }),
   getCommodityPrices: () => apiFetch<CommodityPrices>("/api/commodity-prices"),
   getCornHistory: () => apiFetch<CornHistoryEntry[]>("/api/corn-history"),
   // Daybreak member read. No query string: the proxy matches the URL exactly
@@ -252,6 +255,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ channel_role }),
     }),
+  getChannels: () => apiFetch<Channel[]>("/api/channels"),
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
@@ -287,7 +291,7 @@ export const api = {
   // Swaps — admin
   adminLoopOutQuote: (body: { amount_sat: number; channel_id?: string }) =>
     apiFetch<SwapQuoteResponse>("/api/admin/swaps/loop-out/quote", { method: "POST", body: JSON.stringify(body) }),
-  adminLoopOut: (body: { swap_request_id: string; destination_address?: string } & SwapCeilings) =>
+  adminLoopOut: (body: { swap_request_id: string } & SwapCeilings) =>
     apiFetch<{ swap_request: SwapRequest; execution: SwapExecution }>("/api/admin/swaps/loop-out", { method: "POST", body: JSON.stringify(body) }),
   // adminLoopInQuote / adminLoopIn — removed from active architecture (v1.7.1).
   // Treasury-INITIATED Loop In endpoints return 410 (treasury maintains its own inbound
@@ -624,11 +628,6 @@ export type OnChainStatus = {
   confirmed_balance_sat: number;
   pending_balance_sat: number;
   recent_deposits: OnChainDeposit[];
-};
-
-export type OnrampUrlResponse = {
-  url: string;
-  wallet_address: string;
 };
 
 export type TreasuryInfo = {
@@ -1219,6 +1218,15 @@ export type MemberLoopAlert = { text: string; action: { label: string } };
 
 // ─── Pending channels ─────────────────────────────────────────────────
 
+export interface Channel {
+  channel_id: string;
+  peer_pubkey: string;
+  capacity_sat: number;
+  local_balance_sat: number;
+  remote_balance_sat: number;
+  active: number;
+}
+
 export type PendingChannel = {
   peer_pubkey: string;
   capacity_sat: number;
@@ -1506,7 +1514,7 @@ export type AutoBuyConfig = {
   consecutive_failures: number;
   /**
    * The consecutive-failure count that pauses Auto-Buy (AUTOBUY_FAILURE_PAUSE_THRESHOLD);
-   * null when none is configured. Absent from an older API.
+   * null when its value was rejected (F47). Absent from an older API.
    */
   failure_pause_threshold?: number | null;
   /**

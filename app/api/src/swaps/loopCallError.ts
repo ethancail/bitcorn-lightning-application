@@ -17,11 +17,14 @@ export type LoopCallSite = "quote" | "loop_out";
 
 export class LoopCallError extends Error {
   readonly site: LoopCallSite;
+  /** The call's gRPC status, when it had one. */
+  readonly code: number | undefined;
 
   constructor(site: LoopCallSite, cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
     this.name = "LoopCallError";
     this.site = site;
+    this.code = (cause as { code?: number } | null)?.code;
   }
 }
 

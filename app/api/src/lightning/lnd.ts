@@ -7,6 +7,7 @@ import {
   getInvoices,
   getInvoice,
   getForwards,
+  getPayments,
   getChainBalance,
   getPendingChainBalance,
   getChainTransactions,
@@ -95,7 +96,7 @@ export function invalidateLndClient(): void {
 }
 
 /**
- * Checks if LND files are available (TLS cert and readonly macaroon)
+ * Checks if LND files are available (TLS cert and admin macaroon)
  * @returns true if both files exist, false otherwise
  */
 export function isLndAvailable(): boolean {
@@ -114,7 +115,7 @@ export function isLndAvailable(): boolean {
  */
 export function getLndClient() {
   if (!isLndAvailable()) {
-    throw new Error("LND files not available: missing TLS cert or readonly macaroon");
+    throw new Error("LND files not available: missing TLS cert or admin macaroon");
   }
 
   try {
@@ -139,9 +140,6 @@ export function getLndClient() {
       cert: certBytes.toString("base64"),
       macaroon,
       socket: ENV.lndGrpcHost,
-      tls: {
-        rejectUnauthorized: false,
-      },
     });
     lndClientCertHash = certHash;
 
@@ -337,6 +335,16 @@ export async function getLndInvoice(paymentHash: string) {
   return withDeadline(
     "getLndInvoice",
     () => getInvoice({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/** The payments LND has completed since a time, newest first; `next` when there are more. */
+export async function getLndPaymentsSince(createdAfter: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndPaymentsSince",
+    () => getPayments({ lnd, created_after: createdAfter }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
@@ -687,6 +695,10 @@ export async function lndSignMessage(message: string): Promise<string> {
  * Used by the treasury's challenge-auth middleware on
  * `/api/subscription/token` to authenticate the requester. The pubkey
  * the caller claims must equal the pubkey returned by this call.
+ *
+ * ⚠ LND's `valid` flag is ignored on purpose. It is true only when the signer
+ * is in the public graph with active channels, and members are not in it, so
+ * honouring it would refuse every member. `signed_by` alone is the check.
  */
 export async function lndVerifyMessage(
   message: string,

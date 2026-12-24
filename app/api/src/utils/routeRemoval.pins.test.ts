@@ -29,12 +29,13 @@ import os from "os";
 import path from "path";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("ln-service");
 vi.mock("../lightning/loop");
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-removal-pins-"));
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;

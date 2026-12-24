@@ -5,9 +5,11 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pay-fee-limit-unit-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pay-fee-limit-unit-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 const { maxFeeMtokensFor, mtokensToSatsCeil } = await import("./payFeeLimit");
 
 describe("maxFeeMtokensFor — 10,000 msat + amount_msat / 100", () => {

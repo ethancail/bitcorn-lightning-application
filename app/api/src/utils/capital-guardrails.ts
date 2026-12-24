@@ -295,4 +295,11 @@ export async function assertCanExpand(
       `Policy violation: max daily deploy would be exceeded (daily=${dailyDeploySats}, new=${capacitySats}, max=${policy.max_daily_deploy_sats})`
     );
   }
+
+  console.log(
+    `[guardrails] expansion permitted: peer=${peerPubkey} new=${capacitySats} ` +
+      `deployed=${deployedSats} pending=${pendingSats} total_after=${totalDeployedAfter}/${maxDeploySats} ` +
+      `peer_after=${peerDeployedSats + capacitySats}/${policy.max_peer_capacity_sats} ` +
+      `reserve_after=${balanceAfterReserving} (min ${policy.min_onchain_reserve_sats})`
+  );
 }

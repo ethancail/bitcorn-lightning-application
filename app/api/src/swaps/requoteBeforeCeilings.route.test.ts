@@ -16,10 +16,11 @@ import path from "path";
 import crypto from "crypto";
 import { PassThrough } from "stream";
 import type http from "http";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRMATION_HEADER } from "../utils/action-confirmation";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-requote-before-ceilings-test-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 
@@ -97,7 +98,7 @@ beforeEach(() => {
 });
 
 /** A row as the current build writes it: with its quote components. */
-function currentRow(swapType: "loop_out" | "loop_in"): string {
+function currentRow(swapType: "loop_out" | "loop_in", role = "member"): string {
   const id = crypto.randomUUID();
   const now = Date.now();
   const loopOut = swapType === "loop_out";
@@ -106,9 +107,9 @@ function currentRow(swapType: "loop_out" | "loop_in"): string {
       (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status,
        amount_sat, quoted_fee_sat, quote_expires_at,
        quoted_swap_fee_sat, quoted_prepay_sat, quoted_miner_fee_sat)
-    VALUES (?, ?, ?, ?, 'member', ?, ?, 'quote_created', 250000, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'quote_created', 250000, ?, ?, ?, ?, ?)
   `).run(
-    id, now, now, MEMBER, swapType, loopOut ? "lightning_to_chain" : "chain_to_lightning",
+    id, now, now, MEMBER, role, swapType, loopOut ? "lightning_to_chain" : "chain_to_lightning",
     loopOut ? 2035 : 1400, now + 300_000,
     loopOut ? 835 : 500, loopOut ? 30_000 : null, loopOut ? 1_200 : 900,
   );
@@ -118,15 +119,15 @@ function currentRow(swapType: "loop_out" | "loop_in"): string {
 const sha = (v: string) => crypto.createHash("sha256").update(v, "utf8").digest("hex");
 
 /** A row as a pre-migration build wrote it: no quote components. */
-function preMigrationRow(swapType: "loop_out" | "loop_in"): string {
+function preMigrationRow(swapType: "loop_out" | "loop_in", role = "member"): string {
   const id = crypto.randomUUID();
   const now = Date.now();
   db.prepare(`
     INSERT INTO swap_requests
       (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status,
        amount_sat, quoted_fee_sat, quote_expires_at)
-    VALUES (?, ?, ?, ?, 'member', ?, ?, 'quote_created', 250000, 2035, ?)
-  `).run(id, now, now, MEMBER, swapType, swapType === "loop_out" ? "lightning_to_chain" : "chain_to_lightning", now + 300_000);
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'quote_created', 250000, 2035, ?)
+  `).run(id, now, now, MEMBER, role, swapType, swapType === "loop_out" ? "lightning_to_chain" : "chain_to_lightning", now + 300_000);
   return id;
 }
 
@@ -171,7 +172,7 @@ describe("a pre-migration quote executed without ceilings gets requote_required,
 
   it("B, admin Loop Out", async () => {
     s.node = { pubkey: MEMBER, node_role: "treasury" };
-    const id = preMigrationRow("loop_out");
+    const id = preMigrationRow("loop_out", "treasury");
     const r = await post("/api/admin/swaps/loop-out", { swap_request_id: id }, {
       [CONFIRMATION_HEADER]: sha(`swap_request_id=${id}`),
     });
@@ -204,7 +205,7 @@ describe("a current quote executed without ceilings gets ceiling_mismatch, and l
 
   it("B, admin Loop Out", async () => {
     s.node = { pubkey: MEMBER, node_role: "treasury" };
-    const id = currentRow("loop_out");
+    const id = currentRow("loop_out", "treasury");
     const r = await post("/api/admin/swaps/loop-out", { swap_request_id: id }, {
       [CONFIRMATION_HEADER]: sha(`swap_request_id=${id}`),
     });

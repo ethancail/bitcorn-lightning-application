@@ -33,7 +33,7 @@ import PayFromNodeModal from "./PayFromNodeModal";
 import PaymentTrustNotice from "./PaymentTrustNotice";
 import { depositAddressDisplay, payBlocked } from "./paymentTrust";
 import { AutoRenewAbout, AutoRenewSwitch, SWITCH_LINE_RULER, useAutoRenew, type AutoRenew } from "./AutoPaySection";
-import { onrampErrorMessage } from "./subscriptionPayMessages";
+import BuyBitcoin from "../onramp/BuyBitcoin";
 import { copyText } from "./copyText";
 import { bip21Uri } from "./bip21";
 import { rateNote } from "../api/rate";
@@ -100,9 +100,6 @@ function PendingNotice() {
 interface ActionHandlers {
   /** R1: opens the pay modal straight at "Pay from this node". */
   onRenew: () => void;
-  onOnramp: () => void;
-  onrampLoading: boolean;
-  onrampError: string | null;
   /** R4: "Check again" reads the status again (was "Refresh token"). */
   onCheckAgain: () => void;
 }
@@ -162,21 +159,6 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   const [view, setView] = useState<ViewState>({ kind: "loading" });
   const [pendingSinceMs, setPendingSinceMs] = useState<number | null>(null);
   const [payModalOpen, setPayModalOpen] = useState(false);
-  const [onrampLoading, setOnrampLoading] = useState(false);
-  const [onrampError, setOnrampError] = useState<string | null>(null);
-  const handleOnramp = useCallback(async () => {
-    setOnrampLoading(true);
-    setOnrampError(null);
-    try {
-      const { url } = await api.getCoinbaseOnrampUrl();
-      window.open(url, "_blank", "noopener,noreferrer");
-    } catch (e: any) {
-      // Visible error — NOT the sidebar's silent-catch (decision §3).
-      setOnrampError(onrampErrorMessage(e?.code, e?.message));
-    } finally {
-      setOnrampLoading(false);
-    }
-  }, []);
   const stateEnteredAt = useStateEnteredAt(deriveStateKey(view));
   // Local pubkey used by the missing state's support-context block. Fetched
   // once on mount; LND identity doesn't change post-boot.
@@ -288,9 +270,6 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   if (status.applicable) {
     const handlers: ActionHandlers = {
       onRenew: () => setPayModalOpen(true),
-      onOnramp: handleOnramp,
-      onrampLoading,
-      onrampError,
       onCheckAgain: () => void fetchStatus(),
     };
     return (
@@ -571,14 +550,9 @@ function ApplicablePanel({
             fineprint={shape === "prepay" ? COPY.fineprintPrepay : shape === "overdue" ? COPY.fineprintLapsed : COPY.fineprintCurrent}
           />
           <div className="membership-row-actions">
-            <button className="sub-btn" onClick={handlers.onOnramp} disabled={handlers.onrampLoading}>
-              {handlers.onrampLoading ? COPY.onrampOpening : <>{COPY.onramp} <span aria-hidden>↗</span></>}
-            </button>
+            <BuyBitcoin buttonClassName="sub-btn" label={COPY.onramp} loadingLabel={COPY.onrampOpening} />
             <button className="sub-btn" onClick={handlers.onCheckAgain}>{COPY.checkAgain}</button>
           </div>
-          {handlers.onrampError && (
-            <p className="sub-error-detail" role="alert">{handlers.onrampError}</p>
-          )}
         </Row>
 
         {shape === "overdue" && (

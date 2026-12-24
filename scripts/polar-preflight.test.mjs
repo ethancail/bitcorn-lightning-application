@@ -20,7 +20,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CONTAINERS, runCommand, runPreflight } from "./polar-preflight.mjs";
@@ -180,11 +180,22 @@ function sqliteRun(db, sql) {
   return r.stdout;
 }
 
+// Every temp folder this file makes, removed at the end, pass or fail.
+const tempDirs = [];
+const tempDir = (prefix) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 // A fake HOME whose slot-1 treasury DB (dataDir(1, "treasury")/db) holds two
 // members, one onchain payment and one pending attribution. WAL mode, as the
 // API sets it (db/index.ts:16); closed cleanly, so no -wal or -shm is left.
 function ledgerHome({ dropPending = false } = {}) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-ledger-"));
+  const home = tempDir("preflight-ledger-");
   const dir = path.join(home, ".bitcorn-dev", "treasury", "db");
   fs.mkdirSync(dir, { recursive: true });
   const db = path.join(dir, "bitcorn.sqlite");
@@ -214,7 +225,7 @@ const LEDGER_CHECK = "deposit-utxos-unledgered";
 // its own temp root for the check's copy, which must be empty afterwards,
 // whatever the outcome: the copy is deleted on success and on failure.
 async function runLedger({ home, wallet, sqlite, copyFile, repair = false }) {
-  const tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-tmproot-"));
+  const tmpdir = tempDir("preflight-tmproot-");
   const responses = { ...healthy(), [K_UTXOS]: wallet };
   const calls = [];
   const lines = [];
@@ -313,7 +324,7 @@ const assertLoud = ({ exitCode, lines }, reason) => {
 const ONE_UNLEDGERED = utxosOut([utxo(DEPOSIT_A, `${TX_UNLEDGERED}:0`)]);
 
 test("(k) loud: no treasury DB at the slot's path is CANNOT-LOOK, not a zero", async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-ledger-"));
+  const home = tempDir("preflight-ledger-");
   assertLoud(await runLedger({ home, wallet: ONE_UNLEDGERED }), /treasury db could not be read: ENOENT/);
 });
 
@@ -410,7 +421,7 @@ const TX_WAL_ONLY = "66".repeat(32);
 // session that wrote the row, with auto-checkpoint off, still has them open.
 function walHome() {
   const src = ledgerHome();
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "preflight-walhome-"));
+  const home = tempDir("preflight-walhome-");
   const dir = path.join(home, ".bitcorn-dev", "treasury", "db");
   fs.mkdirSync(dir, { recursive: true });
   sqliteRun(src.db, [

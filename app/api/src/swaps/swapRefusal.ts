@@ -32,7 +32,14 @@ export type SwapRefusalCode =
    *  failed, completed, …): already used or ended (ruling g). */
   | "swap_not_executable"
   /** The quote is past its expiry (ruling i). The row is marked expired. */
-  | "quote_expired";
+  | "quote_expired"
+  /** The treasury's own limits (swaps/treasuryLoopOutGuards.ts). */
+  | "daily_amount_limit"
+  | "daily_loss_cap"
+  | "channel_unavailable"
+  | "swap_in_flight"
+  | "channel_half_capacity"
+  | "channel_floor";
 
 export class SwapRefusalError extends Error {
   readonly code: SwapRefusalCode;

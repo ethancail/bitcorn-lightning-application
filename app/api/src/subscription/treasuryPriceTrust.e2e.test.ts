@@ -24,6 +24,7 @@ import type http from "http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-tpt-e2e-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 
@@ -142,7 +143,7 @@ async function wire(_url: string, init?: any): Promise<Response> {
     const at = s.indexOf(h.MEMBER) + 10;
     r = { ...r, bytes: Buffer.from(s.slice(0, at) + (s[at] === "c" ? "d" : "c") + s.slice(at + 1), "utf8") };
   }
-  return new Response(r.bytes, { status: r.status, headers: r.headers });
+  return new Response(new Uint8Array(r.bytes), { status: r.status, headers: r.headers });
 }
 
 beforeAll(async () => {

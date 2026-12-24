@@ -42,7 +42,7 @@ function quote(swapFee: number) {
 
 vi.mock("./lnd", () => ({
   getLndChannels: vi.fn(async () => ({
-    channels: [{ id: CHANNEL, is_active: true, capacity: 2_000_000 }],
+    channels: [{ id: CHANNEL, is_active: true, capacity: 2_000_000, local_balance: 1_900_000 }],
   })),
   createLndChainAddress: vi.fn(async () => ({ address: "bc1qtestonly" })),
   probeLoopOutPaymentRoute: s.probe,
@@ -59,7 +59,7 @@ vi.mock("./loop", async (importOriginal) => ({
   getLoopOutTerms: vi.fn(async () => ({ min_swap_amount: 250_000, max_swap_amount: 5_000_000 })),
   getLoopOutQuote: vi.fn(async () => s.quote),
   executeLoopOutSwap: s.executeLoopOutSwap,
-  listLoopSwaps: vi.fn(),
+  listLoopSwaps: vi.fn(async () => []),
 }));
 vi.mock("../api/treasury-liquidity-health", () => ({ getLiquidityHealth: vi.fn() }));
 vi.mock("../api/treasury-rebalance-executions", () => ({
@@ -67,7 +67,7 @@ vi.mock("../api/treasury-rebalance-executions", () => ({
   updateRebalanceExecution: vi.fn(),
   getRebalanceExecutions: vi.fn(),
 }));
-vi.mock("../api/treasury-rebalance-costs", () => ({ insertRebalanceCost: vi.fn() }));
+vi.mock("../api/treasury-rebalance-costs", () => ({ insertRebalanceCost: vi.fn(), linkCostToSwap: vi.fn() }));
 vi.mock("../api/treasury-capital-policy", () => ({
   getCapitalPolicy: () => ({ max_daily_loss_sats: 10_000_000 }),
 }));

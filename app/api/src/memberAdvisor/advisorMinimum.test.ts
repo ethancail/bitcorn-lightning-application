@@ -14,11 +14,13 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelClassification } from "./channelClassifier";
 import type { LoopAvailability } from "./loopAvailability";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-advisor-minimum-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-advisor-minimum-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 const rate = vi.hoisted(() => ({ usd: 76_848.88 as number | null }));
 vi.mock("../price/btcUsdCache", async (importOriginal) => {

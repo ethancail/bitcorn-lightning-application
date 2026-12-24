@@ -9,9 +9,6 @@ declare module "ln-service" {
     cert: string;
     macaroon: string;
     socket: string;
-    tls?: {
-      rejectUnauthorized?: boolean;
-    };
   }): AuthenticatedLndGrpc;
 
   export interface WalletInfo {
@@ -121,6 +118,11 @@ declare module "ln-service" {
   export function getInvoices(options: {
     lnd: any;
   }): Promise<{ invoices: Invoice[] }>;
+
+  export function getPayments(options: {
+    lnd: any;
+    created_after?: string;
+  }): Promise<{ payments: Array<{ is_confirmed: boolean; tokens: number }>; next?: string }>;
 
   export interface Forward {
     created_at: string;

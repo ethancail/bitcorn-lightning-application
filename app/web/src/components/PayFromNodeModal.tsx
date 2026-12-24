@@ -127,9 +127,7 @@ export default function PayFromNodeModal({
   startAt,
 }: {
   // Only price_sats + deposit_address are read, so the prop is narrowed
-  // to that Pick. The panel's full-status call site still satisfies it,
-  // and the 402 RoutingDeniedNotice can feed the denial payload directly
-  // without a second status fetch.
+  // to that Pick. The panel's full-status call site still satisfies it.
   // treasury-price-trust C15: the proxy's labels ride along, so the modal can
   // refuse to render the address (or its BIP-21 URI) from a status that is not
   // verified and pinned, whichever surface opened it.

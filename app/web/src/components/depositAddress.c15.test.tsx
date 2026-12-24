@@ -39,7 +39,6 @@ vi.mock("../api/client", async (importOriginal) => {
 
 import SubscriptionPanel from "./SubscriptionPanel";
 import PayFromNodeModal from "./PayFromNodeModal";
-import RoutingDeniedNotice from "./RoutingDeniedNotice";
 
 const NOW = 1_790_000_000_000;
 const DAY = 86_400_000;
@@ -170,25 +169,5 @@ describe("C15 — the deposit address renders only when verified and pinned", ()
     expect(await click("I have BTC elsewhere")).toBe(true);
     const a = document.querySelector('a[href^="bitcoin:"]') as HTMLAnchorElement | null;
     expect(a?.getAttribute("href")).toContain(ADDR.toLowerCase());
-  });
-
-  it("the routing-denied notice: its 402 address renders only when the status is verified and matching", async () => {
-    const payload = { tier: "routing_lapsed", paid_through: NOW - 10 * DAY, deposit_address: ADDR, price_sats: PRICE };
-    const notice = () => React.createElement(RoutingDeniedNotice, { payload, blockedAction: "send" });
-
-    stub.getSubscriptionStatus.mockResolvedValue(status(ADDR, UNSIGNED));
-    await show(notice());
-    await click("Pay now");
-    expect(rendered(ADDR), "C15: the notice rendered an address from an unverified status").toEqual(NONE);
-
-    stub.getSubscriptionStatus.mockResolvedValue(status(NEW_ADDR, CHANGED));
-    await show(notice());
-    expect(rendered(ADDR).text || rendered(NEW_ADDR).text, "C15: the notice rendered an address while it changed").toBe(false);
-
-    // Anti-vacuity: verified and matching, the notice shows the address and offers the pay modal.
-    stub.getSubscriptionStatus.mockResolvedValue(status(ADDR, VERIFIED));
-    await show(notice());
-    expect(rendered(ADDR).text).toBe(true);
-    expect([...document.querySelectorAll("button")].some((b) => b.textContent === "Pay now")).toBe(true);
   });
 });

@@ -17,6 +17,7 @@ import path from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-close-enforcement-"));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 process.env.TREASURY_PUBKEY = "02" + "11".repeat(32);

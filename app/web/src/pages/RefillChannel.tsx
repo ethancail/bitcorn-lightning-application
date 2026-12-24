@@ -4,8 +4,10 @@ import { api, fmtSats, swapExecuteBody, transfersApi, type SwapOptions } from ".
 import { OptionCards } from "../components/OptionCards";
 import { rateNote } from "../api/rate";
 import type { ExchangeRate, SwapLimits } from "../api/client";
+import BuyBitcoin from "../onramp/BuyBitcoin";
 import type { SwapRequest, SwapQuoteResponse, MemberLiquidityStatusResponse, SwapReceipt } from "../api/client";
 import ErrorState from "../components/ErrorState";
+import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityWord, capacityRoomWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
 import { statusBadge, memberSwapBadge } from "../components/swapStatus";
@@ -125,14 +127,6 @@ function FeeReceipt({ receipt, usdCents }: { receipt: SwapReceipt; usdCents: num
   );
 }
 
-function formatCountdown(expiresAt: number): string {
-  const diff = expiresAt - Date.now();
-  if (diff <= 0) return "Expired";
-  const mins = Math.floor(diff / 60_000);
-  const secs = Math.floor((diff % 60_000) / 1_000);
-  return `${mins}m ${secs}s`;
-}
-
 function formatDate(epoch: number): string {
   if (!epoch) return "—";
   const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
@@ -190,6 +184,7 @@ export default function RefillChannel() {
 
   // ─── Quote state ──────────────────────────────────────────────────────
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
+  const [quoteDeadline, setQuoteDeadline] = useState<number | null>(null);
   const [countdown, setCountdown] = useState("");
 
   // ─── Tracking state ───────────────────────────────────────────────────
@@ -318,20 +313,13 @@ export default function RefillChannel() {
 
   // ─── Countdown timer for quote expiry ─────────────────────────────────
   useEffect(() => {
-    if (stage === "quoted" && quoteResp?.swap_request.quote_expires_at) {
-      const expiresMs =
-        quoteResp.swap_request.quote_expires_at < 1e12
-          ? quoteResp.swap_request.quote_expires_at * 1000
-          : quoteResp.swap_request.quote_expires_at;
-
+    if (stage === "quoted" && quoteDeadline != null) {
       const tick = () => {
-        const remaining = expiresMs - Date.now();
-        if (remaining <= 0) {
-          setCountdown("Expired");
+        const left = formatCountdown(quoteDeadline, Date.now());
+        setCountdown(left);
+        if (left === "Expired") {
           setError("Quote has expired. Please get a new quote.");
           if (countdownRef.current) clearInterval(countdownRef.current);
-        } else {
-          setCountdown(formatCountdown(expiresMs));
         }
       };
       tick();
@@ -340,7 +328,7 @@ export default function RefillChannel() {
         if (countdownRef.current) clearInterval(countdownRef.current);
       };
     }
-  }, [stage, quoteResp]);
+  }, [stage, quoteDeadline]);
 
   // ─── Poll tracking status ─────────────────────────────────────────────
   useEffect(() => {
@@ -408,6 +396,7 @@ export default function RefillChannel() {
     try {
       const resp = await api.getSwapLoopInQuote({ amount_sat: amount });
       setQuoteResp(resp);
+      setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
       const msg = e.message ?? "";
@@ -634,7 +623,7 @@ export default function RefillChannel() {
                   <div className="alert-msg">
                     Not enough in your Bitcoin balance — you need at least {onchainFloor?.toLocaleString()} sats to cover this plus fees.
                   </div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
                     <button
                       className="btn btn-outline"
                       style={{ fontSize: "0.75rem", padding: "4px 10px" }}
@@ -642,17 +631,11 @@ export default function RefillChannel() {
                     >
                       Deposit Bitcoin
                     </button>
-                    <button
-                      className="btn btn-outline"
-                      style={{ fontSize: "0.75rem", padding: "4px 10px" }}
-                      onClick={() => {
-                        api.getCoinbaseOnrampUrl()
-                          .then((r) => window.open(r.url, "_blank", "noopener,noreferrer"))
-                          .catch(() => {});
-                      }}
-                    >
-                      Fund Node via Coinbase
-                    </button>
+                    <BuyBitcoin
+                      buttonClassName="btn btn-outline"
+                      buttonStyle={{ fontSize: "0.75rem", padding: "4px 10px" }}
+                      label="Fund Node via Coinbase"
+                    />
                   </div>
                 </div>
               </div>

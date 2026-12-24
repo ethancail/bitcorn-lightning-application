@@ -2,7 +2,7 @@
 // REQUIRED vars have no safe default and must be set before starting.
 // All other vars have conservative defaults suitable for first-run operators.
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
-import { nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
+import { closedLimitEnv, limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
@@ -10,12 +10,15 @@ export const ENV = {
 
     // "mainnet" | "testnet" | "regtest"
     bitcoinNetwork: process.env.BITCOIN_NETWORK || "mainnet",
-    // gRPC address of the LND node; on Umbrel this is the lightning service IP
-    lndGrpcHost: process.env.LND_GRPC_HOST || "lightning_lnd_1:10009",
+    // gRPC address of the LND node; on Umbrel this is the lightning service IP.
+    // An IP, not the Docker name: LND's TLS cert covers this IP and no Docker
+    // name, and the client refuses a cert that doesn't cover the host it dials.
+    lndGrpcHost: process.env.LND_GRPC_HOST || "10.21.21.9:10009",
     // REQUIRED: compressed public key of the treasury node (33-byte hex, 66 chars).
     // If unset, no node will be identified as treasury and all treasury endpoints
     // will return 403.
-    treasuryPubkey: process.env.TREASURY_PUBKEY || "",
+    // Lowercased here, as LND spells a pubkey, because some readers compare it exactly.
+    treasuryPubkey: (process.env.TREASURY_PUBKEY || "").trim().toLowerCase(),
 
     // --- Rate limits (member payment API) ---
     // Grain transactions can exceed $20k (~30M sats at current prices).
@@ -23,8 +26,8 @@ export const ENV = {
     // These defaults are the only ones: utils/rate-limit.ts reads them as-is.
     // A value that is not a positive whole number gives the default, with a
     // warning (numberEnv.ts) — never NaN, which switched every limit off.
-    // The same holds for every numeric value below except the auto-buy caps
-    // (another arc): outside its grammar or range, a value gives its default
+    // The same holds for every numeric value below except the Auto-Buy limits
+    // (limitEnv): outside its grammar or range, a value gives its default
     // with one warning.
     // Max payments per member per minute
     rateLimitTxPerMinute: positiveIntEnv("RATE_LIMIT_TX_PER_MINUTE", 10),
@@ -90,10 +93,10 @@ export const ENV = {
 
     // --- Coinbase Onramp ---
     // Required to build Onramp URLs. Get from Coinbase Developer Platform.
-    // If unset, GET /api/coinbase/onramp-url returns 503.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseAppId: process.env.COINBASE_APP_ID || "",
     // Cloudflare Worker URL that generates Coinbase Onramp session tokens.
-    // If unset, GET /api/coinbase/onramp-url returns coinbase_not_configured.
+    // If unset, both onramp routes answer 503 coinbase_not_configured.
     coinbaseWorkerUrl: process.env.COINBASE_WORKER_URL || "",
 
     // --- This app's own release version (app-update-notice B2) ---
@@ -151,19 +154,22 @@ export const ENV = {
     // scheduled rows. Default false so a fresh install doesn't start buying
     // until the operator explicitly enables via POST /api/autobuy/enable.
     autoBuyEnabled: process.env.AUTOBUY_ENABLED === "true",
+    // The five limits below (F47): unset or empty gives the default; a zero,
+    // negative or malformed value is rejected (null), and Auto-Buy then pauses
+    // and buys nothing (autoBuy/caps.ts, checkLimits). Never "unlimited".
     // Max USD per single scheduled buy. Caps the result of
     // base_unit × multiplier. Row transitions to skipped_cap_hit on breach.
-    autoBuyMaxSingleBuyUsd: Number(process.env.AUTOBUY_MAX_SINGLE_BUY_USD ?? "1000"),
+    autoBuyMaxSingleBuyUsd: limitEnv("AUTOBUY_MAX_SINGLE_BUY_USD", 1000, { integer: false }),
     // Rolling 7-day cap on filled_usd across all completed runs.
-    autoBuyMax7dUsd: Number(process.env.AUTOBUY_MAX_7D_USD ?? "2000"),
+    autoBuyMax7dUsd: limitEnv("AUTOBUY_MAX_7D_USD", 2000, { integer: false }),
     // Rolling 30-day cap.
-    autoBuyMax30dUsd: Number(process.env.AUTOBUY_MAX_30D_USD ?? "5000"),
+    autoBuyMax30dUsd: limitEnv("AUTOBUY_MAX_30D_USD", 5000, { integer: false }),
     // Max base_unit the user can set via PATCH /api/autobuy/config.
     // Prevents a UI typo from setting $1,000,000 as the base.
-    autoBuyBaseUnitMaxUsd: Number(process.env.AUTOBUY_BASE_UNIT_MAX_USD ?? "500"),
+    autoBuyBaseUnitMaxUsd: limitEnv("AUTOBUY_BASE_UNIT_MAX_USD", 500, { integer: false }),
     // Auto-pause after N consecutive failed_buy or failed_withdraw transitions.
     // Operator must click Resume to re-enable. Reset on any successful sweep.
-    autoBuyFailurePauseThreshold: Number(process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD ?? "3"),
+    autoBuyFailurePauseThreshold: limitEnv("AUTOBUY_FAILURE_PAUSE_THRESHOLD", 3, { integer: true }),
 
     // --- LND sync-tick timing ---
     // "calls" (default) | "tick" | "off". ON by default and NOT gated behind
@@ -220,7 +226,13 @@ export const ENV = {
     swapMemberRoutingBufferSat: nonNegativeIntEnv("SWAP_MEMBER_ROUTING_BUFFER_SAT", 50_000),
     // Reserve buffer subtracted from treasury external egress capacity (default: 100,000)
     // Ensures treasury retains minimum outbound on egress channels. 0 is kept.
+    // Also the floor of every treasury Loop Out: what the channel it
+    // leaves by must keep (swaps/treasuryLoopOutGuards.ts).
     swapTreasuryEgressReserveSat: nonNegativeIntEnv("SWAP_TREASURY_EGRESS_RESERVE_SAT", 100_000),
+    // The most the treasury may Loop Out in 24 hours, manual and automatic
+    // together, enforced on both. Ethan's ruling, 2026-12-22 (R-114).
+    // Never off: unset gives the default, a malformed value gives 0 (refuses all).
+    treasuryMaxDailyLoopOutSat: closedLimitEnv("TREASURY_MAX_DAILY_LOOP_OUT_SAT", 2_000_000),
 
     // --- Member refill (Loop In) limits ---
     // Comma-separated list of Loop swap server pubkeys for route-probe preflight.
@@ -239,12 +251,6 @@ export const ENV = {
     memberOnchainReserveSat: nonNegativeIntEnv("MEMBER_ONCHAIN_RESERVE_SAT", 50_000),
 
     // --- Subscription rail tier enforcement (Stage 3+) ---
-    // Tier 2 routing-gate: when true, payInvoice and invoice-generation
-    // routes refuse to act for members whose current_tier ∈
-    // {prepay, routing_lapsed, close_due}. Default: true (the wiring
-    // ships enabled per spec §10 step 6 "feature-flag-able"; set to
-    // "false" to disable the gate without code changes).
-    subscriptionTier2Enabled: process.env.SUBSCRIPTION_TIER2_ENABLED !== "false",
     // Tier 3 cooperative-close scheduler: this flag only labels its logs.
     // True prints "LIVE" at startup and is_dry_run: false in each
     // structured "would close" event; false (default) prints "DRY-RUN" and

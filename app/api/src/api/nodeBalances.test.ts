@@ -8,9 +8,11 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-node-balances-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-node-balances-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 const { db } = await import("../db");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();

@@ -17,13 +17,14 @@
 // real migration chain, then pull the modules in via dynamic import
 // once env is set.
 
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, beforeEach } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import type BetterSqlite3 from "better-sqlite3";
 
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-admin-members-"));
+afterAll(() => fs.rmSync(TMP_DIR, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DIR;
 process.env.TREASURY_PUBKEY = process.env.TREASURY_PUBKEY ?? "02".padEnd(66, "a");
 
@@ -83,7 +84,7 @@ function seedContact(pubkey: string, tags: string): void {
   ).run(pubkey, `name-${pubkey.slice(0, 8)}`, tags, NOW, NOW);
 }
 
-function rowFor(members: Array<{ member_pubkey: string }>, pubkey: string) {
+function rowFor<T extends { member_pubkey: string }>(members: T[], pubkey: string) {
   return members.find((m) => m.member_pubkey === pubkey);
 }
 

@@ -3,17 +3,33 @@ import { ENV } from "../config/env";
 
 export type CapResult = { ok: true } | { ok: false; reason: string };
 
+/** The five Auto-Buy limits: the env name an operator set, and its ENV key. */
+const LIMITS = [
+  ["AUTOBUY_MAX_SINGLE_BUY_USD", "autoBuyMaxSingleBuyUsd"],
+  ["AUTOBUY_MAX_7D_USD", "autoBuyMax7dUsd"],
+  ["AUTOBUY_MAX_30D_USD", "autoBuyMax30dUsd"],
+  ["AUTOBUY_BASE_UNIT_MAX_USD", "autoBuyBaseUnitMaxUsd"],
+  ["AUTOBUY_FAILURE_PAUSE_THRESHOLD", "autoBuyFailurePauseThreshold"],
+] as const;
+
+/** Starts the reason, and the paused_reason, of a rejected limit; the env names follow. */
+export const INVALID_LIMIT = "invalid_limit:";
+
 /**
- * Defensive: treats a cap value of 0 or negative as "not configured" rather
- * than "everything is over-cap". Prevents the `Number("")` → 0 degeneracy
- * in env.ts from silently bricking auto-buy if an operator sets an env var
- * to empty string or forgets to set it. If the cap is legitimately missing
- * (e.g. env not set on this deployment), this helper treats it as unlimited
- * and the scheduler proceeds — the other caps and the explicit
- * autoBuyEnabled gate still apply.
+ * Is every limit usable? A zero, negative or malformed value is REJECTED
+ * (null in ENV; limitEnv), and while any one is, nothing is scheduled or
+ * placed: canSchedule refuses, and the scheduler pauses under this reason.
+ * F47, rulings 2026-11-16 and 2026-11-17: never "unlimited". Unset and empty
+ * are the code default and never get here.
  */
-function safeCap(value: number): number {
-  return Number.isFinite(value) && value > 0 ? value : Number.POSITIVE_INFINITY;
+export function checkLimits(): CapResult {
+  const rejected = LIMITS.filter(([, key]) => ENV[key] === null).map(([name]) => name);
+  return rejected.length === 0 ? { ok: true } : { ok: false, reason: `${INVALID_LIMIT}${rejected.join(",")}` };
+}
+
+/** A limit as a number. A rejected one is 0, so it leaves no room: every check below refuses. */
+function safeCap(value: number | null): number {
+  return value ?? 0;
 }
 
 /**
@@ -21,6 +37,7 @@ function safeCap(value: number): number {
  *  - env-level kill switch (AUTOBUY_ENABLED)
  *  - per-node enabled flag in autobuy_config
  *  - no pending paused_reason
+ *  - no rejected limit (checkLimits)
  *  - consecutive-failure threshold
  */
 export function canSchedule(db: Database.Database): CapResult {
@@ -30,6 +47,8 @@ export function canSchedule(db: Database.Database): CapResult {
   if (!cfg) return { ok: false, reason: "config_missing" };
   if (cfg.enabled !== 1) return { ok: false, reason: "disabled" };
   if (cfg.paused_reason) return { ok: false, reason: `paused:${cfg.paused_reason}` };
+  const limits = checkLimits();
+  if (!limits.ok) return limits;
   const failureThreshold = safeCap(ENV.autoBuyFailurePauseThreshold);
   if (cfg.consecutive_failures >= failureThreshold) {
     return { ok: false, reason: "failure_threshold_exceeded" };
@@ -96,10 +115,7 @@ export type WindowHeadroom = { cap: number; spent: number; headroom: number };
  * Sums the same counted states over the same windows as checkRollingCaps, so
  * the two cannot disagree about what has been spent.
  *
- * ⚠ `cap` and `headroom` are +Infinity when the env var is unset or <= 0 —
- * safeCap's deliberate "not configured means unlimited". Callers that serialise
- * this must map Infinity to null; JSON.stringify turns it into `null` anyway,
- * but silently, which is the sort of thing worth doing on purpose.
+ * `cap` and `headroom` are always finite: a rejected cap is 0, with no room.
  */
 export function rollingHeadroom(db: Database.Database): { d7: WindowHeadroom; d30: WindowHeadroom } {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -130,7 +146,8 @@ export function rollingHeadroom(db: Database.Database): { d7: WindowHeadroom; d3
  * Is the requested base_unit_usd (from a user PATCH request) under the hard cap?
  */
 export function checkBaseUnitCap(proposedUsd: number): CapResult {
-  const cap = safeCap(ENV.autoBuyBaseUnitMaxUsd);
+  if (ENV.autoBuyBaseUnitMaxUsd === null) return { ok: false, reason: `${INVALID_LIMIT}AUTOBUY_BASE_UNIT_MAX_USD` };
+  const cap = ENV.autoBuyBaseUnitMaxUsd;
   if (proposedUsd > cap) {
     return { ok: false, reason: `base_unit_cap:${proposedUsd}>${cap}` };
   }
@@ -158,10 +175,11 @@ export type CapWarning = {
  * single-buy cap, or base × 3 × the buys a rolling window holds at this
  * frequency exceed that window's cap? Pace-aware, because the tier can sit at
  * 3× for months. Advisory only: the caps stay the backstop, and a cap-hit
- * skip raises AUTOBUY_CAP_HIT. Null when no cap would be exceeded. A cap that
- * is not configured (+Infinity) never appears.
+ * skip raises AUTOBUY_CAP_HIT. Null when no cap would be exceeded, and while a
+ * limit is rejected: nothing is bought then, and the pause names the setting.
  */
 export function capWarning(baseUnitUsd: number, frequency: string, multiplier: number): CapWarning | null {
+  if (!checkLimits().ok) return null;
   const intervalDays = INTERVAL_DAYS[frequency] ?? 7;
   const perBuy = Math.round(baseUnitUsd * multiplier * 100) / 100;
   const exceeded: CapWarning["exceeded"] = [];
@@ -179,15 +197,19 @@ export function capWarning(baseUnitUsd: number, frequency: string, multiplier: n
 }
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
- * hit. Returns the new count.
+ * hit. Returns the new count. While a limit is rejected the pause keeps that
+ * reason: it is what the operator must fix, and the scheduler goes on looking
+ * up a held buy under it.
  */
 export function recordFailure(db: Database.Database): { consecutive_failures: number; paused: boolean } {
   const threshold = safeCap(ENV.autoBuyFailurePauseThreshold);
+  const limits = checkLimits();
+  const reason = limits.ok ? "consecutive_failures" : limits.reason;
   const row = db.prepare(
     `UPDATE autobuy_config
      SET consecutive_failures = consecutive_failures + 1,
          paused_reason = CASE
-           WHEN consecutive_failures + 1 >= ? THEN 'consecutive_failures'
+           WHEN consecutive_failures + 1 >= ? THEN ?
            ELSE paused_reason
          END,
          enabled = CASE
@@ -196,13 +218,13 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
          END
      WHERE id = 1
      RETURNING consecutive_failures, paused_reason`,
-  ).get(threshold, threshold) as
+  ).get(threshold, reason, threshold) as
     | { consecutive_failures: number; paused_reason: string | null }
     | undefined;
   if (!row) return { consecutive_failures: 0, paused: false };
   return {
     consecutive_failures: row.consecutive_failures,
-    paused: row.paused_reason === "consecutive_failures",
+    paused: row.paused_reason === reason,
   };
 }
 

@@ -9,6 +9,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  closedLimitEnv,
+  limitEnv,
   numberEnv,
   nonNegativeIntEnv,
   percentEnv,
@@ -137,5 +139,39 @@ describe("numberEnv — the core", () => {
   it("reads process.env[name] when no raw value is passed", () => {
     process.env[NAME] = "123";
     expect(numberEnv(NAME, 9, { integer: true, min: 0 })).toBe(123);
+  });
+});
+
+describe("limitEnv — an Auto-Buy limit (F47): a bad value is rejected (null), never the default and never unlimited", () => {
+  function limit(raw: string | undefined, integer = false) {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    error.mockClear();
+    const value = limitEnv(NAME, 7, { integer }, raw);
+    for (const [msg] of error.mock.calls) expect(String(msg)).toContain(NAME);
+    return { value, errors: error.mock.calls.length };
+  }
+
+  it.each([undefined, "", "   "])("%j → the default, silently", (raw) => {
+    expect(limit(raw)).toEqual({ value: 7, errors: 0 });
+  });
+  it.each(["0", "0.0", "-5", "abc", "50k", "Infinity"])("%j → rejected, logged once", (raw) => {
+    expect(limit(raw)).toEqual({ value: null, errors: 1 });
+  });
+  it("a dollar limit takes decimals; a count does not", () => {
+    expect(limit("250.5").value).toBe(250.5);
+    expect(limit("2", true).value).toBe(2);
+    expect(limit("2.5", true).value).toBeNull();
+  });
+});
+
+describe("closedLimitEnv — a limit that is always on: unset gives the default, a bad value lets nothing through", () => {
+  it.each([
+    [undefined, 700, 0], ["", 700, 0], ["  ", 700, 0], ["900", 900, 0], ["0", 0, 0],
+    ["2_000_000", 0, 1], ["off", 0, 1], ["-1", 0, 1],
+  ])("%j → %j", (raw, value, errors) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    error.mockClear();
+    expect(closedLimitEnv(NAME, 700, raw)).toBe(value);
+    expect(error).toHaveBeenCalledTimes(errors);
   });
 });

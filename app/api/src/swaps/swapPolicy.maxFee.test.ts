@@ -12,10 +12,12 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const TREASURY = "02" + "b7".repeat(32);
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-policy-maxfee-test-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-policy-maxfee-test-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.TREASURY_PUBKEY = TREASURY;
 
 vi.mock("../lightning/loop", () => ({

@@ -70,7 +70,7 @@ const IN = {
 const QUOTE = {
   swap_request: {
     id: "11111111-2222-3333-4444-555555555555", swap_type: "loop_in", status: "quoted",
-    amount_sat: 250_000, quote_expires_at: Date.now() + 10 * 60_000,
+    amount_sat: 250_000, created_at: Date.now(), quote_expires_at: Date.now() + 10 * 60_000,
   },
   quote: { amount_sat: 250_000, swap_fee_sat: 171, miner_fee_sat: 3_875, htlc_publish_fee_sat: 0, total_fee_sat: 4_046 },
   ceilings: { max_swap_fee_sat: 171, max_miner_fee_sat: 3_875 },

@@ -10,7 +10,7 @@ anything ships.
 **Releases now carry a git tag, created by CI.** That is new, and it reverses what
 this page used to say: until 2026-08-11 the repo had no tags at all, and this
 paragraph asserted a count of zero. Tags were then backfilled by hand for every
-historical version, and step 2.5 below makes the pipeline create them going
+historical version, and step 3 below makes the pipeline create them going
 forward. Ask the remote for the count rather than trusting a number here:
 
 ```bash
@@ -40,9 +40,10 @@ cannot tell you how `umbreld` behaves at runtime.
 | # | Step | Who |
 |---|---|---|
 | 1 | Bump the version everywhere it is pinned, in one commit | **MANUAL** |
-| 2 | `release/vX.Y.Z` → PR → merge to `main` | **MANUAL** |
-| **2.5** | **CI tags the release — before any image is pushed** | AUTOMATED |
-| 3 | CI builds and pushes the images | AUTOMATED |
+| 2 | Release PR into `main` | **MANUAL** |
+| **2.5** | **CI builds and publishes the images from the PR; the merge waits for them** | AUTOMATED |
+| 2.6 | Merge | **MANUAL** |
+| 3 | CI tags the release and re-points `latest`; it builds nothing | AUTOMATED |
 | **3a** | **Verify the images and the tag actually landed** | **MANUAL — do not skip** |
 | 4 | Umbrel host's app-store clone refreshes from `main` | AUTOMATED |
 | 5 | `umbreld` sees the higher version, offers the update | AUTOMATED |
@@ -75,10 +76,9 @@ Also add the release notes to `umbrel-app.yml`'s `releaseNotes:` field in the sa
 commit — farmers read it in the Umbrel update prompt, and there is no later chance
 to edit it for a version that has shipped.
 
-**Why one commit, not two:** `umbrel-app.yml` is in CI's `paths:` filter and the
-compose file is **not**. Bumping only the compose file triggers no build at all.
-Bumping only `umbrel-app.yml` triggers a build but leaves compose pointing at the
-previous tags, so `umbreld` pulls stale images and the "new" version runs old code.
+**Why one commit, not two:** a tree where they differ is not a release. The builds and
+the merge gate refuse it (`scripts/release-images.mjs`), and so does `Version triplet
+agrees`.
 
 **Verify before moving on:**
 ```bash
@@ -94,9 +94,11 @@ version-string-only comparison). Then confirm they're in the same commit:
 git show --stat HEAD
 ```
 
-### Step 2 — `release/vX.Y.Z` branch → PR → merge to `main` · MANUAL
+### Step 2 — open the release PR into `main` · MANUAL
 
-Branch, push, open a PR, merge. Merging is what fires everything downstream.
+Branch, push, open a PR. **Opening it publishes the images (step 2.5)**, so open it when the
+change is final, and merge nothing into its head branch while it is open. Merging is what
+shows the version to nodes.
 
 **Which branch to cut from:** in practice, straight from the feature branch or
 from `main`. See [Releasing from `develop`](#releasing-from-develop) before doing
@@ -115,132 +117,90 @@ gh api repos/ethancail/bitcorn-lightning-application/rulesets
 gh api repos/ethancail/bitcorn-lightning-application/branches/main/protection
 ```
 
-**⚠ A green merge still does not mean the release is verified.** Nothing re-checks
-anything between the merge and the image publish — a PR gate is not a release gate,
-and `docker-publish.yml` runs no tests. See
+**⚠ The images do not wait for the tests.** `docker-publish.yml` runs no tests, and it
+publishes in parallel with `pr-checks.yml`. A red test blocks the merge, not the publish. See
 [No test gate runs on the RELEASE path](#no-test-gate-runs-on-the-release-path--the-pr-gate-is-a-different-thing).
 
-### Step 2.5 — CI tags the release, BEFORE any image is pushed · AUTOMATED
+### Step 2.5 — CI publishes the images from the PR · AUTOMATED
 
-The push to `main` fires `docker-publish.yml`, and the **first** thing it does — in
-`get-version`, before any `build-*` job starts — is assert that
-`v<version>` does not already exist, then create and push it.
+**Why before the merge:** a node offers the new version as soon as `main` names it (step 4).
+The images used to be built after the merge, for about 7 minutes. On v1.18.52 the treasury
+pressed Update in that window and the update failed.
 
-**The ordering is the mechanism, not a detail.** `get-version` is the sole common
-ancestor of every build job (each declares `needs: get-version`), so a failure there
-leaves **all of them un-started and nothing published**. That is what makes a duplicate
-version stop the release instead of being discovered afterwards. Placing the same
-check inside a build job would fail *open*: the `VITE_BASE_CHAIN_ID` guard lives in
-`build-web`, and when it trips, `build-api` is concurrently pushing its image and
-re-pointing `latest`, because the build jobs do not depend on each other.
+A PR into `main` runs `docker-publish.yml`:
 
-What the tag step will refuse:
+1. `get-version` runs the preconditions (the chain variable, the lockfile age) and asks
+   whether `v<version>` already has a git tag. A new version that has one is refused.
+2. `build-api`, `build-web` and `build-loopd` build the PR's merge tree for
+   `linux/amd64,linux/arm64` and push **the version tag only**. The web build bakes in
+   `VITE_BASE_CHAIN_ID`.
+3. **`Release images published (hard gate)`** reads GHCR as a node does, without a login. It is
+   red unless every image compose pins exists for both arches and was built from this source.
+   It holds the merge **only while the ruleset on `main` requires it**:
 
-- **A version whose tag already exists** — the republish incident this repo has
-  already had twice. It prints two remedies: bump the version everywhere
-  [step 1](#step-1--bump-the-version-everywhere-it-is-pinned-in-one-commit--manual)
-  pins it, or (for the deliberate same-tag hotfix) delete the tag and re-run.
-  ⚠ **The `allow-same-tag-republish` PR label does NOT reach this assert** — it
-  skips `pr-checks.yml`'s `version-bump` job and nothing else. This step is
-  label-agnostic by design (a push event carries no PR labels), so a deliberate
-  republish still requires deleting the tag. Verified by execution, not by
-  reading: the assert reads only the version and the tag, and refuses with the
-  label supplied every way GitHub could supply it.
-- **A manifest it cannot read.** An unreadable `umbrel-app.yml` used to yield an
-  empty version string and publish images tagged with the empty string. It is now a
-  hard failure. Could-not-determine is a failure, not a pass.
-- **A checkout with no tags at all**, which would make the duplicate check blind
-  and pass on everything. The step verifies it can see tags before concluding
-  anything from their absence.
+   ```bash
+   gh api repos/ethancail/bitcorn-lightning-application/rulesets/20756755 | grep -o 'Release images published[^"]*'
+   ```
 
-⚠ **THE TAG-FIRST RESIDUAL — the accepted cost of this ordering.** Because the tag
-is pushed *before* the builds, a build that fails afterwards leaves a tag pointing
-at a commit whose images never published. The tag then names a version that is not
-installable.
+**"This source"** is the git tree of the image's build context (`app/api`, `app/web`,
+`app/loopd`), plus the chain id for web, stored in the image as the label
+`biz.bitcorn.source`. It does not depend on the commit or the merge method. A docs change
+leaves it as it was.
 
-The remedy is the same delete-and-re-run the failure text prints for a deliberate
-republish — **one mechanism covers both cases**:
+**A published version tag is never replaced.** A re-run finds the image and skips the build.
+If the PR's app code changes after its images were published, that image's job fails: **bump
+to the next version and update the PR.** The number is spent. Replacing the tag instead would
+let an older commit's green check approve images it was not built from.
 
-```bash
-git push origin :refs/tags/vX.Y.Z
-git tag -d vX.Y.Z
-gh run rerun <run-id>
-```
+If a build fails, `gh run rerun <run-id> --failed`. The images that did publish are kept.
 
-This is deliberate. Tagging *last* would avoid the dangling tag and fail **open**:
-the images would already be published by the time anything noticed the version was
-a duplicate, which is the failure that matters. A tag that over-promises is
-recoverable in three commands; an overwritten image tag is not recoverable at all.
+A PR from a fork publishes nothing: GitHub gives it a read-only token and the build jobs skip
+it, so a fork's release PR stays red. A PR that keeps `main`'s version (docs, CI) publishes
+nothing, and the gate only checks that the released images are there.
 
-**Note the tag prefix.** Image tags are bare (`1.18.3`); git tags are `v`-prefixed
-(`v1.18.3`). The workflow adds the `v` in one place and nowhere else.
+### Step 2.6 — merge · MANUAL
 
-### Step 3 — CI builds and pushes the images · AUTOMATED
+Merge when every check is green, including `Release images published (hard gate)`.
 
-`.github/workflows/docker-publish.yml` fires on push to `main`, but **only** when
-the changed files match one of its `paths:` entries. **Print the filter rather than
-trusting a list on this page** — this block has been wrong before, and a path
-missing from a copy here reads as "that change publishes nothing", which is the
-most expensive way to be wrong about this file:
+### Step 3 — CI tags the release · AUTOMATED
 
-```bash
-python3 -c 'import yaml,sys; d=yaml.safe_load(open(".github/workflows/docker-publish.yml")); print("\n".join((d.get(True) or d["on"])["push"]["paths"]))'
-```
-
-Or, without a YAML parser:
+The push to `main` fires `docker-publish.yml`, but **only** when the changed files match one
+of its `push:` `paths:` entries. Every release does, because `umbrel-app.yml` changed. Print
+the filter rather than trusting a list on this page:
 
 ```bash
 sed -n '/^    paths:/,/^[a-z]/p' .github/workflows/docker-publish.yml | grep -E '^      - '
 ```
 
-⚠ **`bitcorn-lightning-node/docker-compose.yml` is deliberately NOT in that
-filter** — a compose-only bump therefore triggers no build at all. That is by
-design, and the reason is
-[step 1's one-commit rule](#step-1--bump-the-version-everywhere-it-is-pinned-in-one-commit--manual);
-the consequence is spelled out at
-[Bumping only the compose file triggers no build](#bumping-only-the-compose-file-triggers-no-build).
-Do not "fix" the filter without reading both.
+It builds nothing. It runs the preconditions and the image check again on `main`'s own tree,
+then the `release` job:
 
-A `get-version` job greps the version out of the manifest —
-`grep '^version:' bitcorn-lightning-node/umbrel-app.yml` — and every build job
-consumes it. Each image gets **three tags** (a closed set — the workflow's
-`metadata-action` emits exactly these):
+1. asserts that `v<version>` does not exist. An unreadable manifest and a checkout with no
+   tags at all are failures too, not passes;
+2. points `latest` and `<short-sha>` of the merge commit at the released images: the same
+   digest, not a rebuild;
+3. creates and pushes the annotated tag `v<version>` at the merge commit.
 
-- `latest`
-- `X.Y.Z` ← the only one that matters; it's what compose pins
-- `<short-sha>`
+A failure before 3 leaves no git tag, so `gh run rerun <run-id> --failed` is enough. The
+images are already there, so nodes can update meanwhile.
 
-Every image builds for `linux/amd64,linux/arm64`. The web build additionally bakes
-`VITE_BASE_CHAIN_ID` into the bundle at build time, defaulting to `84532`
-(Base Sepolia) — a guard fails the build if the repo variable is unset or
-unsupported on a `main` build.
+⚠ **The `allow-same-tag-republish` PR label does not reach the assert.** It skips
+`pr-checks.yml`'s `version-bump` job and nothing else.
+
+**Note the tag prefix.** Image tags are bare (`1.18.3`); git tags are `v`-prefixed
+(`v1.18.3`). The workflow adds the `v`.
 
 ### Step 3a — VERIFY THE IMAGES AND THE TAG LANDED · MANUAL — do not skip
 
-**This is the step that catches `CLAUDE.md`'s "install fails at 0%".** The causal
-chain: if a farmer clicks Update before the images exist on ghcr.io, `umbreld`
-tries to pull a tag that isn't there, the install flips back to "Install" at 0%,
-and the node is left in a broken half-state requiring the recovery in
-[Gotchas](#gotchas).
-
-⚠ **This step detects that condition; it no longer prevents it.** It used to be
-described as prevention, on the assumption that step 4 was a manual gate you held
-shut until the build was green. Step 4 is automated (see below) and fires on its own
-within minutes of the merge, so **the update becomes clickable whether or not the
-images exist, and you cannot hold it back.** Run this immediately after merging and
-be ready to fix forward — a rerun, or the force-pull recovery in
-[Gotchas](#half-installed-after-an-early-user-click) — rather than treating a green
-check here as having closed the window.
+The images exist before the merge when the gate is required (step 2.5). This step confirms it
+from outside CI, and catches a merge made while the gate was not required. If an image is
+missing, a farmer who clicks Update gets an install that flips back to "Install" at 0% and
+needs the recovery in [Gotchas](#half-installed-after-an-early-user-click).
 
 ```bash
 gh run list --branch main --limit 5
 ```
-Every build job must be `completed / success`. If a job failed:
-```bash
-gh run rerun <run-id> --failed
-```
-The common cause is a transient npm 403 (e.g. the web image's `npm ci` of serve in `app/web/runtime` rate-limited)
-— a rerun usually clears it.
+The run must be `completed / success`. If a job failed, `gh run rerun <run-id> --failed`.
 
 Then confirm the tags are actually pullable, which is the real check rather than a
 proxy for it:
@@ -255,25 +215,18 @@ docker manifest inspect ghcr.io/ethancail/bitcorn-lightning-application/loopd:X.
 rather than from the number of lines above. `loopd` was absent from this check for
 its first release, which is the omission that matters most here: a missing `loopd`
 tag produces exactly the flips-back-to-Install-at-0% failure this step exists to
-catch, and nothing else in the pipeline looks for it.
+catch.
 
-Every one must print OK. If any does not, you are already in the window where a
-farmer can click a broken update — go to step 3a's fix-forward path above, and do
-not wait on step 4, which is not waiting on you.
+Every one must print OK. If any does not, a farmer can already click a broken update: ship
+the next version, whose PR publishes its images first.
 
-**Then confirm the tag reached `origin` and points where you think it does.** The
-images and the tag can disagree: [step 2.5](#step-25--ci-tags-the-release-before-any-image-is-pushed--automated)
-pushes the tag first, so a failed build leaves the tag present and the images
-absent. Checking only the images would miss that, and checking only the tag would
-miss the reverse.
+**Then confirm the tag reached `origin` and points where you think it does.** The images come
+first and the tag second, so the images can be there without the tag.
 
 ```bash
 git ls-remote --tags origin "refs/tags/vX.Y.Z"     # the tag exists on origin
 git fetch origin --tags && git rev-list -n1 vX.Y.Z # ...and points at the merge commit
 ```
-
-If the tag is present but a build failed, use the delete-and-re-run in step 2.5
-rather than leaving a tag that names an uninstallable version.
 
 ### Step 4 — App-store clone refreshes from `main` · AUTOMATED
 
@@ -352,7 +305,7 @@ that is the observation this step is still missing.
 
 `umbreld` compares the manifest version in the store clone against the installed
 version and surfaces an Update button. This is version-string comparison only — it
-knows nothing about whether the images exist. Hence step 3a.
+knows nothing about whether the images exist. Hence step 2.5.
 
 ### Step 6 — Farmer clicks Update · MANUAL (not you)
 
@@ -486,7 +439,7 @@ git show origin/develop:bitcorn-lightning-node/umbrel-app.yml | grep '^version:'
 
 When they match, merging `develop` → `main` as-is **fires the build on the existing
 version string** `X.Y.Z`. **Since `ce0080d` (2026-08-12) that build no longer
-republishes — it red-builds:** Step 2.5's assert refuses because `vX.Y.Z` already
+republishes — it red-builds:** Step 3's assert refuses because `vX.Y.Z` already
 exists, and nothing is pushed. What follows is the damage that ordering caused
 before the assert existed, and it is still exactly what a same-tag republish does
 when someone deletes the tag to force one deliberately. The damage is quiet:
@@ -502,16 +455,16 @@ the overwritten tag cannot be recovered — the previous `X.Y.Z` images are gone
 from that tag.
 
 **Two gates now catch this, and neither existed when it happened.**
-[Step 2.5](#step-25--ci-tags-the-release-before-any-image-is-pushed--automated)
-refuses to publish when `vX.Y.Z` already exists, and `pr-checks.yml`'s
+[Step 3](#step-3--ci-tags-the-release--automated)
+refuses to release when `vX.Y.Z` already exists, and `pr-checks.yml`'s
 `Version bumped` job fails a PR to `main` that changes `app/api`/`app/web` without
 a bump. Note the residual gap rather than trusting them completely: that PR check
 diffs `app/api` and `app/web` **only**, so a merge touching just `app/loopd/**`,
 `umbrel-app.yml`, or `docker-publish.yml` fires the workflow without that check
 objecting — those paths are in the publish filter but outside the check's diff.
-Step 2.5 is what covers all three: with the version unchanged its tag already
+Step 3 is what covers all three: with the version unchanged its tag already
 exists, so the assert refuses and **nothing is published**. The two gates
-genuinely disagree about what counts as a release, and Step 2.5 is the one that
+genuinely disagree about what counts as a release, and Step 3 is the one that
 decides whether anything ships.
 
 ### THE FIX — required ordering, not a suggestion
@@ -524,13 +477,14 @@ decides whether anything ships.
 3. Merge
 ```
 
-The merge then arrives already bumped. CI fires once, on the new version string,
-publishing new tags and overwriting nothing. `umbreld` sees a higher version and
-offers the update normally.
+The PR then publishes the new version's images, overwriting nothing, and the merge waits for
+them. **Merge nothing into `develop` while the release PR is open:** `develop` is its head, so
+an app change there needs another bump (step 2.5). `umbreld` sees a higher version and offers
+the update normally.
 
 Doing it the other way — merge first, bump second — means **two** builds: one on
 the unchanged version string, and one that publishes the new version. Since
-`ce0080d` the first fails at Step 2.5's assert and publishes nothing, so the cost
+`ce0080d` the first fails at Step 3's assert and publishes nothing, so the cost
 is a red build and a blocked release rather than an overwritten tag. That is a
 failed release someone still has to notice and unpick; the required ordering
 avoids it entirely.
@@ -556,35 +510,16 @@ Do not read "Worker code merged to main" as "Worker change shipped". See
 rather than counting from memory.
 **Drift causes:** `umbreld` offers version X.Y.Z but compose pins the old tags, so
 farmers "update" to a new version number running the previous code. Nothing errors.
-⚠ **CI checks only the `api` and `web` tags.** A stale `loopd` pin passes every
-gate and ships silently — that one is on this step alone.
+`Version triplet agrees` and the image gate refuse a PR where they differ.
 
 ### Bumping only the compose file triggers no build
-`bitcorn-lightning-node/docker-compose.yml` is **not** in CI's `paths:` filter.
-**Prevents:** a release where you bumped the pins, saw no image published, and
-concluded the build was broken — when in fact the workflow correctly never fired.
-`umbrel-app.yml` must be in the same commit to trigger the build. Note the PR gate
-still runs on such a PR, so green checks are **not** evidence that a build fired —
-only GHCR is (step 3a).
+`bitcorn-lightning-node/docker-compose.yml` is not in the push `paths:` filter, and a PR where
+it disagrees with `umbrel-app.yml` is refused. Bump both in one commit.
 
 ### `latest` is not a pointer to the current release
-`latest` is re-pointed by **any** push to `main` whose changed files match one of
-CI's `paths:` entries — not only releases; print that filter per
-[step 3](#step-3--ci-builds-and-pushes-the-images--automated). A `main` merge
-touching only `docs/` or `bitcorn-lightning-node/docker-compose.yml` doesn't fire
-the workflow at all, so `latest` is unchanged by those. But a non-release code
-merge to a filtered path — `app/api/**`, `app/web/**`, `app/loopd/**` — does move it.
-
-The workflow also carries `workflow_dispatch:`, which adds a second way in:
-**a manual dispatch re-points `latest` from whatever ref it is dispatched on.**
-No `paths:` filter applies to a dispatch, and no build job pins `ref:` on
-checkout, so the ref chosen in the Run-workflow UI is what gets built and
-tagged — it need not be `main`.
-
-Nothing consumes `latest` — compose pins exact versions — so this is currently
-harmless. **Prevents:** someone using `latest` to identify or deploy "the current
-release". It is "the most recent published build, from whichever ref
-produced it", which is a different thing.
+The `release` job re-points `latest` once per release, after the merge, so it lags the version
+tag. Nothing consumes it: compose pins exact versions. A manual `workflow_dispatch` builds
+nothing; on `main` it does what the push does, on any other ref it only runs the checks.
 
 ### A new member-facing route goes in two lists
 A route that members' nodes call on the treasury arrives through its public tunnel,
@@ -628,11 +563,22 @@ The only reliable check is to read the container's environment directly:
 ```bash
 API=$(sudo docker ps --format '{{.Names}}' | grep -E 'bitcorn.*api')   # see step 9 note
 sudo docker exec "$API" sh -c \
-  'for v in DAYBREAK_EDITOR_SECRET BASE_CHAIN_ID BASE_RPC_URL TUNNEL_TOKEN; do
-     eval "val=\$$v"; [ -n "$val" ] && echo "$v: SET" || echo "$v: EMPTY"; done'
+  'for v in DAYBREAK_EDITOR_SECRET BASE_RPC_URL; do
+     eval "val=\$$v"; [ -n "$val" ] && echo "$v: SET" || echo "$v: EMPTY"; done
+   echo "BASE_CHAIN_ID: $BASE_CHAIN_ID"'
+```
+
+`TUNNEL_TOKEN` is set only on the `cloudflared` container, which runs only with
+`COMPOSE_PROFILES=tunnel` (the treasury). That image has no shell, so read it from outside:
+
+```bash
+sudo docker inspect bitcorn-tunnel --format '{{range .Config.Env}}{{println .}}{{end}}' \
+  | grep -q '^TUNNEL_TOKEN=.' && echo "TUNNEL_TOKEN: SET" || echo "TUNNEL_TOKEN: EMPTY"
 ```
 
 Any `EMPTY` for a var the operator set in `.env` means `exports.sh` didn't load.
+`BASE_CHAIN_ID` is always set, because compose defaults it to `8453`, so that it is set proves
+nothing: check that the number is the one you meant.
 
 Per-variable symptoms, ordered loudest to quietest — the quiet end is why the
 direct check matters:
@@ -642,7 +588,7 @@ direct check matters:
 | `TUNNEL_TOKEN` | **Loud** — `cloudflared` can't connect; visible in `docker logs` |
 | `BASE_RPC_URL` | Noticeable — SIWE smart-wallet verification throws "BASE_RPC_URL is not configured" |
 | `DAYBREAK_EDITOR_SECRET` | Quiet — treasury only: the Daybreak Editor page can't load (proxies return 503 `editor_not_configured`); members' Daybreak is unaffected. **EMPTY is correct on a member node** — the compose line ships to every node, and the value must never be set there |
-| `BASE_CHAIN_ID` | **Silent and dangerous** — `config/env.ts` falls back to `84532` (Sepolia) for empty/garbage. On a mainnet node this is wrong-chain SIWE with no error at all |
+| `BASE_CHAIN_ID` | Never blank — compose supplies `8453`. A garbage override in `.env` is **silent and dangerous**: `config/env.ts` falls back to `84532` (Sepolia), which on a mainnet node is the wrong chain for wallet sign-in |
 | `BITCOIN_NETWORK` | None — compose supplies a `mainnet` default |
 
 So: **no good aggregate detection exists**, and the most dangerous variable is the
@@ -650,11 +596,8 @@ one with no symptom. Run the direct check as part of post-release verification
 rather than waiting for a report.
 
 ### Install fails, flipping back to "Install" at 0%
-Images don't exist on ghcr.io yet. Prevented by step 3a.
-```bash
-gh run list                      # find the failed build
-gh run rerun <run-id> --failed
-```
+An image of that version is missing from ghcr.io. Step 2.5's gate prevents it. If it happens,
+find which one with step 3a, and ship the next version.
 
 ### Install reaches ~50% then resets
 Port conflict.
@@ -665,7 +608,8 @@ sudo docker rm -f <conflicting-container>
 Then retry the install.
 
 ### Half-installed after an early user click
-The farmer clicked Update before the images finished building.
+The farmer clicked Update before the images existed: a release up to v1.18.53, or a merge made
+without the gate. Once they exist:
 ```bash
 sudo docker pull ghcr.io/ethancail/bitcorn-lightning-application/api:X.Y.Z
 sudo docker pull ghcr.io/ethancail/bitcorn-lightning-application/web:X.Y.Z
@@ -678,7 +622,12 @@ back running the previous release's Loop daemon against the current release's
 api — with nothing on the node reporting the mismatch.
 
 ### Hotfix under the same tag
-`umbreld` won't detect image changes for an unchanged tag. Force-pull **every**
+**To build it:** CI never replaces a published version, so remove the old one first. Delete the
+git tag (`git push origin :refs/tags/vX.Y.Z`) and the `X.Y.Z` version of the `api`, `web` and
+`loopd` packages on GitHub, then open the PR into `main` with the `allow-same-tag-republish`
+label. Until its builds finish a fresh install of `X.Y.Z` fails, and the old images are gone.
+
+**To load it on a node:** `umbreld` won't detect image changes for an unchanged tag. Force-pull **every**
 Bitcorn image, then restart — the same commands as
 [Half-installed](#half-installed-after-an-early-user-click) above, one pull per
 image the compose file pins. **Prefer a version bump** — a same-tag hotfix leaves
@@ -805,7 +754,7 @@ being untested.
 ## What this doc does NOT cover
 
 ### The Cloudflare Worker is a separate artifact — decoupled in BOTH directions
-`cloudflare-worker/` is deployed by hand with `wrangler deploy`. It has **no deploy
+`cloudflare-worker/` is deployed by hand with `npm run deploy`. It has **no deploy
 CI, no version number, and no coupling to the app release cycle.**
 
 "No *deploy* CI" is the precise claim, and the qualifier is load-bearing: Worker
@@ -816,14 +765,16 @@ that section's query, not from here.
 
 - **A Worker change does not reach nodes via an app release.** Merging
   `cloudflare-worker/**` to `main` ships nothing — that path is not in CI's `paths:`
-  filter, so no build even runs. Someone must run `wrangler deploy`.
-- **And the reverse:** the deployed Worker can be — and currently is — *ahead of*
-  `main`, because hand-deploys don't wait for merges. `main` is not a record of what
+  filter, so no build even runs. Someone must run `npm run deploy` there.
+- **And the reverse:** the deployed Worker can be *ahead of* `main`, because a direct
+  `wrangler deploy` doesn't wait for merges. `main` is not a record of what
   the Worker is running.
 
-⚠ `wrangler deploy` ships the **working tree**, not a committed ref. Check
-`git status` before running it. That mechanism is how unreleased code reached
-production on 2026-07-16. Worker *configuration* is set with `wrangler secret put`,
+⚠ `wrangler deploy` ships the **working tree**, not a committed ref. That mechanism is
+how unreleased code reached production on 2026-07-16. So `npm run deploy`
+(`cloudflare-worker/scripts/deploy.mjs`) refuses unless the tree is clean, HEAD is
+`origin/main`, and the Worker's typecheck and tests pass. Typing `wrangler deploy`
+directly skips that check, and nothing stops it. Worker *configuration* is set with `wrangler secret put`,
 which needs no deploy — keep it that way so deploy day never requires one.
 
 **One ordering does connect them:** the in-app update notice (below) needs the
@@ -837,11 +788,9 @@ From the release that carries it (app-update-notice B2), every node shows its
 version on Settings, and a member's dashboard says "A newer BitCorn Lightning is
 available" when one is out. "Out" means the Worker's `/app-release` reports it: the
 `version:` line of `bitcorn-lightning-node/umbrel-app.yml` on `main`, once the Worker
-has seen it there for **2 hours**. The hold exists because Step 2.5 tags the release
-before Step 3 builds the images: a red build leaves `main` naming a version with no
-images, and a member sent to it fails at 0%. Step 3a's check fits inside the hold;
-if a build is red, fix it (or revert the bump on `main`) within those 2 hours, or
-the notice starts sending members to the missing images. The hold counts from the
+has seen it there for **2 hours**. The hold was added when
+the images were built after the merge. They now exist before it (step 2.5), so the hold is
+time to revert the bump on `main` if a release turns out bad. The hold counts from the
 Worker's first read that saw the version, never from the merge, so it is never
 shorter than 2 hours. The Worker reads `main` at most every 30 min, and only when a
 node asks; each node asks every 12 h. So a member sees the notice no sooner than 2
@@ -861,15 +810,14 @@ stale.
 
 ### No test gate runs on the RELEASE path — the PR gate is a different thing
 State this plainly to yourself before every merge: **`docker-publish.yml` runs no
-tests.** It builds and pushes; it does not invoke `vitest`, `tsc`, or any check
+tests.** On the PR it builds and pushes; it does not invoke `vitest`, `tsc`, or any check
 (re-verified 2026-08-04: `grep -niE "vitest|tsc|npm test"` over it returns nothing).
 A green merge and a green build mean the images compiled, nothing more.
 
 ⚠ **This section used to be titled "No test gate runs in CI." That is no longer
 true.** `.github/workflows/pr-checks.yml` exists on both `main` and `develop` and
 runs on pull requests. The narrower claim above still holds, and it is the one that
-matters here: **a PR gate is not a release gate.** Nothing re-checks anything
-between the merge and the image publish.
+matters here: **a PR gate is not a release gate.** The images publish while the tests run.
 
 **Money, subscription, rail and tier changes need the Polar regtest gate before
 merge.** No CI job runs it. The procedure is in
@@ -978,8 +926,8 @@ was a different mechanism each time:
   TS2307 per file plus a knock-on TS7006. An audit scoped to what a job *measures*
   can miss what its environment *provides*.
 
-None of it blocks a release — `docker-publish.yml` runs no tests, and nothing
-re-checks between the merge and the publish. It does now block a *merge*, per the
+None of it stops the images publishing — `docker-publish.yml` runs no tests. It does block the
+*merge*, which is what shows them to nodes, per the
 branch-protection note above; confirm with the two `gh api` commands there rather
 than from this sentence.
 

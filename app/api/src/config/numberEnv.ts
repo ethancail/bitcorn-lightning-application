@@ -9,6 +9,7 @@
 // compose's ${VAR:-} interpolation yields — gave 0, which refused every swap.
 // So anything outside a site's grammar or range falls back to the default,
 // with one warning. Never NaN, Infinity, or a value outside the range.
+// The Auto-Buy limits differ: a bad value is rejected, not defaulted (limitEnv).
 //
 //   unset, or empty after trimming → the default, silently
 //   in the grammar and the range   → that number
@@ -71,6 +72,47 @@ export function numberEnv(
     `[env] ${name}=${JSON.stringify(raw)} is not ${describeRule(rule)}; using the default ${defaultValue}`,
   );
   return defaultValue;
+}
+
+/**
+ * An Auto-Buy limit, above 0 (code-audit-2 F47, rulings 2026-11-16 and
+ * 2026-11-17). Unset or empty after trimming gives the default, as above. A
+ * bad value is REJECTED instead of defaulted: null, with one error line, and
+ * autoBuy/caps.ts then buys nothing until it is fixed. Never "unlimited".
+ */
+export function limitEnv(
+  name: string,
+  defaultValue: number,
+  { integer }: { integer: boolean },
+  raw: string | undefined = process.env[name],
+): number | null {
+  const rule: NumberEnvRule = { integer, min: 0, minExclusive: true };
+  const text = raw?.trim() ?? "";
+  if (text === "") return defaultValue;
+  const n = grammar(rule).test(text) ? Number(text) : NaN;
+  if (inRange(n, rule)) return n;
+  console.error(
+    `[env] ${name}=${JSON.stringify(raw)} is not ${describeRule(rule)}; Auto-Buy will not buy until it is corrected or removed`,
+  );
+  return null;
+}
+
+/**
+ * A limit that is always on. Unset or empty gives the default. A whole number
+ * ≥ 0 is the limit, and 0 lets nothing through. A bad value gives 0, with one
+ * error line, not the default: someone meant to change the limit, and the
+ * default may be more than they meant to allow. No value means "off".
+ */
+export function closedLimitEnv(name: string, defaultValue: number, raw: string | undefined = process.env[name]): number {
+  const rule: NumberEnvRule = { integer: true, min: 0 };
+  const text = raw?.trim() ?? "";
+  if (text === "") return defaultValue;
+  const n = grammar(rule).test(text) ? Number(text) : NaN;
+  if (inRange(n, rule)) return n;
+  console.error(
+    `[env] ${name}=${JSON.stringify(raw)} is not ${describeRule(rule)}; using 0, which lets nothing through, until it is corrected or removed`,
+  );
+  return 0;
 }
 
 /** A positive whole number (≥ 1): limits, caps, counts, expiries. */

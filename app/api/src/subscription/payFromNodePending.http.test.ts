@@ -17,7 +17,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pending-db-"));
 process.env.DB_DIR = TMP_DB;
@@ -107,7 +107,7 @@ function seedMarker(m: {
 const activeCount = () =>
   (db.prepare("SELECT COUNT(*) AS n FROM subscription_send_marker WHERE cleared_at IS NULL").get() as { n: number }).n;
 
-let fetchSpy: ReturnType<typeof vi.spyOn>;
+let fetchSpy: MockInstance<typeof fetch>;
 
 beforeAll(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});

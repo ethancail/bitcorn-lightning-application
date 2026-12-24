@@ -16,12 +16,14 @@ import os from "os";
 import path from "path";
 import crypto from "crypto";
 import type Database from "better-sqlite3";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV } from "../config/env";
 // Pure (no db import), so a static import is safe here.
 import { SwapRefusalError } from "./swapRefusal";
 
-process.env.DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-ceilings-test-"));
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-swap-ceilings-test-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 const stubs = vi.hoisted(() => ({
   quoteLoopOut: vi.fn(),
@@ -38,13 +40,22 @@ vi.mock("./loopProvider", () => ({
   initiateLoopOut: stubs.initiateLoopOut,
   initiateLoopIn: stubs.initiateLoopIn,
   recordSwapEvent: stubs.recordSwapEvent,
-  generateDestinationAddress: vi.fn(),
+  generateDestinationAddress: async () => "bc1qtreasuryownwallet",
 }));
 
 // The LND route-probe primitive. Everything above it — the three-step order,
 // the cap check and the refusal — runs for real.
 vi.mock("../lightning/lnd", () => ({
   probeLoopOutPaymentRoute: stubs.probeLoopOutPaymentRoute,
+  // A treasury swap's limits read the channels: one with ample room.
+  getLndChannels: async () => ({
+    channels: [{ id: "800000x1x0", is_active: true, capacity: 4_000_000, local_balance: 3_500_000 }],
+  }),
+}));
+
+vi.mock("../lightning/loop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/loop")>()),
+  listLoopSwaps: async () => [], // no other swap is running
 }));
 
 // The quote's swap_payment_dest, and the configured Loop server (the
@@ -80,6 +91,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Each treasury swap leaves its fees and a running swap behind; these tests
+  // are not about those limits (treasuryLoopOut.route.test.ts is).
+  db.prepare("DELETE FROM treasury_rebalance_costs").run();
+  db.prepare("DELETE FROM swap_requests").run();
   stubs.quoteLoopOut.mockResolvedValue({
     amount_sat: 250_000,
     swap_fee_sat: 835,

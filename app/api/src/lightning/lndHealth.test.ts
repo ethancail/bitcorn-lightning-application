@@ -137,7 +137,7 @@ const CONN_ECONNREFUSED = new Error("connect ECONNREFUSED 127.0.0.1:10009");
  * naive text order would classify it as `auth`. It is a file/connect problem.
  */
 const CONN_APP_OWN = new Error(
-  "LND files not available: missing TLS cert or readonly macaroon",
+  "LND files not available: missing TLS cert or admin macaroon",
 );
 
 /** Malformed / undecodable. */
@@ -285,7 +285,7 @@ describe("classifyLndError — connectivity", () => {
   // PRECEDENCE TRAP: lnd.ts:109's own message contains the word "macaroon", so
   // a naive text order classifies it as auth. The inequality against a GENUINE
   // macaroon-format error is the load-bearing half here.
-  it("classifies the app's own 'missing TLS cert or readonly macaroon' as connectivity, NOT auth", () => {
+  it("classifies the app's own 'missing TLS cert or admin macaroon' as connectivity, NOT auth", () => {
     expect(classifyLndError(CONN_APP_OWN)).toBe("connectivity");
     expect(classifyLndError(CONN_APP_OWN)).not.toBe("auth");
     expect(classifyLndError(CONN_APP_OWN)).not.toBe(

@@ -124,10 +124,6 @@ describe("every capital route the UI can reach sends a confirmation the server a
     ],
     ["swaps/loop-in", () => api.initiateSwapLoopIn({ swap_request_id: "swap-def", ...LI_CEILINGS })],
     ["admin/swaps/loop-out", () => api.adminLoopOut({ swap_request_id: "swap-ghi", ...LO_CEILINGS })],
-    [
-      "admin/swaps/loop-out + dest",
-      () => api.adminLoopOut({ swap_request_id: "swap-ghi", destination_address: "bc1qadmin", ...LO_CEILINGS }),
-    ],
   ];
 
   for (const [label, run] of CALLS) {

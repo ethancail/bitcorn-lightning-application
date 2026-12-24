@@ -22,16 +22,18 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // index.ts transitively imports ./db, which opens SQLite at its own module
 // scope. Point it at a scratch dir, same as index.boot.test.ts.
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-probe-route-db-"));
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;
 
 // An EMPTY lnd dir: tls.cert and admin.macaroon are both absent, so the probe
 // reports files_absent without reaching for a client or a socket.
 const TMP_LND = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-probe-route-lnd-"));
+afterAll(() => fs.rmSync(TMP_LND, { recursive: true, force: true }));
 process.env.LND_DIR = TMP_LND;
 
 // node_role is what the branch's guard reads. Mocked so each case can set the

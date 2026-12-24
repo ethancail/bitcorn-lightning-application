@@ -79,7 +79,7 @@ import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
-import { getCoinbaseSessionToken } from "./api/coinbase-onramp";
+import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
@@ -174,7 +174,6 @@ import {
 import { backfillExistingMembers } from "./subscription/backfill";
 import { getSubscriptionPolicy } from "./subscription/policy";
 import { scanSubscriptionDeposits } from "./subscription/detector";
-import { assertTier2RoutingAllowed } from "./subscription/tier2Gate";
 import { startTier3Scheduler } from "./subscription/tier3Scheduler";
 import { startAutoPayScheduler } from "./subscription/autoPayScheduler";
 import {
@@ -241,6 +240,7 @@ import {
   CONFIRMATION_HEADER,
   classifyMutation,
   findConfirmedRoute,
+  findRefusedField,
   verifyConfirmation,
 } from "./utils/action-confirmation";
 import { readRawBody, withReplayableBody } from "./utils/request-replay";
@@ -332,7 +332,7 @@ export function bootSideEffects(): void {
       syncLndState()
         .then(() => scanSubscriptionDeposits())
         .catch(err =>
-          console.warn("[lnd] periodic sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "")
+          console.warn("[lnd] periodic sync failed:", lndFaultDetail(err))
         );
       // Drive-mode P3 (R40(8)): a read-only fee-estimate sample for "calm",
       // at most one per 10 minutes (transfers/feeSamples.ts). Off the sync
@@ -599,6 +599,13 @@ export async function handleRequest(
     }
   }
 
+  const refusedField = findRefusedField(route, parsedBody);
+  if (refusedField) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(refusedField));
+    return;
+  }
+
   const verdictC = verifyConfirmation(route, { url, body: parsedBody }, req.headers[CONFIRMATION_HEADER]);
   if (!verdictC.ok) {
     res.writeHead(verdictC.status, { "Content-Type": "application/json" });
@@ -739,33 +746,9 @@ async function dispatchRequest(
     return;
   }
 
-  // Public — accessible to both treasury and member nodes.
-  // No role gate: both roles need on-chain funding capability.
-  if (req.method === "GET" && req.url === "/api/coinbase/onramp-url") {
-    try {
-      if (!ENV.coinbaseAppId || !ENV.coinbaseWorkerUrl) {
-        res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "coinbase_not_configured" }));
-        return;
-      }
-      const { address } = await createLndChainAddress();
-
-      const sessionToken = await getCoinbaseSessionToken(address);
-      const url =
-        `https://pay.coinbase.com/buy/select-asset` +
-        `?appId=${encodeURIComponent(ENV.coinbaseAppId)}` +
-        `&sessionToken=${encodeURIComponent(sessionToken)}`;
-
-      // Not persisted (code-audit-2 S7): the URL carries the session token and
-      // coinbase_onramp_sessions had no reader. The table stays (migration 019).
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ url, wallet_address: address }));
-    } catch (err) {
-      console.error("[coinbase onramp]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "failed_to_generate_onramp_url" }));
-    }
-    return;
+  // Both roles, no role gate: treasury and members alike fund on-chain.
+  if (req.method === "POST" && req.url === "/api/coinbase/onramp-session") {
+    return handleBitcoinOnrampSession(req, res);
   }
 
   // ── Subscription rail (Stage 2: detection) ─────────────────────────
@@ -839,23 +822,14 @@ async function dispatchRequest(
           verified,
         );
         const result = await issueTokenForPubkey(verified.verified_pubkey);
-        if (result.kind === "minted") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(
-            nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
-          ));
-        } else {
-          // 402 per spec §6.3 for worker_lapsed / routing_lapsed /
-          // close_due / no_subscription_row. Body carries paid_through
-          // + deposit_address so the member UI can render a uniform
-          // "your subscription needs attention" panel.
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "subscription_not_eligible", ...result.denial }));
-        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(
+          nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
+        ));
       } catch (err: any) {
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "token_issuance_failed" }));
+        res.end(JSON.stringify({ error: "token_issuance_failed" }));
       }
     });
     return;
@@ -1089,7 +1063,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] status read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "status_read_failed" }));
+      res.end(JSON.stringify({ error: "status_read_failed" }));
     }
     return;
   }
@@ -1216,7 +1190,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "payments_read_failed" }));
+      res.end(JSON.stringify({ error: "payments_read_failed" }));
     }
     return;
   }
@@ -3136,15 +3110,6 @@ async function dispatchRequest(
           } catch (err: any) {
             console.error("PAY ERROR:", err);
 
-            // Tier 2 routing-gate denial → HTTP 402 with structured body
-            // per spec §5.2. Don't persist as a failed payment because
-            // no LND attempt was made.
-            if (err?.name === "Tier2Denied") {
-              res.writeHead(402, { "Content-Type": "application/json" });
-              res.end(JSON.stringify(err.body));
-              return;
-            }
-
             // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
             // stream broke mid-payment, so the HTLC may still settle. Recorded
             // as 'unknown', not 'failed': the attempt still counts toward the
@@ -3614,15 +3579,25 @@ async function dispatchRequest(
         description: string; recommended_channel_size_sat: number; advanced: boolean;
       }>;
 
-      // Enrich with local LND state
-      const [lndPeers, lndChannels] = await Promise.all([
-        getLndPeers().then((p) => p.peers ?? []).catch(() => []),
-        getLndChannels().then((c) => c.channels ?? []).catch(() => []),
-      ]);
+      // Enrich with local LND state. A failed read is a 503, never an empty
+      // list: "no channel here" for a peer that has one invites a second open.
+      let lndPeers: any[];
+      let lndChannels: any[];
+      try {
+        [lndPeers, lndChannels] = await Promise.all([
+          getLndPeers().then((p) => p.peers ?? []),
+          getLndChannels().then((c) => c.channels ?? []),
+        ]);
+      } catch (err: any) {
+        console.warn("[recommended-peers] LND read failed:", lndFaultDetail(err));
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "lnd_unavailable" }));
+        return;
+      }
 
-      const connectedPubkeys = new Set((lndPeers as any[]).map((p: any) => p.public_key));
+      const connectedPubkeys = new Set(lndPeers.map((p) => p.public_key));
       const channelsByPeer = new Map<string, any[]>();
-      for (const ch of lndChannels as any[]) {
+      for (const ch of lndChannels) {
         const pk = ch.partner_public_key;
         if (!channelsByPeer.has(pk)) channelsByPeer.set(pk, []);
         channelsByPeer.get(pk)!.push(ch);
@@ -3795,13 +3770,6 @@ async function dispatchRequest(
         res.writeHead(result.ok ? 200 : result.outcome === "unknown" ? 202 : 402, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (err: any) {
-        // Tier 2 routing-gate denial → HTTP 402 with structured body
-        // per spec §5.2.
-        if (err?.name === "Tier2Denied") {
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(err.body));
-          return;
-        }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
         // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
@@ -3823,17 +3791,6 @@ async function dispatchRequest(
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
       try {
-        // Tier 2 gate: invoice-generation routes that mint invoices
-        // routed through the treasury are gated alongside payInvoice
-        // per spec §5.2 ("the same check applies").
-        try { assertTier2RoutingAllowed(); } catch (err: any) {
-          if (err?.name === "Tier2Denied") {
-            res.writeHead(402, { "Content-Type": "application/json" });
-            res.end(JSON.stringify(err.body));
-            return;
-          }
-          throw err;
-        }
         const { amount_sats, memo } = JSON.parse(body || "{}");
         if (!amount_sats || amount_sats <= 0) {
           res.writeHead(400, { "Content-Type": "application/json" });
@@ -3962,7 +3919,9 @@ async function dispatchRequest(
       try {
         const { peers } = await getLndPeers();
         livePeerPubkeys = (peers ?? []).map((p: any) => p.public_key as string);
-      } catch {}
+      } catch (err) {
+        console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
+      }
 
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
@@ -4038,7 +3997,7 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "pubkey is required" }));
           return;
         }
-        if (!name || typeof name !== "string") {
+        if (typeof name !== "string" || !name.trim()) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "name is required" }));
           return;
@@ -4112,8 +4071,13 @@ async function dispatchRequest(
         const params: any[] = [];
 
         if (parsed.name !== undefined) {
+          if (typeof parsed.name !== "string" || !parsed.name.trim()) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "name is required" }));
+            return;
+          }
           sets.push("name = ?");
-          params.push(parsed.name);
+          params.push(parsed.name.trim());
         }
         if (parsed.notes !== undefined) {
           sets.push("notes = ?");
@@ -5016,11 +4980,8 @@ async function dispatchRequest(
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
           // F-E: the auto-pause threshold the web names (env-driven); null
-          // when it is not configured (unset or <= 0 reads as no threshold).
-          failure_pause_threshold:
-            Number.isFinite(ENV.autoBuyFailurePauseThreshold) && ENV.autoBuyFailurePauseThreshold > 0
-              ? ENV.autoBuyFailurePauseThreshold
-              : null,
+          // when its value was rejected (F47): Auto-Buy is then paused.
+          failure_pause_threshold: ENV.autoBuyFailurePauseThreshold,
           // F-G: a buy's outcome is unknown and is being looked up.
           buy_outcome_unknown: hasHeldBuy(db),
           paused_reason: cfg.paused_reason,
