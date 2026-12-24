@@ -173,9 +173,11 @@ button, input, select, textarea { font-variant-numeric: tabular-nums; }
   :root { --chrome-bg: var(--bg-1); }
 }
 
+/* The sidebar grows with the text size (15rem is 315px at 150%), so its labels
+   stay on one line. Under 768px it is a 260px drawer, which fits them all. */
 .app-shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: max(220px, 15rem) minmax(0, 1fr);
   grid-template-rows: 56px minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
