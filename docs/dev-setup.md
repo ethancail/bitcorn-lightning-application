@@ -540,6 +540,7 @@ To wait for a slot's API, probe only routes with no side effects. A probe that m
 - **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
 - **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
 - **NEVER — `POST /api/coinbase/onramp-session`:** mints a new address on every call and asks the Worker for a session token (`handleBitcoinOnrampSession` in `app/api/src/api/coinbase-onramp.ts`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
+- **NEVER, on a member's API — `GET /api/subscription/status`, `GET /api/subscription/pay-from-node/quote` and `GET /api/profile/auto-pay`:** each fetches the treasury's status and, when it verifies and the node has no deposit-address pin yet, writes the first one (`ensurePin` in `app/api/src/subscription/depositAddressPin.ts`, called from `memberStatusClient.ts` and `payFromNode.ts`). That fixes the address the node will pay. The auto-pay scheduler's tick writes it the same way with no probe at all, so a gate about the first pin reads `subscription_deposit_address_pin` before it starts the member's API.
 
 ### Auto-Buy in a gate
 
