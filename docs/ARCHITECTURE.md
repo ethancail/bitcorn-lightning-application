@@ -52,6 +52,10 @@ The sync loop:
 8. Asks LND for each pending receive no `payments_inbound` row matches (`reconcilePendingReceives`, `getInvoice`): a settled invoice gets its `payments_inbound` row (step 5 reads only LND's 100 newest invoices), a cancelled one (LND cancels at expiry) marks the row `expired`; then auto-settles inbound network payments by matching against `payments_inbound`
 9. Settles pending sends against LND's own record (`reconcilePendingSends`, `getPayment`): a payment whose stream broke, or whose API process restarted mid-payment. Rows a payment call in this process is still paying are skipped
 
+## Member Public Alias
+
+A member's public Lightning alias is set while LND runs, not in `lnd.conf`: `updateNodeAlias` (`src/lightning/lnd.ts`) calls ln-service's `updateAlias`, which needs an LND built with the `peersrpc` tag. LND forgets it at restart, so the alias is stored in `member_profile` and `reassertMemberAlias` (`src/index.ts`) applies it again when the API starts. It tries once per start; after a failure the next start, or saving the alias again, retries. An LND restart without an API restart therefore leaves the alias unapplied until then. The treasury's own alias comes from Umbrel/`lnd.conf`, and app code never touches it.
+
 ## Three-Layer Pattern
 
 1. `src/lightning/` — LND gRPC integration via `ln-service`
@@ -72,7 +76,7 @@ Do not reuse ports 3001 or 3009. Do not expose port 3109 via Umbrel app-proxy. *
 
 SQLite at `data/db/bitcorn.sqlite` (mounted at `/data` inside the API container; on Umbrel host: `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/bitcorn.sqlite`). Migrations run automatically on API startup. Migrations must be idempotent. Never mutate schema manually.
 
-`sqlite3` is not installed in the API Docker image — to query the DB directly, use `sudo sqlite3` on the Umbrel host (the `data/db/` directory is owned by root).
+To query the live DB, use the read-only command in `docs/DATABASE.md` § Querying the DB on Umbrel. `sqlite3` is on neither the host nor the API image.
 
 See `docs/DATABASE.md` for the full migration and table list.
 

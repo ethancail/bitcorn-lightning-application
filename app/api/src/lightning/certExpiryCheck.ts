@@ -70,7 +70,7 @@ export function maybeCheckCertExpiry(nowMs: number): CertCheckOutcome {
 
   const inspection = readLocalCertExpiry(nowMs);
   const level = certExpiryLevel(inspection);
-  const message = certExpiryMessage(inspection, nowMs);
+  const message = certExpiryMessage(inspection);
 
   if (message) {
     // One greppable prefix, and the level in the line so `expired` and

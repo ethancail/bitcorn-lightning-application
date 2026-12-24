@@ -259,7 +259,7 @@ export default function RefillChannel() {
         const [stats, balances, histResp, liquidity] = await Promise.all([
           api.getMemberStats().catch(() => null),
           api.getNodeBalances().catch(() => null),
-          api.getSwapHistory(5).catch(() => ({ swaps: [] as SwapRequest[] })),
+          api.getSwapHistory(1, "top-ups", true).catch(() => ({ swaps: [] as SwapRequest[] })),
           api.getMemberLiquidityStatus().catch(() => null),
         ]);
         setAdvisor(liquidity);
@@ -303,8 +303,8 @@ export default function RefillChannel() {
   function loadHistory() {
     setHistoryLoading(true);
     api
-      .getSwapHistory(10)
-      .then((r) => { setHistory(r.swaps.filter((s) => s.swap_type === "loop_in")); setHistoryError(null); })
+      .getSwapHistory(10, "top-ups")
+      .then((r) => { setHistory(r.swaps); setHistoryError(null); })
       // U24 H4: keep last-good rows on failure — never clear to [] (which
       // rendered as "No top ups yet" while a swap could be in flight).
       .catch((e: any) => setHistoryError(e?.detail ?? e?.message ?? "fetch failed"))
@@ -399,10 +399,12 @@ export default function RefillChannel() {
       setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
-      const msg = e.message ?? "";
-      if (msg.includes("loop_unavailable")) {
+      // The policy check's refusals share one error, policy_violation, and name
+      // the cause in the body's `code`. Only a missing route is the treasury's.
+      const cause = e.code === "policy_violation" ? e.body?.code : e.code;
+      if (cause === "loop_unavailable") {
         setWarning("Loop service is temporarily unavailable. Try again in a few minutes.");
-      } else if (msg.includes("route_unavailable") || e.status === 503) {
+      } else if (cause === "route_unavailable") {
         setWarning(`Treasury has no inbound capacity for ${amount.toLocaleString()} sats right now. Try a smaller amount or check back shortly.`);
       } else {
         setError(memberSwapErrorText(e, "Failed to get quote"));

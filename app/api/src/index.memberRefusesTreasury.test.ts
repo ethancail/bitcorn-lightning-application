@@ -87,7 +87,7 @@ function treasuryRoutes(): Array<{ method: string; url: string }> {
 const ROUTES = treasuryRoutes();
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
-let setRole: (role: string) => void;
+let setRole: (role: string, membership?: string) => void;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -96,11 +96,11 @@ beforeAll(async () => {
   const { runMigrations } = await import("./db/migrate");
   runMigrations();
   const { db } = await import("./db");
-  setRole = (role) =>
+  setRole = (role, membership = "unknown") =>
     db.prepare(
-      `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at)
-       VALUES (1, '02membernodewalk', 'regtest', ?, 0)`,
-    ).run(role);
+      `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, membership_status, updated_at)
+       VALUES (1, '02membernodewalk', 'regtest', ?, ?, 0)`,
+    ).run(role, membership);
 });
 
 function call(method: string, url: string): Promise<number> {
@@ -142,5 +142,21 @@ describe("a member node refuses every treasury route", () => {
   it("the same harness on the treasury role gets past the role check (permit)", async () => {
     setRole("treasury");
     expect(await call("GET", "/api/admin/subscription/first-run-status")).toBe(200);
+  });
+});
+
+// Catches: the membership refusal reaching the member as a server fault (500),
+// because the dispatcher matches the error's words and missed these two routes.
+describe("Loop In on a node that is not an active member", () => {
+  const LOOP_IN = ["/api/swaps/loop-in/quote", "/api/swaps/loop-in"];
+
+  it("answers 403 on the quote and on execute (refuse)", async () => {
+    setRole("node", "unsynced");
+    for (const url of LOOP_IN) expect(await call("POST", url), url).toBe(403);
+  });
+
+  it("an active member gets past the check, to the empty body's own 400 (permit)", async () => {
+    setRole("node", "active_member");
+    for (const url of LOOP_IN) expect(await call("POST", url), url).toBe(400);
   });
 });

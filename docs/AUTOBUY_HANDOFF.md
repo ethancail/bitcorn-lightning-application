@@ -49,7 +49,7 @@ Four patches in a row fixed the Umbrel lifecycle. If you see any of these regres
 - **Operator `.env` goes in** `app-data/bitcorn-lightning-node/.env` (gitignored, survives app updates, wiped only on uninstall). The `exports.sh` sources it.
 - **Umbrel invokes docker compose from OUTSIDE the app dir** — that's why env_file paths can't be relative. The `exports.sh` approach sidesteps this.
 - **App-script env vars** that umbreld injects when running `/opt/umbreld/source/modules/apps/legacy-compat/app-script`: `SCRIPT_UMBREL_ROOT`, `SCRIPT_APP_REPO_DIR`, `SCRIPT_DOCKER_FRAGMENTS`, `JWT_SECRET`, `BITCOIN_NETWORK`, `TOR_PROXY_IP` (10.21.21.11), `TOR_PROXY_PORT` (9050), `TOR_PASSWORD` (hardcoded in app-script.ts), `TOR_HASHED_PASSWORD` (hardcoded), `REMOTE_TOR_ACCESS`. The lightning app's `exports.sh` references Tor vars unconditionally — if any of these are missing when you manually invoke app-script, it dies silently with exit 1.
-- **Container name format**: newer docker compose uses dashes (`bitcorn-lightning-node-api-1`), older uses underscores (`bitcorn-lightning-node_api_1`). Our current deployment uses dashes.
+- **Container name format**: newer docker compose uses dashes (`bitcorn-lightning-node-api-1`), older uses underscores (`bitcorn-lightning-node_api_1`). Both live nodes used underscores on 2026-11-20. If a command says "No such container", read the name off `sudo docker ps`.
 
 ### 4. The user's terminal mangles long paste commands
 
@@ -198,7 +198,7 @@ The one thing not yet validated. Operator has to:
 
 **Operator bash for live-debug:**
 ```bash
-sudo docker logs -f bitcorn-lightning-node-api-1 | grep autobuy
+sudo docker logs -f bitcorn-lightning-node_api_1 | grep autobuy
 ```
 
 **Verify end-to-end:**
@@ -337,7 +337,7 @@ A: No. Industry standard is operator keeps USD in exchange wallet. We added a "r
 
 **Q: What if the operator's Execute Now fails?**
 A: Check in order:
-1. `sudo docker logs bitcorn-lightning-node-api-1 --tail 50 | grep autobuy` — see the actual error
+1. `sudo docker logs bitcorn-lightning-node_api_1 --tail 50 | grep autobuy` — see the actual error
 2. (Historical: this step checked `VALUATION_SUBMIT_HMAC`, which no longer exists.) A skipped run's `error_code` and the Auto-Buy alerts name the gate that stopped it: entitlement, spot price, tier, caps or funds
 3. `GET /api/autobuy/status` → `paused_reason` field tells you which safety rail tripped
 4. Coinbase.com → Settings → Activity → see if the order went through their side at all

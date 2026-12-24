@@ -90,7 +90,7 @@
      font-size in this file is written as one of these LITERAL values (not
      var()), so the parser guards (typeFloor, typeShrink, inputZoom) keep
      reading real sizes. rem is the 14px root × --text-scale. Outside the
-     steps: Daybreak's own scale, the allowlisted 0.5625rem, px chart ticks,
+     steps: Daybreak's own scale, px chart ticks,
      and the drive-mode radio-card / automatic-transfers blocks (left as
      built). */
   --t-xs:    0.75rem;
@@ -1877,11 +1877,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   border: 1px solid rgba(34, 197, 94, 0.3);
 }
 
-.payment-result.failed {
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-}
-
 .form-label {
   display: block;
   font-size: 0.8125rem;
@@ -1975,7 +1970,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 [data-theme="light"] .bolt11-text        { background: rgba(0,0,0,0.04); border-color: rgba(217,119,6,0.2); }
 [data-theme="light"] .payment-preview    { background: rgba(217,119,6,0.06); border-color: rgba(217,119,6,0.15); }
 [data-theme="light"] .payment-result.success { background: rgba(21,128,61,0.08); border-color: rgba(21,128,61,0.2); }
-[data-theme="light"] .payment-result.failed  { background: rgba(220,38,38,0.08); border-color: rgba(220,38,38,0.2); }
 
 /* Table row highlights */
 [data-theme="light"] .data-table tr.row-selected td       { background: rgba(217,119,6,0.08); }
@@ -2065,6 +2059,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .amount-hero .amount-figure { font-size: 2.25rem; line-height: 1.1; letter-spacing: -0.02em; }
 .amount-hero .amount-sub { font-size: 1.25rem; color: var(--text-2); }
 .amount-page-note { margin: 0; font-size: 0.8125rem; color: var(--text-2); }
+.dialog-card .amount-page-note { margin-top: 8px; }
 
 /* ─── Connect card (components/firstRun/ConnectToHub.tsx) ─────────
    Member-first-run-ui slice 2. ONE container (the panel): no nested

@@ -31,26 +31,32 @@ export default function Dashboard() {
   const [metrics, setMetrics] = useState<TreasuryMetrics | null>(null);
   const [alerts, setAlerts] = useState<TreasuryAlert[]>([]);
   const [loading, setLoading] = useState(true);
+  // True only while the last alerts, metrics and node reads all succeeded, with
+  // Lightning synced and a channel active. A failed read keeps the last figures
+  // on screen but clears this: an unread alert list is not an empty one.
+  const [knownUp, setKnownUp] = useState(false);
   const [balances, setBalances] = useState<NodeBalances | null>(null);
   const [balFresh, setBalFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
 
+  // Alerts, metrics and node state, now and every 60s.
   useEffect(() => {
-    Promise.allSettled([
-      api.getTreasuryMetrics(),
-      api.getAlerts(),
-    ]).then(([mR, aR]) => {
-      if (mR.status === "fulfilled") setMetrics(mR.value);
-      if (aR.status === "fulfilled") setAlerts(aR.value);
-      setLoading(false);
-    });
-  }, []);
-
-  // Poll alerts every 60s
-  useEffect(() => {
-    const id = setInterval(() => {
-      api.getAlerts().then(setAlerts).catch(() => {});
-      api.getTreasuryMetrics().then(setMetrics).catch(() => {});
-    }, 60_000);
+    const load = () =>
+      Promise.allSettled([
+        api.getTreasuryMetrics(),
+        api.getAlerts(),
+        api.getNode(),
+      ]).then(([mR, aR, nR]) => {
+        if (mR.status === "fulfilled") setMetrics(mR.value);
+        if (aR.status === "fulfilled") setAlerts(aR.value);
+        setKnownUp(
+          aR.status === "fulfilled" &&
+            nR.status === "fulfilled" && !!nR.value.synced_to_chain &&
+            mR.status === "fulfilled" && mR.value.liquidity.channels_total.active_count > 0,
+        );
+        setLoading(false);
+      });
+    load();
+    const id = setInterval(load, 60_000);
     return () => clearInterval(id);
   }, []);
 
@@ -182,7 +188,7 @@ export default function Dashboard() {
         <div className="panel ops fade-in">
           <div className="panel-header">
             <span className="panel-title"><span className="icon">◈</span>Treasury Revenue</span>
-            {!loading && activeAlerts.length === 0 && (
+            {knownUp && activeAlerts.length === 0 && (
               <span className="badge badge-green">All systems healthy</span>
             )}
           </div>

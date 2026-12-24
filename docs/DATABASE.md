@@ -33,7 +33,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `025_rebalance_topology_inventory.sql` | Topology monitor recommendations + treasury inventory snapshots |
 | `026_member_liquidity_actions.sql` | Treasury-side member liquidity: recommendations, estimates, outcomes, config |
 | `027_member_liquidity_advisor.sql` | Member-side advisor: channel classifications + advisor config |
-| `028_advisor_min_channel_capacity.sql` | Adds `min_channel_capacity_sat` to advisor config (undersized-channel detection) |
+| `028_advisor_min_channel_capacity.sql` | Adds `min_channel_capacity_sat` to advisor config (undersized-channel detection); no longer read |
 | `029_swap_subsystem.sql` | Loop-based swap subsystem: `swap_requests`, `swap_executions`, `swap_events`, `liquidity_actions` |
 | `030_swap_withdrawal_config.sql` | Adds `max_daily_withdrawal_sat`, `min_withdrawal_sat` to advisor config |
 | `031_swap_egress_peers.sql` | Approved external peers for swap egress routing (operator-managed allowlist) |
@@ -163,7 +163,7 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 
 **Subscription (member, on-chain)**
 - `subscription_policy` — single-row policy: price (sats), period (days), tier grace windows, underpay tolerance
-- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`
+- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So a member who left still counts in the revenue view's `member_count`, which is every row, and stays in the admin roster; for members paying now, read `active_paid_member_count` (`src/subscription/revenueHandler.ts`)
 - `subscription_payment` — append-only ledger; `kind ∈ {onchain, admin_override}`; UNIQUE (txid, vout) where txid is non-null
 - `subscription_pending_attribution` — confirmed receipts that fell below the underpay tolerance, awaiting admin resolution
 
@@ -171,13 +171,21 @@ All timestamps are stored as milliseconds unless noted in a migration.
 
 ## Querying the DB on Umbrel
 
-`sqlite3` is not installed inside the API Docker image. From the Umbrel host:
+`sqlite3` is on neither the Umbrel host nor the API image. Read through the API container's own
+`better-sqlite3`, opened read-only. From the Umbrel host, with the app running, put your query on the last line:
 
 ```bash
-sudo sqlite3 /home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/bitcorn.sqlite
+sudo docker exec bitcorn-lightning-node_api_1 node -e '
+const db = require("better-sqlite3")("/data/db/bitcorn.sqlite", { readonly: true, fileMustExist: true });
+for (const row of db.prepare(process.argv[1]).all()) console.log(row);
+' "SELECT id, applied_at FROM migrations ORDER BY id DESC LIMIT 5"
 ```
 
-`sudo` is required — the `data/db/` directory is owned by root. Without sudo, `ls` shows an empty directory.
+Keep `readonly: true`: this is the live database, and with it SQLite refuses every write. Never open the file
+read-write by hand. On "No such container", read the name off `sudo docker ps`.
+
+On the host the file is under `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/`, owned by root:
+without `sudo`, `ls` shows an empty directory.
 
 ## Seed Scripts
 

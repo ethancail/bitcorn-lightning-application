@@ -1,4 +1,6 @@
-// guards: protocol
+// guards: protocol, logic
+// catches: abandoned quotes and top-ups filling the 10 places, so a real withdrawal drops out of the list;
+// a running swap hidden behind newer finished swaps, or a quote reported as running
 //
 // loop-out-errors (spec §6; R1, R3, R5, R8–R11, R20–R22): what the member
 // Loop Out routes, and the swap history and detail reads, send back when Loop
@@ -377,5 +379,43 @@ describe("swap history and detail (R8, R20–R22): known failure values pass, an
     expect(detail.body.swap_request.failure_reason).toContain(SENTINEL);
     const failedEvent = detail.body.events.find((e: any) => e.event_type === "initiation_failed");
     expect(JSON.parse(failedEvent.event_json).error).toContain(SENTINEL);
+  });
+});
+
+describe("the swap history's type, started and running filters (Cash Out and Top Up)", () => {
+  it("run before the limit: a withdrawal older than 10 unconfirmed quotes and a top-up is still listed", async () => {
+    db.prepare("DELETE FROM swap_requests").run();
+    const withdrawal = await quoted();
+    expect((await execute(withdrawal)).status).toBe(200);
+    db.prepare("UPDATE swap_requests SET created_at = 1 WHERE id = ?").run(withdrawal.id);
+    for (let i = 0; i < 10; i++) await quoted();
+    db.prepare("UPDATE swap_requests SET status = 'expired' WHERE id IN (SELECT id FROM swap_requests WHERE status = 'quote_created' LIMIT 5)").run();
+    const topUp = await quoted();
+    db.prepare("UPDATE swap_requests SET swap_type = 'loop_in', status = 'completed' WHERE id = ?").run(topUp.id);
+
+    const ids = async (q: string) => (await request("GET", `/api/swaps/history?limit=10${q}`)).body.swaps.map((x: any) => x.id);
+    expect(await ids("&type=loop_out&started=true")).toEqual([withdrawal.id]);
+    expect(await ids("")).toHaveLength(10); // without them, as before: the newest 10 of every kind
+  });
+
+  it("running: the one withdrawal under way, though a finished one, a quote and a running top-up are newer", async () => {
+    db.prepare("DELETE FROM swap_requests").run();
+    const set = db.prepare("UPDATE swap_requests SET swap_type = ?, status = ?, created_at = ? WHERE id = ?");
+    const row = async (type: string, status: string, at: number) => {
+      const q = await quoted();
+      set.run(type, status, at, q.id);
+      return q.id;
+    };
+    const running = await row("loop_out", "executing", 1);
+    await row("loop_out", "completed", 2);
+    await row("loop_out", "failed", 3);
+    await row("loop_out", "expired", 4);
+    await row("loop_in", "executing", 5);
+    await row("loop_out", "quote_created", 6);
+
+    const ids = async (q: string) => (await request("GET", `/api/swaps/history?limit=1${q}`)).body.swaps.map((x: any) => x.id);
+    expect(await ids("&type=loop_out&running=true")).toEqual([running]);
+    set.run("loop_out", "completed", 1, running);
+    expect(await ids("&type=loop_out&running=true")).toEqual([]);
   });
 });

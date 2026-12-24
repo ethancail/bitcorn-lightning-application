@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import QRCode from "qrcode";
 import { api, fmtSats } from "../api/client";
 import type { OnChainStatus, OnChainDeposit } from "../api/client";
+import { copyText } from "../components/copyText";
 
 function timeAgo(iso: string): string {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -60,51 +61,22 @@ export default function DepositBitcoin() {
     return () => clearInterval(id);
   }, [fetchStatus]);
 
+  // "Copied" only when it was copied (components/copyText.ts).
   function handleCopy() {
     if (!address) return;
-    try {
-      navigator.clipboard.writeText(address).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }).catch(fallbackCopy);
-    } catch {
-      fallbackCopy();
-    }
-  }
-
-  function fallbackCopy() {
-    if (!address) return;
-    copyToClipboard(address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-  function copyToClipboard(text: string) {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
+    void copyText(address).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   }
 
   function handleCopyTx(txHash: string) {
-    try {
-      navigator.clipboard.writeText(txHash).then(() => {
-        setCopiedTx(txHash);
-        setTimeout(() => setCopiedTx(null), 2000);
-      }).catch(() => {
-        copyToClipboard(txHash);
-        setCopiedTx(txHash);
-        setTimeout(() => setCopiedTx(null), 2000);
-      });
-    } catch {
-      copyToClipboard(txHash);
+    void copyText(txHash).then((ok) => {
+      if (!ok) return;
       setCopiedTx(txHash);
       setTimeout(() => setCopiedTx(null), 2000);
-    }
+    });
   }
 
   function handleNewAddress() {

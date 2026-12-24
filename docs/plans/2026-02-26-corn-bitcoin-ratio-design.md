@@ -5,7 +5,7 @@ Add a Corn-Bitcoin ratio chart below the Moving Averages chart on the Charts pag
 
 ## Data Source
 - Historical corn prices from USDA NASS via new Cloudflare Worker endpoint `GET /prices/corn-history`
-- Monthly PRICE RECEIVED data from 2015 onward, cached 24h in KV
+- Monthly PRICE RECEIVED data from 2014 onward, cached 24h in KV
 - BTC prices from existing `power-law-data.json` + live Coinbase spot
 - Corn monthly prices interpolated to daily, ratio computed client-side
 

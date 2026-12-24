@@ -1,6 +1,6 @@
 import http from "http";
 import net from "net";
-import { PORTS } from "./config/ports";
+import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
@@ -9,7 +9,7 @@ import { payInvoice } from "./lightning/pay";
 import { getHubChannelForDisplay } from "./lightning/hubChannel";
 import { capacityOf } from "./lightning/capacity";
 import { getBtcUsd, startBtcUsdRefresh } from "./price/btcUsdCache";
-import { assertActiveMember } from "./utils/membership";
+import { assertActiveMember, isMembershipRefusal } from "./utils/membership";
 import { assertRateLimit } from "./utils/rate-limit";
 import {
   CONTACT_PUBKEY_REFUSAL,
@@ -3363,11 +3363,9 @@ async function dispatchRequest(
       //
       // ⚠ COMPUTED PER REQUEST, deliberately. maybeCheckCertExpiry() is
       // rate-limited to once a day and retains no outcome, so calling it here
-      // would return nulls on ~95 of every 96 calls. Reading directly also
-      // sidesteps a live defect: certExpiryMessage's nowMs parameter is
-      // accepted but never read (certExpiry.ts:157-180), so a message rendered
-      // from a cached inspection would carry a daysRemaining frozen at check
-      // time. A fresh read makes that unreachable rather than worked around.
+      // would return nulls on ~95 of every 96 calls. The message's day count is
+      // fixed when the cert is inspected (certExpiry.ts), so one rendered from
+      // a cached inspection would go stale; a fresh read cannot.
       // Cost is one readFileSync + one X509 parse — the same order as the two
       // existsSync calls isLndAvailable() already makes on the LND hot path.
       //
@@ -3386,7 +3384,7 @@ async function dispatchRequest(
         const inspection = readLocalCertExpiry(Date.now());
         certExpiry = {
           level: certExpiryLevel(inspection),
-          message: certExpiryMessage(inspection, Date.now()),
+          message: certExpiryMessage(inspection),
           not_after_ms: inspection.ok ? inspection.notAfterMs : null,
         };
       } catch (err) {
@@ -3788,8 +3786,8 @@ async function dispatchRequest(
       } catch (err: any) {
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
-        // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
-        const isMembership = msg.includes("Node is not authorized to participate in Bitcorn network");
+        // 403, as on /api/pay.
+        const isMembership = isMembershipRefusal(err);
         // Already paid, or being paid: refused before LND (lightning-tx A2).
         const isSendRefused = err?.name === "SendRefused";
         // More than the channel can carry: refused before LND, so not a fault.
@@ -4193,7 +4191,7 @@ async function dispatchRequest(
   // ─── Member Loop In (refill) ──────────────────────────────────────────
   if (req.method === "POST" && req.url === "/api/swaps/loop-in/quote") {
     try { await handleMemberLoopInQuote(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4201,7 +4199,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/api/swaps/loop-in") {
     try { await handleMemberLoopIn(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -5366,6 +5364,11 @@ function main(): void {
   bootSideEffects();
 
   const server = http.createServer(handleRequest);
+
+  server.on("error", (err) => {
+    console.error(serverErrorLine(err, PORTS.userApi));
+    process.exit(1);
+  });
 
   server.listen(PORTS.userApi, PORTS.listenHost, () => {
     console.log(`[api] listening on port ${PORTS.userApi}`);

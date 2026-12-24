@@ -1153,7 +1153,8 @@ function formatLastPayment(ms: number | null, amountSats: number | null): React.
   const date = new Date(ms).toLocaleDateString(undefined, {
     year: "numeric", month: "short", day: "numeric",
   });
-  const daysAgo = Math.floor((Date.now() - ms) / 86_400_000);
+  // A payment's time is its block's, which can run up to about 2 h ahead of the clock.
+  const daysAgo = Math.max(0, Math.floor((Date.now() - ms) / 86_400_000));
   const ago =
     daysAgo === 0 ? "(today)" : daysAgo === 1 ? "(yesterday)" : `(${daysAgo}d ago)`;
   return (

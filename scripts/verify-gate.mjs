@@ -62,12 +62,7 @@
 //   `vite build` is deliberately NOT run here (adds ~5-20s per Stop and
 //   tsc catches the type breakage) — the full build stays a release check.
 //
-// KNOWN-BASELINE tsc errors (main, 2026-07): the recharts `payload`
-// quartet + SwapOperations adminLoopIn* pair are pre-existing and are
-// allowlisted below by (file, TS-code) — they never block. Remove the
-// allowlist entries when the baseline is fixed. A new error in one of
-// those files with the SAME code would be masked — acceptable tradeoff,
-// revisit if those files churn.
+// Any tsc error blocks, on both sides, as in CI (pr-checks.yml, TSC_CEILING "0"). There is no allowlist.
 //
 // Escape hatch: VERIFY_GATE_SKIP=1 claude   (or export it in the shell)
 // Documented in CLAUDE.md § Build & Dev.
@@ -94,16 +89,6 @@ let checkEnv = null;
 // other repo on the machine — is OUTSIDE this gate.
 const WATCHED_PATHS = ["app/api", "app/web"];
 
-// Pre-existing tsc baseline on main: [file-as-tsc-prints-it, TS code].
-const WEB_TSC_BASELINE = [
-  ["src/components/CornBitcoinChart.tsx", "TS2339"],
-  ["src/components/CornMovingAveragesChart.tsx", "TS2339"],
-  ["src/components/MovingAveragesChart.tsx", "TS2339"],
-  ["src/components/PowerLawChart.tsx", "TS2339"],
-  ["src/pages/SwapOperations.tsx", "TS2551"],
-  ["src/pages/SwapOperations.tsx", "TS2339"],
-];
-
 function readStdin() {
   return new Promise((resolve) => {
     let data = "";
@@ -126,7 +111,7 @@ function run(cmd, args, cwd) {
 }
 
 // → {state: "ok" | "fail" | "unavailable", detail}
-function checkTsc(pkgDir, baseline) {
+function checkTsc(pkgDir) {
   const res = run("npx", ["--no-install", "tsc", "--noEmit"], path.join(ROOT, pkgDir));
   if (res.error) return { state: "unavailable", detail: `tsc could not run: ${res.error.message}` };
   if (res.status === 0) return { state: "ok", detail: "tsc clean" };
@@ -135,20 +120,11 @@ function checkTsc(pkgDir, baseline) {
     .split("\n")
     .map((l) => l.match(/^(.+?)\(\d+,\d+\): error (TS\d+):/))
     .filter(Boolean)
-    .map((m) => ({ file: m[1], code: m[2], line: m[0] }));
+    .map((m) => m[0]);
   if (errs.length === 0) {
     return { state: "unavailable", detail: `tsc exited ${res.status} with no TS errors parsed:\n${out.slice(-400)}` };
   }
-  const fresh = errs.filter(
-    (e) => !baseline.some(([f, c]) => e.file === f && e.code === c),
-  );
-  if (fresh.length === 0) {
-    return { state: "ok", detail: `tsc: only known-baseline errors (${errs.length})` };
-  }
-  return {
-    state: "fail",
-    detail: `tsc: ${fresh.length} NEW error(s) (baseline filtered):\n` + fresh.map((e) => e.line).join("\n"),
-  };
+  return { state: "fail", detail: `tsc: ${errs.length} error(s):\n` + errs.join("\n") };
 }
 
 // sel: { vitest: "full" } or { vitest: "related", inputs: [package-relative paths] }.
@@ -362,9 +338,9 @@ async function takeHeavy(hook) {
 function runChecks(selection, hook) {
   const t0 = Date.now();
   const results = [];
-  for (const [pkg, name, baseline] of [["app/api", "api", []], ["app/web", "web", WEB_TSC_BASELINE]]) {
+  for (const [pkg, name] of [["app/api", "api"], ["app/web", "web"]]) {
     const p = selection[pkg];
-    if (p.tsc) results.push([`${name} tsc`, checkTsc(pkg, baseline)]);
+    if (p.tsc) results.push([`${name} tsc`, checkTsc(pkg)]);
     if (p.vitest === "none") continue;
     const r = checkVitest(pkg, p);
     const what =

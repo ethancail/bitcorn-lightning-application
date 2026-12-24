@@ -59,12 +59,11 @@ interface RecommendationConfig {
   minLoopSats: number;
   maxLoopSats: number;
   floorSats: number;
-  minChannelCapacitySat: number;
   // Drive-mode P3 (R40(2)): the merchant/farmer "recommended capacity" is the
   // one formula's live size (advisorMinimum.ts). 032's stored
   // merchant_recommended_capacity_sat / farmer_recommended_capacity_sat are
   // no longer read — their seeded 2,000,000 / 1,000,000 would outrank any code
-  // default.
+  // default. Nor is 028's min_channel_capacity_sat.
 }
 
 function getConfig(): RecommendationConfig {
@@ -77,7 +76,6 @@ function getConfig(): RecommendationConfig {
     minLoopSats: row?.min_loop_sats ?? 50_000,
     maxLoopSats: row?.max_loop_sats ?? 2_000_000,
     floorSats: row?.floor_sats ?? 10_000,
-    minChannelCapacitySat: row?.min_channel_capacity_sat ?? 500_000,
   };
 }
 
@@ -307,23 +305,16 @@ function recommendMerchant(
       ? LOOP_CREDENTIALS_ABSENT
       : LOOP_UNREACHABLE
     : // Fourth case: the daemon is UP and only the terms fetch failed
-      // (loopAvailability.ts's bare catches). Already honest, unchanged.
+      // (loopAvailability.ts logs why). Already honest, unchanged.
       "Top Up is currently unavailable.";
 
   return {
     action: "manual_recovery",
     suggestedAmountSats: null,
     projectedMemberLocalPct: null,
-    // D4: this sentence used to direct the merchant to add the Loop software
-    // before using Top Up, which put the absent-software claim OUTSIDE the
-    // ternary and therefore past the discriminator entirely — so a merchant
-    // whose loopd was fine but whose Loop In terms fetch had failed was told to
-    // go and add software already present, in the same breath as being told it
-    // was merely unavailable. The claim is gone; the sentence keeps its
-    // function, which is to route them to Top Up.
-    reason:
-      `${stateLabel}. To restore your ability to pay, use Top Up to add sending balance, ` +
-      `or open a new channel. ${noLoopReason}`,
+    // No Top Up advice here: this branch is the one where Top Up can't be used,
+    // and noLoopReason says so.
+    reason: `${stateLabel}. To restore your ability to pay, open a new channel. ${noLoopReason}`,
     urgency: depleted ? "high" : c.urgency,
     loopAvailable: false,
     generatedAt: now,
@@ -440,7 +431,7 @@ function recommendFarmer(
       ? LOOP_CREDENTIALS_ABSENT
       : LOOP_UNREACHABLE
     : // Fourth case: the daemon is UP and only the terms fetch failed
-      // (loopAvailability.ts's bare catches). Already honest, unchanged.
+      // (loopAvailability.ts logs why). Already honest, unchanged.
       "Withdrawals are currently unavailable.";
 
   return {
