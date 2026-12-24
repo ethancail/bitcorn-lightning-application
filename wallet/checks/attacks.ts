@@ -443,7 +443,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     const again = await x.screen(p);
     x.show("and again before another send, with how it ended", again.includes("It went through"), again);
     await p.goto(x.WALLET);
-    x.show("once it is settled and seen, it isn't brought up again", await x.there(p, "#send-out") && x.w.moved.length === 1, x.w.moved.length);
+    x.show("once it is settled and seen, it isn't brought up again, but home still shows it", await x.there(p, "#send-out") && x.w.moved.length === 1 && (await x.screen(p)).includes("10.00 USDC to 0x90F7…b906"), x.w.moved.length);
   },
   "r2 signing-4 one wrong answer about a wallet": async (x) => {
     const p = await (await x.visitor()).newPage();

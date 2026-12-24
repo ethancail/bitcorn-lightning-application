@@ -102,6 +102,7 @@ export const T = {
   balance: "Balance", address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
   sendOut: "Send USDC", sendWhere: "To", sendHint: "The address starts with 0x. If it's an exchange or Coinbase account, use its USDC address on Base.", amount: "Amount in USDC", all: "All of it", review: "Check it",
   sentHome: "Back to my wallet",
+  lastSent: "Last sent from this browser", lastSentText: (amount: string, to: string) => `${amount} USDC to ${to.slice(0, 6)}…${to.slice(-4)}`,
 } as const;
 
 interface Said {

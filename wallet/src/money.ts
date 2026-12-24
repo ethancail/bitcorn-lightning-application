@@ -102,7 +102,7 @@ export function parseAmount(typed: string): bigint {
 // Written down right before it goes, so it can be found again after a reload, a closed tab or a node page that is gone.
 // Every tab of this browser shares the list, so it is only ever changed by one of them at a time.
 const SENT_KEY = "bitcorn-wallet-sent";
-/** How many settled payments are remembered, so that one asked for again is answered and not paid again. */
+/** How many settled ones are remembered, so that one asked for again is answered and not paid again. */
 const REMEMBER = 2000;
 /** `txHash`: the network confirmed it, in this transaction. Until then nobody has said how it ended. A send has no `ref`. */
 export interface SentRecord extends Sent { ref: string | null; recipient: Address; amount: string; txHash: Hex | null }
@@ -143,9 +143,11 @@ export async function writeDown(store: Storage, action: MoneyAction, sent: Sent)
   });
   return mine;
 }
-/** How it ended. Kept only when it is a payment that went, so it is never paid twice. Only this very operation's record is touched. */
+/** The newest from this wallet that the network confirmed. */
+export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && isAddressEqual(r.sender, wallet)).at(-1);
+/** How it ended. No `txHash`: it moved nothing and can't any more, so its reference is free again. Only this very operation's record is touched. */
 export const noteEnd = (store: Storage, hash: Hex, txHash: Hex | null): Promise<void> =>
-  change(store, (all) => all.flatMap((r) => (r.hash !== hash ? r : txHash && r.ref ? { ...r, txHash } : [])));
+  change(store, (all) => (txHash ? all.map((r) => (r.hash === hash ? { ...r, txHash } : r)) : all.filter((r) => r.hash !== hash)));
 
 /** After "sending", only an answer that settles it means no money moved. Anything else is "we don't know". */
 export function afterSending(err: unknown): Failure {

@@ -10,7 +10,7 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, unsettled, writeDown,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, unsettled, writeDown,
   type Asked, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
@@ -67,15 +67,14 @@ const answerFor = ({ hash, txHash }: SentRecord): Answer => (txHash ? { type: "s
 async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord): Promise<void> {
   const open = unsettled(localStorage);
   if (open.length) busy(T.lookingBack);
-  if (asked) {
-    const end = asked.txHash ? "sent" : await outcome(asked);
-    if (end === "unsure") return finish(asker, answerFor(asked), T.unsureTitle, problem("unsure"));
-    if (end === "sent") {
-      finish(asker, answerFor(asked), T.sentTitle, problem("already_sent"));
-      return noteEnd(localStorage, asked.hash, asked.txHash);
-    }
+  const ends = asked?.txHash ? [] : await Promise.all(open.map(outcome));
+  const mine = open.findIndex((r) => r.hash === asked?.hash);
+  const it = open[mine] ?? asked;
+  if (it?.txHash) {
+    finish(asker, answerFor(it), T.sentTitle, problem("already_sent"));
+    return noteEnd(localStorage, it.hash, it.txHash);
   }
-  const ends = await Promise.all(open.map(outcome));
+  if (ends[mine] === "unsure") return finish(asker, answerFor(it), T.unsureTitle, problem("unsure"));
   const next = () => attempt(asker, async () => {
     try { assertChain(await client.getChainId()); } catch (err) { throw asFailure(err).code === "offline" ? err : new Failure("wrong_network", { cause: err }); }
     await then();
@@ -453,9 +452,11 @@ async function balance(wallet: Wallet): Promise<void> {
   busy(T.homeTitle);
   try {
     const [has, owners] = await Promise.all([readBalance(client, wallet.address), readOwners(client, wallet.address)]);
+    const last = lastSent(localStorage, wallet.address);
     const copied = el("p", { class: "hint", role: "status" });
     show(T.homeTitle, amounts([T.balance, formatUsdc(has)]), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied,
+      last !== undefined && labelled(T.lastSent, T.lastSentText(formatUsdc(BigInt(last.amount)), getAddress(last.recipient))),
       keysOf(owners ?? [], wallet), hint(T.keysHint), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
       button("send-out", T.sendOut, () => sendForm(wallet, has)),
       button("recover", T.lostPasskey, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }));
@@ -493,6 +494,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
     if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
     else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });
     await lookBack(asker, () => {
+      if (before()) return handle(request, from); // sent from another tab while this one looked
       if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
       return withWallet(asker, request.address, async (w) => {
         if (request.type === "link") return link(asker, w, request.message);
