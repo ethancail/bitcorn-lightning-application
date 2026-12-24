@@ -7,7 +7,7 @@ back in, and the small server behind it. Test network only until Ethan turns on 
 What BitCorn pays for in a day: `server/limits.ts`.
 
 ```bash
-npm ci --ignore-scripts                 # here, and in ../app/api (the app's own link check is used from there)
+npm ci --ignore-scripts                 # here, and in ../app/api (the app's own link check is used from there); for checks/app.ts and off.ts also in ../app/web and ../app/web/runtime
 npm run typecheck && npm test           # rules, money, and the real server in Cloudflare's runtime
 node local/serve.ts                     # try it by hand: a local copy of the test network, pretend money
 npm run build                           # dist/, with the hash of every file
@@ -21,7 +21,7 @@ node checks/chromium.ts [browser] [host] [quick]     # the whole window in Chrom
 node checks/attacks.ts                               # the independent reviews' attacks on the window, replayed
 node checks/firefox.ts                               # the main steps in Firefox
 node checks/webkit.ts                                # Safari's engine: opening and talking only (attacks.ts has its reload button)
-node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window and a phone's one tab
+node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window, a phone's one tab, and Back and Forward
 node checks/off.ts <commit>                          # with the setting unset, the app side by side with an earlier one
 ```
 
@@ -65,7 +65,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 **It is off on every node** until `BITCORN_WALLET_URL` is set to this page's address (`docs/API.md`), always off on the treasury, and off while a node doesn't know its own ID yet and so can't tell whether it is the treasury.
 
 `client/node-client.ts` is the whole of the page's side: `createWalletClient(options)`, then `ask()` straight from a tap and
-`resume()` once at page load. Messages are `src/conversation.ts`, version `bitcorn-wallet/1`. Unknown or extra fields are refused.
+`resume()` once at page load. It resumes by itself when the browser brings the page back from memory. Messages are `src/conversation.ts`, version `bitcorn-wallet/1`. Unknown or extra fields are refused.
 
 | Ask | Fields | Answers |
 |---|---|---|
@@ -117,7 +117,7 @@ The app must:
 |---|---|---|
 | 1 | `member_base_wallet.wallet_address`, `kind` and `chain_id` (migration 093), nothing else; `listActiveBaseWallets` | `bitcornWallet.http.test.ts`; `checks/app.ts` |
 | 2 | `tradeRef.ts` `newTradeRef`; one per payment in `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
-| 3 | `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each, one of them still loading) |
+| 3 | `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `broughtBack.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each, one of them still loading, Back after paying) |
 | 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
 | 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |
 | 6 | `useBitcornSettle.ts`, `checkForBitcornWallet` in `settleFlow.ts` | `checks/app.ts` (a wallet with no ETH pays) |
@@ -134,4 +134,6 @@ node page's name. Seen in Chromium, Firefox and Safari's engine, 2026-12-23. Not
 
 - **The node page is gone when the answer goes back:** the browser shows its own "can't connect" page. Reloading it once the node is back brings the answer. The wallet's own screen shows the last thing sent.
 - **The member comes back without an answer:** `onSilence`, and the next request opens a window.
+- **The member goes back after the answer has come:** the browser may show the page from before the trip as it was left. The app's image sends no `Cache-Control` (`serve`, seen 2026-12-24), so it may be kept. The answer went to the page loaded after it, so this one gets `onSilence`, once, whether or not its note is
+  still in `sessionStorage`. The app then looks for the payment on the chain.
 - **It needs the browser to say who asked:** a node page served with `Referrer-Policy: no-referrer` can't use one tab.
