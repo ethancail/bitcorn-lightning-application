@@ -1833,18 +1833,23 @@ export const admission = (ctx) => ({
 });
 
 // F2, the lock order: null, or the refusal when the caller's holder
-// (HARNESS_HOLDER) holds a slot lock whose heavy is not live (slotHeavyLive), or
-// holds setup.lock: a heavy wait from it would wait on heavy while holding a
-// slot, or setup (heavy, then setup, then the slot).
+// (HARNESS_HOLDER) holds a slot lock whose heavy is not live, or holds
+// setup.lock: a heavy wait from it would wait on heavy while holding a slot, or
+// setup (heavy, then setup, then the slot).
 function orderRefusal(slotHome, ctx, env) {
   const holder = env.HARNESS_HOLDER;
+  return setupOrderRefusal(slotHome, holder, "heavy") ??
+    staleSlotOrderRefusal(slotHome, ctx.home, holder, "heavy", "HARNESS_HOLDER ");
+}
+
+// The slot half of that order, for `lock acquire --slot` too: null, or the
+// refusal when `holder` holds a slot lock whose heavy is not live (slotHeavyLive).
+function staleSlotOrderRefusal(slotHome, heavyHomeDir, holder, what, who = "") {
   if (typeof holder !== "string" || holder === "") return null;
-  const setup = setupOrderRefusal(slotHome, holder, "heavy");
-  if (setup) return setup;
   const stale = heldSlots(slotHome).map((slot) => ({ slot, lock: readLock(slotHome, slot) }))
-    .filter(({ lock }) => lock !== null && !lock.unreadable && lock.holder === holder && !slotHeavyLive(ctx.home, lock.heavy));
+    .filter(({ lock }) => lock !== null && !lock.unreadable && lock.holder === holder && !slotHeavyLive(heavyHomeDir, lock.heavy));
   if (stale.length === 0) return null;
-  return `heavy refused: HARNESS_HOLDER ${JSON.stringify(holder)} holds ` +
+  return `${what} refused: ${who}${JSON.stringify(holder)} holds ` +
     `${stale.map(({ slot, lock }) => `${lockName(slot)} (${heavyRecordText(lock.heavy)}, not live)`).join(", ")}, ` +
     "and waiting on heavy while holding a slot breaks the lock order (heavy first, then the slot); release the slot " +
     `(lock release ${lockFlag(stale[0].slot)} --holder ${holder}) and take it again, which takes heavy first`;
@@ -2532,8 +2537,10 @@ async function lockCli(args, env, { home, out, err }) {
     out("heavy: already held by this job (HARNESS_HEAVY_JOB), so not taken again; the slot's release leaves it");
     return 0;
   }
-  // Setup's holder, outside a heavy job, would take heavy after setup: refused at once, before any heavy wait.
-  const order = setupOrderRefusal(home, opts.holder, lockName(target));
+  // Setup's holder, outside a heavy job, would take heavy after setup, and the holder of a slot whose heavy
+  // is gone would take it after that slot: refused at once, before any heavy wait.
+  const order = setupOrderRefusal(home, opts.holder, lockName(target)) ??
+    staleSlotOrderRefusal(home, heavyHome(env), opts.holder, lockName(target));
   if (order) throw new Error(order);
   const ctx = heavyContext(env);
   for (const note of ctx.notes) err(`harness-slot lock: ${note}`);

@@ -874,6 +874,20 @@ test("H14 cli: lock acquire, status and release through the entry point; a refus
     ["acquire heavy", "acquire slot 1", "release slot 1", "release heavy"], "heavy first, then the slot; released in reverse");
 });
 
+// Catches an arc whose slot lost its heavy waiting on heavy for another slot, while holding the first.
+test("lock order: the holder of a slot whose heavy is gone is refused another slot, before any heavy; another holder is not", () => {
+  const { home, run } = sandbox();
+  acquireLock({ home, target: 1, holder: "drive-mode", go: "x", heavy: { job: "ended" } });
+  const acquire = (holder) => run(["lock", "acquire", "--slot", "2", "--holder", holder, "--go", "x", "--wait", "1"]);
+  const refused = acquire("drive-mode");
+  assert.equal(refused.status, 2, refused.stdout);
+  assert.match(refused.stderr, /slot 2 refused: "drive-mode" holds slot 1 .*breaks the lock order/);
+  assert.ok(!history(home).some((l) => l.includes('lock="heavy"')), "no heavy was taken");
+  const allowed = acquire("harness-host");
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(run(["lock", "release", "--slot", "2", "--holder", "harness-host"]).status, 0);
+});
+
 // ─── dev-safety R3–R5: the lock's corrections ─────────────────────────────
 //
 // Vault: decisions/2026-11-13-dev-safety-rulings-r1-to-r5-keypair-log-by-network-api-listen-host-harness-lock.md.

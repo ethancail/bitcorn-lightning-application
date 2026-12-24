@@ -131,7 +131,7 @@ jobs:
         # FLOOR: as the Worker stub step above, over both files together. Adding a test to either means
         # raising MIN_PASS in the same commit; removing one on purpose means lowering it.
         env:
-          MIN_PASS: "88"
+          MIN_PASS: "89"
         run: |
           set -o pipefail
           rm -f /tmp/dev-harness.tap
