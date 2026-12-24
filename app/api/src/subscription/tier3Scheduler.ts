@@ -7,9 +7,11 @@
 // to live happens at Stage 6 after a ≥60-day observation window
 // (spec §10 step 7 + §11 acceptance criteria).
 //
-// Defense-in-depth lane check: even though the §3.0 scope rule
-// prevents external-peer / unclassified channels from ever getting a
-// subscription row, the scheduler re-classifies each candidate at
+// The lane check here is the line that holds, not a spare one. Backfill
+// and member discovery give an external-peer / unclassified channel no
+// subscription row (§3.0), but token issuance reads no lane: any node
+// that signs in at POST /api/subscription/token gets a row
+// (tokenIssuance.ts). So the scheduler re-classifies each candidate at
 // execute time and refuses to queue any peer whose lane purpose isn't
 // `merchant_lane` or `farmer_lane`. Per the user's explicit
 // instruction during Stage 3 handoff: "under no circumstance should
@@ -161,8 +163,8 @@ function evaluateCandidate(
 ): CloseEvent {
   const recordedAt = Date.now();
 
-  // Defense-in-depth: lane-purpose check at execute time. Should
-  // NEVER fire under §3.0 scope rules; if it does, log loudly.
+  // Lane-purpose check at execute time. It can fire: an out-of-scope
+  // node that asked for a token has a row (see the top of this file).
   const lanePurpose = classifyLanePurpose(candidate.member_pubkey);
   const channelInfo = lookupChannelInfo(candidate.member_pubkey);
 
@@ -208,8 +210,10 @@ function evaluateCandidate(
     };
   }
 
-  // Need an active channel to close. If the channel isn't active any
-  // more (already closed, or not yet established), we can't act.
+  // Need an active channel to close. None here means the member's channel
+  // is open but LND reports it not active (the peer is offline, say), or
+  // there is no open channel at all: lnd_channels holds open channels
+  // only, and a closed one's row is deleted (persist-channels.ts).
   if (!channelInfo) {
     return {
       member_pubkey: candidate.member_pubkey,

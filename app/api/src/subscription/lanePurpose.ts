@@ -1,11 +1,13 @@
 // Server-side lane-purpose classifier for subscription scope.
 //
 // Per spec §3.0 + decisions/2026-05-08-subscription-scope-external-peer-exclusion.md:
-// the subscription system is bounded by lane purpose. Only members
-// whose channel lane is `merchant_lane` or `farmer_lane` get
-// subscription rows. `external_peer` (curated list, e.g. ACINQ; or
-// tagged as such) and `unclassified` peers are exempt entirely — no
-// row, no enforcement, no Tier 3 close.
+// the subscription system is bounded by lane purpose. Backfill and
+// member discovery create subscription rows only for members whose
+// channel lane is `merchant_lane` or `farmer_lane`. `external_peer`
+// (curated list, e.g. ACINQ; or tagged as such) and `unclassified`
+// peers get none from them, and no Tier 3 close. They can still have a
+// row: token issuance reads no lane, so any node that asks for a token
+// gets one (tokenIssuance.ts).
 //
 // This logic mirrors the frontend at app/web/src/components/liquidity/
 // transform.ts and the inline derivation in app/web/src/App.tsx. The
@@ -54,9 +56,10 @@ export function classifyLanePurpose(pubkey: string): LanePurpose {
 }
 
 /**
- * True iff the peer's lane purpose makes them a subscription
- * subscriber. False for `external_peer` and `unclassified` (those
- * are exempt per §3.0).
+ * True iff the peer's lane purpose puts them in subscription scope
+ * (§3.0): `merchant_lane` or `farmer_lane`. Not "has a subscription
+ * row": an `external_peer` or `unclassified` node that asked for a
+ * token has one too (see the top of this file).
  */
 export function isInSubscriptionScope(pubkey: string): boolean {
   const lane = classifyLanePurpose(pubkey);
