@@ -7,12 +7,10 @@ import { gatedTierOf } from "./subscriptionBanner";
  * "info" slot below them and the price chart (styles.css, the .dash order
  * rules); on desktop both keep their source order.
  *
- * J9a's test is what a banner SAYS: it stays on top when it says payments are
- * refused (routing_lapsed, "Urgent: routing access blocked") or a close is
- * coming (close_due, "Critical: channel close imminent"). prepay ("activate
- * your membership") and worker_lapsed ("hosted services lapsed … your channel
- * and routing still work") say neither, so they take the info slot — the
- * round 1 record's reading, ruled as P6-3.
+ * routing_lapsed and close_due stay on top: both say the membership payment is
+ * overdue. prepay ("activate your membership") and worker_lapsed ("hosted
+ * services lapsed … your channel and routing still work") take the info slot
+ * (the round 1 record's reading, ruled as P6-3).
  *
  * MemberSubscriptionBanner renders the price-change and auto-pay notices
  * beside the tier banner, so they share its slot.
