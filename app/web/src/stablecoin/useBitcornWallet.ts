@@ -50,11 +50,13 @@ function connect(url: string) {
   const listeners = new Set<() => void>();
   const changed = () => { for (const l of listeners) l(); };
   const show = (trip: Trip | null) => { state = { trip }; changed(); };
-  addEventListener("storage", (e) => {
-    if (e.key !== here.KEY) return;
+  const lookAgain = () => {
     show(state.trip);
     void now.refresh();
-  });
+  };
+  addEventListener("storage", (e) => { if (e.key === here.KEY) lookAgain(); });
+  // A page the browser had put aside, for its Back button, heard of nothing meanwhile.
+  addEventListener("pageshow", (e) => { if (e.persisted) lookAgain(); });
 
   const find = async (ask: { address: Address; tradeRef: Hex }) => {
     if (!now.reader || !now.router) throw new Error("not ready yet");

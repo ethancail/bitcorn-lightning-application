@@ -29,8 +29,8 @@ export interface Options {
   /** `id`: this one request's, new for every ask(). The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
   onAnswer(answer: Answer, ask: Ask, id: string): void;
   /**
-   * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
-   * have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
+   * The member came back, or closed the window, or this page was loaded again, with no answer; or the browser brought this page back from
+   * memory, and a page after it has had the answer. `maybeSent`: a payment may have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
    * False: this window said that nothing had left, and then was closed. That speaks for this one request, and for no other for the same payment.
    */
   onSilence(ask: Ask, maybeSent: boolean, id: string): void;
@@ -46,6 +46,8 @@ export function createWalletClient(o: Options) {
   /** Asked before this page was loaded again. The window may still be open, and answer. */
   let earlier: Pending | null = null;
   let nextWay: Way | null = null;
+  /** What this page went to the wallet with, in this tab, until it has heard of it or has said that it hasn't. */
+  let left: Pending | null = null;
 
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const end = () => { pending = null; sessionStorage.removeItem(KEY); };
@@ -85,6 +87,7 @@ export function createWalletClient(o: Options) {
   function leave(mine: Pending, request: object): void {
     sessionStorage.setItem(KEY, JSON.stringify(mine));
     pending = null; // from here on it is resume() that hears of it
+    left = mine;
     const form = document.createElement("form");
     form.method = "POST";
     form.action = `${o.walletOrigin}/`;
@@ -136,12 +139,18 @@ export function createWalletClient(o: Options) {
   /**
    * Call once, when the page has loaded: picks up a same-tab trip that came back, and what was asked of a window before this
    * page was loaded again.
+   *
+   * It also runs by itself when the browser brings the page back from memory, as it was left. The answer went to a page loaded after it, which
+   * has taken the note in sessionStorage with it; some browsers still show this page its own old copy. With or without it this page
+   * can only say that it hasn't heard, once.
    */
   function resume(): void {
-    if (pending) return; // shown again as it was left: nothing was lost
+    if (pending?.way === "tab") return; // it hasn't left yet: its ticket is still on the way here
+    const asked = pending ?? left; // a window's answer, too, can have come while nobody was listening
+    pending = left = null;
     const kept = sessionStorage.getItem(KEY);
     sessionStorage.removeItem(KEY);
-    const mine = kept ? (JSON.parse(kept) as Pending) : null;
+    const mine = kept ? (JSON.parse(kept) as Pending) : asked;
     const back = location.hash.startsWith("#wallet=") ? (decode(location.hash.slice(8)) as { v?: string; id?: string } | null) : null;
     if (location.hash.startsWith("#wallet=")) history.replaceState(null, "", location.pathname + location.search);
     if (!mine) return; // nobody here asked: whatever the address says is ignored
@@ -149,11 +158,10 @@ export function createWalletClient(o: Options) {
       const { v: _, id: __, ...answer } = back;
       return o.onAnswer(answer as Answer, mine.ask, mine.id);
     }
-    if (mine.way === "tab") nextWay = "window";
-    else earlier = mine;
+    if (mine.way === "window") earlier = mine;
+    else if (kept) nextWay = "window";
     o.onSilence(mine.ask, isMoney(mine.ask), mine.id);
   }
-  // Coming back with the browser's Back button can show the page as it was left, without loading it again.
   addEventListener("pageshow", (e) => { if (e.persisted) resume(); });
 
   return { ask, resume };
