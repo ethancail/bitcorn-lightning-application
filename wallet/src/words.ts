@@ -126,7 +126,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   members_only: no("BitCorn pays the network fee for its members, and your node couldn't show that your membership is active.", "Check your membership on your node, then start again from there. You can still send your money out from the wallet's own page."),
   ticket_ended: no("This was open for too long, or was tried too many times.", "Close it and start again from your node."),
   limit_wallet: no("You've reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
-  limit_new_wallets: no("You've reached the number of new wallets BitCorn covers in a day.", "Try again tomorrow."),
+  limit_new_wallets: no("You've reached the number of new wallets BitCorn covers.", "Try again tomorrow. If that doesn't help, call BitCorn."),
   limit_member: no("Too many requests were made with your membership.", "Try again in an hour."),
   limit_source: no("Too many requests came from this internet connection.", "Try again in an hour, or from another connection."),
   limit_total: no("BitCorn has reached the most it pays for.", "Try again in a few minutes. If that doesn't help, try again in a few hours, or call BitCorn."),

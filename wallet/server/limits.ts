@@ -25,6 +25,11 @@ export const LIMITS = {
     tickets: 60, calls: 300,
     /** In 24 hours. `move` is paying and sending together: a busy buyer pays 20 to 30 farmers a day. */
     aDay: { create: 3, move: 40, recover: 5, out: 0 } satisfies Record<Purpose, number>,
+    /**
+     * How many wallets of one member BitCorn ever remembers as a member's. Each has a little room without a ticket, so this is what
+     * keeps one member from holding a pot that way. Over it no new one is made: a wallet we don't remember couldn't be got back into.
+     */
+    wallets: 20,
     /** The part of each pot one member can hold at one time. */
     share: 0.1,
   },

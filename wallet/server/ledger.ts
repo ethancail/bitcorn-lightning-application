@@ -100,6 +100,10 @@ export class Ledger extends DurableObject {
     return this.number("COUNT(*) AS n FROM wallet WHERE address = ?", wallet) > 0;
   }
 
+  private walletsOf(member: string): number {
+    return this.number("COUNT(*) AS n FROM wallet WHERE member = ?", member);
+  }
+
   /** Take a place under every limit, or none. */
   claim(c: Claim): Claimed {
     const sql = this.ctx.storage.sql;
@@ -112,7 +116,7 @@ export class Ledger extends DurableObject {
     const mine = sql.exec<{ id: number; gwei: number }>("SELECT id, gwei FROM claim WHERE wallet = ? AND nonce = ? AND purpose = ?", c.wallet, c.nonce, c.purpose).toArray()[0];
     if (member) {
       const today = this.number("COUNT(*) AS n FROM claim WHERE member = ? AND purpose = ? AND gwei > 0 AND id <> ?", member, c.purpose, mine?.id ?? 0);
-      if (today >= LIMITS.perMember.aDay[c.purpose]) return { refused: c.purpose === "create" ? "limit_new_wallets" : "limit_wallet" };
+      if (today >= LIMITS.perMember.aDay[c.purpose] || (c.purpose === "create" && !this.knows(c.wallet) && this.walletsOf(member) >= LIMITS.perMember.wallets)) return { refused: c.purpose === "create" ? "limit_new_wallets" : "limit_wallet" };
     } else if (c.purpose === "recover" || c.purpose === "out") {
       // What we agreed to pay for and that ran, on this wallet and the member's others: only their own keys can use those up. On this one a nonce
       // that is behind it was used; of the others the network's record has said so (`cost`), which also makes one that something else used cost nothing.
@@ -137,7 +141,7 @@ export class Ledger extends DurableObject {
     ).one();
     // The nonce is still free, so what we agreed to there before, and has ended, never ran.
     this.forgetEnded(id, seconds());
-    if (member) sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim, member) VALUES (?, ?, ?)", c.wallet, id, member);
+    if (member && this.walletsOf(member) < LIMITS.perMember.wallets) sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim, member) VALUES (?, ?, ?)", c.wallet, id, member);
     return { id };
   }
 

@@ -303,6 +303,21 @@ test("without a ticket, all of one member's wallets share one day; and a place t
   assert.equal(await place("0xb0", "recover", { member: other }, recover), "limit_wallet");
 });
 
+// catches: one member registering wallet after wallet, each with room of its own without a ticket
+test("BitCorn remembers only so many wallets of one member, and makes no more than it remembers", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const book = await ledger(at);
+  const who = newMember();
+  const { wallets } = LIMITS.perMember;
+  // Not by making them, which is a few a day, but by naming ones that exist.
+  for (let i = 0; i <= wallets; i++) assert.ok("id" in await book.claim({ wallet: `0xc${i}`, nonce: 0, purpose: "move", by: { member: who }, gwei: 1 }));
+  assert.deepEqual([await book.knows(`0xc${wallets - 1}`), await book.knows(`0xc${wallets}`)], [true, false]);
+  const making = (wallet: string, member: string) => book.claim({ wallet, nonce: 0, purpose: "create", by: { member }, gwei: 1 });
+  assert.equal((await making("0xd1", who)).refused, "limit_new_wallets");
+  assert.ok("id" in await making("0xd1", newMember()));
+});
+
 test("two requests at once can't both take a member's last place for a new wallet", async () => {
   const who = newMember();
   const all = await Promise.all(Array.from({ length: LIMITS.perMember.aDay.create + 3 }, () => paid(making(), { who })));
