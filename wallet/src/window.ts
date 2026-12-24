@@ -1,16 +1,17 @@
 // The wallet window: which screen, in which order.
-import { bytesToHex, createPublicClient, getAddress, http, isAddressEqual, pad, type Address, type Hex, type LocalAccount } from "viem";
+import { createPublicClient, getAddress, http, isAddressEqual, pad, type Address, type Hex, type LocalAccount } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
-import { toWebAuthnAccount, type WebAuthnAccount } from "viem/account-abstraction";
+import { toWebAuthnAccount } from "viem/account-abstraction";
 import {
-  assertReady, checked, countKeys, createPasskey, isWhole, openWithPasskey, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove,
-  type Client, type Wallet,
+  assertWhole, checked, countKeys, createPasskey, isWhole, keyChanges, openWithPasskey, openWithWords, prepare, prove, readKeys, readOwners, settle, sign, signLink, submit,
+  toRemove, type Client, type Passkey, type Wallet,
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
-import { cameBackEmpty, checkAsker, createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
+import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
-  afterSending, approve, assertPossible, claimRef, figures, findSent, formatUsdc, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, type MoneyAction, type SentRecord,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, unsettled, writeDown,
+  type Asked, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
@@ -32,15 +33,59 @@ interface Asker {
 /** End a request: the last screen, and the way back to the node page. */
 function finish(asker: Asker, answer: Answer, title: string, ...children: (Node | false)[]): void {
   if (asker.live) asker.answer(answer);
-  show(title, ...children, button("close", leaveLabel(asker), () => (asker.live ? window.close() : asker.answer(answer))));
+  show(title, ...children, button("close", leaveLabel(asker), () => (asker.live ? window.close() : leave(asker, answer))));
 }
-/** Give the request up: the answer goes back, and a window closes. */
-function leave(asker: Asker, answer: Answer): void {
+/** The answer goes back, and a window closes. What was on screen goes first, so nothing on it can still be approved. */
+function leave(asker: Asker, answer: Answer, ...said: Node[]): void {
+  if (asker.page) show(T.leavingTitle, ...said, hint(T.leaving));
   asker.answer(answer);
   if (asker.live) window.close();
 }
 const leaveLabel = (asker: Asker) => (asker.live ? T.close : asker.page ? T.back : T.sentHome);
 const cancel = (asker: Asker) => button("cancel", T.cancel, () => leave(asker, { type: "cancelled" }), { look: "quiet" });
+
+/** Do this for the one asking. What goes wrong has its own screen, and is their answer. */
+async function attempt(asker: Asker, what: () => Promise<void> | void): Promise<void> {
+  try {
+    await what();
+  } catch (err) {
+    const f = asFailure(err);
+    report(f);
+    show(T.homeTitle, problem(f.code), asker.page === null ? button("retry", T.again, onItsOwn) : button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code })));
+  }
+}
+
+// ── What already left from here comes before anything else is said ─────────
+const outcome = (r: SentRecord): Promise<"sent" | "reverted" | "never_ran" | "unsure"> =>
+  settle(server, r, 5000).then((txHash) => { r.txHash = txHash; return "sent" as const; }, (err) => {
+    const { code } = asFailure(err);
+    return code === "reverted" || code === "never_ran" ? code : "unsure";
+  });
+const answerFor = ({ hash, txHash }: SentRecord): Answer => (txHash ? { type: "sent", txHash, userOpHash: hash } : { type: "unsure", userOpHash: hash });
+
+/** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: the payment now asked for, when it is one of them. */
+async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord): Promise<void> {
+  const open = unsettled(localStorage);
+  if (open.length) busy(T.lookingBack);
+  if (asked) {
+    const end = asked.txHash ? "sent" : await outcome(asked);
+    if (end === "unsure") return finish(asker, answerFor(asked), T.unsureTitle, problem("unsure"));
+    if (end === "sent") {
+      finish(asker, answerFor(asked), T.sentTitle, problem("already_sent"));
+      return noteEnd(localStorage, asked.hash, asked.txHash);
+    }
+  }
+  const ends = await Promise.all(open.map(outcome));
+  const next = () => attempt(asker, async () => {
+    try { assertChain(await client.getChainId()); } catch (err) { throw asFailure(err).code === "offline" ? err : new Failure("wrong_network", { cause: err }); }
+    await then();
+  });
+  if (!open.length) return next();
+  show(T.earlierTitle, ...open.flatMap((r, i) => [p(T.earlier[ends[i]](formatUsdc(BigInt(r.amount)))), address(getAddress(r.recipient))]),
+    button("earlier-next", T.next, next), asker.page !== null && cancel(asker));
+  // Only now that the member can see it.
+  for (const [i, r] of open.entries()) if (ends[i] !== "unsure") await noteEnd(localStorage, r.hash, r.txHash);
+}
 
 // ── The wallet this browser remembers: its address and public key, no secret ─
 const STORE = "bitcorn-wallet";
@@ -57,32 +102,52 @@ function remembered(): Wallet | null {
   }
 }
 
+/** The keys each wallet had when it was last opened here. */
+const SEEN = "bitcorn-wallet-keys";
+const seen = (): Record<Address, Hex[]> => { try { return JSON.parse(localStorage.getItem(SEEN)!) ?? {}; } catch { return {}; } };
+const see = (at: Address, owners: KeyOnWallet[]) => localStorage.setItem(SEEN, JSON.stringify({ ...seen(), [at]: owners.map((o) => o.owner) }));
+
 // ── Getting to a wallet ────────────────────────────────────────────────────
 type Then = (w: Wallet) => Promise<void> | void;
+const only = (wanted: Address | undefined) => (w: Wallet): Wallet => { if (wanted && !isAddressEqual(w.address, wanted)) throw new Failure("wrong_wallet"); return w; };
 
 /** The wallet for this request. `wanted` is the one linked to the node, when there is one. */
 async function withWallet(asker: Asker, wanted: Address | undefined, then: Then): Promise<void> {
   busy(T.homeTitle);
-  const known = await stillOurs();
-  if (known && wanted && isAddressEqual(known.address, wanted)) return then(known);
-  if (known && !wanted && asker.page) return offerKnown(asker, known, then);
-  chooser(asker, wanted, then);
-}
-
-/** The remembered wallet, unless it can't be used from here any more (its passkey was replaced since, on another device): then this browser forgets it and the member picks again. */
-async function stillOurs(): Promise<Wallet | null> {
   const known = remembered();
-  if (!known) return null;
+  const choose = () => chooser(asker, wanted, then);
+  if (!known || (wanted && !isAddressEqual(known.address, wanted))) return choose();
   try {
-    await assertReady(client, known);
-    return known;
+    await openedAgain(asker, known, () => (wanted || !asker.page ? then(known) : offerKnown(asker, known, then)), then);
   } catch (err) {
-    const { code } = asFailure(err);
-    if (code !== "passkey_unknown" && code !== "wallet_unfinished" && code !== "recovery_missing") throw err;
+    if (asFailure(err).code !== "passkey_unknown") throw err;
+    // Its passkey was turned off since, from another device. This browser forgets it, says so, and the member picks again.
     localStorage.removeItem(STORE);
-    return null;
+    await tellChanges(asker, known.address, (await readOwners(client, known.address)) ?? [], choose, then);
   }
 }
+
+/** Every time a wallet is opened: is this key still on it, and are the others the ones this browser last saw? `then` goes on with whatever wallet a recovery from here ends in. */
+const openedAgain = async (asker: Asker, w: Wallet, next: () => Promise<void> | void, then: Then) => tellChanges(asker, w.address, await readKeys(client, w), next, then);
+function tellChanges(asker: Asker, at: Address, owners: KeyOnWallet[], next: () => Promise<void> | void, then: Then): Promise<void> | void {
+  const before = seen()[at];
+  const { on, off } = keyChanges(before ?? [], owners.map((o) => o.owner));
+  if (!before || on + off === 0) {
+    see(at, owners);
+    return next();
+  }
+  show(T.changedTitle, p(T.changed(on, off)), p(T.changedText),
+    button("it-was-me", T.changedMe, () => { see(at, owners); return next(); }, { slow: true }),
+    button("not-me", T.changedNotMe, () => recover(asker, () => tellChanges(asker, at, owners, next, then), only(at), then), { look: "plain" }),
+    asker.page !== null && cancel(asker));
+}
+
+/** For a device that hasn't the passkey this browser remembers, but has another one that opens the same wallet. */
+const another = (at: Address, then: Then) => button("other-passkey", T.otherPasskey, async () => {
+  const w = only(at)(await openWithPasskey(client));
+  remember(w);
+  await then(w);
+}, { look: "plain" });
 
 function offerKnown(asker: Asker, known: Wallet, then: Then): void {
   show(T.useTitle, p(T.useText), labelled(T.address, address(known.address)),
@@ -91,13 +156,12 @@ function offerKnown(asker: Asker, known: Wallet, then: Then): void {
 }
 
 function chooser(asker: Asker, wanted: Address | undefined, then: Then): void {
-  const right = (w: Wallet) => { if (wanted && !isAddressEqual(w.address, wanted)) throw new Failure("wrong_wallet"); return w; };
-  const arrive: Then = async (w) => {
-    await assertReady(client, right(w));
-    remember(w);
-    await then(w);
-  };
-  const open = (label: string, look: "main" | "plain") => button("find", label, async () => arrive(await openWithPasskey(client)), { look });
+  const right = only(wanted);
+  const arrive: Then = async (w) => { remember(w); await then(w); };
+  const open = (label: string, look: "main" | "plain") => button("find", label, async () => {
+    const w = right(await openWithPasskey(client));
+    await openedAgain(asker, w, () => arrive(w), arrive);
+  }, { look });
   const lost = button("recover", T.lostPasskey, () => recover(asker, () => chooser(asker, wanted, then), right, arrive), { look: "plain" });
   // Only a node can ask for a new wallet, and only when it has none linked.
   if (asker.page && !wanted) {
@@ -149,14 +213,18 @@ function firstOfTwo(asker: Asker, then: Then): void {
     const passkey = await createPasskey(nameFor(at), at, "device");
     show(T.secondTitle, p(T.second), button("make-second", T.secondButton, async () => {
       const backup = await createPasskey(nameFor(at, "backup"), at, "device", [passkey.id], true);
-      await setUp({ asker, starter, passkey, backup, then });
+      show(T.trySecondTitle, p(T.trySecond), button("try-passkey", T.tryButton, async () => {
+        await prove(backup);
+        await setUp({ asker, starter, passkey, backup, then });
+      }), cancel(asker));
     }), cancel(asker));
   }), cancel(asker));
 }
 
-const nameFor = (at: Address, what = "wallet") => `BitCorn ${what}${MAINNET_ON ? "" : " (test)"} ${at.slice(0, 6)}…${at.slice(-4)}`;
+/** With the day, because a device keeps the older ones too. */
+const nameFor = (at: Address, what = "wallet") => `BitCorn ${what}${MAINNET_ON ? "" : " (test)"} ${at.slice(0, 6)}…${at.slice(-4)}, ${new Date().toISOString().slice(0, 10)}`;
 
-interface SetUp { asker: Asker; starter: LocalAccount; passkey: WebAuthnAccount; backup: WebAuthnAccount | null; then: Then }
+interface SetUp { asker: Asker; starter: LocalAccount; passkey: Passkey; backup: Passkey | null; then: Then }
 
 /** Put the wallet on the network, with its recovery, before anyone can use it. Safe to repeat: it looks at what is there first. */
 async function setUp(s: SetUp): Promise<void> {
@@ -180,6 +248,7 @@ async function setUp(s: SetUp): Promise<void> {
     if (!mine || !has(backup ? backup.publicKey : pad(starter.address)) || !isWhole(there!, starting.address, way)) throw new Failure("setup_unsure");
     const wallet: Wallet = { address: starting.address, signer: passkey, ownerIndex: Number(mine.index), way };
     remember(wallet);
+    see(wallet.address, there!);
     show(T.readyTitle, p(backup ? T.readyDevice : T.readyWords), labelled(T.address, address(wallet.address)),
       button("ready", T.next, () => s.then(wallet)));
   } catch (err) {
@@ -226,14 +295,22 @@ function recover(asker: Asker, goBack: () => void, right: (w: Wallet) => Wallet,
  * What is said afterwards comes from the chain, not from what was asked for.
  */
 async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<void> {
-  const byPasskey = by.signer.type === "webAuthn";
-  const before = toRemove((await readOwners(client, by.address)) ?? [], by);
-  const stay = by.way === "words" ? T.stayWithWords : T.stay;
-  show(T.replaceTitle, p(!byPasskey ? T.replaceAll : before.length ? T.replaceOthers(stay) : T.replaceNone), button("make-passkey", T.passkeyButton, async () => {
-    await turnOn(await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []));
+  const how = by.signer.type === "webAuthn" ? "passkey" : "words";
+  const owners = (await readOwners(client, by.address)) ?? [];
+  const off = countKeys(toRemove(owners, by), by.address);
+  const what = (now: KeyOnWallet[]) => {
+    const { passkeys, other } = countKeys(toRemove(now, by), by.address);
+    return [p(T.turnsOff(how, passkeys, other, by.way === "device")), p(T.stays(how, by.way === "words" && countKeys(now, by.address).starter))];
+  };
+  show(T.replaceTitle, ...what(owners), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
+    const passkey = await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []);
+    show(T.tryNewTitle, p(T.tryNew), button("try-passkey", T.tryButton, async () => {
+      await prove(passkey);
+      await turnOn(passkey);
+    }), cancel(asker));
   }), cancel(asker));
 
-  async function turnOn(passkey: WebAuthnAccount): Promise<void> {
+  async function turnOn(passkey: Passkey): Promise<void> {
     busy(T.recovering);
     try {
       const owners = (await readOwners(client, by.address)) ?? [];
@@ -246,73 +323,74 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
         await send(op, sent);
         await done(passkey);
       };
-      if (!byPasskey) return await go();
-      show(T.approveOldTitle, p(removed.length ? T.approveOldOthers : T.approveOldNone),
+      if (how === "words") return await go();
+      show(T.approveOldTitle, p(T.approveOld), ...what(owners),
         button("approve", T.approveOldButton, go, { slow: true, onFailure: (f) => failed(f, passkey) }), cancel(asker));
     } catch (err) {
       failed(asFailure(err), passkey);
     }
   }
-  const is = (passkey: WebAuthnAccount, o: { owner: Hex }) => o.owner.toLowerCase() === passkey.publicKey.toLowerCase();
-  function failed(f: Failure, passkey: WebAuthnAccount): boolean {
+  const is = (passkey: Passkey, o: { owner: Hex }) => o.owner.toLowerCase() === passkey.publicKey.toLowerCase();
+  function failed(f: Failure, passkey: Passkey): boolean {
     report(f);
     // A key that came on while this was running: start over, and take that one off too.
     const again = f.code === "keys_left" ? () => replacePasskey(asker, by, then) : () => turnOn(passkey);
     show(T.recovering, problem(f.code), button("retry", T.again, again), cancel(asker));
     return true;
   }
-  async function done(passkey: WebAuthnAccount): Promise<void> {
+  async function done(passkey: Passkey): Promise<void> {
     const owners = (await readOwners(client, by.address)) ?? [];
     const mine = owners.find((o) => is(passkey, o));
     if (!mine) throw new Failure("setup_unsure");
     if (toRemove(owners, by).some((o) => !is(passkey, o))) throw new Failure("keys_left");
-    const wallet: Wallet = { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
+    // The one to go on with is one this device has. The keys aren't noted as seen: the next opening asks the member about them once.
+    const wallet: Wallet = passkey.away && how === "passkey" ? by : { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered(countKeys(before, by.address).passkeys)), keysOf(owners, wallet), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(off.passkeys)), keysOf(owners, wallet), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
   }
 }
 
 /** How many keys open this wallet, in plain words, so one the member doesn't know of can be noticed. */
 function keysOf(owners: KeyOnWallet[], wallet: Wallet): HTMLElement {
   const { passkeys, starter, other } = countKeys(owners, wallet.address);
-  return labelled(T.keysLabel, T.keys(passkeys, starter, other));
+  return labelled(T.keysLabel, T.keys(passkeys, starter && wallet.way === "words", other));
 }
 
 // ── Linking ────────────────────────────────────────────────────────────────
-async function link(asker: Asker, wallet: Wallet, message: string): Promise<void> {
+async function link(asker: Asker, wallet: Wallet, message: string, failed?: Failure): Promise<void> {
   let d;
   try {
     d = describeLink(message, wallet.address, asker.page!);
   } catch (err) {
     throw new Failure(err instanceof Refused && err.message === "expired" ? "link_expired" : "link_refused", { cause: err });
   }
-  await assertReady(client, wallet);
-  show(T.linkTitle, p(T.link), labelled(T.linkNode, el("div", { class: "id" }, d.member)), labelled(T.linkPage, d.page), labelled(T.linkWallet, address(wallet.address)),
+  await assertWhole(client, wallet);
+  show(T.linkTitle, failed ? problem(failed.code) : p(T.link), labelled(T.linkNode, el("div", { class: "id" }, d.member)), labelled(T.linkPage, d.page), labelled(T.linkWallet, address(wallet.address)),
     button("approve", T.linkButton, async () => {
       const signature = await signLink(client, wallet, message);
       const answer: Answer = { type: "linked", message, signature };
       if (asker.live) finish(asker, answer, T.linkedTitle, p(T.linked));
-      else asker.answer(answer);
-    }, { slow: true }), hint(T.unlockHint), cancel(asker));
+      else leave(asker, answer);
+    }, { slow: true, onFailure: (f) => { void attempt(asker, () => link(asker, wallet, message, f)); return true; } }),
+    failed ? another(wallet.address, (w) => link(asker, w, message)) : hint(T.unlockHint), cancel(asker));
 }
 
 // ── Paying and sending ─────────────────────────────────────────────────────
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
 
-async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise<void> {
-  const ref = wanted.kind === "pay" ? wanted.tradeRef : null;
-  const again = () => money(asker, wallet, wanted);
+/** `restart`: from the top, when another tab turns out to have sent this very payment. */
+async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, restart: () => Promise<void>): Promise<void> {
+  const again = () => money(asker, wallet, wanted, restart);
+  const heading = wanted.kind === "pay" ? T.payTitle : T.sendTitle;
   const stop = (f: Failure, label: string = T.again) => {
     report(f);
-    show(wanted.kind === "pay" ? T.payTitle : T.sendTitle, problem(f.code), button("retry", label, again),
+    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, restart)),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
   };
   busy(T.gettingReady);
   try {
-    const before = ref && findSent(localStorage, ref);
-    if (before) return await sentBefore(asker, before);
-    await assertReady(client, wallet);
+    await (wanted.kind === "pay" ? assertWhole : readKeys)(client, wallet);
     await assertPossible(client, wallet.address, wanted);
     const prepared = await prepare(client, server, wallet, wanted);
     // From here on, only what the operation itself says.
@@ -322,71 +400,53 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
     const pay = action.kind === "pay";
 
     let out: Sent | null = null;
-    const tooLong = setTimeout(() => stop(new Failure("open_too_long"), T.showAgain), TOO_LONG_MS);
-    show(pay ? T.payTitle : T.sendTitle,
-      amounts([T.leaves, f.leaves], [T.receives, f.receives], ...(pay ? [[T.fee(f.rate), f.fee] as [string, string]] : [])),
-      labelled(T.to, address(f.to)), p(pay ? T.payFinal : T.sendFinal),
-      button("approve", pay ? T.approve : T.approveSend, async () => {
-        clearTimeout(tooLong);
-        const { txHash, userOpHash } = await approve(quote, prepared, {
-          quote: () => readQuote(client, action),
-          sign: (x) => sign(client, x),
-          async sending(sent) {
-            // Another tab may have sent the same payment while this one was open.
-            if (ref && !(await claimRef(localStorage, ref, sent))) throw new Failure("already_unsure");
-            out = sent;
-            if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
-            busy(T.sending, T.sendingText);
-          },
-          submit: (op, sent) => submit(server, op, sent),
-        });
-        if (ref) await noteEnd(localStorage, userOpHash, txHash);
-        const answer: Answer = { type: "sent", txHash, userOpHash };
-        if (asker.live || !asker.page) finish(asker, answer, T.sentTitle, p(T.sent(f.leaves)));
-        else asker.answer(answer);
-      }, {
-        slow: true,
-        onFailure(raw) {
-          if (!out) {
-            if (raw.code === "already_unsure") { void again(); return true; } // says what became of the other one
-            // Not out yet. A cancelled unlock can be tried again right here, but the figures can't go stale unseen.
-            stop(raw, raw.code === "fee_changed" ? T.newFigures : T.again);
-            return true;
-          }
-          const after = afterSending(raw);
-          if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
-          if (ref) void noteEnd(localStorage, out.hash, null);
-          return finish(asker, { type: "failed", code: after.code }, pay ? T.payTitle : T.sendTitle, problem(after.code)), true;
+    const yes = button("approve", pay ? T.approve : T.approveSend, async () => {
+      clearTimeout(tooLong);
+      const { txHash, userOpHash } = await approve(quote, prepared, {
+        quote: () => readQuote(client, action),
+        sign: (x) => sign(client, x),
+        async sending(sent) {
+          if (!(await writeDown(localStorage, action, sent))) throw new Failure("already_sent");
+          out = sent;
+          if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
+          busy(T.sending, T.sendingText);
         },
-      }), hint(T.unlockHint), cancel(asker));
-    document.querySelector("#cancel")!.addEventListener("click", () => clearTimeout(tooLong));
+        submit: (op, sent) => submit(server, op, sent),
+      });
+      await noteEnd(localStorage, userOpHash, txHash);
+      const answer: Answer = { type: "sent", txHash, userOpHash };
+      const said = p(T.sent(f.leaves));
+      if (asker.live || !asker.page) finish(asker, answer, T.sentTitle, said);
+      else leave(asker, answer, said);
+    }, {
+      slow: true,
+      onFailure(raw) {
+        if (!out) {
+          if (raw.code === "already_sent") void restart(); // says what became of the other one
+          // Not out yet. A cancelled unlock can be tried again right here, but the figures can't go stale unseen.
+          else stop(raw, raw.code === "fee_changed" ? T.newFigures : T.again);
+          return true;
+        }
+        const after = afterSending(raw);
+        if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
+        void noteEnd(localStorage, out.hash, null).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
+        return true;
+      },
+    });
+    const tooLong = setTimeout(() => { if (yes.isConnected) stop(new Failure("open_too_long"), T.showAgain); }, TOO_LONG_MS);
+    show(heading, amounts([T.leaves, f.leaves], [T.receives, f.receives], ...(pay ? [[T.fee(f.rate), f.fee] as [string, string]] : [])),
+      labelled(T.to, address(f.to)), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker));
   } catch (err) {
     stop(asFailure(err));
   }
 }
 
-/** The node page asks for a payment that already left from here: say so, and never send it twice. */
-async function sentBefore(asker: Asker, before: SentRecord): Promise<void> {
-  const { hash } = before;
-  try {
-    const txHash = before.txHash ?? (await settle(server, before, 5000));
-    if (!before.txHash) await noteEnd(localStorage, hash, txHash);
-    finish(asker, { type: "sent", txHash, userOpHash: hash }, T.sentTitle, problem("already_sent"));
-  } catch (err) {
-    const { code } = asFailure(err);
-    if (code === "reverted" || code === "never_ran") {
-      await noteEnd(localStorage, hash, null);
-      throw err;
-    }
-    finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("already_unsure"));
-  }
-}
-
 // ── On its own: the member's way out, with no node ─────────────────────────
-const nobody: Asker = { page: null, live: false, answer: () => void home() };
+const nobody: Asker = { page: null, live: false, answer: () => home() };
+const onItsOwn = (): Promise<void> => lookBack(nobody, home);
 
 function home(): void {
-  withWallet(nobody, remembered()?.address, balance).catch((err) => show(T.homeTitle, problem(asFailure(err).code), button("retry", T.again, home)));
+  void attempt(nobody, () => withWallet(nobody, undefined, balance));
 }
 
 async function balance(wallet: Wallet): Promise<void> {
@@ -396,7 +456,7 @@ async function balance(wallet: Wallet): Promise<void> {
     const copied = el("p", { class: "hint", role: "status" });
     show(T.homeTitle, amounts([T.balance, formatUsdc(has)]), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied,
-      keysOf(owners ?? [], wallet), hint(T.keysHint),
+      keysOf(owners ?? [], wallet), hint(T.keysHint), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
       button("send-out", T.sendOut, () => sendForm(wallet, has)),
       button("recover", T.lostPasskey, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }));
   } catch (err) {
@@ -409,44 +469,44 @@ function sendForm(wallet: Wallet, has: bigint): void {
   const amount = input("send-amount", T.amount, { inputmode: "decimal" });
   show(T.sendOut, to.row, hint(T.sendHint), amount.row,
     button("all", T.all, () => { amount.field.value = formatUsdc(has); }, { look: "plain" }),
-    button("review", T.review, () => money(nobody, wallet, { kind: "send", recipient: parseRecipient(to.field.value), amount: parseAmount(amount.field.value) })),
+    button("review", T.review, () => {
+      const wanted: MoneyAction = { kind: "send", recipient: parseRecipient(to.field.value), amount: parseAmount(amount.field.value) };
+      const go = (): Promise<void> => lookBack(nobody, () => money(nobody, wallet, wanted, go));
+      return go();
+    }),
     button("cancel", T.cancel, home, { look: "quiet" }));
 }
 
 // ── Start ──────────────────────────────────────────────────────────────────
-async function handle(request: Request, asker: Asker): Promise<void> {
-  try {
-    await withWallet(asker, request.address, async (w) => {
-      if (request.type === "open") {
-        if (asker.live) return finish(asker, { type: "wallet", address: w.address }, T.readyTitle, labelled(T.address, address(w.address)));
-        return asker.answer({ type: "wallet", address: w.address });
-      }
-      if (request.type === "link") return link(asker, w, request.message);
-      const { recipient, amount } = request;
-      return money(asker, w, request.type === "pay"
-        ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef }
-        : { kind: "send", recipient, amount: BigInt(amount) });
-    });
-  } catch (err) {
-    const f = asFailure(err);
-    report(f);
-    show(T.homeTitle, problem(f.code), button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code })));
-  }
-}
-
-/** Go to the page that is said to have asked, and wait there for its word. Nothing it asked for is on screen until then. */
-function askFirst(url: string): void {
-  show(T.checkingTitle, p(T.checking));
-  location.replace(url);
-  // Still here: the page is slow, or gone. If it does answer later, the tab still goes there.
-  setTimeout(() => notConfirmed("page_silent", url), 10_000);
-}
-function notConfirmed(code: "page_silent" | "page_unknown", url?: string): void {
-  show(T.checkingTitle, problem(code), url !== undefined && button("retry", T.again, () => askFirst(url)), button("open-here", T.openHere, () => {
-    window.stop(); // a late answer must not take the tab away from someone who is sending money
-    cameBackEmpty(sessionStorage);
-    home();
-  }, { look: "quiet" }));
+async function handle(request: Request, from: Asker): Promise<void> {
+  const before = () => (request.type === "pay" ? findSent(localStorage, request satisfies Asked) : undefined);
+  const asker: Asker = {
+    ...from,
+    // Another tab can send this very payment while it is open here. Then it is neither cancelled nor failed, whatever happened here.
+    answer(a) {
+      const it = a.type === "cancelled" || a.type === "failed" ? before() : undefined;
+      from.answer(it ? answerFor(it) : a);
+    },
+  };
+  await attempt(asker, async () => {
+    const asked = before();
+    if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
+    else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });
+    await lookBack(asker, () => {
+      if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
+      return withWallet(asker, request.address, async (w) => {
+        if (request.type === "link") return link(asker, w, request.message);
+        if (request.type === "open") {
+          await assertWhole(client, w);
+          const answer: Answer = { type: "wallet", address: w.address };
+          return asker.live ? finish(asker, answer, T.readyTitle, labelled(T.address, address(w.address))) : leave(asker, answer);
+        }
+        const { recipient, amount } = request;
+        return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
+          () => handle(request, from));
+      });
+    }, asked);
+  });
 }
 
 function named(page: string): void {
@@ -456,17 +516,10 @@ function named(page: string): void {
 try {
   if (!window.isSecureContext || !window.PublicKeyCredential) throw new Failure("no_passkeys_here");
   document.querySelector("#test-banner")!.textContent = MAINNET_ON ? "" : T.testBanner;
-  const chainId = await client.getChainId();
-  try { assertChain(chainId); } catch (err) { throw new Failure("wrong_network", { cause: err }); }
-
-  const tab = fromTab(location.hash, document.referrer);
-  if (location.hash) history.replaceState(null, "", location.pathname);
-  const asked = tab && checkAsker(tab, sessionStorage, () => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
-  if (asked && asked !== "confirmed") {
-    askFirst(asked.ask);
-  } else if (tab && !asked) {
-    notConfirmed("page_unknown");
-  } else if (tab) {
+  const posted = document.querySelector<HTMLMetaElement>("meta[name=ask]");
+  const tab = posted && fromTab(posted.content);
+  if (posted) history.replaceState(null, "", "/"); // loading this page again doesn't ask again
+  if (tab) {
     named(tab.origin);
     void handle(tab.request, { page: tab.origin, live: false, answer: (a) => location.replace(tab.answerUrl(a)) });
   } else if (window.opener) {
@@ -480,16 +533,15 @@ try {
       void handle(request, {
         page, live: true,
         answer(a) {
-          if (a.type !== "sending") { answered.add(request.id); if (current === request.id) current = null; }
+          if (a.type !== "sending" && a.type !== "unsent") { answered.add(request.id); if (current === request.id) current = null; }
           channel.answer(request.id, a);
         },
       });
     });
+    const alone = () => { window.removeEventListener("message", channel.receive); return onItsOwn(); };
     window.addEventListener("message", channel.receive);
-    show(T.waitingTitle, p(T.waiting), button("open-here", T.openHere, () => { window.removeEventListener("message", channel.receive); home(); }, { look: "quiet", slow: true }));
-  } else if (cameBackEmpty(sessionStorage)) {
-    notConfirmed("page_silent");
-  } else home();
+    show(T.waitingTitle, p(T.waiting), button("open-here", T.openHere, alone, { look: "quiet", slow: true }));
+  } else void onItsOwn();
 } catch (err) {
   const f = asFailure(err);
   report(f);

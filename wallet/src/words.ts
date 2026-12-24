@@ -2,6 +2,7 @@
 // worded anywhere else.
 import type { FailureCode } from "./failure.ts";
 
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const UNLOCK = "a PIN or password, your face or a fingerprint, your phone, or a security key";
 
 export const T = {
@@ -11,7 +12,7 @@ export const T = {
   working: "One moment…",
 
   // Opening
-  checkingTitle: "Checking with your BitCorn page", checking: "We're making sure your BitCorn page sent you here. This takes a moment.",
+  leavingTitle: "Going back to your BitCorn page", leaving: "If it doesn't open, your node may be off.",
   waitingTitle: "Waiting for your node", waiting: "Your BitCorn page should show up here in a moment.", openHere: "Open my wallet here instead",
   createTitle: "Create your BitCorn wallet",
   create1: `You'll unlock it with ${UNLOCK}. Your device asks you.`,
@@ -36,27 +37,40 @@ export const T = {
   secondTitle: "Now your second device", second: "Your device will ask where to put the second passkey. Pick another phone or a security key, not this device.", secondButton: "Set up my second device",
   settingUp: "Setting up your wallet…", settingUpText: "This takes a few seconds. BitCorn pays for it.",
   readyTitle: "Your wallet is ready", readyWords: "Keep the paper with your 12 words safe. They work from now on, even if you lose this device.",
-  readyDevice: "Keep your second device somewhere safe. It works from now on, even if you lose this one.",
+  trySecondTitle: "Try your second device", trySecond: "Unlock with it once, so we know it works before you rely on it.", tryButton: "Try it",
+  readyDevice: "You just unlocked with your second device, so it works. Keep it somewhere safe: it opens this wallet even if you lose this one.",
 
   // Recovering
   recoverTitle: "Get back into your wallet", recover: "Use what you set up when you made the wallet.",
   recoverWords: "Use my 12 words", recoverDevice: "Use my other passkey",
   typeTitle: "Type your 12 words", type: "In order, with a space between them. Only ever type them on this page.",
   replaceTitle: "Create a new passkey",
-  replaceAll: "It replaces every passkey this wallet had. None of the old ones will open it any more. Your money stays where it is.",
-  replaceOthers: (stay: string) => `It replaces every other passkey on this wallet. After this, only ${stay} will open it. Your money stays where it is.`,
-  stay: "the new one and the one you just used", stayWithWords: "the new one, the one you just used and your 12 words",
-  replaceNone: "The one you just used is the only passkey on this wallet, so there is no other one to turn off. The new one is added to it. Your money stays where it is.",
+  /** What a recovery turns off, by kind, before anyone makes or approves anything. `by`: what the member opened it with. */
+  turnsOff: (by: "words" | "passkey", passkeys: number, other: number, twoDevices: boolean) => [
+    passkeys > 0 && `This turns off ${count(passkeys, by === "words" ? "passkey" : "other passkey")} on this wallet, on every device, even one you still have.`,
+    passkeys > 0 && twoDevices && "That includes your other device, the one you aren't using now: it won't open this wallet any more.",
+    other > 0 && `It turns off ${count(other, "key")} that BitCorn didn't make.`,
+    passkeys + other === 0 && "There is no other passkey to turn off. The new one is added.",
+  ].filter(Boolean).join(" "),
+  stays: (by: "words" | "passkey", words: boolean) =>
+    `After this, only the new passkey${by === "words" ? " and" : words ? ", the one you just used and" : " and the one you just used"}${words ? " your 12 words" : ""} will open it. Your money stays where it is.`,
+  stolenPhone: "Lost or stolen phone? Remove it from your Apple or Google account first, from another device. Until you do, a new passkey can copy itself to that phone.",
+  stolenWallet: "If someone else may have used this wallet, getting back in isn't enough. A thief can leave behind more than a key, like a permission to take USDC later, and this page can't see or undo that. The safest step is to make a new wallet from your node and send all your money to it.",
+  tryNewTitle: "Try your new passkey", tryNew: "Unlock with it once, so we know it works before anything else is turned off.",
   approveOldTitle: "Now approve it", approveOldButton: "Approve",
-  approveOldOthers: "Use the passkey you still have. This turns on the new one and turns off every other passkey on this wallet. It moves no money.",
-  approveOldNone: "Use the passkey you still have. This turns on the new one and turns none off. It moves no money.",
+  approveOld: "Use the passkey you still have. This turns on the new one. It moves no money.",
   recovering: "Turning on your new passkey…", recoveredTitle: "You're back in",
   recovered: (off: number) => `Your new passkey works. ${off === 0 ? "No old passkey was turned off." : off === 1 ? "1 old passkey was turned off and doesn't open this wallet any more." : `${off} old passkeys were turned off and don't open this wallet any more.`}`,
   keysLabel: "What opens this wallet",
   keys: (passkeys: number, words: boolean, other: number) => [
-    `${passkeys} ${passkeys === 1 ? "passkey" : "passkeys"}`, words && "your 12 words", other > 0 && `${other} other ${other === 1 ? "key" : "keys"} that BitCorn didn't make`,
+    count(passkeys, "passkey"), words && "your 12 words", other > 0 && `${count(other, "other key")} that BitCorn didn't make`,
   ].filter(Boolean).join(" and "),
   keysHint: "Is that more than you set up? Tap “I lost my passkey” below. It turns off every passkey but the new one and the one you use there.",
+  noWayBack: "This wallet has no way back in: the 12 words or the second device it was made with don't open it. Send your money out, then make a new wallet from your node.",
+  changedTitle: "The keys on this wallet have changed",
+  changed: (on: number, off: number) => `Since you last opened it in this browser, ${count(on, "key")} came on and ${count(off, "key")} went off.`,
+  changedText: "If that was you, go on. If it wasn't, someone else may be able to open this wallet and take your money.",
+  changedMe: "It was me", changedNotMe: "It wasn't me", otherPasskey: "Use another passkey",
 
   // Linking
   linkTitle: "Link this wallet to your node?", link: "You sign one message. It costs nothing and moves no money.",
@@ -73,6 +87,14 @@ export const T = {
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
   sentTitle: "Sent", sent: (amount: string) => `You sent ${amount} USDC. The network has confirmed it.`,
   unsureTitle: "Not confirmed yet",
+  lookingBack: "Checking your last payment…", earlierTitle: "Your last payment",
+  /** A payment or a send that left before this page was opened. */
+  earlier: {
+    sent: (amount: string) => `You sent ${amount} USDC to this address. It went through.`,
+    unsure: (amount: string) => `You sent ${amount} USDC to this address, and the network hasn't confirmed it yet. It may still go through, so don't send it again.`,
+    reverted: (amount: string) => `You tried to send ${amount} USDC to this address. The network turned it down, and no money left your wallet.`,
+    never_ran: (amount: string) => `You tried to send ${amount} USDC to this address. The network never took it and can't any more, so no money left your wallet.`,
+  },
   newFigures: "Show me the new figures", showAgain: "Show it again",
 
   // On its own, with no node page
@@ -84,19 +106,20 @@ export const T = {
 
 interface Said {
   what: string;
-  /** Did money leave? "no": nothing was sent. "none": it may have gone, but it moves no money. "maybe": nobody can say yet. "returned": the network turned it down whole. "yes": it went. */
-  sent: "no" | "none" | "maybe" | "returned" | "yes";
+  /** Did money leave? "no": nothing was sent. "not this": another payment went, this one didn't. "none": it may have gone, but it moves no money. "maybe": nobody can say yet. "returned": the network turned it down whole. "yes": it went. */
+  sent: "no" | "not this" | "none" | "maybe" | "returned" | "yes";
   next: string;
 }
 const no = (what: string, next = ""): Said => ({ what, sent: "no", next });
+const lookAgain = "Don't pay again yet. Open your wallet in this browser in a few minutes: it tells you what became of it.";
 const later = "Try again in a few minutes.";
 
 export const FAILURES: Record<FailureCode, Said> = {
   // What BitCorn pays for
   limit_wallet: no("This wallet has reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
-  limit_new_wallets: no("Too many new wallets were made from this internet connection today.", "Try again tomorrow, or from another connection."),
-  limit_source: no("Too many requests came from this internet connection today.", "Try again tomorrow, or from another connection."),
-  limit_total: no("BitCorn has reached the most it pays for in a day.", "Try again in a few hours. If it can't wait, call BitCorn."),
+  limit_new_wallets: no("Too many new wallets were made from this internet connection in the last hour.", "Try again in an hour, or from another connection."),
+  limit_source: no("Too many requests came from this internet connection.", "Try again in an hour, or from another connection."),
+  limit_total: no("BitCorn has reached the most it pays for.", "Try again in a few minutes. If that doesn't help, try again in a few hours, or call BitCorn."),
   network_busy: no("The network is unusually expensive right now, so BitCorn is waiting.", later),
   sponsor_off: no("BitCorn isn't paying network fees right now, so the wallet can't send.", "Try again later. Your money is safe in your wallet."),
   sponsor_refused: no("The service that pays the network fee turned this down.", "Try again. If it keeps happening, call BitCorn. Your money is safe in your wallet."),
@@ -109,7 +132,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   recipient_listed: no("This recipient address is on a sanctions list and cannot receive settlements through Bitcorn. Contact support if you believe this is in error."),
   own_wallet_listed: no("This wallet address is on the US sanctions list, so it can't be used for settlements through Bitcorn. Contact support if you believe this is in error."),
   list_unavailable: no("We couldn't check this address against the US sanctions list.", later),
-  send_unsure: { what: "The network didn't answer, so we don't know yet if this went through.", sent: "maybe", next: "Don't pay again until you've checked your payments in the BitCorn app." },
+  send_unsure: { what: "The network didn't answer, so we don't know yet if this went through.", sent: "maybe", next: lookAgain },
 
   // Passkeys
   no_passkeys_here: no("This browser can't use passkeys here.", "Open the page in Safari or Chrome. A page inside another app, like Facebook or email, often can't."),
@@ -118,9 +141,9 @@ export const FAILURES: Record<FailureCode, Said> = {
   passkey_same_device: no("That device already has a passkey for this wallet.", "Pick a different device or a security key."),
   passkey_wrong_type: no("This device can't make the kind of passkey this wallet needs.", "Use your phone or a security key instead."),
   passkey_unknown: no("That passkey doesn't open this wallet.", "Pick another passkey, or use your 12 words."),
-  wallet_unfinished: no("This wallet was never finished, so it holds no money.", "Start again from your node and create a new one. You can delete the old passkey."),
+  wallet_unfinished: no("The network doesn't show a finished wallet for this passkey.", "If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep the passkey."),
   wrong_wallet: no("That opens a different wallet from the one linked to your node.", "Try the other passkey or the other words."),
-  recovery_missing: no("This wallet has no way back in set up, so it can't be used for money yet.", "Start again from your node and create a new wallet."),
+  recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: no("Those don't match the words you were shown.", "Check your paper and try again."),
   words_typo: no("Those aren't 12 recovery words. One may be misspelled or missing.", "Check each word against your paper."),
   words_unknown: no("These words don't open a BitCorn wallet.", "Check the spelling and the order."),
@@ -142,15 +165,14 @@ export const FAILURES: Record<FailureCode, Said> = {
   open_too_long: no("This was open for a while, so the figures may be out of date.", "Look at them again before you approve."),
   reverted: { what: "The network turned this payment down.", sent: "returned", next: "Check your balance, then try again." },
   never_ran: no("The network never took this payment, and it can't any more.", "You can try again."),
-  unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: "Don't pay again until you've checked your payments in the BitCorn app." },
+  unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: lookAgain },
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
-  already_unsure: { what: "You already approved this payment, and the network hasn't confirmed it yet.", sent: "maybe", next: "Don't pay again until you've checked your payments in the BitCorn app." },
+  no_reference: no("Your node didn't give this payment a reference, so nothing would stop it going twice.", "Start again from your node. If it keeps happening, call BitCorn."),
+  reference_used: { what: "Your node gave this payment the reference of another one that already left your wallet.", sent: "not this", next: "Start again from your node. If it keeps happening, call BitCorn." },
 
   // The rest
   link_refused: no("The message from your node isn't the one we expect, so there is nothing safe to sign.", "Start again from your node. If it keeps happening, call BitCorn."),
   link_expired: no("The message from your node is too old to sign.", "Start again from your node."),
-  page_silent: no("Your BitCorn page hasn't answered, so we can't tell what it asked for.", "Check that your node is on and you're on its network, then try again."),
-  page_unknown: no("Your BitCorn page didn't confirm that it sent you here.", "Go back to your BitCorn page and start again."),
   offline: no("We couldn't reach the network.", "Check your internet connection and try again."),
   wrong_network: no("This wallet is on the wrong network, so it won't open.", "Call BitCorn."),
   bug: no("Something went wrong in the wallet window.", "Close it and start again. If it keeps happening, call BitCorn."),
@@ -158,6 +180,7 @@ export const FAILURES: Record<FailureCode, Said> = {
 
 const SENT: Record<Said["sent"], string> = {
   no: "Nothing was sent.",
+  "not this": "Nothing was sent for this one.",
   none: "It moves no money.",
   maybe: "Your money may have been sent.",
   returned: "No money left your wallet.",

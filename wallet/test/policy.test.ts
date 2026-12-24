@@ -2,9 +2,11 @@
 // catches: signing or paying for anything that isn't one of the five actions, shown in full
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { encodeFunctionData, maxUint256, pad, parseAbi, toHex, type Address, type Hex } from "viem";
-import { checkOperation, isWhole, toRemove, type Wallet } from "../src/account.ts";
-import { assertChain, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
+import { createPublicClient, custom, decodeAbiParameters, encodeFunctionData, maxUint256, pad, parseAbi, recoverAddress, toHex, type Address, type Hex } from "viem";
+import { getUserOperationHash } from "viem/account-abstraction";
+import { privateKeyToAccount } from "viem/accounts";
+import { fillIn, isWhole, keyChanges, prepare, sign, toRemove, type Client, type Server, type Wallet } from "../src/account.ts";
+import { assertChain, ENTRY_POINT, NETWORK, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import { build, describe, describeLink, Refused, walletAddress, type Action } from "../src/policy.ts";
 import { LIMITS } from "../server/limits.ts";
@@ -78,23 +80,44 @@ test("a recovery takes off every key but the one approving it and the words; hal
   for (const half of [on(pad(STARTER)), on(KEY_A, KEY_B), on(pad(EVE), KEY_A)]) assert.equal(isWhole(half, ME, "words"), false);
 });
 
+// catches: a thief's key in place of the member's own backup, which leaves the number of keys the same
+test("a key swapped for another is a change, though there are as many as before", () => {
+  assert.deepEqual(keyChanges([KEY_A, KEY_B], [KEY_A, LOST]), { on: 1, off: 1 });
+  assert.deepEqual(keyChanges([KEY_A, KEY_B], [KEY_B, KEY_A]), { on: 0, off: 0 });
+});
+
+const PRICE = { nonce: "0x5", callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", paymasterAndData: EVE } as const;
 test("the server can only add a price and a sponsor to what the window asked for", () => {
-  const given = build(PAY, ME);
-  const back = {
-    ...given, nonce: "0x5" as Hex, signature: "0x" as Hex, paymasterAndData: EVE as Hex,
-    callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1",
-  } as const;
-  assert.deepEqual(checkOperation(back, given), PAY);
-  const cost = (gwei: number) => ({ callGasLimit: toHex(1_000), verificationGasLimit: "0x0" as Hex, preVerificationGas: "0x0" as Hex, maxFeePerGas: toHex(BigInt(gwei) * 1_000_000n) });
-  assert.deepEqual(checkOperation({ ...back, ...cost(LIMITS.perOperation) }, given), PAY);
+  const ours = { ...build(PAY, ME), signature: "0x" as Hex };
+  assert.deepEqual(fillIn(ours, { ...ours, ...PRICE }), { ...ours, ...PRICE });
+  // Whatever else it says is dropped: another payment, another wallet, a field of its own.
   const swapped = build({ ...PAY, recipient: EVE } as Action, ME).callData;
-  for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex },
+  assert.deepEqual(fillIn(ours, { ...ours, ...PRICE, callData: swapped, sender: EVE, initCode: "0x12", signature: "0x34", chainId: 8453 } as never), { ...ours, ...PRICE });
+  const cost = (gwei: number) => ({ callGasLimit: toHex(1_000), verificationGasLimit: "0x0" as Hex, preVerificationGas: "0x0" as Hex, maxFeePerGas: toHex(BigInt(gwei) * 1_000_000n) });
+  fillIn(ours, { ...ours, ...PRICE, ...cost(LIMITS.perOperation) });
+  for (const change of [{ nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex },
     // An address of nothing but zeros is nobody: the wallet itself would pay, at whatever price the server set.
     { paymasterAndData: `0x${"00".repeat(20)}` as Hex },
     // The same, hidden by half a byte: read as text it isn't all zeros, hashed it is.
     { paymasterAndData: `0x${"0".repeat(39)}10` as Hex }, cost(LIMITS.perOperation + 1)]) {
-    assert.throws(() => checkOperation({ ...back, ...change }, given), Failure, JSON.stringify(Object.keys(change)));
+    assert.throws(() => fillIn(ours, { ...ours, ...PRICE, ...change }), Failure, JSON.stringify(Object.keys(change)));
   }
+});
+
+// catches: a signature that is good on mainnet because the server's answer said so
+test("signs for its own network, whatever network the server's answer names", async () => {
+  const signer = privateKeyToAccount(toHex(1, { size: 32 }));
+  const wallet: Wallet = { address: walletAddress(signer.address), signer, ownerIndex: 0, way: "words" };
+  const client = createPublicClient({ chain: NETWORK.chain, transport: custom({ request: async () => { throw new Error("nothing to ask"); } }) }) as Client;
+  const server = { prepare: async (ours: object) => ({ op: { ...ours, ...PRICE, chainId: 8453 }, block: "0x1", until: 0 }) } as unknown as Server;
+  const { op, sent } = await sign(client, await prepare(client, server, wallet, { kind: "send", recipient: BOB, amount: 1n }));
+  const [{ signature }] = decodeAbiParameters([{ type: "tuple", components: [{ name: "index", type: "uint256" }, { name: "signature", type: "bytes" }] }], op.signature);
+  const numbers = Object.fromEntries((["nonce", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas"] as const).map((f) => [f, BigInt(op[f])]));
+  const goodOn = async (chainId: number) => {
+    const hash = getUserOperationHash({ chainId, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: { ...op, ...numbers } as never });
+    return [(await recoverAddress({ hash, signature })) === signer.address, hash === sent.hash];
+  };
+  assert.deepEqual([await goodOn(84532), await goodOn(8453)], [[true, true], [false, false]]);
 });
 
 test("the app's real link message is accepted only for the page that asked", async () => {

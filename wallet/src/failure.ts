@@ -9,11 +9,11 @@ export type FailureCode =
   | "wallet_unfinished" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
   // Money
   | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
-  | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "open_too_long" | "already_sent" | "already_unsure"
+  | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "open_too_long" | "already_sent" | "no_reference" | "reference_used"
   // Making or recovering a wallet
   | "setup_failed" | "setup_unsure" | "keys_left"
   // The rest
-  | "link_refused" | "link_expired" | "page_silent" | "page_unknown" | "offline" | "wrong_network" | "bug";
+  | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
 
 export class Failure extends Error {
   readonly code: FailureCode;
