@@ -360,6 +360,8 @@ jobs:
 
       - name: Typecheck
         working-directory: cloudflare-worker
+        # The script checks src, then src and tests together (tsconfig.test.json).
+        #
         # Conditioned on the SCRIPT EXISTING, not on the branch — and a missing
         # script is now a FAILURE rather than a skip.
         #
@@ -409,7 +411,7 @@ jobs:
             echo "having typechecked nothing. The script is present on both main and"
             echo "develop (v1.18.0 converged them), so its absence means it was"
             echo "renamed or dropped rather than never having shipped."
-            echo "TO FIX: restore \"typecheck\": \"tsc --noEmit\" to the scripts block."
+            echo "TO FIX: restore \"typecheck\": \"tsc --noEmit && tsc -p tsconfig.test.json\" to the scripts block."
             exit 1
           fi
 

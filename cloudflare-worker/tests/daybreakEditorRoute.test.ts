@@ -29,7 +29,7 @@
 // Yahoo, so every test replaces the global fetch: by default it answers Yahoo's
 // 429. No test here reaches the network.
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/lib/types";
 import { publishEdition, writeDraft } from "../src/daybreak/store";
@@ -58,7 +58,7 @@ const DRAFT_SECRET = "radar-test-secret-0123456789abcdef";
 const key = (date: string, slot: "draft" | "working" | "published") => `daybreak:${date}:${slot}`;
 
 let signer: EntitlementSigner;
-let fetchSpy: ReturnType<typeof vi.spyOn>;
+let fetchSpy: MockInstance<typeof fetch>;
 
 beforeAll(async () => {
   signer = await createEntitlementSigner();
@@ -180,7 +180,7 @@ const save = (date: unknown, sections: unknown = SECTIONS, auth?: string | null,
 const publish = (date: unknown, auth?: string | null) => post(PUBLISH, { date } as Record<string, unknown>, auth);
 
 function send(env: Env, req: Request): Promise<Response> {
-  return worker.fetch(req, env, {} as any);
+  return worker.fetch(req, env);
 }
 
 async function jsonOf(res: Response): Promise<Record<string, any>> {

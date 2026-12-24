@@ -20,7 +20,7 @@ function mockKV() {
 describe("router", () => {
   it("keeps existing routes working (/recommended-peers)", async () => {
     const env = { PRICES_CACHE: mockKV() } as unknown as Env;
-    const res = await worker.fetch(new Request("https://w/recommended-peers"), env, {} as any);
+    const res = await worker.fetch(new Request("https://w/recommended-peers"), env);
     expect(res.status).toBe(200);
   });
 });
