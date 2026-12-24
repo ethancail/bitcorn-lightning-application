@@ -170,7 +170,8 @@ export default function PayFromNodeModal({
   // Fetch the fee estimate when the preview (confirm step) opens. The
   // send itself doesn't need the quote — LND attaches its own fee at
   // broadcast — so a failed quote degrades to "estimate unavailable"
-  // without blocking Confirm.
+  // without blocking Confirm. Confirm waits only until the quote answers,
+  // since the answer can be a refusal.
   useEffect(() => {
     if (state.step !== "confirm") return;
     let cancelled = false;
@@ -423,7 +424,7 @@ export default function PayFromNodeModal({
               <button
                 className="btn btn-primary"
                 onClick={handleConfirm}
-                disabled={state.step === "sending" || quoteRefusal != null}
+                disabled={state.step === "sending" || quoteRefusal != null || (!quote && !quoteError)}
               >
                 {state.step === "sending" ? "Sending…" : "Confirm send"}
               </button>
