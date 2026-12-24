@@ -1,14 +1,12 @@
 // LinkWalletCard — the member dashboard's "Link your Base wallet" card.
 //
 // Shown while GET /api/stablecoin/wallet reports no linked wallet, to every
-// member who sees the Stablecoin nav entry: that includes a `prepay` member,
-// who can link while the membership payment confirms, so the up-to-an-hour
+// member who is not lapsed: that includes a `prepay` member, who can link while the membership payment confirms, so the up-to-an-hour
 // confirmation wait no longer sits in front of the wallet link. Linking moves
 // no money; sending stays gated on the Stablecoin page (railAccess.ts).
 //
-// It links to /stablecoin rather than rendering the registration panel inline:
-// the panel's wallet states (Reconnect, Replace, Disconnect, wrong network)
-// live on that page, and one place for them is easier to keep right.
+// It links to /stablecoin rather than rendering the link step inline: its wallet
+// states (wrong network, another account, a signature refused) live on that page, and one place for them is easier to keep right.
 //
 // A failed or pending wallet read shows nothing: a card that might be wrong is
 // worse than none on a dashboard.
@@ -24,7 +22,7 @@ import { Link } from "react-router-dom";
 import type { SubscriptionStatus } from "../../api/client";
 import { ALERT_VARIANT_CLASS, SEVERITY_ICON } from "../../components/subscriptionBanner";
 import { stablecoinApi } from "../client";
-import { isStablecoinEntryHidden, railAccessFor } from "../railAccess";
+import { isLinkWalletCardHidden, railAccessFor } from "../railAccess";
 import { hasRegisteredWallet } from "../walletStatusView";
 
 const DISMISSED_KEY = "bitcorn_link_wallet_card_dismissed";
@@ -49,7 +47,7 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
     };
   }, [dismissed]);
 
-  if (dismissed || !noWallet || isStablecoinEntryHidden(subStatus)) return null;
+  if (dismissed || !noWallet || isLinkWalletCardHidden(subStatus)) return null;
   const access = railAccessFor(subStatus);
   const prepay = access.kind === "gated" && access.tier === "prepay";
 

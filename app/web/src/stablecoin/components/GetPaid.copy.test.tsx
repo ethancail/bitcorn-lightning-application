@@ -22,7 +22,7 @@ vi.mock("qrcode", () => ({
   default: { toDataURL: vi.fn().mockResolvedValue("data:image/png;base64,AA==") },
 }));
 
-import EmptyState from "./EmptyState";
+import GetPaid from "./GetPaid";
 
 const ADDR = "0x" + "ab".repeat(20);
 
@@ -58,10 +58,8 @@ async function flush() {
 
 async function openReceiveAndCopy() {
   await act(async () => {
-    root.render(React.createElement(EmptyState, { walletAddress: ADDR, onSend: () => {} }));
+    root.render(React.createElement(GetPaid, { walletAddress: ADDR, feeBps: 25, onClose: () => {} }));
   });
-  await act(async () => { buttonByText("Show my receive address").click(); });
-  await flush();
   await act(async () => { buttonByText("Copy address").click(); });
   await flush();
 }
@@ -80,7 +78,7 @@ afterEach(async () => {
   delete (document as any).execCommand;
 });
 
-describe("EmptyState copy address", () => {
+describe("GetPaid copy address", () => {
   it("T1 non-secure (no navigator.clipboard): copies via a textarea holding exactly the address, and shows Copied", async () => {
     stubClipboard(undefined);
     const exec = stubExecCommand(true);
@@ -115,7 +113,7 @@ describe("EmptyState copy address", () => {
     expect(exec).toHaveBeenCalledWith("copy");
     expect(host.textContent).not.toContain("Copied");
     // Anti-vacuity: the receive view is rendered, address included.
-    expect(host.querySelector(".stablecoin-empty-address")?.textContent).toBe(ADDR);
+    expect(host.querySelector(".addr")?.textContent).toBe(ADDR);
     expect(buttonByText("Copy address")).toBeTruthy();
   });
 

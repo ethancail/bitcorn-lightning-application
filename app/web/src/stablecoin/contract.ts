@@ -38,8 +38,9 @@ export const ERC20_ABI = parseAbi([
 ]);
 
 /**
- * Minimal SettlementRouter ABI — `settle(...)` for writes, `paused()` for
- * the post-revert reason classifier (revertClassifier.ts). Steady-state
+ * Minimal SettlementRouter ABI — `settle(...)` for writes, the three limit
+ * reads for the send's check before any wallet prompt (settleFlow.ts rule 1b),
+ * and `paused()` for the post-revert reason classifier (revertClassifier.ts). Steady-state
  * reads (feeBps, paused, feeRecipient) all go through the API container's
  * cache via /api/stablecoin/contract-state; the only reason to read
  * `paused()` directly is to attribute a *just-observed* revert at the
@@ -48,6 +49,9 @@ export const ERC20_ABI = parseAbi([
  */
 export const SETTLEMENT_ROUTER_ABI = parseAbi([
   "function settle(address recipient, uint256 amount, bytes32 tradeRef) external",
+  "function maxTxAmount() view returns (uint256)",
+  "function dailyVolumeCap() view returns (uint256)",
+  "function currentWindowVolume() view returns (uint256)",
   "function paused() view returns (bool)",
 ]);
 
@@ -85,6 +89,27 @@ export function formatUsdcExact(units: bigint): string {
   const whole = units / divisor;
   const frac = (units % divisor).toString().padStart(USDC_DECIMALS, "0").replace(/0+$/, "");
   return `${whole.toString()}.${frac.padEnd(2, "0")}`;
+}
+
+/** "1850.00" → "1,850.00": commas in the whole part of a formatted amount. */
+export function groupThousands(formatted: string): string {
+  const [whole, ...rest] = formatted.split(".");
+  return [whole.replace(/\B(?=(\d{3})+$)/g, ","), ...rest].join(".");
+}
+
+/** formatUsdcExact with commas: 1850375000n → "1,850.375". */
+export function formatUsdcGrouped(units: bigint): string {
+  return groupThousands(formatUsdcExact(units));
+}
+
+/**
+ * What a member typed as an amount, without its thousands commas. Only commas
+ * in the right places go: "1,85" stays as typed, so parseUsdcAmount refuses it
+ * instead of reading it as 185.
+ */
+export function withoutThousandsCommas(typed: string): string {
+  const trimmed = typed.trim();
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(trimmed) ? trimmed.replace(/,/g, "") : trimmed;
 }
 
 /** A fee rate in basis points as a percent, to the basis point: 25 → "0.25", 30 → "0.3". */

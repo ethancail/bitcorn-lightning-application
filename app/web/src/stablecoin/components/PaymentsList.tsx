@@ -1,0 +1,221 @@
+// PaymentsList: payments on their way or failed (from this browser), then the
+// settled ones the node has indexed.
+//
+// A RECEIVED row shows the net the member was credited and a SENT row the gross
+// they were debited: the recipient bears the fee (settlementAmounts.ts). Details
+// has the exact figures, which add up.
+//
+// NO DATE on a payment: the node stores when it SAW it, not when it happened.
+// "Pay again" only on payments the member SENT: anyone can send them a tiny
+// payment from an address made to look like a seller's.
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { shortAddress } from "../address";
+import type { SettlementRow } from "../client";
+import {
+  basescanBlockUrl,
+  basescanTxUrl,
+  formatUsdcGrouped,
+  groupThousands,
+} from "../contract";
+import type { PendingEntry } from "../pendingStore";
+import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
+import type { Payments } from "../usePayments";
+import { DEFAULT_CHAIN } from "../wagmi";
+
+export default function PaymentsList({
+  payments,
+  feeBps,
+  offline,
+  onPayAgain,
+}: {
+  payments: Payments;
+  /** For what a payment on its way will deliver; null when not known. */
+  feeBps: number | null;
+  /** The page already says the node can't be reached. */
+  offline: boolean;
+  /** Absent when this member cannot send. */
+  onPayAgain?: (address: string) => void;
+}) {
+  const { view, rows, pending } = payments;
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (key: string) => setOpen((was) => (was === key ? null : key));
+  const failedRead = view.kind === "error" || (view.kind === "loaded" && view.error !== undefined);
+  const empty = rows.length + pending.length === 0;
+
+  return (
+    <section>
+      <div className="pay-h"><h2>Payments</h2></div>
+      {view.kind === "loading" && empty && <p className="hint" role="status">Getting your payments…</p>}
+      {failedRead && !offline && (
+        <div className="mark warn" role="status">
+          <i aria-hidden>⚠</i>
+          <span>
+            {view.kind === "error" ? "Couldn't load your payments." : "Couldn't refresh your payments. These are from the last time it worked."}{" "}
+            <button type="button" className="txt" onClick={payments.refresh}>Try again</button>
+          </span>
+        </div>
+      )}
+      {!empty && (
+        <ul className="pays">
+          {pending.map((entry) => (
+            <PendingRow
+              key={entry.tx_hash}
+              entry={entry}
+              feeBps={feeBps}
+              open={open === entry.tx_hash}
+              onToggle={() => toggle(entry.tx_hash)}
+              onDismiss={() => payments.dismiss(entry.tx_hash)}
+            />
+          ))}
+          {rows.map((row) => {
+            const key = `${row.tx_hash}-${row.log_index}`;
+            return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} />;
+          })}
+        </ul>
+      )}
+      {view.kind === "loaded" && empty && !failedRead && <p className="hint">No payments yet.</p>}
+      <p className="quiet">
+        This list shows payments made through BitCorn. USDC you buy, or that reaches your wallet another way, only
+        shows in your balance.
+      </p>
+    </section>
+  );
+}
+
+/** How long a row that just failed is marked, for someone watching the page. */
+const FLIP_PULSE_DURATION_MS = 2_000;
+
+function PendingRow({
+  entry,
+  feeBps,
+  open,
+  onToggle,
+  onDismiss,
+}: {
+  entry: PendingEntry;
+  feeBps: number | null;
+  open: boolean;
+  onToggle: () => void;
+  onDismiss: () => void;
+}) {
+  const failed = entry.status === "failed";
+  // Only a flip seen on this page is marked, not a row that had already failed.
+  const wasFailed = useRef(failed);
+  const [justFailed, setJustFailed] = useState(false);
+  useEffect(() => {
+    if (wasFailed.current || !failed) return;
+    wasFailed.current = true;
+    setJustFailed(true);
+    const id = setTimeout(() => setJustFailed(false), FLIP_PULSE_DURATION_MS);
+    return () => clearTimeout(id);
+  }, [failed]);
+
+  const units = BigInt(entry.amount_units_raw);
+  return (
+    <li className={justFailed ? "just-failed" : undefined}>
+      <div>
+        <div className="t">
+          {failed ? "Not sent to " : "Sent to "}
+          <span className="ident">{shortAddress(entry.recipient_address)}</span>
+        </div>
+        <div className="s wait">
+          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : "On its way"}</span>
+          <DetailsButton open={open} onToggle={onToggle} />
+          {(failed || open) && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+        </div>
+      </div>
+      <div>
+        <div className="a">{failed ? "" : "−"}{formatUsdcGrouped(units)}</div>
+        <div className="s2">
+          {failed
+            ? "still in your wallet"
+            : feeBps !== null && `they'll get ${formatUsdcGrouped(units - (units * BigInt(feeBps)) / 10_000n)}`}
+        </div>
+      </div>
+      {open && (
+        <dl className="det">
+          <Detail label="To"><span className="ident">{entry.recipient_address}</span></Detail>
+          {failed && <Detail label="Why">{entry.revert_reason ?? "Transaction reverted on-chain."}</Detail>}
+          <Detail label="You sent it">{new Date(entry.submitted_at).toLocaleString()}</Detail>
+          <Detail label="Transaction">
+            <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, entry.tx_hash)}>{entry.tx_hash}</ScanLink>
+          </Detail>
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function SettledRow({
+  row,
+  open,
+  onToggle,
+  onPayAgain,
+}: {
+  row: SettlementRow;
+  open: boolean;
+  onToggle: () => void;
+  onPayAgain?: (address: string) => void;
+}) {
+  const sent = row.direction === "sent";
+  const other = sent ? row.recipient_address : row.sender_address;
+  const fee = BigInt(row.fee_units_raw);
+  const exact = viewerDetailAmounts(row);
+  return (
+    <li>
+      <div>
+        <div className="t">
+          {sent ? "Sent to " : "Received from "}<span className="ident">{shortAddress(other)}</span>
+        </div>
+        <div className="s">
+          {sent && onPayAgain && (
+            <button type="button" className="txt" onClick={() => onPayAgain(other)}>Pay again</button>
+          )}
+          <DetailsButton open={open} onToggle={onToggle} />
+        </div>
+      </div>
+      <div>
+        <div className="a">{sent ? "−" : "+"}{groupThousands(viewerHeadlineAmount(row))}</div>
+        <div className="s2">
+          {sent ? `they got ${formatUsdcGrouped(netUnits(row))}` : fee > 0n && `after a ${formatUsdcGrouped(fee)} fee`}
+        </div>
+      </div>
+      {open && (
+        <dl className="det">
+          <Detail label={sent ? "To" : "From"}><span className="ident">{other}</span></Detail>
+          <Detail label={sent ? "Left your wallet" : "They sent"}>{groupThousands(exact.gross)} USDC</Detail>
+          <Detail label="BitCorn's fee">{groupThousands(exact.fee)} USDC</Detail>
+          <Detail label={sent ? "They received" : "You received"}>{groupThousands(exact.net)} USDC</Detail>
+          <Detail label="Note's code"><span className="ident">{row.trade_ref}</span></Detail>
+          <Detail label="Transaction">
+            <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, row.tx_hash)}>{row.tx_hash}</ScanLink>
+          </Detail>
+          <Detail label="Block">
+            <ScanLink href={basescanBlockUrl(DEFAULT_CHAIN.id, row.block_number)}>{row.block_number.toLocaleString()}</ScanLink>
+          </Detail>
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function DetailsButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="txt" aria-expanded={open} onClick={onToggle}>
+      {open ? "Hide details" : "Details"}
+    </button>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function ScanLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a className="txt ident" href={href} target="_blank" rel="noopener noreferrer" title="See it on BaseScan">
+      {children}&nbsp;↗
+    </a>
+  );
+}
