@@ -45,8 +45,9 @@ function help() {
     process.exit(1);
 }
 
-async function cmdRegister(memberPubkey: string, walletAddress: string) {
+async function cmdRegister(memberPubkey: string, typedAddress: string) {
     ensureSchema();
+    const walletAddress = typedAddress.replace(/^0X/, "0x");
     if (!/^[0-9a-f]{66}$/i.test(memberPubkey)) {
         console.error(`[ops] member_pubkey must be 66-char hex; got "${memberPubkey}"`);
         process.exit(1);

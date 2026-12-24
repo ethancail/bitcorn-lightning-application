@@ -193,7 +193,7 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   if (input.isPaused) {
     return { ok: false, message: "Settlements are paused. Try again later." };
   }
-  const recipientTrimmed = input.recipient.trim();
+  const recipientTrimmed = input.recipient.trim().replace(/^0X/, "0x");
   if (!isAddressLike(recipientTrimmed)) {
     return { ok: false, message: "Recipient must be a 0x address." };
   }

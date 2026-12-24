@@ -258,7 +258,7 @@ describe("validateSettlementSubmit — derived values on success", () => {
     const result = validateSettlementSubmit(validInput({ recipient: good.replace("b906", "b916") }));
     expect(result.ok).toBe(false);
     expect(result).not.toHaveProperty("recipientAddress");
-    for (const recipient of [good, good.toLowerCase(), "0x" + good.slice(2).toUpperCase()]) {
+    for (const recipient of [good, good.toLowerCase(), "0x" + good.slice(2).toUpperCase(), "0X" + good.slice(2)]) {
       expect(validateSettlementSubmit(validInput({ recipient }))).toMatchObject({ ok: true, recipientAddress: good.toLowerCase() });
     }
   });
