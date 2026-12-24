@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type Contact, truncPubkey, fmtSats, normalizeContactPubkey, CONTACT_PUBKEY_REFUSAL } from "../api/client";
 
-// ⚠ PROPOSED COPY — spec 2026-09-24-public-alias-refresh §10, awaiting Ethan.
-// NOT accepted. sync-peers no longer adds a contact for a peer with no real
-// alias, so the line carries the counts of peers it deliberately left out.
+// ACCEPTED COPY — Ethan, 2026-09-25 (spec 2026-09-24-public-alias-refresh §10).
+// sync-peers no longer adds a contact for a peer with no real alias, so the line
+// carries the counts of peers it deliberately left out.
 type SyncCounts = {
   added: number;
   skipped: number;

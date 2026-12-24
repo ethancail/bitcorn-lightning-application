@@ -3272,8 +3272,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
    Member column is already the widest in a dense operator table, and a second
    inline element would push the sortable headers around.
    Theme parity comes free from the tokens — --amber and --text-3 are both
-   redefined in the light block. ⚠ The copy is PROPOSED, not accepted; see the
-   §5 note in AdminMembers.tsx. */
+   redefined in the light block. The copy was accepted 2026-09-28; see the
+   note in AdminMembers.tsx. */
 .admin-members-member-cell {
   display: flex;
   flex-direction: column;
