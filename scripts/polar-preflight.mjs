@@ -55,7 +55,10 @@
 //      block_hash both equal bitcoind's best height and hash. One mismatch and
 //      the run mines nothing. At most one block per run.
 //   2. Runs lncli connect on Treasury, by hostname, only for an expected peer
-//      missing from its listpeers. An unexpected peer stays a FAIL.
+//      missing from its listpeers. An unexpected peer stays a FAIL. After a
+//      mined block it first gives the missing peers about 10 seconds to return:
+//      peer-returned:<node> is a peer the block brought back (a stale tip),
+//      repair-peer:<node> one it had to connect (a stale IP, or a slower return).
 // It never restarts or stops a container or the daemon, never edits the compose
 // file or bitcoind's settings.json, and never opens or closes a channel. A failed write is FAIL (the script
 // did look). A re-check it cannot read is CANNOT-LOOK, beside the repair's FAIL.
@@ -164,6 +167,8 @@ const MAX_OUTPUT_BYTES = 16 * 1024 * 1024; // past Node's 1 MiB default, for a l
 const RESTART_WINDOW_MS = 30_000;
 const RECHECK_ATTEMPTS = 15;
 const RECHECK_INTERVAL_MS = 2_000;
+// How long a peer may take to come back by itself after --repair's block, in reads.
+const PEER_RETURN_ATTEMPTS = 5;
 const MAX_VALUE_CHARS = 200;
 
 // Matched against argv[0] only, so a shell or editor that merely names the file
@@ -586,8 +591,8 @@ export async function runPreflight({
   await checkBitcoindSettings({ readSettings, report, composeText, t });
   await checkRestartCounts({ docker, sleep, report, firstSample, t });
   const chain = await checkBitcoind({ docker, report, running, t });
-  const nodes = await checkLnds({ docker, sleep, report, running, chain, repair, t });
-  const peersRepaired = await checkPeers({ docker, report, running, nodes, repair, t });
+  const { nodes, mined } = await checkLnds({ docker, sleep, report, running, chain, repair, t });
+  const peersRepaired = await checkPeers({ docker, sleep, report, running, nodes, repair, mined, t });
   await checkChannels({ docker, sleep, report, running, nodes, peersRepaired, t });
   for (const extra of t.extras) await EXTENSION_CHECKS[extra]({ docker, report, running, nodes, t });
   await checkDepositUtxos({ docker, sqlite, copyFile, tmpdir, sleep, report, running, t, slot, home });
@@ -738,7 +743,7 @@ async function checkLnds({ docker, sleep, report, running, chain, repair, t }) {
       report("FAIL", name, describeNode(current.info, after ? null : chain));
     }
   }
-  return after ?? before;
+  return { nodes: after ?? before, mined: after !== null };
 }
 
 async function mineAndRecheck({ docker, sleep, report, running, before, t }) {
@@ -777,7 +782,7 @@ const describeSets = ({ missing, unexpected }, others, observed) => {
     `missing=[${missing.map(nameOf)}] unexpected=[${unexpected.map(nameOf)}]`;
 };
 
-async function checkPeers({ docker, report, running, nodes, repair, t }) {
+async function checkPeers({ docker, sleep, report, running, nodes, repair, mined, t }) {
   const name = "treasury-peers";
   const { blockedBy, others, expected } = spokes(nodes, running, t);
   if (blockedBy) {
@@ -800,8 +805,25 @@ async function checkPeers({ docker, report, running, nodes, repair, t }) {
     return false;
   }
 
+  // The block may be all a missing peer needed: wait for it before connecting,
+  // so the report says which repair brought each one back.
+  let missing = before.missing;
+  for (let i = 0; mined && missing.length > 0 && i < PEER_RETURN_ATTEMPTS; i++) {
+    await sleep(RECHECK_INTERVAL_MS);
+    const again = await attempt(() => readPeers(docker, t));
+    if (again.reason !== undefined) {
+      report("CANNOT-LOOK", name, again.reason);
+      return false;
+    }
+    missing = compareSets(expected, again.value).missing;
+  }
+  const returned = before.missing.filter((pubkey) => !missing.includes(pubkey));
+  for (const pubkey of returned) {
+    report("REPAIRED", `peer-returned:${others.find((n) => n.info.pubkey === pubkey).name}`, "present=true connect=not-run");
+  }
+
   const attempted = [];
-  for (const pubkey of before.missing) {
+  for (const pubkey of missing) {
     const node = others.find((n) => n.info.pubkey === pubkey);
     const args = lndArgs(t.treasuryNode, "connect", `${pubkey}@${node.host}:9735`);
     const connected = await attempt(() => read(() => docker(args), "lncli connect"));
@@ -821,7 +843,7 @@ async function checkPeers({ docker, report, running, nodes, repair, t }) {
   }
   const after = compareSets(expected, recheck.value);
   report(after.ok ? "REPAIRED" : "FAIL", name, describeSets(after, others, recheck.value));
-  return attempted.length > 0;
+  return returned.length > 0 || attempted.length > 0;
 }
 
 async function checkChannels({ docker, sleep, report, running, nodes, peersRepaired, t }) {
