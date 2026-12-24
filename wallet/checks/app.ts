@@ -504,7 +504,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   send = await fillIn(p, SELLER, "4");
   await send.click();
   await title(p, "Approve this payment");
-  await p.goBack();
+  await p.goBack({ waitUntil: "commit" }); // from memory, so it isn't loaded
   await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
   const silent = await text(p);
   await trip(p, "unknown", 40_000);
@@ -524,11 +524,12 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await button(p, "Close").click();
 
   // Again, and the page is loaded anew before the member asks from the row. This time they cancel.
+  await p.goto(`${m.page}/stablecoin`); // the simulator forgets that it is a phone when a page is brought back
   before = await net.holds(SELLER);
   send = await fillIn(p, SELLER, "3");
   await send.click();
   await title(p, "Approve this payment");
-  await p.goBack();
+  await p.goBack({ waitUntil: "commit" });
   await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
   await p.reload();
   await p.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON);
@@ -602,7 +603,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   all = await said();
   show(`${how}: brought back once more, it neither looks nor tells the node again`, kept && all.length === 1 && all[0].includes("You paid 20.00 USDC") && ended === told, `kept ${kept}: ${all.join(" => ")}; ${ended - told} more`);
 
-  // From that same page, which was never loaded again. It asks in a window here: the simulator forgets that it is a phone when a page is brought back.
+  // From that same page, which was never loaded again. It asks in a window here, because the simulator forgets that it is a phone.
   await button(p, "Close").click();
   await (await fillIn(p, SELLER, "2")).click();
   const at = await Promise.any([p.waitForEvent("popup"), p.waitForURL(`${WALLET}/`).then(() => p)]);

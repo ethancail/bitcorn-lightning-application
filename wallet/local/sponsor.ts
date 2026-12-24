@@ -17,6 +17,8 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
   const hash = await wallet.sendTransaction({ data: encodeDeployData({ abi: parseAbi(["constructor() payable"]), bytecode: sponsorBytecode() }), value: parseEther("1") });
   const paymaster = (await client.waitForTransactionReceipt({ hash })).contractAddress!;
 
+  /** One at a time: they all go from one account, and two at once would take the same place in its line. */
+  let line: Promise<unknown> = Promise.resolve();
   return async (method, params) => {
     if (method === "pm_getPaymasterStubData" || method === "pm_getPaymasterData") {
       const { timestamp } = await client.getBlock(); // the copy's own clock
@@ -30,10 +32,15 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
     if (method === "eth_sendUserOperation") {
       const op = { ...params[0], ...Object.fromEntries(NUMBERS.map((f) => [f, BigInt(params[0][f])])) };
       const userOpHash = getUserOperationHash({ chainId: NETWORK.chain.id, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: op });
-      const { request } = await client.simulateContract({
-        account: executor, address: ENTRY_POINT, abi: entryPoint06Abi, functionName: "handleOps", args: [[op], executor], gas: 5_000_000n,
-      });
-      const receipt = await client.waitForTransactionReceipt({ hash: await wallet.writeContract(request) });
+      const run = async () => {
+        const { request } = await client.simulateContract({
+          account: executor, address: ENTRY_POINT, abi: entryPoint06Abi, functionName: "handleOps", args: [[op], executor], gas: 5_000_000n,
+        });
+        return client.waitForTransactionReceipt({ hash: await wallet.writeContract(request) });
+      };
+      const mine = line.then(run, run);
+      line = mine.catch(() => {});
+      const receipt = await mine;
       gasUsed.push(parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs })[0].args.actualGasUsed);
       return userOpHash;
     }
