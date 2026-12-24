@@ -178,7 +178,7 @@ present nonce, which is the member's own place too: it is never in the member's 
 either. They can't learn the sponsor's address (never in an answer, and kept out of the log even when Coinbase repeats it).
 **Someone who once held a new-wallet ticket of a member's** has made one wallet with it, which counts as that member's for good. With it they can use up the 5 and 10 that the member's wallets share, day after day. They can't touch the first 2 and 2 of any other
 wallet, so the member can still get back in and send everything out. It costs that member's place for one of their 20 wallets, until someone at BitCorn takes it off by hand.
-**A member who means harm** can have BitCorn pay for up to about 145 operations a day, with 20 wallets: 40 payments, 9 tries at new wallets, 45 recoveries and 48 sends. That is some 70 cents at the price of 2026-12-22, and we know who they are. If they hand operations to another
+**A member who means harm** can have BitCorn pay for up to about 145 operations a day, with 20 wallets: 40 payments, 9 tries at new wallets, 48 recoveries and 48 sends out. That is some 70 cents at the price of 2026-12-22, and we know who they are. If they hand operations to another
 bundler instead of to us, those count only once the network's record has been read, about three minutes later, and until then more can slip through; the pots hold that. A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the
 operation on. An owner who points a wallet at another contract after that, or hands the operation to another bundler, can still have BitCorn pay for something else, up to the gas already agreed. The ceiling is the real limit.
 
