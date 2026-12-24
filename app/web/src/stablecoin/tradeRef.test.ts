@@ -52,6 +52,8 @@ it("looks that follow each other cover all of it, a day back, and start again wh
   await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, none);
   expect(none.get(tradeRef)!.whole).toBe(true);
   // The newest blocks, which a node may not have had yet, are looked at each time.
-  expect(await looks(100_000n - 5n, Array(12).fill(now - day))).not.toBeNull();
+  const searched: Searched = new Map();
+  const look = (at: bigint) => findPayment(chain(at).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, searched);
+  expect([await look(-1n), await look(100_000n - 5n)]).toEqual([null, TX]);
   expect(await looks(100_000n - 20_000n, [now, now, ...Array(12).fill(now - day)])).not.toBeNull();
 });

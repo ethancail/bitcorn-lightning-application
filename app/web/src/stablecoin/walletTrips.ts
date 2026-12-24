@@ -111,7 +111,7 @@ export function createTrips(d: TripDeps) {
   }
 
   function onSilence(ask: Ask, maybeSent: boolean, request = ""): void {
-    if (maybeSent || (ask.type === "pay" && !onlyOnce(ask))) return void unclear(ask);
+    if (maybeSent) return void unclear(ask);
     void notSent({ ask, state: "closed" }, request);
   }
 
