@@ -6,6 +6,7 @@ import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
 import ProviderChoice from "./ProviderChoice";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
+import { executeNowOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
@@ -575,7 +576,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
 function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown> }) {
   const cfg = status.config;
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [toast, setToast] = useState<ExecuteNowOutcome | null>(null);
 
   if (!cfg) return null;
   const enabled = cfg.enabled;
@@ -597,7 +598,14 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
   const doExecuteNow = async () => {
     if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
-    try { await api.executeAutoBuyNow(); setToast({ kind: "success", message: "Tick executed. Check history." }); await onRefresh(); }
+    try {
+      // Read on both sides, not from the page's poll: that can be 30 s old, and
+      // a buy it hasn't seen would be taken for this one.
+      const before = await api.getAutoBuyStatus().catch(() => null);
+      await api.executeAutoBuyNow();
+      setToast(executeNowOutcome(before, await api.getAutoBuyStatus().catch(() => null)));
+      await onRefresh();
+    }
     catch (err) { setToast({ kind: "error", message: executeNowErrorText(err) }); }
     finally { setBusy(false); }
   };
@@ -644,7 +652,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
           </div>
         </div>
         {toast && (
-          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ margin: "0 16px 16px" }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : toast.kind === "skipped" ? "warning" : "critical"}`} style={{ margin: "0 16px 16px" }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
