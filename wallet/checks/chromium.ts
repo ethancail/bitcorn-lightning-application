@@ -23,11 +23,14 @@ const show = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fai
 
 /** Set to make the sponsor misbehave. */
 let sponsorSays: ((method: string) => void) | null = null;
-const app = await serveAll((mock) => async (method, params) => {
-  // The send still reaches the network when only its answer is lost.
-  if (method === "eth_sendUserOperation" && sponsorSays) await mock(method, params);
-  sponsorSays?.(method);
-  return mock(method, params);
+const app = await serveAll({
+  sponsor: (mock) => async (method, params) => {
+    // The send still reaches the network when only its answer is lost.
+    if (method === "eth_sendUserOperation" && sponsorSays) await mock(method, params);
+    sponsorSays?.(method);
+    return mock(method, params);
+  },
+  chain: (copy) => async (method, params) => { if (method === "eth_getLogs") sponsorSays?.(method); return copy(method, params); },
 });
 const browser = await chromium.launch({
   executablePath: exe,
@@ -164,11 +167,11 @@ try {
     await page.click("#pay");
     await title(second.w, "Approve this payment");
     await second.w.clock.install();
-    sponsorSays = (m) => { if (m === "eth_sendUserOperation" || m === "eth_getUserOperationReceipt") throw new Error("no answer"); };
+    sponsorSays = (m) => { if (m === "eth_sendUserOperation" || m === "eth_getLogs") throw new Error("no answer"); };
     await second.w.clock.runFor(1000);
     await second.w.click("#approve");
     await title(second.w, "Sending");
-    for (let i = 0; i < 70 && !(await second.w.locator(".problem").count()); i++) { await second.w.clock.runFor(2000); await second.w.waitForTimeout(60); }
+    for (let i = 0; i < 100 && !(await second.w.locator(".problem").count()); i++) { await second.w.clock.runFor(2000); await second.w.waitForTimeout(60); }
     const lost = await problem(second.w, "hasn't answered");
     await shot(second.w, "12-unsure");
     await logged(page, "UNSURE");

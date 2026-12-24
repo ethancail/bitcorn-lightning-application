@@ -85,15 +85,15 @@ export async function serveNodePage(walletOrigin: string, rpcUrl: string) {
   return () => { server.close(); server.closeAllConnections(); };
 }
 
-/** `sponsor`: wraps the mock, to make it fail on purpose. */
-export async function serveAll(sponsor: (mock: Rpc) => Rpc = (x) => x, host = WALLET_HOST) {
+/** `sponsor` and `chain`: wrap the mock and the local copy, to make them fail on purpose. */
+export async function serveAll({ sponsor = (x) => x, chain = (x) => x }: { sponsor?: (mock: Rpc) => Rpc; chain?: (copy: Rpc) => Rpc } = {}, host = WALLET_HOST) {
   const tls = certificate();
   const fork = await startFork(PORTS.fork);
   const stops: (() => unknown)[] = [fork.stop];
   const stop = async () => { for (const s of stops) await s(); };
   try {
     await fork.setFee(25);
-    const worker = await startWorker({ chain: chainAt(fork.url), sponsor: sponsor(await startSponsor(fork.url)) }, { https: { ...tls, port: PORTS.wallet } });
+    const worker = await startWorker({ chain: chain(chainAt(fork.url)), sponsor: sponsor(await startSponsor(fork.url)) }, { https: { ...tls, port: PORTS.wallet } });
     stops.push(worker.stop);
     stops.push(await serveNodePage(`https://${host}:${PORTS.wallet}`, fork.url));
     return { fork, worker, tls, stop };
