@@ -46,6 +46,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The dev harness step below compares today's dev:* scripts with package.json at 523e6ab,
+          # which a depth-1 checkout does not have.
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
@@ -117,6 +121,30 @@ jobs:
           echo "verify-gate-select tests: $PASS passed (floor: $MIN_PASS)"
           if [ "$PASS" -lt "$MIN_PASS" ]; then
             echo "::error::Only $PASS verify-gate-select test(s) passed; expected at least $MIN_PASS. A gutted, skipped or dropped test is a FAILURE, not a pass."
+            exit 1
+          fi
+      - name: Dev harness tests (scripts/polar-preflight.test.mjs, scripts/harness-slot.test.mjs)
+        # The Polar gate's pre-flight and the harness's slots and locks. No harness is touched: docker is
+        # a fake and HOME is a temporary directory. The pre-flight's fixture databases need the `sqlite3`
+        # command, which the ubuntu-24.04 image has; without it the tests fail, they do not skip.
+        #
+        # FLOOR: as the Worker stub step above, over both files together. Adding a test to either means
+        # raising MIN_PASS in the same commit; removing one on purpose means lowering it.
+        env:
+          MIN_PASS: "88"
+        run: |
+          set -o pipefail
+          rm -f /tmp/dev-harness.tap
+          # Exit code NOT discarded: a failing test fails the step here, before the floor.
+          node --test --test-reporter=tap scripts/polar-preflight.test.mjs scripts/harness-slot.test.mjs | tee /tmp/dev-harness.tap
+          PASS=$(sed -n 's/^# pass \([0-9][0-9]*\)$/\1/p' /tmp/dev-harness.tap | tail -n 1)
+          if [ -z "$PASS" ]; then
+            echo "::error::Dev harness tests printed no '# pass' summary: they could not run. This is a failure, not a pass."
+            exit 1
+          fi
+          echo "Dev harness tests: $PASS passed (floor: $MIN_PASS)"
+          if [ "$PASS" -lt "$MIN_PASS" ]; then
+            echo "::error::Only $PASS dev harness test(s) passed; expected at least $MIN_PASS. A gutted, skipped or dropped test is a FAILURE, not a pass."
             exit 1
           fi
       - name: Tests (collection floor)

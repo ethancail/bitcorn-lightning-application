@@ -12,7 +12,7 @@
 // No harness is touched: docker is a fake, networks.json is a fixture, and the
 // treasury DB is a fixture that the real sqlite3 builds under a temporary HOME.
 //
-// No CI job runs this, and the Stop hook does not watch scripts/. Run it by hand.
+// CI's API job runs this; the Stop hook does not watch scripts/.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

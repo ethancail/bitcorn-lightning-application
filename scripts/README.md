@@ -156,7 +156,7 @@ order, on-chain rows from `confirmed_at`), **3b** (`confirmed_at` at most 2 h af
 `received_at`) and **3c** (no on-chain row without `confirmed_at`), and multi-credit
 scans. Each check prints synthetic controls beside it.
 
-No CI job runs `scripts/`, so check 3's replay rule is pinned from
+No CI job runs `treasury-read.sh`, so check 3's replay rule is pinned from
 `app/api/src/subscription/treasuryReadReplay.test.ts`, which reads the rule from this
 file between its `REPLAY RULE` markers and checks it against `computeNewPaidThrough`.
 
@@ -189,5 +189,5 @@ re-resolve `node` from `PATH`:
 ~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/polar-preflight.test.mjs
 ```
 
-No CI job runs it and the Stop hook does not watch `scripts/`, so run it by hand
+CI's API job runs it. The Stop hook does not watch `scripts/`, so run it yourself
 after changing the script.
