@@ -202,6 +202,10 @@ export default function MemberDashboard() {
   // hard-coded one; null until the pending check has answered once.
   const hubPk = stats?.hub_pubkey ?? HUB_PUBKEY;
   const pendingTreasuryChannel = pendingChannels?.some((p) => p.peer_pubkey === hubPk && p.status === "opening") ?? null;
+  // The connection's tile and Your Node fill the grid's first row, so Costs,
+  // the third, takes a whole row. With no connection tile it pairs with Your
+  // Node (the Connect card has its own row).
+  const costsAlone = hasChannel || (noChannel && pendingTreasuryChannel === true);
   const balStatus = freshnessStatus(balFresh, balances != null);
 
   // SH9: the DECLARED role, which the API returns whether or not the
@@ -826,7 +830,7 @@ export default function MemberDashboard() {
           if (!isFarmer || costs.topup_fees_sat > 0) rows.push(["Top Up fees", costs.topup_fees_sat]);
           const dollars = toUsd(costs.total_sat);
           return (
-            <div className="panel fade-in">
+            <div className={`panel fade-in${costsAlone ? " span-all" : ""}`}>
               <div className="panel-header">
                 <span className="panel-title"><span className="icon">≡</span>Costs, last 30 days</span>
               </div>
