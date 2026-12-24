@@ -28,7 +28,7 @@ export const LIMITS = {
     /* the /24, or the IPv6 /48         */ { calls: 900, recoveries: 180, looks: 3_000, newWallets: 10, share: 0.2 },
     /* the /16, or the IPv6 /32         */ { calls: 3_000, recoveries: 600, looks: 10_000, newWallets: 40, share: 0.5 },
   ],
-  /** Calls an hour for getting back into one wallet BitCorn already knows, wherever they come from, before any connection's count. Only someone who names that very wallet can use it up. */
+  /** Calls an hour for getting back into one wallet BitCorn already knows, once its connection's room is used up. It is the wallet's, whoever asks from wherever: only someone who names that very wallet can use it up, and all of it together is this many times the number of wallets. */
   ownRecoveries: 9,
   /** How often one operation we agreed to may be handed to the bundler. Counted for the operation, not the connection: a neighbour can't use it up. */
   sendsPerOperation: 3,

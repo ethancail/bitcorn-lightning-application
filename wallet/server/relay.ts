@@ -101,7 +101,8 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   // Part 2 checks a member's membership token here, before anything is counted: then the pots below are for members only.
 
   // The three calls to Coinbase below, counted before the first of them is made.
-  const counted = purpose === "recover" ? (await s.ledger.useOwn(given.sender.toLowerCase(), 3)) || (await s.ledger.use(s.source, "recoveries", 3)) : await s.ledger.use(s.source, "calls", 3);
+  // When neighbours have used up a connection's room for recoveries, a wallet we know still has a little of its own.
+  const counted = (await s.ledger.use(s.source, purpose === "recover" ? "recoveries" : "calls", 3)) || (purpose === "recover" && (await s.ledger.useOwn(given.sender.toLowerCase(), 3)));
   if (!counted) throw new No(429, "limit_source");
 
   let op: WireOperation;

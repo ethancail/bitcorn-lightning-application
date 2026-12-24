@@ -204,6 +204,7 @@ try {
     await third.w.fill("#recovery-words", words);
     await shot(third.w, "15-type-words");
     await third.w.click("#words-open");
+    await title(third.w, "Create a new passkey");
     await shot(third.w, "16-replace");
     await third.w.click("#make-passkey");
     await shot(third.w, "16-try-new");

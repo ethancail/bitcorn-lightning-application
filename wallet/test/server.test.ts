@@ -439,7 +439,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) {
     const wallet = walletAddress(starter());
     await yes(wallet, "recover", now() - 61, source("p"));
-    await yes(wallet, "recover", now() + 120, source("p"));
+    await yes(wallet, "create", now() + 120, source("p"));
   }
   await new Promise((r) => setTimeout(r, 2500));
   assert.equal(await yes(walletAddress(starter()), "recover", now(), source("p")), "limit_new_wallets");
