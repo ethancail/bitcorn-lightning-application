@@ -2953,9 +2953,10 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sub-held > * { grid-area: 1 / 1; }
 .sub-held-ruler { visibility: hidden; }
 .sub-held-ruler::before { content: attr(data-text); }
-/* One height for the panel's button, the outline .sub-btn (paid up) and the
-   primary .btn (due, not active) alike, and the skeleton's bar for it. */
-.membership-button { height: 2.1875rem; }
+/* One height and text size for the panel's button, the outline .sub-btn (paid
+   up) and the primary .btn (due, not active) alike, and the skeleton's bar for
+   it. The size is .sub-btn's, which the panel's other buttons use. */
+.membership-button { height: 2.1875rem; font-size: 1rem; }
 /* The rate's held line: a faint bar, read as loading. */
 .membership-amount-hold .sub-skeleton-bar { opacity: 0.6; }
 /* An error panel holding the skeleton's height: its message, button and
