@@ -180,7 +180,6 @@ export const UI_CONFIRMED_ROUTES: ConfirmedRoute[] = [
     match: { kind: "exact", url: "/api/admin/swaps/loop-out" },
     fields: [
       { name: "swap_request_id", from: "body", kind: "text" },
-      { name: "destination_address", from: "body", kind: "text", optional: true },
       ...LOOP_OUT_CEILING_FIELDS,
     ],
   },

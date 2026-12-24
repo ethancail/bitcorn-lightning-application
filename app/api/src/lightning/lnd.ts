@@ -7,6 +7,7 @@ import {
   getInvoices,
   getInvoice,
   getForwards,
+  getPayments,
   getChainBalance,
   getPendingChainBalance,
   getChainTransactions,
@@ -334,6 +335,16 @@ export async function getLndInvoice(paymentHash: string) {
   return withDeadline(
     "getLndInvoice",
     () => getInvoice({ lnd, id: paymentHash }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/** The payments LND has completed since a time, newest first; `next` when there are more. */
+export async function getLndPaymentsSince(createdAfter: string) {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndPaymentsSince",
+    () => getPayments({ lnd, created_after: createdAfter }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }

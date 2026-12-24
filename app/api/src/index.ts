@@ -174,7 +174,6 @@ import {
 import { backfillExistingMembers } from "./subscription/backfill";
 import { getSubscriptionPolicy } from "./subscription/policy";
 import { scanSubscriptionDeposits } from "./subscription/detector";
-import { assertTier2RoutingAllowed } from "./subscription/tier2Gate";
 import { startTier3Scheduler } from "./subscription/tier3Scheduler";
 import { startAutoPayScheduler } from "./subscription/autoPayScheduler";
 import {
@@ -241,6 +240,7 @@ import {
   CONFIRMATION_HEADER,
   classifyMutation,
   findConfirmedRoute,
+  findRefusedField,
   verifyConfirmation,
 } from "./utils/action-confirmation";
 import { readRawBody, withReplayableBody } from "./utils/request-replay";
@@ -597,6 +597,13 @@ export async function handleRequest(
       // body if the caller retries with a valid confirmation.
       parsedBody = null;
     }
+  }
+
+  const refusedField = findRefusedField(route, parsedBody);
+  if (refusedField) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(refusedField));
+    return;
   }
 
   const verdictC = verifyConfirmation(route, { url, body: parsedBody }, req.headers[CONFIRMATION_HEADER]);
@@ -3103,15 +3110,6 @@ async function dispatchRequest(
           } catch (err: any) {
             console.error("PAY ERROR:", err);
 
-            // Tier 2 routing-gate denial → HTTP 402 with structured body
-            // per spec §5.2. Don't persist as a failed payment because
-            // no LND attempt was made.
-            if (err?.name === "Tier2Denied") {
-              res.writeHead(402, { "Content-Type": "application/json" });
-              res.end(JSON.stringify(err.body));
-              return;
-            }
-
             // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
             // stream broke mid-payment, so the HTLC may still settle. Recorded
             // as 'unknown', not 'failed': the attempt still counts toward the
@@ -3772,13 +3770,6 @@ async function dispatchRequest(
         res.writeHead(result.ok ? 200 : result.outcome === "unknown" ? 202 : 402, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (err: any) {
-        // Tier 2 routing-gate denial → HTTP 402 with structured body
-        // per spec §5.2.
-        if (err?.name === "Tier2Denied") {
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(err.body));
-          return;
-        }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
         // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
@@ -3800,17 +3791,6 @@ async function dispatchRequest(
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
       try {
-        // Tier 2 gate: invoice-generation routes that mint invoices
-        // routed through the treasury are gated alongside payInvoice
-        // per spec §5.2 ("the same check applies").
-        try { assertTier2RoutingAllowed(); } catch (err: any) {
-          if (err?.name === "Tier2Denied") {
-            res.writeHead(402, { "Content-Type": "application/json" });
-            res.end(JSON.stringify(err.body));
-            return;
-          }
-          throw err;
-        }
         const { amount_sats, memo } = JSON.parse(body || "{}");
         if (!amount_sats || amount_sats <= 0) {
           res.writeHead(400, { "Content-Type": "application/json" });

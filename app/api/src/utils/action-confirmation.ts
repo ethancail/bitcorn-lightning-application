@@ -69,6 +69,12 @@ export type ConfirmedRoute = {
   /** 1 = parameter echo (body carries the consequence). 2 = selector echo. */
   shape: 1 | 2;
   fields: Field[];
+  /**
+   * Body fields this route no longer takes. A request that carries one is
+   * refused by name BEFORE the hash is checked: an old page hashes the field it
+   * sends, so without this it would be told confirmation_mismatch, "a bug".
+   */
+  refusedFields?: Array<{ name: string; error: string; detail: string }>;
   /** Why these fields and not others. */
   note: string;
 };
@@ -304,12 +310,20 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
     shape: 2,
     fields: [
       { name: "swap_request_id", from: "body", kind: "text" },
-      { name: "destination_address", from: "body", kind: "text", optional: true },
       ...LOOP_OUT_CEILING_FIELDS,
     ],
+    refusedFields: [
+      {
+        name: "destination_address",
+        error: "destination_address_not_accepted",
+        detail:
+          "The treasury's Loop Out now always pays the treasury's own wallet, so it takes no address. " +
+          "Nothing was sent. Reload the page and try again.",
+      },
+    ],
     note:
-      "As /api/swaps/loop-out, but destination_address is optional here (absent = default " +
-      "sweep address). Presence is covered, so omitting it changes the value.",
+      "Selector echo, as /api/swaps/loop-out, without an address: the server makes one in the " +
+      "treasury's own wallet (Ethan's ruling, 2026-12-22).",
   },
 ];
 
@@ -454,6 +468,14 @@ export function findConfirmedRoute(method: string, url: string): ConfirmedRoute 
     if (r.method === method && matches(r.match, url)) return r;
   }
   return null;
+}
+
+/** The first field in `body` that `route` no longer takes, or null. Present at
+ *  all counts, empty and null included. */
+export function findRefusedField(route: ConfirmedRoute, body: unknown): { error: string; detail: string } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const hit = route.refusedFields?.find((f) => f.name in body);
+  return hit ? { error: hit.error, detail: hit.detail } : null;
 }
 
 export type Classification = "confirm" | "exempt" | "unknown";

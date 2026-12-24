@@ -391,19 +391,20 @@ The manual circular rebalance route (`POST /api/treasury/rebalance/circular`) wa
 
 **The preview's `acceptable`** means the manual swap would not be refused at
 that moment: the preview runs the same pre-checks the swap runs before any
-money moves (Loop terms; the channel checks when `channel_id` is given; the
-15% swap-fee sanity check; the daily loss cap; the fee-rate check; the route
-probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
-is one of the refusal codes below, `daily_loss_cap`, or `null` for an
-uncoded check (terms, channel, 15%). Running it costs two loopd quotes and up
-to a few route queries; it moves nothing.
+money moves (Loop terms; the 15% swap-fee sanity check; the treasury's limits;
+the fee-rate check; the route probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
+is one of the refusal codes below, or `null` for an uncoded check (terms, 15%).
+Without a `channel_id` it says whether any channel passes the limits. Running it
+costs two loopd quotes and up to a few route queries; it moves nothing.
 
 **Manual swap body.** Only `channel_id` and `amount_sats` are read. The
 `max_swap_fee_sats`, `max_miner_fee_sats` and `conf_target` body fields were
 dropped (loop-fee-ceilings F6, ruling 1): the ceilings come from the swap's
 own in-call quote and the sweep targets `LOOP_CONF_TARGET` (default 6). A
 coded refusal answers `409 { error: <code>, detail }`; other refusals keep
-`400 { error }`.
+`400 { error }`, and the loss cap `429 { error }`. It obeys the same limits as
+`POST /api/admin/swaps/loop-out` (the table below), from the same code; `/auto`
+and the scheduler do too, and skip a channel that fails one.
 
 ### Loop fee ceilings (swaps)
 
@@ -471,6 +472,38 @@ and any other pre-initiation error release the quote back to its prior status
 `fee_rate_over_quote` and `miner_fee_unknown` mark it `expired` with the code
 as `failure_reason` (get a new quote). `quote_expired` marks it `expired` too,
 with no `failure_reason`, as before.
+
+**The treasury's manual Loop Out (`POST /api/admin/swaps/loop-out`)** always
+pays an address the server makes in the treasury's own LND wallet when the swap
+starts (ruled 2026-12-22). It takes no address: a body that carries
+`destination_address`, even empty, is `400 destination_address_not_accepted`,
+before the confirmation is checked. The member routes `/api/swaps/loop-out` and
+`/api/swaps/loop-out/quote` answer `403 treasury_uses_swap_operations` on the
+treasury node. Every treasury Loop Out, from the button, the two
+`/api/treasury/rebalance/loop-out` routes or the scheduler, has these limits
+(`swaps/treasuryLoopOutGuards.ts`).
+The quote shows them in `policy_check`; execute answers `409`, starts nothing
+and releases the quote:
+
+| Code | Limit | Number from |
+|---|---|---|
+| `daily_loss_cap` | Fees (swap + miner, never the prepay) in 24 hours, manual and automatic | capital policy `max_daily_loss_sats` |
+| `channel_floor` | What the channel must keep after the swap and its highest fees | `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000) |
+| `channel_half_capacity` | At most half the channel's size in one swap | the automatic rebalance's 50% |
+| `swap_in_flight` | One swap at a time per channel, manual or automatic, while loopd may still pay from that channel | — |
+| `channel_unavailable` | The channel is active on this node | — |
+| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic, a start loopd did not answer included | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
+
+With no `channel_id`, loopd may use every channel that passes these limits for
+the whole amount, once one of them has a route. The row's `channel_id` is then
+null unless only one passed; the `route_probed` event's `allowed_channel_ids`
+lists them all. One treasury Loop Out starts at a time, whichever
+way it came; a second gets `swap_in_progress`. The fees are recorded once in
+`treasury_rebalance_costs` as the swap starts. They are taken back only when
+loopd itself refuses, or later reports the swap failed off-chain at no cost and
+LND shows no prepay paid (loopd leaves a lost prepay out of its cost). A higher
+cost loopd reports for such a failure replaces them. In every other case, a start
+loopd did not answer included, they stay.
 
 **Interrupted initiations.** A quote left `initiating` by a crash or restart
 mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a
@@ -608,28 +641,24 @@ curl -sS -X POST http://localhost:3101/api/pay \
 
 ```bash
 # POST /api/admin/swaps/loop-out
-#   fields: swap_request_id, destination_address (optional text), then the
-#   quote's five ceilings (optional numbers; send them), echoed from the quote
-#   response's `ceilings` object
-# destination_address is in the hash because it is where the coins land;
-# omitting it means the default sweep address, which is a different act.
+#   fields: swap_request_id, then the quote's five ceilings (optional numbers;
+#   send them), echoed from the quote response's `ceilings` object
+# No address: the swap pays the treasury's own wallet, and a body that carries
+# destination_address is refused.
 # The ceilings are in the hash so a confirmation cannot be reused with
 # raised fee limits; the server also refuses any that differ from the
 # stored quote (ceiling_mismatch).
-BODY='{"swap_request_id":"swap-ghi","destination_address":"bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+BODY='{"swap_request_id":"swap-ghi",
        "max_swap_fee_sat":835,"max_prepay_amt_sat":30000,"max_miner_fee_sat":1200,
        "max_swap_routing_fee_sat":2500,"max_prepay_routing_fee_sat":300}'
 CONFIRM=$(jq -rj '"swap_request_id=" + .swap_request_id
-                + (if .destination_address == null then ""
-                   else "&destination_address=" + .destination_address end)
                 + "&max_swap_fee_sat=" + (.max_swap_fee_sat|tostring)
                 + "&max_prepay_amt_sat=" + (.max_prepay_amt_sat|tostring)
                 + "&max_miner_fee_sat=" + (.max_miner_fee_sat|tostring)
                 + "&max_swap_routing_fee_sat=" + (.max_swap_routing_fee_sat|tostring)
                 + "&max_prepay_routing_fee_sat=" + (.max_prepay_routing_fee_sat|tostring)' \
           <<<"$BODY" | sha256sum | cut -d' ' -f1)
-# with destination_address -> de271ca2e7ab251f673c7a333797b82f648d74eb81df779fa258ed8bb5482810
-# destination omitted      -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
+# -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
 ```
 
 ### `dry_run` is hashed on the two routes that accept it

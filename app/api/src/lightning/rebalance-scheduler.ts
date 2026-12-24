@@ -20,7 +20,7 @@ import {
   DailyLossCapError,
 } from "../utils/loss-cap";
 import { isLoopAvailable } from "./loop";
-import { autoLoopOutRebalance, monitorLoopSwaps } from "./rebalance-loop";
+import { autoLoopOutRebalance, loopOutFeeSats, monitorLoopSwaps } from "./rebalance-loop";
 import { db } from "../db";
 
 let running = false;
@@ -106,7 +106,7 @@ export function startRebalanceScheduler(): void {
             console.log("[rebalance-scheduler][dry-run] would Loop Out:", {
               channel_id: ch.channel_id,
               amount_sats: amount,
-              estimated_cost: quote.total_cost_sats,
+              estimated_cost: loopOutFeeSats(quote),
               imbalance_ratio: ch.imbalance_ratio,
             });
           } catch {

@@ -14,7 +14,8 @@ vi.mock("@grpc/grpc-js", () => {
     ListSwaps(_req: unknown, _opts: unknown, cb: (e: unknown, r?: unknown) => void) {
       cb(null, {
         swaps: [
-          { id_bytes: "aa", type: "LOOP_OUT", state: "FAILED", amt: "250000", failure_reason: "FAILURE_REASON_OFFCHAIN" },
+          { id_bytes: "aa", type: "LOOP_OUT", state: "FAILED", amt: "250000", failure_reason: "FAILURE_REASON_OFFCHAIN",
+            outgoing_chan_set: ["967570232523751427"] },
           { id_bytes: "bb", type: "LOOP_IN", state: "FAILED", amt: "100000", failure_reason: "FAILURE_REASON_NONE" },
           { id_bytes: "cc", type: "LOOP_OUT", state: "SUCCESS", amt: "300000" },
         ],
@@ -43,5 +44,11 @@ describe("D1.11 — listLoopSwaps carries loopd's failure reason", () => {
   it("a reason is carried as loopd's raw code; NONE or absent is null", async () => {
     const byId = Object.fromEntries((await listLoopSwaps()).map((s) => [s.id, s.failure_reason]));
     expect(byId).toEqual({ aa: "FAILURE_REASON_OFFCHAIN", bb: null, cc: null });
+  });
+
+  // Catches a busy channel read as free: the treasury's busy-channel check compares these with LND's ids.
+  it("a Loop Out's channels arrive as LND writes them; none listed is an empty list", async () => {
+    const byId = Object.fromEntries((await listLoopSwaps()).map((s) => [s.id, s.outgoing_channels]));
+    expect(byId).toEqual({ aa: ["880000x1234x3"], bb: [], cc: [] });
   });
 });

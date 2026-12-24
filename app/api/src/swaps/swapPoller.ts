@@ -5,6 +5,8 @@ import { db } from "../db";
 import { listLoopSwaps, type SwapInfo } from "../lightning/loop";
 import { normalizeLoopState, recordSwapEvent } from "./loopProvider";
 import { getBtcUsd } from "../price/btcUsdCache";
+import { openLoopOutCosts } from "../api/treasury-rebalance-costs";
+import { settleLoopOutLosses } from "../utils/loss-cap";
 
 /**
  * Mark expired quotes as expired. Called alongside status polling.
@@ -48,7 +50,9 @@ export async function pollSwapStatuses(): Promise<void> {
     request_status: string;
   }>;
 
-  if (inflight.length === 0) return;
+  // The treasury's loss record, for swaps from either path (a member has none).
+  const openCosts = openLoopOutCosts().length > 0;
+  if (inflight.length === 0 && !openCosts) return;
 
   let swaps: SwapInfo[];
   try {
@@ -56,6 +60,13 @@ export async function pollSwapStatuses(): Promise<void> {
   } catch (err: any) {
     console.warn("[swap-poller] Failed to list Loop swaps:", err.message);
     return;
+  }
+
+  if (openCosts) {
+    // LND unreachable: nothing is settled, and the next tick asks again.
+    await settleLoopOutLosses(swaps).catch((err) =>
+      console.warn("[swap-poller] could not settle a Loop Out's loss:", err.message)
+    );
   }
 
   const swapMap = new Map(swaps.map((s) => [s.id, s]));
