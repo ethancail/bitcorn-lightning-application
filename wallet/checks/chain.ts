@@ -162,6 +162,19 @@ try {
   await assertReady(client, await withPasskey(at, late));
   show("a wallet with no way back in can't be used, and setup picks up where it left off", notReady === "recovery_missing", notReady);
 
+  // What became of it, asked of the chain alone
+  const send = (amount: bigint): Action => ({ kind: "send", recipient: SELLER, amount });
+  const signed = async (amount: bigint) => sign(client, await prepare(client, server, latest, send(amount)));
+  const [first, second] = [await signed(1n), await signed(2n)]; // both at the same nonce: only one can ever run
+  await submit(server, second.op, second.sent, 20_000);
+  const unsent = await signed(3n);
+  const states = async () => (await Promise.all([first, second, unsent].map((x) => server.status(x.sent)))).map((s) => s.state).join(" ");
+  const now = await states();
+  await fork.wait(200);
+  const later = await states();
+  const tooLate = await code(submit(server, unsent.op, unsent.sent, 0));
+  show("asked later what became of three: never ran, confirmed, still can; and once the sponsor's yes has ended, never ran", now === "never done waiting" && later === "never done never" && tooLate === "would_fail", `${now}; ${later}; sent late: ${tooLate}`);
+
   const { op } = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
   const most = BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);
   console.log(`     a payment is counted as ${most} gas, ${(most * BigInt(op.maxFeePerGas)) / 10n ** 9n} gwei at today's price, until its real cost is known`);
