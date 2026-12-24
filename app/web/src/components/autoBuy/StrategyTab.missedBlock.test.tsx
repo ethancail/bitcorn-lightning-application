@@ -703,7 +703,7 @@ describe("NS still reaches the member after the dead arm is removed", () => {
 
     expect(block()).toContain("Not placed: Auto-Buy is paused — see the notice above. Nothing was bought; the missed intervals are still listed.");
     // …and the banner it points at is genuinely on this surface.
-    expect(document.body.textContent ?? "").toContain("Paused by operator");
+    expect(document.body.textContent ?? "").toContain("Paused by you");
   });
 
   it("not_schedulable WITHOUT a paused_reason still takes the generic frame", async () => {

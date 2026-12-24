@@ -704,7 +704,7 @@ function PausedBanner({ reason, exchange }: { reason: string; exchange: Exchange
 }
 
 const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
-  user_paused:             { title: "Paused by operator",          body: "You can resume Auto-Buy from the master control." },
+  user_paused:             { title: "Paused by you",               body: "You can resume Auto-Buy from the master control." },
   no_credentials:          { title: "No Coinbase credentials",     body: "Connect a Coinbase Cloud Key in the integration panel below." },
   credentials_invalid:     { title: "Coinbase credentials invalid", body: "Coinbase rejected the API key. Rotate the key and re-connect." },
   credentials_corrupted:   { title: "Credentials corrupted",       body: "The encrypted key could not be decrypted. Reconnect to repair." },

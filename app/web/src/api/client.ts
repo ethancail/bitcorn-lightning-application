@@ -255,6 +255,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ channel_role }),
     }),
+  getChannels: () => apiFetch<Channel[]>("/api/channels"),
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
@@ -1216,6 +1217,15 @@ export type MemberLiquidityStatusResponse = {
 export type MemberLoopAlert = { text: string; action: { label: string } };
 
 // ─── Pending channels ─────────────────────────────────────────────────
+
+export interface Channel {
+  channel_id: string;
+  peer_pubkey: string;
+  capacity_sat: number;
+  local_balance_sat: number;
+  remote_balance_sat: number;
+  active: number;
+}
 
 export type PendingChannel = {
   peer_pubkey: string;

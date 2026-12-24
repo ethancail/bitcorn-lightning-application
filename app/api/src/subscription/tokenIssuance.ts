@@ -72,17 +72,7 @@ export interface MintedToken {
 // rows are auto-allocated; lapsed tiers mint payment-scope tokens. The
 // only failure paths are exceptions (treasury LND down, first-run not
 // acknowledged, DB write failure) which propagate up as 500.
-//
-// Type kept as a discriminated union for forward compatibility — if
-// future scope work needs a denial reason again (rate limit, blocklist),
-// add it here without breaking the handler shape.
-export interface IssuanceDenial {
-  reason: "no_subscription_row";
-}
-
-export type IssuanceResult =
-  | { kind: "minted"; token: MintedToken }
-  | { kind: "denied"; denial: IssuanceDenial };
+export type IssuanceResult = { kind: "minted"; token: MintedToken };
 
 const TOKEN_LIFETIME_SEC = 24 * 60 * 60;
 
@@ -104,9 +94,8 @@ export function scopeForTier(tier: string): TokenScope {
 
 /**
  * Resolves a member pubkey to a tier + auxiliary state, then mints
- * (or refuses) a token per spec §6.3 as refined by the Stage 5a
- * deltas record. Pure of HTTP — caller wires the result to a 200 /
- * 402 / 500 response.
+ * a token per spec §6.3 as refined by the Stage 5a deltas record.
+ * Pure of HTTP — caller wires the result to a 200, a throw to a 500.
  */
 export async function issueTokenForPubkey(
   memberPubkey: string,

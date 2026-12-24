@@ -143,7 +143,7 @@ async function wire(_url: string, init?: any): Promise<Response> {
     const at = s.indexOf(h.MEMBER) + 10;
     r = { ...r, bytes: Buffer.from(s.slice(0, at) + (s[at] === "c" ? "d" : "c") + s.slice(at + 1), "utf8") };
   }
-  return new Response(r.bytes, { status: r.status, headers: r.headers });
+  return new Response(new Uint8Array(r.bytes), { status: r.status, headers: r.headers });
 }
 
 beforeAll(async () => {

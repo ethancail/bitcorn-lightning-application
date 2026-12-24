@@ -23,7 +23,7 @@ If unsure, ASK before making changes.
 ## Umbrel Constraints (DO NOT VIOLATE)
 
 ### Ports (STRICT)
-- 3101 → User / Admin API (JWT, Umbrel-aware)
+- 3101 → User / Admin API (no login: LAN and tailnet only; Umbrel-aware)
 - 3109 → Node-to-Node API (HMAC only, NEVER proxied)
 - 3200 → Web UI
 

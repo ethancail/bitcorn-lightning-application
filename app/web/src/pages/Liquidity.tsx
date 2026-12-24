@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { api, type Contact } from "../api/client";
-import { API_BASE } from "../config/api";
 import LiquidityKpiBanner from "../components/liquidity/LiquidityKpiBanner";
 import LiquidityTopology from "../components/liquidity/LiquidityTopology";
 import LiquidityLane from "../components/liquidity/LiquidityLane";
 import ExternalUnclassifiedSection from "../components/liquidity/ExternalUnclassifiedSection";
-import { buildLiquidityPeers, computeKpis, type ChannelData } from "../components/liquidity/transform";
+import { buildLiquidityPeers, computeKpis } from "../components/liquidity/transform";
 import type { LiquidityPeer } from "../components/liquidity/types";
 import ErrorState from "../components/ErrorState";
 
@@ -23,7 +22,7 @@ export default function Liquidity() {
     rowRefs.current.clear();
     try {
       const [channelsResp, contacts, nodeInfo] = await Promise.all([
-        fetch(`${API_BASE}/api/channels`).then((r) => r.json()) as Promise<ChannelData[]>,
+        api.getChannels(),
         api.getContacts().catch(() => [] as Contact[]),
         api.getNode().catch(() => null),
       ]);

@@ -78,6 +78,8 @@ export const LND_FAST_CALL_TIMEOUT_MS = 3_000;
  * this constant should be re-derived from the observed distribution and this
  * paragraph replaced with the measurement. Until then, treat it as a guess with
  * a known direction of error (too generous, not too tight).
+ *
+ * getNode makes a second call, getWalletVersion, inside the same 10s.
  */
 export const LND_GOSSIP_CALL_TIMEOUT_MS = 10_000;
 

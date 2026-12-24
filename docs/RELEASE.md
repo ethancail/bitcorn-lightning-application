@@ -563,11 +563,22 @@ The only reliable check is to read the container's environment directly:
 ```bash
 API=$(sudo docker ps --format '{{.Names}}' | grep -E 'bitcorn.*api')   # see step 9 note
 sudo docker exec "$API" sh -c \
-  'for v in DAYBREAK_EDITOR_SECRET BASE_CHAIN_ID BASE_RPC_URL TUNNEL_TOKEN; do
-     eval "val=\$$v"; [ -n "$val" ] && echo "$v: SET" || echo "$v: EMPTY"; done'
+  'for v in DAYBREAK_EDITOR_SECRET BASE_RPC_URL; do
+     eval "val=\$$v"; [ -n "$val" ] && echo "$v: SET" || echo "$v: EMPTY"; done
+   echo "BASE_CHAIN_ID: $BASE_CHAIN_ID"'
+```
+
+`TUNNEL_TOKEN` is set only on the `cloudflared` container, which runs only with
+`COMPOSE_PROFILES=tunnel` (the treasury). That image has no shell, so read it from outside:
+
+```bash
+sudo docker inspect bitcorn-tunnel --format '{{range .Config.Env}}{{println .}}{{end}}' \
+  | grep -q '^TUNNEL_TOKEN=.' && echo "TUNNEL_TOKEN: SET" || echo "TUNNEL_TOKEN: EMPTY"
 ```
 
 Any `EMPTY` for a var the operator set in `.env` means `exports.sh` didn't load.
+`BASE_CHAIN_ID` is always set, because compose defaults it to `8453`, so that it is set proves
+nothing: check that the number is the one you meant.
 
 Per-variable symptoms, ordered loudest to quietest — the quiet end is why the
 direct check matters:
@@ -577,7 +588,7 @@ direct check matters:
 | `TUNNEL_TOKEN` | **Loud** — `cloudflared` can't connect; visible in `docker logs` |
 | `BASE_RPC_URL` | Noticeable — SIWE smart-wallet verification throws "BASE_RPC_URL is not configured" |
 | `DAYBREAK_EDITOR_SECRET` | Quiet — treasury only: the Daybreak Editor page can't load (proxies return 503 `editor_not_configured`); members' Daybreak is unaffected. **EMPTY is correct on a member node** — the compose line ships to every node, and the value must never be set there |
-| `BASE_CHAIN_ID` | **Silent and dangerous** — `config/env.ts` falls back to `84532` (Sepolia) for empty/garbage. On a mainnet node this is wrong-chain SIWE with no error at all |
+| `BASE_CHAIN_ID` | Never blank — compose supplies `8453`. A garbage override in `.env` is **silent and dangerous**: `config/env.ts` falls back to `84532` (Sepolia), which on a mainnet node is the wrong chain for wallet sign-in |
 | `BITCOIN_NETWORK` | None — compose supplies a `mainnet` default |
 
 So: **no good aggregate detection exists**, and the most dangerous variable is the
@@ -743,7 +754,7 @@ being untested.
 ## What this doc does NOT cover
 
 ### The Cloudflare Worker is a separate artifact — decoupled in BOTH directions
-`cloudflare-worker/` is deployed by hand with `wrangler deploy`. It has **no deploy
+`cloudflare-worker/` is deployed by hand with `npm run deploy`. It has **no deploy
 CI, no version number, and no coupling to the app release cycle.**
 
 "No *deploy* CI" is the precise claim, and the qualifier is load-bearing: Worker
@@ -754,14 +765,16 @@ that section's query, not from here.
 
 - **A Worker change does not reach nodes via an app release.** Merging
   `cloudflare-worker/**` to `main` ships nothing — that path is not in CI's `paths:`
-  filter, so no build even runs. Someone must run `wrangler deploy`.
-- **And the reverse:** the deployed Worker can be — and currently is — *ahead of*
-  `main`, because hand-deploys don't wait for merges. `main` is not a record of what
+  filter, so no build even runs. Someone must run `npm run deploy` there.
+- **And the reverse:** the deployed Worker can be *ahead of* `main`, because a direct
+  `wrangler deploy` doesn't wait for merges. `main` is not a record of what
   the Worker is running.
 
-⚠ `wrangler deploy` ships the **working tree**, not a committed ref. Check
-`git status` before running it. That mechanism is how unreleased code reached
-production on 2026-07-16. Worker *configuration* is set with `wrangler secret put`,
+⚠ `wrangler deploy` ships the **working tree**, not a committed ref. That mechanism is
+how unreleased code reached production on 2026-07-16. So `npm run deploy`
+(`cloudflare-worker/scripts/deploy.mjs`) refuses unless the tree is clean, HEAD is
+`origin/main`, and the Worker's typecheck and tests pass. Typing `wrangler deploy`
+directly skips that check, and nothing stops it. Worker *configuration* is set with `wrangler secret put`,
 which needs no deploy — keep it that way so deploy day never requires one.
 
 **One ordering does connect them:** the in-app update notice (below) needs the

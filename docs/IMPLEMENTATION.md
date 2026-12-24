@@ -59,7 +59,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/base/workerClient.ts` | Typed client for the Worker's `/base/*` endpoints |
 | `src/base/staleness.ts` | Pure staleness-signal derivation from sync-loop timestamps |
 | `cloudflare-worker/src/index.ts` | Cloudflare Worker thin router (Onramp, prices, valuation, treasury-info, `/base/*` — full endpoint list in its header comment) |
-| `cloudflare-worker/src/handlers/base.ts` | Worker BASE proxy: public `/base/contract-info` + allowlisted payment-scope reads |
+| `cloudflare-worker/src/handlers/base.ts` | Worker BASE proxy: public `/base/contract-info` + allowlisted full-scope reads |
 | `cloudflare-worker/src/lib/baseRpc.ts` | Forwards allowlisted JSON-RPC calls to the upstream BASE RPC (secret URL) |
 
 ### Routing

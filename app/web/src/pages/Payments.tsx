@@ -75,7 +75,6 @@ export default function Payments({ title }: { title: string }) {
     Promise.all([
       api.getContacts().then(setContacts).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
-      api.syncSettlements().catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));
 
