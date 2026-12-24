@@ -46,7 +46,7 @@ test("ignores public pages, other windows, and anything not exactly a request", 
   const { sent, heard, opener, channel } = setup();
   for (const origin of PUBLIC) channel.receive({ source: opener, origin, data: open });
   channel.receive({ source: {}, origin: NODE, data: open });
-  channel.receive({ source: opener, origin: NODE, data: { ...open, label: "Pay Bob $5" } });
+  for (const extra of [{ label: "Pay Bob $5" }, { unchecked: "a sentence of the page's own" }]) channel.receive({ source: opener, origin: NODE, data: { ...open, ...extra } });
   assert.deepEqual([heard, sent], [[], []]);
 });
 

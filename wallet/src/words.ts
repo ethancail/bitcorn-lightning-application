@@ -124,6 +124,7 @@ const later = "Try again in a few minutes.";
 export const FAILURES: Record<FailureCode, Said> = {
   // What BitCorn pays for
   members_only: no("BitCorn pays the network fee for its members, and your node couldn't show that your membership is active.", "Check your membership on your node, then start again from there. You can still send your money out from the wallet's own page."),
+  membership_unchecked: no("BitCorn couldn't check your membership just now. That isn't about your membership or your money.", "Try again in a few minutes, from your node. If it keeps happening, call BitCorn."),
   ticket_ended: no("This was open for too long, or was tried too many times.", "Close it and start again from your node."),
   wallet_unknown: no("BitCorn doesn't know this wallet as one of yours, so it can't pay to get you back in.", "If it's linked to your node, start there with “Open my wallet”. If it isn't, call BitCorn."),
   limit_wallet: no("You've reached the number of payments BitCorn covers in a day.", "Try again tomorrow."),
@@ -178,6 +179,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   never_ran: no("The network never took this payment, and it can't any more.", "You can try again."),
   unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: lookAgain },
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
+  withdrawn: no("This payment was cancelled or stopped in another window of your wallet.", "If you still want to pay, start again from your node."),
   no_reference: no("Your node didn't give this payment a reference, so nothing would stop it going twice.", "Start again from your node. If it keeps happening, call BitCorn."),
   reference_used: { what: "Your node gave this payment the reference of another one that already left your wallet.", sent: "not this", next: "Start again from your node. If it keeps happening, call BitCorn." },
 

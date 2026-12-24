@@ -1,7 +1,8 @@
-// What three independent reviews did to this wallet, replayed on the built window in a real Chromium (and Safari's engine, for what
+// What four independent reviews did to this wallet, replayed on the built window in a real Chromium (and Safari's engine, for what
 // only that one does), with real local servers and redirects, simulated passkeys, and a simulated chain and server, so each can go
 // wrong in exactly the way it did for the reviewer. Those named r1 failed on f2f29cf, r2 on 8abc838 and r3 on 0711a3c, the code each
-// review read: reports/bitcorn-wallet-fixes*.md.
+// review read: reports/bitcorn-wallet-fixes*.md. r4 is the review of the wallet in the app (4ab2f34); most of what it found is
+// held by test/server.test.ts and the app's own tests.
 //   node checks/attacks.ts [part of a name]
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build } from "esbuild";
@@ -403,6 +404,26 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await third.waitForURL(`${x.NODE}/stablecoin`);
     await sleep(300);
     x.show("a third tab cancels the same payment: the node is told it was sent", (await x.nodeLog(third)).endsWith("sent"), await x.nodeLog(third));
+  },
+  "r4 payments-1 one window says no, the other approves": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    const q = await c.newPage();
+    await (await x.device(q)).put((await d.keys())[0]);
+    for (const t of [p, q]) { await x.fromNode(t, x.PAY(3)); await x.title(t, "Approve this payment"); }
+    await q.click("#cancel");
+    await q.waitForURL(`${x.NODE}/stablecoin`);
+    const told = await x.nodeLog(q);
+    await p.click("#approve");
+    const said = await x.problem(p).catch(() => x.screen(p));
+    x.show("the node was told that nothing was sent, and nothing is, from either", told.endsWith("cancelled") && x.w.moved.length === 0 && said.includes("another window") && said.includes("Nothing was sent"), `${x.w.moved.length} moved / ${said}`);
+    await p.click("#close");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    await x.pay(p, x.PAY(3));
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    x.show("asked for again, the same payment goes", x.w.moved.length === 1 && (await x.nodeLog(p)).endsWith("sent"), await x.nodeLog(p));
   },
   "r1+r2 a public site can't ask in a private page's name": async (x) => {
     const p = await (await x.visitor()).newPage();

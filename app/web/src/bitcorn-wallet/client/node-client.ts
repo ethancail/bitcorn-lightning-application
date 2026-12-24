@@ -7,7 +7,7 @@
 // in the same tab that came back with no answer makes the next one a window.
 import { decode, encode, VERSION, type Answer, type Request } from "../src/conversation.ts";
 
-type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket"> : never;
+type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket" | "unchecked"> : never;
 export type Ask = WithoutId<Request>;
 type Way = "window" | "tab";
 /** `maybe`: it may have left, for all this page knows. */
@@ -21,15 +21,19 @@ export interface Options {
   /**
    * A ticket for this request, from the member's node: BitCorn pays only for members. Asked for right after the tap, while the
    * wallet opens. It goes to the wallet and nowhere else: not into this browser's storage, not into an address. With none the
-   * request still goes, and the wallet says what BitCorn won't pay for. Not asked for a link, which costs BitCorn nothing.
+   * request still goes, and the wallet says what BitCorn won't pay for. None means: not a member. When nobody could be asked, or
+   * something is wrong on BitCorn's side, throw: the wallet then doesn't put it down to the membership.
+   * Not asked for a link, which costs BitCorn nothing.
    */
-  ticket?(ask: Exclude<Ask, { type: "link" }>): Promise<string | undefined>;
-  onAnswer(answer: Answer, ask: Ask): void;
+  ticket?(ask: Exclude<Ask, { type: "link" }>, id: string): Promise<string | undefined>;
+  /** `id`: this one request's, new for every ask(). The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
+  onAnswer(answer: Answer, ask: Ask, id: string): void;
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
    * have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
+   * False: this window said that nothing had left, and then was closed. It doesn't speak for another window with the same payment.
    */
-  onSilence(ask: Ask, maybeSent: boolean): void;
+  onSilence(ask: Ask, maybeSent: boolean, id: string): void;
 }
 
 const KEY = "bitcorn-wallet-asked";
@@ -51,12 +55,20 @@ export function createWalletClient(o: Options) {
     // One at a time. Letting a second request replace the first would lose the first one's answer, a payment's included.
     if (pending) {
       win?.focus();
-      return o.onAnswer({ type: "busy" }, what);
+      return o.onAnswer({ type: "busy" }, what, "");
     }
     nextWay = null;
     const id = newId();
     const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
-    const withTicket = () => Promise.resolve(what.type === "link" ? undefined : o.ticket?.(what)).catch(() => undefined).then((ticket) => (ticket ? { ...what, ticket } : what));
+    const withTicket = async (): Promise<object> => {
+      if (what.type === "link" || !o.ticket) return what;
+      try {
+        const ticket = await o.ticket(what, id);
+        return ticket ? { ...what, ticket } : what;
+      } catch {
+        return { ...what, unchecked: true };
+      }
+    };
     if (way === "window") {
       if (win && !win.closed) win.focus();
       else win = window.open(`${o.walletOrigin}/`, "bitcorn-wallet", "popup,width=460,height=760");
@@ -87,12 +99,15 @@ export function createWalletClient(o: Options) {
 
   /** Say hello until the window has loaded and says it is ready, and notice if it is closed. */
   function knock(mine: Pending, w: Window, request: Promise<object>): void {
+    let closed = false;
     const timer = setInterval(() => {
       if (pending !== mine) return clearInterval(timer);
       if (w.closed) {
+        // Once more round: what it said right before it was closed can still be on its way here.
+        if (!closed) return void (closed = true);
         clearInterval(timer);
         end();
-        return o.onSilence(mine.ask, mine.maybe);
+        return o.onSilence(mine.ask, mine.maybe, mine.id);
       }
       if (!greeted) w.postMessage({ v: VERSION, type: "hello" }, o.walletOrigin);
     }, 300);
@@ -115,7 +130,7 @@ export function createWalletClient(o: Options) {
     if (answer.type === "sending") mine.maybe = true;
     else if (mine === pending) end();
     else earlier = null;
-    o.onAnswer(answer as Answer, mine.ask);
+    o.onAnswer(answer as Answer, mine.ask, mine.id);
   });
 
   /**
@@ -132,11 +147,11 @@ export function createWalletClient(o: Options) {
     if (!mine) return; // nobody here asked: whatever the address says is ignored
     if (back?.v === VERSION && back.id === mine.id) {
       const { v: _, id: __, ...answer } = back;
-      return o.onAnswer(answer as Answer, mine.ask);
+      return o.onAnswer(answer as Answer, mine.ask, mine.id);
     }
     if (mine.way === "tab") nextWay = "window";
     else earlier = mine;
-    o.onSilence(mine.ask, isMoney(mine.ask));
+    o.onSilence(mine.ask, isMoney(mine.ask), mine.id);
   }
   // Coming back with the browser's Back button can show the page as it was left, without loading it again.
   addEventListener("pageshow", (e) => { if (e.persisted) resume(); });

@@ -134,6 +134,23 @@ function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: 
   return same.find((r) => !r.ended) ?? same.at(-1);
 }
 
+// A page can be told "nothing was sent" about a payment while another window still shows it, with its Approve button. So a "no"
+// takes the payment back from every window that had it open. Asked for again after that, it is a new try.
+const WITHDRAWN_KEY = "bitcorn-wallet-withdrawn";
+const withdrawn = (store: Storage): [ref: string, times: number][] => { try { return JSON.parse(store.getItem(WITHDRAWN_KEY) ?? "[]") as [string, number][]; } catch { return []; } };
+/** How often this payment was taken back so far. Read when a request is taken up, and compared right before it goes. */
+export const timesWithdrawn = (store: Storage, ref: string): number => withdrawn(store).find(([r]) => r === ref.toLowerCase())?.[1] ?? 0;
+/** The page is about to be told that nothing was sent. What already left for this after all, if anything; if not, from here on nothing will. */
+export async function withdraw(store: Storage, asked: Asked): Promise<SentRecord | undefined> {
+  let left: SentRecord | undefined;
+  await navigator.locks.request(SENT_KEY, () => {
+    left = match(sentRecords(store), asked);
+    const ref = asked.tradeRef?.toLowerCase();
+    if (ref && (!left || left.ended)) store.setItem(WITHDRAWN_KEY, JSON.stringify([...withdrawn(store).filter(([r]) => r !== ref), [ref, timesWithdrawn(store, ref) + 1]].slice(-500)));
+  });
+  return left;
+}
+
 /** Left, and nobody has said how it ended. */
 export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
 /** This very payment or send. Never by the reference, or the request, alone. */
@@ -143,16 +160,23 @@ export function assertNewRef(store: Storage, ref: Hex): void {
   if (BigInt(ref) === 0n) throw new Failure("no_reference");
   if (withRef(sentRecords(store), ref)) throw new Failure("reference_used");
 }
-/** Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference, and nothing is changed. */
-export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
+/**
+ * Write it down, right before sending. `id`: the page's request. `turn`: how often this payment had been taken back when that was taken up.
+ * False: another tab already sent one for it, or with its reference, and nothing is changed. It throws when it was taken back since.
+ */
+export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null, turn?: number): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
   const { recipient } = action;
   const amount = String(action.amount);
   let mine = false;
+  let takenBack = false;
   await change(store, (all) => {
+    takenBack = tradeRef !== undefined && turn !== undefined && timesWithdrawn(store, tradeRef) !== turn;
+    if (takenBack) return all;
     mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
     return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;
   });
+  if (takenBack) throw new Failure("withdrawn");
   return mine;
 }
 /** The newest from this wallet that the network confirmed. */

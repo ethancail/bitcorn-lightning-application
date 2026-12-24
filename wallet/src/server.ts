@@ -15,13 +15,19 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   }
   if (r.ok) return answer as T;
   const code = answer?.error as FailureCode;
-  throw new Failure(Object.hasOwn(FAILURES, code) ? code : "sponsor_down");
+  throw new Failure(code === "members_only" ? noTicket() : Object.hasOwn(FAILURES, code) ? code : "sponsor_down");
 }
 
 let ticket: string | undefined;
-/** The ticket the node page's request came with, for what is prepared from here on. None: only getting back in and sending out are paid for. */
-export const payWith = (given: string | undefined): void => { ticket = given; };
+let unchecked = false;
+/**
+ * The ticket the node page's request came with, for what is prepared from here on. None: only getting back in and sending out are
+ * paid for. `couldNotAsk`: there is none because nobody could be asked, which says nothing about the member.
+ */
+export const payWith = (given: string | undefined, couldNotAsk = false): void => { [ticket, unchecked] = [given, couldNotAsk]; };
 export const hasTicket = (): boolean => ticket !== undefined;
+/** Why BitCorn doesn't pay for a request that came without one. */
+export const noTicket = (): FailureCode => (unchecked ? "membership_unchecked" : "members_only");
 
 export const server: Server = {
   prepare: (op) => post("/sponsor/prepare", { ...op, ticket } satisfies Asking),

@@ -6,31 +6,31 @@ import { isPrivateOrigin } from "./origin.ts";
 export const VERSION = "bitcorn-wallet/1";
 
 export type Request =
-  | { type: "open"; id: string; address?: Address; ticket?: string }
+  | { type: "open"; id: string; address?: Address; ticket?: string; unchecked?: true }
   | { type: "link"; id: string; address: Address; message: string; linked?: Address }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; ticket?: string }
-  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; ticket?: string };
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; ticket?: string; unchecked?: true }
+  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; ticket?: string; unchecked?: true };
 
 export type Answer =
   | { type: "wallet"; address: Address }
   | { type: "linked"; message: string; signature: Hex }
-  /** For a payment or a send, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. */
+  /** For a payment or a send, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. Another window can still send the same payment later. */
   | { type: "unsent" }
   /** About to go out, or already gone. If nothing follows, the outcome is unknown: check before paying again. */
   | { type: "sending"; userOpHash: Hex }
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
   /** It may still go through. Never treat this as "not paid". */
   | { type: "unsure"; userOpHash: Hex }
-  /** Nothing was sent, or it was refused by the network and moved nothing. */
+  /** For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every window it was open in: none of them sends it any more. */
   | { type: "failed"; code: string }
   | { type: "cancelled" }
   | { type: "busy" };
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
-  open: { need: ["id"], may: ["address", "ticket"] },
+  open: { need: ["id"], may: ["address", "ticket", "unchecked"] },
   link: { need: ["id", "address", "message"], may: ["linked"] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["ticket"] },
-  send: { need: ["id", "address", "recipient", "amount"], may: ["ticket"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["ticket", "unchecked"] },
+  send: { need: ["id", "address", "recipient", "amount"], may: ["ticket", "unchecked"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
 const VALID: Record<string, (x: unknown) => boolean> = {
@@ -38,6 +38,7 @@ const VALID: Record<string, (x: unknown) => boolean> = {
   address, recipient: address,
   linked: address, // the wallet the node has linked now, when this one would take its place
   ticket: (x) => typeof x === "string" && /^[0-9a-f]{48}$/.test(x), // from our own server, through the member's node: who BitCorn pays for
+  unchecked: (x) => x === true, // no ticket, because nobody could be asked for one. It only picks what is said
   message: (x) => typeof x === "string" && x.length <= 2000,
   amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
   tradeRef: (x) => isHex(x) && size(x) === 32,
