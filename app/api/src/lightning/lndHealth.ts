@@ -256,8 +256,8 @@ export function classifyLndError(err: unknown): LndFaultKind {
 
 /**
  * The LND surface the runner needs, injected so it is testable with no timer,
- * no route, no DB and no native bindings. `defaultLndProbeDeps()` wires the
- * real lnd.ts wrappers; tests pass spies.
+ * no route, no DB and no native bindings. `timeoutBoundProbeDeps()`
+ * (lndProbeRoute.ts) wires the real lnd.ts wrappers; tests pass spies.
  */
 export interface LndProbeDeps {
   /** Wraps isLndAvailable() — a FILESYSTEM fact, not a credential fact. */
@@ -386,21 +386,5 @@ export async function runLndHealthProbe(
     files_present: true,
     scopes,
     probe_calls_attempted: scopes.length,
-  };
-}
-
-/**
- * Production wiring for the deferred timer/endpoint. The import is lazy and
- * inside the function body on purpose: it keeps this module free of lnd.ts,
- * db.ts and better-sqlite3 at import time, so the test file loads pure code.
- */
-export function defaultLndProbeDeps(): LndProbeDeps {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const lnd = require("./lnd") as typeof import("./lnd");
-  return {
-    isAvailable: () => lnd.isLndAvailable(),
-    getWalletInfo: () => lnd.getLndInfo(),
-    getChannels: () => lnd.getLndChannels(),
-    getChainBalance: () => lnd.getLndChainBalance(),
   };
 }

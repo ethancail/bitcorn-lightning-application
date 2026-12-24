@@ -112,17 +112,14 @@ export function withProbeTimeout<T>(
  * Production deps for the probe, each bound by `timeoutMs`.
  *
  * THE IMPORT IS LAZY, AND IT IS A DYNAMIC import() RATHER THAN A require().
- * The goal is the one defaultLndProbeDeps() states (lndHealth.ts):
- * keep lnd.ts — and so ln-service's gRPC client — out of this module's import
- * graph, so a test importing withProbeTimeout drags in neither that nor
- * better-sqlite3. But the mechanism there does not survive a test runner:
+ * The goal: keep lnd.ts — and so ln-service's gRPC client — out of this
+ * module's import graph, so a test importing withProbeTimeout drags in neither
+ * that nor better-sqlite3. A require() here would not survive a test runner:
  *
  *   ⚠ `require("./lnd")` resolves against the FILESYSTEM, looking for lnd.js.
  *     The source is lnd.ts, so under vitest (which serves transformed TS and
  *     never writes .js) Node's require throws "Cannot find module './lnd'". It
- *     works only against compiled dist/. defaultLndProbeDeps() has that exact
- *     shape and zero callers, so nothing ever exercised it — MEASURED here:
- *     the first route test to call this threw precisely that error.
+ *     works only against compiled dist/.
  *
  * A dynamic import() is lazy in both worlds: nothing loads until this function
  * is called, tsc emits it as a deferred require for the CommonJS build, and
