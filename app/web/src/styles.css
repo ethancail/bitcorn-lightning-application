@@ -4407,10 +4407,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .at-section + .at-section { border-top: 1px solid var(--border); }
 
 .at-status-line { display: flex; align-items: center; gap: 10px; font-size: 1rem; font-weight: 600; }
-.at-dot {
-  width: 10px; height: 10px; flex-shrink: 0; border-radius: var(--radius-full);
-  background: transparent; box-shadow: inset 0 0 0 2px var(--text-3);
-}
+.at-status-line + .at-lede { margin-top: 8px; }
+/* Solid: a hollow circle reads as an unchecked radio button. */
+.at-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: var(--radius-full); background: var(--text-3); }
 
 .at-q { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .at-q h2 { font-size: 1.0625rem; }
