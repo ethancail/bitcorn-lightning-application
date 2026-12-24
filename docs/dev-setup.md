@@ -921,10 +921,11 @@ npm run dev:loopserver
 # Wait for loopserver's own log line, up to 60 s. Not `nc -z` on its port: Docker's proxy
 # accepts on the host port before loopserver listens, so a port check passes early, and a
 # loopd started then exits ("connection reset by peer"). On an empty Postgres, loopserver has
-# taken from about 10 to 35 s to start listening; the wait allows 60.
+# taken from about 10 to 35 s to start listening; the wait allows 60. Only lines since the
+# container's last start count: a container started again still holds its older logs.
 LS=bitcorn-loopserver; [ "${HARNESS_SLOT:-1}" = 1 ] || LS="bitcorn-loopserver-$HARNESS_SLOT"
 ready=; for i in $(seq 60); do
-  if docker logs "$LS" 2>&1 | grep -q 'RPC server listening on'; then ready=1; break; fi
+  if docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$LS")" "$LS" 2>&1 | grep -q 'RPC server listening on'; then ready=1; break; fi
   sleep 1
 done
 if [ -n "$ready" ]; then echo "loopserver ($LS) is listening"
@@ -951,7 +952,7 @@ What the scripts run:
   - `--bitcoin.host=polar-n1-backend1:18443 --bitcoin.user=polaruser --bitcoin.password=polarpass` — Polar's bitcoind RPC (default Polar credentials)
   - `--bitcoin.zmqpubrawblock=tcp://polar-n1-backend1:28334 --bitcoin.zmqpubrawtx=tcp://polar-n1-backend1:28335` — Polar's bitcoind ZMQ ports for raw block/tx notifications. **Required** — loopserver crashes at startup with `invalid config: zmqpubrawblock must be set` if these aren't passed. Inside the container rawblock is `28334` and rawtx `28335`; on the host they are `28335` and `29336`, so the host numbers must not be carried over.
   - `--maxamt=5000000` — caps any single swap at 5M sats, half of Step B's 10,000,000-sat channel
-  - `docker rm -f bitcorn-loopserver` runs first to wipe any prior container by name. The container is NOT auto-removed on crash (no `--rm`), so `docker logs bitcorn-loopserver` is available for post-mortem if it dies.
+  - An existing `bitcorn-loopserver` container is started, not replaced, so its swap history stays; one is created only when there is none. It keeps the settings it was created with. To apply a changed `docker run` line, or if `docker start` refuses because the Polar network was recreated, remove the container yourself (`docker rm bitcorn-loopserver`) and run the script again: that starts with an empty swap history. The container is NOT auto-removed on crash (no `--rm`), so `docker logs bitcorn-loopserver` is available for post-mortem if it dies.
 - **`dev:loopd-{T,A,B}`** runs `loopd --network=regtest --loopdir=<per-role dir> --rpclisten=localhost:<role port> --lnd.host=127.0.0.1:<that role's LND gRPC> --lnd.macaroonpath=<...> --lnd.tlspath=<...> --server.host=localhost:11009 --server.notls`. The `--server.notls` flag is required because the regtest loopserver doesn't run TLS.
 
 Verify reachability:
@@ -959,7 +960,8 @@ Verify reachability:
 ```bash
 # loopserver: its own log line, not nc -z on 11009 (Docker's proxy answers that port first)
 LS=bitcorn-loopserver; [ "${HARNESS_SLOT:-1}" = 1 ] || LS="bitcorn-loopserver-$HARNESS_SLOT"
-docker logs "$LS" 2>&1 | grep -q 'RPC server listening on' && echo "loopserver OK" || echo "loopserver NOT listening: docker logs $LS --tail 30"
+# It must also be running: a stopped container keeps the line in its logs.
+[ "$(docker inspect -f '{{.State.Running}}' "$LS")" = true ] && docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$LS")" "$LS" 2>&1 | grep -q 'RPC server listening on' && echo "loopserver OK" || echo "loopserver NOT listening: docker logs $LS --tail 30"
 nc -z localhost 11010 && echo "loopd-T OK"
 nc -z localhost 11020 && echo "loopd-A OK"
 nc -z localhost 11030 && echo "loopd-B OK"

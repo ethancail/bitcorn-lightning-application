@@ -20,7 +20,7 @@
 //
 // SLOT 1 IS TODAY'S HARNESS (D6). Its command lines are byte-identical to the
 // scripts at 523e6ab, except dev:loopserver (D13: the bridge network, bound to
-// 127.0.0.1) and dev:kill (H11: no loopserver port, the loopd REST ports added,
+// 127.0.0.1; and it starts an existing container) and dev:kill (H11: no loopserver port, the loopd REST ports added,
 // a --print mode; H15: listening sockets only) and the API lines, which carry
 // API_LISTEN_HOST=127.0.0.1 (dev-safety R2, superseding D15 for that one
 // value). Slot 1 injects nothing else: today's .env.dev.<role> files stay
@@ -285,14 +285,18 @@ function loopdCommand(slot, roleIndex, ctx) {
 // CONTAINER's ports. ZMQ: rawblock is 28334 and rawtx 28335 inside the
 // container (28335 and 29336 on the host), so the host numbers must not be
 // carried over. The status port (1100) is not mapped.
+//
+// An existing container is started, never removed: its Postgres holds the swap
+// history. It keeps the settings it was created with, so a change to the
+// `docker run` line below reaches only a container created after it.
 function loopserverCommand(slot, ctx) {
   const network = ctx.network();
   const name = loopserverContainer(slot);
   const port = slotPorts(slot).loopserver;
   const n = `polar-n${network.id}-`;
   return [
-    `docker rm -f ${name} 2>/dev/null;`,
-    `docker run -d --name ${name}`,
+    `if docker container inspect ${name} >/dev/null 2>&1; then docker start ${name};`,
+    `else docker run -d --name ${name}`,
     `--network polar-network-${network.id}_default`,
     `-p 127.0.0.1:${port}:11009`,
     `-v ${lndVolume(ctx.home, network.id, "External-Peer-1")}:/lnd:ro`,
@@ -302,7 +306,7 @@ function loopserverCommand(slot, ctx) {
     `--bitcoin.host=${n}backend1:18443`,
     "--bitcoin.user=polaruser --bitcoin.password=polarpass",
     `--bitcoin.zmqpubrawblock=tcp://${n}backend1:28334`,
-    `--bitcoin.zmqpubrawtx=tcp://${n}backend1:28335`,
+    `--bitcoin.zmqpubrawtx=tcp://${n}backend1:28335; fi`,
     `&& echo 'loopserver started on 127.0.0.1:${port} — check \`docker logs ${name}\` (persists on crash)'`,
   ].join(" ");
 }

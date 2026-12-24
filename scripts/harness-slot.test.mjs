@@ -344,13 +344,14 @@ test("R2: every slot's API environment injects API_LISTEN_HOST=127.0.0.1, slot 1
 
 test("H9 slot 1: dev:loopserver on network 1's bridge, mapped to 127.0.0.1:11009", () => {
   assert.equal(scriptCommand("dev:loopserver", 1, ctx(1)),
-    "docker rm -f bitcorn-loopserver 2>/dev/null; docker run -d --name bitcorn-loopserver " +
+    "if docker container inspect bitcorn-loopserver >/dev/null 2>&1; then docker start bitcorn-loopserver; " +
+    "else docker run -d --name bitcorn-loopserver " +
     "--network polar-network-1_default -p 127.0.0.1:11009:11009 " +
     "-v /home/user/.polar/networks/1/volumes/lnd/External-Peer-1:/lnd:ro " +
     "lightninglabs/loopserver:v0.9.221-beta daemon --maxamt=5000000 " +
     "--lnd.host=polar-n1-External-Peer-1:10009 --lnd.macaroondir=/lnd/data/chain/bitcoin/regtest --lnd.tlspath=/lnd/tls.cert " +
     "--bitcoin.host=polar-n1-backend1:18443 --bitcoin.user=polaruser --bitcoin.password=polarpass " +
-    "--bitcoin.zmqpubrawblock=tcp://polar-n1-backend1:28334 --bitcoin.zmqpubrawtx=tcp://polar-n1-backend1:28335 " +
+    "--bitcoin.zmqpubrawblock=tcp://polar-n1-backend1:28334 --bitcoin.zmqpubrawtx=tcp://polar-n1-backend1:28335; fi " +
     "&& echo 'loopserver started on 127.0.0.1:11009 — check `docker logs bitcorn-loopserver` (persists on crash)'");
 });
 
@@ -358,7 +359,7 @@ test("H9 ZMQ: rawblock dials the container's 28334 and rawtx its 28335, never th
   for (const [slot, id] of [[1, 1], [2, 2]]) {
     const c = scriptCommand("dev:loopserver", slot, ctx(slot));
     assert.match(c, new RegExp(`--bitcoin\\.zmqpubrawblock=tcp://polar-n${id}-backend1:28334 `));
-    assert.match(c, new RegExp(`--bitcoin\\.zmqpubrawtx=tcp://polar-n${id}-backend1:28335 `));
+    assert.match(c, new RegExp(`--bitcoin\\.zmqpubrawtx=tcp://polar-n${id}-backend1:28335; fi `));
     assert.doesNotMatch(c, /29336/);
   }
 });
@@ -711,7 +712,7 @@ test("H14 enforcement: with the matching HARNESS_HOLDER, every script runs its c
   const expect = {
     "dev:treasury": /^dotenv -e \.\.\/\.\.\/\.env\.dev\.treasury -- npm run dev$/m,
     "dev:webT": /^npm run dev -- --port 5173 --strictPort$/m,
-    "dev:loopserver": /^docker run -d --name bitcorn-loopserver /m,
+    "dev:loopserver": /^docker start bitcorn-loopserver$/m, // the docker stub answers `inspect`, so the container exists
     "dev:loopd-A": /^loopd --network=regtest --loopdir=.*\/member-a\/loopd /m,
     "dev:loopserver-stop": /^docker stop bitcorn-loopserver$/m,
     "dev:kill": /^lsof /m,
@@ -724,6 +725,31 @@ test("H14 enforcement: with the matching HARNESS_HOLDER, every script runs its c
     assert.notEqual(r.ran, "", `${script} ran nothing`);
     if (expect[script]) assert.match(r.ran, expect[script], script);
   }
+});
+
+// Catches: starting the Loop layer deletes the container, and its swap history with it.
+test("dev:loopserver starts an existing container and creates only a missing one; it never removes one", () => {
+  const { home, run } = sandbox();
+  take(home, 1);
+  const docker = (inspect, start = 0) => fs.writeFileSync(path.join(home, "bin", "docker"),
+    `#!/bin/sh\necho "docker $*" >> "$STUB_LOG"\ncase $1 in container) exit ${inspect};; start) exit ${start};; esac\n`, { mode: 0o755 });
+  const go = () => {
+    const r = run(["run", "dev:loopserver"], { HARNESS_HOLDER: "harness-host" });
+    return { ...r, verbs: r.ran.trim().split("\n").map((l) => l.split(" ")[1]) };
+  };
+  docker(0);
+  const existing = go();
+  assert.equal(existing.status, 0, existing.stderr);
+  assert.deepEqual(existing.verbs, ["container", "start"]);
+  docker(1);
+  const missing = go();
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.deepEqual(missing.verbs, ["container", "run"]);
+  docker(0, 1); // a start that fails is reported, not replaced by a new container
+  const failed = go();
+  assert.notEqual(failed.status, 0);
+  assert.deepEqual(failed.verbs, ["container", "start"]);
+  assert.doesNotMatch(failed.stdout, /loopserver started/);
 });
 
 test("R2 end to end: the API process's environment carries API_LISTEN_HOST=127.0.0.1, slot 1 and slot 2", () => {
