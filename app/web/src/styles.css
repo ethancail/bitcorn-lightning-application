@@ -90,7 +90,7 @@
      font-size in this file is written as one of these LITERAL values (not
      var()), so the parser guards (typeFloor, typeShrink, inputZoom) keep
      reading real sizes. rem is the 14px root × --text-scale. Outside the
-     steps: Daybreak's own scale, the allowlisted 0.5625rem, px chart ticks,
+     steps: Daybreak's own scale, px chart ticks,
      and the drive-mode radio-card / automatic-transfers blocks (left as
      built). */
   --t-xs:    0.75rem;
