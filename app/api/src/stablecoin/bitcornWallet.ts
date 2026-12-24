@@ -2,8 +2,10 @@
 // ticket its page passes on so that BitCorn pays, and the payments asked of it.
 //
 // OFF unless BITCORN_WALLET_URL is set (config/env.ts), and always off on the
-// treasury, whose page stays with MetaMask. Off, every route here answers 404
-// and no other route's answer changes.
+// treasury, whose page stays with MetaMask, and while this node doesn't know yet
+// whether it is the treasury. Off, every route here answers 404, and on a node
+// that never had it on no other route's answer changes. docs/API.md says what
+// stays on one that had.
 //
 // THE MEMBERSHIP TOKEN STAYS IN THE NODE. The page is plain HTTP and this API has
 // no login, so whatever the page can read, any device on the member's network
@@ -17,8 +19,8 @@ import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
 import { listActiveBaseWallets } from "../base/store";
-import { tokenRefreshMayRecover, workerFetch } from "../lib/workerFetch";
-import type { AskedPayment, AskedPaymentsResponse, PaymentRequest, TicketRequest, TicketResponse, WalletKind } from "./types";
+import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
+import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse } from "./types";
 
 type Row = {
     trade_ref: string;
@@ -26,20 +28,35 @@ type Row = {
     recipient_address: string;
     amount_units: string;
     note: string | null;
+    /** The first time. */
     asked_at: number;
     state: "maybe" | "sent" | "not_sent" | "dismissed" | "noted";
+    /** The last request to the wallet for it. */
+    attempt: string | null;
     tx_hash: string | null;
 };
+type Asked = Pick<Row, "trade_ref" | "recipient_address" | "amount_units"> & { /** undefined: nothing said about it. */ note: string | null | undefined };
 
 /** The node waits this long for a ticket; the member is watching the wallet open. */
 const TICKET_TIMEOUT_MS = 8_000;
 const NOTE_MAX = 120;
+/** "Sent" is somebody's word. When the indexer is this far past it and has seen nothing, it isn't believed any more: a payment is indexed about two minutes after it went. */
+const BELIEVED_MS = 10 * 60_000;
+
+/** The indexer has this payment: that settles it, whoever says what. */
+const SETTLED = "EXISTS (SELECT 1 FROM base_settlement_event e WHERE e.trade_ref = p.trade_ref AND e.sender_address = p.wallet_address)";
+/** Nobody knows how it ended: nobody has said, or somebody said "sent" and the chain doesn't have it. */
+const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < (SELECT last_success_at FROM base_sync_cursor WHERE id = 1) - ${BELIEVED_MS}))`;
+
+/** Base's main network, the only one Coinbase sells on. */
+export const BASE_MAINNET = 8453;
 
 const localPubkey = () => getNodeInfo()?.pubkey?.toLowerCase() ?? null;
 
-/** The wallet page this node offers its member, or null: not set, or this is the treasury. */
+/** The wallet page this node offers its member, or null: not set, or this is the treasury, or nobody can tell yet whether it is. */
 export function bitcornWalletUrl(): string | null {
-    return localPubkey() === ENV.treasuryPubkey.toLowerCase() ? null : ENV.bitcornWalletUrl;
+    const [me, treasury] = [localPubkey(), ENV.treasuryPubkey];
+    return !me || !treasury || me === treasury ? null : ENV.bitcornWalletUrl;
 }
 
 /** What to remember a newly linked wallet as. A plain key's signature is never the BitCorn wallet's, whatever the page says. */
@@ -47,16 +64,28 @@ export function linkedKind(claimed: unknown, signature: string): WalletKind {
     return bitcornWalletUrl() !== null && claimed === "bitcorn" && size(signature as Hex) !== 65 ? "bitcorn" : "other";
 }
 
+/** With the network it is on, where this wallet is offered. Off, the network stays unknown, and the link holds whatever network the node is on, as it always has. */
 export function setLinkedKind(member: string, kind: WalletKind): void {
-    db.prepare("UPDATE member_base_wallet SET kind = ? WHERE member_pubkey = ?").run(kind, member);
+    db.prepare("UPDATE member_base_wallet SET kind = ?, chain_id = ? WHERE member_pubkey = ?").run(kind, bitcornWalletUrl() ? ENV.baseChainId : null, member);
+}
+
+/**
+ * A link from the BitCorn wallet: the wallet that is linked instead of the one the member was asked about, or null when
+ * nothing stands in the way. That window asks "replace it?" with both addresses, but only about what was linked when it opened.
+ */
+export function linkedSince(body: Pick<WalletRegisterRequest, "kind" | "replaces">, walletAddress: string): string | null {
+    if (!bitcornWalletUrl() || body.kind !== "bitcorn") return null;
+    const now = linkedWallet();
+    const told = typeof body.replaces === "string" ? body.replaces.toLowerCase() : null;
+    return now && now !== walletAddress && now !== told ? now : null;
 }
 
 /** What GET /wallet adds when this node offers the BitCorn wallet. Nothing at all when it doesn't. */
-export function walletStatusExtras(member: string): { bitcorn_wallet_url?: string; wallet_kind?: WalletKind | null } {
+export function walletStatusExtras(member: string): Pick<WalletStatusResponse, "bitcorn_wallet_url" | "wallet_kind" | "test_network"> {
     const url = bitcornWalletUrl();
     if (!url) return {};
-    const row = db.prepare("SELECT kind FROM member_base_wallet WHERE member_pubkey = ? AND is_active = 1").get(member) as { kind: WalletKind } | undefined;
-    return { bitcorn_wallet_url: url, wallet_kind: row?.kind ?? null };
+    const row = linkedWallet() && db.prepare("SELECT kind FROM member_base_wallet WHERE member_pubkey = ?").get(member) as { kind: WalletKind };
+    return { bitcorn_wallet_url: url, wallet_kind: row ? row.kind : null, test_network: ENV.baseChainId !== BASE_MAINNET };
 }
 
 function linkedWallet(): string | null {
@@ -72,29 +101,36 @@ const refuse = (res: ServerResponse, status: number, code: string, detail: strin
 
 const isHash = (x: unknown): x is string => typeof x === "string" && /^0x[0-9a-f]{64}$/.test(x);
 
+const isAttempt = (x: unknown): x is string => typeof x === "string" && /^[\w-]{1,64}$/.test(x);
+
 /** The payment as asked, checked, or null. */
-function readPayment(body: Partial<PaymentRequest> | null | undefined): Pick<Row, "trade_ref" | "recipient_address" | "amount_units" | "note"> | null {
+function readPayment(body: Partial<PaymentRequest> | null | undefined): Asked | null {
     const { trade_ref, recipient_address, amount_units, note } = body ?? {};
     const recipient = typeof recipient_address === "string" ? recipient_address.toLowerCase() : "";
     // An empty reference is nobody's: two payments would share it.
     if (!isHash(trade_ref) || /^0x0+$/.test(trade_ref) || !/^0x[0-9a-f]{40}$/.test(recipient)) return null;
     if (typeof amount_units !== "string" || !/^[1-9]\d{0,17}$/.test(amount_units)) return null;
     if (note !== undefined && note !== null && (typeof note !== "string" || note.length > NOTE_MAX)) return null;
-    return { trade_ref, recipient_address: recipient, amount_units, note: note?.trim() || null };
+    return { trade_ref, recipient_address: recipient, amount_units, note: note === undefined ? undefined : note?.trim() || null };
 }
 
 /**
  * Write a payment down before any wallet is asked for it. The same one again is
- * the same row. False: that reference is another payment's.
+ * the same row, first asked for when it was. False: that reference is another payment's.
  */
-export function writeDown(p: Pick<Row, "trade_ref" | "recipient_address" | "amount_units" | "note">, wallet: string, state: "maybe" | "noted", now = Date.now()): boolean {
-    // Asked again after a certain no, it may leave after all. After "sent" nothing changes.
+export function writeDown(p: Asked, wallet: string, state: "maybe" | "noted", attempt: string | null = null, now = Date.now()): boolean {
+    // Asked again after a certain no, it may leave after all. After "sent" that stays.
+    // The note is the one the member had last before the payment went: MetaMask can be asked again with another.
     return db.prepare(
-        `INSERT INTO stablecoin_payment (trade_ref, wallet_address, recipient_address, amount_units, note, asked_at, state)
-         VALUES (@trade_ref, @wallet, @recipient_address, @amount_units, @note, @now, @state)
-         ON CONFLICT (trade_ref) DO UPDATE SET asked_at = excluded.asked_at, state = CASE state WHEN 'sent' THEN 'sent' ELSE excluded.state END
-         WHERE wallet_address = excluded.wallet_address AND recipient_address = excluded.recipient_address AND amount_units = excluded.amount_units`,
-    ).run({ ...p, wallet, state, now }).changes === 1;
+        `INSERT INTO stablecoin_payment AS p (trade_ref, chain_id, wallet_address, recipient_address, amount_units, note, asked_at, state, attempt)
+         VALUES (@trade_ref, @chain, @wallet, @recipient_address, @amount_units, @note, @now, @state, @attempt)
+         ON CONFLICT (trade_ref) DO UPDATE SET
+             attempt = CASE excluded.state WHEN 'noted' THEN p.attempt ELSE excluded.attempt END,
+             note = CASE WHEN @saysNote = 0 OR p.state = 'sent' OR ${SETTLED} THEN p.note ELSE excluded.note END,
+             state = CASE WHEN p.state = 'sent' OR (p.state = 'maybe' AND excluded.state = 'noted') THEN p.state ELSE excluded.state END
+         WHERE p.wallet_address = excluded.wallet_address AND p.recipient_address = excluded.recipient_address AND p.amount_units = excluded.amount_units
+             AND p.chain_id = excluded.chain_id`,
+    ).run({ ...p, note: p.note ?? null, saysNote: p.note === undefined ? 0 : 1, chain: ENV.baseChainId, wallet, state, attempt, now }).changes === 1;
 }
 
 /** The member's token in, a ticket out. The token goes to the wallet's own server and nowhere else. */
@@ -111,11 +147,20 @@ async function getTicket(url: string, wallet: string | null): Promise<TicketResp
     } catch {
         return { ticket: null, why: "unreachable" };
     }
-    const body = (await res.json().catch(() => null)) as { ticket?: unknown } | null;
+    const body = (await res.json().catch(() => null)) as { ticket?: unknown; error?: unknown } | null;
     if (res.ok && typeof body?.ticket === "string") return { ticket: body.ticket };
-    if (res.status === 403 || (res.status === 401 && !tokenRefreshMayRecover())) return { ticket: null, why: "not_a_member" };
-    return { ticket: null, why: res.status === 429 ? "limit" : "unreachable" };
+    // Only the treasury's own word is about the member: a token without full scope, or none given to this node at all.
+    if ((res.status === 403 && body?.error === "scope_insufficient") || (res.status === 401 && treasuryTurnedUsDown())) return { ticket: null, why: "not_a_member" };
+    if (res.status === 429) return { ticket: null, why: "limit" };
+    // The treasury gave this node a token, and the wallet's server can't read it. That is BitCorn's to put right.
+    if (body?.error === "service_unconfigured" || (res.status === 401 && typeof body?.error === "string" && NOT_READ.has(body.error) && !tokenRefreshMayRecover())) {
+        console.error(`[bitcorn-wallet] the wallet's server can't check this node's membership token (${res.status} ${body.error}): its SUBSCRIPTION_PUBLIC_KEY is missing or wrong. BitCorn has to fix that; the membership is not the problem`);
+        return { ticket: null, why: "not_set_up" };
+    }
+    return { ticket: null, why: "unreachable" };
 }
+/** What the wallet's server says about a token of the treasury's own when it has the wrong key. */
+const NOT_READ = new Set(["bad_signature", "malformed", "bad_issuer", "bad_subject"]);
 
 // POST /api/stablecoin/wallet/ticket: just before the page asks the BitCorn wallet
 // for something BitCorn pays for. A payment is written down here first.
@@ -124,13 +169,18 @@ export async function handleTicket(body: TicketRequest | null, res: ServerRespon
     if (!url) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
     if (body?.for === "new_wallet") return answer(res, 200, await getTicket(url, null));
     if (body?.for !== "linked_wallet" && body?.for !== "payment") return refuse(res, 400, "invalid_body", "for must be new_wallet, linked_wallet or payment");
-    const wallet = linkedWallet();
-    if (!wallet) return refuse(res, 404, "no_wallet", "link a wallet first");
+    let wallet = linkedWallet();
     if (body.for === "payment") {
         const payment = readPayment(body.payment);
-        if (!payment) return refuse(res, 400, "invalid_payment", "trade_ref, recipient_address and amount_units are required");
-        if (!writeDown(payment, wallet, "maybe")) return refuse(res, 409, "reference_used", "another payment has this trade_ref");
+        if (!payment || (body.attempt !== undefined && !isAttempt(body.attempt))) return refuse(res, 400, "invalid_payment", "trade_ref, recipient_address and amount_units are required");
+        // One that was asked of a wallet linked earlier stays that wallet's. It can still say what became of it, but nothing more is paid for there.
+        const before = db.prepare("SELECT wallet_address FROM stablecoin_payment WHERE trade_ref = ?").get(payment.trade_ref) as Pick<Row, "wallet_address"> | undefined;
+        const from = before?.wallet_address ?? wallet;
+        if (from && !writeDown(payment, from, "maybe", body.attempt ?? null)) return refuse(res, 409, "reference_used", "another payment has this trade_ref");
+        if (from && from !== wallet) return answer(res, 200, { ticket: null, why: "other_wallet" } satisfies TicketResponse);
+        wallet = from;
     }
+    if (!wallet) return refuse(res, 404, "no_wallet", "link a wallet first");
     return answer(res, 200, await getTicket(url, wallet));
 }
 
@@ -146,37 +196,45 @@ export function handlePaymentNote(body: PaymentRequest | null, res: ServerRespon
 }
 
 // POST /api/stablecoin/payments/ended: how a payment that may have left turned out.
-export function handlePaymentEnded(body: { trade_ref?: unknown; state?: unknown; tx_hash?: unknown } | null, res: ServerResponse): void {
+export function handlePaymentEnded(body: Partial<Record<"trade_ref" | "state" | "tx_hash" | "attempt", unknown>> | null, res: ServerResponse): void {
     if (!bitcornWalletUrl()) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
-    const { trade_ref, state, tx_hash } = body ?? {};
-    const known = state === "not_sent" || state === "dismissed" ? tx_hash === undefined : state === "sent" && isHash(tx_hash);
-    if (!isHash(trade_ref) || !known) return refuse(res, 400, "invalid_body", "trade_ref, and state not_sent, dismissed, or sent with its tx_hash");
-    // What went is never taken back, and "sent" can still follow a no that was given too soon.
-    db.prepare(`UPDATE stablecoin_payment SET state = ?, tx_hash = ? WHERE trade_ref = ? AND state IN ('maybe'${state === "sent" ? ", 'not_sent', 'dismissed'" : ""})`)
-        .run(state, state === "sent" ? tx_hash : null, trade_ref);
+    const { trade_ref, state, tx_hash, attempt } = body ?? {};
+    const known = state === "sent" ? isHash(tx_hash) : tx_hash === undefined && (state === "dismissed" || (state === "not_sent" && isAttempt(attempt)));
+    if (!isHash(trade_ref) || !known) return refuse(res, 400, "invalid_body", "trade_ref, and state not_sent with its attempt, dismissed, or sent with its tx_hash");
+    // "Sent" can follow a no that was given too soon, and a later transaction takes the place of an earlier one: the chain has
+    // the last word (SETTLED). A no counts only from the last request for this payment. Neither it nor "dismissed" undoes a
+    // "sent" that is still believed.
+    const may = {
+        sent: "p.state <> 'noted'",
+        not_sent: `p.attempt = @attempt AND ${OPEN}`,
+        dismissed: OPEN,
+    }[state as PaymentEnded["state"]];
+    db.prepare(`UPDATE stablecoin_payment AS p SET state = @state, tx_hash = @tx, told_at = @now WHERE p.trade_ref = @trade_ref AND ${may}`)
+        .run({ trade_ref, state, tx: state === "sent" ? tx_hash : null, now: Date.now(), ...(state === "not_sent" ? { attempt } : {}) });
     res.writeHead(204);
     res.end();
 }
 
-// GET /api/stablecoin/payments/asked: payments from the linked wallet that left, or
-// may have, and that the indexer hasn't seen yet. Every browser gets the same list.
+// GET /api/stablecoin/payments/asked: payments that left, or may have, and that the
+// indexer hasn't seen yet. Every browser gets the same list. One that may have left is
+// in it whichever wallet it was asked of: linking another doesn't settle it.
 export function handleAskedPayments(_req: IncomingMessage, res: ServerResponse): void {
     if (!bitcornWalletUrl()) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
     const rows = db.prepare(
-        `SELECT p.* FROM stablecoin_payment p
-         WHERE p.wallet_address = ? AND p.state IN ('maybe', 'sent')
-           AND NOT EXISTS (SELECT 1 FROM base_settlement_event e WHERE e.trade_ref = p.trade_ref AND e.sender_address = p.wallet_address)
+        `SELECT p.*, ${OPEN} AS open FROM stablecoin_payment p
+         WHERE p.state IN ('maybe', 'sent') AND p.chain_id = ? AND (p.wallet_address = ? OR ${OPEN}) AND NOT ${SETTLED}
          ORDER BY p.asked_at DESC LIMIT 100`,
-    ).all(linkedWallet() ?? "") as Row[];
+    ).all(ENV.baseChainId, linkedWallet() ?? "") as (Row & { open: 0 | 1 })[];
     const payments = rows.map((r): AskedPayment => ({
-        trade_ref: r.trade_ref, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,
-        asked_at: r.asked_at, state: r.state as AskedPayment["state"], tx_hash: r.tx_hash,
+        trade_ref: r.trade_ref, wallet_address: r.wallet_address, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,
+        asked_at: r.asked_at, state: r.open ? "maybe" : "sent", tx_hash: r.open ? null : r.tx_hash,
     }));
     answer(res, 200, { payments } satisfies AskedPaymentsResponse);
 }
 
-/** The member's own notes, by reference. They are on this node only. */
+/** The member's own notes, by reference. They are on this node only, and shown only where this wallet is on. */
 export function notesFor(wallet: string, tradeRefs: string[]): Map<string, string> {
+    if (!bitcornWalletUrl()) return new Map();
     const read = db.prepare("SELECT note FROM stablecoin_payment WHERE trade_ref = ? AND wallet_address = ? AND note IS NOT NULL");
     return new Map(tradeRefs.flatMap((ref): [string, string][] => {
         const row = read.get(ref, wallet) as { note: string } | undefined;

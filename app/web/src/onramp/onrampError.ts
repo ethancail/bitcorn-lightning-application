@@ -14,6 +14,7 @@ const WORDED_BY_THE_NODE = new Set([
   "wallet_unavailable",
   "node_not_ready",
   "no_wallet",
+  "test_network",
 ]);
 
 export function onrampErrorMessage(err: unknown, timedOut: boolean): string {

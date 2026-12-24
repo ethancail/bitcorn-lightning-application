@@ -10,6 +10,7 @@
 
 import type Database from "better-sqlite3";
 import { db as defaultDb } from "../db";
+import { ENV } from "../config/env";
 import type {
     BaseContractStateCacheRow,
     BaseSyncCursorRow,
@@ -23,10 +24,15 @@ type Db = Database.Database;
 // member_base_wallet
 // -----------------------------------------------------------------------
 
+/**
+ * The linked wallets. One linked on another network than this node is on now
+ * (chain_id, migration 093) is not among them: nobody may be shown its address to
+ * pay to, or buy for. One whose network isn't known is.
+ */
 export function listActiveBaseWallets(database: Db = defaultDb): MemberBaseWalletRow[] {
     const rows = database
         .prepare(
-            `SELECT id, member_pubkey, wallet_address, registered_at, is_active
+            `SELECT *
              FROM member_base_wallet
              WHERE is_active = 1
              ORDER BY registered_at ASC`,
@@ -37,8 +43,9 @@ export function listActiveBaseWallets(database: Db = defaultDb): MemberBaseWalle
             wallet_address: string;
             registered_at: number;
             is_active: number;
+            chain_id?: number | null;
         }>;
-    return rows.map((r) => ({
+    return rows.filter((r) => r.chain_id == null || r.chain_id === ENV.baseChainId).map((r) => ({
         id: r.id,
         memberPubkey: r.member_pubkey,
         walletAddress: r.wallet_address.toLowerCase(),

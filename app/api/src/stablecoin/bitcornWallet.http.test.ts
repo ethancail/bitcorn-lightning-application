@@ -1,8 +1,11 @@
 // guards: money, trust, integrity
 // Catches: the membership token reaching a page; a ticket for a wallet the caller
 // picked; the BitCorn wallet showing up on a node where it is off, or on the
-// treasury; one payment written over another; and a payment that may have left
-// being taken off the list by anything but a certain answer.
+// treasury, or before a treasury knows that it is one; one payment written over
+// another; a payment that may have left being taken off the list by anything but
+// a certain answer to the last request for it, or by linking another wallet; a
+// wrong "sent" that nothing can put right; a wallet from another network offered
+// for real money; and one wallet linked in place of another nobody asked about.
 //
 // Through handleRequest, with the call to the wallet's server stubbed at
 // workerFetch, the only way there.
@@ -11,7 +14,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { PassThrough } from "stream";
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { privateKeyToAccount } from "viem/accounts";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-wallet-"));
 const TREASURY = "03" + "ee".repeat(32);
@@ -39,16 +43,21 @@ const { ENV } = await import("../config/env");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { upsertMemberBaseWallet, upsertSettlementEvent } = await import("../base/store");
-const { linkedKind } = await import("./bitcornWallet");
+const { listActiveBaseWallets, recordSyncSuccess, upsertMemberBaseWallet, upsertSettlementEvent } = await import("../base/store");
+const { linkedKind, setLinkedKind } = await import("./bitcornWallet");
+const { storeSanctionsList } = await import("./sanctions");
+storeSanctionsList({ addresses: ["0x" + "de".repeat(20)], publishDate: "12/18/2026" }, Date.now());
 
 const iAm = (pubkey: string) => db.prepare(
   `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at) VALUES (1, ?, 'regtest', 'node', 0)`,
 ).run(pubkey);
 
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+afterEach(() => { vi.useRealTimers(); });
 beforeEach(() => {
   iAm(MEMBER);
+  ENV.baseChainId = 84532;
+  recordSyncSuccess(0, 0);
   ENV.bitcornWalletUrl = "https://wallet.test";
   for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event"]) db.prepare(`DELETE FROM ${t}`).run();
   upsertMemberBaseWallet(MEMBER, LINKED, 1);
@@ -57,7 +66,7 @@ beforeEach(() => {
 
 function call(method: string, url: string, body?: unknown): Promise<{ status: number; body: any }> {
   const req: any = new PassThrough();
-  Object.assign(req, { method, url, headers: { "content-type": "application/json" }, socket: { remoteAddress: "127.0.0.1" } });
+  Object.assign(req, { method, url, headers: { "content-type": "application/json", origin: "http://192.168.1.5:3200" }, socket: { remoteAddress: "127.0.0.1" } });
   req.end(body === undefined ? "" : JSON.stringify(body));
   return new Promise((resolve, reject) => {
     let status = 0;
@@ -71,7 +80,9 @@ function call(method: string, url: string, body?: unknown): Promise<{ status: nu
 }
 const ticket = (body: unknown) => call("POST", "/api/stablecoin/wallet/ticket", body);
 const asked = async () => ((await call("GET", "/api/stablecoin/payments/asked")).body.payments as { trade_ref: string; state: string }[]).map((p) => [p.trade_ref, p.state]);
-const ended = (trade_ref: string, state: string, tx_hash?: string) => call("POST", "/api/stablecoin/payments/ended", { trade_ref, state, tx_hash });
+const ended = (trade_ref: string, state: string, tx_hash?: string, attempt?: string) => call("POST", "/api/stablecoin/payments/ended", { trade_ref, state, tx_hash, attempt });
+/** Ask the wallet for this payment, as one request by that name. */
+const ask = (n: number, attempt = "a", over = {}) => ticket({ for: "payment", payment: payment(n, over), attempt });
 const settled = (tradeRef: string, senderAddress = LINKED) => upsertSettlementEvent({
   blockNumber: 1, txHash: ref(900), logIndex: 0, senderAddress, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 12_500n, tradeRef, settledAt: 1, discoveredAt: 1,
 });
@@ -108,9 +119,13 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   ENV.bitcornWalletUrl = "https://wallet.test";
   iAm(TREASURY);
   await off({ wallet_address: null, registered_at: null, is_active: false });
+  // A node that has just started and doesn't know who it is may be the treasury.
+  db.prepare("DELETE FROM lnd_node_info").run();
+  expect((await ticket({ for: "new_wallet" })).status).toBe(404);
+  expect(workerFetch).not.toHaveBeenCalled();
   // On, for a member.
   iAm(MEMBER);
-  expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other" });
+  expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other", test_network: true });
 });
 
 it("only a contract's signature is remembered as the BitCorn wallet's, and only where it is on", () => {
@@ -130,12 +145,12 @@ it("a payment is written down before its ticket is asked for; the same one again
 });
 
 it("a payment stays 'maybe' until a certain answer, or the chain, settles it", async () => {
-  for (const n of [1, 2, 3, 4]) await ticket({ for: "payment", payment: payment(n) });
-  await ended(ref(1), "not_sent");
+  for (const n of [1, 2, 3, 4]) await ask(n);
+  await ended(ref(1), "not_sent", undefined, "a");
   await ended(ref(2), "sent", ref(77));
-  // What went is never called unsent. A "sent" with no transaction, or a word that isn't an answer, changes nothing.
-  await ended(ref(2), "not_sent");
-  expect([(await ended(ref(3), "sent")).status, (await ended(ref(3), "unsure")).status]).toEqual([400, 400]);
+  // What went is never called unsent. A "sent" with no transaction, a "no" that nobody owns, or a word that isn't an answer, changes nothing.
+  await ended(ref(2), "not_sent", undefined, "a");
+  expect([(await ended(ref(3), "sent")).status, (await ended(ref(3), "not_sent")).status, (await ended(ref(3), "unsure")).status]).toEqual([400, 400, 400]);
   expect(new Map(await asked() as [string, string][])).toEqual(new Map([[ref(2), "sent"], [ref(3), "maybe"], [ref(4), "maybe"]]));
   // Someone else's payment with the same reference settles nothing of ours; our own does, and carries the note.
   settled(ref(3), FOREIGN);
@@ -144,4 +159,100 @@ it("a payment stays 'maybe' until a certain answer, or the chain, settles it", a
   settled(ref(3));
   expect((await asked()).map(([r]) => r).sort()).toEqual([ref(2), ref(4)]);
   expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.note)).toEqual(["corn"]);
+});
+
+it("a 'no' closes only the last request for a payment; and the search starts at the first", async () => {
+  const start = Date.now();
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  await ask(1, "first");
+  vi.setSystemTime(start + 900_000);
+  await ask(1, "second");
+  await ended(ref(1), "not_sent", undefined, "first"); // it was slow to arrive
+  const { payments } = (await call("GET", "/api/stablecoin/payments/asked")).body;
+  expect(payments.map((p: any) => [p.state, p.asked_at])).toEqual([["maybe", start]]);
+  await ended(ref(1), "not_sent", undefined, "second");
+  expect(await asked()).toEqual([]);
+});
+
+it("a wrong 'sent' doesn't last: another transaction takes its place, and one the chain never shows is 'maybe' again", async () => {
+  const start = Date.now();
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  await ask(1);
+  await ended(ref(1), "sent", ref(666));
+  await ended(ref(1), "sent", ref(77));
+  const one = async () => (await call("GET", "/api/stablecoin/payments/asked")).body.payments.map((p: any) => [p.state, p.tx_hash]);
+  expect(await one()).toEqual([["sent", ref(77)]]);
+  // The indexer isn't past it yet, however late it is; then it is, and has seen nothing.
+  vi.setSystemTime(start + 3_600_000);
+  recordSyncSuccess(5, start + 5 * 60_000);
+  expect(await one()).toEqual([["sent", ref(77)]]);
+  recordSyncSuccess(6, start + 11 * 60_000);
+  expect(await one()).toEqual([["maybe", null]]);
+  await ended(ref(1), "dismissed");
+  expect(await one()).toEqual([]);
+});
+
+it("linking another wallet hides no payment that may have been sent, and that one gets no ticket any more", async () => {
+  await ask(1);
+  await ask(2);
+  await ended(ref(2), "sent", ref(77));
+  upsertMemberBaseWallet(MEMBER, FOREIGN, 2);
+  expect((await call("GET", "/api/stablecoin/payments/asked")).body.payments.map((p: any) => [p.trade_ref, p.wallet_address])).toEqual([[ref(1), LINKED]]);
+  workerFetch.mockClear();
+  // Asked again, that wallet can say what became of it. BitCorn pays for nothing there.
+  expect((await ask(1, "b")).body).toEqual({ ticket: null, why: "other_wallet" });
+  expect(workerFetch).not.toHaveBeenCalled();
+  await ended(ref(1), "not_sent", undefined, "b");
+  expect(await asked()).toEqual([]);
+});
+
+it("the note is the one the member had last before the payment went, and shows only while the wallet is on", async () => {
+  const note = (n: string | null | undefined) => call("POST", "/api/stablecoin/payments/note", payment(3, { note: n }));
+  for (const n of ["invoice 12", "invoice 13"]) await note(n);
+  settled(ref(3));
+  await note("too late");
+  const notes = async () => (await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.note);
+  expect(await notes()).toEqual(["invoice 13"]);
+  ENV.bitcornWalletUrl = null;
+  expect(await notes()).toEqual([undefined]);
+  ENV.bitcornWalletUrl = "https://wallet.test";
+  // Asked again after the page was loaded anew, it says nothing about the note; an emptied one goes.
+  const kept = () => (db.prepare("SELECT note FROM stablecoin_payment WHERE trade_ref = ?").get(ref(4)) as { note: string | null }).note;
+  await ask(4);
+  await ask(4, "b", { note: undefined });
+  expect(kept()).toBe("corn");
+  await ask(4, "c", { note: "" });
+  expect(kept()).toBeNull();
+});
+
+it("a wallet linked on another network counts as not linked, wherever its address could be used", async () => {
+  setLinkedKind(MEMBER, "bitcorn");
+  await ask(1);
+  ENV.baseChainId = 8453;
+  expect((await call("GET", "/api/stablecoin/wallet")).body).toMatchObject({ wallet_address: null, is_active: false, wallet_kind: null, test_network: false });
+  expect((await call("POST", "/api/stablecoin/onramp-session", { asset: "USDC" })).body.error).toBe("no_wallet");
+  expect((await ticket({ for: "linked_wallet" })).status).toBe(404);
+  expect([listActiveBaseWallets(), await asked()]).toEqual([[], []]);
+  // Linked while the BitCorn wallet was off, or before it: no network is known, and it stays linked as it always did.
+  ENV.bitcornWalletUrl = null;
+  setLinkedKind(MEMBER, "other");
+  ENV.baseChainId = 84532;
+  expect((await call("GET", "/api/stablecoin/wallet")).body.wallet_address).toBe(LINKED);
+});
+
+it("a link from the wallet's window never takes the place of a wallet its member wasn't asked about", async () => {
+  const [mine, since] = [1n, 2n].map((k) => privateKeyToAccount(`0x${k.toString(16).padStart(64, "0")}`));
+  const link = async (who: typeof mine, extra: object, before = async () => {}) => {
+    const { message } = (await call("POST", "/api/stablecoin/wallet/challenge", { wallet_address: who.address.toLowerCase() })).body;
+    await before();
+    return call("POST", "/api/stablecoin/wallet", { message, signature: await who.signMessage({ message }), ...extra });
+  };
+  const linked = async () => (await call("GET", "/api/stablecoin/wallet")).body.wallet_address;
+  db.prepare("DELETE FROM member_base_wallet").run();
+  // The window opened when nothing was linked. MetaMask was linked before the member came back to it.
+  const late = await link(mine, { kind: "bitcorn", replaces: null }, async () => { expect((await link(since, {})).status).toBe(200); });
+  expect([late.status, late.body.error, await linked()]).toEqual([409, "linked_changed", since.address.toLowerCase()]);
+  // Asked about that one, by its address, they say yes. Linking the same one again needs no question.
+  for (const replaces of [since.address, null]) expect((await link(mine, { kind: "bitcorn", replaces })).status).toBe(200);
+  expect(await linked()).toBe(mine.address.toLowerCase());
 });

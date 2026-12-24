@@ -41,10 +41,12 @@ import {
     upsertChallengeNonce,
 } from "./nonceStore";
 import {
+    BASE_MAINNET,
     handlePaymentEnded as answerPaymentEnded,
     handlePaymentNote as answerPaymentNote,
     handleTicket as answerTicket,
     linkedKind,
+    linkedSince,
     notesFor,
     setLinkedKind,
     walletStatusExtras,
@@ -326,10 +328,17 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
 
     consumeChallengeNonce(member, walletAddress);
     const registeredAt = Date.now();
-    db.transaction(() => {
+    const instead = db.transaction((): string | null => {
+        // The wallet's window can have been open for a while. It asked about replacing the wallet that was linked then.
+        const since = linkedSince(body, walletAddress);
+        if (since) return since;
         upsertMemberBaseWallet(member, walletAddress, registeredAt);
         setLinkedKind(member, linkedKind(body.kind, body.signature));
+        return null;
     })();
+    if (instead) {
+        return jsonError(res, 409, "linked_changed", `another wallet is linked by now (${instead}), and the member wasn't asked about replacing that one; nothing was changed`);
+    }
 
     const response: WalletRegisterResponse = {
         wallet_address: walletAddress,
@@ -417,6 +426,11 @@ export async function handleOnrampSession(req: IncomingMessage, res: ServerRespo
     const mine = listActiveBaseWallets().find((w) => w.memberPubkey === member);
     if (!mine) {
         return jsonError(res, 404, "no_wallet", "Link a wallet first. What you buy is sent to your linked wallet.");
+    }
+    // Coinbase always delivers on the main network. This node's wallet may not exist there: a BitCorn wallet made on the test
+    // network with a second device could never be opened there, by anyone.
+    if (readChainId() !== BASE_MAINNET) {
+        return jsonError(res, 409, "test_network", "This node is on a test network, and Coinbase sells real USDC. It could be lost, so nothing was bought.");
     }
     if (!onrampConfigured()) return sendOnrampFailure(res, COINBASE_NOT_CONFIGURED);
 

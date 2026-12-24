@@ -60,6 +60,12 @@ export class WorkerFetchError extends Error {
 const NO_TOKEN_REFRESH_MIN_INTERVAL_MS = 30 * 1000;
 let lastNoTokenRefreshAt = 0;
 
+// The BitCorn wallet's server checks the same tokens with a key of its own. When that key is set wrong it refuses every token,
+// a new one too, and any device on the member's network can ask again and again. So for that server a refused token is renewed at
+// most this often; after a refresh that didn't work, as often as with no token.
+const OTHER_WORKER_REFRESH_MIN_INTERVAL_MS = 10 * 60 * 1000;
+let otherWorkerRefreshNotBefore = 0;
+
 // Why the last inline refresh failed; null after one that worked. Kept between
 // calls because of the limit above: the next call may not try again.
 let lastRefreshFailure: Extract<RefreshResult, { ok: false }> | null = null;
@@ -91,6 +97,11 @@ export function tokenRefreshMayRecover(): boolean {
   if (failure.reason !== "denied") return true;
   const status = failure.status ?? 0;
   return status >= 500 || status === 429 || status === 408;
+}
+
+/** For a caller that got a 401: true only when the treasury itself turned this node down when it was last asked for a token. */
+export function treasuryTurnedUsDown(): boolean {
+  return lastRefreshFailure?.reason === "denied" && !tokenRefreshMayRecover();
 }
 
 /**
@@ -178,11 +189,13 @@ export async function workerFetch(
       .json()
       .catch(() => null)) as { error?: string } | null;
     const reason = body?.error ?? "";
-    if (reason === "bad_signature" || reason === "expired") {
+    const other = worker !== ENV.coinbaseWorkerUrl;
+    if ((reason === "bad_signature" || reason === "expired") && !(other && Date.now() < otherWorkerRefreshNotBefore)) {
       console.log(
         `[workerFetch] 401 ${reason} on ${path}; refreshing token + retrying once`,
       );
       const refresh = await refreshInline();
+      if (other) otherWorkerRefreshNotBefore = Date.now() + (refresh.ok ? OTHER_WORKER_REFRESH_MIN_INTERVAL_MS : NO_TOKEN_REFRESH_MIN_INTERVAL_MS);
       if (refresh.ok) {
         response = await sendOnce();
       } else {
