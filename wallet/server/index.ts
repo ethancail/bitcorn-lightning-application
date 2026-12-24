@@ -83,6 +83,9 @@ async function ticket(request: Request, env: Env): Promise<Response> {
   const token = /^bearer (\S{1,2000})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return json(401, { error: "missing" });
   const said = await memberOf(token, env.SUBSCRIPTION_PUBLIC_KEY);
+  // Both are for whoever runs this server. A member can't tell, and can do nothing about it.
+  if ("refused" in said && said.refused === "service_unconfigured") console.error("[ticket] SUBSCRIPTION_PUBLIC_KEY is missing, or isn't a key (32 bytes, base64url, no quotes): NO member gets a ticket until it is put right");
+  if ("refused" in said && said.refused === "bad_signature") console.warn("[ticket] a token that SUBSCRIPTION_PUBLIC_KEY didn't sign. One is a forgery; every one means that the key isn't the treasury's");
   if ("refused" in said) return json(said.refused === "service_unconfigured" ? 503 : said.refused === "scope_insufficient" ? 403 : 401, { error: said.refused });
   const text = await request.text();
   let wallet: unknown;
