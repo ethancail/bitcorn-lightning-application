@@ -1,6 +1,6 @@
 import http from "http";
 import net from "net";
-import { PORTS } from "./config/ports";
+import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
@@ -5350,6 +5350,11 @@ function main(): void {
   bootSideEffects();
 
   const server = http.createServer(handleRequest);
+
+  server.on("error", (err) => {
+    console.error(serverErrorLine(err, PORTS.userApi));
+    process.exit(1);
+  });
 
   server.listen(PORTS.userApi, PORTS.listenHost, () => {
     console.log(`[api] listening on port ${PORTS.userApi}`);
