@@ -41,7 +41,7 @@ import {
   PENDING_CHANGED_EVENT,
   type PendingEntry,
 } from "../pendingStore";
-import { forgetListed, tryToLookFor, unclearTries } from "../unclearTries";
+import { forgetListed, sentRefs, tryToLookFor, unclearTries } from "../unclearTries";
 import { basescanBlockUrl, basescanTxUrl, formatUsdcExact, USDC_ADDRESS_BY_CHAIN } from "../contract";
 import { viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import { classifyRevertOnChain } from "../revertClassifier";
@@ -118,10 +118,7 @@ export default function SettlementHistoryList({
       const { removed } = reconcileAgainstSettled(memberPubkey, settledSet);
       if (removed > 0) refreshPending();
       // A payment that may have gone is in the list: it did.
-      forgetListed(
-        memberPubkey,
-        new Set(resp.settlements.filter((r) => r.direction === "sent").map((r) => r.trade_ref)),
-      );
+      forgetListed(memberPubkey, sentRefs(resp.settlements));
     } catch (err) {
       const e = err as { detail?: string; message?: string };
       const detail = e.detail ?? e.message;
@@ -236,7 +233,7 @@ export default function SettlementHistoryList({
   const rows = view.kind === "loaded" ? view.rows : [];
   const refreshError = view.kind === "loaded" ? view.error : view.kind === "error" ? view : undefined;
   const totalRows = sortedPending.length + rows.length;
-  // One that may have gone (unclearTries.ts): "No settlements yet" would deny it.
+  // One that may have gone (unclearTries.ts): the empty state would pass over it.
   const maybeGone = tryToLookFor(unclearTries(memberPubkey), null);
   if (totalRows === 0 && !refreshError && !maybeGone) {
     // Truly empty: no confirmed settlements AND no Pending entries.
@@ -264,7 +261,7 @@ export default function SettlementHistoryList({
       {maybeGone && (
         <div className="stablecoin-submit-hint" style={{ marginBottom: 8 }}>
           A try to send {formatUsdcExact(BigInt(maybeGone.units))} USDC to {truncate(maybeGone.recipient)} may
-          have gone. If it did, it will show here.
+          have gone. If it did, it will show here. That can take a few minutes.
         </div>
       )}
       <ul className="stablecoin-history-list">
@@ -397,7 +394,7 @@ function PendingRow({
           <DetailRow label="Status">
             {isFailed
               ? (entry.revert_reason ?? "Transaction reverted on-chain.")
-              : "Waiting for the Settled event — usually within ~60s of submission."}
+              : "Waiting for your node to confirm it. That can take a few minutes."}
           </DetailRow>
         </div>
       )}

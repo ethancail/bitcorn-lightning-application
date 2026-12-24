@@ -1,26 +1,46 @@
 // guards: money, integrity, consent-text
-// catches: two payments sharing a reference; a second try for a payment that may
-// have gone getting a new one, so it passes for another payment; and a try that
-// surely didn't go wiping out an earlier one that may have.
+// catches: the wallet opened again for a payment that went but isn't in the list
+// yet; an open request forgotten because another one was listed; two payments
+// sharing a reference, or a second try getting a new one; and a try that surely
+// didn't go wiping out an earlier one that may have.
 
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { SyncCursorResponse } from "./client";
 import {
-  forgetListed, refFor, stoppedWaiting, tryAsked, tryEnded, tryToLookFor, unclearTries, type TryEnd,
+  checkEarlier, forgetListed, holdOn, lastLook, putAway, refFor, refsOf, stoppedWaiting, tryAsked, tryEnded,
+  tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
 const ME = "02" + "a".repeat(64);
 const PAY = { recipient: "0x" + "Ab".repeat(20), amountUnits: 100_000_000n, note: "Invoice 1042" };
+const MIN = 60_000;
 
 /** The wallet is asked; `end` undefined: the page never hears how it ended. */
 function attempt(p = PAY, end?: TryEnd) {
   const ref = refFor(ME, p);
-  tryAsked(ME, ref, p);
-  if (end) tryEnded(ME, ref, end);
+  const id = tryAsked(ME, ref, p);
+  if (end) tryEnded(ME, id, end);
   stoppedWaiting();
   return ref;
 }
+const cursor = (over: Partial<SyncCursorResponse> = {}): SyncCursorResponse => ({
+  last_synced_block_number: 1, last_synced_at: 1, staleness_seconds: 20, staleness_label: "fresh", ...over,
+});
+/** A node whose list has `listed`. */
+const node = (listed: string[], over: Partial<SyncCursorResponse> = {}) => ({
+  cursor: async () => cursor(over), sentRefs: async () => listed,
+});
+const down = { cursor: () => Promise.reject(new Error("down")), sentRefs: async () => [] };
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_800_000_000_000 });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
 it("every new payment has a reference of its own, with the same note or none", () => {
   const refs = [PAY, PAY, { ...PAY, note: "" }, { ...PAY, note: "" }].map((p) => attempt(p, "sent"));
@@ -36,7 +56,7 @@ it("a payment that may have gone keeps its reference until the list has it; anot
   for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, note: "Invoice 1043" }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
     expect(refFor(ME, other)).not.toBe(first);
   }
-  forgetListed(ME, new Set([first]));
+  forgetListed(ME, [first]);
   expect(unclearTries(ME)).toEqual([]);
   expect(refFor(ME, PAY)).not.toBe(first);
 });
@@ -52,20 +72,105 @@ it("a later try that surely didn't go leaves the earlier one unclear; one that w
 });
 
 it("a payment is unclear once the page stops waiting, not while the wallet is open; a late no clears it", () => {
-  const ref = refFor(ME, PAY);
-  tryAsked(ME, ref, PAY);
+  const id = tryAsked(ME, refFor(ME, PAY), PAY);
   expect(unclearTries(ME)).toEqual([]);
   stoppedWaiting();
   expect(unclearTries(ME)).toHaveLength(1);
-  tryEnded(ME, ref, "not_sent");
+  tryEnded(ME, id, "not_sent");
   expect(unclearTries(ME)).toEqual([]);
 });
 
 it("the member is told of a try for the same address and amount however old, and of any other for a day", () => {
   attempt();
   const [tried] = unclearTries(ME);
-  const later = tried.asked_at + 40 * 86_400_000;
-  expect(tryToLookFor([tried], PAY, later)).toBe(tried);
-  expect(tryToLookFor([tried], null, later)).toBeUndefined();
+  const after = tried.asked_at + 40 * 86_400_000;
+  expect(tryToLookFor([tried], { ...PAY, note: "another" }, after)).toBe(tried);
+  expect(tryToLookFor([tried], null, after)).toBeUndefined();
   expect(tryToLookFor([tried], null, tried.asked_at + 1000)).toBe(tried);
+});
+
+// Catches the same payment sent twice because the first wasn't in the list yet.
+it("the same payment waits until a good look at Base must have found the first; another is never held up", () => {
+  attempt(PAY, "unclear");
+  const ended = Date.now();
+  const hold = (look: number | null, p = PAY) => holdOn(unclearTries(ME), p, look);
+  later(4 * MIN); // the node's worst good case is under 3.5 minutes
+  expect(hold(Date.now())).toMatchObject({ kind: "wait" });
+  expect(hold(Date.now() - 4 * MIN)).toEqual({ kind: "node_behind" }); // no time is promised
+  for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, note: "another" }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
+    expect(hold(Date.now(), other)).toBeNull();
+  }
+  later(60 * MIN);
+  expect(hold(Date.now() - 30_000)).toBeNull();
+  // Time alone proves nothing: the node stopped, never looked, or isn't known.
+  for (const look of [ended + MIN, lastLook(cursor({ staleness_label: "never_synced", staleness_seconds: 0 }), Date.now()), null]) {
+    expect(hold(look)).toEqual({ kind: "node_behind" });
+  }
+});
+
+// Catches a request still open in the wallet cleared by the clock after a reload.
+it("a try the wallet never answered is cleared by the member's word only, not by time", async () => {
+  attempt(PAY, "unclear");
+  const ref = attempt(); // no answer
+  later(30 * MIN);
+  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([]))).toEqual({ kind: "ask" });
+});
+
+it("one put away isn't held up or shown, but still counts for the words, and is found if it went after all", async () => {
+  const asked: { ref: string; recipient: string } = JSON.parse(
+    (attempt(), localStorage.getItem(Object.keys(localStorage)[0])!),
+  )[0];
+  // As after a reload: another page's try, open in the wallet.
+  localStorage.setItem(Object.keys(localStorage)[0], JSON.stringify([{ ...asked, id: "from before the reload" }]));
+  putAway(ME, asked.ref as `0x${string}`);
+  expect(tryToLookFor(unclearTries(ME), PAY)).toBeUndefined();
+  expect(unclearTries(ME)).toHaveLength(1);
+  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([]))).toBeNull();
+  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([asked.ref]))).toEqual({ kind: "went" });
+});
+
+// Catches a second payment asked for after the list on the page found the first.
+it("an earlier try found in the list during a run stops it, also when its entry is already gone", async () => {
+  const first = attempt(PAY, "unclear");
+  const kept = refsOf(ME, PAY);
+  forgetListed(ME, [first]); // the list's own refresh
+  expect(await checkEarlier(ME, PAY, kept, node([first]))).toEqual({ kind: "went" });
+  expect(await checkEarlier(ME, PAY, kept, down)).toEqual({ kind: "node_behind" });
+  expect(await checkEarlier(ME, PAY, refsOf(ME, PAY), node([first]))).toBeNull(); // the next payment
+});
+
+// Catches an open request forgotten because another with its reference was listed.
+it("with one try listed, a second that may still go is kept, until it has a row too", () => {
+  const ref = attempt(PAY, "unclear");
+  expect(attempt()).toBe(ref);
+  forgetListed(ME, [ref]);
+  forgetListed(ME, [ref]); // the list is read again and again
+  expect(unclearTries(ME).length).toBeGreaterThan(0);
+  expect(holdOn(unclearTries(ME), PAY, Date.now())).toEqual({ kind: "ask" });
+  expect(refFor(ME, PAY)).not.toBe(ref);
+  forgetListed(ME, [ref, ref]);
+  expect(unclearTries(ME)).toEqual([]);
+});
+
+// Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.
+it("a request the wallet didn't take leaves no entry, and an earlier one may be what is waiting", () => {
+  attempt(PAY, "not_taken");
+  expect(unclearTries(ME)).toEqual([]);
+  attempt(PAY, "unclear");
+  attempt(PAY, "not_taken");
+  expect(unclearTries(ME)).toHaveLength(1);
+  expect(holdOn(unclearTries(ME), PAY, Date.now())).toEqual({ kind: "ask" });
+});
+
+// Catches "Nothing was sent" and a second payment when the browser stores nothing.
+it("with storage full or refused, the page remembers while it is open", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError");
+  });
+  const ref = attempt(PAY, "unclear");
+  expect(refFor(ME, PAY)).toBe(ref);
+  expect(holdOn(unclearTries(ME), PAY, Date.now())).toMatchObject({ kind: "wait" });
+  vi.restoreAllMocks();
+  forgetListed(ME, [ref]); // room again: no old copy is left in memory
+  expect(unclearTries(ME)).toEqual([]);
 });

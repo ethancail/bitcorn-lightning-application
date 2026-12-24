@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
+import EarlierTry from "./EarlierTry";
 import FeeDisplay from "./FeeDisplay";
 import SupportText from "./SupportText";
 import { goToBuy } from "./BuyOnBase";
@@ -39,7 +40,7 @@ import {
   parseUsdcAmount,
 } from "../contract";
 import { feePreviewSplit, feePreviewUnits, isFeeRateKnown } from "../feePreview";
-import { shortAddress, validateSettlementSubmit } from "../submitGuard";
+import { validateSettlementSubmit } from "../submitGuard";
 import { isRailGated } from "../railAccess";
 import type { SubscriptionStatus } from "../../api/client";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -70,12 +71,19 @@ import {
 } from "../pendingStore";
 import {
   aboutThisTry,
+  checkEarlier,
+  holdOn,
+  lastLook,
+  putAway,
   refFor,
+  refsOf,
+  sentRefs,
   stoppedWaiting,
   tryAsked,
   tryEnded,
   tryToLookFor,
   unclearTries,
+  type Hold,
 } from "../unclearTries";
 import { stablecoinApi, type ContractStateResponse, type OnrampAsset, type SyncCursorResponse } from "../client";
 
@@ -104,6 +112,8 @@ type FormStep =
   /** The page stopped waiting on the wallet (Cancel or the time limit), or the
    *  wallet's error doesn't say whether the payment went. */
   | { kind: "notice"; message: string; mayBeSent: boolean }
+  /** The wallet wasn't asked: an earlier try for this payment may have gone. */
+  | { kind: "held"; hold: Hold }
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
@@ -167,6 +177,15 @@ export default function SettlementForm({
   const upgradeChoiceRef = useRef<((choice: UpgradeChoice) => void) | null>(null);
   // The "Switch to Base" button's own wait, so Cancel can abandon it.
   const retrySwitchRef = useRef<AbortController | null>(null);
+  // Leaving the page doesn't end a payment on its way: from then on it may have gone.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+      stoppedWaiting();
+    };
+  }, []);
 
   // Always resolve USDC against the chain we actually settle on
   // (DEFAULT_CHAIN), not useChainId() — for a WalletConnect-connected
@@ -306,6 +325,8 @@ export default function SettlementForm({
       const client = publicClient!;
       const payment = { recipient: recipientAddress, amountUnits, note: reference };
       const tradeRef = refFor(memberPubkey, payment);
+      const keptRefs = refsOf(memberPubkey, payment);
+      let tryId = "";
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -339,6 +360,11 @@ export default function SettlementForm({
                 recipient_address: recipientAddress,
                 sender_address: wallet,
                 amount_units: amountUnits.toString(),
+              }),
+            checkEarlier: () =>
+              checkEarlier(memberPubkey, payment, keptRefs, {
+                cursor: stablecoinApi.getSyncCursor,
+                sentRefs: async () => sentRefs((await stablecoinApi.getSettlements({ limit: 50 })).settlements),
               }),
             readUsdcBalance: async () =>
               (await client.readContract({
@@ -442,9 +468,16 @@ export default function SettlementForm({
                 rpc_url: null,
                 status: "submitted",
               }),
-            onPaymentAsked: () => tryAsked(memberPubkey, tradeRef, payment),
-            onPaymentEnd: (end) => tryEnded(memberPubkey, tradeRef, end),
-            onProgress: (progress) => setStep(progress),
+            onPaymentAsked: () => {
+              tryId = tryAsked(memberPubkey, tradeRef, payment);
+              if (leftRef.current) stoppedWaiting();
+            },
+            onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
+            onProgress: (progress) => {
+              setStep(progress);
+              // Confirmed in the wallet: the list must not say that there is nothing.
+              if (progress.kind === "paying" && progress.sent) stoppedWaiting();
+            },
           },
         );
         switch (outcome.kind) {
@@ -463,6 +496,9 @@ export default function SettlementForm({
             return;
           case "abandoned":
             setStep({ kind: "notice", message: outcome.message, mayBeSent: outcome.mayBeSent });
+            return;
+          case "held":
+            setStep({ kind: "held", hold: outcome.hold });
             return;
           case "submitted":
             setStep({ kind: "submitted", txHash: outcome.txHash });
@@ -590,7 +626,15 @@ export default function SettlementForm({
     return () => window.removeEventListener(PENDING_CHANGED_EVENT, readAgain);
   }, []);
   const unclear = unclearTries(memberPubkey);
-  const earlierTry = tryToLookFor(unclear, { recipient, amountUnits: parseUsdcAmount(amount) });
+  const amountUnits = parseUsdcAmount(amount);
+  const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
+  const earlierTry = tryToLookFor(unclear, typed);
+  const cursorReadAt = useMemo(() => Date.now(), [cursor]);
+  const hold = typed && holdOn(unclear, typed, cursor && lastLook(cursor, cursorReadAt));
+  // What was said of the payment in the form ends when the form changes.
+  useEffect(() => {
+    setStep((s) => (s.kind === "held" ? { kind: "idle" } : s));
+  }, [recipient, amount, reference]);
   /** While one may have gone, no sentence here may say that nothing was sent. */
   const say = (message: string) => (unclear.length > 0 ? aboutThisTry(message) : message);
 
@@ -602,8 +646,7 @@ export default function SettlementForm({
         <div className="sub-alert sub-alert-emerald">
           <span className="sub-alert-icon" aria-hidden>✓</span>
           <div className="sub-alert-body">
-            Settlement submitted. It will appear in your history within about a minute of
-            on-chain confirmation.
+            Settlement submitted. It can take a few minutes to be confirmed in your history below.
             <div style={{ marginTop: 8, fontSize: "0.75rem", fontFamily: "var(--font-id)", color: "var(--text-2)" }}>
               tx: {step.txHash}
             </div>
@@ -757,15 +800,25 @@ export default function SettlementForm({
           <div className="sub-alert-body">{say(step.message)}</div>
         </div>
       )}
-      {earlierTry && !(step.kind === "notice" && step.mayBeSent) && (
-        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
-          <span className="sub-alert-icon" aria-hidden>⚠</span>
-          <div className="sub-alert-body">
-            An earlier try to send {formatUsdcExact(BigInt(earlierTry.units))} USDC to{" "}
-            {shortAddress(earlierTry.recipient)} ({new Date(earlierTry.asked_at).toLocaleString()}) may have
-            gone. Check your history below before you send again.
-          </div>
-        </div>
+      {earlierTry && !submitting && (
+        <EarlierTry
+          key={`${earlierTry.id} ${step.kind}`}
+          tried={earlierTry}
+          hold={step.kind === "held" ? step.hold : hold}
+          walletName={walletName}
+          justRefused={step.kind === "held"}
+          justEnded={step.kind === "notice" && step.mayBeSent}
+          onPutAway={() => {
+            putAway(memberPubkey, earlierTry.ref);
+            setStep({
+              kind: "notice",
+              message:
+                "Put away. If that payment did go after all, it will still show in your history below. " +
+                "That can take a few minutes.",
+              mayBeSent: false,
+            });
+          }}
+        />
       )}
       {step.kind === "wrong_chain" && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>

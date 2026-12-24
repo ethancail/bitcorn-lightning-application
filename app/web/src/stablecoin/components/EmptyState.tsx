@@ -69,7 +69,7 @@ export default function EmptyState({
         <h2 className="stablecoin-empty-heading">Your receive address</h2>
         <p className="stablecoin-empty-body">
           Share this with another Bitcorn member or any BASE wallet. USDC settlements sent here
-          will appear in your history within about a minute of on-chain confirmation.
+          can take a few minutes to appear in your history.
         </p>
         {qrUrl && (
           <div className="stablecoin-empty-qr">
@@ -91,9 +91,9 @@ export default function EmptyState({
 
   return (
     <div className="stablecoin-empty">
-      <h2 className="stablecoin-empty-heading">No settlements yet</h2>
+      <h2 className="stablecoin-empty-heading">No settlements listed yet</h2>
       <p className="stablecoin-empty-body">
-        Settlements you send or receive will appear here.
+        Settlements you send or receive will appear here. A new one can take a few minutes.
       </p>
       <div className="stablecoin-empty-actions">
         {onSend && (

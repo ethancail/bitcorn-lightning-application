@@ -43,6 +43,7 @@ function revertError() {
 function calls(over: Partial<SettleCalls> = {}): SettleCalls {
   return {
     screen: vi.fn().mockResolvedValue({ result: "clear", listed: null }),
+    checkEarlier: vi.fn().mockResolvedValue(null),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
@@ -353,11 +354,11 @@ describe("after the wallet was asked for the payment", () => {
   const fails = (code: number) => () => Promise.reject(Object.assign(new Error("wallet error"), { code }));
 
   it.each(ways)("refuses to call it unsent: an error that doesn't say so may hide a payment (%s)", async (_way, make) => {
-    for (const code of [-32603, -32002]) {
+    for (const [code, end] of [[-32603, "unclear"], [-32002, "not_taken"]] as const) {
       const c = make(fails(code));
-      expect(await createSettleRunner({ open: false }).run(REQ, c)).toMatchObject({ kind: "abandoned", mayBeSent: true });
+      expect(await createSettleRunner({ open: false }).run(REQ, c)).toMatchObject({ kind: "abandoned", mayBeSent: end === "unclear" });
       expect(c.onPaymentAsked).toHaveBeenCalledTimes(1);
-      expect(c.onPaymentEnd).not.toHaveBeenCalled();
+      expect(vi.mocked(c.onPaymentEnd).mock.calls).toEqual([[end]]);
     }
   });
 
@@ -365,6 +366,21 @@ describe("after the wallet was asked for the payment", () => {
     const c = make(fails(4001));
     await expect(createSettleRunner({ open: false }).run(REQ, c)).rejects.toMatchObject({ code: 4001 });
     expect(vi.mocked(c.onPaymentEnd).mock.calls).toEqual([["not_sent"]]);
+  });
+
+  // Catches a second payment for one that may have gone, or that the list has by now.
+  it.each(ways)("refuses: no wallet prompt while an earlier try may have gone, no payment once it is in the list (%s)", async (_way, make) => {
+    const held = make(fails(4001));
+    held.checkEarlier = vi.fn().mockResolvedValue({ kind: "ask" });
+    expect(await createSettleRunner({ open: false }).run(REQ, held)).toEqual({ kind: "held", hold: { kind: "ask" } });
+    expectNoPrompt(held);
+
+    const listed = make(fails(4001));
+    listed.checkEarlier = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ kind: "went" });
+    expect((await createSettleRunner({ open: false }).run(REQ, listed)).kind).toBe("refused");
+    expect(listed.sendBatch).not.toHaveBeenCalled();
+    expect(listed.settle).not.toHaveBeenCalled();
+    expect(listed.onPaymentAsked).not.toHaveBeenCalled();
   });
 
   it("no refusal, reworded for a page where an earlier try may have gone, denies that try", async () => {
