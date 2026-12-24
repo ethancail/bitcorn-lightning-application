@@ -96,9 +96,15 @@ async function takePlace(c: Claim, s: Services) {
   const ended = await s.ledger.ended(c.source);
   if (!ended.length) return first;
   try {
-    // A nonce that hasn't moved: nothing ran there, not even through someone else's bundler.
-    const places = await Promise.all(ended.map(async (e) => ({ ...e, ran: big(await s.chain("eth_call", [nonceCall(e.wallet as Address), "latest"])) > BigInt(e.nonce) })));
-    await s.ledger.settle(places);
+    const read = await Promise.all(ended.map(async (e) => ({ ...e, moved: big(await s.chain("eth_call", [nonceCall(e.wallet as Address), "latest"])) > BigInt(e.nonce) })));
+    // The nonce hasn't moved: nothing ran there, not even through someone else's bundler.
+    const never = read.filter((e) => !e.moved).map((e) => e.hash);
+    // It has. A wallet in use moves its own, so that alone proves nothing: look for our operation. What ran is counted at its real cost.
+    for (const e of read.filter((x) => x.moved).slice(0, 3)) {
+      const { state } = await outcome({ hash: e.hash as Hex, sender: e.wallet as Address, nonce: toHex(e.nonce), block: e.block as Hex, until: e.until }, s);
+      if (state === "never") never.push(e.hash);
+    }
+    await s.ledger.neverRan(never);
   } catch (err) {
     if (err instanceof UpstreamError || err instanceof Unreachable) return first;
     throw err;
@@ -170,7 +176,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
     throw refusal(err, "sponsor");
   }
   const until = approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000));
-  await s.ledger.agreed(claimed.id, hashOf(op), until);
+  await s.ledger.agreed(claimed.id, { hash: hashOf(op), block, until });
   return { op, block, until };
 }
 
@@ -202,20 +208,15 @@ const SEARCHES = 20;
  * can be asked at any time, by anyone, and Coinbase isn't. "never" is said only when the operation isn't in the record, and has
  * been unable to run for half a minute or more: its nonce was used by another, or the sponsor's yes had run out.
  */
-export async function status(body: unknown, s: Services): Promise<Status> {
-  const { hash, sender, nonce, block, until, ...rest } = (body ?? {}) as Record<keyof Sent, unknown>;
-  const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
-  if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
-    || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
-  if (!(await s.ledger.use(s.source, "looks", 1))) throw new No(429, "limit_source");
-  const ends = BigInt(until as number);
+async function outcome({ hash, sender, nonce, block, until }: Sent, s: Services): Promise<Status> {
+  const ends = BigInt(until);
   const blockAt = async (n: bigint | "latest") => {
     const b = await s.chain("eth_getBlockByNumber", [n === "latest" ? n : numberToHex(n), false]) as { number?: unknown; timestamp?: unknown } | null;
     return { number: big(b?.number), time: big(b?.timestamp) };
   };
   try {
     const head = await blockAt("latest");
-    const topics = encodeEventTopics({ abi: entryPointAbi, eventName: "UserOperationEvent", args: { userOpHash: hash, sender: sender as Address } });
+    const topics = encodeEventTopics({ abi: entryPointAbi, eventName: "UserOperationEvent", args: { userOpHash: hash, sender } });
     let from = BigInt(block);
     for (let i = 0; i < SEARCHES && from <= head.number; i++, from += SEARCH) {
       const last = from + SEARCH - 1n < head.number ? await blockAt(from + SEARCH - 1n) : head;
@@ -232,7 +233,7 @@ export async function status(body: unknown, s: Services): Promise<Status> {
         // Searched to the newest block. Was its nonce already used a while before that?
         const earlier = head.number - SURE_BLOCKS;
         if (earlier < BigInt(block) || (await blockAt(earlier)).time + SURE_SECONDS > head.time) return { state: "waiting" };
-        const used = big(await s.chain("eth_call", [nonceCall(sender as Address), numberToHex(earlier)])) > BigInt(nonce);
+        const used = big(await s.chain("eth_call", [nonceCall(sender), numberToHex(earlier)])) > BigInt(nonce);
         return { state: used ? "never" : "waiting" };
       }
     }
@@ -240,6 +241,15 @@ export async function status(body: unknown, s: Services): Promise<Status> {
   } catch {
     return { state: "waiting" };
   }
+}
+
+export async function status(body: unknown, s: Services): Promise<Status> {
+  const { hash, sender, nonce, block, until, ...rest } = (body ?? {}) as Record<keyof Sent, unknown>;
+  const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
+  if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
+    || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
+  if (!(await s.ledger.use(s.source, "looks", 1))) throw new No(429, "limit_source");
+  return outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s);
 }
 
 const hashOf = (op: WireOperation): Hex =>

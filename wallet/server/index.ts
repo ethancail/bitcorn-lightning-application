@@ -87,7 +87,7 @@ async function api(path: string, body: unknown, request: Request, env: Env): Pro
 const API = new Set(["/rpc", "/sponsor/prepare", "/sponsor/send", "/sponsor/status"]);
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     // Never a page over plain HTTP: whoever is on the way could put their own in its place.
     if (url.protocol === "http:") {
@@ -106,7 +106,10 @@ export default {
       let body: unknown;
       try { body = text.length <= 60_000 ? JSON.parse(text) : null; } catch { body = null; }
       if (typeof body !== "object" || body === null) throw new No(400, "bad_request");
-      return json(200, await api(url.pathname, body, request, env));
+      const answer = api(url.pathname, body, request, env);
+      // Finished even if the one asking hangs up: a place taken is always written up, or given back.
+      ctx.waitUntil(answer.catch(() => {}));
+      return json(200, await answer);
     } catch (err) {
       if (err instanceof No) return json(err.status, { error: err.code });
       // The chain said no to a read, or didn't answer.

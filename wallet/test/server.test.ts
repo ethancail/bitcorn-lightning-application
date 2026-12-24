@@ -313,11 +313,14 @@ test("one IPv6 block can't empty a pot, however many connections it is cut into"
 test("a place nobody used is given back once the sponsor's yes has ended, and only then", async () => {
   const book = await ledger();
   let n = 0;
+  const hashes: Hex[] = [];
   const fillOne = async (until: number, gwei = LIMITS.perOperation) => {
     n++;
     const r = await book.claim({ wallet: walletAddress(starter()), nonce: 0, purpose: "recover", source: [`x${n}`, `y${n}`, `z${n}`], gwei });
-    if ("id" in r) await book.agreed(r.id, `hash${n}`, until);
-    return "id" in r;
+    if (!("id" in r)) return false;
+    hashes.push(toHex(n, { size: 32 }));
+    await book.agreed(r.id, { hash: hashes.at(-1), block: toHex(START), until });
+    return true;
   };
   const fill = async (until: number) => { for (const gwei of [LIMITS.perOperation, 50_000]) while (await fillOne(until, gwei)); };
   const honest = () => outcome("/sponsor/prepare", recovering(walletAddress(starter())), { ip: `198.51.101.${++n}` });
@@ -329,13 +332,37 @@ test("a place nobody used is given back once the sponsor's yes has ended, and on
   // One that is still good may yet run, and one just over may be running.
   for (const until of [now + 120, now - 5]) await fillOne(until);
   assert.deepEqual(await book.ended(["", "", ""]), []);
-  // Over, but the wallets' nonces have moved: something ran there, perhaps through another bundler, and was paid for.
+  // Over, and the wallets' nonces have moved. If what ran there was something else, as in any wallet in daily use, the place is free.
   await fill(now - 61);
   nonce = 1;
+  assert.equal(await honest(), "paid");
+  // If it was what we agreed to, perhaps sent through another bundler, it was paid for, and counts.
+  await book.neverRan(hashes.splice(0));
+  await fill(now - 61);
+  for (const hash of hashes) ran.set(hash, { at: START, success: true, cost: LIMITS.perOperation * 1e9 });
   assert.equal(await honest(), "limit_total");
   nonce = 0;
   baseFee = 5_000_000;
   gas = 100_000;
+});
+
+// catches: a way round the new-wallet limit, by letting one of a wallet's places run out
+test("giving a place back doesn't forget a wallet that holds another", async () => {
+  const book = await ledger();
+  const source = ["q0", "q1", "q2"];
+  const until = Math.floor(Date.now() / 1000) - 61;
+  const take = async (wallet: string, purpose: string, hash: Hex) => {
+    const r = await book.claim({ wallet, nonce: 0, purpose, source, gwei: 1 });
+    if ("id" in r) await book.agreed(r.id, { hash, block: toHex(START), until });
+    return r.refused ?? "taken";
+  };
+  const wallets = Array.from({ length: LIMITS.perSource[0].newWallets }, () => walletAddress(starter()));
+  const hash = (i: number, what: string) => `${what}-${i}` as Hex;
+  for (const [i, w] of wallets.entries()) for (const purpose of ["move", "recover"]) assert.equal(await take(w, purpose, hash(i, purpose)), "taken");
+  await book.neverRan(wallets.map((_, i) => hash(i, "move")));
+  assert.equal(await take(walletAddress(starter()), "move", "0xa"), "limit_new_wallets");
+  await book.neverRan(wallets.map((_, i) => hash(i, "recover")));
+  assert.equal(await take(walletAddress(starter()), "move", "0xb"), "taken");
 });
 
 // catches: the page, and the request for the 12 words on it, being served to someone who can read or change it on the way
