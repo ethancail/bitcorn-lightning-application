@@ -384,7 +384,7 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
   }
   await assertWhole(client, wallet);
   const old = linked && !isAddressEqual(linked, wallet.address) ? linked : null;
-  show(old ? T.replaceLinkTitle : T.linkTitle, failed ? problem(failed.code) : p(T.link), old && p(T.replaceLink),
+  show(old ? T.replaceLinkTitle : T.linkTitle, failed ? problem(failed.code) : false, old && p(T.replaceLink), !failed && p(T.link),
     old && labelled(T.linkedNow, address(getAddress(old))), labelled(old ? T.linkNew : T.linkWallet, address(wallet.address)),
     labelled(T.linkNode, el("div", { class: "id" }, d.member)), labelled(T.linkPage, d.page),
     button("approve", old ? T.replaceLinkButton : T.linkButton, async () => {
