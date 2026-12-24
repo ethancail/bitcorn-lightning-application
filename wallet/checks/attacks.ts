@@ -1,9 +1,11 @@
-// What two independent reviews did to this wallet, replayed on the built window in a real Chromium, with real local servers
-// and redirects, simulated passkeys, and a simulated chain and server, so each can go wrong in exactly the way it did for the
-// reviewer. Those named r1 failed on f2f29cf and those named r2 on 8abc838, the code each review read: reports/bitcorn-wallet-fixes*.md.
+// What three independent reviews did to this wallet, replayed on the built window in a real Chromium (and Safari's engine, for what
+// only that one does), with real local servers and redirects, simulated passkeys, and a simulated chain and server, so each can go
+// wrong in exactly the way it did for the reviewer. Those named r1 failed on f2f29cf, r2 on 8abc838 and r3 on 0711a3c, the code each
+// review read: reports/bitcorn-wallet-fixes*.md.
 //   node checks/attacks.ts [part of a name]
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, webkit, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { build } from "esbuild";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,10 +13,11 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { decodeFunctionData, encodeFunctionResult, getAddress, pad, slice, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
+import { privateKeyToAddress } from "viem/accounts";
 import { buildWindow } from "../build.ts";
 import { CHAIN_ID, ENTRY_POINT, factoryAbi, routerAbi, usdcAbi, WALLET_CODE, walletAbi } from "../src/config.ts";
 import * as conversation from "../src/conversation.ts";
-import { describe } from "../src/policy.ts";
+import { describe, walletAddress } from "../src/policy.ts";
 
 const { encode, VERSION } = conversation;
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -33,7 +36,7 @@ const client = (wallet: string) => build({ bundle: true, write: false, format: "
     onAnswer: (a) => log((a.type + " " + (a.code ?? "")).trim()), onSilence: (_, maybe) => log("silence " + maybe) });
   (window as any).ask = (what, way) => client.ask(what, way);
   client.resume();` } }).then((r) => r.outputFiles[0].text);
-const browser = await chromium.launch({
+let browser: Browser = await chromium.launch({
   executablePath: `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`,
   args: ["--host-resolver-rules=MAP umbrel.local 127.0.0.1, MAP evil.example 127.0.0.1, MAP * ~NOTFOUND , EXCLUDE localhost"],
 });
@@ -240,9 +243,58 @@ async function world() {
     await (await device(win)).put((await d.keys())[0]);
     return win;
   };
+  /**
+   * Safari's engine: a page with a wallet already on the chain. It has no simulated passkeys, so plain code answers for this one.
+   * It can't be told where umbrel.local is either, so the node page is at 127.0.0.1.
+   */
+  const safari = async () => {
+    const p = await (await visitor()).newPage();
+    const starter = privateKeyToAddress(ref(77));
+    const self = walletAddress(starter);
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { x, y } = publicKey.export({ format: "jwk" });
+    const key: Hex = `0x${Buffer.from(x!, "base64url").toString("hex")}${Buffer.from(y!, "base64url").toString("hex")}`;
+    chain.set(self.toLowerCase(), { next: 2, owners: new Map([[0, pad(starter)], [1, key]]), nonce: 1 });
+    await p.exposeFunction("signFor", (challenge: number[]) => {
+      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(challenge).toString("base64url"), origin: WALLET, crossOrigin: false }));
+      const data = Buffer.concat([createHash("sha256").update("localhost").digest(), Buffer.from([5, 0, 0, 0, 0])]);
+      return [client, data, sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey)].map((b) => [...b]);
+    });
+    await p.addInitScript(([wallet, address, publicKey]) => {
+      if (location.origin !== wallet) return;
+      Object.defineProperty(navigator, "credentials", { value: { async get({ publicKey: { challenge: c } }: any) {
+        const [clientDataJSON, authenticatorData, signature] = (await (window as any).signFor([...new Uint8Array(c.buffer ?? c)])).map((b: number[]) => new Uint8Array(b).buffer);
+        return { id: "AAAA", type: "public-key", response: { clientDataJSON, authenticatorData, signature, userHandle: null } };
+      } } });
+      if (!localStorage.getItem("bitcorn-wallet")) localStorage.setItem("bitcorn-wallet", JSON.stringify({ address, id: "AAAA", publicKey, ownerIndex: 1, way: "words" }));
+    }, [WALLET, self, key] as const);
+    const node = `${NODE.replace("umbrel.local", "127.0.0.1")}/stablecoin`;
+    return {
+      p, node,
+      /** The request, up to the member's tap, with the node too slow to come back to: what the member sees stays the wallet. */
+      ask: async (what: object) => {
+        w.nodeTakes = 0;
+        await p.goto(node);
+        await p.evaluate((x) => (window as any).ask(x, "tab"), what);
+        await title(p, what && (what as any).type === "pay" ? "Approve this payment" : "Send this USDC?");
+        w.nodeTakes = 60_000;
+      },
+      // Tapped from inside, because the page then leaves for the node, and a test tool would wait for that.
+      approve: async () => { await p.locator("#approve:enabled").waitFor(); await p.evaluate(() => { setTimeout(() => document.querySelector<HTMLElement>("#approve")!.click(), 50); }); await sleep(3000); },
+      /** The browser's own reload button. What it shows, and whether it asks for the money again. */
+      reload: async () => {
+        void p.reload({ timeout: 9000 }).catch(() => {});
+        await sleep(2500);
+        await p.locator("#approve, #leave, #close, #send-out, #earlier-next").first().waitFor({ timeout: 12_000 });
+        return { said: await p.locator("main").innerText(), asks: (await p.locator("#approve").count()) > 0 };
+      },
+      /** Back to a node that answers now, and what it was told. */
+      back: async () => { w.nodeTakes = 0; await p.click("#leave, #close"); await p.waitForURL(node); await sleep(300); return nodeLog(p); },
+    };
+  };
   const stop = async () => { for (const c of contexts) await c.close(); for (const s of stops) { s.closeAllConnections(); s.close(); } };
   const where = async () => { for (const c of contexts) for (const p of c.pages()) lines.push(`     ${p.url().slice(0, 60)} => ${(await screen(p).catch(() => "")).slice(0, 300).replaceAll("\n", " | ")}`); };
-  return { w, show, lines, failures: () => failed, on, chain, WALLET, NODE, APP, evil, visitor, device, title, there, screen, problem, fromNode, nodeLog, newest, passkeysOn, PAY, tryIt, makeWithWords, makeWithDevice, pay, recoverWith, opens, openWindow, stop, where };
+  return { w, show, lines, failures: () => failed, on, chain, WALLET, NODE, APP, evil, visitor, device, title, there, screen, problem, fromNode, nodeLog, newest, passkeysOn, PAY, tryIt, makeWithWords, makeWithDevice, pay, recoverWith, opens, openWindow, safari, stop, where };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -594,22 +646,126 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     const said = await x.screen(p);
     x.show("the wallet isn't made, and it isn't said to work", x.chain.size === 0 && !said.includes("Your wallet is ready"), said);
   },
+  "r3 a key comes on while the 12 words are getting back in": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    await x.device(p);
+    const words = await x.makeWithWords(p);
+    const it = x.on(x.newest())!;
+    const q = await (await x.visitor()).newPage();
+    await x.device(q);
+    await q.goto(x.WALLET);
+    await q.click("#recover");
+    await q.click("#recover-words");
+    await q.fill("#recovery-words", words);
+    await q.click("#words-open");
+    await q.click("#make-passkey");
+    await q.locator("#try-passkey").waitFor();
+    it.owners.set(it.next++, `0x${"cc".repeat(64)}`);
+    await q.click("#try-passkey");
+    await q.locator("#approve, #ready").first().waitFor();
+    const told = await q.locator("main").innerText();
+    x.show("told before anything is turned off, with the new figures", it.owners.size === 3 && told.includes("1 key came on") && told.includes("turns off 2 passkeys"), told);
+    if (await q.locator("#approve").count()) await q.click("#approve");
+    await x.title(q, "You're back in");
+    const said = await q.locator("main").innerText();
+    x.show("two went, and the page says two", x.passkeysOn(x.newest()).length === 1 && said.includes("2 old passkeys were turned off"), said);
+  },
+  "r3 a key comes on while another passkey is getting back in": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    const it = x.on(x.newest())!;
+    const usb = await d.add("usb");
+    await d.at(usb, false);
+    await p.goto(x.WALLET);
+    await p.click("#recover");
+    await p.click("#recover-device");
+    await x.title(p, "Create a new passkey");
+    await d.at(d.first, false);
+    await d.at(usb, true);
+    await p.click("#make-passkey");
+    await p.locator("#try-passkey").waitFor();
+    it.owners.set(it.next++, `0x${"cc".repeat(64)}`);
+    await p.click("#try-passkey");
+    await x.title(p, "Now approve it");
+    const told = await p.locator("main").innerText();
+    x.show("told that it came on, before approving", told.includes("1 key came on") && told.includes("turns off 1 other passkey"), told);
+    await d.at(d.first, true);
+    await d.at(usb, false);
+    await p.click("#approve");
+    await x.title(p, "You're back in");
+    const said = await p.locator("main").innerText();
+    x.show("one went, and the page says one", x.passkeysOn(x.newest()).length === 2 && said.includes("1 old passkey was turned off"), said);
+  },
+};
+
+/** What only Safari's engine does: its reload button posts the request again. */
+const inSafari: typeof attacks = {
+  "r3 safari a send that went, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    const what = x.PAY(0, { type: "send", amount: "49000000", tradeRef: undefined });
+    await s.ask(what);
+    const early = await s.reload();
+    x.show("before it is approved, a reload still asks", early.asks, early.said);
+    await s.approve();
+    const { said, asks } = await s.reload();
+    x.show("once the network confirmed it: not asked again, and told that it went", !asks && said.includes("already sent"), said);
+    if (asks) await s.approve();
+    x.show("one send went", x.w.moved.length === 1, x.w.moved.length);
+    const log = asks ? "" : await s.back();
+    x.show("and the node is told it was sent", log.endsWith("sent"), log);
+    await s.ask(what);
+    x.show("the same send asked for anew is a new one", await x.there(s.p, "#approve"));
+  },
+  "r3 safari a send nobody has settled, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    x.w.blind = true;
+    await s.ask(x.PAY(0, { type: "send", tradeRef: undefined }));
+    await s.approve();
+    const { said, asks } = await s.reload();
+    x.show("not asked again, and told that it may have been sent", !asks && said.includes("may have been sent") && x.w.moved.length === 1, said);
+  },
+  "r3 safari a payment that went, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    await s.ask(x.PAY(5));
+    await s.approve();
+    const { said, asks } = await s.reload();
+    x.show("not asked again, and told that it went", !asks && said.includes("already sent") && x.w.moved.length === 1, said);
+  },
+  "r3 safari the network turned it down, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    for (const what of [x.PAY(0, { type: "send", tradeRef: undefined }), x.PAY(6)]) {
+      x.w.failNext = true;
+      await s.ask(what);
+      await s.approve();
+      const { said, asks } = await s.reload();
+      x.show(`a ${what.type}: not asked again, and told what became of it`, !asks && said.includes("turned this payment down") && said.includes("No money left your wallet"), said);
+      if (!asks) await s.back();
+      await s.ask(what);
+      x.show(`a ${what.type}: the node can still ask anew`, await x.there(s.p, "#approve"));
+    }
+    x.show("nothing went", x.w.moved.length === 0, x.w.moved.length);
+  },
 };
 
 let failed = 0;
-const chosen = Object.entries(attacks).filter(([name]) => name.includes(process.argv[2] ?? ""));
-const todo = [...chosen];
-// Four at a time: each has a browser of its own to draw.
-await Promise.all(Array.from({ length: 4 }, async () => {
-  for (let next; (next = todo.shift());) {
-    const [name, attack] = next;
-    const x = await world();
-    try { await attack(x); } catch (err) { x.show("ran to the end", false, String(err).split("\n").slice(0, 3).join(" ")); await x.where(); }
-    await x.stop();
-    failed += x.failures();
-    console.log(`\n${name}\n${x.lines.join("\n")}`);
-  }
-}));
-await browser.close();
+async function replay(all: typeof attacks, atOnce: number): Promise<void> {
+  const todo = Object.entries(all).filter(([name]) => name.includes(process.argv[2] ?? ""));
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    for (let next; (next = todo.shift());) {
+      const [name, attack] = next;
+      const x = await world();
+      try { await attack(x); } catch (err) { x.show("ran to the end", false, String(err).split("\n").slice(0, 3).join(" ")); await x.where(); }
+      await x.stop();
+      failed += x.failures();
+      console.log(`\n${name}\n${x.lines.join("\n")}`);
+    }
+  }));
+  await browser.close();
+}
+// Four at a time: each has a browser of its own to draw. Then the same in the other engine, so only one runs at once.
+await replay(attacks, 4);
+browser = await webkit.launch({ executablePath: `${homedir()}/.cache/ms-playwright/webkit-2368/pw_run.sh` });
+await replay(inSafari, 4);
 console.log(failed ? `\n${failed} FAILED` : "\nall ok");
 process.exit(failed ? 1 : 0);
