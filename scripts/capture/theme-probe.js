@@ -16,7 +16,8 @@
     if (!el) {
       el = document.createElement("div");
       el.id = ID;
-      el.setAttribute("style", STYLE);
+      // Not setAttribute("style"): a page policy without inline styles blocks that, and the text shows.
+      el.style.cssText = STYLE;
       document.body.appendChild(el);
     }
     const theme = document.documentElement.dataset.theme ?? "unset";
