@@ -330,10 +330,13 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
 
   const url = new URL(req.url ?? "", "http://localhost");
   const limit = Number(url.searchParams.get("limit")) || 20;
+  const type = url.searchParams.get("type");
 
   const treasury = node.node_role === "treasury";
   const swaps = listSwapRequests({
     nodePubkey: treasury ? undefined : node.pubkey,
+    swapType: type === "loop_out" || type === "loop_in" ? type : undefined,
+    startedOnly: url.searchParams.get("started") === "true",
     limit,
   });
 

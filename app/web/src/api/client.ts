@@ -284,9 +284,14 @@ export const api = {
   getMemberCosts: () => apiFetch<MemberCosts>("/api/member/costs"),
   /** The effective member swap limits per direction (drive-mode P1 item 6). */
   getSwapLimits: () => apiFetch<SwapLimits>("/api/swaps/limits"),
-  getSwapHistory: (limit?: number) => {
-    const q = limit ? `?limit=${limit}` : "";
-    return apiFetch<{ swaps: SwapRequest[] }>(`/api/swaps/history${q}`);
+  /** `only: "withdrawals"`: Loop Outs that were started, no top-ups and no
+   *  unconfirmed quotes. The server filters before the limit, so neither uses
+   *  up a place. */
+  getSwapHistory: (limit?: number, only?: "withdrawals") => {
+    const q = new URLSearchParams();
+    if (limit) q.set("limit", String(limit));
+    if (only === "withdrawals") { q.set("type", "loop_out"); q.set("started", "true"); }
+    return apiFetch<{ swaps: SwapRequest[] }>(`/api/swaps/history${q.size ? `?${q}` : ""}`);
   },
   // Swaps — admin
   adminLoopOutQuote: (body: { amount_sat: number; channel_id?: string }) =>

@@ -416,7 +416,7 @@ export default function WithdrawBitcoin() {
   function loadHistory() {
     setHistoryLoading(true);
     api
-      .getSwapHistory(10)
+      .getSwapHistory(10, "withdrawals")
       .then((r) => { setHistory(r.swaps); setHistoryError(null); })
       // U24 H4: keep last-good rows on failure — never clear to [] (which
       // rendered as "No withdrawals yet" while a swap could be in flight).
