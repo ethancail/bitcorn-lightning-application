@@ -30,5 +30,5 @@ export interface Offer {
 /** Everything it takes to ask the network, at any later time, what became of one operation. */
 export interface Sent extends Pick<Offer, "block" | "until"> { hash: Hex; sender: Address; nonce: Hex }
 
-/** What the network's own record says. `never`: it hasn't run, and it can't any more. `waiting`: not found yet, and every block before `block` has been searched. */
+/** What the network's own record says. `never`: it hasn't run, and it can't any more. `waiting`: not found yet; `block` is where to go on searching. */
 export type Status = { state: "waiting"; block: Hex } | { state: "never" } | { state: "done"; success: boolean; txHash: Hex };

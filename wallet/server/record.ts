@@ -49,7 +49,8 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
     const over = ends > 0n && head.time > ends + SURE_SECONDS;
     if (last < head.number) {
       if (over && (await blockAt(chain, last)).time > ends) return { status: { state: "never" } };
-      return { status: { state: "waiting", block: numberToHex(last + 1n) } };
+      // Go on from there, but never past blocks so new that a node a little behind may have said "nothing" without having them.
+      return { status: { state: "waiting", block: numberToHex(least(last + 1n, head.number - SURE_BLOCKS)) } };
     }
     if (over) return { status: { state: "never" } };
     // Searched to the newest block. Was its nonce already used a while before that?

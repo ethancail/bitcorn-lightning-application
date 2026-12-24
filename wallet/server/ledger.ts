@@ -71,9 +71,20 @@ export class Ledger extends DurableObject {
     this.forget(now);
     const over = LIMITS.perSource.some((limit, i) =>
       this.number(`COALESCE(SUM(n), 0) AS n FROM used WHERE what = ? AND ${COLUMNS[i]} = ?`, what, source[i]) + n > limit[what]);
-    if (!over) this.ctx.storage.sql.exec("INSERT INTO used (hour, what, n, source0, source1, source2) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
-      now - (now % HOUR_MS), what, n, ...source);
+    if (!over) this.count(what, n, source);
     return !over;
+  }
+  private count(what: Counted | "own", n: number, source: Source): void {
+    this.ctx.storage.sql.exec("INSERT INTO used (hour, what, n, source0, source1, source2) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n",
+      Date.now() - (Date.now() % HOUR_MS), what, n, ...source);
+  }
+  /** The room one wallet we know has of its own, for getting back into it. No neighbour of its member can use it up. */
+  useOwn(wallet: string, n: number): boolean {
+    this.forget(Date.now());
+    const room = this.number("COUNT(*) AS n FROM wallet WHERE address = ?", wallet) > 0
+      && this.number("COALESCE(SUM(n), 0) AS n FROM used WHERE what = 'own' AND source0 = ?", wallet) + n <= LIMITS.ownRecoveries;
+    if (room) this.count("own", n, [wallet, wallet, wallet]);
+    return room;
   }
 
   /** Take a place under every limit, or none. */

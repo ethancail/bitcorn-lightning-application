@@ -96,7 +96,7 @@ test("what left is remembered until the network settles it, sends included, howe
   assert.equal(await writeDown(store, send, { ...SENT, hash: "0x03" }), true);
   assert.deepEqual(unsettled(store).map((r) => r.hash), ["0x01", "0x02", "0x03"]);
   assert.ok(JSON.parse(store.getItem(KEPT)!).length < 3000);
-  await noteEnd(store, "0x02", "0x98"); // a send that went has nothing left to be asked about
+  await noteEnd(store, "0x02", "0x98");
   assert.deepEqual(unsettled(store).map((r) => r.hash), ["0x01", "0x03"]);
 });
 
@@ -138,4 +138,14 @@ test("the network's record is searched to its end before anything is said", asyn
   const server = { status: async ({ block }: Sent) => { asked.push(block); return block === "0x3" ? { state: "done", success: true, txHash: "0x99" } : { state: "waiting", block: `0x${Number(block) + 1}` }; } } as unknown as Server;
   assert.equal(await settle(server, SENT, 0), "0x99");
   assert.deepEqual(asked, ["0x1", "0x2", "0x3"]);
+  // A node that was behind said "nothing" of a block it didn't have yet. Before "never" is believed, all of it is searched again.
+  let late = false;
+  const behind = { status: async ({ block }: Sent) => {
+    if (block === "0x1") return late ? { state: "done", success: true, txHash: "0x99" } : { state: "waiting", block: "0x2" };
+    late = true;
+    return { state: "never" };
+  } } as unknown as Server;
+  assert.equal(await settle(behind, SENT, 0), "0x99");
+  const never = { status: async ({ block }: Sent) => (block === "0x1" ? { state: "waiting", block: "0x2" } : { state: "never" }) } as unknown as Server;
+  await assert.rejects(settle(never, SENT, 0), { code: "never_ran" });
 });

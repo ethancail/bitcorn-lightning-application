@@ -174,6 +174,9 @@ test("what became of an operation comes from the network's record, however old, 
     assert.ok(chainAsked.length <= 4, chainAsked.join());
   }
   assert.deepEqual([said.state, questions], ["done", 5]);
+  // But not past blocks so new that a node may not have them yet.
+  head = START + 250;
+  assert.equal((await post("/sponsor/status", { hash: hash(4), sender: BOB, nonce: "0x5", block: toHex(START), until: 0 })).body.block, toHex(START + 100));
   head = START;
   nonce = 0;
 });
@@ -212,6 +215,8 @@ test("one connection can't ask without end, or hold more than its share; its nei
   const from = { ip: "22.0.113.1", at };
   const op = sending(walletAddress(starter()));
   const { body: agreed } = await post("/sponsor/prepare", op, from);
+  const member = starter();
+  assert.equal(await outcome("/sponsor/prepare", making(member), { ip: "22.1.113.1", at }), "paid");
   asked = [];
   const most = Math.floor(LIMITS.perSource[0].calls / 3);
   const all = await Promise.all(Array.from({ length: most + 2 }, () => outcome("/sponsor/prepare", op, from)));
@@ -221,7 +226,12 @@ test("one connection can't ask without end, or hold more than its share; its nei
   const sends: string[] = [];
   for (let i = 0; i <= LIMITS.sendsPerOperation; i++) sends.push(await outcome("/sponsor/send", { ...agreed.op, signature: "0x1234" }, from));
   assert.deepEqual(sends, [...Array(LIMITS.sendsPerOperation).fill("paid"), "send_unsure"]);
-  assert.equal(await outcome("/sponsor/prepare", recovering(walletAddress(starter())), from), "paid");
+  const lost = recovering(walletAddress(starter()));
+  assert.equal(await outcome("/sponsor/prepare", lost, from), "paid");
+  // Even when the stranger uses up the room for recoveries too, a wallet made here has some of its own.
+  for (let i = 0; i < LIMITS.perSource[0].recoveries / 3 + LIMITS.ownRecoveries / 3; i++) await outcome("/sponsor/prepare", lost, from);
+  assert.equal(await outcome("/sponsor/prepare", lost, from), "limit_source");
+  assert.equal(await outcome("/sponsor/prepare", recovering(walletAddress(member)), from), "paid");
   // And within the hour it is over for the rest too.
   await at.stop();
   at = await startWorker(outside, { keep, ahead: 60 * 60 * 1000 });
