@@ -7,6 +7,8 @@
 //   the floor     — room at or below the strategy's floor recommends "now",
 //                   even when fees are not calm
 //   nothing movable / connection down — no cards
+//   the trigger   — at the balance it names, a withdrawal is really offered;
+//                   none is named when no balance would do
 //
 // Harness: swapLimits.route.test.ts's (real migrations, temp-dir DB; loopd,
 // lnd's wallet, node info and the cached rate stubbed). Rate $100,000/BTC, so
@@ -226,13 +228,30 @@ describe("R32 / R16(3) — Top Up's amount", () => {
 });
 
 describe("no cards", () => {
-  it("nothing movable (Withdraw): no card, and the trigger for the honest line", async () => {
-    hub(200_000, 790_000); // room to send 190,000 − 50,000 < 250,000
+  it("nothing movable (Withdraw): no card, and at the trigger a withdrawal is offered, one sat below it none", async () => {
+    // Under the reserve and the buffer together, where what stays today is the whole balance.
+    hub(49_619, 940_381);
     const { body } = await options("loop_out");
     expect(body.state).toBe("nothing_movable");
     expect(body.cards).toEqual([]);
-    expect(body.trigger_sats).toBeGreaterThan(250_000);
-    expect(live.outQuotes, "nothing to quote").toBe(0);
+    const trigger = body.trigger_sats;
+
+    hub(trigger, 990_000 - trigger);
+    const at = (await options("loop_out")).body;
+    expect(at.state).toBe("ok");
+    expect(at.cards.find((c: any) => c.key === "now").amount_sats).toBeGreaterThanOrEqual(250_000);
+
+    hub(trigger - 1, 990_001 - trigger);
+    const below = (await options("loop_out")).body;
+    expect(below.state).toBe("nothing_movable");
+    expect(below.trigger_sats, "the same figure on the way there").toBe(trigger);
+  });
+
+  it("no trigger when the connection is too small ever to reach it", async () => {
+    hub(49_619, 200_000);
+    const { body } = await options("loop_out");
+    expect(body.state).toBe("nothing_movable");
+    expect(body.trigger_sats).toBeNull();
   });
 
   it("no card below Loop's minimum on Top Up (the connection can't take 100,000)", async () => {
