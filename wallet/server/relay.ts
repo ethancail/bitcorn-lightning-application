@@ -1,0 +1,196 @@
+// The sponsor relay: it IS the policy for what BitCorn pays for. The window hands over
+// four things about an operation; everything else, and everything sent to Coinbase, is
+// put together here from what was understood.
+import { getUserOperationHash } from "viem/account-abstraction";
+import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
+import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT, walletAbi } from "../src/config.ts";
+import { approvalEnds, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
+import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
+import type { Ledger, Source } from "./ledger.ts";
+import { LIMITS, type Purpose } from "./limits.ts";
+import { big, nonceAt, outcome } from "./record.ts";
+import type { Sanctions } from "./sanctions.ts";
+import { rpc, Unreachable, UpstreamError, type Chain } from "./upstream.ts";
+
+export class No extends Error {
+  readonly status: number;
+  readonly code: ServerCode;
+  constructor(status: number, code: ServerCode) { super(code); this.status = status; this.code = code; }
+}
+
+export interface Services {
+  chain: Chain;
+  sponsorUrl: string;
+  ledger: DurableObjectStub<Ledger>;
+  sanctions: DurableObjectStub<Sanctions>;
+  /** Where the request came from: one internet connection, and the blocks around it. */
+  source: Source;
+}
+
+const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", finish: "recover", recover: "recover" };
+/** viem's floor for a passkey-signed operation; the estimate alone is too low for it. */
+const PASSKEY_CHECK_GAS = 800_000n;
+
+const FIELDS = [
+  "sender", "nonce", "initCode", "callData", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas",
+  "paymasterAndData", "signature",
+] as const satisfies readonly (keyof WireOperation)[];
+
+/** Exactly these fields, all of them hex, nothing else. */
+function fields<K extends keyof WireOperation>(given: unknown, names: readonly K[]): Pick<WireOperation, K> {
+  const g = given as Record<string, unknown> | null;
+  if (typeof g !== "object" || g === null || Object.keys(g).length !== names.length || !names.every((n) => isHex(g[n]))) throw new No(400, "bad_request");
+  if (!isAddress(String(g.sender), { strict: false })) throw new No(400, "bad_request");
+  return Object.fromEntries(names.map((n) => [n, n === "sender" ? getAddress(g[n] as Hex) : g[n]])) as Pick<WireOperation, K>;
+}
+
+function allowed(op: Pick<WireOperation, "sender" | "initCode" | "callData">): Action {
+  try {
+    return describe({ sender: op.sender, initCode: op.initCode, callData: op.callData });
+  } catch {
+    throw new No(403, "not_allowed");
+  }
+}
+
+/** What Coinbase said, as one of our own codes. Its words go to our log only. */
+function refusal(err: unknown, step: string): No {
+  if (err instanceof UpstreamError) {
+    console.warn(JSON.stringify({ step, code: err.code, said: err.message }));
+    if (err.code === -32004 || err.code === -32521 || err.code === -32500 || /revert/i.test(err.message)) return new No(409, "would_fail");
+    if (err.code === -32000 || err.code === -32003) return new No(502, "sponsor_down");
+    return new No(403, "sponsor_refused");
+  }
+  if (!(err instanceof Unreachable)) throw err;
+  console.warn(JSON.stringify({ step, unreachable: true }));
+  return new No(502, "sponsor_down");
+}
+
+/**
+ * A send is only turned away for certain when the bundler checked the operation and says why it can't run: these codes
+ * (ERC-7769). Any other error is about the road and not the operation, which may have got through. Nor is it certain when the
+ * nonce is used or the wallet already there: then what ran may have been this very operation.
+ */
+const TURNED_AWAY = new Set([-32500, -32501, -32502, -32503, -32504, -32505, -32506, -32507, -32521]);
+const sendRefusal = (err: unknown): No => {
+  const no = refusal(err, "send");
+  return err instanceof UpstreamError && TURNED_AWAY.has(err.code) && !/AA10|AA25|nonce|already|known/i.test(err.message) ? no : new No(502, "send_unsure");
+};
+
+/** Any other contract could take our call and burn gas with it, so it gets nothing. */
+async function assertGenuine(wallet: Address, { chain }: Services): Promise<void> {
+  const [code, contract] = await Promise.all([chain("eth_getCode", [wallet, "latest"]), chain("eth_getStorageAt", [wallet, WALLET_CONTRACT_SLOT, "latest"])]);
+  if (code !== WALLET_CODE || !isHex(contract) || size(contract) !== 32 || !isAddressEqual(slice(contract, 12), WALLET_CONTRACT)) throw new No(403, "not_allowed");
+}
+/** Finishing takes the starting key off, and that may be a member's recovery words. So only where no other key was ever added. */
+async function assertUnfinished(wallet: Address, { chain }: Services): Promise<void> {
+  if (big(await chain("eth_call", [{ to: wallet, data: encodeFunctionData({ abi: walletAbi, functionName: "nextOwnerIndex" }) }, "latest"])) !== 1n) throw new No(403, "not_allowed");
+}
+
+/** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. At most 9 calls outside: 6 to the Base node and 3 to Coinbase. */
+export async function prepare(body: unknown, s: Services): Promise<Offer> {
+  const given: Unsponsored = fields(body, ["sender", "initCode", "callData", "signature"]);
+  if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
+  const action = allowed(given);
+  const purpose = PURPOSE[action.kind];
+
+  const moves = action.kind === "pay" || action.kind === "send";
+  const screened = await s.sanctions.screen(given.sender, moves ? action.recipient : null);
+  // Making or recovering a wallet moves no money, so it doesn't wait for the list.
+  if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
+
+  // Part 2 checks a member's membership token here, before anything is counted: then the pots below are for members only.
+
+  // The three calls to Coinbase below, counted before the first of them is made.
+  // When neighbours have used up a connection's calls for recoveries, a wallet we know still has a few of its own. The connection's share of the pot still holds (claim).
+  const counted = (await s.ledger.use(s.source, purpose === "recover" ? "recoveries" : "calls", 3)) || (purpose === "recover" && (await s.ledger.useOwn(given.sender.toLowerCase(), 3)));
+  if (!counted) throw new No(429, "limit_source");
+
+  let op: WireOperation;
+  let block: Hex;
+  try {
+    const there = given.initCode === "0x";
+    const [newest, tip, nonce] = await Promise.all([
+      s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", []),
+      there ? nonceAt(s.chain, given.sender, "latest") : 0n, there && assertGenuine(given.sender, s), action.kind === "finish" && assertUnfinished(given.sender, s),
+    ]);
+    // The same allowance viem makes: the bundler refuses less.
+    const priority = big(tip) * 2n;
+    const max = (big((newest as { baseFeePerGas?: unknown }).baseFeePerGas) * 12n * 2n) / 10n + priority;
+    block = toHex(big((newest as { number?: unknown }).number));
+    op = {
+      ...given, nonce: toHex(nonce), callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
+      maxFeePerGas: toHex(max), maxPriorityFeePerGas: toHex(priority), paymasterAndData: "0x",
+    };
+  } catch (err) {
+    if (err instanceof UpstreamError || err instanceof Unreachable) throw new No(502, "sponsor_down");
+    throw err;
+  }
+
+  const sponsor = (method: string, params: unknown[]) => rpc(s.sponsorUrl, method, params);
+  try {
+    const stub = await sponsor("pm_getPaymasterStubData", [op, ENTRY_POINT, toHex(CHAIN_ID), {}]) as { paymasterAndData?: Hex };
+    const gas = await sponsor("eth_estimateUserOperationGas", [{ ...op, paymasterAndData: stub.paymasterAndData }, ENTRY_POINT]) as Record<string, unknown>;
+    op.callGasLimit = toHex(big(gas.callGasLimit));
+    op.preVerificationGas = toHex(big(gas.preVerificationGas));
+    if (op.verificationGasLimit === "0x0") op.verificationGasLimit = toHex(big(gas.verificationGasLimit));
+  } catch (err) {
+    throw refusal(err, "estimate");
+  }
+
+  if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
+  const gwei = mostGwei(op);
+  if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
+  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei });
+  if ("refused" in claimed) throw new No(429, claimed.refused);
+
+  try {
+    const paid = await sponsor("pm_getPaymasterData", [op, ENTRY_POINT, toHex(CHAIN_ID), {}]) as { paymasterAndData?: Hex };
+    if (!isHex(paid?.paymasterAndData) || size(paid.paymasterAndData) < 20) throw new Unreachable("no sponsor data");
+    op.paymasterAndData = paid.paymasterAndData;
+  } catch (err) {
+    // Only a clear no frees the place. After silence Coinbase may have agreed.
+    if (err instanceof UpstreamError) await s.ledger.release(claimed.id);
+    throw refusal(err, "sponsor");
+  }
+  const until = approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000));
+  await s.ledger.agreed(claimed.id, { hash: hashOf(op), block, until });
+  return { op, block, until };
+}
+
+/** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. At most 3 calls outside. */
+export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
+  const op = fields(body, FIELDS);
+  allowed(op);
+  const hash = hashOf(op);
+  const may = await s.ledger.maySend(hash);
+  if (may !== "yes") throw may === "not agreed" ? new No(403, "not_allowed") : new No(502, "send_unsure"); // it went before, and that may have worked
+  // Its owner can point a wallet at another contract at any time, so look again.
+  if (op.initCode === "0x") await assertGenuine(op.sender, s);
+  try {
+    await rpc(s.sponsorUrl, "eth_sendUserOperation", [op, ENTRY_POINT]);
+  } catch (err) {
+    throw sendRefusal(err);
+  }
+  return { hash };
+}
+
+export async function status(body: unknown, s: Services): Promise<Status> {
+  const { hash, sender, nonce, block, until, ...rest } = (body ?? {}) as Record<keyof Sent, unknown>;
+  const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
+  if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
+    || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
+  if (!(await s.ledger.use(s.source, "looks", 1))) throw new No(429, "limit_source");
+  const { status: said, gwei } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
+  if (gwei !== undefined) await s.ledger.cost(hash, gwei);
+  return said;
+}
+
+const hashOf = (op: WireOperation): Hex =>
+  getUserOperationHash({
+    chainId: CHAIN_ID, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6",
+    userOperation: {
+      sender: op.sender, initCode: op.initCode, callData: op.callData, paymasterAndData: op.paymasterAndData, signature: op.signature,
+      nonce: big(op.nonce), callGasLimit: big(op.callGasLimit), verificationGasLimit: big(op.verificationGasLimit),
+      preVerificationGas: big(op.preVerificationGas), maxFeePerGas: big(op.maxFeePerGas), maxPriorityFeePerGas: big(op.maxPriorityFeePerGas),
+    },
+  });

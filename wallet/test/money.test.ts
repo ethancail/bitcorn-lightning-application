@@ -1,0 +1,173 @@
+// guards: money, consent-text
+// catches: a payment going out with a fee, amount or address other than the one shown, or going out twice
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Hex } from "viem";
+import { settle, submit, type Prepared, type Server } from "../src/account.ts";
+import { Failure } from "../src/failure.ts";
+import {
+  afterSending, approve, assertNewRef, figures, findSent, noteEnd, parseAmount, parseRecipient, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+} from "../src/money.ts";
+import { build, describe, type Action } from "../src/policy.ts";
+import type { Sent, Status } from "../src/protocol.ts";
+import { FAILURES, failureText } from "../src/words.ts";
+
+const BOB = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+const shown: Quote = { fee: 4_625_000n, net: 1_845_375_000n };
+
+test("the figures on screen are the ones in the operation", () => {
+  const pay: Action = { kind: "pay", recipient: BOB, amount: 1_850_000_000n, tradeRef: `0x${"00".repeat(32)}` };
+  const read = describe(build(pay, "0x1111111111111111111111111111111111111111"));
+  assert.ok(read.kind === "pay");
+  assert.deepEqual(figures(read, shown), { leaves: "1,850.00", receives: "1,845.375", fee: "4.625", rate: "0.25", to: BOB });
+  assert.equal(figures({ ...read, amount: 1_000_000n }, { fee: 2_500n, net: 997_500n }).fee, "0.0025"); // never "0.00"
+});
+
+const SENT: Sent = { hash: "0x01", sender: BOB, nonce: "0x5", block: "0x1", until: 0 };
+/** Runs approve() with the fee it will find each time it looks. */
+async function run(quotes: Quote[]) {
+  const steps: string[] = [];
+  const outcome = await approve(shown, {} as Prepared, {
+    quote: async () => quotes.shift()!,
+    sign: async () => { steps.push("signed"); return { op: {} as never, sent: SENT }; },
+    sending: async () => { steps.push("sending"); },
+    submit: async () => { steps.push("sent"); return "0x02" as Hex; },
+  }).then(() => "ok", (e: Failure) => e.code);
+  return [outcome, ...steps];
+}
+test("a fee that changed stops the payment: before signing, and after it", async () => {
+  const higher: Quote = { fee: 18_500_000n, net: 1_831_500_000n };
+  assert.deepEqual(await run([shown, shown]), ["ok", "signed", "sending", "sent"]);
+  assert.deepEqual(await run([higher]), ["fee_changed"]);
+  assert.deepEqual(await run([shown, higher]), ["fee_changed", "signed"]);
+});
+
+const memory = () => {
+  const kept = new Map<string, string>();
+  return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } as unknown as Storage;
+};
+const KEPT = "bitcorn-wallet-sent";
+const pay = (tradeRef: string, over: Partial<MoneyAction> = {}) => ({ kind: "pay", recipient: BOB, amount: 5n, tradeRef, ...over }) as MoneyAction;
+const asks = (tradeRef: string, over = {}) => ({ id: "r1", address: BOB, recipient: BOB, amount: "5", tradeRef: tradeRef as Hex, ...over }) as const;
+const EVE = "0x2222222222222222222222222222222222222222";
+test("one reference is one payment: a second tab can't take it, or erase the first one's record", async () => {
+  const store = memory();
+  const other = { ...SENT, hash: "0x02" as Hex };
+  // At once, the same reference in small letters and in capitals.
+  assert.deepEqual(await Promise.all([writeDown(store, pay("0xab"), SENT, null), writeDown(store, pay("0xAB"), other, null)]), [true, false]);
+  await noteEnd(store, other.hash, null);
+  assert.equal(findSent(store, asks("0xAB"))?.hash, SENT.hash);
+  await noteEnd(store, SENT.hash, "0x99");
+  assert.deepEqual([findSent(store, asks("0xab"))?.txHash, await writeDown(store, pay("0xab"), other, null)], ["0x99", false]);
+  // While another tab is at the list, this one waits its turn.
+  let leave = () => {};
+  const inside = navigator.locks.request(KEPT, () => new Promise<void>((done) => { leave = done; }));
+  const waiting = writeDown(store, pay("0xef"), other, null);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(findSent(store, asks("0xef")), undefined);
+  leave();
+  await inside;
+  assert.equal(await waiting, true);
+  // One that moved nothing, and can't any more, can be paid again.
+  assert.equal(await writeDown(store, pay("0xcd"), other, null), true);
+  await noteEnd(store, other.hash, "reverted");
+  assert.equal(await writeDown(store, pay("0xcd"), SENT, null), true);
+});
+
+// catches: a debt called paid because an earlier, different payment had the same reference
+test("only the same wallet, address and amount is the same payment; an empty reference is nobody's", async () => {
+  const store = memory();
+  await writeDown(store, pay("0xab"), SENT, null);
+  assert.equal(findSent(store, asks("0xab"))?.hash, SENT.hash);
+  for (const other of [{ address: EVE }, { recipient: EVE }, { amount: "49" }]) assert.equal(findSent(store, asks("0xab", other)), undefined);
+  assertNewRef(store, "0xcd");
+  assert.throws(() => assertNewRef(store, "0xAB"), { code: "reference_used" });
+  assert.throws(() => assertNewRef(store, `0x${"00".repeat(32)}`), { code: "no_reference" });
+});
+
+// catches: Safari posting the same request again on a reload, and the money being asked for, and sent, a second time
+test("the same request again is what already left, however it ended; a new request for the same send is a new one", async () => {
+  const send = { kind: "send", recipient: BOB, amount: 5n } as MoneyAction;
+  const asked = (id: string) => ({ id, address: BOB, recipient: BOB, amount: "5" }) as const;
+  for (const end of [null, "0x99", "reverted", "never_ran"] as const) {
+    const store = memory();
+    assert.equal(await writeDown(store, send, SENT, "r1"), true);
+    if (end) await noteEnd(store, SENT.hash, end);
+    assert.equal(findSent(store, asked("r1"))?.hash, SENT.hash, String(end));
+    assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, "r1"), false, String(end));
+    assert.equal(findSent(store, asked("r2")), undefined);
+    assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, "r2"), true);
+  }
+  // A payment that moved nothing answers only its own request. Asked for anew it can go, and then that is what the first one is told.
+  const store = memory();
+  await writeDown(store, pay("0xab"), SENT, "r1");
+  await noteEnd(store, SENT.hash, "reverted");
+  assert.deepEqual([findSent(store, asks("0xab"))?.ended, findSent(store, asks("0xab", { id: "r2" }))], ["reverted", undefined]);
+  await writeDown(store, pay("0xab"), { ...SENT, hash: "0x02" }, "r2");
+  assert.equal(findSent(store, asks("0xab"))?.hash, "0x02");
+});
+
+// catches: a send forgotten on a reload, or a payment nobody has settled dropped to make room, and then paid twice
+test("what left is remembered until the network settles it, sends included, however much comes after", async () => {
+  const store = memory();
+  const send = { kind: "send", recipient: BOB, amount: 5n } as MoneyAction;
+  assert.equal(await writeDown(store, pay("0xab"), SENT, null), true);
+  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, null), true);
+  const settled = Array.from({ length: 3000 }, (_, i) => ({ ...SENT, hash: `0xf${i}`, id: null, ref: `0xf${i}`, recipient: BOB, amount: "1", txHash: "0x99" }) as SentRecord);
+  store.setItem(KEPT, JSON.stringify([...JSON.parse(store.getItem(KEPT)!), ...settled]));
+  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x03" }, null), true);
+  assert.deepEqual(unsettled(store).map((r) => r.hash), ["0x01", "0x02", "0x03"]);
+  assert.ok(JSON.parse(store.getItem(KEPT)!).length < 3000);
+  await noteEnd(store, "0x02", "0x98");
+  assert.deepEqual(unsettled(store).map((r) => r.hash), ["0x01", "0x03"]);
+});
+
+test("after a send, nothing is said to have failed until the network's record says so", async () => {
+  const outcome = async (answer: Failure | null, state: Status | null) => {
+    const server = {
+      send: async () => { if (answer) throw answer; return { hash: "0x01" }; },
+      status: async () => { if (!state) throw new Failure("offline"); return state; },
+    } as unknown as Server;
+    return submit(server, {} as never, SENT, 0).then(() => "sent", (e: Failure) => afterSending(e).code);
+  };
+  const [ran, reverted]: Status[] = [true, false].map((success) => ({ state: "done", success, txHash: "0x99" }));
+  const [waiting, never]: Status[] = [{ state: "waiting", block: SENT.block }, { state: "never" }];
+  const unclear = [null, new Failure("send_unsure"), new Failure("sponsor_down"), new Failure("offline"), new Failure("bug")];
+  for (const answer of unclear) {
+    assert.deepEqual(await Promise.all([ran, reverted, never, waiting, null].map((s) => outcome(answer, s))), ["sent", "reverted", "never_ran", "unsure", "unsure"], answer?.code);
+  }
+  // Even a clear no gets one look: what ran may have been this very payment.
+  assert.deepEqual(await Promise.all([ran, waiting].map((s) => outcome(new Failure("would_fail"), s))), ["sent", "would_fail"]);
+});
+
+test("a mistyped address or amount is refused, not guessed at", () => {
+  assert.equal(parseRecipient(` ${BOB.toLowerCase()} `), BOB);
+  assert.equal(parseAmount("1,850.50"), 1_850_500_000n);
+  assert.throws(() => parseRecipient(BOB.replace("9bf6EB", "9bf6Eb")), Failure); // one letter's case
+  for (const bad of ["1,5", "1.2345678", "0", "-5", "1e6", ""]) assert.throws(() => parseAmount(bad), Failure, bad);
+});
+
+test("every failure says whether money left, and never says it didn't when it might have", () => {
+  for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) {
+    assert.match(failureText(code), /Nothing was sent( for this one)?\.|No money left your wallet\.|It moves no money\.|may have been sent\.|It went through once\./, code);
+  }
+  for (const code of ["unsure", "send_unsure"] as const) assert.match(failureText(code), /may have been sent\..*Don't pay again/, code);
+});
+
+// catches: a payment that ran a minute after it was agreed never being found, because only the first blocks are searched
+test("the network's record is searched to its end before anything is said", async () => {
+  const asked: Hex[] = [];
+  const server = { status: async ({ block }: Sent) => { asked.push(block); return block === "0x3" ? { state: "done", success: true, txHash: "0x99" } : { state: "waiting", block: `0x${Number(block) + 1}` }; } } as unknown as Server;
+  assert.equal(await settle(server, SENT, 0), "0x99");
+  assert.deepEqual(asked, ["0x1", "0x2", "0x3"]);
+  // A node that was behind said "nothing" of a block it didn't have yet. Before "never" is believed, all of it is searched again.
+  let late = false;
+  const behind = { status: async ({ block }: Sent) => {
+    if (block === "0x1") return late ? { state: "done", success: true, txHash: "0x99" } : { state: "waiting", block: "0x2" };
+    late = true;
+    return { state: "never" };
+  } } as unknown as Server;
+  assert.equal(await settle(behind, SENT, 0), "0x99");
+  const never = { status: async ({ block }: Sent) => (block === "0x1" ? { state: "waiting", block: "0x2" } : { state: "never" }) } as unknown as Server;
+  await assert.rejects(settle(never, SENT, 0), { code: "never_ran" });
+});

@@ -37,6 +37,76 @@
       "reason": "app/api overrides @grpc/grpc-js to 1.14.7 because its parent pins the vulnerable 1.14.3 exactly (lightning@11.1.0), and ln-service's fixed releases (59+) require Node 22.",
       "advisory": "GHSA-5375-pq7m-f5r2, GHSA-99f4-grh7-6pcq, GHSA-m9gg-hp2v-232j, GHSA-f596-whhp-79r4",
       "date": "2026-11-18"
+    },
+    {
+      "name": "viem",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins viem 2.57.20: the one package that runs in the wallet window and its server.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "esbuild",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins esbuild 0.28.2 to build the window's files. Build only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "wrangler",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins wrangler 3.114.17 to publish the wallet's Worker and to run it in tests. Build and test only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "typescript",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins typescript 5.9.3 for type checks. Build and test only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "playwright-core",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins playwright-core 1.64.0 for the browser checks. Test only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "@types/node",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins @types/node 24.19.4 for type checks. Build and test only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
+    },
+    {
+      "name": "@cloudflare/workers-types",
+      "kind": "new-dependency",
+      "reason": "wallet/ pins @cloudflare/workers-types 4.20260702.1 for type checks. Build and test only.",
+      "ethan": {
+        "words": "6 recs",
+        "date": "2026-12-23",
+        "record": "bitcorn-orchestrator REGISTER.md, 2026-12-23 21:53 CT; the list and versions: reports/bitcorn-wallet.md section 5, decision 5"
+      }
     }
   ]
 }

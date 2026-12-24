@@ -1,0 +1,54 @@
+# The BitCorn wallet window and its server. Its own Worker: it shares nothing with
+# cloudflare-worker/. Only Ethan publishes it.
+#
+# With no --env it goes to a TEST name, never to the real address, because a passkey made
+# at wallet.bitcornlightning.com belongs to that name for good. The real one needs
+# `--env production`.
+name = "bitcorn-wallet-test"
+main = "server/index.ts"
+compatibility_date = "2025-07-01"
+workers_dev = true
+preview_urls = false
+
+[build]
+command = "node build.ts"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+# Every file goes through server/index.ts, so every file gets its headers.
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[durable_objects.bindings]]
+name = "SANCTIONS"
+class_name = "Sanctions"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ledger", "Sanctions"]
+
+# OFAC's list, every 6 hours.
+[triggers]
+crons = ["17 */6 * * *"]
+
+[env.production]
+name = "bitcorn-wallet"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "wallet.bitcornlightning.com", custom_domain = true }]
+
+[[env.production.durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+
+[[env.production.durable_objects.bindings]]
+name = "SANCTIONS"
+class_name = "Sanctions"
+
+# Secrets, set by Ethan, never written here:
+#   SPONSOR_URL  Coinbase's paymaster address for this build's network. Holds an API key.
+#   RPC_URL      optional; a Base node address. Unset: Base's public one.

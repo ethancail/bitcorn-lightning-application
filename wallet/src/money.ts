@@ -1,0 +1,168 @@
+// Paying and sending: the figures a member agrees to, and the steps between their tap and
+// the network.
+import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Address, type Hex } from "viem";
+import type { Client, Prepared } from "./account.ts";
+import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
+import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
+import { canReceive, type Action } from "./policy.ts";
+import type { Sent, WireOperation } from "./protocol.ts";
+
+export type MoneyAction = Extract<Action, { kind: "pay" | "send" }>;
+export interface Quote { fee: bigint; net: bigint }
+
+/** Exact to the last digit: never rounded, so a small fee can't look free. */
+export function formatUsdc(units: bigint): string {
+  const [whole, part = ""] = formatUnits(units, 6).split(".");
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ",")}.${part.padEnd(2, "0")}`;
+}
+
+/** What the screen says, worked out from the action read back from the operation itself. */
+export function figures(action: MoneyAction, quote: Quote) {
+  return {
+    leaves: formatUsdc(action.amount), receives: formatUsdc(quote.net), fee: formatUsdc(quote.fee),
+    rate: formatUnits((quote.fee * 1_000_000n) / action.amount, 4).replace(/(\.\d\d)\d+$/, "$1"),
+    to: getAddress(action.recipient),
+  };
+}
+
+export async function readQuote(client: Client, action: MoneyAction): Promise<Quote> {
+  if (action.kind === "send") return { fee: 0n, net: action.amount };
+  try {
+    const [fee, net] = await client.readContract({ address: ROUTER, abi: routerAbi, functionName: "quoteFee", args: [action.amount] });
+    if (fee + net !== action.amount) throw new Error("the fee and the rest don't add up");
+    return { fee, net };
+  } catch (err) {
+    throw new Failure("fee_unknown", { cause: err });
+  }
+}
+
+export const readBalance = (client: Client, address: Address): Promise<bigint> =>
+  client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [address] });
+
+/** The reasons a payment can't work that we can name now, before anyone is asked to approve it. */
+export async function assertPossible(client: Client, from: Address, action: MoneyAction): Promise<void> {
+  if (!canReceive(action.recipient, from)) throw new Failure("cannot_receive");
+  if ((await readBalance(client, from)) < action.amount) throw new Failure("too_little_usdc");
+  if (action.kind !== "pay") return;
+  const read = (functionName: "maxTxAmount" | "dailyVolumeCap" | "currentWindowVolume") =>
+    // The test network's router is an older one without these. No answer means no limit to warn about: the network still decides.
+    client.readContract({ address: ROUTER, abi: routerAbi, functionName }).catch(() => null);
+  const [paused, most, daily, used] = await Promise.all([
+    client.readContract({ address: ROUTER, abi: routerAbi, functionName: "paused" }), read("maxTxAmount"), read("dailyVolumeCap"), read("currentWindowVolume"),
+  ]);
+  if (paused) throw new Failure("router_paused");
+  if (most !== null && action.amount > most) throw new Failure("over_payment_cap");
+  if (daily !== null && used !== null && used + action.amount > daily) throw new Failure("over_daily_cap");
+}
+
+/**
+ * From the member's tap to the network. The router has no "at most this fee" setting, so
+ * the fee is read again right before signing, and once more after it: a signed payment
+ * whose fee moved is thrown away here, unsent.
+ */
+export async function approve(
+  shown: Quote, prepared: Prepared,
+  steps: {
+    quote(): Promise<Quote>;
+    sign(p: Prepared): Promise<{ op: WireOperation; sent: Sent }>;
+    /** Called only once nothing stands between the payment and the network. What it throws stops the payment, unsent. */
+    sending(sent: Sent): Promise<void>;
+    submit(op: WireOperation, sent: Sent): Promise<Hex>;
+  },
+): Promise<{ txHash: Hex; userOpHash: Hex }> {
+  const unchanged = async () => {
+    const now = await steps.quote();
+    if (now.fee !== shown.fee || now.net !== shown.net) throw new Failure("fee_changed");
+  };
+  await unchanged();
+  const { op, sent } = await steps.sign(prepared);
+  await unchanged();
+  await steps.sending(sent);
+  return { txHash: await steps.submit(op, sent), userOpHash: sent.hash };
+}
+
+// ── What a member types ────────────────────────────────────────────────────
+export function parseRecipient(typed: string): Address {
+  const text = typed.trim();
+  if (!isAddress(text, { strict: false })) throw new Failure("not_an_address");
+  // Capital letters in an address are a check against typing mistakes.
+  if (typed.trim() !== typed.trim().toLowerCase() && !isAddress(text)) throw new Failure("address_typo");
+  return getAddress(text);
+}
+export function parseAmount(typed: string): bigint {
+  const text = typed.trim().replace(/^\$/, "");
+  // Commas only where thousands go: "1,5" is not 15.
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,6})?$/.test(text)) throw new Failure("not_an_amount");
+  const units = parseUnits(text.replaceAll(",", ""), 6);
+  if (units === 0n) throw new Failure("not_an_amount");
+  return units;
+}
+
+// ── What already left from here ────────────────────────────────────────────
+// Written down right before it goes, so it can be found again after a reload, a closed tab or a node page that is gone.
+// Every tab of this browser shares the list, so it is only ever changed by one of them at a time.
+const SENT_KEY = "bitcorn-wallet-sent";
+/** How many settled ones are remembered, so that one asked for again is answered and not paid again. */
+const REMEMBER = 2000;
+/** It ran out, or the network turned it down: it left, moved nothing, and can't any more. */
+export type Ended = "reverted" | "never_ran";
+export const isEnded = (code: string): code is Ended => code === "reverted" || code === "never_ran";
+/**
+ * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
+ * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
+ */
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended }
+/** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
+export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex }
+
+const sentRecords = (store: Storage): SentRecord[] => {
+  try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
+};
+const change = (store: Storage, how: (all: SentRecord[]) => SentRecord[]): Promise<void> =>
+  navigator.locks.request(SENT_KEY, () => {
+    const all = how(sentRecords(store));
+    // Room is made by forgetting old ones the network has settled. One it hasn't is never forgotten.
+    store.setItem(SENT_KEY, JSON.stringify(all.filter((r, i) => isOpen(r) || i >= all.length - REMEMBER)));
+  });
+const isOpen = (r: SentRecord) => !r.txHash && !r.ended;
+/** The same reference, in whatever case it is written. One that moved nothing has given its reference back. */
+const withRef = (all: SentRecord[], ref: string) => all.find((r) => r.ref === ref.toLowerCase() && !r.ended);
+/** What already left for this: the same wallet, address, amount and reference, and either the very same request or, for a payment, any that didn't end in nothing. */
+function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: Asked): SentRecord | undefined {
+  const same = all.filter((r) => isAddressEqual(r.sender, address) && isAddressEqual(r.recipient, recipient) && r.amount === amount
+    && r.ref === (tradeRef?.toLowerCase() ?? null) && (r.id === id || (r.ref !== null && !r.ended)));
+  return same.find((r) => !r.ended) ?? same.at(-1);
+}
+
+/** Left, and nobody has said how it ended. */
+export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
+/** This very payment or send. Never by the reference, or the request, alone. */
+export const findSent = (store: Storage, asked: Asked): SentRecord | undefined => match(sentRecords(store), asked);
+/** A new payment needs a reference of its own: not an empty one, and none that another payment from here has. */
+export function assertNewRef(store: Storage, ref: Hex): void {
+  if (BigInt(ref) === 0n) throw new Failure("no_reference");
+  if (withRef(sentRecords(store), ref)) throw new Failure("reference_used");
+}
+/** Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference, and nothing is changed. */
+export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
+  const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
+  const { recipient } = action;
+  const amount = String(action.amount);
+  let mine = false;
+  await change(store, (all) => {
+    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
+    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;
+  });
+  return mine;
+}
+/** The newest from this wallet that the network confirmed. */
+export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && isAddressEqual(r.sender, wallet)).at(-1);
+/** How it ended: in this transaction, or in nothing. Null: it was turned away and never left, so it is forgotten. Only this very operation's record is touched. */
+export const noteEnd = (store: Storage, hash: Hex, end: Hex | Ended | null): Promise<void> =>
+  change(store, (all) => (end ? all.map((r) => (r.hash === hash ? { ...r, ...(isEnded(end) ? { ended: end } : { txHash: end }) } : r)) : all.filter((r) => r.hash !== hash)));
+
+/** After "sending", only an answer that settles it means no money moved. Anything else is "we don't know". */
+export function afterSending(err: unknown): Failure {
+  const f = asFailure(err);
+  return isEnded(f.code) || wasTurnedAway(f) ? f : new Failure("unsure", { cause: err });
+}

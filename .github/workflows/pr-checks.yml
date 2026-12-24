@@ -554,6 +554,23 @@ jobs:
             echo "If you fixed some, lower MAX_FAILURES in this workflow to lock the gain in."
           fi
 
+      # wallet/ is a second Worker with a page of its own, not published yet. Steps here and not a job, because the
+      # ruleset pins job names. Its browser and chain checks (wallet/checks/) stay out of CI: they need real browsers and Foundry.
+      # app/api is installed for its viem: the wallet is tested against the app's own link message (wallet/local/siwe.ts).
+      # No install scripts: nothing here needs one.
+      - name: Wallet — install
+        run: |
+          npm ci --ignore-scripts --prefix app/api
+          npm ci --ignore-scripts --prefix wallet
+
+      - name: Wallet — typecheck
+        working-directory: wallet
+        run: npm run typecheck
+
+      - name: Wallet — tests
+        working-directory: wallet
+        run: npm test
+
   # ─────────────────────────────────────────────────────────────────────
   # ASSERTIONS — pure git/YAML. No toolchain, so these are unaffected by
   # whichever tree the PR is based on.
