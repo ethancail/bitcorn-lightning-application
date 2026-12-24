@@ -41,7 +41,8 @@ import {
   PENDING_CHANGED_EVENT,
   type PendingEntry,
 } from "../pendingStore";
-import { basescanBlockUrl, basescanTxUrl, USDC_ADDRESS_BY_CHAIN } from "../contract";
+import { forgetListed, tryToLookFor, unclearTries } from "../unclearTries";
+import { basescanBlockUrl, basescanTxUrl, formatUsdcExact, USDC_ADDRESS_BY_CHAIN } from "../contract";
 import { viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import { classifyRevertOnChain } from "../revertClassifier";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -116,6 +117,11 @@ export default function SettlementHistoryList({
       );
       const { removed } = reconcileAgainstSettled(memberPubkey, settledSet);
       if (removed > 0) refreshPending();
+      // A payment that may have gone is in the list: it did.
+      forgetListed(
+        memberPubkey,
+        new Set(resp.settlements.filter((r) => r.direction === "sent").map((r) => r.trade_ref)),
+      );
     } catch (err) {
       const e = err as { detail?: string; message?: string };
       const detail = e.detail ?? e.message;
@@ -230,7 +236,9 @@ export default function SettlementHistoryList({
   const rows = view.kind === "loaded" ? view.rows : [];
   const refreshError = view.kind === "loaded" ? view.error : view.kind === "error" ? view : undefined;
   const totalRows = sortedPending.length + rows.length;
-  if (totalRows === 0 && !refreshError) {
+  // One that may have gone (unclearTries.ts): "No settlements yet" would deny it.
+  const maybeGone = tryToLookFor(unclearTries(memberPubkey), null);
+  if (totalRows === 0 && !refreshError && !maybeGone) {
     // Truly empty: no confirmed settlements AND no Pending entries.
     // Rendered here (rather than the parent) so a Pending row submitted
     // while the list is otherwise empty still shows — and so the list
@@ -251,6 +259,12 @@ export default function SettlementHistoryList({
         <div className="stablecoin-submit-hint" style={{ marginBottom: 8 }}>
           Couldn't refresh settlement history; showing what was last loaded.
           {refreshError.detail ? <span className="sub-error-detail"> ({refreshError.detail})</span> : null}
+        </div>
+      )}
+      {maybeGone && (
+        <div className="stablecoin-submit-hint" style={{ marginBottom: 8 }}>
+          A try to send {formatUsdcExact(BigInt(maybeGone.units))} USDC to {truncate(maybeGone.recipient)} may
+          have gone. If it did, it will show here.
         </div>
       )}
       <ul className="stablecoin-history-list">

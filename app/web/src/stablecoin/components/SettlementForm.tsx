@@ -23,8 +23,8 @@
 // confirm modal, or WalletConnect's mobile-deeplink/QR flow) — we do not
 // wrap or interstitial.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { keccak256, toBytes, type Hex } from "viem";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import FeeDisplay from "./FeeDisplay";
@@ -36,9 +36,10 @@ import {
   USDC_ADDRESS_BY_CHAIN,
   formatUsdc,
   formatUsdcExact,
+  parseUsdcAmount,
 } from "../contract";
 import { feePreviewSplit, feePreviewUnits, isFeeRateKnown } from "../feePreview";
-import { validateSettlementSubmit } from "../submitGuard";
+import { shortAddress, validateSettlementSubmit } from "../submitGuard";
 import { isRailGated } from "../railAccess";
 import type { SubscriptionStatus } from "../../api/client";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -67,6 +68,15 @@ import {
   getPendingEntries,
   PENDING_CHANGED_EVENT,
 } from "../pendingStore";
+import {
+  aboutThisTry,
+  refFor,
+  stoppedWaiting,
+  tryAsked,
+  tryEnded,
+  tryToLookFor,
+  unclearTries,
+} from "../unclearTries";
 import { stablecoinApi, type ContractStateResponse, type OnrampAsset, type SyncCursorResponse } from "../client";
 
 type FormStep =
@@ -91,26 +101,12 @@ type FormStep =
    *  list, with now-misleading copy). */
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
   | { kind: "error"; message: string; buy?: OnrampAsset }
-  /** The page stopped waiting on the wallet (Cancel or the time limit). */
-  | { kind: "notice"; message: string }
+  /** The page stopped waiting on the wallet (Cancel or the time limit), or the
+   *  wallet's error doesn't say whether the payment went. */
+  | { kind: "notice"; message: string; mayBeSent: boolean }
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
-
-const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
-
-/**
- * Compute the bytes32 trade reference for the settle() call.
- *
- * Spec §8.4 #3 prescribes: free-text input → keccak256 → bytes32. Empty
- * input maps to the zero bytes32 (the contract accepts this as a sentinel
- * "no reference").
- */
-function computeTradeRef(input: string): Hex {
-  const trimmed = input.trim();
-  if (!trimmed) return ZERO_BYTES32;
-  return keccak256(toBytes(trimmed));
-}
 
 export default function SettlementForm({
   contractState,
@@ -308,7 +304,8 @@ export default function SettlementForm({
       // function. The guard's hasPublicClient check already proved it non-null,
       // which is why this is an assertion rather than another branch.
       const client = publicClient!;
-      const tradeRef = computeTradeRef(reference);
+      const payment = { recipient: recipientAddress, amountUnits, note: reference };
+      const tradeRef = refFor(memberPubkey, payment);
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -445,6 +442,8 @@ export default function SettlementForm({
                 rpc_url: null,
                 status: "submitted",
               }),
+            onPaymentAsked: () => tryAsked(memberPubkey, tradeRef, payment),
+            onPaymentEnd: (end) => tryEnded(memberPubkey, tradeRef, end),
             onProgress: (progress) => setStep(progress),
           },
         );
@@ -463,7 +462,7 @@ export default function SettlementForm({
             setStep({ kind: "error", message: outcome.message, buy: outcome.buy });
             return;
           case "abandoned":
-            setStep({ kind: "notice", message: outcome.message });
+            setStep({ kind: "notice", message: outcome.message, mayBeSent: outcome.mayBeSent });
             return;
           case "submitted":
             setStep({ kind: "submitted", txHash: outcome.txHash });
@@ -484,10 +483,14 @@ export default function SettlementForm({
           });
           return;
         }
+        // Everything thrown here ended before the payment, or with the wallet's
+        // own no (settleFlow.ts rule 6).
         const e = err as { shortMessage?: string; message?: string };
-        const message =
-          plainWalletError(err, walletName) ?? e.shortMessage ?? e.message ?? "Settlement failed";
-        setStep({ kind: "error", message });
+        const why =
+          plainWalletError(err, walletName) ?? e.shortMessage ?? e.message ?? "Something went wrong";
+        setStep({ kind: "error", message: `${why.replace(/([^.!?])$/, "$1.")} No USDC was sent.` });
+      } finally {
+        stoppedWaiting();
       }
     },
     [
@@ -579,6 +582,17 @@ export default function SettlementForm({
     }
     onClose();
   }, [onClose]);
+
+  // Payments that may have gone (unclearTries.ts), read again when one changes.
+  const [, readAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    window.addEventListener(PENDING_CHANGED_EVENT, readAgain);
+    return () => window.removeEventListener(PENDING_CHANGED_EVENT, readAgain);
+  }, []);
+  const unclear = unclearTries(memberPubkey);
+  const earlierTry = tryToLookFor(unclear, { recipient, amountUnits: parseUsdcAmount(amount) });
+  /** While one may have gone, no sentence here may say that nothing was sent. */
+  const say = (message: string) => (unclear.length > 0 ? aboutThisTry(message) : message);
 
   // ─── Render ──────────────────────────────────────────────────────────
 
@@ -695,7 +709,8 @@ export default function SettlementForm({
           maxLength={120}
         />
         <span className="stablecoin-field-hint">
-          Free-text — hashed via keccak256 and stored as a bytes32 on-chain.
+          Your words don't go on the chain, only a code made from them. Each payment gets a code of
+          its own, even when the words are the same.
         </span>
       </label>
       {feeRateKnown ? (
@@ -718,14 +733,14 @@ export default function SettlementForm({
       {step.kind === "validation_error" && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
-          <div className="sub-alert-body">{step.message}</div>
+          <div className="sub-alert-body">{say(step.message)}</div>
         </div>
       )}
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
           <div className="sub-alert-body">
-            <SupportText message={step.message} />
+            <SupportText message={say(step.message)} />
             {step.buy && (
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="btn btn-outline btn-sm" onClick={() => goToBuy(step.buy!)}>
@@ -739,7 +754,17 @@ export default function SettlementForm({
       {step.kind === "notice" && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
-          <div className="sub-alert-body">{step.message}</div>
+          <div className="sub-alert-body">{say(step.message)}</div>
+        </div>
+      )}
+      {earlierTry && !(step.kind === "notice" && step.mayBeSent) && (
+        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
+          <span className="sub-alert-icon" aria-hidden>⚠</span>
+          <div className="sub-alert-body">
+            An earlier try to send {formatUsdcExact(BigInt(earlierTry.units))} USDC to{" "}
+            {shortAddress(earlierTry.recipient)} ({new Date(earlierTry.asked_at).toLocaleString()}) may have
+            gone. Check your history below before you send again.
+          </div>
         </div>
       )}
       {step.kind === "wrong_chain" && (
@@ -771,8 +796,9 @@ export default function SettlementForm({
             <strong>{walletName} may ask to upgrade your account first.</strong>
             <div style={{ marginTop: 4 }}>
               It may call this a "smart account". It lets you approve and pay with one confirmation
-              instead of two. Your address stays the same and your USDC stays in it. Nothing is sent
-              until you confirm in your wallet.
+              instead of two. Your address stays the same and your USDC stays in it.{" "}
+              {unclear.length > 0 ? "This try sends nothing" : "Nothing is sent"} until you confirm in
+              your wallet.
             </div>
             <div className="stablecoin-actions" style={{ marginTop: 8 }}>
               <button

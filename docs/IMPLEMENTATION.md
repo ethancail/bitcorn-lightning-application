@@ -136,8 +136,10 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/contract.ts` | SettlementRouter + USDC bindings; BaseScan URL helpers (router address resolved at runtime) |
 | `app/web/src/stablecoin/client.ts` | Rail HTTP client extensions (`/api/stablecoin/*`) |
 | `app/web/src/stablecoin/pendingStore.ts` | Pending-settlement localStorage adapter (frontend-only Pending state) |
-| `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs |
-| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, the sanctions check and funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded |
+| `app/web/src/stablecoin/submitGuard.ts` | The send form's pre-flight guard: entitlement, the connected account is the linked wallet, inputs (an address whose capitals don't fit is refused, `address.ts`) |
+| `app/web/src/stablecoin/settleFlow.ts` | The send path as a runner over injected wallet/RPC calls: one run at a time, the sanctions check and funds read before any wallet prompt, no settle whose estimate reverts, Cancel and a time limit on each wallet prompt, a late settle hash still recorded, and an unclear wallet error never reported as unsent |
+| `app/web/src/stablecoin/tradeRef.ts` | `settle()`'s reference: new for every payment. With a note, its first half is the start of the note's keccak256 |
+| `app/web/src/stablecoin/unclearTries.ts` | Payments that may have gone (localStorage): a second try keeps the first one's reference, and the page says nothing was sent only of the try at hand |
 | `app/web/src/stablecoin/settleBatch.ts` | "Approve and pay" as one wallet request (EIP-5792): the exact calls, whether the wallet can do it, which wallet errors allow the two-step flow, and the settle's real hash |
 | `app/web/src/stablecoin/walletPrompt.ts` | Waiting on a wallet prompt (Cancel, 15 s hint, 2-minute limit) and wallet errors in plain words (4001, -32002) |
 | `app/web/src/stablecoin/sanctionsCopy.ts` | The three sanctions refusals, word for word as approved; `components/SupportText.tsx` links their "Contact support" |
