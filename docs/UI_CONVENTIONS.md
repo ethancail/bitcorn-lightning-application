@@ -193,7 +193,7 @@ Both have independent `<Routes>` + `navItems` arrays. Changes to one shell must 
 
 ### Clipboard
 
-`navigator.clipboard.writeText()` silently fails on plain HTTP (Tailscale IPs). Every copy-to-clipboard action must include a `document.execCommand('copy')` fallback with a temporary textarea. Pattern in `Payments.tsx`, `CoinbaseCard.tsx`.
+`navigator.clipboard.writeText()` silently fails on plain HTTP (Tailscale IPs). Copy with `copyText` (`components/copyText.ts`): it falls back to `document.execCommand('copy')` and resolves true only when the text was copied. Show "Copied" only on true.
 
 ### Async decodePaymentRequest
 

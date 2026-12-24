@@ -7,6 +7,7 @@ import { rateNote } from "../api/rate";
 import type { ExchangeRate, SwapLimits } from "../api/client";
 import type { SwapRequest, SwapQuoteResponse, MemberLiquidityStatusResponse, SwapReceipt } from "../api/client";
 import ErrorState from "../components/ErrorState";
+import { copyText } from "../components/copyText";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityRoomWord } from "../components/capacityTone";
@@ -163,24 +164,6 @@ function formatDate(epoch: number): string {
   if (!epoch) return "—";
   const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function copyToClipboard(text: string) {
-  try {
-    navigator.clipboard.writeText(text).catch(fallback);
-  } catch {
-    fallback();
-  }
-  function fallback() {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-  }
 }
 
 export default function WithdrawBitcoin() {
@@ -403,9 +386,11 @@ export default function WithdrawBitcoin() {
 
   function handleCopy() {
     if (!address) return;
-    copyToClipboard(address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(address).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   }
 
   function handleNewAddress() {

@@ -18,27 +18,9 @@ import { summarizePayInvoice } from "../components/actionConfirm/confirmAction";
 import { rateNote } from "../api/rate";
 import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
+import { copyText } from "../components/copyText";
 
 type Tab = "request" | "pay";
-
-/** Copy text to clipboard with HTTP fallback (navigator.clipboard requires HTTPS). */
-function copyToClipboard(text: string): void {
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
-  } else {
-    fallbackCopy(text);
-  }
-}
-function fallbackCopy(text: string): void {
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand("copy");
-  document.body.removeChild(ta);
-}
 
 export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
@@ -270,9 +252,11 @@ function RequestPaymentForm({
 
   const handleCopy = () => {
     if (!invoice) return;
-    copyToClipboard(invoice.payment_request);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(invoice.payment_request).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
 
   const handleReset = () => {
@@ -841,9 +825,11 @@ function PaymentDetail({
 
   const handleCopy = () => {
     if (!p.payment_request) return;
-    copyToClipboard(p.payment_request);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(p.payment_request).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
 
   const handleDelete = async () => {
