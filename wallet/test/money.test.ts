@@ -53,6 +53,15 @@ test("one reference is one payment: a second tab can't take it, or erase the fir
   assert.equal(findSent(store, "0xAB")?.hash, SENT.hash);
   await noteEnd(store, SENT.hash, "0x99");
   assert.deepEqual([findSent(store, "0xab")?.txHash, await claimRef(store, "0xab", other)], ["0x99", false]);
+  // While another tab is at the list, this one waits its turn.
+  let leave = () => {};
+  const inside = navigator.locks.request("bitcorn-wallet-sent", () => new Promise<void>((done) => { leave = done; }));
+  const waiting = claimRef(store, "0xef", other);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(findSent(store, "0xef"), undefined);
+  leave();
+  await inside;
+  assert.equal(await waiting, true);
   // One that moved nothing, and can't any more, can be paid again.
   assert.equal(await claimRef(store, "0xcd", other), true);
   await noteEnd(store, other.hash, null);
