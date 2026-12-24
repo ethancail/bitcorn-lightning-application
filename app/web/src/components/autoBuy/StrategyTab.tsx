@@ -411,6 +411,8 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
     );
   }
   const cfg = status.config;
+  const hasKey = cfg.provider === "kraken" ? !!status.kraken_credentials : !!status.credentials;
+  const nextBuy = nextBuyLine(model, status.entitlement, hasKey ? null : exchangeName(cfg.provider));
 
   return (
     <div>
@@ -437,8 +439,8 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
 
       {/* powerlaw-dca: the next-buy line, worded from the served model
           (Ethan's ruling, copy follow-up item 4). DRAFT copy (R25). */}
-      {nextBuyLine(model, status?.entitlement) && (
-        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model, status?.entitlement)}</p>
+      {nextBuy && (
+        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuy}</p>
       )}
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
