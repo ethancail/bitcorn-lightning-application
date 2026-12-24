@@ -59,6 +59,8 @@ export const T = {
   tryNewTitle: "Try your new passkey", tryNew: "Unlock with it once, so we know it works before anything else is turned off.",
   approveOldTitle: "Now approve it", approveOldButton: "Approve",
   approveOld: "Use the passkey you still have. This turns on the new one. It moves no money.",
+  /** Only when the keys changed between "Create a new passkey" and here. */
+  changedNow: (on: number, off: number) => `While you were doing this, ${count(on, "key")} came on this wallet and ${count(off, "key")} went off. If that wasn't you, someone else may be using this wallet right now.`,
   recovering: "Turning on your new passkey…", recoveredTitle: "You're back in",
   recovered: (off: number) => `Your new passkey works. ${off === 0 ? "No old passkey was turned off." : off === 1 ? "1 old passkey was turned off and doesn't open this wallet any more." : `${off} old passkeys were turned off and don't open this wallet any more.`}`,
   keysLabel: "What opens this wallet",

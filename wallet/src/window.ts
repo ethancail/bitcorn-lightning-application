@@ -298,17 +298,19 @@ function recover(asker: Asker, goBack: () => void, right: (w: Wallet) => Wallet,
 
 /**
  * A new passkey on, and every other one off, in one step. The key the member still has, words or passkey, approves it.
- * What is said afterwards comes from the chain, not from what was asked for.
+ * What is said afterwards: how many passkeys the operation that ran took off, once the chain shows they are gone, and what it shows is left.
  */
 async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<void> {
   const how = by.signer.type === "webAuthn" ? "passkey" : "words";
-  const owners = (await readOwners(client, by.address)) ?? [];
-  const off = countKeys(toRemove(owners, by), by.address);
+  /** The keys the member was last told about, here. */
+  let told = (await readOwners(client, by.address)) ?? [];
+  /** How many passkeys the newest operation takes off. */
+  let off = 0;
   const what = (now: KeyOnWallet[]) => {
     const { passkeys, other } = countKeys(toRemove(now, by), by.address);
     return [p(T.turnsOff(how, passkeys, other, by.way === "device")), p(T.stays(how, by.way === "words" && countKeys(now, by.address).starter))];
   };
-  show(T.replaceTitle, ...what(owners), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
+  show(T.replaceTitle, ...what(told), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
     const passkey = await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []);
     show(T.tryNewTitle, p(T.tryNew), button("try-passkey", T.tryButton, async () => {
       await prove(passkey);
@@ -324,14 +326,19 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
       const removed = toRemove(owners, by);
       const prepared = await prepare(client, server, by, { kind: "recover", passkey: passkey.publicKey, removed });
       const go = async () => {
+        off = countKeys(removed, by.address).passkeys;
         const { op, sent } = await sign(client, prepared);
         busy(T.recovering);
         await send(op, sent);
         await done(passkey);
       };
-      if (how === "words") return await go();
-      show(T.approveOldTitle, p(T.approveOld), ...what(owners),
+      const now = keyChanges(told.map((o) => o.owner), owners.map((o) => o.owner));
+      const changed = now.on + now.off > 0;
+      // The 12 words approve it by themselves, unless what the member was told isn't true any more.
+      if (how === "words" && !changed) return await go();
+      show(T.approveOldTitle, changed && el("p", { class: "problem", role: "alert" }, T.changedNow(now.on, now.off)), how === "passkey" && p(T.approveOld), ...what(owners),
         button("approve", T.approveOldButton, go, { slow: true, onFailure: (f) => failed(f, passkey) }), cancel(asker));
+      told = owners;
     } catch (err) {
       failed(asFailure(err), passkey);
     }
@@ -352,7 +359,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     // The one to go on with is one this device has. The keys aren't noted as seen: the next opening asks the member about them once.
     const wallet: Wallet = passkey.away && how === "passkey" ? by : { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered(off.passkeys)), keysOf(owners, wallet), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
   }
 }
 
