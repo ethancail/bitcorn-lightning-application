@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.53"
+version: "1.18.54"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  You can buy USDC, or a little ETH for network fees, right from the Stablecoin page: Coinbase opens with your linked wallet already filled in. When your wallet supports it, a stablecoin payment now needs only one confirmation instead of two. Payments are also checked against the US sanctions list before your wallet is asked to send anything.
+  Buying through Coinbase is steadier: it no longer hangs, and it tells you in plain words when something goes wrong and what to do. Auto-Buy now pauses and tells you if one of its limits is set wrong, instead of treating it as no limit. If BitCorn's treasury is briefly offline, the app says to try again instead of to contact support. Contacts tells you when a sync fails, and your membership page now says exactly what membership includes.
