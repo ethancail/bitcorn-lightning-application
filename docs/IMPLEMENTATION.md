@@ -22,6 +22,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/swaps/effectiveLimits.ts` | Pure: the stricter of env limits and loopd's terms, per direction (used by the advisor and `swapLimits.ts`) |
 | `src/swaps/swapLimits.ts` | `GET /api/swaps/limits`: effective limits, daily remaining, Withdraw's `available_now_sats` and `always_stays` (what a withdrawal never takes, with its parts), Top Up's on-chain rule (`loopInOnchainRule`) |
 | `src/swaps/swapReceipt.ts` | Pure: a completed swap's fee receipt (`receipt` on `GET /api/swaps/:id`) from the poller's stored loopd costs; no migration |
+| `src/swaps/treasuryLoopOutGuards.ts` | The limits on every treasury Loop Out, manual and automatic (loss cap, floor, 50%, one running swap per channel, daily amount), and the lock that starts one at a time. Shown by both quotes, enforced in `initiateSwap` and `executeLoopOut` |
 | `src/swaps/loopCallError.ts` | `LoopCallError`: thrown only at swapService's Loop Out loop-provider calls (quote, fresh quote, LoopOut); `message` is the raw daemon text. The member Loop Out handlers answer it 502 `loop_failed` with `LOOP_FAILED_SENTENCE`; the admin routes see the raw text, as before |
 | `src/swaps/loopOutUnavailable.ts` | Pure: the member Loop Out routes' `loop_unavailable` sentence, `loopAlertFor`'s `loop_out` copy built from a `lightning/loop.ts` daemon check |
 | `src/swaps/memberFailureReason.ts` | Pure: the one known set of `failure_reason` values; on a member node a loop-out row's value, and its daemon-text event fields, pass if known, else `loop_failed`; `swap_initiated.server_message` is omitted |
@@ -59,7 +60,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/base/workerClient.ts` | Typed client for the Worker's `/base/*` endpoints |
 | `src/base/staleness.ts` | Pure staleness-signal derivation from sync-loop timestamps |
 | `cloudflare-worker/src/index.ts` | Cloudflare Worker thin router (Onramp, prices, valuation, treasury-info, `/base/*` — full endpoint list in its header comment) |
-| `cloudflare-worker/src/handlers/base.ts` | Worker BASE proxy: public `/base/contract-info` + allowlisted payment-scope reads |
+| `cloudflare-worker/src/handlers/base.ts` | Worker BASE proxy: public `/base/contract-info` + allowlisted full-scope reads |
 | `cloudflare-worker/src/lib/baseRpc.ts` | Forwards allowlisted JSON-RPC calls to the upstream BASE RPC (secret URL) |
 
 ### Routing

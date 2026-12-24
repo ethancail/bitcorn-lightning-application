@@ -174,7 +174,6 @@ import {
 import { backfillExistingMembers } from "./subscription/backfill";
 import { getSubscriptionPolicy } from "./subscription/policy";
 import { scanSubscriptionDeposits } from "./subscription/detector";
-import { assertTier2RoutingAllowed } from "./subscription/tier2Gate";
 import { startTier3Scheduler } from "./subscription/tier3Scheduler";
 import { startAutoPayScheduler } from "./subscription/autoPayScheduler";
 import {
@@ -241,6 +240,7 @@ import {
   CONFIRMATION_HEADER,
   classifyMutation,
   findConfirmedRoute,
+  findRefusedField,
   verifyConfirmation,
 } from "./utils/action-confirmation";
 import { readRawBody, withReplayableBody } from "./utils/request-replay";
@@ -599,6 +599,13 @@ export async function handleRequest(
     }
   }
 
+  const refusedField = findRefusedField(route, parsedBody);
+  if (refusedField) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(refusedField));
+    return;
+  }
+
   const verdictC = verifyConfirmation(route, { url, body: parsedBody }, req.headers[CONFIRMATION_HEADER]);
   if (!verdictC.ok) {
     res.writeHead(verdictC.status, { "Content-Type": "application/json" });
@@ -815,23 +822,14 @@ async function dispatchRequest(
           verified,
         );
         const result = await issueTokenForPubkey(verified.verified_pubkey);
-        if (result.kind === "minted") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(
-            nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
-          ));
-        } else {
-          // 402 per spec §6.3 for worker_lapsed / routing_lapsed /
-          // close_due / no_subscription_row. Body carries paid_through
-          // + deposit_address so the member UI can render a uniform
-          // "your subscription needs attention" panel.
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "subscription_not_eligible", ...result.denial }));
-        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(
+          nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
+        ));
       } catch (err: any) {
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err?.message ?? "token_issuance_failed" }));
+        res.end(JSON.stringify({ error: "token_issuance_failed" }));
       }
     });
     return;
@@ -1065,7 +1063,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] status read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "status_read_failed" }));
+      res.end(JSON.stringify({ error: "status_read_failed" }));
     }
     return;
   }
@@ -1192,7 +1190,7 @@ async function dispatchRequest(
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "payments_read_failed" }));
+      res.end(JSON.stringify({ error: "payments_read_failed" }));
     }
     return;
   }
@@ -3112,15 +3110,6 @@ async function dispatchRequest(
           } catch (err: any) {
             console.error("PAY ERROR:", err);
 
-            // Tier 2 routing-gate denial → HTTP 402 with structured body
-            // per spec §5.2. Don't persist as a failed payment because
-            // no LND attempt was made.
-            if (err?.name === "Tier2Denied") {
-              res.writeHead(402, { "Content-Type": "application/json" });
-              res.end(JSON.stringify(err.body));
-              return;
-            }
-
             // An outcome LND has not reported (lightning-tx A3, ruling 3a): the
             // stream broke mid-payment, so the HTLC may still settle. Recorded
             // as 'unknown', not 'failed': the attempt still counts toward the
@@ -3781,13 +3770,6 @@ async function dispatchRequest(
         res.writeHead(result.ok ? 200 : result.outcome === "unknown" ? 202 : 402, { "Content-Type": "application/json" });
         res.end(JSON.stringify(result));
       } catch (err: any) {
-        // Tier 2 routing-gate denial → HTTP 402 with structured body
-        // per spec §5.2.
-        if (err?.name === "Tier2Denied") {
-          res.writeHead(402, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(err.body));
-          return;
-        }
         const msg = String(err?.message ?? err);
         const isRateLimit = msg.includes("Rate limit exceeded");
         // assertActiveMember's words (utils/membership.ts); 403, as on /api/pay.
@@ -3809,17 +3791,6 @@ async function dispatchRequest(
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
       try {
-        // Tier 2 gate: invoice-generation routes that mint invoices
-        // routed through the treasury are gated alongside payInvoice
-        // per spec §5.2 ("the same check applies").
-        try { assertTier2RoutingAllowed(); } catch (err: any) {
-          if (err?.name === "Tier2Denied") {
-            res.writeHead(402, { "Content-Type": "application/json" });
-            res.end(JSON.stringify(err.body));
-            return;
-          }
-          throw err;
-        }
         const { amount_sats, memo } = JSON.parse(body || "{}");
         if (!amount_sats || amount_sats <= 0) {
           res.writeHead(400, { "Content-Type": "application/json" });
@@ -3948,7 +3919,9 @@ async function dispatchRequest(
       try {
         const { peers } = await getLndPeers();
         livePeerPubkeys = (peers ?? []).map((p: any) => p.public_key as string);
-      } catch {}
+      } catch (err) {
+        console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
+      }
 
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
@@ -4024,7 +3997,7 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "pubkey is required" }));
           return;
         }
-        if (!name || typeof name !== "string") {
+        if (typeof name !== "string" || !name.trim()) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "name is required" }));
           return;
@@ -4098,8 +4071,13 @@ async function dispatchRequest(
         const params: any[] = [];
 
         if (parsed.name !== undefined) {
+          if (typeof parsed.name !== "string" || !parsed.name.trim()) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "name is required" }));
+            return;
+          }
           sets.push("name = ?");
-          params.push(parsed.name);
+          params.push(parsed.name.trim());
         }
         if (parsed.notes !== undefined) {
           sets.push("notes = ?");

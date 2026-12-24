@@ -68,7 +68,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
       status: res.status,
       detail: err.detail,
       code: err.error,
-      body: err, // full parsed error body — carries the 402 remediation payload
+      body: err, // full parsed error body
     });
   }
   return res.json();
@@ -255,6 +255,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ channel_role }),
     }),
+  getChannels: () => apiFetch<Channel[]>("/api/channels"),
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
@@ -290,7 +291,7 @@ export const api = {
   // Swaps — admin
   adminLoopOutQuote: (body: { amount_sat: number; channel_id?: string }) =>
     apiFetch<SwapQuoteResponse>("/api/admin/swaps/loop-out/quote", { method: "POST", body: JSON.stringify(body) }),
-  adminLoopOut: (body: { swap_request_id: string; destination_address?: string } & SwapCeilings) =>
+  adminLoopOut: (body: { swap_request_id: string } & SwapCeilings) =>
     apiFetch<{ swap_request: SwapRequest; execution: SwapExecution }>("/api/admin/swaps/loop-out", { method: "POST", body: JSON.stringify(body) }),
   // adminLoopInQuote / adminLoopIn — removed from active architecture (v1.7.1).
   // Treasury-INITIATED Loop In endpoints return 410 (treasury maintains its own inbound
@@ -1216,6 +1217,15 @@ export type MemberLiquidityStatusResponse = {
 export type MemberLoopAlert = { text: string; action: { label: string } };
 
 // ─── Pending channels ─────────────────────────────────────────────────
+
+export interface Channel {
+  channel_id: string;
+  peer_pubkey: string;
+  capacity_sat: number;
+  local_balance_sat: number;
+  remote_balance_sat: number;
+  active: number;
+}
 
 export type PendingChannel = {
   peer_pubkey: string;

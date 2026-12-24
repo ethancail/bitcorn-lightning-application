@@ -174,12 +174,15 @@ Member-only: `assertMember` rejects the treasury role (403 `member_required`). I
 
 ## Subscription Token Endpoint (served by the treasury)
 
-Authenticated by the LND-signed challenge itself, not by role. ⚠ The other `/api/subscription/*` routes are not yet fully listed in this file; `/status` below is documented only for its channel-gate field, and `/pay-from-node/pending` is the one member-local route listed.
+`/token` is authenticated by the LND-signed challenge itself, not by role. `/status` below is documented only for its channel-gate field. The `/pay-from-node` routes are member-local.
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/api/subscription/token` | Mint the caller's entitlement JWT. Body `{ challenge, signature, name?, name_signature? }`. `challenge` = `bitcorn:token-request:<pubkey>:<unix_seconds>` (±60s), signed with LND `signMessage`; 400 `missing_challenge_or_signature`, 401 with the `ChallengeAuthError` reason. The optional pair (present together or not at all) carries the member's Bitcorn-level name: `name_signature` signs `bitcorn:member-name:<challenge>:<name>`, both exactly as sent. The treasury verifies that over the exact received bytes (signer must be the challenge's verified pubkey), then normalizes, validates, and checks its operator's `blocked_aliases`, and stores it (`member_private_name`) only from a **strictly newer** challenge timestamp. An absent name never clears a stored one. **Nothing in the name path affects the token.** The 200 body is the token (`{ jwt, scope, issued_at_sec, expires_at_sec }`) plus an additive `name_status`: `none` (no name field) / `accepted` (the treasury now holds exactly this name) / `rejected` (bad signature, invalid, blocked, or not newer than a different stored name — never says which). `name_status` is omitted on an internal error. Exempt from per-action confirmation (`token exchange`). |
 | GET | `/api/subscription/status` | The caller's subscription status. Runs on every node: the treasury computes it for the Bearer JWT's pubkey; a member node proxies it to the treasury with its cached token. **Channel-gate field (membership-gating T4):** every response shape, applicable or not, carries `open_channel_allowed` — `true`, `false` or `null` — the treasury's own verdict on whether this pubkey may open a channel to it: `true` for a subscriber whose tier is `current` (paid, or inside the 30-day renewal grace) or a peer the treasury classifies as `external_peer` (curated list incl. ACINQ, or `external` / `external-peer` contact tags); `false` otherwise; `null` when the treasury could not evaluate it. It is the same predicate the treasury's ChannelAcceptor applies, so the app check on `POST /api/member/open-channel` and the acceptor cannot disagree. A treasury older than this field omits it, which callers treat as unknown. **Close-enforcement field (L2):** every applicable (tier-carrying) response carries `close_enforcement` — `"dry_run"` or `"live"` — from `CLOSE_ENFORCEMENT` in `tier3Scheduler.ts`, whether Tier 3 can actually close the member's channel. It is `"dry_run"` until Stage 6 adds the real close call, and never follows `SUBSCRIPTION_TIER3_LIVE`. Member copy that says the connection stays open renders only while it isn't `"live"`; a treasury older than this field omits it, which members read as `"dry_run"`. `grace.fresh_until` is still sent for older member nodes but describes no grace (fresh grace was removed). **Signed response (treasury-price-trust):** a request carrying `X-Bitcorn-Status-Nonce: <32 lowercase hex>` gets its 200 body signed by the treasury's LND (`signmessage`) over `bitcorn:treasury-status:v1:<member_pubkey>:<nonce>:<sha256(body bytes)>`, returned in `X-Bitcorn-Status-Signature`, with `Cache-Control: no-store`; the body is byte-identical to the unsigned one. No nonce (an older member): unsigned, the same bytes as before. Signing failure: the same bytes, unsigned, and one `[subscription] status signing failed:` log line. A member verifies the signature against the release-pinned `TREASURY_PUBKEY` before any reader acts (`subscription/memberStatusClient.ts`); an unsigned, invalid or unverifiable status moves no money and is shown to its web for display only. The member's proxy adds `treasury_signature` (`verified` / `unsigned` / `invalid` / `unverifiable`), `treasury_signature_reason` (`key_unset` / `lnd_unavailable` / null) and, when verified, `treasury_pay_refusal` (`price_above_cap` / `price_not_integer` / `deposit_address_changed`, or null), overwriting any field of those names the treasury sent. The pay-from-node quote and send refuse `status_unverified` (503, with `reason`), `price_above_cap` / `price_not_integer` (409, with `price_sats`) and `deposit_address_changed` (409, with `pinned_address`, `stated_address`); `SUBSCRIPTION_PRICE_CAP_SATS` is `subscription/priceCap.ts`'s constant (see § Subscription price cap below) |
+| GET | `/api/subscription/payments` | The caller's subscription payments, newest first: `{ member_pubkey, payments }`, each `{ id, txid, vout, amount_sats, amount_usd_cents_at_receipt, received_at, confirmed_at, period_extension_days, kind, admin_reason, status }` (`kind`: `onchain` / `admin_override`; `status`: `confirmed` / `pending` / `admin_override`). Runs on every node like `/status`: the treasury answers for the Bearer JWT's pubkey; a member node sends its cached token to the treasury and returns the answer. `?member_pubkey=` is refused. 503 `no_local_token` / `treasury_unreachable` on a member node; 500 `payments_read_failed`. `subscription/paymentsHandler.ts` |
+| GET | `/api/subscription/pay-from-node/quote` | **Member node, member-only** (403 `member_required`). What paying from this node would send: `{ amount_sats, deposit_address, estimated_fee_sats }`, the fee estimated for 6 blocks. Refuses whatever the send would refuse about the treasury's status, with the same codes; 502 `fee_estimate_failed`. Sends nothing |
+| POST | `/api/subscription/pay-from-node` | **Member node, member-only** (403 `member_required`). Sends the subscription price on-chain from this node's wallet to the member's own deposit address. Body `{ amount_sats, deposit_address, repeat_acknowledged?, price_acknowledged? }`, all confirmed by `x-bitcorn-confirm`. The amount and address echo what the member was shown: the server derives both again, refuses a mismatch, and sends only its own values. 200 `{ txid }`; 400 `invalid_request` / `insufficient_funds`; 409 for a guard that refused (`pay_target_changed`, `payment_in_flight`, `repeat_unacknowledged`, `price_above_acknowledged`, `price_not_integer`, `price_above_cap`, `deposit_address_changed`); 502 `fee_estimate_failed` / `send_failed`; 503 `lnd_unavailable` / `status_unavailable` / `status_unverified` / `status_incomplete`. `subscription/payFromNode.ts` |
 | GET | `/api/subscription/pay-from-node/pending` | **Member node, member-only** (`assertMember`; a treasury gets 403 `member_required`). The newest active pay-from-node send marker (migration 073), for the Settings panel's and dashboard banner's "payment sent, waiting for confirmation" state (drive-mode R45): `{ pending: null }`, or `{ pending: { amount_sats, txid, sent_at, origin, paid_through_at_write, count } }` — `txid` is null when the broadcast never returned (the payment may not have been sent), `sent_at` is the marker's `created_at` (epoch seconds), `count` the number of active markers. Reads this node's database only: it never fetches the treasury's status and never clears a marker (clearing stays with `clearMarkersOnCredit`). The web hides the state once a **verified** status shows the credit (`web/src/components/pendingPayment.ts`). `subscription/pendingPayment.ts` |
 
 ### Subscription price cap
@@ -388,19 +391,20 @@ The manual circular rebalance route (`POST /api/treasury/rebalance/circular`) wa
 
 **The preview's `acceptable`** means the manual swap would not be refused at
 that moment: the preview runs the same pre-checks the swap runs before any
-money moves (Loop terms; the channel checks when `channel_id` is given; the
-15% swap-fee sanity check; the daily loss cap; the fee-rate check; the route
-probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
-is one of the refusal codes below, `daily_loss_cap`, or `null` for an
-uncoded check (terms, channel, 15%). Running it costs two loopd quotes and up
-to a few route queries; it moves nothing.
+money moves (Loop terms; the 15% swap-fee sanity check; the treasury's limits;
+the fee-rate check; the route probe). When `acceptable` is `false`, `refusal` is `{ code, detail }` — `code`
+is one of the refusal codes below, or `null` for an uncoded check (terms, 15%).
+Without a `channel_id` it says whether any channel passes the limits. Running it
+costs two loopd quotes and up to a few route queries; it moves nothing.
 
 **Manual swap body.** Only `channel_id` and `amount_sats` are read. The
 `max_swap_fee_sats`, `max_miner_fee_sats` and `conf_target` body fields were
 dropped (loop-fee-ceilings F6, ruling 1): the ceilings come from the swap's
 own in-call quote and the sweep targets `LOOP_CONF_TARGET` (default 6). A
 coded refusal answers `409 { error: <code>, detail }`; other refusals keep
-`400 { error }`.
+`400 { error }`, and the loss cap `429 { error }`. It obeys the same limits as
+`POST /api/admin/swaps/loop-out` (the table below), from the same code; `/auto`
+and the scheduler do too, and skip a channel that fails one.
 
 ### Loop fee ceilings (swaps)
 
@@ -468,6 +472,38 @@ and any other pre-initiation error release the quote back to its prior status
 `fee_rate_over_quote` and `miner_fee_unknown` mark it `expired` with the code
 as `failure_reason` (get a new quote). `quote_expired` marks it `expired` too,
 with no `failure_reason`, as before.
+
+**The treasury's manual Loop Out (`POST /api/admin/swaps/loop-out`)** always
+pays an address the server makes in the treasury's own LND wallet when the swap
+starts (ruled 2026-12-22). It takes no address: a body that carries
+`destination_address`, even empty, is `400 destination_address_not_accepted`,
+before the confirmation is checked. The member routes `/api/swaps/loop-out` and
+`/api/swaps/loop-out/quote` answer `403 treasury_uses_swap_operations` on the
+treasury node. Every treasury Loop Out, from the button, the two
+`/api/treasury/rebalance/loop-out` routes or the scheduler, has these limits
+(`swaps/treasuryLoopOutGuards.ts`).
+The quote shows them in `policy_check`; execute answers `409`, starts nothing
+and releases the quote:
+
+| Code | Limit | Number from |
+|---|---|---|
+| `daily_loss_cap` | Fees (swap + miner, never the prepay) in 24 hours, manual and automatic | capital policy `max_daily_loss_sats` |
+| `channel_floor` | What the channel must keep after the swap and its highest fees | `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000) |
+| `channel_half_capacity` | At most half the channel's size in one swap | the automatic rebalance's 50% |
+| `swap_in_flight` | One swap at a time per channel, manual or automatic, while loopd may still pay from that channel | — |
+| `channel_unavailable` | The channel is active on this node | — |
+| `daily_amount_limit` | Sats looped out in 24 hours, manual and automatic, a start loopd did not answer included | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
+
+With no `channel_id`, loopd may use every channel that passes these limits for
+the whole amount, once one of them has a route. The row's `channel_id` is then
+null unless only one passed; the `route_probed` event's `allowed_channel_ids`
+lists them all. One treasury Loop Out starts at a time, whichever
+way it came; a second gets `swap_in_progress`. The fees are recorded once in
+`treasury_rebalance_costs` as the swap starts. They are taken back only when
+loopd itself refuses, or later reports the swap failed off-chain at no cost and
+LND shows no prepay paid (loopd leaves a lost prepay out of its cost). A higher
+cost loopd reports for such a failure replaces them. In every other case, a start
+loopd did not answer included, they stay.
 
 **Interrupted initiations.** A quote left `initiating` by a crash or restart
 mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a
@@ -605,28 +641,24 @@ curl -sS -X POST http://localhost:3101/api/pay \
 
 ```bash
 # POST /api/admin/swaps/loop-out
-#   fields: swap_request_id, destination_address (optional text), then the
-#   quote's five ceilings (optional numbers; send them), echoed from the quote
-#   response's `ceilings` object
-# destination_address is in the hash because it is where the coins land;
-# omitting it means the default sweep address, which is a different act.
+#   fields: swap_request_id, then the quote's five ceilings (optional numbers;
+#   send them), echoed from the quote response's `ceilings` object
+# No address: the swap pays the treasury's own wallet, and a body that carries
+# destination_address is refused.
 # The ceilings are in the hash so a confirmation cannot be reused with
 # raised fee limits; the server also refuses any that differ from the
 # stored quote (ceiling_mismatch).
-BODY='{"swap_request_id":"swap-ghi","destination_address":"bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+BODY='{"swap_request_id":"swap-ghi",
        "max_swap_fee_sat":835,"max_prepay_amt_sat":30000,"max_miner_fee_sat":1200,
        "max_swap_routing_fee_sat":2500,"max_prepay_routing_fee_sat":300}'
 CONFIRM=$(jq -rj '"swap_request_id=" + .swap_request_id
-                + (if .destination_address == null then ""
-                   else "&destination_address=" + .destination_address end)
                 + "&max_swap_fee_sat=" + (.max_swap_fee_sat|tostring)
                 + "&max_prepay_amt_sat=" + (.max_prepay_amt_sat|tostring)
                 + "&max_miner_fee_sat=" + (.max_miner_fee_sat|tostring)
                 + "&max_swap_routing_fee_sat=" + (.max_swap_routing_fee_sat|tostring)
                 + "&max_prepay_routing_fee_sat=" + (.max_prepay_routing_fee_sat|tostring)' \
           <<<"$BODY" | sha256sum | cut -d' ' -f1)
-# with destination_address -> de271ca2e7ab251f673c7a333797b82f648d74eb81df779fa258ed8bb5482810
-# destination omitted      -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
+# -> 93d76c7c03566e4de6593c5232d6c024f6c985caee5c2bc0d3d57f3405906d64
 ```
 
 ### `dry_run` is hashed on the two routes that accept it

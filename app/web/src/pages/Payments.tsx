@@ -9,12 +9,6 @@ import {
   resolveContactName,
   fmtSats,
 } from "../api/client";
-import {
-  is402SubscriptionDenied,
-  extract402Payload,
-  type RoutingDeniedPayload,
-} from "../components/subscription402";
-import RoutingDeniedNotice from "../components/RoutingDeniedNotice";
 import ErrorState from "../components/ErrorState";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import ActionConfirmModal, {
@@ -75,7 +69,6 @@ export default function Payments({ title }: { title: string }) {
     Promise.all([
       api.getContacts().then(setContacts).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
-      api.syncSettlements().catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));
 
@@ -210,7 +203,6 @@ function RequestPaymentForm({
   const [creating, setCreating] = useState(false);
   const [invoice, setInvoice] = useState<InvoiceResult | null>(null);
   const [error, setError] = useState("");
-  const [deniedPayload, setDeniedPayload] = useState<RoutingDeniedPayload | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Receive capacity from treasury channel. roomToReceive is the server's one
@@ -262,7 +254,6 @@ function RequestPaymentForm({
     if (sats <= 0) return;
     setCreating(true);
     setError("");
-    setDeniedPayload(null);
     try {
       const result = await api.createNetworkInvoice({
         amount_sats: sats,
@@ -271,14 +262,7 @@ function RequestPaymentForm({
       setInvoice(result);
       onCreated();
     } catch (err: any) {
-      // A prepay/lapsed farmer is blocked from minting a routed invoice.
-      // Recognize the structured 402 and surface remediation; otherwise
-      // fall back to the generic error string.
-      if (is402SubscriptionDenied(err)) {
-        setDeniedPayload(extract402Payload(err));
-      } else {
-        setError(err.message || "Failed to create invoice");
-      }
+      setError(err.message || "Failed to create invoice");
     } finally {
       setCreating(false);
     }
@@ -439,11 +423,7 @@ function RequestPaymentForm({
         style={{ marginBottom: 16 }}
       />
 
-      {deniedPayload ? (
-        <div style={{ marginBottom: 12 }}>
-          <RoutingDeniedNotice payload={deniedPayload} blockedAction="receive" />
-        </div>
-      ) : error ? (
+      {error ? (
         <div className="alert warning" style={{ marginBottom: 12 }}>
           {error}
         </div>
@@ -483,7 +463,6 @@ function PayInvoiceForm({
   const [paying, setPaying] = useState(false);
   const [result, setResult] = useState<PaymentResult | null>(null);
   const [error, setError] = useState("");
-  const [deniedPayload, setDeniedPayload] = useState<RoutingDeniedPayload | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
 
   // Send capacity from treasury channel. roomToSend is the server's one figure,
@@ -566,7 +545,6 @@ function PayInvoiceForm({
     }
     setPaying(true);
     setError("");
-    setDeniedPayload(null);
     setResult(null);
     try {
       const res = await api.payNetworkInvoice(shown);
@@ -578,16 +556,8 @@ function PayInvoiceForm({
       // A confirmation failure is RETHROWN so the modal renders it — the
       // operator is looking at the modal, and a 409 in particular needs the
       // "this is a bug" framing rather than this page's generic error line.
-      // Everything else keeps its existing treatment: /api/network/pay returns
-      // 402 both for subscription routing denial AND for ordinary failed
-      // payments, and is402SubscriptionDenied checks the error CODE, not just
-      // the status, so only a genuine denial surfaces the remediation notice.
       if (classifyConfirmError(err)) throw err;
-      if (is402SubscriptionDenied(err)) {
-        setDeniedPayload(extract402Payload(err));
-      } else {
-        setError(err.message || "Payment failed");
-      }
+      setError(err.message || "Payment failed");
       // A failed payment, or a lost answer, may still have written a row:
       // reload the history so it shows without a remount.
       onPaid();
@@ -602,7 +572,6 @@ function PayInvoiceForm({
     setDecoded(null);
     setResult(null);
     setError("");
-    setDeniedPayload(null);
     loadRoom();
   };
 
@@ -818,11 +787,7 @@ function PayInvoiceForm({
         </div>
       )}
 
-      {deniedPayload ? (
-        <div style={{ marginBottom: 12 }}>
-          <RoutingDeniedNotice payload={deniedPayload} blockedAction="send" />
-        </div>
-      ) : error ? (
+      {error ? (
         <div className="alert warning" style={{ marginBottom: 12 }}>
           {error}
         </div>

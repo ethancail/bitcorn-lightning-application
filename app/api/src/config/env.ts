@@ -2,7 +2,7 @@
 // REQUIRED vars have no safe default and must be set before starting.
 // All other vars have conservative defaults suitable for first-run operators.
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
-import { limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
+import { closedLimitEnv, limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
@@ -17,7 +17,8 @@ export const ENV = {
     // REQUIRED: compressed public key of the treasury node (33-byte hex, 66 chars).
     // If unset, no node will be identified as treasury and all treasury endpoints
     // will return 403.
-    treasuryPubkey: process.env.TREASURY_PUBKEY || "",
+    // Lowercased here, as LND spells a pubkey, because some readers compare it exactly.
+    treasuryPubkey: (process.env.TREASURY_PUBKEY || "").trim().toLowerCase(),
 
     // --- Rate limits (member payment API) ---
     // Grain transactions can exceed $20k (~30M sats at current prices).
@@ -225,7 +226,13 @@ export const ENV = {
     swapMemberRoutingBufferSat: nonNegativeIntEnv("SWAP_MEMBER_ROUTING_BUFFER_SAT", 50_000),
     // Reserve buffer subtracted from treasury external egress capacity (default: 100,000)
     // Ensures treasury retains minimum outbound on egress channels. 0 is kept.
+    // Also the floor of every treasury Loop Out: what the channel it
+    // leaves by must keep (swaps/treasuryLoopOutGuards.ts).
     swapTreasuryEgressReserveSat: nonNegativeIntEnv("SWAP_TREASURY_EGRESS_RESERVE_SAT", 100_000),
+    // The most the treasury may Loop Out in 24 hours, manual and automatic
+    // together, enforced on both. Ethan's ruling, 2026-12-22 (R-114).
+    // Never off: unset gives the default, a malformed value gives 0 (refuses all).
+    treasuryMaxDailyLoopOutSat: closedLimitEnv("TREASURY_MAX_DAILY_LOOP_OUT_SAT", 2_000_000),
 
     // --- Member refill (Loop In) limits ---
     // Comma-separated list of Loop swap server pubkeys for route-probe preflight.
@@ -244,12 +251,6 @@ export const ENV = {
     memberOnchainReserveSat: nonNegativeIntEnv("MEMBER_ONCHAIN_RESERVE_SAT", 50_000),
 
     // --- Subscription rail tier enforcement (Stage 3+) ---
-    // Tier 2 routing-gate: when true, payInvoice and invoice-generation
-    // routes refuse to act for members whose current_tier ∈
-    // {prepay, routing_lapsed, close_due}. Default: true (the wiring
-    // ships enabled per spec §10 step 6 "feature-flag-able"; set to
-    // "false" to disable the gate without code changes).
-    subscriptionTier2Enabled: process.env.SUBSCRIPTION_TIER2_ENABLED !== "false",
     // Tier 3 cooperative-close scheduler: this flag only labels its logs.
     // True prints "LIVE" at startup and is_dry_run: false in each
     // structured "would close" event; false (default) prints "DRY-RUN" and

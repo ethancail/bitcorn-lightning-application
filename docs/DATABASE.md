@@ -97,6 +97,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `089_kraken_nonce.sql` | Kraken auto-buy P3: `kraken_nonce` singleton — the last nonce issued for the Kraken key (decimal TEXT), saved before each signed request so a restart or a backwards clock never reissues one (`autoBuy/krakenNonce.ts`) |
 | `090_autobuy_runs_power_law.sql` | powerlaw-dca (R10, R14): five nullable REAL columns on `autobuy_runs` recording each run's decision — `decision_price_usd`, `model_a`, `model_b`, `fair_value_usd`, `ratio`. The tier goes in the existing `multiplier`; `z_score` and `zone` stay and are written NULL from this release. Five statements in one file: the runner's per-file transaction (F03) makes that crash-safe, and none of the names pre-exists |
 | `091_sanctions_screening.sql` | Stablecoin rail (§8.5): `sanctions_list` singleton — the last good copy of the `0x` addresses in OFAC's SDN file, its `publish_date`, `checked_at` (the last good read, a 304 included, which the 7-day limit counts from) and the file's `etag` / `last_modified` for the next conditional read; and `sanctions_hit` — one row per listed address a check found: time, address, `role` (`recipient` / `own_wallet`), `context` (`send` / `link`), `amount_units` (NULL when linking) and the list's publish date. Local to this node; passes are not recorded (`stablecoin/sanctions.ts`) |
+| `092_rebalance_cost_swap.sql` | `treasury_rebalance_costs.swap_id` (loopd's swap hash, NULL once settled) and `prepay_sat`: a Loop Out that failed at no cost gives its charge back (`utils/loss-cap.ts`) |
 
 `001` through `070` are contiguous. `071`–`073` are held by unmerged arcs (membership-gating `071`, `072`; pay-from-node `073`), so drive-mode P3 starts at `074`; until those merge the set has that gap, which the runner tolerates (it applies any unapplied filename in sorted order, `migrate.ts`). Always check the other arcs' branches, then allocate the next free number at or above the highest.
 
@@ -123,7 +124,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 - `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
-- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel)
+- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled)
 - `treasury_rebalance_executions` — per-run audit (type, tokens, channels, max_fee, status, payment_hash, fee_paid_sats, error)
 
 **Contacts**

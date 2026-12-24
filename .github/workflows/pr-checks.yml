@@ -55,6 +55,10 @@ jobs:
       - name: Typecheck
         working-directory: app/api
         run: npx --no-install tsc --noEmit
+      - name: Typecheck the tests
+        # tsconfig.json leaves *.test.ts out of the build, so they need their own config.
+        working-directory: app/api
+        run: npx --no-install tsc -p tsconfig.test.json
       - name: Worker stub guards (scripts/worker-stub.test.mjs)
         # The dev harness's loopback Worker stub (workflow-app rulings, 2026-12-04, ruling 6: a step in
         # an existing job, no job renamed). Node built-ins only, from the repo root: the stub never

@@ -29,7 +29,6 @@
 //   - ./hubChannel getHubChannel → the hub row, or null
 //   - ./payFeeLimit memberMaxFeeMtokens → a fixed limit (it reads the node role
 //                                from SQLite; the limit is not under test)
-//   - ../subscription/tier2Gate → no-op (it reads subscription state)
 //
 // The fake stream ends with a sentinel error, and every case asserts that
 // exact sentinel comes back out of payInvoice. A bare "it rejected" would also
@@ -50,7 +49,6 @@ vi.mock("./lnd", () => ({
 }));
 vi.mock("./hubChannel", () => ({ getHubChannel: () => state.hub }));
 vi.mock("./payFeeLimit", () => ({ memberMaxFeeMtokens: () => state.maxFee }));
-vi.mock("../subscription/tier2Gate", () => ({ assertTier2RoutingAllowed: () => {} }));
 
 const { payInvoice } = await import("./pay");
 

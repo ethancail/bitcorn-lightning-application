@@ -16,9 +16,9 @@
 //
 // ─── THE COPY IS THE API's, DELIBERATELY ────────────────────────────────────
 //
-// No remediation prose is written here. The shipped strings (certExpiry.ts:157-
-// 180) are ONE STEP — "Restart the Lightning app to regenerate it." — and they
-// name Bitcorn nowhere. That is the property that has to survive, and the way
+// No remediation prose is written here. The shipped strings (certExpiryMessage
+// in the API's certExpiry.ts) name TWO STEPS: restart the Lightning app, then
+// restart Bitcorn. That is the property that has to survive, and the way
 // to make it survive is to have exactly one place where those sentences exist.
 // Re-authoring them here would fork them the first time either side changed.
 //

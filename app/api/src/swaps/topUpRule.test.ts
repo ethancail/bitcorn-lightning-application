@@ -105,7 +105,7 @@ for (const anchors of [1, 2]) {
         const allowed = balance >= floor;
         expect(policy.ok, "the policy at the minimum").toBe(allowed);
         if (!allowed) expect(policy).toMatchObject({ code: "insufficient_onchain" });
-        expect(l.available_now_sats >= MIN, "the stated maximum reaches the minimum").toBe(allowed);
+        expect((l.available_now_sats ?? 0) >= MIN, "the stated maximum reaches the minimum").toBe(allowed);
         expect(l.available_now_sats).toBe(Math.max(0, Math.min(5_000_000, balance - RESERVE - FEE - anchorReserve)));
       });
     }

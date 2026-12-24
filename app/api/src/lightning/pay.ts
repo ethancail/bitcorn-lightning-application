@@ -2,7 +2,6 @@ import { payViaPaymentRequest } from "ln-service";
 import { getLndClient } from "./lnd";
 import { getHubChannel } from "./hubChannel";
 import { memberMaxFeeMtokens } from "./payFeeLimit";
-import { assertTier2RoutingAllowed } from "../subscription/tier2Gate";
 
 /** The hub channel's ID (drive-mode P1 item 1): null on the treasury node,
  *  which has no channel to itself, and when no hub channel is active — the
@@ -17,12 +16,6 @@ function getTreasuryChannelId(): string | null {
  *   R15(7)); the treasury's carries none (R18(7)).
  */
 export async function payInvoice(paymentRequest: string, amountMtokens: string) {
-  // Tier 2 gate: refuse routing for members whose subscription is
-  // prepay / routing_lapsed / close_due. May throw Tier2Denied which
-  // the route handler maps to a 402 response. Per spec §5.2 the gate
-  // attaches at the existing forced-routing chokepoint (V1).
-  assertTier2RoutingAllowed();
-
   const { lnd } = getLndClient();
   const outgoingChannel = getTreasuryChannelId();
   // Pinned or not, a member's payment carries the fee limit (D1.5).

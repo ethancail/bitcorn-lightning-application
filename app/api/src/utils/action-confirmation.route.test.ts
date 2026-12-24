@@ -28,6 +28,8 @@ let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Prom
 
 beforeAll(async () => {
   ({ handleRequest } = await import("../index"));
+  const { runMigrations } = await import("../db/migrate");
+  runMigrations();
 });
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -195,23 +197,10 @@ describe("the documented shell idiom clears the gate", () => {
       { payment_request: "lnbc1pjxyzqqdq" },
       "ffd020f4084283dc2475e82ded9b66533f581c60d220d8e11dd1cfd44bef85b4",
     ],
-    // ── optional TEXT: both branches of the jq conditional in docs/API.md.
-    // Since loop-fee-ceilings F4 the body also echoes the quote's five
-    // ceilings, which are required and hashed after the destination; both
-    // values were recomputed with the docs/API.md jq idiom (jq 1.7).
+    // ── the quote's five echoed ceilings (loop-fee-ceilings F4), computed with
+    // the docs/API.md jq idiom (jq 1.7).
     [
-      "admin/swaps/loop-out WITH destination_address",
-      "/api/admin/swaps/loop-out",
-      {
-        swap_request_id: "swap-ghi",
-        destination_address: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
-        max_swap_fee_sat: 835, max_prepay_amt_sat: 30000, max_miner_fee_sat: 1200,
-        max_swap_routing_fee_sat: 2500, max_prepay_routing_fee_sat: 300,
-      },
-      "de271ca2e7ab251f673c7a333797b82f648d74eb81df779fa258ed8bb5482810",
-    ],
-    [
-      "admin/swaps/loop-out WITHOUT destination_address (absent branch)",
+      "admin/swaps/loop-out",
       "/api/admin/swaps/loop-out",
       {
         swap_request_id: "swap-ghi",

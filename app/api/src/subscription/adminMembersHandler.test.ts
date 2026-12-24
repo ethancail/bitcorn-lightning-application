@@ -84,7 +84,7 @@ function seedContact(pubkey: string, tags: string): void {
   ).run(pubkey, `name-${pubkey.slice(0, 8)}`, tags, NOW, NOW);
 }
 
-function rowFor(members: Array<{ member_pubkey: string }>, pubkey: string) {
+function rowFor<T extends { member_pubkey: string }>(members: T[], pubkey: string) {
   return members.find((m) => m.member_pubkey === pubkey);
 }
 
