@@ -123,9 +123,8 @@ function connect(url: string) {
     start(ask: Ask, note = ""): boolean {
       if (ask.type !== "pay" || isLive(state.trip)) return trips.start(ask);
       if (note.trim()) notes.set(ask.tradeRef, note.trim());
-      const before = here.of(ask.tradeRef)?.times ?? ask.nth ?? 0;
-      const firstTry = before === 0 || (here.saysNoneSent(ask.tradeRef) && !now.listed(ask.tradeRef));
-      return trips.start({ ...ask, nth: here.askAnew(ask.tradeRef, ask.nth) }, firstTry);
+      const { nth, firstTry } = here.askNext(ask.tradeRef, ask.nth, now.listed(ask.tradeRef));
+      return trips.start({ ...ask, nth }, firstTry);
     },
   };
 }

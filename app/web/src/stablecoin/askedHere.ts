@@ -58,6 +58,15 @@ export function askedHere(store: () => Storage) {
       keep({ ...(was ?? { ref, first: Date.now(), over: 0, none: 0, ids: [] }), times: nth });
       return nth;
     },
+    /**
+     * The same, and whether nothing asked before can have sent it. `listed`: the node lists it as one that went, or may have. Then it has been asked for
+     * at least once, also when this browser doesn't know of it any more: its own count goes with its stored data.
+     */
+    askNext(ref: string, last = 0, listed = false): { nth: number; firstTry: boolean } {
+      const before = of(ref)?.times ?? (last || Number(listed));
+      const firstTry = before === 0 || (!listed && this.saysNoneSent(ref));
+      return { nth: this.askAnew(ref, before), firstTry };
+    },
     /** What that request is called. */
     named: (ref: string, id: string) => change(ref, (was) => ({ ids: [...was.ids, id].slice(-IDS) })),
     /** The wallet's own no, for every request up to this one. */

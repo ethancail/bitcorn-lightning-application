@@ -1,7 +1,7 @@
 // guards: money, trust
 // catches: a payment that may have left, or that another tab or window can still
 // send, being called unsent, on this page or on the node; "nothing has left yet"
-// said of one that may have; a certain no that settles nothing; a second request
+// said of one that may have, or that the node lists; a certain no that settles nothing; a second request
 // taking the place of one still open; and a linked wallet replaced without its
 // member being asked about that very one.
 
@@ -194,4 +194,19 @@ it("the node is told which wallet the member was asked about, and when another o
     expect(d.register).toHaveBeenLastCalledWith("m", "0x11", linked);
     expect([states().at(-1), d.onLinked.mock.calls.length]).toEqual(["failed", 1]);
   }
+});
+
+it("asked for again: a first try only when neither this browser nor the node knows of it, or it is certain that none sent it", () => {
+  const here = browser();
+  expect(here.askNext(REF)).toEqual({ nth: 1, firstTry: true });
+  expect(here.askNext(REF, 1)).toEqual({ nth: 2, firstTry: false });
+  here.isOver(REF, 2);
+  here.noneSent(REF);
+  expect(here.askNext(REF, 2, true)).toEqual({ nth: 3, firstTry: false }); // the node says otherwise
+  here.isOver(REF, 3);
+  here.noneSent(REF);
+  expect(here.askNext(REF, 3)).toEqual({ nth: 4, firstTry: true });
+  // This browser's data was cleared: from the node's list, and from a panel that still shows it.
+  expect(browser().askNext(REF, undefined, true)).toEqual({ nth: 2, firstTry: false });
+  expect(browser().askNext(REF, 1)).toEqual({ nth: 2, firstTry: false });
 });
