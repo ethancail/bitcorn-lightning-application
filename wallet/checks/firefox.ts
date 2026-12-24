@@ -159,6 +159,7 @@ try {
   await js("document.querySelector('#recovery-words').value = arguments[0]", words.join(" "));
   await click("#words-open");
   await click("#make-passkey");
+  await click("#try-passkey");
   await heading("You're back in");
   await click("#ready");
   await until("balance", "return document.querySelector('#send-out')");

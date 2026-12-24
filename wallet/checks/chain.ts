@@ -3,7 +3,7 @@
 //   node checks/chain.ts        (needs Foundry)
 import { createWalletClient, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
-import { assertReady, openWithWords, prepare, readOwners, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
+import { assertWhole, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
 import { FACTORY, NETWORK, USDC, usdcAbi } from "../src/config.ts";
 import { asFailure, Failure } from "../src/failure.ts";
 import { assertPossible, readQuote, type MoneyAction } from "../src/money.ts";
@@ -62,7 +62,7 @@ try {
   await run({ address, signer: starter, ownerIndex: 0, way: "words" }, { kind: "create", starter: starter.address, passkey: key.publicKey, backup: null });
   const createGas = gasUsed.at(-1);
   const wallet = await withPasskey(address, key);
-  await assertReady(client, wallet);
+  await assertWhole(client, wallet);
   show("made: on the network at once, with the words and the passkey on it", (await readOwners(client, address))!.length === 2, `gas ${createGas}`);
   show("a new wallet, its words typed in: opens with nothing else", (await openWithWords(client, `  ${words.toUpperCase()} `)).address === address);
 
@@ -100,7 +100,7 @@ try {
     const fresh = softPasskey();
     await run(byWords, { kind: "recover", passkey: fresh.publicKey, removed: toRemove((await readOwners(client, address))!, byWords) });
     const renewed = await withPasskey(address, fresh);
-    await assertReady(client, renewed);
+    await assertWhole(client, renewed);
     await run(renewed, pay(1_000_000n));
     const old = await code(run(latest, pay(1_000_000n)));
     show(`lost for the ${time} time: the 12 words alone put a new passkey on, and the lost one stops`, old !== "accepted" && (await readOwners(client, address))!.length === 2, `gas ${gasUsed.at(-3)}; old: ${old}`);
@@ -132,7 +132,7 @@ try {
   const replacement = softPasskey();
   const byBackup = await withPasskey(two, backup, "device");
   await run(byBackup, { kind: "recover", passkey: replacement.publicKey, removed: toRemove(keys, byBackup) });
-  await assertReady(client, await withPasskey(two, replacement, "device"));
+  await assertWhole(client, await withPasskey(two, replacement, "device"));
   await run(await withPasskey(two, replacement, "device"), pay(1_000_000n));
   show("the second passkey replaces the lost one, and the new one pays", (await usdc(two)) === 4_000_000n);
 
@@ -156,10 +156,10 @@ try {
   const [rich] = (await client.request({ method: "eth_accounts" as never })) as Address[];
   await client.waitForTransactionReceipt({ hash: await createWalletClient({ account: rich, chain: NETWORK.chain, transport: http(fork.url) }).sendTransaction({ to: FACTORY, data: encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(early.address)], 0n] }) }) });
   const half: Wallet = { address: at, signer: early, ownerIndex: 0, way: "words" };
-  const notReady = await code(assertReady(client, half));
+  const notReady = await code(assertWhole(client, half));
   const late = softPasskey();
   await run(half, { kind: "recover", passkey: late.publicKey, removed: [] });
-  await assertReady(client, await withPasskey(at, late));
+  await assertWhole(client, await withPasskey(at, late));
   show("a wallet with no way back in can't be used, and setup picks up where it left off", notReady === "recovery_missing", notReady);
 
   // What became of it, asked of the chain alone
@@ -168,12 +168,12 @@ try {
   const [first, second] = [await signed(1n), await signed(2n)]; // both at the same nonce: only one can ever run
   await submit(server, second.op, second.sent, 20_000);
   const unsent = await signed(3n);
-  const states = async () => (await Promise.all([first, second, unsent].map((x) => server.status(x.sent)))).map((s) => s.state).join(" ");
+  const states = async () => (await Promise.all([first, second, unsent].map((x) => settle(server, x.sent, 0).then(() => "went", (e) => asFailure(e).code)))).join(" ");
   const now = await states();
   await fork.wait(200);
   const later = await states();
   const tooLate = await code(submit(server, unsent.op, unsent.sent, 0));
-  show("asked what became of three: too early to say, confirmed, too early to say; and later: never ran, confirmed, never ran", now === "waiting done waiting" && later === "never done never" && tooLate === "would_fail", `${now}; ${later}; sent late: ${tooLate}`);
+  show("asked what became of three: too early to say, confirmed, too early to say; and later: never ran, confirmed, never ran", now === "unsure went unsure" && later === "never_ran went never_ran" && tooLate === "would_fail", `${now}; ${later}; sent late: ${tooLate}`);
 
   const { op } = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
   const most = BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);

@@ -206,6 +206,8 @@ try {
     await third.w.click("#words-open");
     await shot(third.w, "16-replace");
     await third.w.click("#make-passkey");
+    await shot(third.w, "16-try-new");
+    await third.w.click("#try-passkey");
     await title(third.w, "You're back in");
     await shot(third.w, "17-back-in");
     await third.w.click("#ready");
@@ -242,6 +244,9 @@ try {
     await shot(tab, "18-second-device");
     const usb = await key(first.cdp, "usb");
     await tab.click("#make-second");
+    await title(tab, "Try your second device");
+    await shot(tab, "18-try-second");
+    await tab.click("#try-passkey");
     await title(tab, "Your wallet is ready");
     // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
     const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
@@ -280,6 +285,7 @@ try {
     const fresh = await key(first.cdp, "internal");
     await touch(false);
     await tab.click("#make-passkey");
+    await tab.click("#try-passkey");
     await title(tab, "Now approve it");
     await shot(tab, "20-approve-new");
     const hold = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: fresh, enabled });
@@ -303,7 +309,7 @@ try {
 
     // The page that asked must be known
     await tab.goto("about:blank");
-    await tab.goto(`${WALLET}/#ask=e30`);
+    await tab.goto(`${WALLET}/#ask=e30`); // the address bar is never read
     // A key that checks nobody: no PIN, no face, no fingerprint.
     const bare = await browser.newContext();
     const bareTab = await bare.newPage();
@@ -321,7 +327,8 @@ try {
     await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));
     await bareTab.goto(WALLET);
     const mainnet = await problem(bareTab, "wrong network");
-    show("on chain 8453 the window won't open", (await bareTab.locator("main button").count()) === 0, mainnet);
+    await bareTab.click("#retry");
+    show("on chain 8453 the window won't open, however often it is asked", (await problem(bareTab, "wrong network")) === mainnet && (await bareTab.locator("main button").count()) === 1, mainnet);
     await bare.close();
 
     show("same tab with no page to vouch for it: just the member's own wallet screen", (await tab.locator("#asker").innerText()) === "");
