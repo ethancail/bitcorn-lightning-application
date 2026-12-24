@@ -569,7 +569,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
           Each buy is your base amount times the tier for today's price; the tiers are fixed and listed on the Valuation Chart tab.
         </div>
 
-        <button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Strategy"}</button>
+        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Strategy"}</button>
       </div>
     </div>
   );
@@ -643,11 +643,11 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
-                <button onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
+                <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
+                <button className="btn btn-outline" onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : (
-              <button onClick={doEnable} disabled={busy || !canEnable} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
+              <button className="btn btn-primary" onClick={doEnable} disabled={busy || !canEnable} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
                 {busy ? "…" : "Enable"}
               </button>
             )}

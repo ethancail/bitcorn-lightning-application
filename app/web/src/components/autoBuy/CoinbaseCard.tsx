@@ -95,7 +95,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           </div>
         )}
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <button onClick={connect} disabled={busy || !blob.trim()}>{busy ? "Connecting…" : "Save & Connect"}</button>
+          <button className="btn btn-primary" onClick={connect} disabled={busy || !blob.trim()}>{busy ? "Connecting…" : "Save & Connect"}</button>
           <a className="autobuy-link"
             href="https://docs.cdp.coinbase.com/get-started/authentication/cdp-api-keys"
             target="_blank"
@@ -183,7 +183,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
         )}
 
         {/* Connection row */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
           <div>
             <div className="text-dim" style={{ fontSize: "0.75rem" }}>API Key</div>
             <div style={{ fontFamily: "var(--font-id)", fontSize: "0.8125rem" }}>{maskKey(status.credentials?.key_name ?? "")}</div>
@@ -193,7 +193,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
                 : "Not yet verified"}
             </div>
           </div>
-          <button onClick={verify} disabled={busyVerify} style={{ fontSize: "0.8125rem" }}>{busyVerify ? "Verifying…" : "Verify connection"}</button>
+          <button className="btn btn-outline" onClick={verify} disabled={busyVerify}>{busyVerify ? "Verifying…" : "Verify connection"}</button>
         </div>
 
         {/* Address panel */}
@@ -219,8 +219,8 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
               <div style={{ fontFamily: "var(--font-id)", fontSize: "0.8125rem", wordBreak: "break-all", padding: 8, background: "var(--panel)", borderRadius: 4, marginBottom: 8 }}>
                 {address || <em className="text-dim">address generating…</em>}
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button onClick={copyAddress} disabled={!address} style={{ fontSize: "0.8125rem" }}>Copy</button>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <button className="btn btn-outline" onClick={copyAddress} disabled={!address}>Copy</button>
                 <a className="autobuy-link"
                   href="https://help.coinbase.com/en/coinbase/privacy-and-security/security/allow-list"
                   target="_blank"
@@ -234,11 +234,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
           </div>
         </div>
 
-        <button
-          onClick={confirmWhitelist}
-          disabled={busyConfirm || !address}
-          style={{ background: "var(--green)", color: "var(--bg)", fontWeight: 600 }}
-        >
+        <button className="btn btn-primary" onClick={confirmWhitelist} disabled={busyConfirm || !address}>
           {busyConfirm ? "Confirming…" : "I've whitelisted this in Coinbase"}
         </button>
       </div>
@@ -288,7 +284,7 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
           </div>
         )}
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div>
             <div style={{ fontSize: "0.875rem", fontWeight: 600, color: "var(--green)", marginBottom: 2 }}>
               ✓ Connected & Whitelisted
@@ -298,8 +294,8 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={verify} disabled={busyVerify} style={{ fontSize: "0.8125rem" }}>{busyVerify ? "Verifying…" : "Verify"}</button>
-            <button onClick={disconnect} disabled={busyDisconnect} style={{ fontSize: "0.8125rem", color: "var(--red)" }}>{busyDisconnect ? "…" : "Disconnect"}</button>
+            <button className="btn btn-outline" onClick={verify} disabled={busyVerify}>{busyVerify ? "Verifying…" : "Verify"}</button>
+            <button className="btn btn-danger" onClick={disconnect} disabled={busyDisconnect}>{busyDisconnect ? "…" : "Disconnect"}</button>
           </div>
         </div>
 

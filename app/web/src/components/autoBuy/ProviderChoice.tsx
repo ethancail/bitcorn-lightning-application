@@ -64,10 +64,10 @@ export default function ProviderChoice({ status, onRefresh }: Props) {
             <div className="alert-body">{message.text}</div>
           </div>
         )}
-        <button onClick={doSwitch} disabled={busy}>
+        <button className="btn btn-outline" onClick={doSwitch} disabled={busy}>
           {busy ? "Switching…" : `Switch to ${LABEL[other]}`}
         </button>
-        <p className="text-dim" style={{ marginBottom: 0, fontSize: "0.8125rem" }}>
+        <p className="text-dim" style={{ marginTop: 8, marginBottom: 0, fontSize: "0.8125rem" }}>
           Switching pauses Auto-Buy. You can't switch while a buy or withdrawal is in progress.
         </p>
         {other === "kraken" && (
