@@ -2,6 +2,8 @@
 // wallet was in it. Both versions run side by side, web build and API, against the same local copy of the network and the same
 // made-up MetaMask: what the page holds, what it asks its node, what the node answers and what MetaMask is asked must be the same.
 //   node checks/off.ts <the commit before>
+// The commit before is 4129708, the page this wallet was built on. While that isn't in develop, compare with the two merged:
+//   node checks/off.ts $(git merge-tree --write-tree 4129708 origin/develop)
 import { chromium, type Page } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";

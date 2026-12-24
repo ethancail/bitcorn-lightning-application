@@ -103,6 +103,8 @@ async function createWithWords(w: Page): Promise<void> {
   await w.click("#check");
   await w.click("#make-passkey");
 }
+/** How each payment stands on the node. The page says "cancelled" and tells the node in the same moment, so it gets a few seconds to hear of it. */
+const states = async (m: Member, wanted: string) => { let now = ""; for (let i = 0; i < 30 && now !== wanted; i++) { if (i) await sleep(100); now = (await m.payments()).map((x) => x.state).join(); } return now; };
 /** Put away what the wallet last said. */
 const dismiss = (p: Page) => p.locator("[data-trip] .acts button", { hasText: /^(Done|Close)$/ }).click();
 /** Who, by pasting or by name, and how much, up to the button that opens the wallet. */
@@ -236,8 +238,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await tricked.w.screenshot({ path: `${SHOTS}/desktop-18-name-moved.png`, fullPage: true });
   await tricked.w.click("#cancel");
   await trip(p, "cancelled");
-  await sleep(500); // the node is told next
-  show("a saved name that something on the network pointed elsewhere: the wallet stops, shows both addresses, and nothing goes", swapped === "204,200" && both0.join() === [SELLER, COINBASE].join() && (await net.holds(COINBASE)) === before && (await m.payments()).at(-1)!.state === "not_sent", `${swapped} ${both0.join()}`);
+  show("a saved name that something on the network pointed elsewhere: the wallet stops, shows both addresses, and nothing goes", swapped === "204,200" && both0.join() === [SELLER, COINBASE].join() && (await net.holds(COINBASE)) === before && (await states(m, "sent,sent,not_sent")) === "sent,sent,not_sent", `${swapped} ${both0.join()}`);
   await dismiss(p);
   await node("DELETE", `/${COINBASE}`);
   await node("POST", "", { address: SELLER, name: DAVE });
@@ -672,7 +673,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   await title(at, "Approve this payment");
   await at.click("#cancel");
   await trip(p, "cancelled");
-  show(`${how}: a new payment works from there, without loading it again`, (await m.payments()).map((x) => x.state).join() === "sent,not_sent", at === p ? "in the tab" : "in a window");
+  show(`${how}: a new payment works from there, without loading it again`, (await states(m, "sent,not_sent")) === "sent,not_sent", at === p ? "in the tab" : "in a window");
   if (at !== p) await at.close().catch(() => {});
 
   // Cancelled, tried again and paid, all in one tab; and back over both.
