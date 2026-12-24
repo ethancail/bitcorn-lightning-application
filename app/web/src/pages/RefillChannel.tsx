@@ -695,7 +695,8 @@ export default function RefillChannel() {
                       : `${(preset / 1_000).toFixed(0)}k`}
                   </button>
                 ))}
-                {maxRefill != null && maxRefill > 0 && (
+                {/* As "Most you can add": under the minimum there is no most. */}
+                {maxRefill != null && minR != null && maxRefill >= minR && (
                   <button
                     className={`btn ${amount === maxRefill ? "btn-primary" : "btn-outline"}`}
                     style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto", fontWeight: 600 }}

@@ -106,9 +106,10 @@ describe("P3 — Top Up's 'can take' check reads room to receive", () => {
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
 
 describe("Top Up offers only an amount that can move", () => {
-  it("room (60,000) under the minimum (100,000): Get Quote is disabled", async () => {
+  it("room (60,000) under the minimum (100,000): Get Quote is disabled and Max is not offered", async () => {
     await mountWith(60_000);
     expect(button("Get Quote")!.disabled).toBe(true);
+    expect(button("Max")).toBeUndefined();
   });
 
   it("room at exactly the minimum: Max is offered, and Get Quote asks for the quote", async () => {
