@@ -1,7 +1,7 @@
 // The app itself on this machine: its real web build over plain HTTP, and its real API, one of each per member, against the real
 // wallet server and the local copy of the network. Everything binds 127.0.0.1.
-import { fork as spawnNode, spawnSync } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { fork as spawnNode, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,6 @@ import { startSponsor } from "./sponsor.ts";
 import { startWorker, type Rpc } from "./worker.ts";
 
 const REPO = path.resolve(ROOT, "..");
-const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
 export const WALLET = `https://localhost:${PORTS.wallet}`;
 export const TREASURY = `03${"ee".repeat(32)}`;
 const settled = parseAbi(["event Settled(address indexed sender, address indexed recipient, uint256 amount, uint256 fee, bytes32 indexed tradeRef)"])[0];
@@ -25,15 +24,22 @@ export function buildWeb(web = path.join(REPO, "app/web"), out = path.join(ROOT,
   if (r.status !== 0) throw new Error(r.stderr || r.stdout);
   return out;
 }
+/**
+ * As the web image serves it: its own server, from its own lock, started the same way (app/web/Dockerfile). What it doesn't send counts too: with no
+ * Cache-Control a browser may keep the page in memory for its Back button.
+ */
 export async function serveWeb(dir: string, port: number) {
-  const server = http.createServer((req, res) => {
-    const file = path.join(dir, new URL(req.url!, "http://x").pathname);
-    const found = path.extname(file) && file.startsWith(dir) && existsSync(file) ? file : path.join(dir, "index.html");
-    res.writeHead(200, { "content-type": TYPES[path.extname(found)] ?? "application/octet-stream", "cache-control": "no-store" });
-    createReadStream(found).pipe(res);
-  });
-  await new Promise<void>((ok, no) => { server.once("error", no); server.listen(port, "127.0.0.1", ok); });
-  return () => { server.close(); server.closeAllConnections(); };
+  const serve = path.join(REPO, "app/web/runtime/node_modules/serve/build/main.js");
+  if (!existsSync(serve)) throw new Error("the web image's own server isn't installed: npm ci in app/web/runtime");
+  const child = spawn(process.execPath, [serve, "-s", dir, "-l", `tcp://127.0.0.1:${port}`, "--no-port-switching", "--no-request-logging", "--no-clipboard"], { stdio: ["ignore", "ignore", "pipe"], env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  let log = "";
+  child.stderr.on("data", (d) => { log += d; });
+  for (let tries = 0; ; tries++) {
+    if (child.exitCode !== null || tries > 100) { child.kill(); throw new Error(`the page's server didn't start: ${log.slice(-800)}`); }
+    if (await fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return () => { child.kill(); };
 }
 
 export async function startApi(port: number, env: Record<string, string>, api = path.join(REPO, "app/api")) {
