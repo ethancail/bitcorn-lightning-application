@@ -134,6 +134,19 @@ describe("ChannelRolePanel — save", () => {
     await click(panelButton("Save role")!);
     expect(stub.setChannelRole).toHaveBeenCalledWith("farmer");
     expect(roleChangedEvents).toBe(1);
+    expect(panel()!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  // Catches: a save that failed looking like one that worked (e6f874641c). The test above is the permit case.
+  it("save fails → the panel says so, keeps the choice, and announces no change", async () => {
+    stub.setChannelRole.mockRejectedValue(new Error("offline"));
+    await renderSettings();
+    await click(roleOption("Farmer")!);
+    await click(panelButton("Save role")!);
+    expect(panel()!.querySelector('[role="alert"]')).not.toBeNull();
+    expect(roleRadio("Farmer")!.checked).toBe(true);
+    expect(panelButton("Save role")!.disabled).toBe(false);
+    expect(roleChangedEvents).toBe(0);
   });
 
   it("Clear role selection → setChannelRole(\"unknown\")", async () => {
