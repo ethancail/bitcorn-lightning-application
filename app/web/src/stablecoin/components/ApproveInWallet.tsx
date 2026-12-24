@@ -17,6 +17,7 @@ export default function ApproveInWallet({
   recipient,
   numbers,
   showHint,
+  earlierTry,
   onChooseUpgrade,
   onStop,
 }: {
@@ -26,6 +27,8 @@ export default function ApproveInWallet({
   recipient: string;
   numbers: ReactNode;
   showHint: boolean;
+  /** Said instead of "Nothing has left your wallet yet" when an earlier try at this payment may have gone. */
+  earlierTry?: string;
   onChooseUpgrade: (choice: UpgradeChoice) => void;
   onStop: () => void;
 }) {
@@ -49,7 +52,7 @@ export default function ApproveInWallet({
             {checked && (
               <div className="b">
                 {now.body}
-                {!now.sent && <p><strong>Nothing has left your wallet yet.</strong></p>}
+                {!now.sent && <p><strong>{earlierTry ?? "Nothing has left your wallet yet."}</strong></p>}
                 {step.kind === "upgrade_notice" && (
                   <div className="acts">
                     <button type="button" className="btn btn-primary" onClick={() => onChooseUpgrade("one_request")}>

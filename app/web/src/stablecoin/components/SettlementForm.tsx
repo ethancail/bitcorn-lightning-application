@@ -40,6 +40,8 @@ import SupportText from "./SupportText";
  *  appears in its place. */
 const CHECK_SCREEN_SETTLES_MS = 500;
 
+const EARLIER_TRY = "An earlier try may have gone. Look for it in your list before you send it again.";
+
 export interface SentPayment {
   txHash: `0x${string}`;
   amountUnits: bigint;
@@ -190,8 +192,8 @@ function Form({
     void settle.submit({ ...input, tradeRef });
   }
 
-  // MetaMask, asked for this payment, gave an error that doesn't say whether it went. A refusal after that, with its "Nothing was sent",
-  // is about the later try alone. Only where the BitCorn wallet is on: off, this page is as it was.
+  // MetaMask, asked for this payment, gave an error that doesn't say whether it went. What is said after that, "Nothing was sent" or "Nothing has
+  // left your wallet yet", is about the later try alone. Only where the BitCorn wallet is on: off, this page is as it was.
   const [unclear, setUnclear] = useState<string | null>(null);
   const thisPayment = `${recipient.trim().toLowerCase()} ${split?.senderPays}`;
   useEffect(() => {
@@ -217,6 +219,7 @@ function Form({
           recipient={recipient}
           numbers={numbers}
           showHint={settle.showHint}
+          earlierTry={unclear === thisPayment ? EARLIER_TRY : undefined}
           onChooseUpgrade={settle.chooseUpgrade}
           onStop={settle.stop}
         />
@@ -239,9 +242,12 @@ function Form({
             </div>
           </>
         ) : (
-          <div className="acts">
-            <button type="button" className="btn btn-primary btn-lg" onClick={() => goTo("amount")}>Back to the payment</button>
-          </div>
+          <>
+            {unclear === thisPayment && <p>{EARLIER_TRY}</p>}
+            <div className="acts">
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => goTo("amount")}>Back to the payment</button>
+            </div>
+          </>
         )}
       </div>
     );
@@ -319,7 +325,7 @@ function Form({
         {refused.notSent && <strong>{unclear === thisPayment ? "This try wasn't sent" : "Not sent"}</strong>}
         <SupportText message={refused.message} />
         {!refused.notSent && <> Look for this payment in your list before you send it again.</>}
-        {refused.notSent && unclear === thisPayment && <> An earlier try may have gone. Look for it in your list before you send it again.</>}
+        {refused.notSent && unclear === thisPayment && <> {EARLIER_TRY}</>}
       </div>
     </div>
   );
