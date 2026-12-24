@@ -103,7 +103,27 @@ async function ask(op: { sender: string; initCode: string }, { who = newMember()
 }
 const paid = async (...args: Parameters<typeof ask>) => { const { body } = await ask(...args); return body.error ?? "paid"; };
 
-test("pays for a wallet's five actions, and asks Coinbase about nothing else", async () => {
+// catches: BitCorn paying to bring money in for somebody without a membership, outside a member's day, on a signature that has ended or is good for long, or from a listed address
+test("bringing money in takes a ticket and a place in the member's day, a signature good for half an hour at most, and an address that isn't listed", async () => {
+  const collecting = (self: Address, { ends = 1500, from = BOB as Address } = {}) => operation({
+    kind: "collect", from, amount: 5n, validBefore: BigInt(Math.floor(Date.now() / 1000) + ends), nonce: toHex(++next, { size: 32 }), signature: `0x${"11".repeat(64)}1b`,
+  }, self);
+  const self = walletAddress(starter());
+  assert.equal(await paid(collecting(self)), "paid");
+  assert.equal(await outcome("/sponsor/prepare", collecting(self)), "members_only"); // known by now, and still not without a ticket
+  assert.deepEqual([await paid(collecting(walletAddress(starter()), { ends: -5 })), await paid(collecting(walletAddress(starter()), { ends: 7200 })), await paid(collecting(walletAddress(starter()), { from: LISTED }))],
+    ["would_fail", "not_allowed", "own_wallet_listed"]);
+  // It counts with paying and sending, not beside them: a day of the one leaves none for the other.
+  const who = newMember();
+  const all: string[] = [];
+  const mine = walletAddress(starter());
+  const pay = operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"01".repeat(32)}` }, mine);
+  for (nonce = 0; nonce <= LIMITS.perMember.aDay.move; nonce++) all.push(await paid(nonce % 2 ? pay : collecting(mine), { who }));
+  assert.deepEqual(all, [...Array(LIMITS.perMember.aDay.move).fill("paid"), "limit_wallet"]);
+  nonce = 0;
+});
+
+test("pays for a wallet's own actions, and asks Coinbase about nothing else", async () => {
   const first = starter();
   const from = walletAddress(first);
   for (const op of [

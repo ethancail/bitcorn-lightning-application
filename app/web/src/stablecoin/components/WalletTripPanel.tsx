@@ -63,7 +63,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
             {state === "unknown" && ask.type === "pay" && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask)}>Ask my wallet</button>
             )}
-            {state === "unknown" && ask.type === "send" && openWallet && (
+            {state === "unknown" && (ask.type === "send" || ask.type === "collect") && openWallet && (
               <button type="button" className="btn btn-primary btn-lg" onClick={openWallet}>Open my wallet</button>
             )}
             {(state === "cancelled" || state === "closed" || state === "failed") && trip.code !== "not_linked_now" && (
@@ -90,9 +90,21 @@ const REASONS: Record<string, string> = {
   never_ran: "The network never took it.",
 };
 
+/** Money brought over from MetaMask. How much is between the member and their wallet. */
+const COLLECT: Partial<Record<Trip["state"], { title: string; text?: string; good?: boolean }>> = {
+  waiting: { title: "Go on in your wallet", text: "It asks MetaMask for one signature, and then for your approval. Nothing has moved yet." },
+  sending: { title: "Waiting for your money to come over", text: "It takes a few seconds." },
+  sent: { good: true, title: "Your money is in your wallet.", text: "The network has confirmed it. Your balance here catches up in a minute or two." },
+  cancelled: { title: "You cancelled. Your money is still in MetaMask." },
+  closed: { title: "Your wallet was closed before it finished. Your money is still in MetaMask." },
+  failed: { title: "It didn't come over. Your money is still in MetaMask." },
+  unknown: { title: "We can't tell yet if your money came over.", text: "Your wallet knows: open it in this browser, and it tells you what became of it." },
+};
+
 function words({ ask, state, code, message }: Trip, feeBps: number | null, name: string | null): { title: string; text?: ReactNode; good?: boolean } {
   const amount = isMoney(ask) ? dollars(BigInt(ask.amount)) : "";
   const whom = name ? ` to ${name}` : "";
+  if (ask.type === "collect" && COLLECT[state]) return { ...COLLECT[state], ...(state === "failed" ? { text: message ?? (code && REASONS[code]) } : {}) };
   const nothingSent = isMoney(ask) ? ` Nothing was sent. Your ${amount} is still in your wallet.` : "";
   switch (state) {
     case "waiting":

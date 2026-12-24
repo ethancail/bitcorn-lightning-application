@@ -7,11 +7,36 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Page
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { getAddress, type Address } from "viem";
+import { getAddress, toHex, type Address } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { PUBLIC_RPC, ROOT } from "../local/fork.ts";
 import { buildWeb, serveMember, serveNetwork, WALLET, type Member } from "../local/app.ts";
 
 const SHOTS = process.argv[3] ?? path.join(ROOT, ".run/app-shots");
+/** A made-up MetaMask, in every page of a browser as the real one is. It signs what it is asked to, and holds no ETH. */
+const OLD = privateKeyToAccount(toHex(4711, { size: 32 }));
+async function withMetaMask(c: BrowserContext): Promise<{ says: "yes" | "no"; asked: string[] }> {
+  const mm = { says: "yes" as "yes" | "no", asked: [] as string[] };
+  await c.exposeFunction("metaMaskSigns", (text: string) => {
+    mm.asked.push(text);
+    if (mm.says === "no") return null;
+    const { domain, types: { EIP712Domain: _, ...types }, primaryType, message } = JSON.parse(text);
+    return OLD.signTypedData({ domain, types, primaryType, message });
+  });
+  await c.addInitScript((address) => {
+    const provider = { isMetaMask: true, on() {}, removeListener() {}, async request({ method, params }: { method: string; params?: unknown[] }) {
+      if (method === "eth_requestAccounts" || method === "eth_accounts") return [address.toLowerCase()];
+      if (method === "eth_chainId") return "0x14a34";
+      const signed = method === "eth_signTypedData_v4" ? await (window as any).metaMaskSigns(params![1]) : null;
+      if (signed) return signed;
+      throw Object.assign(new Error("no"), { code: 4001 });
+    } };
+    const announce = () => dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info: { uuid: "350670db-19fa-4704-a166-e52e178b59d2", name: "MetaMask", icon: "data:image/svg+xml,", rdns: "io.metamask" }, provider }) }));
+    addEventListener("eip6963:requestProvider", announce);
+    announce();
+  }, OLD.address);
+  return mm;
+}
 /** Whom each member pays, and their own account elsewhere. Apart, because the two run at once and what arrives is counted. */
 interface Others { SELLER: Address; COINBASE: Address }
 const DAVE = "Dave's Elevator";
@@ -427,6 +452,74 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await out.w.close();
   await dismiss(p);
 
+  // Their USDC in MetaMask, brought over: one signature there, one approval here, and no ETH anywhere
+  const bringOver = async () => {
+    await button(p, "Add money").click();
+    const { w } = await popup(p, () => button(p, "Bring it over from MetaMask").click(), keys);
+    await title(w, "Bring your money over from MetaMask");
+    return w;
+  };
+  let bring = await bringOver();
+  await bring.click("#metamask");
+  await bring.getByText("MetaMask isn't in this browser").waitFor();
+  await bring.click("#cancel");
+  await trip(p, "cancelled");
+  show("no MetaMask in this browser: said so, and the money is said to be where it was", (await text(p)).includes("still in MetaMask"));
+  await dismiss(p);
+  const mm = await withMetaMask(c);
+  await net.fork.giveUsdc(OLD.address, 12_345_678n);
+  await p.reload();
+  await button(p, "Pay").waitFor(SOON);
+  before = await net.holds(mine.wallet_address);
+  bring = await bringOver();
+  await bring.click("#metamask");
+  await bring.locator("#bring-amount").waitFor();
+  const filled = await bring.inputValue("#bring-amount");
+  await bring.screenshot({ path: `${SHOTS}/desktop-19-bring-over.png`, fullPage: true });
+  mm.says = "no";
+  await bring.click("#bring-sign");
+  await bring.getByText("MetaMask didn't go on").waitFor();
+  mm.says = "yes";
+  await bring.click("#bring-sign");
+  await title(bring, "Bring this money in?");
+  const signedFor = JSON.parse(mm.asked.at(-1)!);
+  await bring.screenshot({ path: `${SHOTS}/desktop-20-bring-in.png`, fullPage: true });
+  await bring.click("#approve");
+  await trip(p, "sent");
+  show("brought over from MetaMask, all of it, to the last digit, with no ETH on either side", filled === "12.345678" && (await net.holds(mine.wallet_address)) - before === 12_345_678n && (await net.holds(OLD.address)) === 0n && (await net.fork.client.getBalance({ address: OLD.address })) === 0n);
+  show("MetaMask was asked for this wallet as the receiver, by the wallet's own page, and for half an hour at most", getAddress(signedFor.message.to) === getAddress(mine.wallet_address) && signedFor.primaryType === "ReceiveWithAuthorization" && Number(signedFor.message.validBefore) - Date.now() / 1000 <= 1800 && mm.asked.length === 2);
+  await bring.close();
+  await dismiss(p);
+  // The answer is lost: silence is never "it didn't come over"
+  await net.fork.giveUsdc(OLD.address, 3_000_000n);
+  before = await net.holds(mine.wallet_address);
+  bring = await bringOver();
+  await bring.click("#metamask");
+  await bring.click("#bring-sign");
+  await title(bring, "Bring this money in?");
+  lost.add(mine.wallet_address);
+  await bring.click("#approve");
+  await trip(p, "sending");
+  await sleep(1500);
+  await bring.close();
+  await trip(p, "unknown");
+  const inDoubt = await p.locator("[data-trip]").innerText();
+  // The operation still can't be looked up. USDC itself knows that its signature was used.
+  const back = await popup(p, () => p.locator("[data-trip] button", { hasText: "Open my wallet" }).click(), keys);
+  await back.w.locator("#earlier-next").waitFor();
+  const told2 = await back.w.locator("main").innerText();
+  show("its answer lost: the page says it can't tell, and the wallet asks USDC, which knows that it arrived", !/still in MetaMask|nothing/i.test(inDoubt) && told2.includes("You brought $3.00 over from this address. It arrived") && (await net.holds(mine.wallet_address)) - before === 3_000_000n, `${inDoubt} => ${told2}`);
+  lost.clear();
+  await back.w.click("#earlier-next");
+  await trip(p, "opened");
+  await back.w.close();
+  await dismiss(p);
+  const after3 = await popup(p, async () => { await p.locator(".wline summary", { hasText: "Your wallet" }).click(); await button(p, "Open my wallet").click(); }, keys);
+  await trip(p, "opened");
+  show("and it isn't told a second time", !(await after3.w.locator("main").innerText()).includes("You brought"));
+  await after3.w.close();
+  await dismiss(p);
+
   // Cancelled is certain
   send = await fillIn(p, SELLER, "3");
   const no = await popup(p, () => send.click(), keys);
@@ -668,8 +761,8 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
 
   // From that same page, which was never loaded again. It asks in a window here, because the simulator forgets that it is a phone.
   await dismiss(p);
-  await (await fillIn(p, SELLER, "2")).click();
-  const at = await Promise.any([p.waitForEvent("popup"), p.waitForURL(`${WALLET}/`).then(() => p)]);
+  const two = await fillIn(p, SELLER, "2");
+  const [at] = await Promise.all([Promise.any([p.waitForEvent("popup"), p.waitForURL(`${WALLET}/`).then(() => p)]), two.click()]);
   await title(at, "Approve this payment");
   await at.click("#cancel");
   await trip(p, "cancelled");

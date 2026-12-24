@@ -133,7 +133,12 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
             {open.kind === "add" && (
               <>
                 <BuyOnBase walletAddress={address} disabled={offline} startNow walletName="your BitCorn wallet" title="Add money" onClose={close} />
-                <div><button type="button" className="txt" onClick={() => go({ kind: "getpaid" })}>I already have USDC somewhere else</button></div>
+                <div className="f">
+                  <div className="lab">Already have USDC?</div>
+                  <div><button type="button" className="txt" disabled={offline} onClick={() => { if (bitcorn.start({ type: "collect", address: address as `0x${string}` })) close(); }}>Bring it over from MetaMask</button></div>
+                  <div><button type="button" className="txt" onClick={() => go({ kind: "getpaid" })}>Send it here from somewhere else</button></div>
+                  <div className="hint">In another BitCorn wallet of yours? Open that one at {new URL(bitcorn.url).host} and move the money to this wallet's address. If you only lost a device, get back into this wallet instead: your money is still in it.</div>
+                </div>
               </>
             )}
             {open.kind === "getpaid" && <GetPaid walletAddress={address} feeBps={contractState?.current_fee_bps ?? null} testNetwork={wallet.test_network} onClose={close} />}

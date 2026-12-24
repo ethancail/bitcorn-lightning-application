@@ -10,9 +10,10 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
-  type Asked, type Ended, type MoneyAction, type Recalled, type SentRecord,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteArrived, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
+  wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Recalled, type SentRecord,
 } from "./money.ts";
+import { account, findMetaMask, signOver } from "./metamask.ts";
 import { sameName } from "./names.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
@@ -60,8 +61,9 @@ async function attempt(asker: Asker, what: () => Promise<void> | void): Promise<
 const outcome = (r: SentRecord): Promise<"sent" | Ended | "unsure"> =>
   settle(server, r, 5000).then((txHash) => { r.txHash = txHash; return "sent" as const; }, (err) => {
     const { code } = asFailure(err);
-    if (!isEnded(code)) return "unsure";
-    return (r.ended = code);
+    if (isEnded(code)) return (r.ended = code);
+    // For money coming in, USDC knows by itself whether the signature was used. Which transaction it was can wait until the record says.
+    return r.auth ? wasCollected(client, r.recipient, r.auth).then((is) => (is ? "sent" as const : "unsure" as const), () => "unsure" as const) : "unsure";
   });
 const answerFor = ({ hash, txHash, ended }: SentRecord): Answer =>
   (txHash ? { type: "sent", txHash, userOpHash: hash } : ended ? { type: "failed", code: ended } : { type: "unsure", userOpHash: hash });
@@ -70,7 +72,7 @@ const answerFor = ({ hash, txHash, ended }: SentRecord): Answer =>
  * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
  * left from another window is told instead, and while another one could still send it, this one speaks for itself alone.
  */
-const sayFor = (asked: Asked) => (code: FailureCode): string => {
+const sayFor = (asked: Asked | AskedIn) => (code: FailureCode): string => {
   if (!saysUnsent(code)) return failureText(code);
   const it = findSent(localStorage, asked);
   if (it && !it.ended) return failureText(it.txHash ? "already_sent" : "unsure");
@@ -85,9 +87,11 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
   const mine = open.findIndex((r) => r.hash === asked?.hash);
   const it = open[mine] ?? asked;
   if (it?.txHash) {
-    finish(asker, answerFor(it), T.sentTitle, problem("already_sent"));
+    finish(asker, answerFor(it), it.auth ? T.broughtTitle : T.sentTitle, it.auth ? p(T.brought(dollars(BigInt(it.amount)))) : problem("already_sent"));
     return noteEnd(localStorage, it.hash, it.txHash);
   }
+  // Money that came in, by USDC's own word, though the record doesn't say yet by which transaction.
+  if (it?.auth && (it.arrived || ends[mine] === "sent")) return finish(asker, answerFor(it), T.broughtTitle, p(T.brought(dollars(BigInt(it.amount))))), noteArrived(localStorage, it.hash);
   // This very request, and it moved nothing. Only a new one can ask for it again.
   if (it?.ended && it.id === id) {
     finish(asker, answerFor(it), T.earlierTitle, problem(it.ended));
@@ -99,10 +103,13 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
     await then();
   });
   if (!open.length) return next();
-  show(T.earlierTitle, ...open.flatMap((r, i) => [p(T.earlier[ends[i]](dollars(BigInt(r.amount)))), address(getAddress(r.recipient))]),
+  show(T.earlierTitle, ...open.flatMap((r, i) => [p((r.auth ? T.earlierIn : T.earlier)[ends[i]](dollars(BigInt(r.amount)))), address(getAddress(r.recipient))]),
     button("earlier-next", T.next, next), asker.page !== null && cancel(asker));
   // Only now that the member can see it.
-  for (const [i, r] of open.entries()) if (ends[i] !== "unsure") await noteEnd(localStorage, r.hash, r.txHash ?? r.ended!);
+  for (const [i, r] of open.entries()) {
+    if (r.txHash || r.ended) await noteEnd(localStorage, r.hash, r.txHash ?? r.ended!);
+    else if (r.auth && ends[i] === "sent") await noteArrived(localStorage, r.hash);
+  }
 }
 
 // ── The wallet this browser remembers: its address and public key, no secret ─
@@ -479,6 +486,85 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
   }
 }
 
+// ── Bringing money over ────────────────────────────────────────────────────
+/** From the member's MetaMask into this wallet: MetaMask signs once, and this wallet collects it. Nobody but this wallet can use that signature, so until it is sent from here nothing has moved. */
+function bringOver(asker: Asker, wallet: Wallet, asked: AskedIn, restart: () => Promise<void>, failed?: Failure): void {
+  const again = (f: Failure) => { report(f); bringOver(asker, wallet, asked, restart, f); return true; };
+  show(T.bringTitle, failed ? problem(failed.code) : p(T.bring), labelled(T.intoWallet, address(wallet.address)),
+    button("metamask", T.bringButton, async () => {
+      const mm = await findMetaMask();
+      if (!mm) throw new Failure("no_metamask");
+      const from = await account(mm);
+      const has = isAddressEqual(from, wallet.address) ? 0n : await readBalance(client, from);
+      if (has === 0n) throw new Failure("metamask_empty");
+      const amount = input("bring-amount", T.bringHow, { inputmode: "decimal", value: formatUsdc(has) });
+      show(T.bringTitle, amount.row, hint(T.inMetaMask(dollars(has))), labelled(T.fromAccount, address(from)), labelled(T.intoWallet, address(wallet.address)),
+        button("bring-sign", T.bringSign, async () => {
+          const units = parseAmount(amount.field.value);
+          if (units > has) throw new Failure("too_little_usdc");
+          await collect(asker, wallet, await signOver(mm, from, wallet.address, units), asked, restart);
+        }), hint(T.bringCheck), cancel(asker));
+    }, { onFailure: again }), hint(T.bringHint), cancel(asker));
+}
+
+async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, asked: AskedIn, restart: () => Promise<void>): Promise<void> {
+  const again = () => collect(asker, wallet, wanted, asked, restart);
+  const stop = (f: Failure) => {
+    report(f);
+    if (findSent(localStorage, asked)) return void restart();
+    // The signature may have run out meanwhile: start over with a new one. This one can't be used by anybody else.
+    show(T.bringApprove, problem(f.code), button("retry", T.again, f.code === "would_fail" ? () => bringOver(asker, wallet, asked, restart) : again),
+      button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
+  };
+  busy(T.gettingReady);
+  try {
+    await assertWhole(client, wallet);
+    const prepared = await prepare(client, server, wallet, wanted);
+    const action = prepared.action as CollectAction;
+    const amount = dollars(action.amount);
+    const free = { fee: 0n, net: action.amount };
+    let out: Sent | null = null;
+    const yes = button("approve", T.bringYes, async () => {
+      clearTimeout(tooLong);
+      const { txHash, userOpHash } = await approve(free, prepared, {
+        quote: async () => free,
+        sign: (x) => sign(client, x),
+        async sending(sent) {
+          if (!(await writeDown(localStorage, action, sent, asked.id))) throw new Failure("already_sent");
+          out = sent;
+          if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
+          busy(T.sending, T.sendingText);
+        },
+        submit: (op, sent) => submit(server, op, sent),
+      });
+      await noteEnd(localStorage, userOpHash, txHash);
+      const answer: Answer = { type: "sent", txHash, userOpHash };
+      if (asker.live) finish(asker, answer, T.broughtTitle, p(T.brought(amount)));
+      else await leave(asker, answer, p(T.brought(amount)));
+    }, {
+      slow: true,
+      onFailure(raw) {
+        if (!out) return stop(raw), true;
+        const after = afterSending(raw);
+        const { hash } = out;
+        if (after.code !== "unsure") {
+          void noteEnd(localStorage, hash, isEnded(after.code) ? after.code : null).finally(() => finish(asker, { type: "failed", code: after.code }, T.bringApprove, problem(after.code)));
+          return true;
+        }
+        // Silence is never "nothing moved". USDC says whether the signature was used.
+        void wasCollected(client, action.from, action.nonce).catch(() => false).then((is) =>
+          (is ? finish(asker, { type: "unsure", userOpHash: hash }, T.broughtTitle, p(T.brought(amount))) : finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("unsure"))));
+        return true;
+      },
+    });
+    const tooLong = setTimeout(() => { if (yes.isConnected) stop(new Failure("open_too_long")); }, TOO_LONG_MS);
+    show(T.bringApprove, amounts([T.comesIn, amount], [T.noFee, T.none]), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
+      p(T.bringFinal), yes, hint(T.unlockHint), cancel(asker));
+  } catch (err) {
+    stop(asFailure(err));
+  }
+}
+
 /**
  * Whom it goes to. The name is only the node's word, so the address is always there in full, and under it what this browser remembers of it by
  * itself: a device on the farm's network can change a name on the node, and can't change that.
@@ -538,29 +624,31 @@ addEventListener("pageshow", (e) => {
   location.reload();
 });
 
+type Moves = Extract<Request, { type: "pay" | "send" | "collect" }>;
+const moves = (r: Request): r is Moves => r.type === "pay" || r.type === "send" || r.type === "collect";
 async function handle(request: Request, from: Asker): Promise<void> {
-  const before = () => (request.type === "pay" || request.type === "send" ? findSent(localStorage, request satisfies Asked) : undefined);
+  const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
   const asker: Asker = {
     ...from,
     // Another tab can send this very payment or send while it is open here. Then it is neither cancelled nor failed, whatever
     // happened here. And if none has, none may any more once the page has heard that nothing was sent.
     answer(a) {
-      if ((a.type !== "cancelled" && a.type !== "failed") || (request.type !== "pay" && request.type !== "send")) return from.answer(a);
-      return takeBack(localStorage, request satisfies Asked).then((it) => {
+      if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
+      return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
         return from.answer(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a);
       });
     },
   };
-  speak(request.type === "pay" || request.type === "send" ? sayFor(request) : undefined);
+  speak(moves(request) ? sayFor(request) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
-    const good = (request.type !== "pay" && request.type !== "send") || (await takeUp(localStorage, request));
+    const good = !moves(request) || (await takeUp(localStorage, request));
     if (request.type === "link") payWith(undefined);
     else payWith(request.ticket, request.noTicket);
     const asked = before();
     if (asker.live && asked) asker.answer({ type: "sending", userOpHash: asked.hash });
-    else if (asker.live && (request.type === "pay" || request.type === "send")) asker.answer({ type: "unsent" });
+    else if (asker.live && moves(request)) asker.answer({ type: "unsent" });
     await lookBack(asker, () => {
       if (before()) return handle(request, from); // sent from another tab while this one looked
       if (!good) throw new Failure("withdrawn");
@@ -574,6 +662,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
           if (asker.live && !request.address) return show(T.almostTitle, el("p", { role: "status" }, T.almost)), asker.answer(answer);
           return asker.live ? finish(asker, answer, T.readyTitle, labelled(T.address, address(w.address))) : leave(asker, answer);
         }
+        if (request.type === "collect") return bringOver(asker, w, request, () => handle(request, from));
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
           request, () => handle(request, from));

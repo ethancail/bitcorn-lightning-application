@@ -12,6 +12,8 @@ export const MAINNET_ON = false;
 export interface Network {
   chain: typeof base | typeof baseSepolia;
   usdc: Address;
+  /** What USDC calls itself in a message signed for it. Not the same on the two networks, and a wrong one makes every signature false. Read from both, 2026-12-24. */
+  usdcName: string;
   router: Address;
   /** How Coinbase names the network in a sponsor address. */
   sponsorName: string;
@@ -20,11 +22,11 @@ export interface Network {
 
 const MAINNET: Network = {
   chain: base, sponsorName: "base", publicRpc: "https://mainnet.base.org",
-  usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", router: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf",
+  usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", usdcName: "USD Coin", router: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf",
 };
 const TESTNET: Network = {
   chain: baseSepolia, sponsorName: "base-sepolia", publicRpc: "https://sepolia.base.org",
-  usdc: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", router: "0xF1Bc89974f8520b7f98e7cF0C689a7077aF04c78",
+  usdc: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", usdcName: "USDC", router: "0xF1Bc89974f8520b7f98e7cF0C689a7077aF04c78",
 };
 
 /** The one network this build works on. */
@@ -54,6 +56,8 @@ export const usdcAbi = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
   "function transfer(address to, uint256 amount) returns (bool)",
   "function balanceOf(address account) view returns (uint256)",
+  "function receiveWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
 ]);
 export const routerAbi = parseAbi([
   "function settle(address recipient, uint256 amount, bytes32 tradeRef)",

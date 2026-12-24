@@ -37,7 +37,7 @@ export interface Options {
 }
 
 const KEY = "bitcorn-wallet-asked";
-const isMoney = (ask: Ask) => ask.type === "pay" || ask.type === "send";
+const isMoney = (ask: Ask) => ask.type === "pay" || ask.type === "send" || ask.type === "collect";
 const isPhone = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 export function createWalletClient(o: Options) {

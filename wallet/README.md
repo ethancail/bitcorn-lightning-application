@@ -31,10 +31,11 @@ Run one of these at a time: each builds `dist/` anew.
 
 | Path | What |
 |---|---|
-| `src/policy.ts` | the five things a wallet may do; used by the window **and** the server |
+| `src/policy.ts` | the six things a wallet may do; used by the window **and** the server |
 | `src/account.ts` | passkeys, recovery words, signing |
 | `src/money.ts` | the figures, and the steps from tap to network |
 | `src/conversation.ts`, `src/origin.ts` | which page may ask, and where the answer goes |
+| `src/metamask.ts` | asking MetaMask, on this page, for the one signature that brings its USDC over |
 | `src/names.ts` | what a saved name may be made of, and when two are the same to the eye |
 | `src/window.ts`, `src/ui.ts` | the screens |
 | `server/relay.ts`, `server/ledger.ts` | what BitCorn pays for, and the book of it |
@@ -74,6 +75,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
 | `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
 | `send` | `address`, `recipient`, `amount`, `name?`, `ticket?` or `noTicket?` | the same as `pay` |
+| `collect` | `address`, `ticket?` or `noTicket?` | the same as `pay`. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
 
 `name` is made of plain letters, numbers and a few signs, 40 at most (`src/names.ts`); anything else and the whole request is refused. The window shows it as the node's word, always with the full address, and compares it
 with what this browser itself remembers. Leave it out when the member gave none: never make one up. What it can and can't catch: [SECURITY.md](SECURITY.md), "A saved name".
@@ -102,7 +104,7 @@ The app must:
    A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
 3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first, from the first time it was asked for. Number the requests for one payment (`nth`), in all tabs together, and never start over. Silence after `unsent` ends that one request;
    a no ends all up to its `upTo`. Say "not sent" only while every request ever made is over, and take it back when another is made: another tab's window may send it. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must
-   not say that nothing has left. A `send` has no `tradeRef`: send the member to
+   not say that nothing has left. A `send` or a `collect` has no `tradeRef`: send the member to
    their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
    window's answer can still follow.
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.

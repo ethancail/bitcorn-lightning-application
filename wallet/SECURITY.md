@@ -40,10 +40,10 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 
 | Way in | What gets through | Where |
 |---|---|---|
-| A message from the page that opened the window | Only from a private address, `localhost` or a `.local` name; only that same page from then on; only four exact requests | `conversation.ts`, `origin.ts` |
-| A form posted to `/`, in the same tab | The same four, from the private page the browser itself names as the one that posted it. The answer can only go back to that site. The server copies what was posted into the page as letters and digits | `conversation.ts`, `server/index.ts` |
+| A message from the page that opened the window | Only from a private address, `localhost` or a `.local` name; only that same page from then on; only five exact requests | `conversation.ts`, `origin.ts` |
+| A form posted to `/`, in the same tab | The same five, from the private page the browser itself names as the one that posted it. The answer can only go back to that site. The server copies what was posted into the page as letters and digits | `conversation.ts`, `server/index.ts` |
 | Someone opening the address directly | The member's own wallet screen. Nothing happens without their passkey, and nothing is read from the address bar | `window.ts` |
-| `POST /rpc` | `eth_chainId`, `eth_getCode`, and `eth_call` for eight named reading functions | `server/index.ts` |
+| `POST /rpc` | `eth_chainId`, `eth_getCode`, and `eth_call` for nine named reading functions | `server/index.ts` |
 | `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits | `server/relay.ts` |
 | `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 4 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
@@ -52,9 +52,9 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 
 There is no login, no cookie, no admin page, and no route that changes a limit.
 
-## The five things it can sign
+## The six things it can sign
 
-Making the wallet (or finishing one whose making stopped halfway), linking it, paying through the router, sending USDC, and replacing
+Making the wallet (or finishing one whose making stopped halfway), linking it, paying through the router, sending USDC, collecting USDC that the member's MetaMask signed over to it, and replacing
 passkeys (`policy.ts`). For each operation, `describe()` reads the bytes, rebuilds the operation from what it understood, and refuses
 unless the result is identical. The server runs the same function before it pays.
 
@@ -143,6 +143,19 @@ the same source always builds the same files, so what is served can be compared 
 **Before launch, outside this code:** no name under `wallet.bitcornlightning.com`, ever (a wildcard DNS record counts as one); a hardware key on the Cloudflare and registrar accounts, a registrar lock, a CAA record for the
 domain, one person allowed to publish, and something outside Cloudflare that fetches the page every few minutes and raises an alarm when a
 hash changes.
+
+### Money brought over from MetaMask
+A member with USDC in MetaMask can move it into this wallet with one signature there, no ETH, and one approval here. MetaMask signs USDC's own signed transfer (`receiveWithAuthorization`), and this wallet collects it, as an operation that BitCorn pays for.
+Both USDC contracts were read on 2026-12-24, on Base and Base Sepolia. It was run against the real test contract on a local copy, from an account with no ETH (`checks/chain.ts`).
+
+**What USDC itself holds it to:** this wallet as the receiver, exactly the amount signed, half an hour, and once. Only the receiver can use the signature, so a copy of it is of no use to anyone. **What we add:** the window takes only that account's own plain signature over exactly
+what was on screen; the server pays only for an operation it can read to the last byte, with a ticket, within the member's day of 40, for a signature that ends within half an hour, and not from an address on the sanctions list.
+
+**MetaMask is asked on this page and not on the node's page.** That one is plain HTTP: whoever alters it could have MetaMask sign the money over to themselves. Here the receiver is always the open wallet. The node page isn't told the amount or the account.
+**Not stopped:** an altered node page can still ask MetaMask for something by itself, as it could before this wallet existed. MetaMask shows whom the money would go to, and our node page never asks it for a signature that moves USDC without a fee in ETH: only this page does.
+**If the answer is lost,** the window doesn't say that nothing moved. It asks USDC whether that signature was used. The node page says that it can't tell, and sends the member here.
+**A signature that was given and not used** is forgotten with the window, and ends by itself.
+**Where it doesn't work:** where MetaMask isn't in the same browser as this wallet, so on most phones; and for an account in MetaMask that is a contract. Tried only with a made-up MetaMask that signs as the real one does, not with the real extension.
 
 ### A stolen phone
 **Unlocked, or its PIN known:** the thief is the member. They can send everything. **Locked:** the passkey asks for the PIN, a face or a

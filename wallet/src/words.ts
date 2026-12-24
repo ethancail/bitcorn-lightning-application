@@ -93,6 +93,21 @@ export const T = {
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
   sentTitle: "Sent", sent: (amount: string, name?: string) => `You sent ${amount}${name ? ` to ${name}` : ""}. The network has confirmed it.`,
 
+  // Bringing money over from MetaMask
+  bringTitle: "Bring your money over from MetaMask",
+  bring: "Your USDC in MetaMask moves into this wallet. You sign once in MetaMask, then approve it here. It costs nothing, and you need no ETH.",
+  bringButton: "Open MetaMask", bringHint: "MetaMask asks which account to use.",
+  bringHow: "How much?", inMetaMask: (amount: string) => `MetaMask has ${amount} in USDC. All of it is filled in.`, fromAccount: "From your MetaMask account", intoWallet: "Into this wallet",
+  bringSign: "Sign in MetaMask", bringCheck: "In MetaMask, check that “to” is this wallet's address. The signature is good for half an hour, for this amount and this wallet only.",
+  bringApprove: "Bring this money in?", comesIn: "Comes in", bringFinal: "It comes in as USDC. BitCorn covers the network fee.", bringYes: "Bring it in",
+  broughtTitle: "It's in your wallet", brought: (amount: string) => `${amount} came over from MetaMask. The network has confirmed it.`,
+  earlierIn: {
+    sent: (amount: string) => `You brought ${amount} over from this address. It arrived.`,
+    unsure: (amount: string) => `You were bringing ${amount} over from this address, and the network hasn't confirmed it yet. It may still arrive.`,
+    reverted: (amount: string) => `You tried to bring ${amount} over from this address. The network turned it down, so it is still there.`,
+    never_ran: (amount: string) => `You tried to bring ${amount} over from this address. The network never took it and can't any more, so it is still there.`,
+  },
+
   // Whom it goes to: the name is the node's word, and what stands under the address is what this browser itself remembers
   nameFromNode: "That's the name on your node. The money goes to this address:",
   sameAsBefore: "Same address as last time.",
@@ -194,6 +209,13 @@ export const FAILURES: Record<FailureCode, Said> = {
   withdrawn: no("This was already cancelled or stopped, here or in another window of your wallet.", "If you still want to send it, start again from your node."),
   no_reference: no("Your node didn't give this payment a reference, so nothing would stop it going twice.", "Start again from your node. If it keeps happening, call BitCorn."),
   reference_used: { what: "Your node gave this payment the reference of another one that already left your wallet.", sent: "not this", next: "Start again from your node. If it keeps happening, call BitCorn." },
+
+  // MetaMask, when its USDC is brought over
+  no_metamask: no("MetaMask isn't in this browser.", "Do this on the computer where you use MetaMask, in that same browser. Or send the USDC from MetaMask to this wallet's address yourself: MetaMask then needs a little ETH for its fee."),
+  metamask_cancelled: no("MetaMask didn't go on. You may have said no there, or it is still waiting for an answer.", "Look at MetaMask, then try again."),
+  metamask_network: no("MetaMask couldn't change to the network your USDC is on.", "Try again. If it keeps happening, call BitCorn."),
+  metamask_empty: no("That MetaMask account holds no USDC on this network.", "Pick another account in MetaMask, then try again."),
+  metamask_signature: no("MetaMask's signature isn't one that USDC takes. That happens with an account that isn't a plain MetaMask account.", "Send the USDC from there to this wallet's address yourself."),
 
   // The rest
   link_refused: no("The message from your node isn't the one we expect, so there is nothing safe to sign.", "Start again from your node. If it keeps happening, call BitCorn."),

@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, assertNewRef, figures, findSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, assertNewRef, figures, findSent, noteArrived, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -156,6 +156,24 @@ test("a name is held against what left this browser under it, however it is writ
   // The member checked it and paid the new one: from then on the old one is the odd one out.
   await leaves("0x03", { recipient: EVE }, "Dave's Elevator");
   assert.deepEqual(recall(store, BOB, "Dave's Elevator"), { is: "moved", before: EVE });
+});
+
+// catches: money that came in taken for a payment to that address, so that a saved name or an address looks known when nothing was ever paid there; and the same request bringing it in twice
+test("money brought in is told by its request alone, and says nothing about whom this browser has paid", async () => {
+  const store = memory();
+  const collect = { kind: "collect", from: BOB, amount: 5n, validBefore: 1n, nonce: "0x0a", signature: "0x" } as const;
+  const asked = { id: "in", address: SENT.sender } as const;
+  await takeUp(store, asked);
+  assert.equal(await writeDown(store, collect, SENT, "in"), true);
+  assert.equal(await writeDown(store, collect, { ...SENT, hash: "0x02" }, "in"), false);
+  // USDC says it arrived: the member is told once, and the same request loaded again still knows of it.
+  await noteArrived(store, SENT.hash);
+  assert.deepEqual([unsettled(store).length, findSent(store, asked)?.arrived], [0, true]);
+  await noteEnd(store, SENT.hash, "0x99");
+  assert.equal(findSent(store, asked)?.txHash, "0x99");
+  assert.equal(findSent(store, { ...asked, id: "other" }), undefined);
+  assert.deepEqual(recall(store, BOB), { is: "new" });
+  assert.equal(findSent(store, { id: "in", address: SENT.sender, recipient: BOB, amount: "5" }), undefined);
 });
 
 // catches: a debt called paid because an earlier, different payment had the same reference

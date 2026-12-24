@@ -1,13 +1,14 @@
 // guards: money, trust, protocol
-// catches: signing or paying for anything that isn't one of the five actions, shown in full
+// catches: signing or paying for anything that isn't one of the six actions, shown in full
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPublicClient, custom, decodeAbiParameters, encodeFunctionData, maxUint256, pad, parseAbi, recoverAddress, toHex, type Address, type Hex } from "viem";
+import { createPublicClient, custom, decodeAbiParameters, encodeFunctionData, hashTypedData, maxUint256, pad, parseAbi, recoverAddress, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
 import { fillIn, isWhole, keyChanges, prepare, sign, toRemove, type Client, type Server, type Wallet } from "../src/account.ts";
 import { assertChain, ENTRY_POINT, NETWORK, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
+import { message, plain } from "../src/metamask.ts";
 import { build, describe, describeLink, Refused, walletAddress, type Action } from "../src/policy.ts";
 import { LIMITS } from "../server/limits.ts";
 import { loadSiwe } from "../local/siwe.ts";
@@ -19,13 +20,15 @@ const BOB: Address = "0x1111111111111111111111111111111111111111";
 const EVE: Address = "0x2222222222222222222222222222222222222222";
 const [KEY_A, KEY_B, LOST] = ["aa", "bb", "cc"].map((x) => `0x${x.repeat(64)}` as Hex);
 const PAY: Action = { kind: "pay", recipient: BOB, amount: 5_000_000n, tradeRef: `0x${"ab".repeat(32)}` };
+const IN = { kind: "collect", from: BOB, amount: 7_000_000n, validBefore: 1_900_000_000n, nonce: `0x${"0a".repeat(32)}`, signature: `0x${"11".repeat(32)}${"22".repeat(32)}1b` } as const satisfies Action;
 
-test("each of the five actions reads back from its own bytes as itself", () => {
+test("each of the six actions reads back from its own bytes as itself", () => {
   const actions: Action[] = [
     { kind: "create", starter: STARTER, passkey: KEY_A, backup: null },
     { kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_B },
     PAY,
     { kind: "send", recipient: BOB, amount: 1n },
+    IN,
     { kind: "finish", starter: STARTER, passkey: KEY_A, backup: KEY_B },
     { kind: "recover", passkey: KEY_A, removed: [] },
     // Every key but the words, in one operation: passkeys, and an address a thief may have put on.
@@ -43,6 +46,7 @@ test("anything else is refused", () => {
   const remove = (owner: Hex) => ({ target: ME, data: encodeFunctionData({ abi: walletAbi, functionName: "removeOwnerAtIndex", args: [0n, owner] }) });
   const settle = { target: ROUTER, data: encodeFunctionData({ abi: parseAbi(["function settle(address,uint256,bytes32)"]), args: [BOB, 5_000_000n, `0x${"ab".repeat(32)}`] }) };
   const pay = build(PAY, ME);
+  const collect = (to: Address, after = 0n, v = 27) => ({ target: USDC, data: encodeFunctionData({ abi: usdcAbi, functionName: "receiveWithAuthorization", args: [IN.from, to, IN.amount, after, IN.validBefore, IN.nonce, v, `0x${"11".repeat(32)}`, `0x${"22".repeat(32)}`] }) });
   const create = build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_B }, ME);
   const cases: Record<string, Parameters<typeof describe>[0]> = {
     "the payment batch rebuilt by hand, plus a third call": batch(usdc("approve", ROUTER, 5_000_000n), settle, usdc("transfer", EVE, 1n)),
@@ -61,10 +65,29 @@ test("anything else is refused", () => {
     "making a wallet with one passkey twice, so no way back in": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_A }, ME),
     "making a wallet other than the one it is for": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: null }, EVE),
     "a payment that also makes a wallet": { ...pay, initCode: create.initCode },
+    "money brought in to somebody else": batch(collect(EVE)),
+    "money brought in, with a start time nobody was shown": batch(collect(ME, 5n)),
+    "money brought in on something else than a plain signature": batch(collect(ME, 0n, 5)),
+    "money brought in, and sent on": batch(collect(ME), usdc("transfer", EVE, IN.amount)),
+    "nothing brought in": build({ ...IN, amount: 0n }, ME),
     // Good on every network at once, mainnet included.
     "a call that skips the network check": { ...pay, callData: encodeFunctionData({ abi: parseAbi(["function executeWithoutChainIdValidation(bytes[] calls)"]), args: [[add(ME, KEY_A).data]] }) },
   };
   for (const [name, op] of Object.entries(cases)) assert.throws(() => describe(op), Refused, name);
+});
+
+// catches: a signature MetaMask gave for something else, or that another account gave, taken for the member's own; and one network's name for USDC used on the other
+test("only the account's own plain signature, over exactly this, brings money in", async () => {
+  const me = privateKeyToAccount(toHex(77, { size: 32 }));
+  const m = message(me.address, ME, 7_000_000n, 1_900_000_000n, IN.nonce);
+  const signed = await me.signTypedData(m);
+  assert.equal(await plain(signed, hashTypedData(m), me.address), signed);
+  // Some wallets end theirs with 0 or 1.
+  assert.equal(await plain(`${signed.slice(0, -2)}0${signed.endsWith("1b") ? 0 : 1}`, hashTypedData(m), me.address), signed);
+  const other = message(me.address, EVE, 7_000_000n, 1_900_000_000n, IN.nonce);
+  for (const bad of [await me.signTypedData(other), `${signed}00`, "0x", null]) await assert.rejects(plain(bad, hashTypedData(m), me.address), Failure);
+  await assert.rejects(plain(signed, hashTypedData(m), BOB), Failure);
+  assert.deepEqual([networkFor(true).usdcName, networkFor(false).usdcName], ["USD Coin", "USDC"]);
 });
 
 // catches: a passkey the member lost still opening the wallet after a recovery; money going into a wallet with no way back in

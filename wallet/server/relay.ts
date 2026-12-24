@@ -4,7 +4,7 @@
 import { getUserOperationHash } from "viem/account-abstraction";
 import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, parseAbi, size, slice, toHex, type Address, type Hex } from "viem";
 import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT, walletAbi } from "../src/config.ts";
-import { approvalEnds, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
+import { approvalEnds, COLLECT_SECONDS, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Claim, Claimed, Ledger, Source } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
@@ -27,7 +27,7 @@ export interface Services {
   source: Source;
 }
 
-const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", finish: "recover", recover: "recover" };
+const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", collect: "move", finish: "recover", recover: "recover" };
 /** What also works without a ticket, for a wallet that belonged to a member: whoever lost everything may have no node. */
 const ALONE: Partial<Record<Action["kind"], "recover" | "out">> = { send: "out", finish: "recover", recover: "recover" };
 /** viem's floor for a passkey-signed operation; the estimate alone is too low for it. */
@@ -141,9 +141,16 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
   const action = allowed(given);
   const moves = action.kind === "pay" || action.kind === "send";
-  const screened = await s.sanctions.screen(given.sender, moves ? action.recipient : null);
+  const collects = action.kind === "collect";
+  // A signature good for long could be asked about for as long, and USDC would turn down one that has ended.
+  const left = collects ? Number(action.validBefore) - Math.floor(Date.now() / 1000) : 1;
+  if (left <= 0) throw new No(409, "would_fail");
+  if (left > COLLECT_SECONDS + 60) throw new No(403, "not_allowed");
+  const found = await s.sanctions.screen(given.sender, moves ? action.recipient : collects ? action.from : null);
+  // Where the money comes from is the member's own other wallet.
+  const screened = collects && found === "recipient_listed" ? "own_wallet_listed" : found;
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
-  if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
+  if (screened !== "clear" && (moves || collects || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
   const ways = await countTo(ticket, action.kind, given.sender, s);
 

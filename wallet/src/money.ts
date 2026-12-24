@@ -9,6 +9,7 @@ import { canReceive, type Action } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
 
 export type MoneyAction = Extract<Action, { kind: "pay" | "send" }>;
+export type CollectAction = Extract<Action, { kind: "collect" }>;
 export interface Quote { fee: bigint; net: bigint }
 
 /** Exact to the last digit: never rounded, so a small fee can't look free. */
@@ -39,6 +40,10 @@ export async function readQuote(client: Client, action: MoneyAction): Promise<Qu
 
 export const readBalance = (client: Client, address: Address): Promise<bigint> =>
   client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [address] });
+
+/** Did this signature bring its money in? USDC's own word on it, whoever's operation it was and whatever became of our looking for that. */
+export const wasCollected = (client: Client, from: Address, nonce: Hex): Promise<boolean> =>
+  client.readContract({ address: USDC, abi: usdcAbi, functionName: "authorizationState", args: [from, nonce] });
 
 /** The reasons a payment can't work that we can name now, before anyone is asked to approve it. */
 export async function assertPossible(client: Client, from: Address, action: MoneyAction): Promise<void> {
@@ -112,9 +117,11 @@ export const isEnded = (code: string): code is Ended => code === "reverted" || c
  * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
  * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
  */
-export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string }
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string; /** Money that came in: `recipient` is then where it came from, and this the signature's own number, by which USDC knows whether it was used. */ auth?: Hex; /** USDC said it arrived, and the member has been told. */ arrived?: true }
 /** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
 export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex; /** For a payment: the how-manieth request for it this is. */ nth?: number; /** What the node calls the recipient. */ name?: string }
+/** Bringing money in: the page says neither from where nor how much, so it is told by the request alone. */
+export interface AskedIn { id: string; address: Address; recipient?: undefined; amount?: undefined; tradeRef?: undefined; nth?: undefined; name?: undefined }
 
 const sentRecords = (store: Storage): SentRecord[] => {
   try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
@@ -125,12 +132,13 @@ const change = (store: Storage, how: (all: SentRecord[]) => SentRecord[]): Promi
     // Room is made by forgetting old ones the network has settled. One it hasn't is never forgotten.
     store.setItem(SENT_KEY, JSON.stringify(all.filter((r, i) => isOpen(r) || i >= all.length - REMEMBER)));
   });
-const isOpen = (r: SentRecord) => !r.txHash && !r.ended;
+const isOpen = (r: SentRecord) => !r.txHash && !r.ended && !r.arrived;
 /** The same reference, in whatever case it is written. One that moved nothing has given its reference back. */
 const withRef = (all: SentRecord[], ref: string) => all.find((r) => r.ref === ref.toLowerCase() && !r.ended);
 /** What already left for this: the same wallet, address, amount and reference, and either the very same request or, for a payment, any that didn't end in nothing. */
-function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: Asked): SentRecord | undefined {
-  const same = all.filter((r) => isAddressEqual(r.sender, address) && isAddressEqual(r.recipient, recipient) && r.amount === amount
+function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: Asked | AskedIn): SentRecord | undefined {
+  if (recipient === undefined) return all.filter((r) => r.auth && r.id === id && isAddressEqual(r.sender, address)).at(-1);
+  const same = all.filter((r) => !r.auth && isAddressEqual(r.sender, address) && isAddressEqual(r.recipient, recipient) && r.amount === amount
     && r.ref === (tradeRef?.toLowerCase() ?? null) && (r.id === id || (r.ref !== null && !r.ended)));
   return same.find((r) => !r.ended) ?? same.at(-1);
 }
@@ -169,7 +177,7 @@ export async function takeUp(store: Storage, asked: Pick<Asked, "id" | "tradeRef
  * The page is about to be told that nothing was sent. What already left for this after all, if anything; if not, from here on nothing will: not from this
  * request, nor from any other up to `noUpTo`. One that was over already takes nothing back: a newer try goes on.
  */
-export async function takeBack(store: Storage, asked: Asked): Promise<SentRecord | undefined> {
+export async function takeBack(store: Storage, asked: Asked | AskedIn): Promise<SentRecord | undefined> {
   let left: SentRecord | undefined;
   await navigator.locks.request(SENT_KEY, () => {
     left = match(sentRecords(store), asked);
@@ -194,7 +202,7 @@ export function openElsewhere(store: Storage, asked: Pick<Asked, "id" | "tradeRe
 /** Left, and nobody has said how it ended. */
 export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
 /** This very payment or send. Never by the reference, or the request, alone. */
-export const findSent = (store: Storage, asked: Asked): SentRecord | undefined => match(sentRecords(store), asked);
+export const findSent = (store: Storage, asked: Asked | AskedIn): SentRecord | undefined => match(sentRecords(store), asked);
 /** A new payment needs a reference of its own: not an empty one, and none that another payment from here has. */
 export function assertNewRef(store: Storage, ref: Hex): void {
   if (BigInt(ref) === 0n) throw new Failure("no_reference");
@@ -205,9 +213,10 @@ export function assertNewRef(store: Storage, ref: Hex): void {
  * and nothing is changed. It throws when it was taken back since this request took it up. Every request takes it up first (`takeUp`), so when
  * nothing says that this one did, this browser's data was cleared since, and a "no" can have been said that nobody here knows of.
  */
-export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null, name?: string): Promise<boolean> {
+export async function writeDown(store: Storage, action: MoneyAction | CollectAction, sent: Sent, id: string | null, name?: string): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
-  const { recipient } = action;
+  const recipient = action.kind === "collect" ? action.from : action.recipient;
+  const auth = action.kind === "collect" ? action.nonce : undefined;
   const amount = String(action.amount);
   let mine = false;
   let takenBack = false;
@@ -216,8 +225,8 @@ export async function writeDown(store: Storage, action: MoneyAction, sent: Sent,
     const mineNow = t.at.find((r) => r.id === id);
     takenBack = id !== null && (!mineNow || isOver(backOf(t, mineNow.what), mineNow));
     if (takenBack) return all;
-    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
-    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, ...(name ? { name } : {}) }] : all;
+    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, auth ? { id, address: sent.sender } : { id, address: sent.sender, recipient, amount, tradeRef }));
+    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, ...(name ? { name } : {}), ...(auth ? { auth } : {}) }] : all;
   });
   if (takenBack) throw new Failure("withdrawn");
   return mine;
@@ -228,7 +237,7 @@ export async function writeDown(store: Storage, action: MoneyAction, sent: Sent,
  */
 export type Recalled = { is: "moved"; before: Address } | { is: "known"; as: string | null } | { is: "new" };
 export function recall(store: Storage, recipient: Address, name?: string): Recalled {
-  const left = sentRecords(store).filter((r) => !r.ended);
+  const left = sentRecords(store).filter((r) => !r.ended && !r.auth);
   const last = name && left.filter((r) => r.name && sameName(r.name, name)).at(-1);
   if (last && !isAddressEqual(last.recipient, recipient)) return { is: "moved", before: getAddress(last.recipient) };
   const here = left.filter((r) => r.txHash && isAddressEqual(r.recipient, recipient));
@@ -236,10 +245,13 @@ export function recall(store: Storage, recipient: Address, name?: string): Recal
 }
 
 /** The newest from this wallet that the network confirmed. */
-export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && isAddressEqual(r.sender, wallet)).at(-1);
+export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && !r.auth && isAddressEqual(r.sender, wallet)).at(-1);
 /** How it ended: in this transaction, or in nothing. Null: it was turned away and never left, so it is forgotten. Only this very operation's record is touched. */
 export const noteEnd = (store: Storage, hash: Hex, end: Hex | Ended | null): Promise<void> =>
   change(store, (all) => (end ? all.map((r) => (r.hash === hash ? { ...r, ...(isEnded(end) ? { ended: end } : { txHash: end }) } : r)) : all.filter((r) => r.hash !== hash)));
+
+/** Money that came in by USDC's own word, though the record didn't say by which transaction. The member knows now, and isn't told each time. */
+export const noteArrived = (store: Storage, hash: Hex): Promise<void> => change(store, (all) => all.map((r) => (r.hash === hash ? { ...r, arrived: true } : r)));
 
 /** After "sending", only an answer that settles it means no money moved. Anything else is "we don't know". */
 export function afterSending(err: unknown): Failure {

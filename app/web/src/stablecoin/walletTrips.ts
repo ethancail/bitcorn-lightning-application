@@ -19,8 +19,8 @@
 //   - Asked again about a payment that may have gone, nothing is said about what is
 //     still in the wallet until it answers. It may have, unless all that was asked
 //     before is known to have sent nothing.
-//   - A send has no reference. Only the wallet knows what became of it, so the
-//     member is sent there.
+//   - A send has no reference, and nor has money brought over from MetaMask. Only
+//     the wallet knows what became of it, so the member is sent there.
 //   - One at a time. A second request never takes the first one's place.
 
 import type { Address, Hex } from "viem";
@@ -148,7 +148,7 @@ export function createTrips(d: TripDeps) {
 
   /** It may have gone. Look before saying anything; and what is then said is never "not paid". */
   async function unclear(ask: Ask): Promise<void> {
-    if (ask.type !== "pay") return show({ ask, state: ask.type === "send" ? "unknown" : "closed" });
+    if (ask.type !== "pay") return show({ ask, state: ask.type === "send" || ask.type === "collect" ? "unknown" : "closed" });
     const found = await look(ask, true);
     if (found === "answered") return;
     if (found) return sent(ask, found);
