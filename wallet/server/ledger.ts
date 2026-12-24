@@ -5,7 +5,7 @@
 // With a ticket we know which member is asking, and count it to them. Without one, asking proves nothing: anyone can name
 // anyone's wallet. So there nothing lets a stranger use up a wallet's day. The network runs at most one operation per wallet
 // and nonce, and only one the wallet's own key signed. A place is therefore held per wallet and nonce,
-// and a day is counted in operations that ran, or that we handed on to be sent.
+// and a day is counted in operations that ran, or that we handed on to be sent, with the wallet's own signature (relay.ts looks at it first).
 //
 // All of one member's wallets share a day without a ticket. But a wallet can be counted to a member and not be theirs: whoever
 // once held a ticket of theirs made it. So every wallet also has a little room of its own, which no other wallet can use up.
@@ -60,8 +60,9 @@ export class Ledger extends DurableObject {
     // `searched`: the blocks before this one hold nothing.
     // agreed: Coinbase's yeses for a place. The same operation can be agreed for two places, as a member's and without a ticket. `until`: when it ends.
     // `sends`: how often it was handed on. `away`: how many of those may have got through.
-    // wallet: every wallet a member's ticket has paid something for, and the first such member.
-    // ticket: for `wallet`; or, with none, for making one, and then `made` is the one it made.
+    // wallet: every wallet a member's ticket has paid something for, and the first such member. One that a ticket was to make is in it once
+    // the network's record shows that our operation made it.
+    // ticket: for `wallet`; or, with none, for making one, and then `making` is the one it asked to make. Whether it did is for `wallet` to say.
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS claim (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, wallet TEXT NOT NULL, nonce INTEGER NOT NULL,
         purpose TEXT NOT NULL, member TEXT, source0 TEXT, source1 TEXT, source2 TEXT, gwei INTEGER NOT NULL, ran INTEGER NOT NULL DEFAULT 0,
@@ -70,7 +71,7 @@ export class Ledger extends DurableObject {
         sends INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hash, claim));
       CREATE TABLE IF NOT EXISTS used (hour INTEGER NOT NULL, what TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (hour, what, who));
       CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL, member TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, made TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, making TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
     `);
   }
 
@@ -107,22 +108,25 @@ export class Ledger extends DurableObject {
   }
   /**
    * Whose ticket this is and what it pays for here, when it covers this. It counts as a use.
-   * One for the linked wallet covers whatever that wallet does. One for a new wallet covers making one, finishing that same one,
-   * which counts as part of making it, and getting back into a wallet that is known as this member's. Never any other wallet.
+   * One for the linked wallet covers whatever that wallet does. One for a new wallet covers making one, and getting back into a wallet that is
+   * known as this member's. For the one it made that is finishing it, and counts as part of making it. Asking to make a wallet proves nothing:
+   * it can be there already, somebody else's. Never any other wallet.
    */
   redeem(id: string, wallet: string, wants: Purpose): { member: string; purpose: Purpose } | null {
     this.forget(Date.now());
     const sql = this.ctx.storage.sql;
-    const t = sql.exec<{ member: string; wallet: string | null; made: string | null }>("SELECT member, wallet, made FROM ticket WHERE id = ? AND uses < ?", id, LIMITS.ticket.uses).toArray()[0];
+    const t = sql.exec<{ member: string; wallet: string | null; making: string | null }>("SELECT member, wallet, making FROM ticket WHERE id = ? AND uses < ?", id, LIMITS.ticket.uses).toArray()[0];
     if (!t) return null;
     let purpose = wants;
-    let made = t.made;
+    let { making } = t;
     if (t.wallet !== null) {
       if (t.wallet !== wallet) return null;
-    } else if (wants === "create" ? made === null || made === wallet : wants === "recover" && made === wallet) {
-      [purpose, made] = ["create", wallet];
+    } else if (wants === "create") {
+      if (making !== null && making !== wallet) return null;
+      making = wallet;
     } else if (wants !== "recover" || !this.number("COUNT(*) AS n FROM wallet WHERE address = ? AND member = ?", wallet, t.member)) return null;
-    sql.exec("UPDATE ticket SET uses = uses + 1, made = ? WHERE id = ?", made, id);
+    else if (making === wallet) purpose = "create";
+    sql.exec("UPDATE ticket SET uses = uses + 1, making = ? WHERE id = ?", making, id);
     return { member: t.member, purpose };
   }
   /** Did a member's ticket ever pay for something on this wallet? */
@@ -130,18 +134,19 @@ export class Ledger extends DurableObject {
     return this.number("COUNT(*) AS n FROM wallet WHERE address = ?", wallet) > 0;
   }
 
-  private walletsOf(member: string): number {
-    return this.number("COUNT(*) AS n FROM wallet WHERE member = ?", member);
+  /** The wallets of this member's that we remember, and those we have agreed to make, but for this one. */
+  private walletsBut(member: string, wallet: string): number {
+    return this.number("COUNT(*) AS n FROM (SELECT address FROM wallet WHERE member = ?1 UNION SELECT wallet FROM claim WHERE member = ?1 AND purpose = 'create') WHERE address <> ?2", member, wallet);
   }
 
   /**
    * Without a ticket: is there room for this place in its wallet's own day, or in the one all of its member's wallets share?
-   * Counted are operations that ran, and those we handed on that may still run. Only a wallet's own key can sign either. A nonce that is
-   * behind this wallet's was used, before the network's record has been read. An ask alone never counts.
+   * Counted are operations that ran, and those we handed on that may still run. Only a wallet's own key can sign either. An ask alone never
+   * counts, not even one at a nonce that has been used since: what ran there can be something else, and until the network's record is read nobody knows.
    */
-  private hasRoom(purpose: "recover" | "out", wallet: string, nonce: number, id: number): boolean {
-    const used = (whose: string) => this.number(`COUNT(*) AS n FROM claim c WHERE purpose = ?1 AND gwei > 0 AND id <> ?4 AND ${whose}
-      AND (ran = 1 OR (wallet = ?2 AND nonce < ?3) OR EXISTS (SELECT 1 FROM agreed a WHERE a.claim = c.id AND a.away > 0))`, purpose, wallet, nonce, id);
+  private hasRoom(purpose: "recover" | "out", wallet: string, id: number): boolean {
+    const used = (whose: string) => this.number(`COUNT(*) AS n FROM claim c WHERE purpose = ?1 AND gwei > 0 AND id <> ?3 AND ${whose}
+      AND (ran = 1 OR EXISTS (SELECT 1 FROM agreed a WHERE a.claim = c.id AND a.away > 0))`, purpose, wallet, id);
     const { perWallet, perMember } = LIMITS.withoutTicket;
     return used("wallet = ?2") < perWallet.aDay[purpose] || used(`wallet IN (${THEIRS})`) < perMember.aDay[purpose];
   }
@@ -152,7 +157,7 @@ export class Ledger extends DurableObject {
     // Finishing a wallet is part of making it: the day is counted in wallets, and each has a few tries.
     return this.number("COUNT(DISTINCT wallet) AS n FROM claim WHERE member = ? AND purpose = 'create' AND gwei > 0 AND wallet <> ?", member, wallet) >= LIMITS.perMember.aDay.create
       || this.number("COUNT(*) AS n FROM claim WHERE wallet = ? AND purpose = 'create' AND gwei > 0 AND id <> ?", wallet, mine) >= LIMITS.perMember.triesPerWallet
-      || (!this.knows(wallet) && this.walletsOf(member) >= LIMITS.perMember.wallets);
+      || (!this.knows(wallet) && this.walletsBut(member, wallet) >= LIMITS.perMember.wallets);
   }
 
   /** Take a place under every limit, or none. */
@@ -166,7 +171,7 @@ export class Ledger extends DurableObject {
     // The same wallet, nonce and purpose again is the same place: only one of them can ever run.
     const mine = sql.exec<{ id: number; gwei: number; member: string | null }>("SELECT id, gwei, member FROM claim WHERE wallet = ? AND nonce = ? AND purpose = ?", c.wallet, c.nonce, c.purpose).toArray()[0];
     if (member && this.memberIsOver(member, c, mine?.id ?? 0)) return { refused: c.purpose === "create" ? "limit_new_wallets" : "limit_wallet" };
-    if (!member && (c.purpose === "recover" || c.purpose === "out") && !this.hasRoom(c.purpose, c.wallet, c.nonce, mine?.id ?? 0)) return { refused: "limit_wallet" };
+    if (!member && (c.purpose === "recover" || c.purpose === "out") && !this.hasRoom(c.purpose, c.wallet, mine?.id ?? 0)) return { refused: "limit_wallet" };
 
     // Once a member's, a place stays that member's: asking again without a ticket, or with another member's, doesn't take it off their day.
     const owner = mine?.member ?? member;
@@ -188,8 +193,13 @@ export class Ledger extends DurableObject {
     sql.exec("INSERT INTO agreed (hash, claim, block, until) VALUES (?, ?, ?, ?)", UNHEARD + crypto.randomUUID(), id, Number(c.block ?? 0), seconds() + UNHEARD_SECONDS);
     this.lookAt(id, 0);
     this.wake();
-    if (member && this.walletsOf(member) < LIMITS.perMember.wallets) sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim, member) VALUES (?, ?, ?)", c.wallet, id, member);
+    // One it is to make is remembered once it is made (cost). Its place among the member's is kept from here on.
+    if (member && c.purpose !== "create" && this.walletsBut(member, c.wallet) < LIMITS.perMember.wallets) this.remember(c.wallet, id, member);
     return { id };
+  }
+
+  private remember(wallet: string, id: number, member: string): void {
+    this.ctx.storage.sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim, member) VALUES (?, ?, ?)", wallet, id, member);
   }
 
   /** Coinbase has answered one question about this place. */
@@ -226,21 +236,25 @@ export class Ledger extends DurableObject {
     this.wake();
   }
 
+  /** Is it one we agreed to? Looked at before anything else about it is. */
+  isAgreed(hash: string): boolean {
+    return this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", hash) > 0;
+  }
   /**
-   * May this one go to the bundler, and is it one we agreed to? Counted before it goes. Without a ticket the day is looked at
-   * again here: many can be agreed to before the first of them is sent.
+   * May this one go to the bundler, and is it one we agreed to? Only for one its wallet has signed (relay.ts `send`): it counts for that wallet's
+   * day from here on. Counted before it goes. Without a ticket the day is looked at again here: many can be agreed to before the first of them is sent.
    */
   maySend(hash: string): "yes" | "not agreed" | "often enough" | "day over" {
     const sql = this.ctx.storage.sql;
-    const places = sql.exec<{ id: number; wallet: string; nonce: number; purpose: Purpose; member: string | null; sends: number; away: number }>(
-      "SELECT c.id, c.wallet, c.nonce, c.purpose, c.member, a.sends, a.away FROM agreed a JOIN claim c ON c.id = a.claim WHERE a.hash = ?", hash).toArray();
+    const places = sql.exec<{ id: number; wallet: string; purpose: Purpose; member: string | null; sends: number; away: number }>(
+      "SELECT c.id, c.wallet, c.purpose, c.member, a.sends, a.away FROM agreed a JOIN claim c ON c.id = a.claim WHERE a.hash = ?", hash).toArray();
     if (!places.length) return "not agreed";
     if (places.some((p) => p.sends >= LIMITS.sendsPerOperation)) return "often enough";
-    if (places.every((p) => !p.away && !p.member && (p.purpose === "recover" || p.purpose === "out") && !this.hasRoom(p.purpose, p.wallet, p.nonce, p.id))) return "day over";
+    if (places.every((p) => !p.away && !p.member && (p.purpose === "recover" || p.purpose === "out") && !this.hasRoom(p.purpose, p.wallet, p.id))) return "day over";
     sql.exec("UPDATE agreed SET sends = sends + 1, away = away + 1 WHERE hash = ?", hash);
     return "yes";
   }
-  /** That one was turned away for certain: it doesn't count as sent. Anyone can hand us an operation with a false signature. */
+  /** That one was turned away for certain: it doesn't count as sent. */
   turnedAway(hash: string): void {
     this.ctx.storage.sql.exec("UPDATE agreed SET away = away - 1 WHERE hash = ? AND away > 0", hash);
   }
@@ -302,10 +316,13 @@ export class Ledger extends DurableObject {
     this.wake();
   }
 
-  /** It ran, and this is what it really cost, by the network's own record. As a member's when it was agreed both ways. */
+  /** It ran, and this is what it really cost, by the network's own record. As a member's when it was agreed both ways. If it was to make a wallet, it has. */
   cost(hash: string, gwei: number): void {
-    const ran = this.ctx.storage.sql.exec<{ id: number }>("SELECT c.id FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ? ORDER BY c.member IS NULL, c.id", hash).toArray()[0];
-    if (ran) this.settle(ran.id, gwei);
+    const ran = this.ctx.storage.sql.exec<{ id: number; wallet: string; purpose: Purpose; member: string | null }>(
+      "SELECT c.id, c.wallet, c.purpose, c.member FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ? ORDER BY c.member IS NULL, c.id", hash).toArray()[0];
+    if (!ran) return;
+    if (ran.purpose === "create" && ran.member) this.remember(ran.wallet, ran.id, ran.member);
+    this.settle(ran.id, gwei);
   }
   /** What ran at this place's nonce is this place's. Nothing else at that nonce can run any more. */
   private settle(id: number, gwei: number): void {

@@ -2,7 +2,7 @@
 // four things about an operation, and the ticket it came with; everything else, and everything sent to Coinbase, is
 // put together here from what was understood.
 import { getUserOperationHash } from "viem/account-abstraction";
-import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
+import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, parseAbi, size, slice, toHex, type Address, type Hex } from "viem";
 import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT, walletAbi } from "../src/config.ts";
 import { approvalEnds, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
@@ -87,6 +87,29 @@ async function assertGenuine(wallet: Address, { chain }: Services): Promise<void
 async function assertUnfinished(wallet: Address, { chain }: Services): Promise<void> {
   if (big(await chain("eth_call", [{ to: wallet, data: encodeFunctionData({ abi: walletAbi, functionName: "nextOwnerIndex" }) }, "latest"])) !== 1n) throw new No(403, "not_allowed");
 }
+
+/**
+ * Did this wallet's own key sign it? Asked of the wallet itself, the way EntryPoint does before it runs one. Anyone can hand us an operation we agreed
+ * to with a false signature, and what is handed on counts for the wallet's day.
+ */
+async function assertSigned(op: WireOperation, hash: Hex, { chain }: Services): Promise<void> {
+  const { sender, initCode, callData, paymasterAndData, signature } = op;
+  const userOp = {
+    sender, initCode, callData, paymasterAndData, signature, nonce: big(op.nonce), callGasLimit: big(op.callGasLimit), verificationGasLimit: big(op.verificationGasLimit),
+    preVerificationGas: big(op.preVerificationGas), maxFeePerGas: big(op.maxFeePerGas), maxPriorityFeePerGas: big(op.maxPriorityFeePerGas),
+  };
+  const data = encodeFunctionData({ abi: validateAbi, functionName: "validateUserOp", args: [userOp, hash, 0n] });
+  // A signature that isn't even one makes the wallet's contract give up.
+  const said = await chain("eth_call", [{ from: ENTRY_POINT, to: sender, data }, "latest"]).catch((err) => {
+    if (err instanceof UpstreamError && (err.code === 3 || /revert/i.test(err.message))) return null;
+    throw err;
+  });
+  if (said === null || big(said) !== 0n) throw new No(403, "not_allowed");
+}
+const validateAbi = parseAbi([
+  "struct Op { address sender; uint256 nonce; bytes initCode; bytes callData; uint256 callGasLimit; uint256 verificationGasLimit; uint256 preVerificationGas; uint256 maxFeePerGas; uint256 maxPriorityFeePerGas; bytes paymasterAndData; bytes signature; }",
+  "function validateUserOp(Op userOp, bytes32 userOpHash, uint256 missingAccountFunds) returns (uint256)",
+]);
 
 type Way = Pick<Claim, "by" | "purpose">;
 /**
@@ -183,20 +206,25 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   return { op, block, until };
 }
 
-/** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. At most 3 calls outside. */
+/** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. At most 4 calls outside. */
 export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
   const op = fields(body, FIELDS);
   allowed(op);
   const hash = hashOf(op);
+  if (!(await s.ledger.isAgreed(hash))) throw new No(403, "not_allowed");
+  try {
+    // Its owner can point a wallet at another contract at any time, so look again. All of it before it counts for that wallet.
+    if (op.initCode === "0x") await Promise.all([assertGenuine(op.sender, s), assertSigned(op, hash, s)]);
+  } catch (err) {
+    throw err instanceof No ? err : sendRefusal(err); // nobody could say: an earlier try with it may have gone
+  }
   const may = await s.ledger.maySend(hash);
   if (may === "often enough") throw new No(502, "send_unsure"); // it went before, and that may have worked
   if (may !== "yes") throw may === "not agreed" ? new No(403, "not_allowed") : new No(429, "limit_wallet");
   try {
-    // Its owner can point a wallet at another contract at any time, so look again.
-    if (op.initCode === "0x") await assertGenuine(op.sender, s);
     await rpc(s.sponsorUrl, "eth_sendUserOperation", [op, ENTRY_POINT]);
   } catch (err) {
-    const no = err instanceof No ? err : sendRefusal(err);
+    const no = sendRefusal(err);
     if (no.code !== "send_unsure") await s.ledger.turnedAway(hash);
     throw no;
   }
