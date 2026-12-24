@@ -99,11 +99,11 @@ export type VerifyOutcome =
                * signature because it has no BASE RPC endpoint configured. NOT an
                * authentication failure — the signature was never evaluated.
                *
-               * Distinct from `signature_invalid` on purpose. Coinbase Smart
-               * Wallet is the DEFAULT connector (web wagmi.ts lists it first with
-               * preference: "smartWalletOnly"), so before this existed the most
-               * common wallet on the most common path produced a 401 telling the
-               * member their signature was invalid — for an omission only the
+               * Distinct from `signature_invalid` on purpose. Coinbase is
+               * the DEFAULT connector (web wagmi.ts lists it first, with options
+               * "all": a passkey Smart Wallet or an ordinary Coinbase Wallet), so
+               * before this existed a member who took the Smart Wallet there got a
+               * 401 telling them their signature was invalid — for an omission only the
                * node operator can fix, and with the accurate diagnostic
                * discarded.
                *
