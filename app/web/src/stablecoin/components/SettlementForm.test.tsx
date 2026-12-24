@@ -51,6 +51,7 @@ vi.mock("../client", () => ({
 
 import { getPendingEntries } from "../pendingStore";
 import { sharedSettlePrompt } from "../settleFlow";
+import { forgetListed } from "../unclearTries";
 import SettlementForm from "./SettlementForm";
 
 const ME = "02" + "a".repeat(64);
@@ -163,4 +164,24 @@ it("permits: a payment already asked for is recorded when the wallet answers aft
   expect(getPendingEntries(ME).map((e) => e.tx_hash)).toEqual([HASH]);
   await open();
   expect(page.textContent).not.toMatch(/No USDC was sent/);
+});
+
+it("says why it stopped, also when the earlier try's entry went during the run", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = (a) => (asked.push(a), Promise.reject(Object.assign(new Error("Internal"), { code: -32603 })));
+  await open();
+  await send();
+  const ref = asked[0].args[2] as string;
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+  w.allowance = 0n;
+  const approval = parked<string>();
+  w.write = (a) => (asked.push(a), a.functionName === "approve" ? approval.promise : Promise.resolve(HASH));
+  await press("Send USDC");
+  expect(asked).toHaveLength(2);
+  forgetListed(ME, [ref]); // the list on the page has it
+  w.nodeDown = true;
+  approval.answer(HASH);
+  await settle();
+  expect(settles()).toBe(1);
+  expect(page.textContent).toMatch(/This try sent nothing.*Check there before you send again/);
 });

@@ -6,8 +6,13 @@
 //
 // One entry per request to the wallet, written down BEFORE the wallet is asked
 // and taken out only when it is certain that this request sent nothing, or when
-// the member's list has it. So a page closed or loaded again while the wallet was
-// open counts as unclear, as it must.
+// the payment is known to have gone: the list has its reference, or a later try
+// got its hash. So a page closed or loaded again while the wallet was open counts
+// as unclear, as it must.
+//
+// A payment is tried again only once the node must have seen the try before, or
+// the member said that it didn't go (holdOn, saidNo). So one row in the list
+// settles every try with its reference.
 //
 // In the browser's storage, one key per member, like pendingStore.ts, and it
 // tells the page of a change with the same event.
@@ -58,10 +63,6 @@ export interface UnclearTry {
   asked_at: number;
   /** When the wallet answered. Without an answer it can still go at any time. */
   ended_at?: number;
-  /** One with this reference went: the next payment like it is a new one. */
-  went?: true;
-  /** It went and has a row of its own; kept to count the list's rows by. */
-  sent?: true;
   /** The member looked in the wallet and said that it didn't go. */
   put_away_at?: number;
 }
@@ -89,12 +90,7 @@ function read(memberPubkey: string): UnclearTry[] {
 }
 
 function write(memberPubkey: string, tries: UnclearTry[]): void {
-  // One that went is kept only while another with its reference is unclear.
-  const open = new Set(tries.filter((t) => !t.sent).map((t) => t.ref));
-  save(
-    KEY_PREFIX + memberPubkey.toLowerCase(),
-    JSON.stringify(tries.filter((t) => open.has(t.ref)).slice(-MOST)),
-  );
+  save(KEY_PREFIX + memberPubkey.toLowerCase(), JSON.stringify(tries.slice(-MOST)));
   window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
 }
 
@@ -106,11 +102,9 @@ function isFor(t: UnclearTry, p: Payment): boolean {
   );
 }
 
-/** The tries under which this same payment may have gone, and none of their references is known to have. */
+/** The tries under which this same payment may have gone. */
 export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
-  const tries = read(memberPubkey).filter((t) => isFor(t, p));
-  const went = new Set(tries.filter((t) => t.sent || t.went).map((t) => t.ref));
-  return tries.filter((t) => !went.has(t.ref));
+  return read(memberPubkey).filter((t) => isFor(t, p));
 }
 
 /** This payment's reference: the one it was tried with when that try may have gone, else a new one. */
@@ -139,14 +133,13 @@ export function tryAsked(memberPubkey: string, ref: Hex, p: Payment): string {
 
 /**
  * The wallet's answer to a try.
- *   sent          it went, and has its hash
- *   sent_no_hash  it went, but only the list can show it
- *   not_sent      it surely didn't go
- *   not_taken     it didn't, because the wallet has another request waiting,
- *                 which may be an earlier try: that one can still go
- *   unclear       it may have gone, but not later than now
+ *   sent       it went, and has its hash
+ *   not_sent   it surely didn't go
+ *   not_taken  it didn't, because the wallet has another request waiting,
+ *              which may be an earlier try: that one can still go
+ *   unclear    it may have gone, but not later than now
  */
-export type TryEnd = "sent" | "sent_no_hash" | "not_sent" | "not_taken" | "unclear";
+export type TryEnd = "sent" | "not_sent" | "not_taken" | "unclear";
 
 export function tryEnded(memberPubkey: string, id: string, end: TryEnd): void {
   if (waitingOn === id) waitingOn = null;
@@ -156,13 +149,11 @@ export function tryEnded(memberPubkey: string, id: string, end: TryEnd): void {
   write(
     memberPubkey,
     tries.flatMap((t): UnclearTry[] => {
-      if (t.id === id) {
-        if (end === "not_sent" || end === "not_taken") return [];
-        if (end === "sent") return [{ ...t, sent: true }];
-        return [{ ...t, ended_at: Date.now(), ...(end === "sent_no_hash" ? { went: true as const } : {}) }];
-      }
-      if (t.ref === ref && end === "not_taken") return [{ ...t, ended_at: undefined, put_away_at: undefined }];
-      return [t];
+      if (t.id === id) return end === "unclear" ? [{ ...t, ended_at: Date.now(), put_away_at: undefined }] : [];
+      if (t.ref !== ref) return [t];
+      // The payment went, and this try was ruled out before the wallet was asked again.
+      if (end === "sent" && t.ended_at !== undefined) return [];
+      return [end === "not_taken" ? { ...t, ended_at: undefined, put_away_at: undefined } : t];
     }),
   );
 }
@@ -179,38 +170,41 @@ export function isLive(t: UnclearTry): boolean {
   return live.has(t.id);
 }
 
-/** The references of the payments the member sent, one for each row of the list. */
+/** The references of the payments the member sent. */
 export function sentRefs(rows: readonly SettlementRow[]): string[] {
   return rows.filter((r) => r.direction === "sent").map((r) => r.trade_ref);
 }
 
-/**
- * The member's list has these payments (sentRefs). A
- * reference is done with once the list has a row for every try that may have
- * gone; until then another one is still open.
- */
+/** The member's list has these payments (sentRefs): they went. */
 export function forgetListed(memberPubkey: string, listed: readonly string[]): void {
   const tries = read(memberPubkey);
-  const next = tries.flatMap((t): UnclearTry[] => {
-    const rows = listed.filter((ref) => ref === t.ref).length;
-    if (rows === 0) return [t];
-    if (rows >= tries.filter((o) => o.ref === t.ref).length) return [];
-    return [t.went ? t : { ...t, went: true }];
-  });
-  if (next.length < tries.length || next.some((t, i) => t !== tries[i])) write(memberPubkey, next);
+  const next = tries.filter((t) => !listed.includes(t.ref));
+  if (next.length < tries.length) write(memberPubkey, next);
 }
 
-/** The member looked in the wallet and says that this payment didn't go. */
-export function putAway(memberPubkey: string, ref: Hex): void {
+/** Whether the member's word that it didn't go counts by now. Not while this page's
+ *  own request is open, nor before a node that works must have seen the payment. */
+export function canSayNo(t: UnclearTry, now = Date.now()): boolean {
+  return !live.has(t.id) && (t.ended_at === undefined || now >= t.ended_at + SHOWS_WITHIN_MS);
+}
+
+/** The member looked in the wallet and says that this payment didn't go. One the
+ *  wallet never answered is over as of now, and waits like any other; else it is
+ *  put away. */
+export function saidNo(memberPubkey: string, ref: Hex): void {
+  const now = Date.now();
   write(
     memberPubkey,
-    read(memberPubkey).map((t) => (t.ref === ref && !live.has(t.id) ? { ...t, put_away_at: Date.now() } : t)),
+    read(memberPubkey).map((t) => {
+      if (t.ref !== ref || !canSayNo(t, now)) return t;
+      return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
+    }),
   );
 }
 
 /** Every payment that may have gone, those the member put away for a day after. */
 export function unclearTries(memberPubkey: string): UnclearTry[] {
-  return read(memberPubkey).filter((t) => !t.sent && t.id !== waitingOn);
+  return read(memberPubkey).filter((t) => t.id !== waitingOn);
 }
 
 /** The one to tell the member about: this same payment, one with its address and amount, or else
@@ -240,12 +234,12 @@ export type Hold =
   | { kind: "wait"; until: number }
   /** The node is behind or doesn't answer: the time that passes proves nothing. */
   | { kind: "node_behind" }
-  /** The wallet never answered, so it can still go: only the member can say. */
+  /** The wallet never answered, so it can still go: only the member can say (saidNo). */
   | { kind: "ask" };
 
-/** `look`: lastLook(), or null when the node's state isn't known. */
-export function holdOn(tries: UnclearTry[], p: Payment, look: number | null, now = Date.now()): Hold | null {
-  const same = tries.filter((t) => !t.sent && !t.put_away_at && isFor(t, p));
+/** `tries`: those for one payment. `look`: lastLook(), or null when the node's state isn't known. */
+export function holdOn(tries: UnclearTry[], look: number | null, now = Date.now()): Hold | null {
+  const same = tries.filter((t) => !t.put_away_at);
   if (same.length === 0) return null;
   if (same.some((t) => t.ended_at === undefined)) return { kind: "ask" };
   const ended = Math.max(...same.map((t) => t.ended_at!));
@@ -307,9 +301,9 @@ export async function checkEarlier(
   kept: readonly UnclearTry[],
   reads: EarlierReads,
 ): Promise<{ kind: "went" } | Hold | null> {
-  const held = (look: number | null) => holdOn(unclearTries(memberPubkey), p, look);
+  const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), look);
   const tries = [...kept, ...triesOf(memberPubkey, p)];
-  if (tries.length === 0 && !held(null)) return null;
+  if (tries.length === 0) return null;
   try {
     // The node's last look first: the list read after it is at least as new.
     const look = await lookOf(reads);
@@ -317,7 +311,8 @@ export async function checkEarlier(
     forgetListed(memberPubkey, refs);
     return tries.some((t) => refs.includes(t.ref)) ? { kind: "went" } : held(all ? look : null);
   } catch {
-    // The node doesn't answer. An entry that is gone may have been found in the list.
+    // The node doesn't answer. An entry that is gone may have been found in the
+    // list, or answered with a no in another tab: the page says to look.
     const left = new Set(triesOf(memberPubkey, p).map((t) => t.ref));
     return held(null) ?? (kept.some((t) => !left.has(t.ref)) ? { kind: "node_behind" } : null);
   }

@@ -1,14 +1,14 @@
 // guards: money, integrity, consent-text
 // catches: the wallet opened again for a payment that went but isn't in the list
-// yet; an open request forgotten because another one was listed; two payments
-// sharing a reference, or a second try getting a new one; and a try that surely
-// didn't go wiping out an earlier one that may have.
+// yet, also on the member's word; a warning left over from a try after its retry
+// went; two payments sharing a reference, or a second try getting a new one; and a
+// try that surely didn't go wiping out an earlier one that may have.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
 import {
-  checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, putAway, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded,
-  tryToLookFor, unclearTries, type TryEnd,
+  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, refFor, saidNo, stoppedWaiting, triesOf, tryAsked,
+  tryEnded, tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
 const ME = "02" + "a".repeat(64);
@@ -69,14 +69,20 @@ it("a payment that may have gone keeps its reference until the list has it; anot
   expect(refFor(ME, PAY)).not.toBe(first);
 });
 
-it("a later try that surely didn't go leaves the earlier one unclear; one that went makes the next payment new", () => {
-  const first = attempt();
+// Catches the first try still said to "may have gone", and next month's payment held for it.
+it("a later try that surely didn't go leaves the earlier one unclear; one that went ends it", () => {
+  const first = attempt(PAY, "unclear");
   attempt(PAY, "not_sent");
   expect(unclearTries(ME)).toHaveLength(1);
   expect(refFor(ME, PAY)).toBe(first);
   attempt(PAY, "sent");
-  expect(unclearTries(ME)).toHaveLength(1); // the first may have gone as well
+  expect(unclearTries(ME)).toEqual([]);
   expect(refFor(ME, PAY)).not.toBe(first);
+  // The same when the page never heard the retry's end, and the list has it: one row.
+  const again = attempt(PAY, "unclear");
+  attempt();
+  forgetListed(ME, [again]);
+  expect(unclearTries(ME)).toEqual([]);
 });
 
 it("a payment is unclear once the page stops waiting, not while the wallet is open; a late no clears it", () => {
@@ -101,7 +107,7 @@ it("the member is told of a try for the same address and amount however old, and
 it("the same payment waits until a good look at Base must have found the first; another is never held up", () => {
   attempt(PAY, "unclear");
   const ended = Date.now();
-  const hold = (look: number | null, p = PAY) => holdOn(unclearTries(ME), p, look);
+  const hold = (look: number | null, p = PAY) => holdOn(triesOf(ME, p), look);
   later(4 * MIN); // the node's worst good case is under 3.5 minutes
   expect(hold(Date.now())).toMatchObject({ kind: "wait" });
   expect(hold(Date.now() - 4 * MIN)).toEqual({ kind: "node_behind" }); // no time is promised
@@ -124,17 +130,31 @@ it("a try the wallet never answered is cleared by the member's word only, not by
   expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([]))).toEqual({ kind: "ask" });
 });
 
-it("one put away isn't held up or shown, but still counts for the words, and is found if it went after all", async () => {
-  const asked: { ref: string; recipient: string } = JSON.parse(
-    (attempt(), localStorage.getItem(Object.keys(localStorage)[0])!),
-  )[0];
+// Catches the wallet opened again on the member's word before the node must have seen the first try.
+it("the member's no starts the wait for a try the wallet never answered, and ends no wait that is running", async () => {
+  attempt();
+  expect(canSayNo(unclearTries(ME)[0])).toBe(false); // open in this page: the wallet will say
   // As after a reload: another page's try, open in the wallet.
-  localStorage.setItem(Object.keys(localStorage)[0], JSON.stringify([{ ...asked, id: "from before the reload" }]));
-  putAway(ME, asked.ref as `0x${string}`);
+  const [key] = Object.keys(localStorage);
+  localStorage.setItem(key, JSON.stringify(unclearTries(ME).map((t) => ({ ...t, id: "from before the reload" }))));
+  const [{ ref }] = unclearTries(ME);
+  const check = (n: EarlierReads) => checkEarlier(ME, PAY, triesOf(ME, PAY), n);
+  const behind = node([], { staleness_seconds: 3600 });
+
+  saidNo(ME, ref);
+  expect(await check(node([]))).toMatchObject({ kind: "wait" });
+  saidNo(ME, ref); // again at once, also with the node behind
+  expect(await check(node([]))).toMatchObject({ kind: "wait" });
+  expect(await check(behind)).toEqual({ kind: "node_behind" });
+
+  // The way out when the node stays behind: by now a node that works would have it.
+  later(7 * MIN);
+  expect(await check(behind)).toEqual({ kind: "node_behind" });
+  saidNo(ME, ref);
   expect(tryToLookFor(unclearTries(ME), PAY)).toBeUndefined();
-  expect(unclearTries(ME)).toHaveLength(1);
-  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([]))).toBeNull();
-  expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([asked.ref]))).toEqual({ kind: "went" });
+  expect(unclearTries(ME)).toHaveLength(1); // still counts for the page's words
+  expect(await check(behind)).toBeNull();
+  expect(await check(node([ref]))).toEqual({ kind: "went" }); // the member was wrong
 });
 
 // Catches a second payment asked for after the list on the page found the first.
@@ -161,19 +181,6 @@ it("a payment further down the list is found, and a node that read only part of 
   expect(await check(node([...others, first], {}, 3))).toEqual({ kind: "went" });
 });
 
-// Catches an open request forgotten because another with its reference was listed.
-it("with one try listed, a second that may still go is kept, until it has a row too", () => {
-  const ref = attempt(PAY, "unclear");
-  expect(attempt()).toBe(ref);
-  forgetListed(ME, [ref]);
-  forgetListed(ME, [ref]); // the list is read again and again
-  expect(unclearTries(ME).length).toBeGreaterThan(0);
-  expect(holdOn(unclearTries(ME), PAY, Date.now())).toEqual({ kind: "ask" });
-  expect(refFor(ME, PAY)).not.toBe(ref);
-  forgetListed(ME, [ref, ref]);
-  expect(unclearTries(ME)).toEqual([]);
-});
-
 // Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.
 it("a request the wallet didn't take leaves no entry, and an earlier one may be what is waiting", () => {
   attempt(PAY, "not_taken");
@@ -181,7 +188,7 @@ it("a request the wallet didn't take leaves no entry, and an earlier one may be 
   attempt(PAY, "unclear");
   attempt(PAY, "not_taken");
   expect(unclearTries(ME)).toHaveLength(1);
-  expect(holdOn(unclearTries(ME), PAY, Date.now())).toEqual({ kind: "ask" });
+  expect(holdOn(triesOf(ME, PAY), Date.now())).toEqual({ kind: "ask" });
 });
 
 // Catches "Nothing was sent" and a second payment when the browser stores nothing.
@@ -191,7 +198,7 @@ it("with storage full or refused, the page remembers while it is open", () => {
   });
   const ref = attempt(PAY, "unclear");
   expect(refFor(ME, PAY)).toBe(ref);
-  expect(holdOn(unclearTries(ME), PAY, Date.now())).toMatchObject({ kind: "wait" });
+  expect(holdOn(triesOf(ME, PAY), Date.now())).toMatchObject({ kind: "wait" });
   vi.restoreAllMocks();
   forgetListed(ME, [ref]); // room again: no old copy is left in memory
   expect(unclearTries(ME)).toEqual([]);

@@ -446,7 +446,7 @@ async function runOnce(
         const r = await calls.waitForBatch(id);
         settlePrompt.open = settlePrompt.sent = false;
         if (r.status === "success" && r.txHash) calls.onSettleSent(r.txHash);
-        calls.onPaymentEnd(r.status === "failed" ? "not_sent" : r.txHash ? "sent" : "sent_no_hash");
+        calls.onPaymentEnd(r.status === "failed" ? "not_sent" : r.txHash ? "sent" : "unclear");
         return r;
       },
       (err) => {

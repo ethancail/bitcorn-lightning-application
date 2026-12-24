@@ -74,8 +74,8 @@ import {
   checkEarlier,
   holdOn,
   lastLook,
-  putAway,
   refFor,
+  saidNo,
   stoppedWaiting,
   triesOf,
   tryAsked,
@@ -638,13 +638,23 @@ export default function SettlementForm({
   const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
   const earlierTry = tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
-  const hold = typed && holdOn(unclear, typed, cursor && lastLook(cursor, cursorReadAt));
+  // Of the try the warning is about, whatever the form holds by now.
+  const sameTries = unclear.filter((t) => t.ref === earlierTry?.ref);
+  const hold = holdOn(sameTries, cursor && lastLook(cursor, cursorReadAt));
+  // Held for a try whose entry has gone since: the list has it, or another tab heard a no.
+  const heldForNone = step.kind === "held" && !(typed && triesOf(memberPubkey, typed).length > 0);
   // What was said of the payment in the form ends when the form changes.
   useEffect(() => {
     setStep((s) => (s.kind === "held" ? { kind: "idle" } : s));
   }, [recipient, amount, reference]);
   /** While one may have gone, no sentence here may say that nothing was sent. */
   const say = (message: string) => (unclear.length > 0 ? aboutThisTry(message) : message);
+  const notice = heldForNone
+    ? "This try sent nothing. Your earlier try for this payment may be in your history below by now. " +
+      "Check there before you send again."
+    : step.kind === "validation_error" || step.kind === "notice"
+    ? say(step.message)
+    : null;
 
   // ─── Render ──────────────────────────────────────────────────────────
 
@@ -781,12 +791,6 @@ export default function SettlementForm({
           <span className="stablecoin-fee-rate">(rate unavailable — not yet synced)</span>
         </div>
       )}
-      {step.kind === "validation_error" && (
-        <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
-          <span className="sub-alert-icon" aria-hidden>⚠</span>
-          <div className="sub-alert-body">{say(step.message)}</div>
-        </div>
-      )}
       {step.kind === "error" && (
         <div className="sub-alert sub-alert-dim-red" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>✕</span>
@@ -802,13 +806,13 @@ export default function SettlementForm({
           </div>
         </div>
       )}
-      {step.kind === "notice" && (
+      {notice && (
         <div className="sub-alert sub-alert-amber" style={{ marginTop: 8 }}>
           <span className="sub-alert-icon" aria-hidden>⚠</span>
-          <div className="sub-alert-body">{say(step.message)}</div>
+          <div className="sub-alert-body">{notice}</div>
         </div>
       )}
-      {earlierTry && !submitting && (
+      {earlierTry && !submitting && !heldForNone && (
         <EarlierTry
           key={`${earlierTry.id} ${step.kind}`}
           tried={earlierTry}
@@ -816,8 +820,10 @@ export default function SettlementForm({
           walletName={walletName}
           justRefused={step.kind === "held"}
           justEnded={step.kind === "notice" && step.mayBeSent}
-          onPutAway={() => {
-            putAway(memberPubkey, earlierTry.ref);
+          onSaidNo={() => {
+            saidNo(memberPubkey, earlierTry.ref);
+            // The wallet never answered that one: the warning now says from when.
+            if (earlierTry.ended_at === undefined) return setStep({ kind: "idle" });
             setStep({
               kind: "notice",
               message:
