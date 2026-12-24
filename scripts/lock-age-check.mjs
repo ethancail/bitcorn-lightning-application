@@ -198,6 +198,11 @@ export async function checkLocks({
       perDir[dir].checked++;
       work.push({ dir, lockPath, key, meta: meta || {}, name: nameOfEntry(key, meta), version: meta?.version });
     }
+    // Without this, a lock read as empty passes with nothing looked at. A package
+    // that names no dependency really has an empty lock.
+    if (perDir[dir].checked === 0 && directNames(manifests[dir]).size > 0) {
+      fail(dir, 4, `${lockPath}: 0 entries checked, but ${manifestPathOf(dir)} names dependencies. Write it with npm run lock:refresh -- ${dir}.`);
+    }
   }
 
   // Registry reads: one per unique name.
