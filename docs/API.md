@@ -243,7 +243,8 @@ Computed on read — nothing is persisted. Each entry is
 
 `heading` is the plain-language title the Dashboard prints (e.g. "Daily loss limit
 reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
-`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts` — and the Dashboard falls back to
+`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`,
+`lightning/channelAcceptor.ts`, `lightning/lndVersion.ts` — and the Dashboard falls back to
 "Treasury alert" without it; it never derives a heading from `type`.
 
 Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
@@ -252,7 +253,12 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
-`LND_VERSION_OUTDATED`
+`LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE`
+
+**`CHANNEL_GATE_OFFLINE`** ("Channel gate offline") — `warning` while the hub's stream for
+checking new channel requests is not open, or when a check failed in the last hour. Either
+way opens from unpaid members can be accepted. `data`: `{ stream_open,
+last_predicate_error_at }`. Treasury only.
 
 **`LND_VERSION_OUTDATED`** ("Lightning Node app is out of date") — `warning` when the
 treasury's LND reports a version below 0.21.2 (Umbrel's Lightning Node app shipped an
