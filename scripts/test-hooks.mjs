@@ -27,8 +27,8 @@
 //           indistinguishable from a pass — see verify-gate's decision table)
 //        2. dirty + test failure  → exit 2 (blocks)
 //        3. dirty + all green     → exit 0
-//        4. baseline-only tsc errors → exit 0 (allowlist honored)
-//        5. NEW tsc error in an allowlisted file → exit 2 (allowlist is file+code precise)
+//        4. only tsc errors the old allowlist let through → exit 2 (there is no allowlist)
+//        5. any other tsc error   → exit 2, and the message shows it
 //        6. stop_hook_active=true → exit 0 (no infinite block loop)
 //        7. VERIFY_GATE_SKIP=1    → exit 0 (escape hatch)
 //        8. runner cannot execute → exit 0 + warning (broken env never traps)
@@ -503,8 +503,8 @@ try {
   const OUT = {
     vitestGreen: path.join(TMP, "vitest-green.txt"),
     vitestFail: path.join(TMP, "vitest-fail.txt"),
-    tscBaselineOnly: path.join(TMP, "tsc-baseline.txt"),
-    tscNewInBaselineFile: path.join(TMP, "tsc-new.txt"),
+    tscOnceAllowed: path.join(TMP, "tsc-once-allowed.txt"),
+    tscError: path.join(TMP, "tsc-error.txt"),
   };
   fs.writeFileSync(OUT.vitestGreen, " Test Files  3 passed (3)\n Tests  42 passed (42)\n");
   fs.writeFileSync(
@@ -512,14 +512,13 @@ try {
     " FAIL  src/x.test.ts > treasury guard\n Test Files  1 failed | 2 passed (3)\n Tests  1 failed | 41 passed (42)\n",
   );
   fs.writeFileSync(
-    OUT.tscBaselineOnly,
+    OUT.tscOnceAllowed,
     "src/components/PowerLawChart.tsx(10,5): error TS2339: Property 'payload' does not exist.\n" +
       "src/pages/SwapOperations.tsx(12,7): error TS2551: Property 'adminLoopIn' does not exist.\n",
   );
   fs.writeFileSync(
-    OUT.tscNewInBaselineFile,
-    "src/pages/SwapOperations.tsx(12,7): error TS2551: Property 'adminLoopIn' does not exist.\n" +
-      "src/pages/SwapOperations.tsx(99,1): error TS9999: fabricated NEW error in allowlisted file.\n",
+    OUT.tscError,
+    "src/pages/SwapOperations.tsx(99,1): error TS9999: fabricated error.\n",
   );
 
   fs.copyFileSync(GATE_SRC, path.join(FX, "scripts", "verify-gate.mjs"));
@@ -619,20 +618,20 @@ try {
   r = runGate({ dirty: "api", env: { STUB_VITEST_OUT: OUT.vitestGreen } });
   check("gate 3: passing checks allow (exit 0)", r.status === 0 && r.out.includes("PASS"), r.out);
 
-  // 4. baseline-only tsc errors on web → exit 0 (allowlist honored)
+  // 4. only tsc errors the old web allowlist let through → they block like any other
   r = runGate({
     dirty: "web",
-    env: { STUB_TSC_OUT: OUT.tscBaselineOnly, STUB_TSC_EXIT: "2", STUB_VITEST_OUT: OUT.vitestGreen },
+    env: { STUB_TSC_OUT: OUT.tscOnceAllowed, STUB_TSC_EXIT: "2", STUB_VITEST_OUT: OUT.vitestGreen },
   });
-  check("gate 4: baseline tsc errors do not block", r.status === 0 && r.out.includes("PASS"), r.out);
+  check("gate 4: tsc errors the old allowlist let through block (exit 2)", r.status === 2, r.out);
 
-  // 5. NEW tsc error in an allowlisted file → still blocks (file+code precise)
+  // 5. any other tsc error → blocks, and the message shows it
   r = runGate({
     dirty: "web",
-    env: { STUB_TSC_OUT: OUT.tscNewInBaselineFile, STUB_TSC_EXIT: "2", STUB_VITEST_OUT: OUT.vitestGreen },
+    env: { STUB_TSC_OUT: OUT.tscError, STUB_TSC_EXIT: "2", STUB_VITEST_OUT: OUT.vitestGreen },
   });
-  check("gate 5: new error in allowlisted file blocks (exit 2)", r.status === 2, r.out);
-  check("gate 5: message shows the new error", r.out.includes("NEW error") && r.out.includes("TS9999"), r.out);
+  check("gate 5: a tsc error blocks (exit 2)", r.status === 2, r.out);
+  check("gate 5: message shows the error", r.out.includes("TS9999"), r.out);
 
   // 6. stop_hook_active + still failing → exit 0 (no infinite block loop)
   r = runGate({
