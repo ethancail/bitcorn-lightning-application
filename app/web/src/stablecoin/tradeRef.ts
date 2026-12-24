@@ -30,7 +30,7 @@ const SETTLED = SETTLEMENT_ROUTER_ABI.find((x) => x.type === "event") as AbiEven
 
 /**
  * The payment with this reference from this wallet, read from the chain itself:
- * its transaction, or null when it isn't there YET, or as far as it was searched. Null never means "not paid".
+ * its transaction, or null when it isn't there YET, or as far as it was searched. Null never means "not paid". It throws when the chain can't be read.
  * From the first time it was asked for, however long ago: with `searched`, looks
  * that follow each other cover all of it.
  */
@@ -45,8 +45,8 @@ export async function findPayment(
   const before = searched.get(tradeRef);
   // Heard since that it was asked for earlier than we knew: from there, then.
   let from = before && before.since <= askedAt ? before.next : newest - back;
-  // A node of the network's that is behind the one asked before: its newest blocks, so that a search always gets somewhere.
-  if (from > newest) from = newest - NOT_SURE_YET;
+  // This node of the network's is well behind the one asked before, and doesn't have the newest blocks. It can't say that a payment isn't there.
+  if (from > newest) throw new Error("the network's node is behind");
   if (from < 0n) from = 0n;
   for (let n = 0n; n < MOST_SEARCHES && from <= newest; n++) {
     const last = from + BLOCKS_AT_ONCE - 1n;

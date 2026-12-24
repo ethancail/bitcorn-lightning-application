@@ -1,8 +1,8 @@
 // guards: money, integrity
 // catches: two payments sharing a reference, or a payment on the chain not found
 // because only the newest blocks were searched, however long ago it was asked for;
-// and a search that never ends, because the network's node fell behind, or because
-// a phone loads the page anew on each trip to the wallet.
+// a node of the network's that is behind taken at its word that it isn't there; and
+// a search that never ends, because a phone loads the page anew on each trip.
 
 import { expect, it, vi } from "vitest";
 import { askedHere } from "./askedHere";
@@ -59,10 +59,10 @@ it("looks that follow each other cover all of it, a day back, and start again wh
   const look = (at: bigint) => findPayment(chain(at).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, searched);
   expect([await look(-1n), await look(100_000n - 5n)]).toEqual([null, TX]);
   expect(await looks(100_000n - 20_000n, [now, now, ...Array(12).fill(now - day)])).not.toBeNull();
-  // Whoever goes on until all is searched gets there too when this node is behind the one before it.
+  // This node is behind the one asked before: it can't be read for this, and nothing is taken for searched.
   const ahead: Searched = new Map([[tradeRef, { since: now, next: 100_500n, whole: false }]]);
-  await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, ahead);
-  expect(ahead.get(tradeRef)!.whole).toBe(true);
+  await expect(findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, now, ahead)).rejects.toThrow();
+  expect(ahead.get(tradeRef)).toEqual({ since: now, next: 100_500n, whole: false });
 });
 
 it("a page loaded anew goes on where the last one stopped", async () => {
