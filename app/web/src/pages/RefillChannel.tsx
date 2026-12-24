@@ -259,7 +259,7 @@ export default function RefillChannel() {
         const [stats, balances, histResp, liquidity] = await Promise.all([
           api.getMemberStats().catch(() => null),
           api.getNodeBalances().catch(() => null),
-          api.getSwapHistory(5).catch(() => ({ swaps: [] as SwapRequest[] })),
+          api.getSwapHistory(1, "top-ups", true).catch(() => ({ swaps: [] as SwapRequest[] })),
           api.getMemberLiquidityStatus().catch(() => null),
         ]);
         setAdvisor(liquidity);
