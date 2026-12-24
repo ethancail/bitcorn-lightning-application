@@ -112,7 +112,6 @@ try {
   await click("#link");
   const walletHandle = await wallet();
   await go(walletHandle);
-  await click("#create");
   await click("#backup-words");
   await until("words", "return document.querySelector('#words')");
   const words: string[] = await js("return [...document.querySelectorAll('#words li')].map((x) => x.textContent)");
@@ -120,8 +119,6 @@ try {
   await js(`for (const id of ["word-a", "word-b"]) document.getElementById(id).value = arguments[0][Number(/\\d+/.exec(document.querySelector("label[for=" + id + "]").textContent)[0]) - 1];`, words);
   await click("#check");
   await click("#make-passkey");
-  await heading("Your wallet is ready");
-  await click("#ready");
   await heading("Link this wallet");
   await click("#approve");
   await go(nodeHandle);

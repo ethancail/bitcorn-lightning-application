@@ -72,8 +72,6 @@ async function reopen(page: Page, id: string, passkeys: any[]) {
 }
 async function createWithWords(w: Page): Promise<string> {
   await shot(w, "01-create");
-  await w.click("#create");
-  await shot(w, "02-way-back");
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
   await shot(w, "03-words");
@@ -86,9 +84,6 @@ async function createWithWords(w: Page): Promise<string> {
   await w.click("#check");
   await shot(w, "05-passkey");
   await w.click("#make-passkey");
-  await title(w, "Your wallet is ready");
-  await shot(w, "06-ready");
-  await w.click("#ready");
   return words.join(" ");
 }
 
@@ -147,7 +142,7 @@ try {
     await w.click("#retry");
     await title(w, "Approve this payment");
     const now = (await w.locator("dd").allInnerTexts()).join(" | ");
-    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.includes("1.485 ") && (await holds(SELLER)) === seller, now);
+    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.includes("$1.485") && (await holds(SELLER)) === seller, now);
     await app.fork.setFee(25);
     const { credentials: creds } = await sim.cdp.send("WebAuthn.getCredentials", { authenticatorId: sim.id });
     await w.click("#cancel");
@@ -155,7 +150,7 @@ try {
 
     // Cancel closed the window. The simulator lives in one window, so its passkeys are carried to the next.
     const second = await reopen(page, "#send", creds);
-    await title(second.w, "Send this USDC?");
+    await title(second.w, "Move this money out?");
     await shot(second.w, "11-send");
     seller = await holds(SELLER);
     await second.w.click("#approve");
@@ -212,7 +207,7 @@ try {
     await title(third.w, "You're back in");
     await shot(third.w, "17-back-in");
     await third.w.click("#ready");
-    await title(third.w, "Your wallet is ready");
+    await title(third.w, "Your wallet is ready"); // linked already, so that is all
     seller = await holds(SELLER);
     await page.click("#pay");
     await third.w.click("#approve");
@@ -238,7 +233,6 @@ try {
     const first = await simulator(tab);
     await open(tab, NODE);
     await tab.click("#link");
-    await tab.click("#create");
     await tab.click("#backup-device");
     await tab.click("#make-passkey");
     await title(tab, "Now your second device");
@@ -248,12 +242,10 @@ try {
     await title(tab, "Try your second device");
     await shot(tab, "18-try-second");
     await tab.click("#try-passkey");
-    await title(tab, "Your wallet is ready");
     // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
     const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
-    await touch(false);
-    await tab.click("#ready");
     await tab.locator("body[data-ready='1']").or(tab.locator("#approve")).first().waitFor();
+    await touch(false);
     await tab.click("#approve");
     await logged(tab, "LINKED");
     const two = await address(tab);
@@ -320,7 +312,7 @@ try {
     await bareCdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: false, automaticPresenceSimulation: true } });
     await bareTab.addInitScript(() => { window.open = () => null; });
     await open(bareTab, NODE);
-    for (const id of ["#link", "#create", "#backup-device", "#make-passkey"]) await bareTab.click(id);
+    for (const id of ["#link", "#backup-device", "#make-passkey"]) await bareTab.click(id);
     await bareTab.waitForTimeout(2500);
     show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Now create your passkey");
 

@@ -1,6 +1,7 @@
 // Screen helpers. Text only: the page's rules (Trusted Types) make it impossible to put
 // markup from a string on screen.
 import { asFailure, Failure, type FailureCode } from "./failure.ts";
+import { formatUsdc } from "./money.ts";
 import { failureText, T } from "./words.ts";
 
 export type Child = Node | string | false | null;
@@ -86,4 +87,7 @@ export const address = (a: string) =>
 export const labelled = (label: string, value: Node | string) =>
   el("div", { class: "field" }, el("div", { class: "label" }, label), typeof value === "string" ? el("div", { class: "value" }, value) : value);
 export const amounts = (...rows: [string, string][]) =>
-  el("dl", { class: "amounts" }, ...rows.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v, " ", el("small", {}, "USDC")))));
+  el("dl", { class: "amounts" }, ...rows.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
+export const dollars = (units: bigint) => `$${formatUsdc(units)}`;
+/** What this browser remembers, good or to look out for. The word says it, not the colour. */
+export const mark = (good: boolean, text: string) => el("p", { class: good ? "mark" : "mark warn" }, el("span", { "aria-hidden": "true" }, good ? "✓" : "⚠"), el("span", {}, text));

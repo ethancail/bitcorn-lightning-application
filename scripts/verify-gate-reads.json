@@ -256,7 +256,9 @@
     "app/web/src/bitcorn-wallet/copy.test.ts": [
       "wallet/client/node-client.ts",
       "wallet/src/conversation.ts",
+      "wallet/src/names.ts",
       "wallet/src/origin.ts",
+      "app/api/src/stablecoin/names.ts",
       "app/web/src/bitcorn-wallet/**"
     ],
     "app/web/src/buttonStates.test.ts": [

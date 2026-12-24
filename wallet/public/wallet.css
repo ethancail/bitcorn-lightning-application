@@ -4,13 +4,13 @@
 :root {
   color-scheme: dark;
   --bg: #0a0a0c; --bg-1: #111115; --bg-2: #17171e; --border: #2a2a38; --border-hi: #3a3a50; --control: #66668c;
-  --text: #e8e8f0; --text-2: #a8a8bc; --amber: #f59e0b; --amber-glow: rgba(245, 158, 11, 0.12); --red: #f26262; --red-glow: rgba(242, 98, 98, 0.12);
+  --text: #e8e8f0; --text-2: #a8a8bc; --amber: #f59e0b; --amber-glow: rgba(245, 158, 11, 0.12); --green: #22c55e; --red: #f26262; --red-glow: rgba(242, 98, 98, 0.12);
 }
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
     --bg: #faf7f2; --bg-1: #f0ebe3; --bg-2: #e6e0d5; --border: #cdc3b3; --border-hi: #b5a998; --control: #857560;
-    --text: #1c1408; --text-2: #483f33; --amber: #a75c05; --amber-glow: rgba(167, 92, 5, 0.12); --red: #a11a1a; --red-glow: rgba(161, 26, 26, 0.1);
+    --text: #1c1408; --text-2: #483f33; --amber: #a75c05; --amber-glow: rgba(167, 92, 5, 0.12); --green: #10602e; --red: #a11a1a; --red-glow: rgba(161, 26, 26, 0.1);
   }
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -45,7 +45,12 @@ input, textarea { font: inherit; width: 100%; min-height: 48px; padding: 12px 14
 .amounts div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .amounts dt { color: var(--text-2); font-size: 0.875rem; }
 .amounts dd { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; text-align: right; }
-.amounts div:nth-child(3) dd { font-size: 1rem; }
-.amounts small { font-size: 0.8125rem; font-weight: 400; color: var(--text-2); }
+.amounts div:nth-child(2) dd { font-size: 1rem; font-weight: 400; }
+.whom { display: grid; gap: 6px; }
+.whom .name { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
+.mark { display: flex; gap: 8px; font-size: 0.9375rem; }
+.mark span:first-child { color: var(--green); font-weight: 700; }
+.mark.warn { background: var(--amber-glow); border-radius: 4px; padding: 10px 12px; }
+.mark.warn span:first-child { color: var(--amber); }
 .words { display: grid; grid-template-rows: repeat(6, auto); grid-auto-flow: column; grid-template-columns: 1fr 1fr; gap: 8px 24px; padding: 14px 0 14px 28px; border: solid var(--border); border-width: 1px 0; }
 .words li::marker { color: var(--text-2); }

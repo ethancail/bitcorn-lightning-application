@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, assertNewRef, figures, findSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, assertNewRef, figures, findSent, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -138,6 +138,24 @@ test("a window knows whether another one can still send the same payment, and th
   await takeBack(store, two);
   assert.deepEqual([one, two].map((r) => openElsewhere(store, r)), [false, false]);
   for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) assert.doesNotMatch(failureText(code, true), /Nothing was sent\.|No money left/, code);
+});
+
+// catches: a saved name that something on the farm's network pointed at another address, taken for the person this member paid before
+test("a name is held against what left this browser under it, however it is written now; a payment that moved nothing teaches it nothing", async () => {
+  const store = memory();
+  const leaves = (hash: Hex, over: Partial<MoneyAction>, name?: string) => writeDown(store, pay(`${hash}ab`, over), { ...SENT, hash }, null, name);
+  assert.deepEqual(recall(store, BOB, "Dave's Elevator"), { is: "new" });
+  await leaves("0x01", {}, "Dave's Elevator");
+  await noteEnd(store, "0x01", "0x99");
+  assert.deepEqual([recall(store, BOB, "Dave's Elevator"), recall(store, BOB)], [{ is: "known", as: "Dave's Elevator" }, { is: "known", as: "Dave's Elevator" }]);
+  for (const name of ["Dave's Elevator", "DAVES ELEVATOR", "Daves E1evator", "Davé's Elevator"]) assert.deepEqual(recall(store, EVE, name), { is: "moved", before: BOB }, name);
+  assert.deepEqual([recall(store, EVE, "Dave's Seed"), recall(store, EVE)], [{ is: "new" }, { is: "new" }]);
+  await leaves("0x02", { recipient: EVE }, "Dave's Elevator");
+  await noteEnd(store, "0x02", "reverted");
+  assert.deepEqual(recall(store, EVE, "Dave's Elevator"), { is: "moved", before: BOB });
+  // The member checked it and paid the new one: from then on the old one is the odd one out.
+  await leaves("0x03", { recipient: EVE }, "Dave's Elevator");
+  assert.deepEqual(recall(store, BOB, "Dave's Elevator"), { is: "moved", before: EVE });
 });
 
 // catches: a debt called paid because an earlier, different payment had the same reference

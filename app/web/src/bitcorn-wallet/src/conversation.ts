@@ -1,6 +1,7 @@
 // The window's side of the conversation with a node page: who may ask, for what, and
 // where the answer goes. Two ways in: a window the node page opened, or the same tab.
 import { isAddress, isHex, size, type Address, type Hex } from "viem";
+import { isName } from "./names.ts";
 import { isPrivateOrigin } from "./origin.ts";
 
 export const VERSION = "bitcorn-wallet/1";
@@ -10,8 +11,9 @@ export type NoTicket = "unchecked" | "other_wallet";
 export type Request =
   | { type: "open"; id: string; address?: Address; ticket?: string; noTicket?: NoTicket }
   | { type: "link"; id: string; address: Address; message: string; linked?: Address }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; ticket?: string; noTicket?: NoTicket }
-  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; ticket?: string; noTicket?: NoTicket };
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
+  /** `name`: what the member's node calls the recipient. Only shown, as the node's word, and compared with what this browser remembers. */
+  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; name?: string; ticket?: string; noTicket?: NoTicket };
 
 export type Answer =
   | { type: "wallet"; address: Address }
@@ -34,8 +36,8 @@ export type Answer =
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
   open: { need: ["id"], may: ["address", "ticket", "noTicket"] },
   link: { need: ["id", "address", "message"], may: ["linked"] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "ticket", "noTicket"] },
-  send: { need: ["id", "address", "recipient", "amount"], may: ["ticket", "noTicket"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "name", "ticket", "noTicket"] },
+  send: { need: ["id", "address", "recipient", "amount"], may: ["name", "ticket", "noTicket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
 const VALID: Record<string, (x: unknown) => boolean> = {
@@ -44,6 +46,7 @@ const VALID: Record<string, (x: unknown) => boolean> = {
   linked: address, // the wallet the node has linked now, when this one would take its place
   ticket: (x) => typeof x === "string" && /^[0-9a-f]{48}$/.test(x), // from our own server, through the member's node: who BitCorn pays for
   noTicket: (x) => x === "unchecked" || x === "other_wallet", // it only picks what is said
+  name: isName,
   message: (x) => typeof x === "string" && x.length <= 2000,
   amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
   tradeRef: (x) => isHex(x) && size(x) === 32,

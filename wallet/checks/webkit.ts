@@ -24,7 +24,7 @@ try {
   await page.locator("body[data-ready='1']").waitFor();
   console.log(`webkit ${browser.version()}`);
   const [popup] = await Promise.all([page.waitForEvent("popup"), page.click("#link")]);
-  await popup.locator("#create").waitFor();
+  await popup.locator("#backup-words").waitFor();
   show("a window: opens, knows who asked, and shows the first screen", (await popup.locator("#asker").innerText()).endsWith(NODE), await popup.locator("h1").innerText());
   await Promise.all([popup.waitForEvent("close"), popup.click("#cancel")]);
   await page.locator("#log", { hasText: "CANCELLED" }).waitFor();
@@ -34,9 +34,8 @@ try {
   await page.reload();
   await page.locator("body[data-ready='1']").waitFor();
   await page.click("#link");
-  await page.locator("#create").waitFor();
+  await page.locator("#backup-words").waitFor();
   show("the same tab: knows who asked", (await page.locator("#asker").innerText()).endsWith(NODE));
-  await page.click("#create");
   await page.click("#backup-device");
   await page.click("#make-passkey");
   const said = await page.locator(".problem:not(:empty)").innerText({ timeout: 4000 }).catch(() => "no answer after 4 s");

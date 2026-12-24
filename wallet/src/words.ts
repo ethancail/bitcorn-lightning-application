@@ -3,7 +3,7 @@
 import type { FailureCode } from "./failure.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-const UNLOCK = "a PIN or password, your face or a fingerprint, your phone, or a security key";
+const UNLOCK = "your face, a fingerprint or a PIN";
 
 export const T = {
   testBanner: "Test network. No real money.",
@@ -15,30 +15,26 @@ export const T = {
   leavingTitle: "Going back to your BitCorn page", leaving: "If it doesn't open, your node may be off.",
   waitingTitle: "Waiting for your node", waiting: "Your BitCorn page should show up here in a moment.", openHere: "Open my wallet here instead",
   createTitle: "Create your BitCorn wallet",
-  create1: `You'll unlock it with ${UNLOCK}. Your device asks you.`,
-  create2: "It's free. Your key stays with you, so BitCorn can't open your wallet or move your money.",
-  createHint: "Then you sign one message to link it to your node. The message holds your node's ID, your wallet's address, this page's address and a one-time code. Signing costs nothing and moves no money.",
-  createButton: "Create my wallet", haveOne: "I already have one", lostPasskey: "I lost my passkey",
+  create: `You'll open it with ${UNLOCK}. Only you can: BitCorn can't open it or move your money.`,
+  haveOne: "I already have one", lostPasskey: "I lost my passkey",
+  almostTitle: "Almost done", almost: "Your wallet is ready. Your node is about to ask you to link it.",
   openTitle: "Open your BitCorn wallet", openText: `Unlock it with ${UNLOCK}.`, openButton: "Open my wallet",
   useTitle: "Use this wallet?", useText: "Your node's page will see this wallet's address. This moves no money.", useButton: "Use this wallet", useOther: "Use a different wallet",
 
   // Recovery, set up first
-  chooseTitle: "First, set up a way back in",
-  choose: "If you lose this device, this is the only way to get your money back. BitCorn can't do it for you. Pick one:",
+  choose: "First, a way back in. If you lose this device, it's the only way to get your money back. BitCorn can't do it for you.",
   chooseWords: "Write down 12 words", chooseWordsText: "On paper, kept somewhere safe and away from this device.",
-  chooseDevice: "Use a second device", chooseDeviceText: "Another phone, tablet or a security key that you keep somewhere else.",
-  chooseDeviceLimit: "If BitCorn ever closed, only the 12 words would still work.",
+  chooseDevice: "Use a second device", chooseDeviceText: "Another phone, a tablet or a security key, kept somewhere else. If BitCorn ever closed, only the 12 words would still work.",
   wordsTitle: "Your recovery words",
   words1: "Write these 12 words on paper, in order. Anyone who has them can take your money, so don't photograph them or save them on a device.",
   words2: "BitCorn doesn't keep these words and can't replace them. Next we'll ask you for two of them, to check.",
   wordsDone: "I've written them down",
   checkTitle: "Check your words", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
-  passkeyTitle: "Now create your passkey", passkey: `This is what unlocks your wallet every day: ${UNLOCK}.`, passkeyButton: "Create my passkey",
+  passkeyTitle: "Now create your passkey", passkey: `This is what opens your wallet every day: ${UNLOCK}. Your phone or a security key works too, if your device offers it.`, passkeyButton: "Create my passkey",
   secondTitle: "Now your second device", second: "Your device will ask where to put the second passkey. Pick another phone or a security key, not this device.", secondButton: "Set up my second device",
   settingUp: "Setting up your wallet…", settingUpText: "This takes a few seconds. BitCorn pays for it.",
-  readyTitle: "Your wallet is ready", readyWords: "Keep the paper with your 12 words safe. They work from now on, even if you lose this device.",
-  trySecondTitle: "Try your second device", trySecond: "Unlock with it once, so we know it works before you rely on it.", tryButton: "Try it",
-  readyDevice: "You just unlocked with your second device, so it works. Keep it somewhere safe: it opens this wallet even if you lose this one.",
+  readyTitle: "Your wallet is ready",
+  trySecondTitle: "Try your second device", trySecond: "Unlock with it once, so we know it works. Then keep it somewhere safe: it opens this wallet even if you lose this one.", tryButton: "Try it",
 
   // Recovering
   recoverTitle: "Get back into your wallet", recover: "Use what you set up when you made the wallet.",
@@ -75,7 +71,7 @@ export const T = {
   changedMe: "It was me", changedNotMe: "It wasn't me", otherPasskey: "Use another passkey",
 
   // Linking
-  linkTitle: "Link this wallet to your node?", link: "You sign one message. It costs nothing and moves no money.",
+  linkTitle: "Link this wallet to your node?", link: "You sign one message with what is below and a one-time code. It costs nothing and moves no money.",
   linkNode: "Your node's ID", linkPage: "Your node's page", linkWallet: "Your wallet", linkButton: "Link my wallet",
   // Only when the node has another wallet linked already
   replaceLinkTitle: "Replace the wallet linked to your node?",
@@ -85,30 +81,42 @@ export const T = {
 
   // Money
   gettingReady: "Getting your payment ready…",
-  payTitle: "Approve this payment", sendTitle: "Send this USDC?",
-  leaves: "Leaves your wallet", receives: "They receive", fee: (rate: string) => `BitCorn's fee, ${rate}%`, to: "To",
-  payFinal: "Payments can't be undone. BitCorn pays the network fee.",
-  sendFinal: "Check the address. If it's wrong, nobody can get the money back. BitCorn takes no fee on this and pays the network fee.",
-  approve: "Approve", approveSend: "Send", unlockHint: `Then unlock with ${UNLOCK}.`,
+  payTitle: "Approve this payment", sendTitle: "Move this money out?",
+  leaves: "You pay", receives: "They get", fee: (rate: string) => `BitCorn's fee (${rate}%)`, to: "To",
+  moves: "You move", noFee: "BitCorn's fee", none: "None",
+  payFinal: "It's paid in USDC, a digital dollar. BitCorn covers the network fee. Payments can't be undone.",
+  sendFinal: "It goes as USDC on the Base network. If the address is wrong, or that place doesn't take USDC on Base, nobody can get the money back. BitCorn covers the network fee.",
+  approve: "Approve", approveSend: "Move it", unlockHint: `Then unlock with ${UNLOCK}.`,
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",
-  sentTitle: "Sent", sent: (amount: string) => `You sent ${amount} USDC. The network has confirmed it.`,
+  sentTitle: "Sent", sent: (amount: string, name?: string) => `You sent ${amount}${name ? ` to ${name}` : ""}. The network has confirmed it.`,
+
+  // Whom it goes to: the name is the node's word, and what stands under the address is what this browser itself remembers
+  nameFromNode: "That's the name on your node. The money goes to this address:",
+  sameAsBefore: "Same address as last time.",
+  paidBefore: (as: string | null) => `You've sent money to this address before${as ? `, as “${as}”` : ""}.`,
+  otherName: (as: string, name: string) => `You've sent money to this address before, as “${as}”, not as “${name}”. Check that it's the right one.`,
+  firstPay: "This browser doesn't remember paying this address. Check it with them, by phone or in person.",
+  firstSend: "This browser doesn't remember sending to this address. Check it against the one that place gives you.",
+  movedTitle: (name: string) => `“${name}” has a different address now`,
+  moved: "Someone may have changed it to steal your money. Ask them, by phone or in person, before you go on.",
+  movedBefore: "Last time", movedNow: "Now", movedStop: "Stop, don't send", movedGoOn: "I checked it: use the new address",
   unsureTitle: "Not confirmed yet",
   lookingBack: "Checking your last payment…", earlierTitle: "Your last payment",
   /** A payment or a send that left before this page was opened. */
   earlier: {
-    sent: (amount: string) => `You sent ${amount} USDC to this address. It went through.`,
-    unsure: (amount: string) => `You sent ${amount} USDC to this address, and the network hasn't confirmed it yet. It may still go through, so don't send it again.`,
-    reverted: (amount: string) => `You tried to send ${amount} USDC to this address. The network turned it down, and no money left your wallet.`,
-    never_ran: (amount: string) => `You tried to send ${amount} USDC to this address. The network never took it and can't any more, so no money left your wallet.`,
+    sent: (amount: string) => `You sent ${amount} to this address. It went through.`,
+    unsure: (amount: string) => `You sent ${amount} to this address, and the network hasn't confirmed it yet. It may still go through, so don't send it again.`,
+    reverted: (amount: string) => `You tried to send ${amount} to this address. The network turned it down, and no money left your wallet.`,
+    never_ran: (amount: string) => `You tried to send ${amount} to this address. The network never took it and can't any more, so no money left your wallet.`,
   },
   newFigures: "Show me the new figures", showAgain: "Show it again",
 
   // On its own, with no node page
-  homeTitle: "Your BitCorn wallet", homeIntro: "Open your wallet to see your balance or send your money out. To make a new wallet, start from your BitCorn node.",
-  balance: "Balance", address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
-  sendOut: "Send USDC", sendWhere: "To", sendHint: "The address starts with 0x. If it's an exchange or Coinbase account, use its USDC address on Base.", amount: "Amount in USDC", all: "All of it", review: "Check it",
+  homeTitle: "Your BitCorn wallet", homeIntro: "Open your wallet to see your money or move it out. To make a new wallet, start from your BitCorn node.",
+  balance: "Your money", held: "Held as USDC, a digital dollar, on the Base network.", address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
+  sendOut: "Move money out", sendWhere: "To", sendHint: "The address starts with 0x. For a Coinbase account, use its USDC address on the Base network.", amount: "How much?", all: "All of it", review: "Check it",
   sentHome: "Back to my wallet",
-  lastSent: "Last sent from this browser", lastSentText: (amount: string, to: string) => `${amount} USDC to ${to.slice(0, 6)}…${to.slice(-4)}`,
+  lastSent: "Last sent from this browser", lastSentText: (amount: string, to: string) => `${amount} to ${to.slice(0, 6)}…${to.slice(-4)}`,
 } as const;
 
 interface Said {
@@ -169,7 +177,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   address_typo: no("One of the letters in that address is wrong.", "Copy it again from where you got it. Don't type it by hand."),
   cannot_receive: no("Money sent to that address would be lost or come straight back.", "Check who you're paying."),
   not_an_amount: no("That isn't an amount.", "Use numbers, like 1850 or 1850.50."),
-  too_little_usdc: no("Your wallet doesn't hold that much USDC.", "Use a smaller amount, or add USDC first."),
+  too_little_usdc: no("Your wallet doesn't hold that much money.", "Use a smaller amount, or add money first."),
   router_paused: no("BitCorn payments are paused right now.", "Try again later. You can still send USDC straight to an address."),
   over_payment_cap: no("This is more than one BitCorn payment can be.", "Split it into smaller payments."),
   over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again tomorrow."),

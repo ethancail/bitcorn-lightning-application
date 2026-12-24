@@ -4,6 +4,7 @@ import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Ad
 import type { Client, Prepared } from "./account.ts";
 import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
 import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
+import { sameName } from "./names.ts";
 import { canReceive, type Action } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
 
@@ -111,9 +112,9 @@ export const isEnded = (code: string): code is Ended => code === "reverted" || c
  * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
  * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
  */
-export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended }
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string }
 /** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
-export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex; /** For a payment: the how-manieth request for it this is. */ nth?: number }
+export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex; /** For a payment: the how-manieth request for it this is. */ nth?: number; /** What the node calls the recipient. */ name?: string }
 
 const sentRecords = (store: Storage): SentRecord[] => {
   try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
@@ -204,7 +205,7 @@ export function assertNewRef(store: Storage, ref: Hex): void {
  * and nothing is changed. It throws when it was taken back since this request took it up. Every request takes it up first (`takeUp`), so when
  * nothing says that this one did, this browser's data was cleared since, and a "no" can have been said that nobody here knows of.
  */
-export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
+export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null, name?: string): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
   const { recipient } = action;
   const amount = String(action.amount);
@@ -216,11 +217,24 @@ export async function writeDown(store: Storage, action: MoneyAction, sent: Sent,
     takenBack = id !== null && (!mineNow || isOver(backOf(t, mineNow.what), mineNow));
     if (takenBack) return all;
     mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
-    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;
+    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, ...(name ? { name } : {}) }] : all;
   });
   if (takenBack) throw new Failure("withdrawn");
   return mine;
 }
+/**
+ * What this browser itself remembers of a recipient, whatever the node says. `moved`: the newest payment or send that left under this name went to
+ * another address. `known`: this one has had money from here before, under the name `as`, if it had one. `new`: neither. What moved nothing doesn't count.
+ */
+export type Recalled = { is: "moved"; before: Address } | { is: "known"; as: string | null } | { is: "new" };
+export function recall(store: Storage, recipient: Address, name?: string): Recalled {
+  const left = sentRecords(store).filter((r) => !r.ended);
+  const last = name && left.filter((r) => r.name && sameName(r.name, name)).at(-1);
+  if (last && !isAddressEqual(last.recipient, recipient)) return { is: "moved", before: getAddress(last.recipient) };
+  const here = left.filter((r) => r.txHash && isAddressEqual(r.recipient, recipient));
+  return here.length ? { is: "known", as: here.filter((r) => r.name).at(-1)?.name ?? null } : { is: "new" };
+}
+
 /** The newest from this wallet that the network confirmed. */
 export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && isAddressEqual(r.sender, wallet)).at(-1);
 /** How it ended: in this transaction, or in nothing. Null: it was turned away and never left, so it is forgotten. Only this very operation's record is touched. */
