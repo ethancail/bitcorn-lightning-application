@@ -285,6 +285,12 @@ describe("classifyLndError — connectivity", () => {
   // PRECEDENCE TRAP: lnd.ts:109's own message contains the word "macaroon", so
   // a naive text order classifies it as auth. The inequality against a GENUINE
   // macaroon-format error is the load-bearing half here.
+  // Catches: a node that is only starting reported as one whose answers make no sense.
+  it("classifies LND still starting up (gRPC 2) as connectivity", () => {
+    expect(classifyLndError([503, "UnexpectedGetWalletInfoError", { err: { code: 2, details: "the RPC server is in the process of starting up" } }]))
+      .toBe("connectivity");
+  });
+
   it("classifies the app's own 'missing TLS cert or admin macaroon' as connectivity, NOT auth", () => {
     expect(classifyLndError(CONN_APP_OWN)).toBe("connectivity");
     expect(classifyLndError(CONN_APP_OWN)).not.toBe("auth");
