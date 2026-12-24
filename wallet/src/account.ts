@@ -10,28 +10,30 @@ import { english, mnemonicToAccount } from "viem/accounts";
 import { LIMITS } from "../server/limits.ts";
 import { ENTRY_POINT, walletAbi, type Network } from "./config.ts";
 import { Failure } from "./failure.ts";
-import { build, describe, mostGwei, walletAddress, type Action, type PasskeyOnWallet } from "./policy.ts";
+import { build, describe, isStarter, mostGwei, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Status, Unsponsored, WireOperation } from "./protocol.ts";
 
 export type Client = PublicClient<Transport, Network["chain"]>;
 export type Signer = WebAuthnAccount | LocalAccount;
+/** The way back in the member chose: 12 words, or a second device. */
+export type Way = "words" | "device";
 /** A wallet and the one of its keys that signs. */
-export interface Wallet { address: Address; signer: Signer; ownerIndex: number }
+export interface Wallet { address: Address; signer: Signer; ownerIndex: number; way: Way }
 
 // ── Passkeys ───────────────────────────────────────────────────────────────
 
-/** A passkey carries its wallet's address, so it finds the wallet again by itself. */
-const handleFor = (address: Address): Hex => concatHex(["0x01", address]);
+/** A passkey carries its wallet's address, so it finds the wallet again by itself, and the way back in, so half a wallet can't pass for a whole one. */
+const MARK = { words: "0x01", device: "0x02" } as const satisfies Record<Way, Hex>;
 
 /**
  * Any kind of passkey (R-101): the device offers all it has. It must be findable without
  * anything stored here, and must check the person (a PIN, a face, …).
  * `elsewhere` asks for another device or a security key, for a backup.
  */
-export async function createPasskey(name: string, address: Address, not: string[] = [], elsewhere = false): Promise<WebAuthnAccount> {
+export async function createPasskey(name: string, address: Address, way: Way, not: string[] = [], elsewhere = false): Promise<WebAuthnAccount> {
   const credential = await createWebAuthnCredential({
     rp: { id: location.hostname, name: "BitCorn wallet" },
-    user: { id: hexToBytes(handleFor(address)), name, displayName: name },
+    user: { id: hexToBytes(concatHex([MARK[way], address])), name, displayName: name },
     authenticatorSelection: {
       residentKey: "required", requireResidentKey: true, userVerification: "required", ...(elsewhere ? { authenticatorAttachment: "cross-platform" as const } : {}),
     },
@@ -59,17 +61,19 @@ export async function openWithPasskey(client: Client): Promise<Wallet> {
   const { signature, webauthn, raw } = await anyPasskey.sign({ hash: bytesToHex(crypto.getRandomValues(new Uint8Array(32))) });
   const handle = (raw.response as unknown as { userHandle: ArrayBuffer | null }).userHandle;
   const named = handle ? bytesToHex(new Uint8Array(handle)) : "0x";
-  if (size(named) !== 21 || slice(named, 0, 1) !== "0x01") throw new Failure("passkey_unknown");
+  const way = (["words", "device"] as const).find((w) => size(named) === 21 && slice(named, 0, 1) === MARK[w]);
+  if (!way) throw new Failure("passkey_unknown");
   const address = getAddress(slice(named, 1));
   const owners = await readOwners(client, address);
-  if (!owners) throw new Failure("wallet_unfinished");
+  // Not on the network, or there with only the key it started from: its making was interrupted.
+  if (!owners?.some((o) => size(o.owner) === 64)) throw new Failure("wallet_unfinished");
   // A passkey doesn't say its public key when it signs, so see which key on the wallet the signature fits.
   const signed = concatHex([webauthn.authenticatorData, bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", stringToBytes(webauthn.clientDataJSON) as BufferSource)))]);
   for (const { index, owner } of owners) {
     if (size(owner) !== 64) continue;
     const key = await crypto.subtle.importKey("raw", hexToBytes(concatHex(["0x04", owner])) as BufferSource, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
     const fits = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, hexToBytes(slice(signature, 0, 64)) as BufferSource, hexToBytes(signed) as BufferSource);
-    if (fits) return { address, signer: checked(toWebAuthnAccount({ credential: { id: raw.id, publicKey: owner } })), ownerIndex: Number(index) };
+    if (fits) return { address, signer: checked(toWebAuthnAccount({ credential: { id: raw.id, publicKey: owner } })), ownerIndex: Number(index), way };
   }
   throw new Failure("passkey_unknown");
 }
@@ -89,13 +93,13 @@ export async function openWithWords(client: Client, typed: string): Promise<Wall
   const address = walletAddress(signer.address);
   const mine = (await readOwners(client, address))?.find((o) => o.owner.toLowerCase() === pad(signer.address).toLowerCase());
   if (!mine) throw new Failure("words_unknown");
-  return { address, signer, ownerIndex: Number(mine.index) };
+  return { address, signer, ownerIndex: Number(mine.index), way: "words" };
 }
 
 // ── What the chain says ────────────────────────────────────────────────────
 
 /** Every key on the wallet, or null when it isn't on the network yet. */
-export async function readOwners(client: Client, address: Address): Promise<PasskeyOnWallet[] | null> {
+export async function readOwners(client: Client, address: Address): Promise<KeyOnWallet[] | null> {
   if (!(await client.getCode({ address }))) return null;
   const next = await client.readContract({ address, abi: walletAbi, functionName: "nextOwnerIndex" });
   const all = await Promise.all(Array.from({ length: Number(next) }, async (_, i) => ({
@@ -104,13 +108,30 @@ export async function readOwners(client: Client, address: Address): Promise<Pass
   return all.filter((o) => o.owner !== "0x");
 }
 
+/** How many keys open the wallet, for the member to read. `other`: keys no BitCorn page put there. */
+export function countKeys(owners: KeyOnWallet[], address: Address) {
+  const passkeys = owners.filter((o) => size(o.owner) === 64).length;
+  const starter = owners.some((o) => isStarter(o.owner, address));
+  return { passkeys, starter, other: owners.length - passkeys - Number(starter) };
+}
+
+/** A passkey, and the way back in the member chose. The key a second-device wallet starts from is nobody's way back in, and must be gone. */
+export function isWhole(owners: KeyOnWallet[], address: Address, way: Way): boolean {
+  const { passkeys, starter } = countKeys(owners, address);
+  return way === "words" ? starter && passkeys >= 1 : !starter && passkeys >= 2;
+}
+
+/** What a recovery takes off: every key but the one approving it and the recovery words. Nobody can say which passkey was lost, so none is guessed at. */
+export const toRemove = (owners: KeyOnWallet[], by: Wallet): KeyOnWallet[] =>
+  owners.filter((o) => Number(o.index) !== by.ownerIndex && !isStarter(o.owner, by.address));
+
 /** Money may only move once this key and a recovery are both on the wallet. */
 export async function assertReady(client: Client, wallet: Wallet): Promise<void> {
   const owners = await readOwners(client, wallet.address);
   if (!owners) throw new Failure("wallet_unfinished");
   const mine = wallet.signer.type === "webAuthn" ? wallet.signer.publicKey : pad(wallet.signer.address);
   if (!owners.some((o) => Number(o.index) === wallet.ownerIndex && o.owner.toLowerCase() === mine.toLowerCase())) throw new Failure("passkey_unknown");
-  if (owners.length < 2) throw new Failure("recovery_missing");
+  if (!isWhole(owners, wallet.address, wallet.way)) throw new Failure("recovery_missing");
 }
 
 export async function signLink(client: Client, wallet: Wallet, message: string): Promise<Hex> {
@@ -150,8 +171,8 @@ export async function prepare(client: Client, server: Server, wallet: Wallet, wa
 export function checkOperation(op: WireOperation, given: Omit<Unsponsored, "signature">): Action {
   const same = isAddressEqual(op.sender, given.sender) && BigInt(op.nonce) < 2n ** 64n && op.initCode === given.initCode && op.callData === given.callData;
   if (!same) throw new Failure("bug");
-  // Nobody is paying: no sponsor, or the empty address, which means the wallet itself pays.
-  if (size(op.paymasterAndData) < 20 || BigInt(slice(op.paymasterAndData, 0, 20)) === 0n) throw new Failure("sponsor_refused");
+  // Nobody is paying: no sponsor, or the empty address, which means the wallet itself pays. Whole bytes only, so that what is looked at here is what gets signed.
+  if (!/^0x([0-9a-f]{2}){20,}$/i.test(op.paymasterAndData) || BigInt(slice(op.paymasterAndData, 0, 20)) === 0n) throw new Failure("sponsor_refused");
   if (mostGwei(op) > LIMITS.perOperation) throw new Failure("network_busy");
   return describe(op);
 }

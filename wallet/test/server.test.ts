@@ -65,7 +65,7 @@ test("pays for a wallet's five actions, and asks Coinbase about nothing else", a
   for (const op of [
     making(), sending(from),
     operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"00".repeat(32)}` }, from),
-    operation({ kind: "recover", passkey: KEY, removed: null }, from),
+    operation({ kind: "recover", passkey: KEY, removed: [] }, from),
   ]) assert.equal(await outcome("/sponsor/prepare", op, { ip: "203.0.113.2" }), "paid");
   // Any other contract could take our call and burn gas with it.
   code = "0x6001";
@@ -96,7 +96,7 @@ test("two requests at once can't both take the last new-wallet place from one co
   assert.equal(await outcome("/sponsor/prepare", making(), { ip: "203.0.113.5" }), "paid"); // someone else still can
 });
 
-const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY, removed: null }, from);
+const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY, removed: [] }, from);
 
 test("one wallet can't go past its own day, and keeps places for a recovery", async () => {
   const from = walletAddress(starter());

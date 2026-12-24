@@ -104,7 +104,7 @@ export default {
       if (request.method !== "POST" || request.headers.get("origin") !== url.origin) throw new No(403, "own_page_only");
       const text = await request.text();
       let body: unknown;
-      try { body = text.length <= 20_000 ? JSON.parse(text) : null; } catch { body = null; }
+      try { body = text.length <= 60_000 ? JSON.parse(text) : null; } catch { body = null; }
       if (typeof body !== "object" || body === null) throw new No(400, "bad_request");
       return json(200, await api(url.pathname, body, request, env));
     } catch (err) {

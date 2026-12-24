@@ -3,7 +3,7 @@
 //   node checks/chain.ts        (needs Foundry)
 import { createWalletClient, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
-import { assertReady, openWithWords, prepare, readOwners, sign, signLink, submit, type Server, type Wallet } from "../src/account.ts";
+import { assertReady, openWithWords, prepare, readOwners, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
 import { FACTORY, NETWORK, USDC, usdcAbi } from "../src/config.ts";
 import { asFailure, Failure } from "../src/failure.ts";
 import { assertPossible, readQuote, type MoneyAction } from "../src/money.ts";
@@ -26,7 +26,18 @@ const live = await Promise.all(starters.map((s) => clientFor(PUBLIC_RPC).readCon
 show("the address we work out ourselves is the live factory's own answer", live.every((a, i) => a === walletAddress(starters[i])));
 
 const fork = await startFork(8756);
-const worker = await startWorker({ chain: chainAt(fork.url), sponsor: await startSponsor(fork.url) });
+const mock = await startSponsor(fork.url);
+/** Set to have the next operation run out of gas while it runs. */
+let starve = false;
+const worker = await startWorker({
+  chain: chainAt(fork.url),
+  async sponsor(method, params) {
+    const answer = await mock(method, params) as Record<string, unknown>;
+    if (method !== "eth_estimateUserOperationGas" || !starve) return answer;
+    starve = false;
+    return { ...answer, callGasLimit: toHex(30_000) };
+  },
+});
 try {
   const { client } = fork;
   await fork.setFee(25);
@@ -41,14 +52,14 @@ try {
   const run = async (w: Wallet, a: Action) => { const { op, hash } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, hash, 20_000); };
   const usdc = (a: Address) => client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
   const pay = (amount: bigint, recipient = SELLER): MoneyAction => ({ kind: "pay", recipient, amount, tradeRef: toHex(1, { size: 32 }) });
-  const withPasskey = async (address: Address, signer = softPasskey()) => ({ address, signer, ownerIndex: Number((await readOwners(client, address))!.find((o) => o.owner === signer.publicKey)?.index ?? 1) }) satisfies Wallet;
+  const withPasskey = async (address: Address, signer = softPasskey(), way: Way = "words") => ({ address, signer, way, ownerIndex: Number((await readOwners(client, address))!.find((o) => o.owner === signer.publicKey)?.index ?? 1) }) satisfies Wallet;
 
   // Words
   const words = generateMnemonic(english);
   const starter = mnemonicToAccount(words);
   const address = walletAddress(starter.address);
   const key = softPasskey();
-  await run({ address, signer: starter, ownerIndex: 0 }, { kind: "create", starter: starter.address, passkey: key.publicKey, backup: null });
+  await run({ address, signer: starter, ownerIndex: 0, way: "words" }, { kind: "create", starter: starter.address, passkey: key.publicKey, backup: null });
   const createGas = gasUsed.at(-1);
   const wallet = await withPasskey(address, key);
   await assertReady(client, wallet);
@@ -87,7 +98,7 @@ try {
   for (const time of ["first", "second"]) {
     const byWords = await openWithWords(client, words);
     const fresh = softPasskey();
-    await run(byWords, { kind: "recover", passkey: fresh.publicKey, removed: { index: BigInt(latest.ownerIndex), owner: (latest.signer as typeof key).publicKey } });
+    await run(byWords, { kind: "recover", passkey: fresh.publicKey, removed: toRemove((await readOwners(client, address))!, byWords) });
     const renewed = await withPasskey(address, fresh);
     await assertReady(client, renewed);
     await run(renewed, pay(1_000_000n));
@@ -95,6 +106,17 @@ try {
     show(`lost for the ${time} time: the 12 words alone put a new passkey on, and the lost one stops`, old !== "accepted" && (await readOwners(client, address))!.length === 2, `gas ${gasUsed.at(-3)}; old: ${old}`);
     latest = renewed;
   }
+  // Many old keys, passkeys and one of another kind, as a thief could leave behind
+  const extra = Array.from({ length: 12 }, () => softPasskey());
+  for (const k of extra) await run(latest, { kind: "recover", passkey: k.publicKey, removed: [] });
+  const byWords = await openWithWords(client, words);
+  const only = softPasskey();
+  const had = (await readOwners(client, address))!.length;
+  await run(byWords, { kind: "recover", passkey: only.publicKey, removed: toRemove((await readOwners(client, address))!, byWords) });
+  const left = (await readOwners(client, address))!;
+  const stillIn = await Promise.all([latest.signer as typeof key, ...extra].map(async (k) => (await link({ ...latest, signer: k })) === "accepted"));
+  show("fourteen keys on it: the 12 words leave themselves and the new passkey, in one operation", had === 14 && left.length === 2 && !stillIn.includes(true) && left.some((k) => k.owner === only.publicKey), `gas ${gasUsed.at(-1)}`);
+  latest = await withPasskey(address, only);
   const other = await code(openWithWords(client, generateMnemonic(english)));
   show("other words open nothing", other === "words_unknown", other);
 
@@ -103,24 +125,40 @@ try {
   const once = privateKeyToAccount(generatePrivateKey());
   const two = walletAddress(once.address);
   const [daily, backup] = [softPasskey(), softPasskey()];
-  await run({ address: two, signer: once, ownerIndex: 0 }, { kind: "create", starter: once.address, passkey: daily.publicKey, backup: backup.publicKey });
+  await run({ address: two, signer: once, ownerIndex: 0, way: "device" }, { kind: "create", starter: once.address, passkey: daily.publicKey, backup: backup.publicKey });
   const keys = (await readOwners(client, two))!;
   show("two passkeys: both on it, and the key it started from is gone", keys.length === 2 && keys.every((k) => [daily, backup].some((x) => x.publicKey === k.owner)), `gas ${gasUsed.at(-1)}`);
   await fork.giveUsdc(two, 5_000_000n);
   const replacement = softPasskey();
-  await run(await withPasskey(two, backup), { kind: "recover", passkey: replacement.publicKey, removed: keys.find((k) => k.owner === daily.publicKey)! });
-  await run(await withPasskey(two, replacement), pay(1_000_000n));
+  const byBackup = await withPasskey(two, backup, "device");
+  await run(byBackup, { kind: "recover", passkey: replacement.publicKey, removed: toRemove(keys, byBackup) });
+  await assertReady(client, await withPasskey(two, replacement, "device"));
+  await run(await withPasskey(two, replacement, "device"), pay(1_000_000n));
   show("the second passkey replaces the lost one, and the new one pays", (await usdc(two)) === 4_000_000n);
+
+  // The making of one runs out of gas halfway
+  visitor++;
+  const thrown = privateKeyToAccount(generatePrivateKey());
+  const third = walletAddress(thrown.address);
+  const making = { starter: thrown.address, passkey: softPasskey().publicKey, backup: softPasskey().publicKey };
+  const start: Wallet = { address: third, signer: thrown, ownerIndex: 0, way: "device" };
+  starve = true;
+  const halfway = await code(run(start, { kind: "create", ...making }));
+  const after = (await readOwners(client, third))!;
+  await run(start, { kind: "finish", ...making });
+  const whole = (await readOwners(client, third))!;
+  show("two passkeys, and making it fails while running: it stays there with only its starting key, and is finished in one step",
+    halfway === "reverted" && after.length === 1 && whole.length === 2 && whole.every((k) => [making.passkey, making.backup].includes(k.owner)), `${halfway}, gas ${gasUsed.at(-1)}`);
 
   // Someone else puts our wallet on the network first: harmless, but it has only one key until we finish.
   const early = privateKeyToAccount(generatePrivateKey());
   const at = walletAddress(early.address);
   const [rich] = (await client.request({ method: "eth_accounts" as never })) as Address[];
   await client.waitForTransactionReceipt({ hash: await createWalletClient({ account: rich, chain: NETWORK.chain, transport: http(fork.url) }).sendTransaction({ to: FACTORY, data: encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(early.address)], 0n] }) }) });
-  const half: Wallet = { address: at, signer: early, ownerIndex: 0 };
+  const half: Wallet = { address: at, signer: early, ownerIndex: 0, way: "words" };
   const notReady = await code(assertReady(client, half));
   const late = softPasskey();
-  await run(half, { kind: "recover", passkey: late.publicKey, removed: null });
+  await run(half, { kind: "recover", passkey: late.publicKey, removed: [] });
   await assertReady(client, await withPasskey(at, late));
   show("a wallet with no way back in can't be used, and setup picks up where it left off", notReady === "recovery_missing", notReady);
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { encodeFunctionData, maxUint256, pad, parseAbi, toHex, type Address, type Hex } from "viem";
-import { checkOperation } from "../src/account.ts";
+import { checkOperation, isWhole, toRemove, type Wallet } from "../src/account.ts";
 import { assertChain, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import { build, describe, describeLink, Refused, walletAddress, type Action } from "../src/policy.ts";
@@ -24,7 +24,10 @@ test("each of the five actions reads back from its own bytes as itself", () => {
     { kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_B },
     PAY,
     { kind: "send", recipient: BOB, amount: 1n },
-    { kind: "recover", passkey: KEY_A, removed: { index: 1n, owner: LOST } },
+    { kind: "finish", starter: STARTER, passkey: KEY_A, backup: KEY_B },
+    { kind: "recover", passkey: KEY_A, removed: [] },
+    // Every key but the words, in one operation: passkeys, and an address a thief may have put on.
+    { kind: "recover", passkey: KEY_A, removed: [{ index: 1n, owner: LOST }, { index: 2n, owner: KEY_B }, { index: 5n, owner: pad(EVE) }] },
   ];
   assert.equal(walletAddress(STARTER), ME);
   for (const a of actions) assert.deepEqual(describe(build(a, ME)), a);
@@ -50,6 +53,9 @@ test("anything else is refused", () => {
     "USDC to the USDC contract, where it is lost": batch(usdc("transfer", USDC, 1n)),
     "a new key on someone else's wallet": batch(add(EVE, KEY_A)),
     "taking the recovery words off": batch(add(ME, KEY_A), remove(pad(STARTER))),
+    "taking the recovery words off, behind a passkey": batch(add(ME, KEY_A), remove(LOST), remove(pad(STARTER))),
+    "finishing a wallet by throwing away a key it didn't start from": batch(add(ME, KEY_A), add(ME, KEY_B), remove(pad(EVE))),
+    "finishing a wallet with one passkey twice, so no way back in": build({ kind: "finish", starter: STARTER, passkey: KEY_A, backup: KEY_A }, ME),
     "making a wallet with one passkey twice, so no way back in": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_A }, ME),
     "making a wallet other than the one it is for": build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: null }, EVE),
     "a payment that also makes a wallet": { ...pay, initCode: create.initCode },
@@ -57,6 +63,19 @@ test("anything else is refused", () => {
     "a call that skips the network check": { ...pay, callData: encodeFunctionData({ abi: parseAbi(["function executeWithoutChainIdValidation(bytes[] calls)"]), args: [[add(ME, KEY_A).data]] }) },
   };
   for (const [name, op] of Object.entries(cases)) assert.throws(() => describe(op), Refused, name);
+});
+
+// catches: a passkey the member lost still opening the wallet after a recovery; money going into a wallet with no way back in
+test("a recovery takes off every key but the one approving it and the words; half a wallet is never whole", () => {
+  const on = (...owners: Hex[]) => owners.map((owner, i) => ({ index: BigInt(i), owner }));
+  const all = on(pad(STARTER), KEY_A, KEY_B, LOST, pad(EVE));
+  const by = (ownerIndex: number) => ({ address: ME, ownerIndex }) as Wallet;
+  assert.deepEqual(toRemove(all, by(0)).map((k) => k.index), [1n, 2n, 3n, 4n]);
+  assert.deepEqual(toRemove(all, by(2)).map((k) => k.index), [1n, 3n, 4n]);
+  assert.deepEqual([isWhole(on(pad(STARTER), KEY_A), ME, "words"), isWhole(on(KEY_A, KEY_B), ME, "device")], [true, true]);
+  // The key a second-device wallet started from doesn't count as its recovery, and may not stay on.
+  for (const half of [on(pad(STARTER), KEY_A), on(KEY_A), on(pad(STARTER), KEY_A, KEY_B)]) assert.equal(isWhole(half, ME, "device"), false);
+  for (const half of [on(pad(STARTER)), on(KEY_A, KEY_B), on(pad(EVE), KEY_A)]) assert.equal(isWhole(half, ME, "words"), false);
 });
 
 test("the server can only add a price and a sponsor to what the window asked for", () => {
@@ -71,7 +90,9 @@ test("the server can only add a price and a sponsor to what the window asked for
   const swapped = build({ ...PAY, recipient: EVE } as Action, ME).callData;
   for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex },
     // An address of nothing but zeros is nobody: the wallet itself would pay, at whatever price the server set.
-    { paymasterAndData: `0x${"00".repeat(20)}` as Hex }, cost(LIMITS.perOperation + 1)]) {
+    { paymasterAndData: `0x${"00".repeat(20)}` as Hex },
+    // The same, hidden by half a byte: read as text it isn't all zeros, hashed it is.
+    { paymasterAndData: `0x${"0".repeat(39)}10` as Hex }, cost(LIMITS.perOperation + 1)]) {
     assert.throws(() => checkOperation({ ...back, ...change }, given), Failure, JSON.stringify(Object.keys(change)));
   }
 });

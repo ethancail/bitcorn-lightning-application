@@ -26,7 +26,7 @@ export interface Services {
   source: string;
 }
 
-const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", recover: "recover" };
+const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", finish: "recover", recover: "recover" };
 /** viem's floor for a passkey-signed operation; the estimate alone is too low for it. */
 const PASSKEY_CHECK_GAS = 800_000n;
 

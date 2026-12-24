@@ -1,7 +1,7 @@
 // A MOCK of Coinbase's sponsor for the local copy of the chain: the same JSON-RPC calls,
 // answered with a small paymaster contract. It proves our side and the contracts. It
 // proves nothing about Coinbase's own rules, prices or estimates.
-import { createWalletClient, encodeDeployData, http as transport, parseAbi, parseEther, parseEventLogs, toHex, type Address, type Hex } from "viem";
+import { createWalletClient, encodeDeployData, http as transport, parseAbi, parseEther, parseEventLogs, size, toHex, type Address, type Hex } from "viem";
 import { entryPoint06Abi, getUserOperationHash } from "viem/account-abstraction";
 import { ENTRY_POINT, NETWORK } from "../src/config.ts";
 import { clientFor, sponsorBytecode } from "./fork.ts";
@@ -21,7 +21,10 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
   return async (method, params) => {
     if (method === "pm_getPaymasterStubData" || method === "pm_getPaymasterData") return { paymasterAndData: paymaster };
     // Fixed and generous. The real one works these out.
-    if (method === "eth_estimateUserOperationGas") return { preVerificationGas: toHex(80_000), verificationGasLimit: toHex(900_000), callGasLimit: toHex(400_000) };
+    if (method === "eth_estimateUserOperationGas") {
+      // A recovery that takes many keys off is longer, and needs more to run.
+      return { preVerificationGas: toHex(80_000), verificationGasLimit: toHex(900_000), callGasLimit: toHex(400_000 + 60 * Math.max(0, size(params[0].callData) - 1500)) };
+    }
     if (method === "eth_sendUserOperation") {
       const op = { ...params[0], ...Object.fromEntries(NUMBERS.map((f) => [f, BigInt(params[0][f])])) };
       const userOpHash = getUserOperationHash({ chainId: NETWORK.chain.id, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: op });

@@ -18,14 +18,17 @@ export const mostGwei = (op: Priced): number => inGwei(mostGas(op) * BigInt(op.m
 interface Call { target: Address; value: bigint; data: Hex }
 /** What an operation does, before anyone signs or pays for it. */
 export interface Operation { sender: Address; initCode: Hex; callData: Hex }
-export interface PasskeyOnWallet { index: bigint; owner: Hex }
+export interface KeyOnWallet { index: bigint; owner: Hex }
 
 export type Action =
   /** `backup` is the second passkey. Without one, the key the wallet started from stays on it: the recovery words. */
   | { kind: "create"; starter: Address; passkey: Hex; backup: Hex | null }
   | { kind: "pay"; recipient: Address; amount: bigint; tradeRef: Hex }
   | { kind: "send"; recipient: Address; amount: bigint }
-  | { kind: "recover"; passkey: Hex; removed: PasskeyOnWallet | null };
+  /** The making of a second-device wallet that stopped halfway: both passkeys on, the key it started from off. */
+  | { kind: "finish"; starter: Address; passkey: Hex; backup: Hex }
+  /** A new passkey on, and every key in `removed` off, all in the one operation. */
+  | { kind: "recover"; passkey: Hex; removed: KeyOnWallet[] };
 
 export class Refused extends Error {}
 const refuse = (why: string): never => { throw new Refused(why); };
@@ -39,19 +42,23 @@ export function walletAddress(starter: Address): Address {
   return getContractAddress({ opcode: "CREATE2", from: FACTORY, salt, bytecodeHash: WALLET_CODE_HASH });
 }
 
+/** Is this the one key the wallet started from? The wallet's own address says so. */
+export const isStarter = (owner: Hex, self: Address): boolean =>
+  size(owner) === 32 && slice(owner, 0, 12) === pad("0x", { size: 12 }) && isAddressEqual(walletAddress(slice(owner, 12)), self);
+
 // ── Building ───────────────────────────────────────────────────────────────
 const call = (target: Address, data: Hex): Call => ({ target, value: 0n, data });
 const add = (self: Address, passkey: Hex) =>
   call(self, encodeFunctionData({ abi: walletAbi, functionName: "addOwnerPublicKey", args: [slice(passkey, 0, 32), slice(passkey, 32, 64)] }));
-const remove = (self: Address, { index, owner }: PasskeyOnWallet) =>
+const remove = (self: Address, { index, owner }: KeyOnWallet) =>
   call(self, encodeFunctionData({ abi: walletAbi, functionName: "removeOwnerAtIndex", args: [index, owner] }));
 
 /** The one operation that performs `action` for the wallet `self`. */
 export function build(action: Action, self: Address): Operation {
   let initCode: Hex = "0x";
   let calls: Call[];
-  if (action.kind === "create") {
-    initCode = concatHex([FACTORY, encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(action.starter)], 0n] })]);
+  if (action.kind === "create" || action.kind === "finish") {
+    if (action.kind === "create") initCode = concatHex([FACTORY, encodeFunctionData({ abi: factoryAbi, functionName: "createAccount", args: [[pad(action.starter)], 0n] })]);
     calls = [add(self, action.passkey)];
     // Two passkeys: the key it started from is thrown away in the same step.
     if (action.backup) calls.push(add(self, action.backup), remove(self, { index: 0n, owner: pad(action.starter) }));
@@ -63,7 +70,7 @@ export function build(action: Action, self: Address): Operation {
   } else if (action.kind === "send") {
     calls = [call(USDC, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [action.recipient, action.amount] }))];
   } else {
-    calls = [add(self, action.passkey), ...(action.removed ? [remove(self, action.removed)] : [])];
+    calls = [add(self, action.passkey), ...action.removed.map((k) => remove(self, k))];
   }
   // Small letters throughout: these bytes are compared, and an address inside them may carry capitals.
   const callData = encodeFunctionData({ abi: walletAbi, functionName: "executeBatch", args: [calls] });
@@ -108,11 +115,17 @@ function read(op: Operation): Action {
     return { kind: "create", starter, passkey, backup };
   }
   if (isAddressEqual(calls[0].target, op.sender)) {
-    const removed = calls.length > 1 ? decodeFunctionData({ abi: walletAbi, data: calls[1].data }) : null;
-    if (removed && removed.functionName !== "removeOwnerAtIndex") return refuse("not a recovery");
-    // Only a passkey comes off: never the recovery words.
-    if (removed && size(removed.args[1]) !== 64) return refuse("takes off more than a passkey");
-    return { kind: "recover", passkey: added(calls[0]), removed: removed && { index: removed.args[0], owner: removed.args[1] } };
+    const passkey = added(calls[0]);
+    if (calls.length === 3 && decodeFunctionData({ abi: walletAbi, data: calls[1].data }).functionName === "addOwnerPublicKey") {
+      const [backup, starter] = [added(calls[1]), taken(calls[2]).owner];
+      if (!isStarter(starter, op.sender)) return refuse("throws away a key the wallet didn't start from");
+      if (backup === passkey) return refuse("the backup is the same passkey");
+      return { kind: "finish", starter: getAddress(slice(starter, 12)), passkey, backup };
+    }
+    const removed = calls.slice(1).map(taken);
+    // Any key may come off but the one the wallet started from: that is the recovery words.
+    if (removed.some((k) => isStarter(k.owner, op.sender))) return refuse("takes off the recovery words");
+    return { kind: "recover", passkey, removed };
   }
 
   let to: Address;
@@ -135,6 +148,11 @@ function read(op: Operation): Action {
 function added(c: { data: Hex }): Hex {
   const d = decodeFunctionData({ abi: walletAbi, data: c.data });
   return d.functionName === "addOwnerPublicKey" ? concatHex([d.args[0], d.args[1]]) : refuse("adds something else");
+}
+
+function taken(c: { data: Hex }): KeyOnWallet {
+  const d = decodeFunctionData({ abi: walletAbi, data: c.data });
+  return d.functionName === "removeOwnerAtIndex" ? { index: d.args[0], owner: d.args[1] } : refuse("takes off something else");
 }
 
 // ── The link message ───────────────────────────────────────────────────────

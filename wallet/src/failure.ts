@@ -11,7 +11,7 @@ export type FailureCode =
   | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
   | "fee_changed" | "fee_unknown" | "reverted" | "unsure" | "open_too_long" | "already_sent" | "already_unsure"
   // Making or recovering a wallet
-  | "setup_failed" | "setup_unsure"
+  | "setup_failed" | "setup_unsure" | "keys_left"
   // The rest
   | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
 

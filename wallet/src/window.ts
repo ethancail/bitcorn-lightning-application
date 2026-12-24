@@ -1,9 +1,10 @@
 // The wallet window: which screen, in which order.
-import { createPublicClient, getAddress, http, isAddressEqual, pad, size, type Address, type Hex, type LocalAccount } from "viem";
+import { createPublicClient, getAddress, http, isAddressEqual, pad, type Address, type Hex, type LocalAccount } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { toWebAuthnAccount, type WebAuthnAccount } from "viem/account-abstraction";
 import {
-  assertReady, checked, createPasskey, openWithPasskey, openWithWords, prepare, readOwners, settle, sign, signLink, submit, type Client, type Wallet,
+  assertReady, checked, countKeys, createPasskey, isWhole, openWithPasskey, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove,
+  type Client, type Wallet,
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
@@ -11,7 +12,7 @@ import { asFailure, Failure } from "./failure.ts";
 import {
   afterSending, approve, assertPossible, figures, findSent, formatUsdc, noteSent, parseAmount, parseRecipient, readBalance, readQuote, type MoneyAction,
 } from "./money.ts";
-import { describeLink, Refused, walletAddress, type Action } from "./policy.ts";
+import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { WireOperation } from "./protocol.ts";
 import { server } from "./server.ts";
 import { address, amounts, busy, button, el, hint, input, labelled, p, problem, report, show } from "./ui.ts";
@@ -45,12 +46,12 @@ const cancel = (asker: Asker) => button("cancel", T.cancel, () => leave(asker, {
 const STORE = "bitcorn-wallet";
 function remember(w: Wallet): void {
   if (w.signer.type !== "webAuthn") return;
-  localStorage.setItem(STORE, JSON.stringify({ address: w.address, id: w.signer.id, publicKey: w.signer.publicKey, ownerIndex: w.ownerIndex }));
+  localStorage.setItem(STORE, JSON.stringify({ address: w.address, id: w.signer.id, publicKey: w.signer.publicKey, ownerIndex: w.ownerIndex, way: w.way }));
 }
 function remembered(): Wallet | null {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE)!) as { address: Address; id: string; publicKey: Hex; ownerIndex: number };
-    return { address: getAddress(s.address), ownerIndex: s.ownerIndex, signer: checked(toWebAuthnAccount({ credential: s })) };
+    const s = JSON.parse(localStorage.getItem(STORE)!) as { address: Address; id: string; publicKey: Hex; ownerIndex: number; way: Wallet["way"] };
+    return { address: getAddress(s.address), ownerIndex: s.ownerIndex, way: s.way, signer: checked(toWebAuthnAccount({ credential: s })) };
   } catch {
     return null; // nothing kept, or not readable: the passkey finds the wallet again
   }
@@ -68,7 +69,7 @@ async function withWallet(asker: Asker, wanted: Address | undefined, then: Then)
   chooser(asker, wanted, then);
 }
 
-/** The remembered wallet, unless its passkey was replaced since, on another device: then this browser forgets it and the member picks again. */
+/** The remembered wallet, unless it can't be used from here any more (its passkey was replaced since, on another device): then this browser forgets it and the member picks again. */
 async function stillOurs(): Promise<Wallet | null> {
   const known = remembered();
   if (!known) return null;
@@ -77,7 +78,7 @@ async function stillOurs(): Promise<Wallet | null> {
     return known;
   } catch (err) {
     const { code } = asFailure(err);
-    if (code !== "passkey_unknown" && code !== "wallet_unfinished") throw err;
+    if (code !== "passkey_unknown" && code !== "wallet_unfinished" && code !== "recovery_missing") throw err;
     localStorage.removeItem(STORE);
     return null;
   }
@@ -111,7 +112,7 @@ function chooser(asker: Asker, wanted: Address | undefined, then: Then): void {
 function chooseBackup(asker: Asker, then: Then): void {
   show(T.chooseTitle, p(T.choose),
     button("backup-words", T.chooseWords, () => showWords(asker, generateMnemonic(english), then)), hint(T.chooseWordsText),
-    button("backup-device", T.chooseDevice, () => firstOfTwo(asker, then), { look: "plain" }), hint(T.chooseDeviceText), cancel(asker));
+    button("backup-device", T.chooseDevice, () => firstOfTwo(asker, then), { look: "plain" }), hint(T.chooseDeviceText), hint(T.chooseDeviceLimit), cancel(asker));
 }
 
 function showWords(asker: Asker, words: string, then: Then): void {
@@ -133,7 +134,7 @@ function checkWords(asker: Asker, words: string, then: Then): void {
       const starter = mnemonicToAccount(words);
       const at = walletAddress(starter.address);
       show(T.passkeyTitle, p(T.passkey), button("make-passkey", T.passkeyButton, async () => {
-        const passkey = await createPasskey(nameFor(at), at);
+        const passkey = await createPasskey(nameFor(at), at, "words");
         await setUp({ asker, starter, passkey, backup: null, then });
       }), cancel(asker));
     }),
@@ -145,9 +146,9 @@ function firstOfTwo(asker: Asker, then: Then): void {
   const starter = privateKeyToAccount(generatePrivateKey());
   const at = walletAddress(starter.address);
   show(T.passkeyTitle, p(T.passkey), button("make-passkey", T.passkeyButton, async () => {
-    const passkey = await createPasskey(nameFor(at), at);
+    const passkey = await createPasskey(nameFor(at), at, "device");
     show(T.secondTitle, p(T.second), button("make-second", T.secondButton, async () => {
-      const backup = await createPasskey(nameFor(at, "backup"), at, [passkey.id], true);
+      const backup = await createPasskey(nameFor(at, "backup"), at, "device", [passkey.id], true);
       await setUp({ asker, starter, passkey, backup, then });
     }), cancel(asker));
   }), cancel(asker));
@@ -161,20 +162,23 @@ interface SetUp { asker: Asker; starter: LocalAccount; passkey: WebAuthnAccount;
 async function setUp(s: SetUp): Promise<void> {
   busy(T.settingUp, T.settingUpText);
   const { starter, passkey, backup } = s;
-  const starting: Wallet = { address: walletAddress(starter.address), signer: starter, ownerIndex: 0 };
+  const way = backup ? "device" : "words";
+  const starting: Wallet = { address: walletAddress(starter.address), signer: starter, ownerIndex: 0, way };
   try {
     let there = await readOwners(client, starting.address);
     const has = (o: Hex) => there?.some((x) => x.owner.toLowerCase() === o.toLowerCase());
     if (!has(passkey.publicKey)) {
-      // The recovery words sign their own wallet into being, so we know they work.
-      await run(starting, there
-        ? { kind: "recover", passkey: passkey.publicKey, removed: null }
-        : { kind: "create", starter: starter.address, passkey: passkey.publicKey, backup: backup?.publicKey ?? null });
+      // The recovery words sign their own wallet into being, so we know they work. A first try that failed on the network
+      // can leave the wallet there with only its starting key: then every key goes on, and off, in one step again.
+      const keys = { starter: starter.address, passkey: passkey.publicKey };
+      await run(starting, !there ? { kind: "create", ...keys, backup: backup?.publicKey ?? null }
+        : backup ? { kind: "finish", ...keys, backup: backup.publicKey } : { kind: "recover", passkey: passkey.publicKey, removed: [] });
       there = await readOwners(client, starting.address);
     }
     const mine = there?.find((x) => x.owner.toLowerCase() === passkey.publicKey.toLowerCase());
-    if (!mine || !has(backup ? backup.publicKey : pad(starter.address))) throw new Failure("setup_unsure");
-    const wallet: Wallet = { address: starting.address, signer: passkey, ownerIndex: Number(mine.index) };
+    // Not until the chain shows all of it: every key that should be on, and the starting key off when it was only that.
+    if (!mine || !has(backup ? backup.publicKey : pad(starter.address)) || !isWhole(there!, starting.address, way)) throw new Failure("setup_unsure");
+    const wallet: Wallet = { address: starting.address, signer: passkey, ownerIndex: Number(mine.index), way };
     remember(wallet);
     show(T.readyTitle, p(backup ? T.readyDevice : T.readyWords), labelled(T.address, address(wallet.address)),
       button("ready", T.next, () => s.then(wallet)));
@@ -217,46 +221,61 @@ function recover(asker: Asker, goBack: () => void, right: (w: Wallet) => Wallet,
     button("recover-device", T.recoverDevice, async () => replacePasskey(asker, right(await openWithPasskey(client)), then), { look: "plain" }), back);
 }
 
-/** A new passkey on, the lost one off, in one step. The other key, words or passkey, approves it. */
+/**
+ * A new passkey on, and every other one off, in one step. The key the member still has, words or passkey, approves it.
+ * What is said afterwards comes from the chain, not from what was asked for.
+ */
 async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<void> {
-  const bySignature = by.signer.type === "webAuthn";
-  show(T.replaceTitle, p(T.replace), button("make-passkey", T.passkeyButton, async () => {
-    const passkey = await createPasskey(nameFor(by.address), by.address, by.signer.type === "webAuthn" ? [by.signer.id] : []);
-    await turnOn(passkey);
+  const byPasskey = by.signer.type === "webAuthn";
+  const before = toRemove((await readOwners(client, by.address)) ?? [], by);
+  const stay = by.way === "words" ? T.stayWithWords : T.stay;
+  show(T.replaceTitle, p(!byPasskey ? T.replaceAll : before.length ? T.replaceOthers(stay) : T.replaceNone), button("make-passkey", T.passkeyButton, async () => {
+    await turnOn(await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []));
   }), cancel(asker));
 
   async function turnOn(passkey: WebAuthnAccount): Promise<void> {
     busy(T.recovering);
     try {
       const owners = (await readOwners(client, by.address)) ?? [];
-      const isNew = (o: Hex) => o.toLowerCase() === passkey.publicKey.toLowerCase();
-      if (owners.some((o) => isNew(o.owner))) return done(passkey);
-      const lost = owners.find((o) => size(o.owner) === 64 && Number(o.index) !== by.ownerIndex) ?? null;
-      const prepared = await prepare(client, server, by, { kind: "recover", passkey: passkey.publicKey, removed: lost });
+      if (owners.some((o) => is(passkey, o))) return await done(passkey);
+      const removed = toRemove(owners, by);
+      const prepared = await prepare(client, server, by, { kind: "recover", passkey: passkey.publicKey, removed });
       const go = async () => {
         const { op, hash } = await sign(client, prepared);
         busy(T.recovering);
         await send(op, hash);
         await done(passkey);
       };
-      if (!bySignature) return await go();
-      show(T.approveOldTitle, p(T.approveOld), button("approve", T.approveOldButton, go, { slow: true, onFailure: (f) => failed(f, passkey) }), cancel(asker));
+      if (!byPasskey) return await go();
+      show(T.approveOldTitle, p(removed.length ? T.approveOldOthers : T.approveOldNone),
+        button("approve", T.approveOldButton, go, { slow: true, onFailure: (f) => failed(f, passkey) }), cancel(asker));
     } catch (err) {
       failed(asFailure(err), passkey);
     }
   }
+  const is = (passkey: WebAuthnAccount, o: { owner: Hex }) => o.owner.toLowerCase() === passkey.publicKey.toLowerCase();
   function failed(f: Failure, passkey: WebAuthnAccount): boolean {
     report(f);
-    show(T.recovering, problem(f.code), button("retry", T.again, () => turnOn(passkey)), cancel(asker));
+    // A key that came on while this was running: start over, and take that one off too.
+    const again = f.code === "keys_left" ? () => replacePasskey(asker, by, then) : () => turnOn(passkey);
+    show(T.recovering, problem(f.code), button("retry", T.again, again), cancel(asker));
     return true;
   }
   async function done(passkey: WebAuthnAccount): Promise<void> {
-    const mine = (await readOwners(client, by.address))?.find((o) => o.owner.toLowerCase() === passkey.publicKey.toLowerCase());
+    const owners = (await readOwners(client, by.address)) ?? [];
+    const mine = owners.find((o) => is(passkey, o));
     if (!mine) throw new Failure("setup_unsure");
-    const wallet: Wallet = { address: by.address, signer: passkey, ownerIndex: Number(mine.index) };
+    if (toRemove(owners, by).some((o) => !is(passkey, o))) throw new Failure("keys_left");
+    const wallet: Wallet = { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(countKeys(before, by.address).passkeys)), keysOf(owners, wallet), button("ready", T.next, () => then(wallet)));
   }
+}
+
+/** How many keys open this wallet, in plain words, so one the member doesn't know of can be noticed. */
+function keysOf(owners: KeyOnWallet[], wallet: Wallet): HTMLElement {
+  const { passkeys, starter, other } = countKeys(owners, wallet.address);
+  return labelled(T.keysLabel, T.keys(passkeys, starter, other));
 }
 
 // ── Linking ────────────────────────────────────────────────────────────────
@@ -368,10 +387,11 @@ function home(): void {
 async function balance(wallet: Wallet): Promise<void> {
   busy(T.homeTitle);
   try {
-    const has = await readBalance(client, wallet.address);
+    const [has, owners] = await Promise.all([readBalance(client, wallet.address), readOwners(client, wallet.address)]);
     const copied = el("p", { class: "hint", role: "status" });
     show(T.homeTitle, amounts([T.balance, formatUsdc(has)]), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied,
+      keysOf(owners ?? [], wallet), hint(T.keysHint),
       button("send-out", T.sendOut, () => sendForm(wallet, has)),
       button("recover", T.lostPasskey, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }));
   } catch (err) {
