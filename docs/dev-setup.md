@@ -409,6 +409,8 @@ Container names embed the Polar network id: `polar-n<id>-<Node>`, so `polar-n1-*
 
 **`lncli` inside a Polar LND container fails to find its files.** Run it as the `lnd` user: with `docker exec -u lnd polar-n1-<Node> lncli --network regtest …`, `--lnddir` isn't needed (observed 2026-10-28). Whether running as root needs `--lnddir=/home/lnd/.lnd` — the earlier advice, on the grounds that root's default `/root/.lnd` doesn't exist in the container — is unverified.
 
+**`lncli closechannel` exits 1 with `latest fee proposal exceeds max fee`.** The channel may still close, at a higher fee. The exit code reports the first fee negotiation: the peer asked for more than your cap, which is 3 times your own fee unless you pass `--max_fee_rate`. When the peer reconnects, LND starts the close again at its own fee estimate, not yours. Seen on LND 0.20.0 on 2026-11-17: asked for 1 sat/vB, retried 8 seconds later, broadcast at about 25 sat/vB. So before you run it again, look for the close with `lncli pendingchannels`. A higher `--max_fee_rate` makes the first negotiation likelier to succeed (LND's help text; not tried here).
+
 **`npm run dev:loopserver` fails or crash-loops.** It runs on Polar's bridge network (`polar-network-1_default`), so the Polar network must be up first; otherwise `docker run` fails with `network polar-network-1_default not found`. It reaches External-Peer-1 and backend1 by container name (`polar-n1-External-Peer-1:10009`, `polar-n1-backend1:18443`), and `docker logs bitcorn-loopserver --tail 20` shows which one it could not reach. Its embedded Postgres stays inside the container, so a Postgres on the host's 5432 no longer collides with it.
 
 **No `sqlite3` CLI on the host (or installed version too old).**
