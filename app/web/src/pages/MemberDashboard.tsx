@@ -241,8 +241,11 @@ export default function MemberDashboard() {
   // too — it is still theirs. total_sats is active-only (the treasury
   // dashboard reads it), so the member page adds lightning_inactive_sats.
   const memberTotal = balances ? balances.total_sats + (balances.lightning_inactive_sats ?? 0) : null;
-  const hl1Label = isMerchant ? "Available to send" : isFarmer ? "In your connection" : "Your balance";
-  const hl1Sats = ch ? (isMerchant ? ch.room_to_send_sats : ch.local_sats) : null;
+  // While the connection is down nothing can be sent, so a merchant's first
+  // number is the farmer's: what is in their connection.
+  const canSend = isMerchant && ch?.is_active !== false;
+  const hl1Label = canSend ? "Available to send" : isMerchant || isFarmer ? "In your connection" : "Your balance";
+  const hl1Sats = ch ? (canSend ? ch.room_to_send_sats : ch.local_sats) : null;
   const hl2Label = isMerchant ? "Total" : "Room to receive";
   const hl2Sats = isMerchant
     ? memberTotal
