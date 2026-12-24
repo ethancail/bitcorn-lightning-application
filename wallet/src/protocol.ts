@@ -19,6 +19,8 @@ export type ServerCode =
   | "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_member" | "limit_total" | "network_busy"
   /** BitCorn pays for members: no ticket came with it, or one that has ended, is used up, or is for another wallet. */
   | "members_only" | "ticket_ended"
+  /** A ticket came with it, but the wallet to get back into isn't known as that member's. */
+  | "wallet_unknown"
   | "sponsor_off" | "sponsor_refused" | "sponsor_down" | "would_fail"
   /** The network's answer never came: it may have been sent. */
   | "send_unsure";

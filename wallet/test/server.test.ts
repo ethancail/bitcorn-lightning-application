@@ -207,7 +207,7 @@ const known = async (at = worker) => {
 
 // catches: BitCorn paying for someone whose membership the treasury didn't sign for, has ended, or lapsed; and the key left out read as "everyone"
 test("only a full, unexpired token signed by the treasury counts as a member", async () => {
-  const at = (token: string, key: string | undefined = treasurer.publicKey) => memberOf(token, key, 1_000_000);
+  const at = (token: string) => memberOf(token, treasurer.publicKey, 1_000_000);
   const good = { iat: 999_000, exp: 1_000_001 };
   assert.deepEqual(await at(treasurer.token(member(1), good)), { member: member(1) });
   const [head, , signature] = treasurer.token(member(1), good).split(".");
@@ -222,8 +222,9 @@ test("only a full, unexpired token signed by the treasury counts as a member", a
     [treasurer.token(member(1), { ...good, iss: "someone" }), "bad_issuer"],
     [treasurer.token("me", good), "bad_subject"],
     ["", "malformed"],
-    [treasurer.token(member(1), good), "service_unconfigured", ""],
-  ] as const) assert.deepEqual(await at(token, key), { refused }, refused);
+    // Our own setting, not there or not a key: never read as something wrong with the member's token.
+    ...["", undefined, `"${treasurer.publicKey}"`, Buffer.from(treasurer.publicKey, "base64url").toString("hex"), treasurer.publicKey.slice(0, -4)].map((key) => [treasurer.token(member(1), good), "service_unconfigured", key ?? null] as const),
+  ] as const) assert.deepEqual(await memberOf(token, key === null ? undefined : key ?? treasurer.publicKey, 1_000_000), { refused }, refused);
 });
 
 // catches: a ticket for anyone who asks, or the membership token being asked for by a page
@@ -264,10 +265,6 @@ test("a ticket is for one wallet, for an hour, and for a few tries", async (t) =
   const said: string[] = [];
   for (let i = 0; i <= LIMITS.ticket.uses; i++) said.push(await alone({ ...pay(mine), ticket }));
   assert.deepEqual(said, [...Array(LIMITS.ticket.uses).fill("paid"), "ticket_ended"]);
-  // One for making a wallet moves no money.
-  const { ticket: forNew } = await ticketFor(member(5));
-  assert.equal(await alone({ ...pay(mine), ticket: forNew }), "ticket_ended");
-  assert.equal(await alone({ ...making(), ticket: forNew }), "paid");
   // An hour later.
   const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
   let at = await start({ keep });
@@ -279,8 +276,28 @@ test("a ticket is for one wallet, for an hour, and for a few tries", async (t) =
   assert.equal(await alone({ ...pay(mine), ticket: old }, "6.0.113.1", at), "ticket_ended");
 });
 
+// catches: a new-wallet ticket, copied or not, moving money, making wallet after wallet, or paying for getting into anybody's wallet and so putting it on this member's list
+test("a ticket for a new wallet makes one, finishes that one, and gets back into the member's own; nothing else", async () => {
+  const who = newMember();
+  const { ticket } = await ticketFor(who);
+  const [s, mine, strangers] = [starter(), walletAddress(starter()), walletAddress(starter())];
+  await paid(sending(mine), { who }); // known as theirs
+  const book = await ledger();
+  assert.equal(await alone({ ...sending(mine), ticket }, "31.1.1.1"), "paid"); // as without a ticket
+  assert.equal(await alone({ ...sending(strangers), ticket }), "ticket_ended");
+  assert.equal(await alone({ ...recovering(strangers), ticket }), "wallet_unknown");
+  assert.equal(await book.knows(strangers.toLowerCase()), false);
+  assert.equal(await alone({ ...making(s), ticket }), "paid");
+  assert.equal(await alone({ ...making(), ticket }), "ticket_ended");
+  for (const from of [walletAddress(s), mine]) assert.equal(await alone({ ...recovering(from), ticket }), "paid");
+  // Finishing is part of making: it takes nothing from the member's day for getting back in.
+  for (let i = 0; i < LIMITS.perMember.aDay.recover - 1; i++) assert.ok("id" in await book.claim({ wallet: `0xe${i}`, nonce: 0, purpose: "recover", by: { member: who }, gwei: 1 }));
+  assert.equal((await book.claim({ wallet: "0xe9", nonce: 0, purpose: "recover", by: { member: who }, gwei: 1 })).refused, "limit_wallet");
+});
+
 // catches: a member getting more than a day's worth out of BitCorn, by having many wallets or by asking again without a ticket
-test("without a ticket, all of one member's wallets share one day; and a place that was a member's stays counted to them", async (t) => {
+// and a wallet somebody else made on a member's ticket keeping that member from their money, that day or any later one
+test("without a ticket, all of one member's wallets share one day, but for a little that each has for itself; and a place that was a member's stays counted to them", async (t) => {
   const at = await start();
   t.after(() => at.stop());
   const book = await ledger(at);
@@ -291,16 +308,79 @@ test("without a ticket, all of one member's wallets share one day; and a place t
     return r.refused ?? "yes";
   };
   const from = { source: ["a", "b", "c"] };
-  const { out } = LIMITS.withoutTicket.perMember.aDay;
+  const [{ out }, own] = [LIMITS.withoutTicket.perMember.aDay, LIMITS.withoutTicket.perWallet.aDay];
   const said: string[] = [];
-  for (let i = 0; i <= out; i++) { await place(`0xa${i}`, "create", { member: who }); said.push(await place(`0xa${i % 3}`, "out", from, i)); }
+  for (let i = 0; i < 3; i++) await place(`0xa${i}`, "create", { member: who });
+  for (let i = 0; i <= out; i++) said.push(await place("0xa0", "out", from, i));
   assert.deepEqual(said, [...Array(out).fill("yes"), "limit_wallet"]);
+  for (const other of ["0xa1", "0xa2"]) {
+    const its: string[] = [];
+    for (let i = 0; i <= own.out; i++) its.push(await place(other, "out", from, i));
+    assert.deepEqual(its, [...Array(own.out).fill("yes"), "limit_wallet"], other);
+  }
   await place("0xb0", "create", { member: other });
   assert.equal(await place("0xb0", "out", from), "yes");
   // Five recoveries with tickets, each asked for again without one: the sixth is still one too many.
   const { recover } = LIMITS.perMember.aDay;
   for (let i = 0; i < recover; i++) { await place("0xb0", "recover", { member: other }, i); await book.claim({ wallet: "0xb0", nonce: i, purpose: "recover", by: from, gwei: 1 }); }
   assert.equal(await place("0xb0", "recover", { member: other }, recover), "limit_wallet");
+});
+
+// catches: many wallets agreed to first and all sent afterwards, past the day; and a stranger using the day up with false signatures
+test("without a ticket, what was handed on to be sent counts for the day at once, and what was turned away doesn't", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const book = await ledger(at);
+  const who = newMember();
+  const [{ out }, own] = [LIMITS.withoutTicket.perMember.aDay, LIMITS.withoutTicket.perWallet.aDay];
+  const agree = async (wallet: string, nonce: number): Promise<Hex> => {
+    const r = await book.claim({ wallet, nonce, purpose: "out", by: { source: ["a", "b", "c"] }, gwei: 1 });
+    if ("refused" in r) return r.refused;
+    const hash = toHex(++next, { size: 32 });
+    await book.agreed(r.id, { hash, block: "0x1", until: Math.floor(Date.now() / 1000) + 120 });
+    return hash;
+  };
+  const others = Array.from({ length: out - own.out }, (_, i) => `0xf${i + 1}`);
+  for (const w of ["0xf0", ...others]) await book.claim({ wallet: w, nonce: 0, purpose: "move", by: { member: who }, gwei: 1 });
+  // One wallet has used up its own two. Then everything is agreed to, before any of it is sent.
+  for (let i = 0; i < own.out; i++) await book.cost(await agree("0xf0", i), 1);
+  const last = await agree("0xf0", own.out);
+  const all = await Promise.all(others.map((w) => agree(w, 0)));
+  for (const hash of all) { assert.equal(await book.maySend(hash), "yes"); await book.turnedAway(hash); }
+  assert.match(await agree("0xf0", own.out), /^0x/); // a stranger's false signatures have used up nothing
+  for (const hash of all) assert.equal(await book.maySend(hash), "yes");
+  assert.deepEqual([await book.maySend(last), await agree("0xf0", own.out)], ["day over", "limit_wallet"]);
+});
+
+// catches: a place held for a day because the same operation was agreed for two of them, because Coinbase's answer never came, or because somebody
+// kept asking and so kept putting the timer off; and one given back though something ran there
+test("the timer looks at every place: one agreed both ways, and one Coinbase never answered about", async (t) => {
+  const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+  let at = await start({ keep, ahead: -20 * 60_000 });
+  t.after(async () => { await at.stop(); rmSync(keep, { recursive: true }); [began, head] = [1_800_000_000, START]; });
+  const now = Math.floor(Date.now() / 1000);
+  [began, head] = [now - 2000, START + 2000];
+  let book = await ledger(at);
+  const [both, silent, ranThere] = Array.from({ length: 3 }, () => walletAddress(starter()));
+  const from = { source: ["a", "b", "c"] };
+  const place = (wallet: Address, purpose: string, by: object) => book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, by, gwei: 1000, block: toHex(START + 700) });
+  const same = toHex(++next, { size: 32 });
+  for (const [purpose, by] of [["move", { member: newMember() }], ["out", from]] as const) await book.agreed((await place(both, purpose, by)).id, { hash: same, block: toHex(START + 700), until: now - 1100 });
+  for (const w of [silent, ranThere]) await place(w, "out", from); // and no answer
+  nonces.set(ranThere.toLowerCase(), 1);
+  ran.set(toHex(++next, { size: 32 }), { at: START + 750, success: true, cost: 600e9, nonce: 0, sender: ranThere });
+  await at.stop();
+  at = await start({ keep });
+  book = await ledger(at);
+  // Anyone, without a pause: any request sets the timer, and none may put it off.
+  for (let i = 0; i < 16; i++) {
+    await book.release((await place(walletAddress(starter()), "out", { source: [`x${i}`, `y${i}`, `z${i}`] })).id);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  // What is left of one connection's share says what is still held.
+  const share = LIMITS.total.out * LIMITS.withoutTicket.perSource[0].share;
+  const fits = async (gwei: number) => { const r = await book.claim({ wallet: "0xaa", nonce: 0, purpose: "out", by: from, gwei }); if ("id" in r) await book.release(r.id); return "id" in r; };
+  assert.deepEqual([await fits(share - 600), await fits(share - 599)], [true, false]); // only what ran, at what it cost
 });
 
 // catches: one member registering wallet after wallet, each with room of its own without a ticket
@@ -330,9 +410,11 @@ test("one member can't go past their own day, whichever wallet it is from, and i
   const who = newMember();
   const wallets = [walletAddress(starter()), walletAddress(starter())];
   const all: string[] = [];
-  for (nonce = 0; nonce <= LIMITS.perMember.aDay.move; nonce++) all.push(await paid(sending(wallets[nonce % 2]), { who }));
+  const pay = (from: Address) => operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"01".repeat(32)}` }, from);
+  for (nonce = 0; nonce <= LIMITS.perMember.aDay.move; nonce++) all.push(await paid(pay(wallets[nonce % 2]), { who }));
   assert.deepEqual(all, [...Array(LIMITS.perMember.aDay.move).fill("paid"), "limit_wallet"]);
   assert.equal(await paid(recovering(wallets[0]), { who }), "paid"); // getting back in is counted apart
+  assert.equal(await paid(sending(wallets[0]), { who }), "paid"); // and their money can still leave, as it could without a ticket
   assert.equal(await paid(sending(walletAddress(starter()))), "paid");
   nonce = 0;
 });
@@ -374,20 +456,24 @@ test("one connection can't ask without end; its neighbours can still pay, recove
 });
 
 // catches: one connection filling the whole pot for getting back in, by naming wallets
-test("without a ticket, a connection is held to its share of the pot; from elsewhere, or with a ticket, a member isn't", async (t) => {
+test("without a ticket, a connection is held to its share of the pot, and all of them to the pot; with a ticket a member isn't held up by either", async (t) => {
   const at = await start();
   t.after(() => at.stop());
   [gas, baseFee] = [Math.floor((LIMITS.gasPerOperation / 5) * 0.4), 5_000_000 * 10]; // a dearer day: a few fill the share
   t.after(() => { [gas, baseFee] = [100_000, 5_000_000]; });
   const wallets: Address[] = [];
-  for (let i = 0; i < 6; i++) wallets.push(await known(at));
+  for (let i = 0; i < 7; i++) wallets.push(await known(at));
   const [mine, ...others] = wallets;
   const said: string[] = [];
   for (const w of others) said.push(await alone(recovering(w), "100.1.1.1", at));
   assert.deepEqual([said[0], said.at(-1)], ["paid", "limit_source"]);
   assert.equal(await alone(recovering(mine), "100.1.1.1", at), "limit_source");
   assert.equal(await alone(recovering(mine), "120.0.0.1", at), "paid");
-  assert.equal(await paid(recovering(mine), { at }), "paid");
+  // Strangers from everywhere fill all of it.
+  const book = await ledger(at);
+  for (let i = 0, said = {}; !("refused" in said); i++) said = await book.claim({ wallet: `0x${i}`, nonce: 0, purpose: "recover", by: { source: [`a${i}`, `b${i}`, `c${i}`] }, gwei: 100_000 });
+  assert.equal(await alone(recovering(others[4]), "130.0.0.1", at), "limit_total");
+  assert.equal(await paid(recovering(others[4]), { at }), "paid");
 });
 
 test("everyone together can't go past the day's total, and one pot can't empty another", async () => {
@@ -528,7 +614,9 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   const book = await ledger(own);
   let n = 0;
   const now = () => Math.floor(Date.now() / 1000);
-  const yes = async (wallet: Address, purpose: string, until: number, { yeses = 1, gwei = LIMITS.perOperation, by = { member: `x${++n}` } as object } = {}) => {
+  /** Someone new each time: a member, or, for what is asked without a ticket, another part of the internet. */
+  const someone = (purpose: string) => (purpose === "recover" ? { source: [`a${++n}`, `b${n}`, `c${n}`] } : { member: `x${++n}` });
+  const yes = async (wallet: Address, purpose: string, until: number, { yeses = 1, gwei = LIMITS.perOperation, by = someone(purpose) as object } = {}) => {
     const hashes: Hex[] = [];
     for (let i = 0; i < yeses; i++) {
       const r = await book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, by, gwei });
@@ -551,7 +639,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   const room = async (purpose: string) => {
     const taken: number[] = [];
     for (;;) {
-      const r = await book.claim({ wallet: walletAddress(starter()).toLowerCase(), nonce: 0, purpose, by: { member: `r${++n}` }, gwei: LIMITS.perOperation });
+      const r = await book.claim({ wallet: walletAddress(starter()).toLowerCase(), nonce: 0, purpose, by: someone(purpose), gwei: LIMITS.perOperation });
       if (!("id" in r)) break;
       taken.push(r.id);
     }
@@ -562,7 +650,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
 
   // Asked about once, and nothing ever ran there: not a member's wallet. One that holds another place still is.
   const [once, twice] = [walletAddress(starter()), walletAddress(starter())];
-  for (const w of [once, twice]) await yes(w, "out", now() - 61);
+  for (const w of [once, twice]) await yes(w, "move", now() - 61, { gwei: 1 });
   await yes(twice, "recover", now() + 120, { gwei: 1 });
 
   // One wallet asked about 60 times, whose nonce then moved, and one in another pot, both there first. The pot is full behind them. Nobody asks again.

@@ -6,7 +6,7 @@ import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size,
 import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT, walletAbi } from "../src/config.ts";
 import { approvalEnds, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
-import type { By, Ledger, Source } from "./ledger.ts";
+import type { Claim, Claimed, Ledger, Source } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
 import { big, nonceAt, outcome } from "./record.ts";
 import type { Sanctions } from "./sanctions.ts";
@@ -88,25 +88,27 @@ async function assertUnfinished(wallet: Address, { chain }: Services): Promise<v
   if (big(await chain("eth_call", [{ to: wallet, data: encodeFunctionData({ abi: walletAbi, functionName: "nextOwnerIndex" }) }, "latest"])) !== 1n) throw new No(403, "not_allowed");
 }
 
+type Way = Pick<Claim, "by" | "purpose">;
 /**
  * Who this is counted to: the member whose ticket it came with, or, for getting back in and sending out, where it came from. The
- * three calls to Coinbase it takes are counted here, before the first of them is made.
+ * three calls to Coinbase it takes are counted here, before the first of them is made. A ticket never leaves a member worse off than
+ * none: what it can't pay for any more goes the other way, when there is one (the second in the list).
  */
-async function countTo(ticket: unknown, kind: Action["kind"], sender: Address, { ledger, source }: Services): Promise<{ by: By; purpose: Purpose }> {
+async function countTo(ticket: unknown, kind: Action["kind"], sender: Address, { ledger, source }: Services): Promise<Way[]> {
   const wallet = sender.toLowerCase();
-  const member = typeof ticket === "string" ? await ledger.redeem(ticket, wallet, PURPOSE[kind]) : null;
-  if (member) {
-    if (!(await ledger.use("calls", 3, [[member, LIMITS.perMember.calls]]))) throw new No(429, "limit_member");
-    return { by: { member }, purpose: PURPOSE[kind] };
-  }
   const purpose = ALONE[kind];
-  if (!purpose) throw new No(403, ticket === undefined ? "members_only" : "ticket_ended");
-  if (!(await ledger.knows(wallet))) throw new No(403, "members_only");
+  const alone: Way[] = purpose && (await ledger.knows(wallet)) ? [{ by: { source }, purpose }] : [];
+  const paid = typeof ticket === "string" ? await ledger.redeem(ticket, wallet, PURPOSE[kind]) : null;
+  if (paid) {
+    if (await ledger.use("calls", 3, [[paid.member, LIMITS.perMember.calls]])) return [{ by: { member: paid.member }, purpose: paid.purpose }, ...alone];
+    if (!alone.length) throw new No(429, "limit_member");
+  }
+  if (!alone.length) throw new No(403, ticket === undefined ? "members_only" : purpose === "recover" ? "wallet_unknown" : "ticket_ended");
   // When neighbours have used up a connection's calls, the wallet still has a few of its own. The connection's share of the pot still holds (claim).
   const { perSource, perWallet } = LIMITS.withoutTicket;
   const counted = (await ledger.use("alone", 3, source.map((s, i) => [s, perSource[i].calls]))) || (await ledger.use("own", 3, [[wallet, perWallet.calls]]));
   if (!counted) throw new No(429, "limit_source");
-  return { by: { source }, purpose };
+  return alone;
 }
 
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. At most 9 calls outside: 6 to the Base node and 3 to Coinbase. */
@@ -120,7 +122,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
   if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
-  const { by, purpose } = await countTo(ticket, action.kind, given.sender, s);
+  const ways = await countTo(ticket, action.kind, given.sender, s);
 
   let op: WireOperation;
   let block: Hex;
@@ -157,15 +159,22 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, by, gwei });
-  if ("refused" in claimed) throw new No(429, claimed.refused);
+  const place = { wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), gwei, block };
+  let claimed: Claimed | undefined;
+  for (const way of ways) {
+    const said: Claimed = await s.ledger.claim({ ...place, ...way });
+    // Refused both ways: the first is what the member can do something about.
+    if ("id" in said || !claimed) claimed = said;
+    if ("id" in said) break;
+  }
+  if (!claimed || "refused" in claimed) throw new No(429, claimed?.refused ?? "members_only");
 
   try {
     const paid = await sponsor("pm_getPaymasterData", [op, ENTRY_POINT, toHex(CHAIN_ID), {}]) as { paymasterAndData?: Hex };
     if (!isHex(paid?.paymasterAndData) || size(paid.paymasterAndData) < 20) throw new Unreachable("no sponsor data");
     op.paymasterAndData = paid.paymasterAndData;
   } catch (err) {
-    // Only a clear no frees the place. After silence Coinbase may have agreed.
+    // Only a clear no frees the place. After silence Coinbase may have agreed, and the book's timer looks at the place later.
     if (err instanceof UpstreamError) await s.ledger.release(claimed.id);
     throw refusal(err, "sponsor");
   }
@@ -180,13 +189,16 @@ export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
   allowed(op);
   const hash = hashOf(op);
   const may = await s.ledger.maySend(hash);
-  if (may !== "yes") throw may === "not agreed" ? new No(403, "not_allowed") : new No(502, "send_unsure"); // it went before, and that may have worked
-  // Its owner can point a wallet at another contract at any time, so look again.
-  if (op.initCode === "0x") await assertGenuine(op.sender, s);
+  if (may === "often enough") throw new No(502, "send_unsure"); // it went before, and that may have worked
+  if (may !== "yes") throw may === "not agreed" ? new No(403, "not_allowed") : new No(429, "limit_wallet");
   try {
+    // Its owner can point a wallet at another contract at any time, so look again.
+    if (op.initCode === "0x") await assertGenuine(op.sender, s);
     await rpc(s.sponsorUrl, "eth_sendUserOperation", [op, ENTRY_POINT]);
   } catch (err) {
-    throw sendRefusal(err);
+    const no = err instanceof No ? err : sendRefusal(err);
+    if (no.code !== "send_unsure") await s.ledger.turnedAway(hash);
+    throw no;
   }
   return { hash };
 }

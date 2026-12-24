@@ -21,7 +21,7 @@ export class Failure extends Error {
 }
 
 /** Answers to a send that mean it was turned away before it could run. Any other answer, or none, says nothing about whether it went. */
-const TURNED_AWAY = new Set<FailureCode>(["would_fail", "sponsor_refused", "sponsor_off", "not_allowed", "bad_request", "own_page_only", "limit_source"]);
+const TURNED_AWAY = new Set<FailureCode>(["would_fail", "sponsor_refused", "sponsor_off", "not_allowed", "bad_request", "own_page_only", "limit_source", "limit_wallet"]);
 export const wasTurnedAway = (f: Failure): boolean => TURNED_AWAY.has(f.code);
 
 /** What went wrong, whoever threw it. `offline` is only for answers that never came. */
