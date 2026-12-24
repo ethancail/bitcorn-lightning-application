@@ -65,9 +65,9 @@ const COPY: Record<Role, {
   help: (amount: ReactNode) => ReactNode[];
 }> = {
   farmer: {
-    lede: "Bitcorn can move your earnings to your wallet for you, so there's always room to get paid.",
+    lede: "BitCorn can move your earnings to your wallet for you, so there's always room to get paid.",
     notOn: NOT_ON_SENTENCE,
-    question: "How should Bitcorn move your earnings?",
+    question: "How should BitCorn move your earnings?",
     answers: {
       save: { label: "Wait for low fees", desc: "Moves bigger amounts when fees are low. Cheapest." },
       open: { label: "Move sooner", desc: "Smaller, more frequent moves. Costs a little more." },
@@ -79,16 +79,16 @@ const COPY: Record<Role, {
     perDayHint: "A bigger move is cut to fit, or waits until tomorrow.",
     where: "Where it goes:",
     help: (amount) => [
-      "Your earnings build up in your connection to Bitcorn. To make room, Bitcorn sends a batch out through Loop, a swap service, and it lands in your node's wallet as regular bitcoin.",
-      <>A move of {amount} costs about $1, including Bitcorn's fee.</>,
+      "Your earnings build up in your connection to BitCorn. To make room, BitCorn sends a batch out through Loop, a swap service, and it lands in your node's wallet as regular bitcoin.",
+      <>A move of {amount} costs about $1, including BitCorn's fee.</>,
       "If a move would cost more than your limit, it waits until fees come down.",
       "Once a move has started, its network fee can rise with the market, up to Loop's own limit.",
     ],
   },
   merchant: {
-    lede: "Bitcorn can top up your connection from your wallet for you, so you always have room to pay.",
+    lede: "BitCorn can top up your connection from your wallet for you, so you always have room to pay.",
     notOn: "Auto top-up isn't switched on yet.",
-    question: "How should Bitcorn top up your connection?",
+    question: "How should BitCorn top up your connection?",
     answers: {
       save: { label: "Wait for low fees", desc: "Adds bigger amounts when fees are low. Cheapest." },
       open: { label: "Top up sooner", desc: "Smaller, more frequent top-ups. Costs a little more." },
@@ -100,7 +100,7 @@ const COPY: Record<Role, {
     perDayHint: "A bigger top-up is cut to fit, or waits until tomorrow.",
     where: "Where it comes from:",
     help: (amount) => [
-      "Every payment you make uses up room in your connection to Bitcorn. When room runs low, Bitcorn sends bitcoin from your node's wallet back into it through Loop, a swap service.",
+      "Every payment you make uses up room in your connection to BitCorn. When room runs low, BitCorn sends bitcoin from your node's wallet back into it through Loop, a swap service.",
       <>A top-up of {amount} costs about $2–3.</>,
       "If a top-up would cost more than your limit, it waits until fees come down.",
       "Once a top-up has started, its network fee follows the market.",

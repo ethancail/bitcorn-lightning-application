@@ -81,7 +81,7 @@ const LOOPD: Record<SwapDirection, Record<string, string>> = {
       "The amount stayed in your connection, but the prepay may not come back. Try again.",
     FAILURE_REASON_TEMPORARY:
       "The withdrawal stopped partway because of an error on this node and isn't finished. " +
-      "Restart Bitcorn so Loop can pick it up, and don't start another until this one completes or fails.",
+      "Restart BitCorn so Loop can pick it up, and don't start another until this one completes or fails.",
   },
   loop_in: {
     FAILURE_REASON_TIMEOUT:
@@ -89,7 +89,7 @@ const LOOPD: Record<SwapDirection, Record<string, string>> = {
       "Your bitcoin is in your Bitcoin balance, less any network fees already paid. Try again.",
     FAILURE_REASON_TEMPORARY:
       "The top-up stopped partway because of an error on this node and isn't finished. " +
-      "Restart Bitcorn so Loop can pick it up, and don't start another until this one completes or fails.",
+      "Restart BitCorn so Loop can pick it up, and don't start another until this one completes or fails.",
     FAILURE_REASON_INCORRECT_AMOUNT:
       "The bitcoin sent for the top-up didn't match the agreed amount, so the swap stopped. " +
       "Your node takes it back to your Bitcoin balance once the swap's time limit passes; nothing else is needed.",
@@ -112,7 +112,7 @@ function bitcorn(reason: string, noun: string): string | null {
       return "The quote expired before it was used, so nothing was sent. Get a new quote.";
     case "interrupted":
       return (
-        `Bitcorn restarted while the ${noun} was starting, so it can't tell whether the swap began. ` +
+        `BitCorn restarted while the ${noun} was starting, so it can't tell whether the swap began. ` +
         "If it did, Loop finishes it on its own; check your balances before trying again."
       );
     case "requote_required":
@@ -124,7 +124,7 @@ function bitcorn(reason: string, noun: string): string | null {
     case "Loop state: FAILED":
       return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
     case "loop_failed":
-      return `Bitcorn couldn't confirm this ${noun}.`;
+      return `BitCorn couldn't confirm this ${noun}.`;
   }
   return null;
 }

@@ -186,8 +186,8 @@ export function certExpiryMessage(inspection: CertInspection): string | null {
     return (
       `Your Lightning app's security certificate expired on ${on} (${days} day${days === 1 ? "" : "s"} ago). ` +
       `Until a new one is issued, your channel figures won't update and ` +
-      `payments sent from Bitcorn won't go through. ` +
-      `Restart the Lightning app to regenerate it, then restart Bitcorn. ` +
+      `payments sent from BitCorn won't go through. ` +
+      `Restart the Lightning app to regenerate it, then restart BitCorn. ` +
       `The second restart is what gets Loop working again — it doesn't pick up ` +
       `the new certificate on its own.`
     );
@@ -196,8 +196,8 @@ export function certExpiryMessage(inspection: CertInspection): string | null {
     `Your Lightning app's security certificate expires on ${on} ` +
     `(${inspection.daysRemaining} day${inspection.daysRemaining === 1 ? "" : "s"} away). ` +
     `Once it lapses, your channel figures will stop updating and payments sent ` +
-    `from Bitcorn won't go through. The fix at that point: restart the Lightning ` +
-    `app so LND issues a new certificate, then restart Bitcorn. The second ` +
+    `from BitCorn won't go through. The fix at that point: restart the Lightning ` +
+    `app so LND issues a new certificate, then restart BitCorn. The second ` +
     `restart is what gets Loop working again — it doesn't pick up the new ` +
     `certificate on its own.`
   );

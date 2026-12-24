@@ -229,8 +229,8 @@ function Topbar({
       <div className="topbar-logo">
         {/* Two assets, one per theme; styles.css shows the one matching
             [data-theme]. An <img> SVG cannot see the page's theme. */}
-        <img src={bitcornLogo} alt="Bitcorn" className="topbar-logo-img topbar-logo-dark" />
-        <img src={bitcornLogoLight} alt="Bitcorn" className="topbar-logo-img topbar-logo-light" />
+        <img src={bitcornLogo} alt="BitCorn" className="topbar-logo-img topbar-logo-dark" />
+        <img src={bitcornLogoLight} alt="BitCorn" className="topbar-logo-img topbar-logo-light" />
         <span className="topbar-tag">{role}</span>
       </div>
       <div className="topbar-spacer" />
@@ -1587,7 +1587,7 @@ function ChannelsPage() {
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ marginBottom: 4 }}>Channels</h1>
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
-          {nodeRole === "treasury" ? "Channel lifecycle management" : "Your channel to the Bitcorn hub"}
+          {nodeRole === "treasury" ? "Channel lifecycle management" : "Your channel to the BitCorn hub"}
         </p>
       </div>
 

@@ -578,7 +578,7 @@ export default function RefillChannel() {
                     fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6,
                     fontStyle: "italic",
                   }}>
-                    Bitcorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
+                    BitCorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
                   </p>
                 )}
               </div>
@@ -669,7 +669,7 @@ export default function RefillChannel() {
                 after-line — only P2's connection-down sentence. */}
             {connectionDown && (
               <div data-testid="topup-connection-down" style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 4 }}>
-                Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
+                Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
             )}
 

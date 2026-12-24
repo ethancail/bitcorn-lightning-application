@@ -121,7 +121,7 @@ function siweSite(req: IncomingMessage): { domain: string; uri: string } | null 
 }
 
 const ORIGIN_REQUIRED_DETAIL =
-    "wallet registration must come from the Bitcorn web app (no Origin header was sent)";
+    "wallet registration must come from the BitCorn web app (no Origin header was sent)";
 
 function isLowercaseHexAddress(s: unknown): s is string {
     return typeof s === "string" && /^0x[0-9a-f]{40}$/.test(s);

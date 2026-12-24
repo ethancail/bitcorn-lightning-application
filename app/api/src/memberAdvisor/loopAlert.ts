@@ -68,7 +68,7 @@ export function loopAlertFor(loop: LoopAvailability, direction: LoopDirection): 
       return {
         text:
           `Loop is still setting up on this node, so ${PAGE[direction]} isn't available yet. ` +
-          `If this lasts more than 10 minutes, restart Bitcorn.`,
+          `If this lasts more than 10 minutes, restart BitCorn.`,
         action: { label: "Check again" },
       };
     }

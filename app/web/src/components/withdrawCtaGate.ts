@@ -92,7 +92,7 @@ const WITHDRAW_UNAVAILABLE = "Withdrawals are currently unavailable.";
 /** The sentence while the connection to Bitcorn is down (drive-mode P3). It
  *  names the one cause the member can see — the connection — and nothing
  *  about the daemon; module-private for the same reason as the one above. */
-const CONNECTION_DOWN = "Withdrawals wait until your connection to Bitcorn is back.";
+const CONNECTION_DOWN = "Withdrawals wait until your connection to BitCorn is back.";
 
 export type WithdrawCtaGate = {
   /** Bind straight to the button's native `disabled` as `!enabled`. */

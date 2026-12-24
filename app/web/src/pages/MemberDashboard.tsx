@@ -390,7 +390,7 @@ export default function MemberDashboard() {
       <div className="dash-header">
         <h1>My Dashboard</h1>
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
-          Your connection to the Bitcorn Lightning hub
+          Your connection to the BitCorn Lightning hub
         </p>
         {/* drive-mode P2 item 8: state "none" is the no-price alert below the
             chart, not this line; "Price as of" (stale) stays here. */}
@@ -488,7 +488,7 @@ export default function MemberDashboard() {
             <span className="alert-icon" aria-hidden>⚠</span>
             <div className="alert-body">
               <div className="alert-msg">
-                Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
+                Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
               <button className="btn btn-outline alert-action" onClick={() => void loadStats()}>
                 Check again
@@ -703,7 +703,7 @@ export default function MemberDashboard() {
                         Loop In available, so no Loop In alert is beside it). */}
                     <div className="caption">
                       {rec?.suggestedAmountSats
-                        ? `Bitcorn recommends ${rec.suggestedAmountSats.toLocaleString()} sats — pre-filled for you.`
+                        ? `BitCorn recommends ${rec.suggestedAmountSats.toLocaleString()} sats — pre-filled for you.`
                         : "Add funds from your Bitcoin balance to keep paying."}
                     </div>
                   </div>
