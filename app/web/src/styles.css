@@ -1387,6 +1387,8 @@ input[type="number"] {
   backdrop-filter: blur(2px);
 }
 
+/* Capped at the window and scrolling, so a short window can still reach the
+   buttons. ActionConfirmModal's card, below, scrolls only its middle. */
 .dialog-card {
   background: var(--bg-1);
   border: 1px solid var(--border-hi);
@@ -1394,6 +1396,9 @@ input[type="number"] {
   padding: 28px;
   max-width: 400px;
   width: 90%;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 /* ActionConfirmModal's card (ruling ll): capped at the viewport, with only the
