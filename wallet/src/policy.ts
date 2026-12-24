@@ -9,6 +9,16 @@ import { createSiweMessage, parseSiweMessage } from "viem/siwe";
 import { CHAIN_ID, ENTRY_POINT, FACTORY, factoryAbi, ROUTER, routerAbi, USDC, usdcAbi, WALLET_CODE_HASH, walletAbi } from "./config.ts";
 import type { WireOperation } from "./protocol.ts";
 
+/**
+ * When Coinbase's yes runs out, in seconds, or 0 when that can't be told. Its contract keeps the time in the six bytes right
+ * after its own address (coinbase/verifying-paymaster; seen on live operations, 2026-12-23). In another contract's data those
+ * bytes would only be taken for one if they happened to name a moment in the next hour.
+ */
+export function approvalEnds(paymasterAndData: Hex, now: number): number {
+  const until = size(paymasterAndData) >= 26 ? Number(BigInt(slice(paymasterAndData, 20, 26))) : 0;
+  return until > now && until <= now + 3600 ? until : 0;
+}
+
 type Priced = Pick<WireOperation, "callGasLimit" | "verificationGasLimit" | "preVerificationGas" | "maxFeePerGas">;
 /** The most gas EntryPoint 0.6 could charge for an operation, and what that costs in gwei, rounded up. */
 export const mostGas = (op: Priced): bigint => BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);

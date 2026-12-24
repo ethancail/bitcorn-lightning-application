@@ -2,10 +2,10 @@
 // four things about an operation; everything else, and everything sent to Coinbase, is
 // put together here from what was understood.
 import { getUserOperationHash } from "viem/account-abstraction";
-import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
+import { decodeEventLog, encodeEventTopics, encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, numberToHex, size, slice, toHex, type Address, type Hex } from "viem";
 import { CHAIN_ID, ENTRY_POINT, entryPointAbi, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT } from "../src/config.ts";
-import { describe, inGwei, mostGas, mostGwei, type Action } from "../src/policy.ts";
-import type { ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
+import { approvalEnds, describe, inGwei, mostGas, mostGwei, type Action } from "../src/policy.ts";
+import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Ledger } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
 import type { Sanctions } from "./sanctions.ts";
@@ -64,20 +64,33 @@ function refusal(err: unknown, step: string): No {
   return new No(502, "sponsor_down");
 }
 
+/**
+ * A send is only turned away for certain when the bundler checked the operation and says why it can't run: these codes
+ * (ERC-7769). Any other error is about the road and not the operation, which may have got through. Nor is it certain when the
+ * nonce is used or the wallet already there: then what ran may have been this very operation.
+ */
+const TURNED_AWAY = new Set([-32500, -32501, -32502, -32503, -32504, -32505, -32506, -32507, -32521]);
+const sendRefusal = (err: unknown): No => {
+  const no = refusal(err, "send");
+  return err instanceof UpstreamError && TURNED_AWAY.has(err.code) && !/AA10|AA25|nonce|already|known/i.test(err.message) ? no : new No(502, "send_unsure");
+};
+
 const big = (x: unknown): bigint => { if (!isHex(x)) throw new Unreachable("not a number"); return BigInt(x); };
+
+const nonceCall = (sender: Address) => ({ to: ENTRY_POINT, data: encodeFunctionData({ abi: entryPointAbi, functionName: "getNonce", args: [sender, 0n] }) });
 
 /** The next nonce of a genuine wallet. Any other contract could take our call and burn gas with it, so it gets nothing. */
 async function nonceOf(sender: Address, s: Services): Promise<Hex> {
   const [code, contract, nonce] = await Promise.all([
     s.chain("eth_getCode", [sender, "latest"]), s.chain("eth_getStorageAt", [sender, WALLET_CONTRACT_SLOT, "latest"]),
-    s.chain("eth_call", [{ to: ENTRY_POINT, data: encodeFunctionData({ abi: entryPointAbi, functionName: "getNonce", args: [sender, 0n] }) }, "latest"]),
+    s.chain("eth_call", [nonceCall(sender), "latest"]),
   ]);
   if (code !== WALLET_CODE || !isHex(contract) || size(contract) !== 32 || !isAddressEqual(slice(contract, 12), WALLET_CONTRACT)) throw new No(403, "not_allowed");
   return toHex(big(nonce));
 }
 
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. */
-export async function prepare(body: unknown, s: Services): Promise<WireOperation> {
+export async function prepare(body: unknown, s: Services): Promise<Offer> {
   const given: Unsponsored = fields(body, ["sender", "initCode", "callData", "signature"]);
   if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
   const action = allowed(given);
@@ -89,14 +102,16 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
   if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
   let op: WireOperation;
+  let block: Hex;
   try {
-    const [block, tip, nonce] = await Promise.all([
+    const [newest, tip, nonce] = await Promise.all([
       s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", []),
       given.initCode === "0x" ? nonceOf(given.sender, s) : "0x0" as Hex,
     ]);
     // The same allowance viem makes: the bundler refuses less.
     const priority = big(tip) * 2n;
-    const max = (big((block as { baseFeePerGas?: unknown }).baseFeePerGas) * 12n * 2n) / 10n + priority;
+    const max = (big((newest as { baseFeePerGas?: unknown }).baseFeePerGas) * 12n * 2n) / 10n + priority;
+    block = toHex(big((newest as { number?: unknown }).number));
     op = {
       ...given, nonce, callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
       maxFeePerGas: toHex(max), maxPriorityFeePerGas: toHex(priority), paymasterAndData: "0x",
@@ -133,7 +148,7 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
     throw refusal(err, "sponsor");
   }
   await s.ledger.agreed(claimed.id, hashOf(op));
-  return op;
+  return { op, block, until: approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000)) };
 }
 
 /** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. */
@@ -145,22 +160,53 @@ export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
   try {
     await rpc(s.sponsorUrl, "eth_sendUserOperation", [op, ENTRY_POINT]);
   } catch (err) {
-    if (err instanceof Unreachable) throw new No(502, "send_unsure");
-    throw refusal(err, "send");
+    throw sendRefusal(err);
   }
   return { hash };
 }
 
+/** The most blocks Base's own public node will search at once. */
+const SEARCH = 200n;
+/** Searches in one answer. At a block every 0.2 seconds this is over 13 minutes, and Coinbase's yes lasts two. */
+const SEARCHES = 20;
+
+/**
+ * What became of an operation, from the network's own record: the event EntryPoint writes for every operation that ran. So it
+ * can be asked at any time, by anyone, and Coinbase isn't. "never" is said only when the record is complete up to a block where
+ * the operation could no longer run: its nonce was used by another, or the sponsor's yes had run out.
+ */
 export async function status(body: unknown, s: Services): Promise<Status> {
-  const hash = (body as { hash?: unknown } | null)?.hash;
-  if (!isHex(hash) || size(hash) !== 32) throw new No(400, "bad_request");
-  if (!(await s.ledger.isAgreed(hash))) throw new No(403, "not_allowed");
+  const { hash, sender, nonce, block, until, ...rest } = (body ?? {}) as Record<keyof Sent, unknown>;
+  const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
+  if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
+    || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
+  const ends = BigInt(until as number);
+  const blockAt = async (n: bigint | "latest") => {
+    const b = await s.chain("eth_getBlockByNumber", [n === "latest" ? n : numberToHex(n), false]) as { number?: unknown; timestamp?: unknown } | null;
+    return { number: big(b?.number), time: big(b?.timestamp) };
+  };
   try {
-    const r = await rpc(s.sponsorUrl, "eth_getUserOperationReceipt", [hash]) as { success?: unknown; actualGasCost?: unknown; receipt?: { transactionHash?: Hex } } | null;
-    const txHash = r?.receipt?.transactionHash;
-    if (!isHex(txHash)) return { state: "waiting" };
-    if (isHex(r?.actualGasCost)) await s.ledger.cost(hash, inGwei(BigInt(r.actualGasCost)));
-    return { state: "done", success: r?.success === true, txHash };
+    const head = await blockAt("latest");
+    const topics = encodeEventTopics({ abi: entryPointAbi, eventName: "UserOperationEvent", args: { userOpHash: hash, sender: sender as Address } });
+    let from = BigInt(block);
+    for (let i = 0; i < SEARCHES && from <= head.number; i++, from += SEARCH) {
+      const last = from + SEARCH - 1n < head.number ? await blockAt(from + SEARCH - 1n) : head;
+      const logs = await s.chain("eth_getLogs", [{ address: ENTRY_POINT, topics, fromBlock: numberToHex(from), toBlock: numberToHex(last.number) }]);
+      if (!Array.isArray(logs)) throw new Unreachable("no logs");
+      if (logs.length) {
+        const { transactionHash, data, topics: found } = logs[0] as { transactionHash: Hex; data: Hex; topics: [Hex, ...Hex[]] };
+        const { args } = decodeEventLog({ abi: entryPointAbi, eventName: "UserOperationEvent", data, topics: found });
+        await s.ledger.cost(hash, inGwei(args.actualGasCost));
+        return { state: "done", success: args.success, txHash: transactionHash };
+      }
+      if (ends > 0n && last.time > ends) return { state: "never" };
+      if (last.number === head.number) {
+        // Searched to the newest block. Asked at that same block, so the two answers fit together.
+        const used = big(await s.chain("eth_call", [nonceCall(sender as Address), numberToHex(head.number)])) > BigInt(nonce);
+        return { state: used ? "never" : "waiting" };
+      }
+    }
+    return { state: "waiting" };
   } catch {
     return { state: "waiting" };
   }

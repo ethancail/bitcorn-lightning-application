@@ -28,12 +28,13 @@ contract LocalSponsor {
         ENTRY_POINT.depositTo{value: msg.value}(address(this));
     }
 
-    function validatePaymasterUserOp(UserOperation calldata, bytes32, uint256)
+    function validatePaymasterUserOp(UserOperation calldata op, bytes32, uint256)
         external
         view
         returns (bytes memory context, uint256 validationData)
     {
         require(msg.sender == address(ENTRY_POINT), "only EntryPoint");
-        return ("", 0);
+        // Like Coinbase's: the time its yes ends is right after its address. EntryPoint reads it from bit 160 up.
+        return ("", uint256(uint48(bytes6(op.paymasterAndData[20:26]))) << 160);
     }
 }

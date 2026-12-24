@@ -5,7 +5,7 @@ import { base, baseSepolia } from "viem/chains";
 /**
  * THE MAINNET SWITCH. false: the test network only, and chain 8453 is refused by the
  * window and the server. true: Base mainnet only. Real money: Ethan's to turn on, after
- * the outside review, in a commit of its own.
+ * the independent reviews, in a commit of its own.
  */
 export const MAINNET_ON = false;
 
@@ -72,4 +72,7 @@ export const walletAbi = parseAbi([
   "function nextOwnerIndex() view returns (uint256)",
 ]);
 export const factoryAbi = parseAbi(["function createAccount(bytes[] owners, uint256 nonce) payable returns (address)"]);
-export const entryPointAbi = parseAbi(["function getNonce(address sender, uint192 key) view returns (uint256)"]);
+export const entryPointAbi = parseAbi([
+  "function getNonce(address sender, uint192 key) view returns (uint256)",
+  "event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)",
+]);

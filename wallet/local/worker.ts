@@ -33,8 +33,8 @@ const answered = async (request: Request, rpc: Rpc) => {
     return Reply.json({ jsonrpc: "2.0", id, result: await rpc(method, params ?? []) });
   } catch (err) {
     if (err instanceof RpcError) return Reply.json({ jsonrpc: "2.0", id, error: { code: err.code, message: err.message } });
-    const said = err as { shortMessage?: string; message: string };
-    if (said.shortMessage) return Reply.json({ jsonrpc: "2.0", id, error: { code: -32500, message: said.shortMessage } });
+    const said = err as { shortMessage?: string; metaMessages?: string[] };
+    if (said.shortMessage) return Reply.json({ jsonrpc: "2.0", id, error: { code: -32500, message: [said.shortMessage, ...(said.metaMessages ?? [])].join(" ") } });
     return new Reply("gone", { status: 504 });
   }
 };

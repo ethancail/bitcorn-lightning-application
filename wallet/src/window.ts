@@ -10,10 +10,10 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
-  afterSending, approve, assertPossible, figures, findSent, formatUsdc, noteSent, parseAmount, parseRecipient, readBalance, readQuote, type MoneyAction,
+  afterSending, approve, assertPossible, claimRef, figures, findSent, formatUsdc, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
-import type { WireOperation } from "./protocol.ts";
+import type { Sent, WireOperation } from "./protocol.ts";
 import { server } from "./server.ts";
 import { address, amounts, busy, button, el, hint, input, labelled, p, problem, report, show } from "./ui.ts";
 import { T } from "./words.ts";
@@ -192,15 +192,15 @@ async function setUp(s: SetUp): Promise<void> {
 /** One setup or recovery operation, signed and waited for. */
 async function run(wallet: Wallet, action: Action): Promise<void> {
   const prepared = await prepare(client, server, wallet, action);
-  const { op, hash } = await sign(client, prepared);
-  await send(op, hash);
+  const { op, sent } = await sign(client, prepared);
+  await send(op, sent);
 }
-async function send(op: WireOperation, hash: Hex): Promise<void> {
+async function send(op: WireOperation, sent: Sent): Promise<void> {
   try {
-    await submit(server, op, hash);
+    await submit(server, op, sent);
   } catch (err) {
     const f = afterSending(err);
-    throw new Failure(f.code === "unsure" ? "setup_unsure" : f.code === "reverted" ? "setup_failed" : f.code, { cause: err });
+    throw new Failure(f.code === "unsure" ? "setup_unsure" : f.code === "reverted" || f.code === "never_ran" ? "setup_failed" : f.code, { cause: err });
   }
 }
 
@@ -241,9 +241,9 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
       const removed = toRemove(owners, by);
       const prepared = await prepare(client, server, by, { kind: "recover", passkey: passkey.publicKey, removed });
       const go = async () => {
-        const { op, hash } = await sign(client, prepared);
+        const { op, sent } = await sign(client, prepared);
         busy(T.recovering);
-        await send(op, hash);
+        await send(op, sent);
         await done(passkey);
       };
       if (!byPasskey) return await go();
@@ -297,7 +297,8 @@ async function link(asker: Asker, wallet: Wallet, message: string): Promise<void
 }
 
 // ── Paying and sending ─────────────────────────────────────────────────────
-const TOO_LONG_MS = 2 * 60 * 1000;
+/** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
+const TOO_LONG_MS = 90 * 1000;
 
 async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise<void> {
   const ref = wanted.kind === "pay" ? wanted.tradeRef : null;
@@ -310,7 +311,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
   busy(T.gettingReady);
   try {
     const before = ref && findSent(localStorage, ref);
-    if (before) return await sentBefore(asker, before.hash, ref);
+    if (before) return await sentBefore(asker, before);
     await assertReady(client, wallet);
     await assertPossible(client, wallet.address, wanted);
     const prepared = await prepare(client, server, wallet, wanted);
@@ -320,7 +321,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
     const f = figures(action, quote);
     const pay = action.kind === "pay";
 
-    let hash: Hex | null = null;
+    let out: Sent | null = null;
     const tooLong = setTimeout(() => stop(new Failure("open_too_long"), T.showAgain), TOO_LONG_MS);
     show(pay ? T.payTitle : T.sendTitle,
       amounts([T.leaves, f.leaves], [T.receives, f.receives], ...(pay ? [[T.fee(f.rate), f.fee] as [string, string]] : [])),
@@ -330,29 +331,31 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
         const { txHash, userOpHash } = await approve(quote, prepared, {
           quote: () => readQuote(client, action),
           sign: (x) => sign(client, x),
-          sending(h) {
-            hash = h;
-            if (ref) noteSent(localStorage, ref, h, "sending");
-            if (asker.live) asker.answer({ type: "sending", userOpHash: h });
+          async sending(sent) {
+            // Another tab may have sent the same payment while this one was open.
+            if (ref && !(await claimRef(localStorage, ref, sent))) throw new Failure("already_unsure");
+            out = sent;
+            if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
             busy(T.sending, T.sendingText);
           },
-          submit: (op, h) => submit(server, op, h),
+          submit: (op, sent) => submit(server, op, sent),
         });
-        if (ref) noteSent(localStorage, ref, userOpHash, "done");
+        if (ref) await noteEnd(localStorage, userOpHash, txHash);
         const answer: Answer = { type: "sent", txHash, userOpHash };
         if (asker.live || !asker.page) finish(asker, answer, T.sentTitle, p(T.sent(f.leaves)));
         else asker.answer(answer);
       }, {
         slow: true,
         onFailure(raw) {
-          if (!hash) {
+          if (!out) {
+            if (raw.code === "already_unsure") { void again(); return true; } // says what became of the other one
             // Not out yet. A cancelled unlock can be tried again right here, but the figures can't go stale unseen.
             stop(raw, raw.code === "fee_changed" ? T.newFigures : T.again);
             return true;
           }
           const after = afterSending(raw);
-          if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("unsure")), true;
-          if (ref) noteSent(localStorage, ref, hash, "nothing_moved");
+          if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
+          if (ref) void noteEnd(localStorage, out.hash, null);
           return finish(asker, { type: "failed", code: after.code }, pay ? T.payTitle : T.sendTitle, problem(after.code)), true;
         },
       }), hint(T.unlockHint), cancel(asker));
@@ -363,14 +366,16 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction): Promise
 }
 
 /** The node page asks for a payment that already left from here: say so, and never send it twice. */
-async function sentBefore(asker: Asker, hash: Hex, ref: string): Promise<void> {
+async function sentBefore(asker: Asker, before: SentRecord): Promise<void> {
+  const { hash } = before;
   try {
-    const txHash = await settle(server, hash, 5000);
-    noteSent(localStorage, ref, hash, "done");
+    const txHash = before.txHash ?? (await settle(server, before, 5000));
+    if (!before.txHash) await noteEnd(localStorage, hash, txHash);
     finish(asker, { type: "sent", txHash, userOpHash: hash }, T.sentTitle, problem("already_sent"));
   } catch (err) {
-    if (asFailure(err).code === "reverted") {
-      noteSent(localStorage, ref, hash, "nothing_moved");
+    const { code } = asFailure(err);
+    if (code === "reverted" || code === "never_ran") {
+      await noteEnd(localStorage, hash, null);
       throw err;
     }
     finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("already_unsure"));

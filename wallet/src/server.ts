@@ -21,5 +21,5 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export const server: Server = {
   prepare: (op) => post("/sponsor/prepare", op),
   send: (op) => post("/sponsor/send", op),
-  status: (hash) => post("/sponsor/status", { hash }),
+  status: ({ hash, sender, nonce, block, until }) => post("/sponsor/status", { hash, sender, nonce, block, until }),
 };

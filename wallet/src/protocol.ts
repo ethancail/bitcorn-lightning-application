@@ -19,4 +19,16 @@ export type ServerCode =
   /** The network's answer never came: it may have been sent. */
   | "send_unsure";
 
-export type Status = { state: "waiting" } | { state: "done"; success: boolean; txHash: Hex };
+/** An operation BitCorn agreed to pay for, and what is needed to find out later what became of it. */
+export interface Offer {
+  op: WireOperation;
+  /** The newest block when it was agreed: it can't have run before this one. */
+  block: Hex;
+  /** When the sponsor's yes runs out, by the network's clock, in seconds. 0: not known. */
+  until: number;
+}
+/** Everything it takes to ask the network, at any later time, what became of one operation. */
+export interface Sent extends Pick<Offer, "block" | "until"> { hash: Hex; sender: Address; nonce: Hex }
+
+/** What the network's own record says. `never`: it hasn't run, and it can't any more. */
+export type Status = { state: "waiting" } | { state: "never" } | { state: "done"; success: boolean; txHash: Hex };

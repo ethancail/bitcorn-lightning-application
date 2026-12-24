@@ -83,8 +83,8 @@ export const T = {
 
 interface Said {
   what: string;
-  /** Did money leave? "no": nothing was sent. "maybe": nobody can say yet. "returned": the network turned it down whole. "yes": it went. */
-  sent: "no" | "maybe" | "returned" | "yes";
+  /** Did money leave? "no": nothing was sent. "none": it may have gone, but it moves no money. "maybe": nobody can say yet. "returned": the network turned it down whole. "yes": it went. */
+  sent: "no" | "none" | "maybe" | "returned" | "yes";
   next: string;
 }
 const no = (what: string, next = ""): Said => ({ what, sent: "no", next });
@@ -125,7 +125,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   words_unknown: no("These words don't open a BitCorn wallet.", "Check the spelling and the order."),
   keys_left: no("Your new passkey works, but a key you didn't just make was added to this wallet at the same time, and it still opens it.", "Tap Try again now to turn that one off too."),
   setup_failed: no("The network turned down the setup.", "Try again. If it keeps happening, call BitCorn."),
-  setup_unsure: no("The network hasn't answered yet, so the setup may still be on its way.", "Wait a minute, then try again. It picks up where it left off."),
+  setup_unsure: { what: "The network hasn't answered yet, so the setup may still be on its way.", sent: "none", next: "Wait a minute, then try again. It picks up where it left off." },
 
   // Money
   not_an_address: no("That isn't a wallet address. It should start with 0x and have 42 characters.", "Copy it again from where you got it."),
@@ -140,6 +140,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   fee_unknown: no("We couldn't read BitCorn's fee, so we can't show you what you'd be agreeing to.", later),
   open_too_long: no("This was open for a while, so the figures may be out of date.", "Look at them again before you approve."),
   reverted: { what: "The network turned this payment down.", sent: "returned", next: "Check your balance, then try again." },
+  never_ran: no("The network never took this payment, and it can't any more.", "You can try again."),
   unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: "Don't pay again until you've checked your payments in the BitCorn app." },
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
   already_unsure: { what: "You already approved this payment, and the network hasn't confirmed it yet.", sent: "maybe", next: "Don't pay again until you've checked your payments in the BitCorn app." },
@@ -154,6 +155,7 @@ export const FAILURES: Record<FailureCode, Said> = {
 
 const SENT: Record<Said["sent"], string> = {
   no: "Nothing was sent.",
+  none: "It moves no money.",
   maybe: "Your money may have been sent.",
   returned: "No money left your wallet.",
   yes: "It went through once.",

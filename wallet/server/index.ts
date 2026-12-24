@@ -72,16 +72,16 @@ export function sourceOf(ip: string): string {
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
   const chain: Services["chain"] = (method, params) => rpc(env.RPC_URL || NETWORK.publicRpc, method, params);
   if (path === "/rpc") return chainRead(body, chain);
-  if (!env.SPONSOR_URL) throw new No(503, "sponsor_off");
-  if (!isSponsorFor(env.SPONSOR_URL)) throw new No(503, "sponsor_off");
+  const sponsorUrl = env.SPONSOR_URL && isSponsorFor(env.SPONSOR_URL) ? env.SPONSOR_URL : null;
   const services: Services = {
-    chain, sponsorUrl: env.SPONSOR_URL,
+    chain, sponsorUrl: sponsorUrl ?? "",
     ledger: env.LEDGER.get(env.LEDGER.idFromName("everyone")), sanctions: env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")),
     source: sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown"),
   };
-  if (path === "/sponsor/prepare") return prepare(body, services);
-  if (path === "/sponsor/send") return send(body, services);
-  return status(body, services);
+  // What became of a payment is on the chain, whether or not BitCorn is paying for new ones.
+  if (path === "/sponsor/status") return status(body, services);
+  if (!sponsorUrl) throw new No(503, "sponsor_off");
+  return path === "/sponsor/prepare" ? prepare(body, services) : send(body, services);
 }
 
 const API = new Set(["/rpc", "/sponsor/prepare", "/sponsor/send", "/sponsor/status"]);

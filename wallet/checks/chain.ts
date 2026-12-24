@@ -48,8 +48,8 @@ try {
     if (!r.ok) throw new Failure(answer.error);
     return answer;
   };
-  const server: Server = { prepare: (op) => post("/sponsor/prepare", op), send: (op) => post("/sponsor/send", op), status: (hash) => post("/sponsor/status", { hash }) };
-  const run = async (w: Wallet, a: Action) => { const { op, hash } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, hash, 20_000); };
+  const server: Server = { prepare: (op) => post("/sponsor/prepare", op), send: (op) => post("/sponsor/send", op), status: (sent) => post("/sponsor/status", sent) };
+  const run = async (w: Wallet, a: Action) => { const { op, sent } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, sent, 20_000); };
   const usdc = (a: Address) => client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
   const pay = (amount: bigint, recipient = SELLER): MoneyAction => ({ kind: "pay", recipient, amount, tradeRef: toHex(1, { size: 32 }) });
   const withPasskey = async (address: Address, signer = softPasskey(), way: Way = "words") => ({ address, signer, way, ownerIndex: Number((await readOwners(client, address))!.find((o) => o.owner === signer.publicKey)?.index ?? 1) }) satisfies Wallet;
@@ -162,7 +162,7 @@ try {
   await assertReady(client, await withPasskey(at, late));
   show("a wallet with no way back in can't be used, and setup picks up where it left off", notReady === "recovery_missing", notReady);
 
-  const op = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
+  const { op } = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
   const most = BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);
   console.log(`     a payment is counted as ${most} gas, ${(most * BigInt(op.maxFeePerGas)) / 10n ** 9n} gwei at today's price, until its real cost is known`);
 } catch (err) {

@@ -3,9 +3,9 @@
 import { formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import type { Client, Prepared } from "./account.ts";
 import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
-import { asFailure, Failure } from "./failure.ts";
+import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
 import { canReceive, type Action } from "./policy.ts";
-import type { WireOperation } from "./protocol.ts";
+import type { Sent, WireOperation } from "./protocol.ts";
 
 export type MoneyAction = Extract<Action, { kind: "pay" | "send" }>;
 export interface Quote { fee: bigint; net: bigint }
@@ -64,10 +64,10 @@ export async function approve(
   shown: Quote, prepared: Prepared,
   steps: {
     quote(): Promise<Quote>;
-    sign(p: Prepared): Promise<{ op: WireOperation; hash: Hex }>;
-    /** Called only once nothing stands between the payment and the network. */
-    sending(hash: Hex): void;
-    submit(op: WireOperation, hash: Hex): Promise<Hex>;
+    sign(p: Prepared): Promise<{ op: WireOperation; sent: Sent }>;
+    /** Called only once nothing stands between the payment and the network. What it throws stops the payment, unsent. */
+    sending(sent: Sent): Promise<void>;
+    submit(op: WireOperation, sent: Sent): Promise<Hex>;
   },
 ): Promise<{ txHash: Hex; userOpHash: Hex }> {
   const unchanged = async () => {
@@ -75,10 +75,10 @@ export async function approve(
     if (now.fee !== shown.fee || now.net !== shown.net) throw new Failure("fee_changed");
   };
   await unchanged();
-  const { op, hash } = await steps.sign(prepared);
+  const { op, sent } = await steps.sign(prepared);
   await unchanged();
-  steps.sending(hash);
-  return { txHash: await steps.submit(op, hash), userOpHash: hash };
+  await steps.sending(sent);
+  return { txHash: await steps.submit(op, sent), userOpHash: sent.hash };
 }
 
 // ── What a member types ────────────────────────────────────────────────────
@@ -100,20 +100,33 @@ export function parseAmount(typed: string): bigint {
 
 // ── Payments already sent ──────────────────────────────────────────────────
 // A node page that never heard back may ask again. The same payment reference is never sent twice from here.
+// Every tab of this browser shares the list, so it is only ever changed by one of them at a time.
 const SENT_KEY = "bitcorn-wallet-sent";
-export interface SentRecord { ref: string; hash: Hex; done: boolean }
+/** `txHash`: the network confirmed it, in this transaction. Until then nobody has said how it ended. */
+export interface SentRecord extends Sent { ref: string; txHash: Hex | null }
 const sentRecords = (store: Storage): SentRecord[] => {
   try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
 };
-export const findSent = (store: Storage, ref: string): SentRecord | undefined => sentRecords(store).find((r) => r.ref === ref);
-export function noteSent(store: Storage, ref: string, hash: Hex, outcome: "sending" | "done" | "nothing_moved"): void {
-  const others = sentRecords(store).filter((r) => r.ref !== ref).slice(-199);
-  store.setItem(SENT_KEY, JSON.stringify(outcome === "nothing_moved" ? others : [...others, { ref, hash, done: outcome === "done" }]));
-}
+const change = (store: Storage, how: (all: SentRecord[]) => SentRecord[]): Promise<void> =>
+  navigator.locks.request(SENT_KEY, () => { store.setItem(SENT_KEY, JSON.stringify(how(sentRecords(store)).slice(-2000))); });
 
-/** After "sending", only these two mean no money moved. Anything else is "we don't know". */
+/** The same reference is the same payment, in whatever case it is written. */
+export const findSent = (store: Storage, ref: string): SentRecord | undefined => sentRecords(store).find((r) => r.ref === ref.toLowerCase());
+/** Take the reference, right before sending. False: another tab already has it, and nothing is changed. */
+export async function claimRef(store: Storage, ref: string, sent: Sent): Promise<boolean> {
+  let mine = false;
+  await change(store, (all) => {
+    mine = !all.some((r) => r.ref === ref.toLowerCase());
+    return mine ? [...all, { ...sent, ref: ref.toLowerCase(), txHash: null }] : all;
+  });
+  return mine;
+}
+/** How it ended. No `txHash`: it moved nothing and can't any more, so the reference is free again. Only this very operation's record is touched. */
+export const noteEnd = (store: Storage, hash: Hex, txHash: Hex | null): Promise<void> =>
+  change(store, (all) => (txHash ? all.map((r) => (r.hash === hash ? { ...r, txHash } : r)) : all.filter((r) => r.hash !== hash)));
+
+/** After "sending", only an answer that settles it means no money moved. Anything else is "we don't know". */
 export function afterSending(err: unknown): Failure {
   const f = asFailure(err);
-  const clear: Failure["code"][] = ["reverted", "would_fail", "sponsor_refused", "not_allowed", "bad_request", "sponsor_off"];
-  return clear.includes(f.code) ? f : new Failure("unsure", { cause: err });
+  return f.code === "reverted" || f.code === "never_ran" || wasTurnedAway(f) ? f : new Failure("unsure", { cause: err });
 }

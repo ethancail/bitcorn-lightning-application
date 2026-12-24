@@ -9,9 +9,9 @@ import { createWebAuthnCredential, getUserOperationHash, toCoinbaseSmartAccount,
 import { english, mnemonicToAccount } from "viem/accounts";
 import { LIMITS } from "../server/limits.ts";
 import { ENTRY_POINT, walletAbi, type Network } from "./config.ts";
-import { Failure } from "./failure.ts";
+import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
 import { build, describe, isStarter, mostGwei, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
-import type { Status, Unsponsored, WireOperation } from "./protocol.ts";
+import type { Offer, Sent, Status, Unsponsored, WireOperation } from "./protocol.ts";
 
 export type Client = PublicClient<Transport, Network["chain"]>;
 export type Signer = WebAuthnAccount | LocalAccount;
@@ -147,20 +147,20 @@ function toAccount(client: Client, { address, signer, ownerIndex }: Wallet) {
 // ── Operations ─────────────────────────────────────────────────────────────
 
 export interface Server {
-  prepare(op: Unsponsored): Promise<WireOperation>;
+  prepare(op: Unsponsored): Promise<Offer>;
   send(op: WireOperation): Promise<{ hash: Hex }>;
-  status(hash: Hex): Promise<Status>;
+  status(sent: Sent): Promise<Status>;
 }
 
 /** An operation BitCorn has agreed to pay for, and what it does, read back from its own bytes. */
-export interface Prepared { action: Action; op: WireOperation; wallet: Wallet; at: number }
+export interface Prepared extends Offer { action: Action; wallet: Wallet }
 
 export async function prepare(client: Client, server: Server, wallet: Wallet, wanted: Action): Promise<Prepared> {
   const { initCode, callData } = build(wanted, wallet.address);
   const signature = await (await toAccount(client, wallet)).getStubSignature();
   const given: Unsponsored = { sender: wallet.address, initCode, callData, signature };
-  const op = await server.prepare(given);
-  return { action: checkOperation(op, given), op, wallet, at: Date.now() };
+  const { op, block, until } = await server.prepare(given);
+  return { action: checkOperation(op, given), op, block, until, wallet };
 }
 
 /**
@@ -177,35 +177,40 @@ export function checkOperation(op: WireOperation, given: Omit<Unsponsored, "sign
   return describe(op);
 }
 
-export async function sign(client: Client, { op, wallet }: Prepared): Promise<{ op: WireOperation; hash: Hex }> {
+export async function sign(client: Client, { op, wallet, block, until }: Prepared): Promise<{ op: WireOperation; sent: Sent }> {
   const account = await toAccount(client, wallet);
   const userOperation = {
     ...op, ...Object.fromEntries((["nonce", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas"] as const).map((f) => [f, BigInt(op[f])])),
   } as unknown as UserOperation<"0.6">;
   const signature = await account.signUserOperation(userOperation);
   const hash = getUserOperationHash({ chainId: client.chain.id, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation });
-  return { op: { ...op, signature }, hash };
+  return { op: { ...op, signature }, sent: { hash, sender: op.sender, nonce: op.nonce, block, until } };
 }
 
-/** Send a signed operation and wait for it. Throws `reverted` when it moved nothing, `unsure` when nobody can say. */
-export async function submit(server: Server, op: WireOperation, hash: Hex, waitMs = 90_000): Promise<Hex> {
+/** Coinbase's yes lasts two minutes (measured on the test network, 2026-12-23). Waiting a little longer than that, the network can nearly always say how it ended. */
+const SETTLE_MS = 140_000;
+
+/** Send a signed operation, and find out what became of it before saying anything. Throws `reverted` or `never_ran` when it moved nothing, `unsure` when nobody can say yet. */
+export async function submit(server: Server, op: WireOperation, sent: Sent, waitMs = SETTLE_MS): Promise<Hex> {
   try {
     await server.send(op);
   } catch (err) {
-    // Only a clear refusal means it didn't go. Silence means it may have.
-    if (err instanceof Failure && err.code !== "send_unsure" && err.code !== "offline") throw err;
+    const f = asFailure(err);
+    // Turned away. One look all the same: an earlier try, or a copy, may have run.
+    if (wasTurnedAway(f) && (await server.status(sent).catch(() => null))?.state !== "done") throw f;
   }
-  return settle(server, hash, waitMs);
+  return settle(server, sent, waitMs);
 }
 
-export async function settle(server: Server, hash: Hex, waitMs = 90_000): Promise<Hex> {
-  for (const end = Date.now() + waitMs; ;) {
-    const s = await server.status(hash).catch(() => ({ state: "waiting" as const }));
+export async function settle(server: Server, sent: Sent, waitMs = SETTLE_MS): Promise<Hex> {
+  for (let pause = 1500, end = Date.now() + waitMs; ; pause = Math.min(pause * 1.3, 6000)) {
+    const s = await server.status(sent).catch(() => ({ state: "waiting" as const }));
+    if (s.state === "never") throw new Failure("never_ran");
     if (s.state === "done") {
       if (!s.success) throw new Failure("reverted");
       return s.txHash;
     }
     if (Date.now() >= end) throw new Failure("unsure");
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, Math.min(pause, waitMs)));
   }
 }

@@ -9,7 +9,7 @@ export type FailureCode =
   | "wallet_unfinished" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
   // Money
   | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
-  | "fee_changed" | "fee_unknown" | "reverted" | "unsure" | "open_too_long" | "already_sent" | "already_unsure"
+  | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "open_too_long" | "already_sent" | "already_unsure"
   // Making or recovering a wallet
   | "setup_failed" | "setup_unsure" | "keys_left"
   // The rest
@@ -19,6 +19,10 @@ export class Failure extends Error {
   readonly code: FailureCode;
   constructor(code: FailureCode, options?: ErrorOptions) { super(code, options); this.code = code; }
 }
+
+/** Answers to a send that mean it was turned away before it could run. Any other answer, or none, says nothing about whether it went. */
+const TURNED_AWAY = new Set<FailureCode>(["would_fail", "sponsor_refused", "sponsor_off", "not_allowed", "bad_request", "own_page_only", "limit_source"]);
+export const wasTurnedAway = (f: Failure): boolean => TURNED_AWAY.has(f.code);
 
 /** What went wrong, whoever threw it. `offline` is only for answers that never came. */
 export function asFailure(err: unknown): Failure {

@@ -1,7 +1,7 @@
 // A MOCK of Coinbase's sponsor for the local copy of the chain: the same JSON-RPC calls,
 // answered with a small paymaster contract. It proves our side and the contracts. It
 // proves nothing about Coinbase's own rules, prices or estimates.
-import { createWalletClient, encodeDeployData, http as transport, parseAbi, parseEther, parseEventLogs, size, toHex, type Address, type Hex } from "viem";
+import { concatHex, createWalletClient, encodeDeployData, http as transport, numberToHex, parseAbi, parseEther, parseEventLogs, size, toHex, type Address } from "viem";
 import { entryPoint06Abi, getUserOperationHash } from "viem/account-abstraction";
 import { ENTRY_POINT, NETWORK } from "../src/config.ts";
 import { clientFor, sponsorBytecode } from "./fork.ts";
@@ -16,10 +16,12 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
   const wallet = createWalletClient({ account: executor, chain: NETWORK.chain, transport: transport(forkUrl) });
   const hash = await wallet.sendTransaction({ data: encodeDeployData({ abi: parseAbi(["constructor() payable"]), bytecode: sponsorBytecode() }), value: parseEther("1") });
   const paymaster = (await client.waitForTransactionReceipt({ hash })).contractAddress!;
-  const sent = new Map<string, Hex>();
 
   return async (method, params) => {
-    if (method === "pm_getPaymasterStubData" || method === "pm_getPaymasterData") return { paymasterAndData: paymaster };
+    if (method === "pm_getPaymasterStubData" || method === "pm_getPaymasterData") {
+      const { timestamp } = await client.getBlock(); // the copy's own clock
+      return { paymasterAndData: concatHex([paymaster, numberToHex(Math.max(Number(timestamp), Math.floor(Date.now() / 1000)) + 120, { size: 6 })]) };
+    }
     // Fixed and generous. The real one works these out.
     if (method === "eth_estimateUserOperationGas") {
       // A recovery that takes many keys off is longer, and needs more to run.
@@ -31,16 +33,9 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
       const { request } = await client.simulateContract({
         account: executor, address: ENTRY_POINT, abi: entryPoint06Abi, functionName: "handleOps", args: [[op], executor], gas: 5_000_000n,
       });
-      sent.set(userOpHash, await wallet.writeContract(request));
+      const receipt = await client.waitForTransactionReceipt({ hash: await wallet.writeContract(request) });
+      gasUsed.push(parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs })[0].args.actualGasUsed);
       return userOpHash;
-    }
-    if (method === "eth_getUserOperationReceipt") {
-      const tx = sent.get(params[0]);
-      const receipt = tx && (await client.getTransactionReceipt({ hash: tx }).catch(() => null));
-      if (!receipt) return null;
-      const [event] = parseEventLogs({ abi: entryPoint06Abi, eventName: "UserOperationEvent", logs: receipt.logs });
-      gasUsed.push(event.args.actualGasUsed);
-      return { success: event.args.success, actualGasCost: toHex(event.args.actualGasCost), receipt: { transactionHash: tx } };
     }
     throw new Error(`no ${method}`);
   };

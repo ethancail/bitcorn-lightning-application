@@ -2,7 +2,7 @@
 // catches: BitCorn paying for something it shouldn't, more than its limits, or the sponsor's address getting out
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { pad, toHex, type Address, type Hex } from "viem";
+import { encodeAbiParameters, pad, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
@@ -25,14 +25,26 @@ let say: ((method: string) => unknown) | null = null;
 let nonce = 0;
 let code: Hex = WALLET_CODE;
 let contract: Address = WALLET_CONTRACT;
+/** The network's newest block, a block a second, and the operations that ran: in which block, and whether it worked. */
+const START = 1_000_000;
+let head = START;
+const ran = new Map<string, { at: number; success: boolean; cost: number }>();
+const block = (n: number) => ({ number: toHex(n), timestamp: toHex(1_800_000_000 + n - START), baseFeePerGas: toHex(baseFee) });
+const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
+  if (Number(toBlock) - Number(fromBlock) >= 200 || Number(toBlock) > head) throw new RpcError(-32614, "eth_getLogs is limited to a 200 range"); // as Base's public node says
+  const it = ran.get(topics[1]);
+  if (!it || it.at < Number(fromBlock) || it.at > Number(toBlock)) return [];
+  const data = encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [0n, it.success, BigInt(it.cost), 1n]);
+  return [{ transactionHash: `0x${"22".repeat(32)}`, topics: [...topics.slice(0, 3), pad(PAYMASTER)], data }];
+};
 
 before(async () => {
   worker = await startWorker({
     listed: [LISTED],
-    chain: async (method) => ({
-      eth_getBlockByNumber: { baseFeePerGas: toHex(baseFee) }, eth_maxPriorityFeePerGas: toHex(1_000_000), eth_chainId: "0x14a34",
-      eth_getCode: code, eth_getStorageAt: pad(contract), eth_call: toHex(nonce, { size: 32 }),
-    })[method],
+    chain: async (method, params) => ({
+      eth_getBlockByNumber: () => block(params[0] === "latest" ? head : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
+      eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => toHex(nonce, { size: 32 }), eth_getLogs: () => events(params[0]),
+    } as Record<string, () => unknown>)[method]?.(),
     sponsor: async (method) => {
       asked.push(method);
       const said = say?.(method);
@@ -83,9 +95,45 @@ test("pays for a wallet's five actions, and asks Coinbase about nothing else", a
 });
 
 test("sends on only an operation it agreed to pay for, exactly as agreed", async () => {
-  const { body: op } = await post("/sponsor/prepare", making(), { ip: "203.0.113.3" });
+  const { body: { op } } = await post("/sponsor/prepare", making(), { ip: "203.0.113.3" });
   assert.match((await post("/sponsor/send", { ...op, signature: "0x1234" })).body.hash, /^0x[0-9a-f]{64}$/);
   assert.equal(await outcome("/sponsor/send", { ...op, callGasLimit: "0xffffff", signature: "0x1234" }), "not_allowed");
+});
+
+test("only a no about the operation itself counts as not sent; anything else is not known", async () => {
+  const { body: { op } } = await post("/sponsor/prepare", making(), { ip: "203.0.113.40" });
+  const answers = async (error: Error) => {
+    say = (m) => { if (m === "eth_sendUserOperation") throw error; };
+    const said = await outcome("/sponsor/send", { ...op, signature: "0x1234" }, { ip: "203.0.113.40" });
+    say = null;
+    return said;
+  };
+  assert.equal(await answers(new RpcError(-32507, "invalid signature")), "sponsor_refused");
+  assert.equal(await answers(new RpcError(-32500, "AA23 reverted")), "would_fail");
+  for (const [code, message] of [[-32603, "internal error"], [-32005, "request timed out"], [0, "upstream timeout"], [-32000, "server error"], [-32602, "already known"],
+    [-32500, "AA25 invalid account nonce"], [-32500, "AA10 sender already constructed"]] as const) assert.equal(await answers(new RpcError(code, message)), "send_unsure", message);
+  assert.equal(await answers(new Error("no answer")), "send_unsure");
+});
+
+test("what became of an operation comes from the network's record, however old, and never from Coinbase", async () => {
+  const hash = (n: number) => toHex(n, { size: 32 });
+  const ask = async (n: number, over = {}) => (await post("/sponsor/status", { hash: hash(n), sender: BOB, nonce: "0x5", block: toHex(START), until: 1_800_000_120, ...over })).body.state;
+  asked = [];
+  nonce = 5;
+  ran.set(hash(1), { at: START + 90, success: true, cost: 1 });
+  head = START + 100;
+  assert.deepEqual([await ask(1), await ask(2)], ["done", "waiting"]); // the second can still run
+  nonce = 6;
+  assert.equal(await ask(2), "never"); // another one used its nonce
+  nonce = 5;
+  head = START + 121;
+  assert.equal(await ask(2), "never"); // the sponsor's yes ran out
+  // A month later. With no end to the yes, and too much to search, it isn't guessed at.
+  head = START + 30 * 86_400;
+  assert.deepEqual([await ask(1), await ask(2), await ask(2, { until: 0 })], ["done", "never", "waiting"]);
+  assert.deepEqual(asked, []);
+  head = START;
+  nonce = 0;
 });
 
 test("two requests at once can't both take the last new-wallet place from one connection", async () => {
