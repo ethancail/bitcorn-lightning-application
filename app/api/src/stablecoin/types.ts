@@ -56,7 +56,12 @@ export interface WalletRegisterRequest {
     message: string;
     /** Hex-encoded ECDSA signature returned by the wallet. */
     signature: string;
+    /** "bitcorn" when the page got the signature from the BitCorn wallet. */
+    kind?: WalletKind;
 }
+
+/** Which wallet is linked: `other` is MetaMask, and every wallet from before migration 093. */
+export type WalletKind = "bitcorn" | "other";
 
 export interface WalletRegisterResponse {
     wallet_address: string;
@@ -69,6 +74,44 @@ export interface WalletStatusResponse {
     wallet_address: string | null;
     registered_at: number | null;
     is_active: boolean;
+    /** Both only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). */
+    bitcorn_wallet_url?: string;
+    wallet_kind?: WalletKind | null;
+}
+
+// ─── The BitCorn wallet: tickets, and payments asked of it ───────────────
+
+export interface PaymentRequest {
+    /** Random, new for every payment, and the same when asking again for that one. */
+    trade_ref: string;
+    recipient_address: string;
+    amount_units: string;
+    /** The member's own words. They stay on this node. */
+    note?: string | null;
+}
+
+/** `linked_wallet` and `payment` are for the wallet this node has linked; the caller can't name one. */
+export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest };
+
+export type TicketResponse =
+    | { ticket: string }
+    /** BitCorn won't pay for this one, and why: no active membership, too many this hour, or nobody could be asked. */
+    | { ticket: null; why: "not_a_member" | "limit" | "unreachable" };
+
+export interface AskedPayment {
+    trade_ref: string;
+    recipient_address: string;
+    amount_units_raw: string;
+    note: string | null;
+    /** Unix ms. */
+    asked_at: number;
+    /** `maybe`: nobody has said how it ended. Never "not paid". */
+    state: "maybe" | "sent";
+    tx_hash: string | null;
+}
+
+export interface AskedPaymentsResponse {
+    payments: AskedPayment[];
 }
 
 // ─── GET /api/stablecoin/balance ─────────────────────────────────────────
@@ -175,6 +218,8 @@ export interface SettlementRow {
     discovered_at: number;
     /** "sent" or "received" relative to the member's registered wallet. */
     direction: "sent" | "received";
+    /** The member's own note on a payment they sent, when this node has one (migration 093). */
+    note?: string;
 }
 
 export interface SettlementsResponse {

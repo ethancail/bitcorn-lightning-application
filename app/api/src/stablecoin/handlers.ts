@@ -40,6 +40,15 @@ import {
     getChallengeNonce,
     upsertChallengeNonce,
 } from "./nonceStore";
+import {
+    handlePaymentEnded as answerPaymentEnded,
+    handlePaymentNote as answerPaymentNote,
+    handleTicket as answerTicket,
+    linkedKind,
+    notesFor,
+    setLinkedKind,
+    walletStatusExtras,
+} from "./bitcornWallet";
 import { screenAddresses } from "./sanctions";
 import { classifyRailStaleness, railStalenessSeconds } from "./staleness";
 import type {
@@ -317,7 +326,10 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
 
     consumeChallengeNonce(member, walletAddress);
     const registeredAt = Date.now();
-    upsertMemberBaseWallet(member, walletAddress, registeredAt);
+    db.transaction(() => {
+        upsertMemberBaseWallet(member, walletAddress, registeredAt);
+        setLinkedKind(member, linkedKind(body.kind, body.signature));
+    })();
 
     const response: WalletRegisterResponse = {
         wallet_address: walletAddress,
@@ -327,15 +339,24 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
     res.end(JSON.stringify(response));
 }
 
+// The BitCorn wallet's three (bitcornWallet.ts): a ticket for its page, a payment's
+// note, and how a payment ended.
+export const handleWalletTicket = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerTicket(await readJsonBody(req), res);
+export const handlePaymentNote = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentNote(await readJsonBody(req), res);
+export const handlePaymentEnded = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentEnded(await readJsonBody(req), res);
+
 // GET /api/stablecoin/wallet
 export function handleWalletStatus(_req: IncomingMessage, res: ServerResponse): void {
     const member = getLocalMemberPubkey();
     if (!member) return jsonError(res, 503, "node_not_ready");
     const wallets = listActiveBaseWallets();
     const mine = wallets.find((w) => w.memberPubkey === member);
-    const response: WalletStatusResponse = mine
-        ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
-        : { wallet_address: null, registered_at: null, is_active: false };
+    const response: WalletStatusResponse = {
+        ...(mine
+            ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
+            : { wallet_address: null, registered_at: null, is_active: false }),
+        ...walletStatusExtras(member),
+    };
     res.writeHead(200, JSON_CT);
     res.end(JSON.stringify(response));
 }
@@ -546,9 +567,12 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     const hasMore = rows.length > limit;
     const visible = hasMore ? rows.slice(0, limit) : rows;
 
-    const settlements: SettlementRow[] = visible.map((r) =>
-        toSettlementRow(r, mine.walletAddress),
-    );
+    const notes = notesFor(mine.walletAddress, visible.filter((r) => r.sender_address === mine.walletAddress).map((r) => r.trade_ref));
+    const settlements: SettlementRow[] = visible.map((r) => {
+        const row = toSettlementRow(r, mine.walletAddress);
+        const note = row.direction === "sent" ? notes.get(r.trade_ref) : undefined;
+        return note === undefined ? row : { ...row, note };
+    });
 
     const response: SettlementsResponse = {
         settlements,

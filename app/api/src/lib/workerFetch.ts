@@ -107,14 +107,16 @@ export function tokenRefreshMayRecover(): boolean {
 export async function workerFetch(
   path: string,
   options: RequestInit = {},
+  /** Another Worker of BitCorn's that takes the same token: only the BitCorn wallet's (stablecoin/bitcornWallet.ts). */
+  worker: string = ENV.coinbaseWorkerUrl,
 ): Promise<Response> {
-  if (!ENV.coinbaseWorkerUrl) {
+  if (!worker) {
     throw new WorkerFetchError(
       "COINBASE_WORKER_URL is not configured on this node",
       "not_configured",
     );
   }
-  const baseUrl = ENV.coinbaseWorkerUrl.replace(/\/+$/, "");
+  const baseUrl = worker.replace(/\/+$/, "");
   const url = `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
 
   const sendOnce = async (): Promise<Response> => {

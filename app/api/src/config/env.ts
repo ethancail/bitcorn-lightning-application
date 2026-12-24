@@ -4,6 +4,20 @@
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
 import { closedLimitEnv, limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
+/** An https:// address with nothing after the host, or null. */
+function walletUrlEnv(name: string): string | null {
+    const raw = process.env[name]?.trim();
+    if (!raw) return null;
+    try {
+        const url = new URL(raw);
+        if (url.protocol === "https:" && (raw === url.origin || raw === `${url.origin}/`)) return url.origin;
+    } catch {
+        // Not an address at all.
+    }
+    console.warn(`[env] ${name} must be an https:// address with nothing after the host; the BitCorn wallet stays off`);
+    return null;
+}
+
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
     debug: process.env.DEBUG === "1" || process.env.DEBUG === "true",
@@ -139,6 +153,13 @@ export const ENV = {
     // Local dev: set to the same Alchemy URL the Worker uses. Production:
     // set via docker-compose env when the rail ships to mainnet.
     baseRpcUrl: process.env.BASE_RPC_URL || "",
+
+    // --- The BitCorn wallet (stablecoin/bitcornWallet.ts) ---
+    // The address of its page: https://, and nothing after the host. Setting it
+    // offers the wallet to this node's member. Unset in every compose file: the
+    // Stablecoin page is then MetaMask only, and nothing mentions another wallet.
+    // Anything else than such an address counts as unset, and is logged.
+    bitcornWalletUrl: walletUrlEnv("BITCORN_WALLET_URL"),
 
     // --- Daybreak editor (treasury → Worker bearer secret, spec §3.4.5 R3) ---
     // Sent as `Authorization: Bearer` by the three /api/daybreak/editor*
