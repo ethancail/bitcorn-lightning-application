@@ -41,6 +41,7 @@
 import type { SubscriptionStatus } from "../api/client";
 import { isRailGated } from "./railAccess";
 import { parseUsdcAmount } from "./contract";
+import { hasTypo, TYPO } from "./address";
 
 /**
  * On success the guard hands back every value it validated, already narrowed.
@@ -59,7 +60,7 @@ export type SubmitGuardResult =
     }
   | { ok: false; message: string };
 
-function shortAddress(addr: string): string {
+export function shortAddress(addr: string): string {
   return addr.length < 12 ? addr : `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
@@ -132,7 +133,7 @@ export interface SubmitGuardInput {
  *   2. USDC address configured for the chain
  *   3. router address known (contract state cached)
  *   4. contract not paused
- *   5. recipient parses as an address
+ *   5. recipient parses as an address, and its capitals fit (address.ts)
  *   6. amount parses and is positive
  *   7. public client available
  *
@@ -196,6 +197,8 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   if (!isAddressLike(recipientTrimmed)) {
     return { ok: false, message: "Recipient must be a 0x address." };
   }
+  // Before the lowercasing below, which throws away the only sign of a wrong letter.
+  if (hasTypo(recipientTrimmed)) return { ok: false, message: TYPO };
   const amountUnits = parseUsdcAmount(input.amount);
   if (amountUnits === null || amountUnits === 0n) {
     return {

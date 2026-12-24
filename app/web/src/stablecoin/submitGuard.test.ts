@@ -252,6 +252,17 @@ describe("validateSettlementSubmit — derived values on success", () => {
     expect(result.amountUnits).toBe(45_000_000_000n);
   });
 
+  // Catches USDC sent for good to an address with one wrong letter.
+  it("refuses an address whose capitals don't fit, and takes one that has none to check", () => {
+    const good = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    const result = validateSettlementSubmit(validInput({ recipient: good.replace("b906", "b916") }));
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("recipientAddress");
+    for (const recipient of [good, good.toLowerCase(), "0x" + good.slice(2).toUpperCase()]) {
+      expect(validateSettlementSubmit(validInput({ recipient }))).toMatchObject({ ok: true, recipientAddress: good.toLowerCase() });
+    }
+  });
+
   it("trims surrounding whitespace from the recipient", () => {
     const result = validateSettlementSubmit(
       validInput({ recipient: `  ${RECIPIENT}  ` }),
