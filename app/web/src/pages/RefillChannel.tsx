@@ -303,8 +303,8 @@ export default function RefillChannel() {
   function loadHistory() {
     setHistoryLoading(true);
     api
-      .getSwapHistory(10)
-      .then((r) => { setHistory(r.swaps.filter((s) => s.swap_type === "loop_in")); setHistoryError(null); })
+      .getSwapHistory(10, "top-ups")
+      .then((r) => { setHistory(r.swaps); setHistoryError(null); })
       // U24 H4: keep last-good rows on failure — never clear to [] (which
       // rendered as "No top ups yet" while a swap could be in flight).
       .catch((e: any) => setHistoryError(e?.detail ?? e?.message ?? "fetch failed"))

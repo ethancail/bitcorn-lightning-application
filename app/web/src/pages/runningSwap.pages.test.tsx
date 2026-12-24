@@ -1,5 +1,6 @@
 // guards: logic
-// catches: a running Cash Out or Top Up hidden behind newer swaps when the page is reopened, or a quote taken for one
+// catches: a running Cash Out or Top Up hidden behind newer swaps when the page is reopened, or a quote taken for one;
+// a member's own top-up missing from Top Up's recent list
 //
 // The real client against a stand-in for GET /api/swaps/history that applies
 // the route's filters before its limit (docs/API.md), so what each page asks
@@ -97,3 +98,15 @@ for (const [name, Page, own, other] of [
     });
   });
 }
+
+describe("Top Up's recent list", () => {
+  it("is its own started top-ups, though quotes and withdrawals are newer", async () => {
+    rows = [
+      ...times(12, () => swap("loop_in", "quote_created")),
+      ...times(12, () => swap("loop_out", "completed")),
+      swap("loop_in", "completed"),
+    ];
+    await mount(RefillChannel);
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+  });
+});
