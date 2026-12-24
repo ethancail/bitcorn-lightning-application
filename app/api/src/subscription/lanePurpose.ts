@@ -19,7 +19,10 @@
 
 import { findContactByPubkey } from "../utils/contact-pubkey";
 
-/** The four lane-purpose values used across the codebase. */
+/** The four lane-purpose values used across the codebase. The treasury's
+ *  farmer/merchant lanes come from its contacts' tags; they are unrelated to
+ *  the farmer/merchant `channel_role` a member sets on their own node
+ *  (memberAdvisor/channelClassifier.ts). */
 export type LanePurpose =
   | "merchant_lane"
   | "farmer_lane"

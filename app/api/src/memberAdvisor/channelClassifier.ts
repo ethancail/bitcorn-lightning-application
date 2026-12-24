@@ -20,6 +20,9 @@ export type ChannelState =
 
 export type Urgency = "none" | "low" | "medium" | "high";
 
+/** The role a member sets for their own node (`channel_role`). Unrelated to
+ *  the treasury's farmer/merchant lanes, which come from its contacts' tags
+ *  (subscription/lanePurpose.ts): neither says anything about the other. */
 export type ChannelRole = "unknown" | "merchant" | "farmer";
 
 export interface ChannelClassification {
