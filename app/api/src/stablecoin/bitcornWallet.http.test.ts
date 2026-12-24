@@ -5,7 +5,8 @@
 // another; a payment that may have left being taken off the list by anything but
 // a certain answer to the last request for it, or by linking another wallet; a
 // wrong "sent" that nothing can put right; a wallet from another network offered
-// for real money; and one wallet linked in place of another nobody asked about.
+// for real money; one wallet linked in place of another nobody asked about; and two
+// saved names that read the same, or one that a save quietly moves to another address.
 //
 // Through handleRequest, with the call to the wallet's server stubbed at
 // workerFetch, the only way there.
@@ -59,7 +60,7 @@ beforeEach(() => {
   ENV.baseChainId = 84532;
   recordSyncSuccess(0, 0);
   ENV.bitcornWalletUrl = "https://wallet.test";
-  for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event"]) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event", "stablecoin_name"]) db.prepare(`DELETE FROM ${t}`).run();
   upsertMemberBaseWallet(MEMBER, LINKED, 1);
   workerFetch.mockReset().mockImplementation(async () => Response.json({ ticket: TICKET, until: 1 }));
 });
@@ -111,6 +112,7 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
     expect((await call("GET", "/api/stablecoin/payments/asked")).status).toBe(404);
     expect((await call("POST", "/api/stablecoin/payments/note", payment(1))).status).toBe(404);
     expect((await ended(ref(1), "not_sent")).status).toBe(404);
+    for (const [method, url, body] of [["GET", ""], ["POST", "", { address: SELLER, name: "Dave" }], ["DELETE", `/${SELLER}`]] as const) expect((await call(method, `/api/stablecoin/names${url}`, body)).status).toBe(404);
     expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual(address);
     expect(workerFetch).not.toHaveBeenCalled();
   };
@@ -226,6 +228,24 @@ it("the note is the last one given before the payment was indexed, and shows onl
   // Anyone on the member's network can post a note. It takes no payment in doubt off the list.
   await call("POST", "/api/stablecoin/payments/note", payment(4));
   expect(await asked()).toEqual([[ref(4), "maybe"]]);
+});
+
+it("a saved name belongs to one address on one network, and none can be mistaken for another", async () => {
+  const save = (address: string, name: unknown, place?: boolean) => call("POST", "/api/stablecoin/names", { address, name, place });
+  const names = async () => (await call("GET", "/api/stablecoin/names")).body.names;
+  expect((await save(SELLER.toUpperCase().replace("0X", "0x"), "Dave's Elevator")).body).toEqual({ address: SELLER, name: "Dave's Elevator", place: false });
+  // Another address can't take it, however it is written; the same address can be renamed.
+  for (const name of ["Dave's Elevator", "daves e1evator"]) expect(await save(FOREIGN, name)).toMatchObject({ status: 409, body: { error: "name_taken", address: SELLER } });
+  for (const bad of ["", "D\u0430ve", "0x5e5e", "a".repeat(41), null, 7]) expect((await save(FOREIGN, bad)).status).toBe(400);
+  expect((await save("0x5e", "Bob")).status).toBe(400);
+  await save(FOREIGN, "My Coinbase account", true);
+  await save(SELLER, "Dave");
+  expect(await names()).toEqual([{ address: SELLER, name: "Dave", place: false }, { address: FOREIGN, name: "My Coinbase account", place: true }]);
+  ENV.baseChainId = 8453;
+  expect(await names()).toEqual([]);
+  ENV.baseChainId = 84532;
+  expect((await call("DELETE", `/api/stablecoin/names/${SELLER}`)).status).toBe(204);
+  expect((await save(FOREIGN, "Dave", true)).status).toBe(200);
 });
 
 it("a wallet linked on another network counts as not linked, wherever its address could be used", async () => {

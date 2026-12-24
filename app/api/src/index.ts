@@ -220,9 +220,11 @@ import {
   handleOnrampSession as handleStablecoinOnrampSession,
   handlePaymentEnded as handleStablecoinPaymentEnded,
   handlePaymentNote as handleStablecoinPaymentNote,
+  handleSaveName as handleStablecoinSaveName,
   handleWalletTicket as handleStablecoinWalletTicket,
 } from "./stablecoin/handlers";
 import { handleAskedPayments as handleStablecoinAskedPayments } from "./stablecoin/bitcornWallet";
+import { handleNames as handleStablecoinNames, handleRemoveName as handleStablecoinRemoveName } from "./stablecoin/payeeNames";
 import { handleRailFeeRevenue } from "./stablecoin/feeRevenue";
 import { sweepExpiredChallenges } from "./stablecoin/nonceStore";
 import { startSanctionsListRefresh } from "./stablecoin/sanctions";
@@ -2026,6 +2028,15 @@ async function dispatchRequest(
   }
   if (req.method === "POST" && req.url === "/api/stablecoin/payments/ended") {
     return handleStablecoinPaymentEnded(req, res);
+  }
+  if (req.method === "GET" && req.url === "/api/stablecoin/names") {
+    return handleStablecoinNames(res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/names") {
+    return handleStablecoinSaveName(req, res);
+  }
+  if (req.method === "DELETE" && req.url?.startsWith("/api/stablecoin/names/")) {
+    return handleStablecoinRemoveName(req.url.slice("/api/stablecoin/names/".length), res);
   }
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet") {
     return handleStablecoinWalletRegister(req, res);

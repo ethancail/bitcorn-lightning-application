@@ -399,6 +399,8 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/ticket" }, why: "who BitCorn pays a network fee for; only the wallet's own key moves money" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/note" }, why: "the member's own note, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/ended" }, why: "how a payment ended, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/names" }, why: "the member's name for an address; the wallet's own window checks where money goes" },
+  { method: "DELETE", match: { kind: "prefix", url: "/api/stablecoin/names/" }, why: "removes such a name, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/coinbase/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },

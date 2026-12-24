@@ -126,6 +126,18 @@ export interface AskedPayment {
     tx_hash: string | null;
 }
 
+/** The member's own name for an address (payeeNames.ts). `place`: their account elsewhere, not somebody they pay. */
+export interface SavedName {
+    /** Small letters. */
+    address: string;
+    name: string;
+    place: boolean;
+}
+export type SavedNameRequest = Omit<SavedName, "place"> & { place?: boolean };
+export interface SavedNamesResponse {
+    names: SavedName[];
+}
+
 export interface AskedPaymentsResponse {
     payments: AskedPayment[];
 }

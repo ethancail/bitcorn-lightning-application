@@ -51,6 +51,7 @@ import {
     setLinkedKind,
     walletStatusExtras,
 } from "./bitcornWallet";
+import { handleSaveName as answerSaveName } from "./payeeNames";
 import { screenAddresses } from "./sanctions";
 import { classifyRailStaleness, railStalenessSeconds } from "./staleness";
 import type {
@@ -352,6 +353,7 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
 // note, and how a payment ended.
 export const handleWalletTicket = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerTicket(await readJsonBody(req), res);
 export const handlePaymentNote = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentNote(await readJsonBody(req), res);
+export const handleSaveName = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerSaveName(await readJsonBody(req), res);
 export const handlePaymentEnded = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentEnded(await readJsonBody(req), res);
 
 // GET /api/stablecoin/wallet
