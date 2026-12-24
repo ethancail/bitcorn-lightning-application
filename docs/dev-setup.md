@@ -490,7 +490,7 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 1. Install check, right after `npm ci` in `app/api` ([Install check](#install-check)).
 2. Pre-flight.
 3. DB backup.
-4. The spec's checks.
+4. The spec's checks. Before a check that swaps with Loop, run the "Verify reachability" commands in [Step F](#step-f-start-the-loop-layer) (slot N: its own loopd ports): the pre-flight looks at neither loopserver nor loopd.
 5. Teardown with a sha256 restore, then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
 6. Post-run harness state.
 7. Pre-flight again.
