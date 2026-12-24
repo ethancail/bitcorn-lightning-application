@@ -6,7 +6,7 @@ import { decodeEventLog, encodeEventTopics, encodeFunctionData, getAddress, isAd
 import { CHAIN_ID, ENTRY_POINT, entryPointAbi, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT } from "../src/config.ts";
 import { approvalEnds, describe, inGwei, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
-import type { Ledger } from "./ledger.ts";
+import type { Claim, Ledger, Source } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { rpc, Unreachable, UpstreamError } from "./upstream.ts";
@@ -22,8 +22,8 @@ export interface Services {
   sponsorUrl: string;
   ledger: DurableObjectStub<Ledger>;
   sanctions: DurableObjectStub<Sanctions>;
-  /** Where the request came from: one internet connection. */
-  source: string;
+  /** Where the request came from: one internet connection, and the blocks around it. */
+  source: Source;
 }
 
 const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", finish: "recover", recover: "recover" };
@@ -89,6 +89,23 @@ async function nonceOf(sender: Address, s: Services): Promise<Hex> {
   return toHex(big(nonce));
 }
 
+/** A place in the pots. When they are full, first the places nobody can use any more are given back, and then once more. */
+async function takePlace(c: Claim, s: Services) {
+  const first = await s.ledger.claim(c);
+  if (!("refused" in first) || first.refused === "limit_wallet") return first;
+  const ended = await s.ledger.ended(c.source);
+  if (!ended.length) return first;
+  try {
+    // A nonce that hasn't moved: nothing ran there, not even through someone else's bundler.
+    const places = await Promise.all(ended.map(async (e) => ({ ...e, ran: big(await s.chain("eth_call", [nonceCall(e.wallet as Address), "latest"])) > BigInt(e.nonce) })));
+    await s.ledger.settle(places);
+  } catch (err) {
+    if (err instanceof UpstreamError || err instanceof Unreachable) return first;
+    throw err;
+  }
+  return s.ledger.claim(c);
+}
+
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. */
 export async function prepare(body: unknown, s: Services): Promise<Offer> {
   const given: Unsponsored = fields(body, ["sender", "initCode", "callData", "signature"]);
@@ -100,6 +117,11 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   const screened = await s.sanctions.screen(given.sender, moves ? action.recipient : null);
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
   if (screened !== "clear" && (moves || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
+
+  // Part 2 checks a member's membership token here, before anything is counted: then the pots below are for members only.
+
+  // The three calls to Coinbase below, counted before the first of them is made.
+  if (!(await s.ledger.use(s.source, "calls", 3))) throw new No(429, "limit_source");
 
   let op: WireOperation;
   let block: Hex;
@@ -135,7 +157,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei });
+  const claimed = await takePlace({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei }, s);
   if ("refused" in claimed) throw new No(429, claimed.refused);
 
   try {
@@ -147,8 +169,9 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
     if (err instanceof UpstreamError) await s.ledger.release(claimed.id);
     throw refusal(err, "sponsor");
   }
-  await s.ledger.agreed(claimed.id, hashOf(op));
-  return { op, block, until: approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000)) };
+  const until = approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000));
+  await s.ledger.agreed(claimed.id, hashOf(op), until);
+  return { op, block, until };
 }
 
 /** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. */
@@ -157,6 +180,7 @@ export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
   allowed(op);
   const hash = hashOf(op);
   if (!(await s.ledger.isAgreed(hash))) throw new No(403, "not_allowed");
+  if (!(await s.ledger.use(s.source, "calls", 1))) throw new No(429, "limit_source");
   try {
     await rpc(s.sponsorUrl, "eth_sendUserOperation", [op, ENTRY_POINT]);
   } catch (err) {
@@ -167,19 +191,23 @@ export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
 
 /** The most blocks Base's own public node will search at once. */
 const SEARCH = 200n;
+/** How old something must be before "never" rests on it, so a node that is a little behind can't make a payment look unsent. */
+const SURE_SECONDS = 30n;
+const SURE_BLOCKS = 150n;
 /** Searches in one answer. At a block every 0.2 seconds this is over 13 minutes, and Coinbase's yes lasts two. */
 const SEARCHES = 20;
 
 /**
  * What became of an operation, from the network's own record: the event EntryPoint writes for every operation that ran. So it
- * can be asked at any time, by anyone, and Coinbase isn't. "never" is said only when the record is complete up to a block where
- * the operation could no longer run: its nonce was used by another, or the sponsor's yes had run out.
+ * can be asked at any time, by anyone, and Coinbase isn't. "never" is said only when the operation isn't in the record, and has
+ * been unable to run for half a minute or more: its nonce was used by another, or the sponsor's yes had run out.
  */
 export async function status(body: unknown, s: Services): Promise<Status> {
   const { hash, sender, nonce, block, until, ...rest } = (body ?? {}) as Record<keyof Sent, unknown>;
   const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
   if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
     || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
+  if (!(await s.ledger.use(s.source, "looks", 1))) throw new No(429, "limit_source");
   const ends = BigInt(until as number);
   const blockAt = async (n: bigint | "latest") => {
     const b = await s.chain("eth_getBlockByNumber", [n === "latest" ? n : numberToHex(n), false]) as { number?: unknown; timestamp?: unknown } | null;
@@ -199,10 +227,12 @@ export async function status(body: unknown, s: Services): Promise<Status> {
         await s.ledger.cost(hash, inGwei(args.actualGasCost));
         return { state: "done", success: args.success, txHash: transactionHash };
       }
-      if (ends > 0n && last.time > ends) return { state: "never" };
+      if (ends > 0n && last.time > ends && head.time > ends + SURE_SECONDS) return { state: "never" };
       if (last.number === head.number) {
-        // Searched to the newest block. Asked at that same block, so the two answers fit together.
-        const used = big(await s.chain("eth_call", [nonceCall(sender as Address), numberToHex(head.number)])) > BigInt(nonce);
+        // Searched to the newest block. Was its nonce already used a while before that?
+        const earlier = head.number - SURE_BLOCKS;
+        if (earlier < BigInt(block) || (await blockAt(earlier)).time + SURE_SECONDS > head.time) return { state: "waiting" };
+        const used = big(await s.chain("eth_call", [nonceCall(sender as Address), numberToHex(earlier)])) > BigInt(nonce);
         return { state: used ? "never" : "waiting" };
       }
     }

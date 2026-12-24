@@ -187,8 +187,8 @@ export async function sign(client: Client, { op, wallet, block, until }: Prepare
   return { op: { ...op, signature }, sent: { hash, sender: op.sender, nonce: op.nonce, block, until } };
 }
 
-/** Coinbase's yes lasts two minutes (measured on the test network, 2026-12-23). Waiting a little longer than that, the network can nearly always say how it ended. */
-const SETTLE_MS = 140_000;
+/** Coinbase's yes lasts two minutes (measured on the test network, 2026-12-23). Waiting until it is surely over, the network can nearly always say how it ended. */
+const SETTLE_MS = 160_000;
 
 /** Send a signed operation, and find out what became of it before saying anything. Throws `reverted` or `never_ran` when it moved nothing, `unsure` when nobody can say yet. */
 export async function submit(server: Server, op: WireOperation, sent: Sent, waitMs = SETTLE_MS): Promise<Hex> {

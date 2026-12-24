@@ -3,7 +3,7 @@
 import { isAddress, isHex, size, toFunctionSelector } from "viem";
 import { NETWORK, routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
 import { No, prepare, send, status, type Services } from "./relay.ts";
-import type { Ledger } from "./ledger.ts";
+import type { Ledger, Source } from "./ledger.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { isSponsorFor, rpc, Unreachable, UpstreamError } from "./upstream.ts";
 
@@ -57,16 +57,16 @@ async function chainRead(body: unknown, chain: Services["chain"]): Promise<unkno
   throw new No(403, "not_allowed");
 }
 
-/** One internet connection: an IPv4 address, or the /56 an IPv6 home line is given. */
-export function sourceOf(ip: string): string {
-  if (!ip.includes(":")) return ip;
+/** Where a request comes from, three times, each wider: an IPv4 address stays itself; IPv6 is the /56 a home line is given, its /48 and its /32. */
+export function sourceOf(ip: string): Source {
+  if (!ip.includes(":")) return [ip, ip, ip];
   const [head, tail = ""] = ip.split("::");
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
   const groups = ip.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
-  const n = groups.slice(0, 4).map((g) => parseInt(g, 16) || 0);
-  n[3] &= 0xff00;
-  return `${n.map((g) => g.toString(16)).join(":")}::/56`;
+  const n = groups.map((g) => parseInt(g, 16) || 0);
+  const block = (count: number, bits: number) => `${n.slice(0, count).map((g, i) => (i === 3 ? g & 0xff00 : g).toString(16)).join(":")}::/${bits}`;
+  return [block(4, 56), block(3, 48), block(2, 32)];
 }
 
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {

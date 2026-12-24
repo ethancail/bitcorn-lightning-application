@@ -43,8 +43,8 @@ export async function startFork(port: number) {
       const wallet = createWalletClient({ account: owner, chain: baseSepolia, transport: http(url) });
       await client.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: ROUTER, abi, functionName: "setFeeBps", args: [bps] }) });
     },
-    /** Let time go by, and a block come after it. */
-    async wait(seconds: number) { await test.increaseTime({ seconds }); await test.mine({ blocks: 1 }); },
+    /** Let time go by, a block a second. */
+    wait: (seconds: number) => test.mine({ blocks: seconds, interval: 1 }),
     /** Play money: write the balance straight into Circle's test USDC (slot 9). */
     async giveUsdc(to: Address, amount: bigint) {
       const index = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, 9n]));

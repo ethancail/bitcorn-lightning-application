@@ -173,7 +173,7 @@ try {
   await fork.wait(200);
   const later = await states();
   const tooLate = await code(submit(server, unsent.op, unsent.sent, 0));
-  show("asked later what became of three: never ran, confirmed, still can; and once the sponsor's yes has ended, never ran", now === "never done waiting" && later === "never done never" && tooLate === "would_fail", `${now}; ${later}; sent late: ${tooLate}`);
+  show("asked what became of three: too early to say, confirmed, too early to say; and later: never ran, confirmed, never ran", now === "waiting done waiting" && later === "never done never" && tooLate === "would_fail", `${now}; ${later}; sent late: ${tooLate}`);
 
   const { op } = await server.prepare({ ...build({ kind: "send", recipient: SELLER, amount: 1n }, latest.address), signature: `0x${"00".repeat(700)}` });
   const most = BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);
