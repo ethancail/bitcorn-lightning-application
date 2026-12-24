@@ -559,6 +559,8 @@ export function listSwapRequests(params: {
   swapType?: "loop_out" | "loop_in";
   /** Leave out quotes that were never started. */
   startedOnly?: boolean;
+  /** Only swaps under way: started and not finished. */
+  runningOnly?: boolean;
   limit?: number;
 }): SwapRequest[] {
   let sql = `SELECT ${SWAP_REQUEST_COLUMNS} FROM swap_requests WHERE 1=1`;
@@ -569,6 +571,7 @@ export function listSwapRequests(params: {
   // 'expired' is only ever set before the loopd call (the poller's quote
   // clean-up, initiateSwap's refusals), so no started swap carries it.
   if (params.startedOnly) sql += " AND status NOT IN ('quote_created', 'expired')";
+  if (params.runningOnly) sql += " AND status NOT IN ('quote_created', 'expired', 'completed', 'failed', 'blocked_policy')";
   sql += " ORDER BY created_at DESC";
   if (params.limit) { sql += " LIMIT ?"; args.push(params.limit); }
   return db.prepare(sql).all(...args) as SwapRequest[];

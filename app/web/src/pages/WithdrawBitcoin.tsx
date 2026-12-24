@@ -347,7 +347,7 @@ export default function WithdrawBitcoin() {
 
   // ─── Pending swap detection ───────────────────────────────────────────
   useEffect(() => {
-    api.getSwapHistory(5).then((r) => {
+    api.getSwapHistory(1, "withdrawals", true).then((r) => {
       const inflight = r.swaps.find(
         (s) => s.swap_type === "loop_out" && !["completed", "failed", "expired"].includes(s.status)
       );

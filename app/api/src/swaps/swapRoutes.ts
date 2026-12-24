@@ -337,6 +337,7 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
     nodePubkey: treasury ? undefined : node.pubkey,
     swapType: type === "loop_out" || type === "loop_in" ? type : undefined,
     startedOnly: url.searchParams.get("started") === "true",
+    runningOnly: url.searchParams.get("running") === "true",
     limit,
   });
 

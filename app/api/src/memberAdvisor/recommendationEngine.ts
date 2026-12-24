@@ -59,12 +59,11 @@ interface RecommendationConfig {
   minLoopSats: number;
   maxLoopSats: number;
   floorSats: number;
-  minChannelCapacitySat: number;
   // Drive-mode P3 (R40(2)): the merchant/farmer "recommended capacity" is the
   // one formula's live size (advisorMinimum.ts). 032's stored
   // merchant_recommended_capacity_sat / farmer_recommended_capacity_sat are
   // no longer read — their seeded 2,000,000 / 1,000,000 would outrank any code
-  // default.
+  // default. Nor is 028's min_channel_capacity_sat.
 }
 
 function getConfig(): RecommendationConfig {
@@ -77,7 +76,6 @@ function getConfig(): RecommendationConfig {
     minLoopSats: row?.min_loop_sats ?? 50_000,
     maxLoopSats: row?.max_loop_sats ?? 2_000_000,
     floorSats: row?.floor_sats ?? 10_000,
-    minChannelCapacitySat: row?.min_channel_capacity_sat ?? 500_000,
   };
 }
 

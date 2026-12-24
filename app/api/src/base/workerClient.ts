@@ -43,7 +43,7 @@ export async function fetchContractInfo(): Promise<WorkerContractInfoResponse> {
 }
 
 // -----------------------------------------------------------------------
-// GET /base/balance?address=...&token=USDC  (payment-scope)
+// GET /base/balance?address=...&token=USDC  (full scope)
 // -----------------------------------------------------------------------
 
 export async function fetchUsdcBalance(walletAddress: string): Promise<WorkerBalanceResponse> {
@@ -52,7 +52,7 @@ export async function fetchUsdcBalance(walletAddress: string): Promise<WorkerBal
 }
 
 // -----------------------------------------------------------------------
-// POST /base/contract-state  (payment-scope)
+// POST /base/contract-state  (full scope)
 // -----------------------------------------------------------------------
 
 export async function fetchContractStateCall(

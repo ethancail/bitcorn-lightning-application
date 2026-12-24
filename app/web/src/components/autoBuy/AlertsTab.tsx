@@ -22,6 +22,10 @@ const TYPE_LABELS: Record<string, string> = {
   // powerlaw-dca R32 follow-up (R25: draft label).
   AUTOBUY_PARTIAL_BUY: "Partial buy",
   AUTOBUY_WITHDRAWALS_UNAVAILABLE: "Withdrawals unavailable",
+  // Draft labels for Ethan's review.
+  AUTOBUY_BUY_BELOW_MINIMUM: "Buy below minimum",
+  AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL: "Withdrawal needs approval",
+  AUTOBUY_LOW_FUNDS: "Low funds",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {

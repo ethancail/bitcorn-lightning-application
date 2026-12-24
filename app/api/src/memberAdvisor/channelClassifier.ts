@@ -20,6 +20,9 @@ export type ChannelState =
 
 export type Urgency = "none" | "low" | "medium" | "high";
 
+/** The role a member sets for their own node (`channel_role`). Unrelated to
+ *  the treasury's farmer/merchant lanes, which come from its contacts' tags
+ *  (subscription/lanePurpose.ts): neither says anything about the other. */
 export type ChannelRole = "unknown" | "merchant" | "farmer";
 
 export interface ChannelClassification {
@@ -43,9 +46,6 @@ interface AdvisorConfig {
   receiveHeavyThresholdPct: number;
   receiveExhaustedThresholdPct: number;
   channelRole: ChannelRole;
-  merchantRecommendedCapacitySat: number;
-  farmerRecommendedCapacitySat: number;
-  minChannelCapacitySat: number;
 }
 
 export function getAdvisorConfig(): AdvisorConfig {
@@ -60,9 +60,6 @@ export function getAdvisorConfig(): AdvisorConfig {
     receiveHeavyThresholdPct: row?.receive_heavy_threshold_pct ?? 0.30,
     receiveExhaustedThresholdPct: row?.receive_exhausted_threshold_pct ?? 0.15,
     channelRole: (role === "merchant" || role === "farmer") ? role : "unknown",
-    merchantRecommendedCapacitySat: row?.merchant_recommended_capacity_sat ?? 2_000_000,
-    farmerRecommendedCapacitySat: row?.farmer_recommended_capacity_sat ?? 1_000_000,
-    minChannelCapacitySat: row?.min_channel_capacity_sat ?? 500_000,
   };
 }
 
