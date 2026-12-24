@@ -104,10 +104,16 @@ export function parseAmount(typed: string): bigint {
 const SENT_KEY = "bitcorn-wallet-sent";
 /** How many settled ones are remembered, so that one asked for again is answered and not paid again. */
 const REMEMBER = 2000;
-/** `txHash`: the network confirmed it, in this transaction. Until then nobody has said how it ended. A send has no `ref`. */
-export interface SentRecord extends Sent { ref: string | null; recipient: Address; amount: string; txHash: Hex | null }
-/** A payment as it is asked for. */
-export interface Asked { address: Address; recipient: Address; amount: string; tradeRef: Hex }
+/** It ran out, or the network turned it down: it left, moved nothing, and can't any more. */
+export type Ended = "reverted" | "never_ran";
+export const isEnded = (code: string): code is Ended => code === "reverted" || code === "never_ran";
+/**
+ * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
+ * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
+ */
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended }
+/** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
+export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex }
 
 const sentRecords = (store: Storage): SentRecord[] => {
   try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
@@ -116,41 +122,47 @@ const change = (store: Storage, how: (all: SentRecord[]) => SentRecord[]): Promi
   navigator.locks.request(SENT_KEY, () => {
     const all = how(sentRecords(store));
     // Room is made by forgetting old ones the network has settled. One it hasn't is never forgotten.
-    store.setItem(SENT_KEY, JSON.stringify(all.filter((r, i) => !r.txHash || i >= all.length - REMEMBER)));
+    store.setItem(SENT_KEY, JSON.stringify(all.filter((r, i) => isOpen(r) || i >= all.length - REMEMBER)));
   });
-/** The same reference, in whatever case it is written. */
-const withRef = (all: SentRecord[], ref: string) => all.find((r) => r.ref === ref.toLowerCase());
+const isOpen = (r: SentRecord) => !r.txHash && !r.ended;
+/** The same reference, in whatever case it is written. One that moved nothing has given its reference back. */
+const withRef = (all: SentRecord[], ref: string) => all.find((r) => r.ref === ref.toLowerCase() && !r.ended);
+/** What already left for this: the same wallet, address, amount and reference, and either the very same request or, for a payment, any that didn't end in nothing. */
+function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: Asked): SentRecord | undefined {
+  const same = all.filter((r) => isAddressEqual(r.sender, address) && isAddressEqual(r.recipient, recipient) && r.amount === amount
+    && r.ref === (tradeRef?.toLowerCase() ?? null) && (r.id === id || (r.ref !== null && !r.ended)));
+  return same.find((r) => !r.ended) ?? same.at(-1);
+}
 
 /** Left, and nobody has said how it ended. */
-export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter((r) => !r.txHash);
-/** This very payment: the same reference, wallet, address and amount. Never the reference alone. */
-export function findSent(store: Storage, { address, recipient, amount, tradeRef }: Asked): SentRecord | undefined {
-  const r = withRef(sentRecords(store), tradeRef);
-  return r && isAddressEqual(r.sender, address) && isAddressEqual(r.recipient, recipient) && r.amount === amount ? r : undefined;
-}
+export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
+/** This very payment or send. Never by the reference, or the request, alone. */
+export const findSent = (store: Storage, asked: Asked): SentRecord | undefined => match(sentRecords(store), asked);
 /** A new payment needs a reference of its own: not an empty one, and none that another payment from here has. */
 export function assertNewRef(store: Storage, ref: Hex): void {
   if (BigInt(ref) === 0n) throw new Failure("no_reference");
   if (withRef(sentRecords(store), ref)) throw new Failure("reference_used");
 }
-/** Write it down, right before sending. False: another tab already sent one with this reference, and nothing is changed. */
-export async function writeDown(store: Storage, action: MoneyAction, sent: Sent): Promise<boolean> {
-  const ref = action.kind === "pay" ? action.tradeRef.toLowerCase() : null;
+/** Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference, and nothing is changed. */
+export async function writeDown(store: Storage, action: MoneyAction, sent: Sent, id: string | null): Promise<boolean> {
+  const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
+  const { recipient } = action;
+  const amount = String(action.amount);
   let mine = false;
   await change(store, (all) => {
-    mine = ref === null || !withRef(all, ref);
-    return mine ? [...all, { ...sent, ref, recipient: action.recipient, amount: String(action.amount), txHash: null }] : all;
+    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, { id, address: sent.sender, recipient, amount, tradeRef }));
+    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null }] : all;
   });
   return mine;
 }
 /** The newest from this wallet that the network confirmed. */
 export const lastSent = (store: Storage, wallet: Address): SentRecord | undefined => sentRecords(store).filter((r) => r.txHash && isAddressEqual(r.sender, wallet)).at(-1);
-/** How it ended. No `txHash`: it moved nothing and can't any more, so its reference is free again. Only this very operation's record is touched. */
-export const noteEnd = (store: Storage, hash: Hex, txHash: Hex | null): Promise<void> =>
-  change(store, (all) => (txHash ? all.map((r) => (r.hash === hash ? { ...r, txHash } : r)) : all.filter((r) => r.hash !== hash)));
+/** How it ended: in this transaction, or in nothing. Null: it was turned away and never left, so it is forgotten. Only this very operation's record is touched. */
+export const noteEnd = (store: Storage, hash: Hex, end: Hex | Ended | null): Promise<void> =>
+  change(store, (all) => (end ? all.map((r) => (r.hash === hash ? { ...r, ...(isEnded(end) ? { ended: end } : { txHash: end }) } : r)) : all.filter((r) => r.hash !== hash)));
 
 /** After "sending", only an answer that settles it means no money moved. Anything else is "we don't know". */
 export function afterSending(err: unknown): Failure {
   const f = asFailure(err);
-  return f.code === "reverted" || f.code === "never_ran" || wasTurnedAway(f) ? f : new Failure("unsure", { cause: err });
+  return isEnded(f.code) || wasTurnedAway(f) ? f : new Failure("unsure", { cause: err });
 }

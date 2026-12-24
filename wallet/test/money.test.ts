@@ -48,36 +48,36 @@ const memory = () => {
 };
 const KEPT = "bitcorn-wallet-sent";
 const pay = (tradeRef: string, over: Partial<MoneyAction> = {}) => ({ kind: "pay", recipient: BOB, amount: 5n, tradeRef, ...over }) as MoneyAction;
-const asks = (tradeRef: string, over = {}) => ({ address: BOB, recipient: BOB, amount: "5", tradeRef: tradeRef as Hex, ...over }) as const;
+const asks = (tradeRef: string, over = {}) => ({ id: "r1", address: BOB, recipient: BOB, amount: "5", tradeRef: tradeRef as Hex, ...over }) as const;
 const EVE = "0x2222222222222222222222222222222222222222";
 test("one reference is one payment: a second tab can't take it, or erase the first one's record", async () => {
   const store = memory();
   const other = { ...SENT, hash: "0x02" as Hex };
   // At once, the same reference in small letters and in capitals.
-  assert.deepEqual(await Promise.all([writeDown(store, pay("0xab"), SENT), writeDown(store, pay("0xAB"), other)]), [true, false]);
+  assert.deepEqual(await Promise.all([writeDown(store, pay("0xab"), SENT, null), writeDown(store, pay("0xAB"), other, null)]), [true, false]);
   await noteEnd(store, other.hash, null);
   assert.equal(findSent(store, asks("0xAB"))?.hash, SENT.hash);
   await noteEnd(store, SENT.hash, "0x99");
-  assert.deepEqual([findSent(store, asks("0xab"))?.txHash, await writeDown(store, pay("0xab"), other)], ["0x99", false]);
+  assert.deepEqual([findSent(store, asks("0xab"))?.txHash, await writeDown(store, pay("0xab"), other, null)], ["0x99", false]);
   // While another tab is at the list, this one waits its turn.
   let leave = () => {};
   const inside = navigator.locks.request(KEPT, () => new Promise<void>((done) => { leave = done; }));
-  const waiting = writeDown(store, pay("0xef"), other);
+  const waiting = writeDown(store, pay("0xef"), other, null);
   await new Promise((done) => setTimeout(done, 20));
   assert.equal(findSent(store, asks("0xef")), undefined);
   leave();
   await inside;
   assert.equal(await waiting, true);
   // One that moved nothing, and can't any more, can be paid again.
-  assert.equal(await writeDown(store, pay("0xcd"), other), true);
-  await noteEnd(store, other.hash, null);
-  assert.equal(await writeDown(store, pay("0xcd"), SENT), true);
+  assert.equal(await writeDown(store, pay("0xcd"), other, null), true);
+  await noteEnd(store, other.hash, "reverted");
+  assert.equal(await writeDown(store, pay("0xcd"), SENT, null), true);
 });
 
 // catches: a debt called paid because an earlier, different payment had the same reference
 test("only the same wallet, address and amount is the same payment; an empty reference is nobody's", async () => {
   const store = memory();
-  await writeDown(store, pay("0xab"), SENT);
+  await writeDown(store, pay("0xab"), SENT, null);
   assert.equal(findSent(store, asks("0xab"))?.hash, SENT.hash);
   for (const other of [{ address: EVE }, { recipient: EVE }, { amount: "49" }]) assert.equal(findSent(store, asks("0xab", other)), undefined);
   assertNewRef(store, "0xcd");
@@ -85,15 +85,37 @@ test("only the same wallet, address and amount is the same payment; an empty ref
   assert.throws(() => assertNewRef(store, `0x${"00".repeat(32)}`), { code: "no_reference" });
 });
 
+// catches: Safari posting the same request again on a reload, and the money being asked for, and sent, a second time
+test("the same request again is what already left, however it ended; a new request for the same send is a new one", async () => {
+  const send = { kind: "send", recipient: BOB, amount: 5n } as MoneyAction;
+  const asked = (id: string) => ({ id, address: BOB, recipient: BOB, amount: "5" }) as const;
+  for (const end of [null, "0x99", "reverted", "never_ran"] as const) {
+    const store = memory();
+    assert.equal(await writeDown(store, send, SENT, "r1"), true);
+    if (end) await noteEnd(store, SENT.hash, end);
+    assert.equal(findSent(store, asked("r1"))?.hash, SENT.hash, String(end));
+    assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, "r1"), false, String(end));
+    assert.equal(findSent(store, asked("r2")), undefined);
+    assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, "r2"), true);
+  }
+  // A payment that moved nothing answers only its own request. Asked for anew it can go, and then that is what the first one is told.
+  const store = memory();
+  await writeDown(store, pay("0xab"), SENT, "r1");
+  await noteEnd(store, SENT.hash, "reverted");
+  assert.deepEqual([findSent(store, asks("0xab"))?.ended, findSent(store, asks("0xab", { id: "r2" }))], ["reverted", undefined]);
+  await writeDown(store, pay("0xab"), { ...SENT, hash: "0x02" }, "r2");
+  assert.equal(findSent(store, asks("0xab"))?.hash, "0x02");
+});
+
 // catches: a send forgotten on a reload, or a payment nobody has settled dropped to make room, and then paid twice
 test("what left is remembered until the network settles it, sends included, however much comes after", async () => {
   const store = memory();
   const send = { kind: "send", recipient: BOB, amount: 5n } as MoneyAction;
-  assert.equal(await writeDown(store, pay("0xab"), SENT), true);
-  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }), true);
-  const settled = Array.from({ length: 3000 }, (_, i) => ({ ...SENT, hash: `0xf${i}`, ref: `0xf${i}`, recipient: BOB, amount: "1", txHash: "0x99" }) as SentRecord);
+  assert.equal(await writeDown(store, pay("0xab"), SENT, null), true);
+  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x02" }, null), true);
+  const settled = Array.from({ length: 3000 }, (_, i) => ({ ...SENT, hash: `0xf${i}`, id: null, ref: `0xf${i}`, recipient: BOB, amount: "1", txHash: "0x99" }) as SentRecord);
   store.setItem(KEPT, JSON.stringify([...JSON.parse(store.getItem(KEPT)!), ...settled]));
-  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x03" }), true);
+  assert.equal(await writeDown(store, send, { ...SENT, hash: "0x03" }, null), true);
   assert.deepEqual(unsettled(store).map((r) => r.hash), ["0x01", "0x02", "0x03"]);
   assert.ok(JSON.parse(store.getItem(KEPT)!).length < 3000);
   await noteEnd(store, "0x02", "0x98");

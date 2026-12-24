@@ -10,8 +10,8 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, unsettled, writeDown,
-  type Asked, type MoneyAction, type SentRecord,
+  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, unsettled, writeDown,
+  type Asked, type Ended, type MoneyAction, type SentRecord,
 } from "./money.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
@@ -56,23 +56,30 @@ async function attempt(asker: Asker, what: () => Promise<void> | void): Promise<
 }
 
 // ── What already left from here comes before anything else is said ─────────
-const outcome = (r: SentRecord): Promise<"sent" | "reverted" | "never_ran" | "unsure"> =>
+const outcome = (r: SentRecord): Promise<"sent" | Ended | "unsure"> =>
   settle(server, r, 5000).then((txHash) => { r.txHash = txHash; return "sent" as const; }, (err) => {
     const { code } = asFailure(err);
-    return code === "reverted" || code === "never_ran" ? code : "unsure";
+    if (!isEnded(code)) return "unsure";
+    return (r.ended = code);
   });
-const answerFor = ({ hash, txHash }: SentRecord): Answer => (txHash ? { type: "sent", txHash, userOpHash: hash } : { type: "unsure", userOpHash: hash });
+const answerFor = ({ hash, txHash, ended }: SentRecord): Answer =>
+  (txHash ? { type: "sent", txHash, userOpHash: hash } : ended ? { type: "failed", code: ended } : { type: "unsure", userOpHash: hash });
 
-/** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: the payment now asked for, when it is one of them. */
-async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord): Promise<void> {
+/** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: what already left for the request `id`. It isn't asked for again. */
+async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord, id?: string): Promise<void> {
   const open = unsettled(localStorage);
   if (open.length) busy(T.lookingBack);
-  const ends = asked?.txHash ? [] : await Promise.all(open.map(outcome));
+  const ends = asked?.txHash || asked?.ended ? [] : await Promise.all(open.map(outcome));
   const mine = open.findIndex((r) => r.hash === asked?.hash);
   const it = open[mine] ?? asked;
   if (it?.txHash) {
     finish(asker, answerFor(it), T.sentTitle, problem("already_sent"));
     return noteEnd(localStorage, it.hash, it.txHash);
+  }
+  // This very request, and it moved nothing. Only a new one can ask for it again.
+  if (it?.ended && it.id === id) {
+    finish(asker, answerFor(it), T.earlierTitle, problem(it.ended));
+    return noteEnd(localStorage, it.hash, it.ended);
   }
   if (ends[mine] === "unsure") return finish(asker, answerFor(it), T.unsureTitle, problem("unsure"));
   const next = () => attempt(asker, async () => {
@@ -83,7 +90,7 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
   show(T.earlierTitle, ...open.flatMap((r, i) => [p(T.earlier[ends[i]](formatUsdc(BigInt(r.amount)))), address(getAddress(r.recipient))]),
     button("earlier-next", T.next, next), asker.page !== null && cancel(asker));
   // Only now that the member can see it.
-  for (const [i, r] of open.entries()) if (ends[i] !== "unsure") await noteEnd(localStorage, r.hash, r.txHash);
+  for (const [i, r] of open.entries()) if (ends[i] !== "unsure") await noteEnd(localStorage, r.hash, r.txHash ?? r.ended!);
 }
 
 // ── The wallet this browser remembers: its address and public key, no secret ─
@@ -268,7 +275,7 @@ async function send(op: WireOperation, sent: Sent): Promise<void> {
     await submit(server, op, sent);
   } catch (err) {
     const f = afterSending(err);
-    throw new Failure(f.code === "unsure" ? "setup_unsure" : f.code === "reverted" || f.code === "never_ran" ? "setup_failed" : f.code, { cause: err });
+    throw new Failure(f.code === "unsure" ? "setup_unsure" : isEnded(f.code) ? "setup_failed" : f.code, { cause: err });
   }
 }
 
@@ -378,13 +385,13 @@ async function link(asker: Asker, wallet: Wallet, message: string, failed?: Fail
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
 
-/** `restart`: from the top, when another tab turns out to have sent this very payment. */
-async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, restart: () => Promise<void>): Promise<void> {
-  const again = () => money(asker, wallet, wanted, restart);
+/** `id`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
+async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, id: string | null, restart: () => Promise<void>): Promise<void> {
+  const again = () => money(asker, wallet, wanted, id, restart);
   const heading = wanted.kind === "pay" ? T.payTitle : T.sendTitle;
   const stop = (f: Failure, label: string = T.again) => {
     report(f);
-    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, restart)),
+    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, id, restart)),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
   };
   busy(T.gettingReady);
@@ -405,7 +412,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, restart:
         quote: () => readQuote(client, action),
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent))) throw new Failure("already_sent");
+          if (!(await writeDown(localStorage, action, sent, id))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText);
@@ -428,7 +435,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, restart:
         }
         const after = afterSending(raw);
         if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
-        void noteEnd(localStorage, out.hash, null).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
+        void noteEnd(localStorage, out.hash, isEnded(after.code) ? after.code : null).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
         return true;
       },
     });
@@ -472,7 +479,7 @@ function sendForm(wallet: Wallet, has: bigint): void {
     button("all", T.all, () => { amount.field.value = formatUsdc(has); }, { look: "plain" }),
     button("review", T.review, () => {
       const wanted: MoneyAction = { kind: "send", recipient: parseRecipient(to.field.value), amount: parseAmount(amount.field.value) };
-      const go = (): Promise<void> => lookBack(nobody, () => money(nobody, wallet, wanted, go));
+      const go = (): Promise<void> => lookBack(nobody, () => money(nobody, wallet, wanted, null, go));
       return go();
     }),
     button("cancel", T.cancel, home, { look: "quiet" }));
@@ -480,10 +487,10 @@ function sendForm(wallet: Wallet, has: bigint): void {
 
 // ── Start ──────────────────────────────────────────────────────────────────
 async function handle(request: Request, from: Asker): Promise<void> {
-  const before = () => (request.type === "pay" ? findSent(localStorage, request satisfies Asked) : undefined);
+  const before = () => (request.type === "pay" || request.type === "send" ? findSent(localStorage, request satisfies Asked) : undefined);
   const asker: Asker = {
     ...from,
-    // Another tab can send this very payment while it is open here. Then it is neither cancelled nor failed, whatever happened here.
+    // Another tab can send this very payment or send while it is open here. Then it is neither cancelled nor failed, whatever happened here.
     answer(a) {
       const it = a.type === "cancelled" || a.type === "failed" ? before() : undefined;
       from.answer(it ? answerFor(it) : a);
@@ -505,9 +512,9 @@ async function handle(request: Request, from: Asker): Promise<void> {
         }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          () => handle(request, from));
+          request.id, () => handle(request, from));
       });
-    }, asked);
+    }, asked, request.id);
   });
 }
 
@@ -520,7 +527,8 @@ try {
   document.querySelector("#test-banner")!.textContent = MAINNET_ON ? "" : T.testBanner;
   const posted = document.querySelector<HTMLMetaElement>("meta[name=ask]");
   const tab = posted && fromTab(posted.content);
-  if (posted) history.replaceState(null, "", "/"); // loading this page again doesn't ask again
+  // In most browsers loading this page again then opens the wallet itself. Safari's engine posts the same request again: see `before` in `handle`.
+  if (posted) history.replaceState(null, "", "/");
   if (tab) {
     named(tab.origin);
     void handle(tab.request, { page: tab.origin, live: false, answer: (a) => location.replace(tab.answerUrl(a)) });
