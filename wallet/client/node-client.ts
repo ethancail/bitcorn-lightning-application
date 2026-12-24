@@ -10,7 +10,8 @@ import { decode, encode, VERSION, type Answer, type Request } from "../src/conve
 type WithoutId<R> = R extends unknown ? Omit<R, "id"> : never;
 export type Ask = WithoutId<Request>;
 type Way = "window" | "tab";
-interface Pending { ask: Ask; id: string; way: Way; sending: boolean }
+/** `maybe`: it may have left, for all this page knows. */
+interface Pending { ask: Ask; id: string; way: Way; maybe: boolean }
 
 export interface Options {
   /** https://wallet.bitcornlightning.com, with no slash at the end. */
@@ -19,22 +20,25 @@ export interface Options {
   back: string;
   onAnswer(answer: Answer, ask: Ask): void;
   /**
-   * The member came back, or closed the window, with no answer. `maybeSent`: a payment may
-   * have left. Show it as unknown and check the chain; never as "not paid".
+   * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
+   * have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
    */
   onSilence(ask: Ask, maybeSent: boolean): void;
 }
 
 const KEY = "bitcorn-wallet-asked";
+const isMoney = (ask: Ask) => ask.type === "pay" || ask.type === "send";
 const isPhone = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 export function createWalletClient(o: Options) {
   let win: Window | null = null;
   let pending: Pending | null = null;
+  /** Asked before this page was loaded again. The window may still be open, and answer. */
+  let earlier: Pending | null = null;
   let nextWay: Way | null = null;
 
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-  const end = () => { pending = null; };
+  const end = () => { pending = null; sessionStorage.removeItem(KEY); };
 
   /** Call it straight from a tap: browsers block a window opened later than that. */
   function ask(what: Ask, way: Way = nextWay ?? (isPhone() ? "tab" : "window")): void {
@@ -45,15 +49,27 @@ export function createWalletClient(o: Options) {
     }
     nextWay = null;
     const id = newId();
+    const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
     if (way === "window") {
       if (win && !win.closed) win.focus();
       else win = window.open(`${o.walletOrigin}/`, "bitcorn-wallet", "popup,width=460,height=760");
       if (!win) return ask(what, "tab");
-      pending = { ask: what, id, way, sending: false };
-      return knock(pending, win);
+      sessionStorage.setItem(KEY, JSON.stringify(mine));
+      pending = mine;
+      return knock(mine, win);
     }
-    sessionStorage.setItem(KEY, JSON.stringify({ ask: what, id, way, sending: false } satisfies Pending));
-    location.assign(`${o.walletOrigin}/#ask=${encode({ v: VERSION, id, back: o.back, ...what })}`);
+    sessionStorage.setItem(KEY, JSON.stringify(mine));
+    // A form, because browsers put this page's own name on one, and nobody else can (see fromTab in conversation.ts).
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = `${o.walletOrigin}/`;
+    const field = document.createElement("input");
+    field.type = "hidden";
+    field.name = "ask";
+    field.value = encode({ v: VERSION, id, back: o.back, ...what });
+    form.append(field);
+    document.body.append(form);
+    form.submit();
   }
 
   /** Say hello until the window has loaded and says it is ready, and notice if it is closed. */
@@ -63,7 +79,7 @@ export function createWalletClient(o: Options) {
       if (w.closed) {
         clearInterval(timer);
         end();
-        return o.onSilence(mine.ask, mine.sending);
+        return o.onSilence(mine.ask, mine.maybe);
       }
       if (!greeted) w.postMessage({ v: VERSION, type: "hello" }, o.walletOrigin);
     }, 300);
@@ -77,38 +93,37 @@ export function createWalletClient(o: Options) {
   let ready: () => void = () => {};
 
   addEventListener("message", (e: MessageEvent) => {
-    if (e.origin !== o.walletOrigin || e.source !== win || e.data?.v !== VERSION) return;
-    if (e.data.type === "ready") return ready();
-    if (!pending || e.data.id !== pending.id) return;
+    if (e.origin !== o.walletOrigin || e.data?.v !== VERSION) return;
+    if (e.data.type === "ready") return void (e.source === win && ready());
+    const mine = [pending, earlier].find((x) => x?.id === e.data.id);
+    if (!mine) return;
     const { v: _, id: __, ...answer } = e.data;
-    if (answer.type === "sending") pending.sending = true;
-    const { ask: asked } = pending;
-    if (answer.type !== "sending") end();
-    o.onAnswer(answer as Answer, asked);
+    if (answer.type === "unsent") return void (mine.maybe = false);
+    if (answer.type === "sending") mine.maybe = true;
+    else if (mine === pending) end();
+    else earlier = null;
+    o.onAnswer(answer as Answer, mine.ask);
   });
 
   /**
-   * Call once, first thing when the page has loaded: picks up a same-tab trip that came back. The first time back the wallet only
-   * asks whether this page really sent the member. If it did, this goes straight on to the wallet, before the member does anything.
+   * Call once, when the page has loaded: picks up a same-tab trip that came back, and what was asked of a window before this
+   * page was loaded again.
    */
   function resume(): void {
+    if (pending) return; // shown again as it was left: nothing was lost
     const kept = sessionStorage.getItem(KEY);
     sessionStorage.removeItem(KEY);
     const mine = kept ? (JSON.parse(kept) as Pending) : null;
-    const back = location.hash.startsWith("#wallet=") ? (decode(location.hash.slice(8)) as { v?: string; id?: string; type?: string; code?: unknown } | null) : null;
+    const back = location.hash.startsWith("#wallet=") ? (decode(location.hash.slice(8)) as { v?: string; id?: string } | null) : null;
     if (location.hash.startsWith("#wallet=")) history.replaceState(null, "", location.pathname + location.search);
     if (!mine) return; // nobody here asked: whatever the address says is ignored
     if (back?.v === VERSION && back.id === mine.id) {
-      if (back.type === "confirm") {
-        sessionStorage.setItem(KEY, kept!);
-        // What was asked comes from this page's own memory, never from the address it was opened with.
-        return location.replace(`${o.walletOrigin}/#ask=${encode({ v: VERSION, id: mine.id, back: o.back, code: back.code, ...mine.ask })}`);
-      }
       const { v: _, id: __, ...answer } = back;
       return o.onAnswer(answer as Answer, mine.ask);
     }
-    nextWay = "window";
-    o.onSilence(mine.ask, mine.ask.type === "pay" || mine.ask.type === "send");
+    if (mine.way === "tab") nextWay = "window";
+    else earlier = mine;
+    o.onSilence(mine.ask, isMoney(mine.ask));
   }
   // Coming back with the browser's Back button can show the page as it was left, without loading it again.
   addEventListener("pageshow", (e) => { if (e.persisted) resume(); });

@@ -2,10 +2,14 @@
 // catches: BitCorn paying for something it shouldn't, more than its limits, or the sponsor's address getting out
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { encodeAbiParameters, pad, toHex, type Address, type Hex } from "viem";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { encodeAbiParameters, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
+import { decode, encode, fromTab, VERSION } from "../src/conversation.ts";
 import { LIMITS } from "../server/limits.ts";
 import { readSdnFile, screen, MAX_AGE_MS } from "../server/sanctions-list.ts";
 import { isSponsorFor } from "../server/upstream.ts";
@@ -23,27 +27,35 @@ let gas = 100_000;
 let baseFee = 5_000_000;
 let say: ((method: string) => unknown) | null = null;
 let nonce = 0;
+/** For wallets whose nonce isn't everyone's. */
+const nonces = new Map<string, number>();
+/** How many keys a wallet has ever had, and every question the Base node was asked. */
+let keysEver = 1;
+let chainAsked: string[] = [];
 let code: Hex = WALLET_CODE;
 let contract: Address = WALLET_CONTRACT;
 /** The network's newest block, a block a second, and the operations that ran: in which block, and whether it worked. */
 const START = 1_000_000;
 let head = START;
-const ran = new Map<string, { at: number; success: boolean; cost: number }>();
-const block = (n: number) => ({ number: toHex(n), timestamp: toHex(1_800_000_000 + n - START), baseFeePerGas: toHex(baseFee) });
+/** When that first block was made, in seconds. */
+let began = 1_800_000_000;
+const ran = new Map<string, { at: number; success: boolean; cost: number; nonce?: number; sender?: Address }>();
+const block = (n: number) => ({ number: toHex(n), timestamp: toHex(began + n - START), baseFeePerGas: toHex(baseFee) });
 const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
   if (Number(toBlock) - Number(fromBlock) >= 200 || Number(toBlock) > head) throw new RpcError(-32614, "eth_getLogs is limited to a 200 range"); // as Base's public node says
-  const it = ran.get(topics[1]);
-  if (!it || it.at < Number(fromBlock) || it.at > Number(toBlock)) return [];
-  const data = encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [0n, it.success, BigInt(it.cost), 1n]);
-  return [{ transactionHash: `0x${"22".repeat(32)}`, topics: [...topics.slice(0, 3), pad(PAYMASTER)], data }];
+  return [...ran].filter(([hash, it]) => (topics[1] ? topics[1] === hash : pad(it.sender ?? "0x").toLowerCase() === topics[2].toLowerCase()) && it.at >= Number(fromBlock) && it.at <= Number(toBlock)).map(([hash, it]) => ({
+    transactionHash: `0x${"22".repeat(32)}`, topics: [topics[0], hash, topics[2], pad(PAYMASTER)],
+    data: encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [BigInt(it.nonce ?? 0), it.success, BigInt(it.cost), 1n]),
+  }));
 };
 
-before(async () => {
-  worker = await startWorker({
+const NEXT_OWNER = toFunctionSelector("function nextOwnerIndex()");
+const called = ({ data }: { data: Hex }) => toHex(data.startsWith(NEXT_OWNER) ? keysEver : nonces.get(`0x${data.slice(34, 74)}`) ?? nonce, { size: 32 });
+const outside: Parameters<typeof startWorker>[0] = {
     listed: [LISTED],
-    chain: async (method, params) => ({
+    chain: async (method, params) => (chainAsked.push(method), {
       eth_getBlockByNumber: () => block(params[0] === "latest" ? head : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
-      eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => toHex(nonce, { size: 32 }), eth_getLogs: () => events(params[0]),
+      eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => called(params[0]), eth_getLogs: () => events(params[0]),
     } as Record<string, () => unknown>)[method]?.(),
     sponsor: async (method) => {
       asked.push(method);
@@ -53,8 +65,8 @@ before(async () => {
       if (method === "eth_sendUserOperation") return `0x${"11".repeat(32)}`;
       return { paymasterAndData: PAYMASTER };
     },
-  });
-});
+};
+before(async () => { worker = await startWorker(outside); });
 after(() => worker.stop());
 
 let next = 0;
@@ -64,8 +76,8 @@ const operation = (action: Action, self: Address) => ({ ...build(action, self), 
 const making = (s = starter()) => operation({ kind: "create", starter: s, passkey: KEY, backup: null }, walletAddress(s));
 const sending = (from: Address, to: Address = BOB) => operation({ kind: "send", recipient: to, amount: 1n }, from);
 
-async function post(path: string, body: unknown, { ip = "203.0.113.1", origin = ORIGIN } = {}) {
-  const r = await worker.mf.dispatchFetch(`${ORIGIN}${path}`, { method: "POST", headers: { origin, "cf-connecting-ip": ip }, body: JSON.stringify(body) });
+async function post(path: string, body: unknown, { ip = "1.0.113.1", origin = ORIGIN, at = worker } = {}) {
+  const r = await at.mf.dispatchFetch(`${ORIGIN}${path}`, { method: "POST", headers: { origin, "cf-connecting-ip": ip }, body: JSON.stringify(body) });
   const text = await r.text();
   assert.ok(!text.includes(SPONSOR_KEY) && !text.includes("sponsor.test"), "the sponsor's address got out");
   return { status: r.status as number, body: JSON.parse(text) };
@@ -73,12 +85,13 @@ async function post(path: string, body: unknown, { ip = "203.0.113.1", origin = 
 const outcome = async (...args: Parameters<typeof post>) => { const { body } = await post(...args); return body.error ?? "paid"; };
 
 test("pays for a wallet's five actions, and asks Coinbase about nothing else", async () => {
-  const from = walletAddress(starter());
+  const first = starter();
+  const from = walletAddress(first);
   for (const op of [
     making(), sending(from),
     operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"00".repeat(32)}` }, from),
     operation({ kind: "recover", passkey: KEY, removed: [] }, from),
-  ]) assert.equal(await outcome("/sponsor/prepare", op, { ip: "203.0.113.2" }), "paid");
+  ]) assert.equal(await outcome("/sponsor/prepare", op, { ip: "2.0.113.1" }), "paid");
   // Any other contract could take our call and burn gas with it.
   code = "0x6001";
   assert.equal(await outcome("/sponsor/prepare", sending(from)), "not_allowed");
@@ -86,6 +99,12 @@ test("pays for a wallet's five actions, and asks Coinbase about nothing else", a
   contract = BOB;
   assert.equal(await outcome("/sponsor/prepare", sending(from)), "not_allowed");
   contract = WALLET_CONTRACT;
+  // Finishing takes the starting key off. Where other keys were ever added, that key can be a member's recovery words.
+  const finishing = operation({ kind: "finish", starter: first, passkey: KEY, backup: `0x${"bb".repeat(64)}` }, from);
+  keysEver = 2;
+  assert.equal(await outcome("/sponsor/prepare", finishing), "not_allowed");
+  keysEver = 1;
+  assert.equal(await outcome("/sponsor/prepare", finishing), "paid");
   asked = [];
   const op = sending(from);
   for (const bad of [{ ...op, callData: `${op.callData}00` }, { ...op, initCode: making().initCode }]) assert.equal(await outcome("/sponsor/prepare", bad), "not_allowed");
@@ -95,16 +114,24 @@ test("pays for a wallet's five actions, and asks Coinbase about nothing else", a
 });
 
 test("sends on only an operation it agreed to pay for, exactly as agreed", async () => {
-  const { body: { op } } = await post("/sponsor/prepare", making(), { ip: "203.0.113.3" });
+  const { body: { op } } = await post("/sponsor/prepare", making(), { ip: "3.0.113.1" });
   assert.match((await post("/sponsor/send", { ...op, signature: "0x1234" })).body.hash, /^0x[0-9a-f]{64}$/);
   assert.equal(await outcome("/sponsor/send", { ...op, callGasLimit: "0xffffff", signature: "0x1234" }), "not_allowed");
+  // The wallet was pointed at another contract after we agreed: the same bytes would now do something else.
+  const { body: { op: later } } = await post("/sponsor/prepare", sending(walletAddress(starter())), { ip: "3.1.113.1" });
+  contract = BOB;
+  asked = [];
+  assert.equal(await outcome("/sponsor/send", { ...later, signature: "0x1234" }), "not_allowed");
+  assert.deepEqual(asked, []);
+  contract = WALLET_CONTRACT;
+  assert.equal(await outcome("/sponsor/send", { ...later, signature: "0x1234" }), "paid");
 });
 
 test("only a no about the operation itself counts as not sent; anything else is not known", async () => {
-  const { body: { op } } = await post("/sponsor/prepare", making(), { ip: "203.0.113.40" });
   const answers = async (error: Error) => {
+    const { body: { op } } = await post("/sponsor/prepare", making(), { ip: `${++next % 200}.7.113.1` });
     say = (m) => { if (m === "eth_sendUserOperation") throw error; };
-    const said = await outcome("/sponsor/send", { ...op, signature: "0x1234" }, { ip: "203.0.113.40" });
+    const said = await outcome("/sponsor/send", { ...op, signature: "0x1234" }, { ip: "40.0.113.1" });
     say = null;
     return said;
   };
@@ -137,16 +164,26 @@ test("what became of an operation comes from the network's record, however old, 
   head = START + 30 * 86_400;
   assert.deepEqual([await ask(1), await ask(2), await ask(2, { until: 0 })], ["done", "never", "waiting"]);
   assert.deepEqual(asked, []);
+  // However much there is to search, one question is a few calls. Asking again goes on from where that one stopped, and gets there.
+  ran.set(hash(3), { at: START + 900, success: true, cost: 1 });
+  let said = { state: "waiting", block: toHex(START) };
+  let questions = 0;
+  for (; said.state === "waiting" && questions < 10; questions++) {
+    chainAsked = [];
+    said = (await post("/sponsor/status", { hash: hash(3), sender: BOB, nonce: "0x5", block: said.block, until: 0 })).body;
+    assert.ok(chainAsked.length <= 4, chainAsked.join());
+  }
+  assert.deepEqual([said.state, questions], ["done", 5]);
   head = START;
   nonce = 0;
 });
 
 test("two requests at once can't both take the last new-wallet place from one connection", async () => {
-  const from = { ip: "203.0.113.4" };
+  const from = { ip: "4.0.113.1" };
   const all = await Promise.all(Array.from({ length: LIMITS.perSource[0].newWallets + 3 }, () => outcome("/sponsor/prepare", making(), from)));
   assert.equal(all.filter((x) => x === "paid").length, LIMITS.perSource[0].newWallets);
   assert.equal(all.filter((x) => x === "limit_new_wallets").length, 3);
-  assert.equal(await outcome("/sponsor/prepare", making(), { ip: "203.0.113.5" }), "paid"); // someone else still can
+  assert.equal(await outcome("/sponsor/prepare", making(), { ip: "5.0.113.1" }), "paid"); // someone else still can
 });
 
 const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY, removed: [] }, from);
@@ -154,33 +191,45 @@ const recovering = (from: Address) => operation({ kind: "recover", passkey: KEY,
 test("one wallet can't go past its own day, and keeps places for a recovery", async () => {
   const from = walletAddress(starter());
   const all: string[] = [];
-  for (nonce = 0; nonce <= LIMITS.perWallet.move; nonce++) all.push(await outcome("/sponsor/prepare", sending(from), { ip: `203.0.113.${100 + (nonce % 4)}` }));
+  for (nonce = 0; nonce <= LIMITS.perWallet.move; nonce++) all.push(await outcome("/sponsor/prepare", sending(from), { ip: `${100 + (nonce % 4)}.0.113.1` }));
   assert.deepEqual(all, [...Array(LIMITS.perWallet.move).fill("paid"), "limit_wallet"]);
-  assert.equal(await outcome("/sponsor/prepare", recovering(from), { ip: "203.0.113.6" }), "paid");
+  assert.equal(await outcome("/sponsor/prepare", recovering(from), { ip: "6.0.113.1" }), "paid");
   nonce = 0;
 });
 
 test("a stranger asking about your wallet can't use up your day", async () => {
   // What a stranger can't do is move your nonce: only your key does.
   const victim = walletAddress(starter());
-  for (let i = 0; i < LIMITS.perWallet.recover + 2; i++) assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.20" }), "paid");
-  assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "203.0.113.21" }), "paid");
+  for (let i = 0; i < LIMITS.perWallet.recover + 2; i++) assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: `${50 + (i % 4)}.9.113.1` }), "paid");
+  assert.equal(await outcome("/sponsor/prepare", recovering(victim), { ip: "21.0.113.1" }), "paid");
 });
 
-test("one connection can't ask without end, or hold more than its share of a pot", async () => {
-  const from = { ip: "203.0.113.22" };
+// catches: a stranger behind a shared address keeping its other members from getting back in, or from sending what was agreed
+test("one connection can't ask without end, or hold more than its share; its neighbours can still recover and send", async (t) => {
+  const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+  let at = await startWorker(outside, { keep });
+  t.after(async () => { await at.stop(); rmSync(keep, { recursive: true }); });
+  const from = { ip: "22.0.113.1", at };
   const op = sending(walletAddress(starter()));
-  const { body } = await post("/sponsor/prepare", op, from);
+  const { body: agreed } = await post("/sponsor/prepare", op, from);
   asked = [];
-  const most = LIMITS.perSource[0].calls;
-  const all = await Promise.all(Array.from({ length: Math.floor(most / 3) + 2 }, () => outcome("/sponsor/prepare", op, from)));
-  while ((await outcome("/sponsor/send", { ...body.op, signature: "0x1234" }, from)) !== "limit_source") all.push("sent");
-  assert.ok(all.includes("limit_source") && all.includes("sent"));
-  assert.equal(asked.length, most - 3); // every call to Coinbase was counted, and what was refused made none
+  const most = Math.floor(LIMITS.perSource[0].calls / 3);
+  const all = await Promise.all(Array.from({ length: most + 2 }, () => outcome("/sponsor/prepare", op, from)));
+  assert.deepEqual([all.filter((x) => x === "paid").length, all.filter((x) => x === "limit_source").length], [most - 1, 3]);
+  assert.equal(asked.length, (most - 1) * 3); // every call to Coinbase was counted, and what was refused made none
+  // The neighbour with an offer in hand, and the one who lost a phone.
+  const sends: string[] = [];
+  for (let i = 0; i <= LIMITS.sendsPerOperation; i++) sends.push(await outcome("/sponsor/send", { ...agreed.op, signature: "0x1234" }, from));
+  assert.deepEqual(sends, [...Array(LIMITS.sendsPerOperation).fill("paid"), "send_unsure"]);
+  assert.equal(await outcome("/sponsor/prepare", recovering(walletAddress(starter())), from), "paid");
+  // And within the hour it is over for the rest too.
+  await at.stop();
+  at = await startWorker(outside, { keep, ahead: 60 * 60 * 1000 });
+  assert.equal(await outcome("/sponsor/prepare", op, { ...from, at }), "paid");
   baseFee = 5_000_000 * 10; // a dearer day: a few fill the share
   gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.4);
   const others: string[] = [];
-  for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) others.push(await outcome("/sponsor/prepare", recovering(walletAddress(starter())), { ip: "203.0.113.23" }));
+  for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) others.push(await outcome("/sponsor/prepare", recovering(walletAddress(starter())), { ip: "23.0.113.1" }));
   assert.deepEqual([others[0], others.at(-1)], ["paid", "limit_source"]);
   baseFee = 5_000_000;
   gas = 100_000;
@@ -192,23 +241,23 @@ test("everyone together can't go past the day's total, and one pot can't empty a
   gas = Math.floor(gas * 0.8);
   baseFee = 5_000_000 * 10; // a dearer day, so it takes tens of wallets and not hundreds
   const all: string[] = [];
-  while (all.at(-1) !== "limit_total" && all.length < 60) all.push(await outcome("/sponsor/prepare", making(), { ip: `198.51.100.${all.length}` }));
+  while (all.at(-1) !== "limit_total" && all.length < 60) all.push(await outcome("/sponsor/prepare", making(), { ip: `${10 + all.length}.51.100.1` }));
   const each = Math.ceil(gas * 5 * 0.122);
   const taken = all.filter((x) => x === "paid").length;
   assert.equal(all.at(-1), "limit_total");
   assert.ok(taken > 0 && taken * each <= LIMITS.total.create, `${taken} at ${each}`);
-  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.200" }), "paid");
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "200.51.100.1" }), "paid");
   baseFee *= 10;
-  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.201" }), "network_busy");
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "201.51.100.1" }), "network_busy");
   baseFee = 5_000_000;
   gas *= 2;
-  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.202" }), "sponsor_refused");
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "202.51.100.1" }), "sponsor_refused");
   gas = 100_000;
 });
 
 test("a clear no doesn't free a place that another request is still using", async () => {
   // Two at once about the same new wallet: one is refused, the other agreed. The agreed one must still be counted.
-  const from = { ip: "203.0.113.30" };
+  const from = { ip: "30.0.113.1" };
   let n = 0;
   say = (m) => { if (m === "pm_getPaymasterData" && n++ === 0) throw new RpcError(-32001, "no"); };
   for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) {
@@ -222,7 +271,7 @@ test("a clear no doesn't free a place that another request is still using", asyn
 });
 
 test("a clear no from Coinbase gives the place back; silence doesn't", async () => {
-  const from = { ip: "203.0.113.7" };
+  const from = { ip: "7.0.113.1" };
   const tries = LIMITS.perSource[0].newWallets + 1;
   say = (m) => { if (m === "pm_getPaymasterData") throw new RpcError(-32001, "called address not in allowlist"); };
   for (let i = 0; i < tries; i++) assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), from), "sponsor_refused");
@@ -234,9 +283,9 @@ test("a clear no from Coinbase gives the place back; silence doesn't", async () 
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {
   say = (m) => { if (m === "pm_getPaymasterStubData") throw new RpcError(-32001, `bad key ${SPONSOR_KEY}`); };
-  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "203.0.113.8" });
+  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "8.0.113.1" });
   say = (m) => { if (m === "pm_getPaymasterStubData") throw new RpcError(-32001, "gas policy says no"); };
-  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "203.0.113.8" });
+  await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "8.0.113.1" });
   say = null;
   await new Promise((r) => setTimeout(r, 200));
   const log = worker.logs.join("");
@@ -246,7 +295,7 @@ test("the sponsor's address stays out of the log, even when Coinbase repeats it"
 
 test("nobody on the sanctions list is paid for, sending or receiving", async () => {
   const from = walletAddress(starter());
-  const via = { ip: "203.0.113.9" };
+  const via = { ip: "9.0.113.1" };
   assert.equal(await outcome("/sponsor/prepare", sending(from, LISTED), via), "recipient_listed");
   assert.equal(await outcome("/sponsor/prepare", sending(LISTED), via), "own_wallet_listed");
   assert.equal(await outcome("/sponsor/prepare", sending(from), via), "paid");
@@ -284,85 +333,107 @@ test("the page is served with rules that keep everything but itself out", async 
   for (const rule of ["default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(csp.includes(rule), rule);
 });
 
-const ledger = async () => { const all = await worker.mf.getDurableObjectNamespace("LEDGER"); return all.get(all.idFromName("everyone")); };
+const ledger = async (at = worker) => { const all = await at.mf.getDurableObjectNamespace("LEDGER"); return all.get(all.idFromName("everyone")); };
 
-// catches: one person with a free block of IPv6 addresses taking a whole pot, so nobody else can pay, join or recover
-test("one IPv6 block can't empty a pot, however many connections it is cut into", async () => {
+// catches: one person with a block of neighbouring addresses taking a whole pot, so nobody else can pay, join or recover
+test("one block of addresses can't empty a pot, however many connections it is cut into", async () => {
   baseFee = 5_000_000 * 10;
   gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.8);
-  const said: string[] = [];
-  for (let i = 0; i < 16; i++) said.push(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: `2001:db8:1:${(i * 0x100).toString(16)}::1` }));
   const each = Math.ceil(gas * 5 * 0.122);
-  const [, block48, block32] = LIMITS.perSource;
-  assert.ok(said.filter((x) => x === "paid").length <= Math.min(block48.newWallets, (LIMITS.total.move * block48.share) / each));
-  assert.notEqual(said.at(-1), "paid");
-  // The /48 next to it still can, and so can everyone else.
-  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "2001:db8:2::1" }), "paid");
-  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "198.51.100.210" }), "paid");
+  const [, block, around] = LIMITS.perSource;
+  for (const [address, nextDoor] of [[(i: number) => `2001:db8:1:${(i * 0x100).toString(16)}::1`, "2001:db8:2::1"], [(i: number) => `203.0.113.${1 + i}`, "203.0.114.1"]] as const) {
+    const said: string[] = [];
+    for (let i = 0; i < 16; i++) said.push(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: address(i) }));
+    assert.ok(said.filter((x) => x === "paid").length <= Math.min(block.newWallets, (LIMITS.total.move * block.share) / each), address(0));
+    assert.notEqual(said.at(-1), "paid");
+    // The block next to it still can, and so can everyone else.
+    assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: nextDoor }), "paid");
+  }
+  assert.equal(await outcome("/sponsor/prepare", sending(walletAddress(starter())), { ip: "210.51.100.1" }), "paid");
   baseFee = 5_000_000;
   gas = 100_000;
-  // The same for the /32 around them, and for calls.
+  // The same for the wider block around them, and for calls.
   const book = await ledger();
   const from = (n: number) => [`a${n}`, `b${n}`, "c"];
   let calls = 0;
   for (let i = 0; i < 20; i++) if (await book.use(from(i), "calls", LIMITS.perSource[0].calls)) calls += LIMITS.perSource[0].calls;
-  assert.equal(calls, block32.calls);
+  assert.equal(calls, around.calls);
 });
 
-// catches: a pot kept full by people who only ask; and one given back though the money can still be, or was, spent
-test("a place nobody used is given back once the sponsor's yes has ended, and only then", async () => {
-  const book = await ledger();
+// catches: a pot kept full by people who only ask, however they stuff the book; a place given back though its money can still be, or was, spent;
+// and a way round the new-wallet limit, by letting one of a wallet's places run out
+test("a place nobody used comes back by itself once the sponsor's yes has ended, and only then", async (t) => {
+  const own = await startWorker(outside); // a book of its own
+  t.after(() => own.stop());
+  const book = await ledger(own);
   let n = 0;
-  const hashes: Hex[] = [];
-  const fillOne = async (until: number, gwei = LIMITS.perOperation) => {
-    n++;
-    const r = await book.claim({ wallet: walletAddress(starter()), nonce: 0, purpose: "recover", source: [`x${n}`, `y${n}`, `z${n}`], gwei });
-    if (!("id" in r)) return false;
-    hashes.push(toHex(n, { size: 32 }));
-    await book.agreed(r.id, { hash: hashes.at(-1), block: toHex(START), until });
-    return true;
+  const now = () => Math.floor(Date.now() / 1000);
+  const yes = async (wallet: Address, purpose: string, until: number, { yeses = 1, gwei = LIMITS.perOperation, source = [`x${++n}`, `y${n}`, `z${n}`] } = {}) => {
+    const hashes: Hex[] = [];
+    for (let i = 0; i < yeses; i++) {
+      const r = await book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, source, gwei });
+      if (!("id" in r)) return r.refused as string;
+      hashes.push(toHex(++next, { size: 32 }));
+      await book.agreed(r.id, { hash: hashes[i], block: toHex(START), until });
+    }
+    return hashes;
   };
-  const fill = async (until: number) => { for (const gwei of [LIMITS.perOperation, 50_000]) while (await fillOne(until, gwei)); };
-  const honest = () => outcome("/sponsor/prepare", recovering(walletAddress(starter())), { ip: `198.51.101.${++n}` });
-  const now = Math.floor(Date.now() / 1000);
-  baseFee = 5_000_000 * 10; // so that the honest one needs nearly a whole place
-  gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.8);
-  await fill(now - 61);
-  assert.equal(await honest(), "paid"); // over, and the chain says none of them ran
-  // One that is still good may yet run, and one just over may be running.
-  for (const until of [now + 120, now - 5]) await fillOne(until);
-  assert.deepEqual(await book.ended(["", "", ""]), []);
-  // Over, and the wallets' nonces have moved. If what ran there was something else, as in any wallet in daily use, the place is free.
-  await fill(now - 61);
-  nonce = 1;
-  assert.equal(await honest(), "paid");
-  // If it was what we agreed to, perhaps sent through another bundler, it was paid for, and counts.
-  await book.neverRan(hashes.splice(0));
-  await fill(now - 61);
-  for (const hash of hashes) ran.set(hash, { at: START, success: true, cost: LIMITS.perOperation * 1e9 });
-  assert.equal(await honest(), "limit_total");
-  nonce = 0;
-  baseFee = 5_000_000;
-  gas = 100_000;
-});
+  const fill = async (purpose: string, until: number) => {
+    const all: { wallet: Address; hash: Hex }[] = [];
+    for (;;) {
+      const wallet = walletAddress(starter());
+      const hashes = await yes(wallet, purpose, until);
+      if (typeof hashes === "string") return all;
+      all.push({ wallet, hash: hashes[0] });
+    }
+  };
+  /** How many whole places a pot has left. */
+  const room = async (purpose: string) => {
+    const taken: number[] = [];
+    for (;;) {
+      const r = await book.claim({ wallet: walletAddress(starter()).toLowerCase(), nonce: 0, purpose, source: [`r${++n}`, `r${n}`, `r${n}`], gwei: LIMITS.perOperation });
+      if (!("id" in r)) break;
+      taken.push(r.id);
+    }
+    for (const id of taken) await book.release(id);
+    return taken.length;
+  };
+  [began, head] = [now() - 1000, START + 1000]; // the network's newest block is now
 
-// catches: a way round the new-wallet limit, by letting one of a wallet's places run out
-test("giving a place back doesn't forget a wallet that holds another", async () => {
-  const book = await ledger();
-  const source = ["q0", "q1", "q2"];
-  const until = Math.floor(Date.now() / 1000) - 61;
-  const take = async (wallet: string, purpose: string, hash: Hex) => {
-    const r = await book.claim({ wallet, nonce: 0, purpose, source, gwei: 1 });
-    if ("id" in r) await book.agreed(r.id, { hash, block: toHex(START), until });
-    return r.refused ?? "taken";
-  };
-  const wallets = Array.from({ length: LIMITS.perSource[0].newWallets }, () => walletAddress(starter()));
-  const hash = (i: number, what: string) => `${what}-${i}` as Hex;
-  for (const [i, w] of wallets.entries()) for (const purpose of ["move", "recover"]) assert.equal(await take(w, purpose, hash(i, purpose)), "taken");
-  await book.neverRan(wallets.map((_, i) => hash(i, "move")));
-  assert.equal(await take(walletAddress(starter()), "move", "0xa"), "limit_new_wallets");
-  await book.neverRan(wallets.map((_, i) => hash(i, "recover")));
-  assert.equal(await take(walletAddress(starter()), "move", "0xb"), "taken");
+  // One wallet asked about 60 times, whose nonce then moved, and one in another pot, both there first. The pot is full behind them. Nobody asks again.
+  for (const purpose of ["recover", "create"]) {
+    const wallet = walletAddress(starter());
+    await yes(wallet, purpose, now() - 100, { yeses: 60 });
+    nonces.set(wallet.toLowerCase(), 1);
+    ran.set(toHex(++next, { size: 32 }), { at: START + 300, success: true, cost: 1, nonce: 0, sender: wallet }); // something else ran there
+  }
+  await fill("recover", now() - 61);
+  // What we agreed to did run, perhaps through another bundler: it was paid for, and counts.
+  for (const { wallet, hash } of await fill("create", now() - 61)) {
+    nonces.set(wallet.toLowerCase(), 1);
+    ran.set(hash, { at: START + 500, success: true, cost: LIMITS.perOperation * 1e9, nonce: 0, sender: wallet });
+  }
+  // Still good, and only just over: either may yet run.
+  const good = await fill("move", now() + 120);
+  assert.ok(good.length > 0);
+  const source = (x: string) => ({ source: [x, x, x], gwei: 1 });
+  for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) {
+    const wallet = walletAddress(starter());
+    await yes(wallet, "recover", now() - 61, source("q"));
+  }
+  await new Promise((r) => setTimeout(r, 8000));
+  // All of the first pot; of the second, only the place where something else ran; none of the third.
+  assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation, 1, 0]);
+  assert.equal(typeof await yes(walletAddress(starter()), "recover", now() + 120, source("q")), "object"); // the wallets only met there are forgotten
+  // A wallet that holds another place is not, when one of its places runs out.
+  for (let i = 0; i < LIMITS.perSource[0].newWallets; i++) {
+    const wallet = walletAddress(starter());
+    await yes(wallet, "recover", now() - 61, source("p"));
+    await yes(wallet, "recover", now() + 120, source("p"));
+  }
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(await yes(walletAddress(starter()), "recover", now(), source("p")), "limit_new_wallets");
+  [began, head] = [1_800_000_000, START];
 });
 
 // catches: the page, and the request for the 12 words on it, being served to someone who can read or change it on the way
@@ -373,4 +444,19 @@ test("plain HTTP is never answered with the page: it is sent to HTTPS", async ()
   const secure = await get(`${ORIGIN}/`);
   assert.equal(secure.status, 200);
   assert.match(secure.headers.get("strict-transport-security"), /^max-age=63072000; includeSubDomains; preload$/);
+});
+
+// catches: a request shown in a private page's name though that page didn't post it, or markup getting onto the page with it
+test("a page that asks in the same tab is the one the browser names, and nothing it posts is more than data", async () => {
+  const ask = (origin: string | null, body: string) => worker.mf.dispatchFetch(`${ORIGIN}/`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body });
+  const read = async (r: Response) => /<meta name="ask" content="([\w-]*)">/.exec(await r.text())![1];
+  const node = "http://192.168.1.20:3200";
+  const good = encode({ v: VERSION, type: "open", id: "a", back: "/stablecoin" });
+  const r = await ask(node, `ask=${good}`);
+  assert.match(r.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.equal(fromTab(await read(r))?.origin, node);
+  // Passed on by another site, the browser names nobody; and nobody is what is shown.
+  for (const origin of ["null", null, "https://evil.example"]) assert.equal(fromTab(await read(await ask(origin, `ask=${good}`))), null);
+  const nasty = '"><script>alert(1)</script>';
+  assert.deepEqual(decode(await read(await ask(node, `ask=${encodeURIComponent(nasty)}`))), { origin: node, ask: nasty });
 });

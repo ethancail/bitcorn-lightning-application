@@ -1,11 +1,12 @@
 // The server behind the wallet window: the page's own files with strict headers, a
 // read-only way to the chain, and the sponsor relay. The page talks to nothing else.
 import { isAddress, isHex, size, toFunctionSelector } from "viem";
-import { NETWORK, routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
+import { routerAbi, usdcAbi, walletAbi } from "../src/config.ts";
+import { withAsk } from "../src/conversation.ts";
 import { No, prepare, send, status, type Services } from "./relay.ts";
 import type { Ledger, Source } from "./ledger.ts";
 import type { Sanctions } from "./sanctions.ts";
-import { isSponsorFor, rpc, Unreachable, UpstreamError } from "./upstream.ts";
+import { baseNode, isSponsorFor, Unreachable, UpstreamError } from "./upstream.ts";
 
 export { Ledger } from "./ledger.ts";
 export { Sanctions } from "./sanctions.ts";
@@ -57,9 +58,9 @@ async function chainRead(body: unknown, chain: Services["chain"]): Promise<unkno
   throw new No(403, "not_allowed");
 }
 
-/** Where a request comes from, three times, each wider: an IPv4 address stays itself; IPv6 is the /56 a home line is given, its /48 and its /32. */
+/** Where a request comes from, three times, each wider: an IPv4 address, its /24 and its /16; or the IPv6 /56 a home line is given, its /48 and its /32. */
 export function sourceOf(ip: string): Source {
-  if (!ip.includes(":")) return [ip, ip, ip];
+  if (!ip.includes(":")) return [ip, `${ip.split(".").slice(0, 3).join(".")}.0/24`, `${ip.split(".").slice(0, 2).join(".")}.0.0/16`];
   const [head, tail = ""] = ip.split("::");
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
@@ -70,7 +71,7 @@ export function sourceOf(ip: string): Source {
 }
 
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
-  const chain: Services["chain"] = (method, params) => rpc(env.RPC_URL || NETWORK.publicRpc, method, params);
+  const chain = baseNode(env);
   if (path === "/rpc") return chainRead(body, chain);
   const sponsorUrl = env.SPONSOR_URL && isSponsorFor(env.SPONSOR_URL) ? env.SPONSOR_URL : null;
   const services: Services = {
@@ -95,10 +96,16 @@ export default {
       return new Response(null, { status: 308, headers: { location: url.href } });
     }
     if (!API.has(url.pathname)) {
-      const file = await env.ASSETS.fetch(request);
+      // A node page asking in the same tab (fromTab in conversation.ts). The page gets what was posted, and whom the browser names as posting it.
+      const posted = url.pathname === "/" && request.method === "POST" ? await request.text() : null;
+      const file = await env.ASSETS.fetch(posted === null ? request : new Request(url));
       const headers = new Headers(file.headers);
       for (const [k, v] of Object.entries(HEADERS)) headers.set(k, v);
-      return new Response(file.body, { status: file.status, headers });
+      if (posted === null) return new Response(file.body, { status: file.status, headers });
+      headers.delete("content-length");
+      headers.delete("etag");
+      const ask = posted.length <= 10_000 ? new URLSearchParams(posted).get("ask") : null;
+      return new Response(withAsk(await file.text(), request.headers.get("origin"), ask), { status: file.status, headers });
     }
     try {
       if (request.method !== "POST" || request.headers.get("origin") !== url.origin) throw new No(403, "own_page_only");

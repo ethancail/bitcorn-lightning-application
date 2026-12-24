@@ -14,7 +14,9 @@ export type Request =
 export type Answer =
   | { type: "wallet"; address: Address }
   | { type: "linked"; message: string; signature: Hex }
-  /** About to go out. If nothing follows, the outcome is unknown: check before paying again. */
+  /** For a payment or a send, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. */
+  | { type: "unsent" }
+  /** About to go out, or already gone. If nothing follows, the outcome is unknown: check before paying again. */
   | { type: "sending"; userOpHash: Hex }
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
   /** It may still go through. Never treat this as "not paid". */
@@ -55,9 +57,9 @@ export interface Opener { postMessage(data: unknown, targetOrigin: string): void
 
 /**
  * The first valid message from the private page that opened us fixes that page for good.
- * Every later message is checked against it, and every answer is addressed to it.
+ * Every later message is checked against it, and every answer is addressed to it. `onPage` hears its name before any request is.
  */
-export function createChannel(opener: Opener | null, onHello: (origin: string) => void, onRequest: (r: Request, origin: string) => void) {
+export function createChannel(opener: Opener | null, onPage: (origin: string) => void, onRequest: (r: Request, origin: string) => void) {
   let page: string | null = null;
   return {
     receive(event: { source: unknown; origin: string; data: unknown }): void {
@@ -67,10 +69,9 @@ export function createChannel(opener: Opener | null, onHello: (origin: string) =
       const hello = d?.v === VERSION && d.type === "hello" && Object.keys(d).length === 2;
       const request = hello ? null : parseRequest(d);
       if (!hello && !request) return;
-      page = event.origin;
+      if (page === null) onPage(page = event.origin);
       if (request) return onRequest(request, page);
       opener.postMessage({ v: VERSION, type: "ready" }, page);
-      onHello(page);
     },
     answer(id: string, a: Answer): void {
       if (opener && page) opener.postMessage({ v: VERSION, id, ...a }, page);
@@ -78,12 +79,11 @@ export function createChannel(opener: Opener | null, onHello: (origin: string) =
   };
 }
 
-// ── The same tab: the address bar ──────────────────────────────────────────
-// Who asked is what the browser says (the referrer), never what the request says, and
-// the answer can only go back there. But the referrer alone proves nothing: a browser keeps
-// it when a link on that page leads to a public site and that site passes the member on to
-// here with a request of its own. So the page named is asked first. It gets a one-time code,
-// and sends it back only with a request it made itself. Nothing is shown before that.
+// ── The same tab: a form ───────────────────────────────────────────────────
+// The node page posts its request to us. Who asked is what the browser itself writes on a post (its Origin header), and the
+// answer can only go back there. A link can't make a post, and a post that another site passes on arrives with no name at
+// all, so nobody can ask in that page's name. Our server only copies the two into the page it answers with; nothing is ever
+// taken from the address bar.
 export const encode = (data: unknown): string =>
   btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 export function decode(text: string): unknown {
@@ -95,49 +95,18 @@ export function decode(text: string): unknown {
   }
 }
 
-export interface TabRequest {
-  request: Request;
-  origin: string;
-  /** The one-time code, when the page is confirming. */
-  code: string | null;
-  answerUrl(a: Answer): string;
-  confirmUrl(code: string): string;
-}
+/** For our server: the page, with what was posted and who posted it. Only letters, digits, - and _ are added to it. */
+export const withAsk = (html: string, origin: string | null, ask: string | null): string =>
+  html.replace("</head>", () => `<meta name="ask" content="${encode({ origin, ask })}">\n</head>`);
 
-export function fromTab(hash: string, referrer: string): TabRequest | null {
-  if (!hash.startsWith("#ask=")) return null;
-  const data = decode(hash.slice(5)) as Record<string, unknown> | null;
-  const { back = "/", code = null, ...asked } = data ?? {};
+export interface TabRequest { request: Request; origin: string; answerUrl(a: Answer): string }
+
+export function fromTab(posted: string): TabRequest | null {
+  const { origin, ask } = (decode(posted) ?? {}) as { origin?: unknown; ask?: unknown };
+  if (typeof origin !== "string" || typeof ask !== "string" || !isPrivateOrigin(origin)) return null;
+  const { back = "/", ...asked } = (decode(ask) ?? {}) as Record<string, unknown>;
   const request = parseRequest(asked);
-  let origin = "";
-  try { origin = new URL(referrer).origin; } catch { /* no referrer: refused below */ }
-  if (!request || !isPrivateOrigin(origin)) return null;
   // A plain path on that same page's site, so the member lands where they left.
-  if (typeof back !== "string" || !/^\/(?:[\w-]+\/?)*$/.test(back)) return null;
-  if (code !== null && typeof code !== "string") return null;
-  const url = (a: object) => `${origin}${back}#wallet=${encode({ v: VERSION, id: request.id, ...a })}`;
-  return { request, origin, code, answerUrl: url, confirmUrl: (c) => url({ type: "confirm", code: c }) };
-}
-
-const CHECKING = "bitcorn-wallet-checking";
-/**
- * Is this request really from the page the browser names? `ask`: not known yet, go there first. `null`: it came back with a
- * code we didn't give that page for that request. A code works once. `store` lives as long as the tab.
- */
-export function checkAsker(tab: TabRequest, store: Storage, newCode: () => string): { ask: string } | "confirmed" | null {
-  const mine = (code: string) => JSON.stringify([code, tab.origin, tab.request.id]);
-  if (tab.code === null) {
-    const code = newCode();
-    store.setItem(CHECKING, mine(code));
-    return { ask: tab.confirmUrl(code) };
-  }
-  const given = store.getItem(CHECKING);
-  store.removeItem(CHECKING);
-  return given === mine(tab.code) ? "confirmed" : null;
-}
-/** Did this tab leave to ask a page, and come back with nothing? */
-export function cameBackEmpty(store: Storage): boolean {
-  const empty = store.getItem(CHECKING) !== null;
-  store.removeItem(CHECKING);
-  return empty;
+  if (!request || typeof back !== "string" || back.length > 200 || !/^\/(?:[\w-]+\/)*[\w-]*$/.test(back)) return null;
+  return { request, origin, answerUrl: (a) => `${origin}${back}#wallet=${encode({ v: VERSION, id: request.id, ...a })}` };
 }
