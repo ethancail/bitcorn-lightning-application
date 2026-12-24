@@ -1299,8 +1299,9 @@ async function dispatchRequest(
     const node = memberNode(res);
     if (!node) return;
     try {
+      const answer = JSON.stringify({ pending: pendingPaymentOf(db, node.pubkey) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ pending: pendingPaymentOf(db, node.pubkey) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[subscription] pay-from-node pending read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -1439,8 +1440,9 @@ async function dispatchRequest(
   if (req.method === "GET" && req.url?.startsWith("/api/profile/auto-pay/history")) {
     const node = memberNode(res);
     if (!node) return;
+    const answer = JSON.stringify({ alerts: getAutoPayAlertHistory(db, node.pubkey) });
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ alerts: getAutoPayAlertHistory(db, node.pubkey) }));
+    res.end(answer);
     return;
   }
 
@@ -1630,11 +1632,12 @@ async function dispatchRequest(
     if (!node) return;
     const profile = getMemberProfile(node.pubkey);
     const bitcornName = profile?.bitcorn_name ?? null;
+    const treasuryNameStatus = getTreasuryNameStatus(node.pubkey, bitcornName);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
       bitcorn_name: bitcornName,
       bitcorn_name_set_at: profile?.bitcorn_name_set_at ?? null,
-      treasury_name_status: getTreasuryNameStatus(node.pubkey, bitcornName),
+      treasury_name_status: treasuryNameStatus,
     }));
     return;
   }
@@ -1726,8 +1729,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ aliases: listPublicAliases() });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ aliases: listPublicAliases() }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[admin] public aliases read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -3234,8 +3238,9 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "node_info_unavailable" }));
         return;
       }
+      const answer = JSON.stringify(getMemberCosts(node.pubkey));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(getMemberCosts(node.pubkey)));
+      res.end(answer);
     } catch (err: any) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message }));
@@ -4027,8 +4032,9 @@ async function dispatchRequest(
         const row = db
           .prepare("SELECT * FROM contacts WHERE pubkey = ?")
           .get(normalized) as any;
+        const answer = JSON.stringify({ ok: true, contact: contactRow(row) });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, contact: contactRow(row) }));
+        res.end(answer);
       } catch (err: any) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: err?.message ?? "failed_to_create_contact" }));
@@ -4098,8 +4104,9 @@ async function dispatchRequest(
         db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
 
         const row = db.prepare("SELECT * FROM contacts WHERE id = ?").get(target.id) as any;
+        const answer = JSON.stringify({ ok: true, contact: contactRow(row) });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, contact: contactRow(row) }));
+        res.end(answer);
       } catch (err: any) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: err?.message ?? "failed_to_update_contact" }));
@@ -4751,12 +4758,13 @@ async function dispatchRequest(
              WHERE id = 1`,
           ).run();
         }
+        const minimumWarning = await krakenMinimumWarning();
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
           ok: true,
           connected_at: now,
           address_status: address.resolution.status,
-          minimum_warning: await krakenMinimumWarning(),
+          minimum_warning: minimumWarning,
         }));
       } catch (err: any) {
         console.error("[autobuy-kraken-credentials-post]", err);
@@ -4862,6 +4870,7 @@ async function dispatchRequest(
           btc: available(KRAKEN_BALANCE_KEYS.btc) ?? 0,
         }, now);
       }
+      const minimumWarning = await krakenMinimumWarning();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         ok: true,
@@ -4870,7 +4879,7 @@ async function dispatchRequest(
         balances: balances.ok
           ? { usd: available(KRAKEN_BALANCE_KEYS.usd), usdc: available(KRAKEN_BALANCE_KEYS.usdc), btc: available(KRAKEN_BALANCE_KEYS.btc) }
           : null,
-        minimum_warning: await krakenMinimumWarning(),
+        minimum_warning: minimumWarning,
       }));
     } catch (err: any) {
       console.error("[autobuy-kraken-credentials-verify]", err);
@@ -5115,8 +5124,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ alerts: getAlertHistory(db) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ alerts: getAlertHistory(db) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts-history]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -5133,8 +5143,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify(getBadgeCount(db));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(getBadgeCount(db)));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts-badge]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -5191,8 +5202,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ alerts: getActiveAlerts(db) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ alerts: getActiveAlerts(db) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
