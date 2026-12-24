@@ -225,3 +225,13 @@ test("the page is served with rules that keep everything but itself out", async 
   const csp = r.headers.get("content-security-policy");
   for (const rule of ["default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(csp.includes(rule), rule);
 });
+
+// catches: the page, and the request for the 12 words on it, being served to someone who can read or change it on the way
+test("plain HTTP is never answered with the page: it is sent to HTTPS", async () => {
+  const get = (url: string) => worker.mf.dispatchFetch(url, { redirect: "manual" });
+  const plain = await get("http://wallet.test/a?b=1");
+  assert.deepEqual([plain.status, plain.headers.get("location")], [308, "https://wallet.test/a?b=1"]);
+  const secure = await get(`${ORIGIN}/`);
+  assert.equal(secure.status, 200);
+  assert.match(secure.headers.get("strict-transport-security"), /^max-age=63072000; includeSubDomains; preload$/);
+});

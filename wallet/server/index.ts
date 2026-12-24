@@ -30,7 +30,8 @@ const HEADERS: Record<string, string> = {
   "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=()",
   "referrer-policy": "no-referrer",
-  "strict-transport-security": "max-age=63072000",
+  // The whole form browsers ask for before they build a name in ("preload"). See SECURITY.md for what that still needs.
+  "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "cache-control": "no-store",
@@ -88,6 +89,11 @@ const API = new Set(["/rpc", "/sponsor/prepare", "/sponsor/send", "/sponsor/stat
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    // Never a page over plain HTTP: whoever is on the way could put their own in its place.
+    if (url.protocol === "http:") {
+      url.protocol = "https:";
+      return new Response(null, { status: 308, headers: { location: url.href } });
+    }
     if (!API.has(url.pathname)) {
       const file = await env.ASSETS.fetch(request);
       const headers = new Headers(file.headers);
