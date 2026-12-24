@@ -117,7 +117,7 @@ function MaybeRow({ payment, otherWallet, here, onAsk, onDismiss }: { payment: A
             ? "We're looking for it on the network. Don't pay it again until this says what became of it."
             : "It was asked for in another browser or on another device. Your wallet there can say what became of it. Don't pay it again before that."}
         </div>
-        {otherWallet && <div className="s">From the wallet you had linked before, <span className="ident">{shortAddress(payment.wallet_address)}</span></div>}
+        {otherWallet && <div className="s">From the wallet you had linked before <span className="ident">{shortAddress(payment.wallet_address)}</span></div>}
         {payment.note && <div className="s">Note: {payment.note}</div>}
       </div>
       <div><div className="a">{formatUsdcGrouped(BigInt(payment.amount_units_raw))}</div></div>
