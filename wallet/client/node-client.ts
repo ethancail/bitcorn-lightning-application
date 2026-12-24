@@ -87,15 +87,23 @@ export function createWalletClient(o: Options) {
     o.onAnswer(answer as Answer, asked);
   });
 
-  /** Call once when the page has loaded: picks up a same-tab trip that came back. */
+  /**
+   * Call once, first thing when the page has loaded: picks up a same-tab trip that came back. The first time back the wallet only
+   * asks whether this page really sent the member. If it did, this goes straight on to the wallet, before the member does anything.
+   */
   function resume(): void {
     const kept = sessionStorage.getItem(KEY);
     sessionStorage.removeItem(KEY);
     const mine = kept ? (JSON.parse(kept) as Pending) : null;
-    const back = location.hash.startsWith("#wallet=") ? (decode(location.hash.slice(8)) as { v?: string; id?: string } | null) : null;
+    const back = location.hash.startsWith("#wallet=") ? (decode(location.hash.slice(8)) as { v?: string; id?: string; type?: string; code?: unknown } | null) : null;
     if (location.hash.startsWith("#wallet=")) history.replaceState(null, "", location.pathname + location.search);
     if (!mine) return; // nobody here asked: whatever the address says is ignored
     if (back?.v === VERSION && back.id === mine.id) {
+      if (back.type === "confirm") {
+        sessionStorage.setItem(KEY, kept!);
+        // What was asked comes from this page's own memory, never from the address it was opened with.
+        return location.replace(`${o.walletOrigin}/#ask=${encode({ v: VERSION, id: mine.id, back: o.back, code: back.code, ...mine.ask })}`);
+      }
       const { v: _, id: __, ...answer } = back;
       return o.onAnswer(answer as Answer, mine.ask);
     }

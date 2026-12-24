@@ -13,7 +13,7 @@ export type FailureCode =
   // Making or recovering a wallet
   | "setup_failed" | "setup_unsure" | "keys_left"
   // The rest
-  | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
+  | "link_refused" | "link_expired" | "page_silent" | "page_unknown" | "offline" | "wrong_network" | "bug";
 
 export class Failure extends Error {
   readonly code: FailureCode;

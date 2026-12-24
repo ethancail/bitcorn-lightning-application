@@ -11,6 +11,7 @@ export const T = {
   working: "One moment…",
 
   // Opening
+  checkingTitle: "Checking with your BitCorn page", checking: "We're making sure your BitCorn page sent you here. This takes a moment.",
   waitingTitle: "Waiting for your node", waiting: "Your BitCorn page should show up here in a moment.", openHere: "Open my wallet here instead",
   createTitle: "Create your BitCorn wallet",
   create1: `You'll unlock it with ${UNLOCK}. Your device asks you.`,
@@ -148,6 +149,8 @@ export const FAILURES: Record<FailureCode, Said> = {
   // The rest
   link_refused: no("The message from your node isn't the one we expect, so there is nothing safe to sign.", "Start again from your node. If it keeps happening, call BitCorn."),
   link_expired: no("The message from your node is too old to sign.", "Start again from your node."),
+  page_silent: no("Your BitCorn page hasn't answered, so we can't tell what it asked for.", "Check that your node is on and you're on its network, then try again."),
+  page_unknown: no("Your BitCorn page didn't confirm that it sent you here.", "Go back to your BitCorn page and start again."),
   offline: no("We couldn't reach the network.", "Check your internet connection and try again."),
   wrong_network: no("This wallet is on the wrong network, so it won't open.", "Call BitCorn."),
   bug: no("Something went wrong in the wallet window.", "Close it and start again. If it keeps happening, call BitCorn."),

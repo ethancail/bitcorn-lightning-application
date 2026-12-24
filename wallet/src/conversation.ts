@@ -80,7 +80,10 @@ export function createChannel(opener: Opener | null, onHello: (origin: string) =
 
 // ── The same tab: the address bar ──────────────────────────────────────────
 // Who asked is what the browser says (the referrer), never what the request says, and
-// the answer can only go back there.
+// the answer can only go back there. But the referrer alone proves nothing: a browser keeps
+// it when a link on that page leads to a public site and that site passes the member on to
+// here with a request of its own. So the page named is asked first. It gets a one-time code,
+// and sends it back only with a request it made itself. Nothing is shown before that.
 export const encode = (data: unknown): string =>
   btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 export function decode(text: string): unknown {
@@ -92,17 +95,49 @@ export function decode(text: string): unknown {
   }
 }
 
-export interface TabRequest { request: Request; origin: string; answerUrl(a: Answer): string }
+export interface TabRequest {
+  request: Request;
+  origin: string;
+  /** The one-time code, when the page is confirming. */
+  code: string | null;
+  answerUrl(a: Answer): string;
+  confirmUrl(code: string): string;
+}
 
 export function fromTab(hash: string, referrer: string): TabRequest | null {
   if (!hash.startsWith("#ask=")) return null;
   const data = decode(hash.slice(5)) as Record<string, unknown> | null;
-  const { back = "/", ...asked } = data ?? {};
+  const { back = "/", code = null, ...asked } = data ?? {};
   const request = parseRequest(asked);
   let origin = "";
   try { origin = new URL(referrer).origin; } catch { /* no referrer: refused below */ }
   if (!request || !isPrivateOrigin(origin)) return null;
   // A plain path on that same page's site, so the member lands where they left.
   if (typeof back !== "string" || !/^\/(?:[\w-]+\/?)*$/.test(back)) return null;
-  return { request, origin, answerUrl: (a) => `${origin}${back}#wallet=${encode({ v: VERSION, id: request.id, ...a })}` };
+  if (code !== null && typeof code !== "string") return null;
+  const url = (a: object) => `${origin}${back}#wallet=${encode({ v: VERSION, id: request.id, ...a })}`;
+  return { request, origin, code, answerUrl: url, confirmUrl: (c) => url({ type: "confirm", code: c }) };
+}
+
+const CHECKING = "bitcorn-wallet-checking";
+/**
+ * Is this request really from the page the browser names? `ask`: not known yet, go there first. `null`: it came back with a
+ * code we didn't give that page for that request. A code works once. `store` lives as long as the tab.
+ */
+export function checkAsker(tab: TabRequest, store: Storage, newCode: () => string): { ask: string } | "confirmed" | null {
+  const mine = (code: string) => JSON.stringify([code, tab.origin, tab.request.id]);
+  if (tab.code === null) {
+    const code = newCode();
+    store.setItem(CHECKING, mine(code));
+    return { ask: tab.confirmUrl(code) };
+  }
+  const given = store.getItem(CHECKING);
+  store.removeItem(CHECKING);
+  return given === mine(tab.code) ? "confirmed" : null;
+}
+/** Did this tab leave to ask a page, and come back with nothing? */
+export function cameBackEmpty(store: Storage): boolean {
+  const empty = store.getItem(CHECKING) !== null;
+  store.removeItem(CHECKING);
+  return empty;
 }

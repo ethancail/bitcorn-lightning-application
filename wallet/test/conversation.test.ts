@@ -2,7 +2,7 @@
 // catches: the window listening to, or answering, any page but the private one that asked
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createChannel, decode, encode, fromTab, VERSION, type Request } from "../src/conversation.ts";
+import { checkAsker, createChannel, decode, encode, fromTab, VERSION, type Request } from "../src/conversation.ts";
 
 const NODE = "http://192.168.1.20:3200";
 const hello = { v: VERSION, type: "hello" };
@@ -48,4 +48,21 @@ test("same tab: goes by the browser's word for who asked, and answers only there
   for (const referrer of ["", ...PUBLIC.map((o) => `${o}/`)]) assert.equal(fromTab(ask(), referrer), null, referrer);
   // An address that would leave the page's own site.
   for (const back of ["//attacker.example", "/\\attacker.example", ".attacker.example", "/a?b", "/a#b"]) assert.equal(fromTab(ask({ back }), `${NODE}/`), null, back);
+});
+
+// catches: a public site's request shown as the node's own, because the browser still names the private page the member left
+test("same tab: a request counts only once the page named has confirmed it, with the code it was given", () => {
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } as unknown as Storage;
+  const arrives = (over = {}, from = NODE) => checkAsker(fromTab(`#ask=${encode({ ...open, back: "/stablecoin", ...over })}`, `${from}/`)!, store, () => "code-1");
+  // The first time, wherever it came from: go and ask the page. It is told the code and the id, not what was asked.
+  const { ask } = arrives() as { ask: string };
+  assert.ok(ask.startsWith(`${NODE}/stablecoin#wallet=`));
+  assert.deepEqual(decode(ask.split("#wallet=")[1]), { v: VERSION, id: "a", type: "confirm", code: "code-1" });
+  assert.equal(arrives({ code: "code-1" }), "confirmed");
+  assert.equal(arrives({ code: "code-1" }), null); // once
+  for (const [over, from] of [[{ code: "guessed" }, NODE], [{ code: "code-1", id: "b" }, NODE], [{ code: "code-1" }, "http://192.168.1.21:3200"]] as const) {
+    arrives();
+    assert.equal(arrives(over, from), null);
+  }
 });

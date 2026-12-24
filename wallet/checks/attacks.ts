@@ -102,6 +102,9 @@ const TYPES: Record<string, string> = { html: "text/html", js: "text/javascript"
 let evilAsk = "";
 /** The node page: up, or taking forever to answer. */
 let nodeAnswers = true;
+/** While a page is on its way to another site the browser shows it to no test tool, so the wallet's page says here what is on it, and can be told to tap. */
+let seenOnScreen = "";
+let tapRetry = false;
 async function visitor(): Promise<BrowserContext> {
   const c = await browser.newContext();
   c.setDefaultTimeout(6000);
@@ -115,6 +118,12 @@ async function visitor(): Promise<BrowserContext> {
       return u.pathname === "/page.js" ? route.fulfill({ contentType: TYPES.js, body: nodePage }) : route.fulfill({ contentType: TYPES.html, body: `<h1>node</h1><script src="/page.js"></script>` });
     }
     if (u.origin !== WALLET) return route.abort();
+    if (u.pathname === "/seen") {
+      seenOnScreen = route.request().postData() ?? "";
+      const tap = tapRetry;
+      tapRetry = false;
+      return route.fulfill({ body: tap ? "tap" : "" });
+    }
     if (route.request().method() === "POST") return route.fulfill(serverSays(u.pathname, route.request().postDataJSON()));
     const file = u.pathname === "/" ? "index.html" : u.pathname.slice(1);
     try { return await route.fulfill({ contentType: TYPES[file.split(".").at(-1)!], body: readFileSync(path.join(ROOT, "dist", file)) }); } catch { return route.fulfill({ status: 404, body: "" }); }
@@ -268,12 +277,16 @@ const attacks: Record<string, () => Promise<void>> = {
     // The node page stops answering between the tap and the check.
     await p.goto(`${NODE}/stablecoin`);
     nodeAnswers = false;
+    await p.addInitScript((wallet) => {
+      if (location.origin === wallet) setInterval(async () => { if (await (await fetch("/seen", { method: "POST", body: document.body.innerText })).text()) document.querySelector<HTMLElement>("#retry")?.click(); }, 400);
+    }, WALLET);
     await p.evaluate((x) => (window as any).ask(x, "tab"), PAY(newest()));
-    const gone = await p.locator(".problem", { hasText: "hasn't answered" }).waitFor({ timeout: 14_000 }).then(() => p.locator("main").innerText(), async () => p.locator("body").innerText());
+    let gone = "";
+    for (let i = 0; i < 28 && !/hasn't answered|Approve this payment/.test(gone); i++) { await new Promise((r) => setTimeout(r, 500)); gone = seenOnScreen; }
     show("a node page that is gone: said so, nothing shown, and the wallet still opens", gone.includes("Nothing was sent.") && !gone.includes("Approve this payment"), gone);
     nodeAnswers = true;
-    if (await p.locator("#retry").count()) {
-      await p.click("#retry");
+    if (gone.includes("hasn't answered")) {
+      tapRetry = true;
       show("it comes back: try again carries on", await title(p, "Approve this payment").then(() => true, () => false));
     }
   },

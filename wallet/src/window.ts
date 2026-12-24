@@ -1,5 +1,5 @@
 // The wallet window: which screen, in which order.
-import { createPublicClient, getAddress, http, isAddressEqual, pad, type Address, type Hex, type LocalAccount } from "viem";
+import { bytesToHex, createPublicClient, getAddress, http, isAddressEqual, pad, type Address, type Hex, type LocalAccount } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { toWebAuthnAccount, type WebAuthnAccount } from "viem/account-abstraction";
 import {
@@ -7,7 +7,7 @@ import {
   type Client, type Wallet,
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
-import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
+import { cameBackEmpty, checkAsker, createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure } from "./failure.ts";
 import {
   afterSending, approve, assertPossible, claimRef, figures, findSent, formatUsdc, noteEnd, parseAmount, parseRecipient, readBalance, readQuote, type MoneyAction, type SentRecord,
@@ -434,6 +434,21 @@ async function handle(request: Request, asker: Asker): Promise<void> {
   }
 }
 
+/** Go to the page that is said to have asked, and wait there for its word. Nothing it asked for is on screen until then. */
+function askFirst(url: string): void {
+  show(T.checkingTitle, p(T.checking));
+  location.replace(url);
+  // Still here: the page is slow, or gone. If it does answer later, the tab still goes there.
+  setTimeout(() => notConfirmed("page_silent", url), 10_000);
+}
+function notConfirmed(code: "page_silent" | "page_unknown", url?: string): void {
+  show(T.checkingTitle, problem(code), url !== undefined && button("retry", T.again, () => askFirst(url)), button("open-here", T.openHere, () => {
+    window.stop(); // a late answer must not take the tab away from someone who is sending money
+    cameBackEmpty(sessionStorage);
+    home();
+  }, { look: "quiet" }));
+}
+
 function named(page: string): void {
   document.querySelector("#asker")!.textContent = T.asked(page);
 }
@@ -446,7 +461,12 @@ try {
 
   const tab = fromTab(location.hash, document.referrer);
   if (location.hash) history.replaceState(null, "", location.pathname);
-  if (tab) {
+  const asked = tab && checkAsker(tab, sessionStorage, () => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
+  if (asked && asked !== "confirmed") {
+    askFirst(asked.ask);
+  } else if (tab && !asked) {
+    notConfirmed("page_unknown");
+  } else if (tab) {
     named(tab.origin);
     void handle(tab.request, { page: tab.origin, live: false, answer: (a) => location.replace(tab.answerUrl(a)) });
   } else if (window.opener) {
@@ -467,6 +487,8 @@ try {
     });
     window.addEventListener("message", channel.receive);
     show(T.waitingTitle, p(T.waiting), button("open-here", T.openHere, () => { window.removeEventListener("message", channel.receive); home(); }, { look: "quiet", slow: true }));
+  } else if (cameBackEmpty(sessionStorage)) {
+    notConfirmed("page_silent");
   } else home();
 } catch (err) {
   const f = asFailure(err);
