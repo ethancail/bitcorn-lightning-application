@@ -187,6 +187,67 @@ export function isRevertError(err: unknown): boolean {
   return false;
 }
 
+export type Refusal = Extract<SettleOutcome, { kind: "refused" }>;
+
+/** Rule 0c: only "clear" goes on. */
+function screenRefusal(screened: ScreenResponse | null): Refusal | null {
+  if (screened?.result === "clear") return null;
+  if (screened?.result !== "listed") return { kind: "refused", message: LIST_UNAVAILABLE };
+  return screened.listed === "own_wallet"
+    ? { kind: "refused", message: OWN_WALLET_LISTED }
+    : { kind: "refused", message: RECIPIENT_LISTED, fix: "change_address" };
+}
+
+/** Rule 1. null: not read, so not refused. */
+function fundsRefusal(usdc: bigint | null, amountUnits: bigint): Refusal | null {
+  if (usdc === null || usdc >= amountUnits) return null;
+  return {
+    kind: "refused",
+    message:
+      `You have ${formatUsdcGrouped(usdc)} USDC, less than the ${formatUsdcGrouped(amountUnits)} ` +
+      `you're sending. Nothing was sent.`,
+    fix: "add_usdc",
+  };
+}
+
+/** Rule 1b, both halves. */
+function paymentLimitRefusal(limit: bigint | null, amountUnits: bigint): Refusal | null {
+  if (limit === null || amountUnits <= limit) return null;
+  return {
+    kind: "refused",
+    message: `The most you can send in one payment is ${formatUsdcGrouped(limit)} USDC. Nothing was sent.`,
+  };
+}
+function leftTodayRefusal(left: bigint | null, amountUnits: bigint): Refusal | null {
+  if (left === null || amountUnits <= left) return null;
+  return {
+    kind: "refused",
+    message:
+      `All BitCorn payments share a limit for each 24 hours, and ` +
+      `${formatUsdcGrouped(left)} USDC of it is left right now. Send less, or try again ` +
+      `later. Nothing was sent.`,
+  };
+}
+
+/**
+ * Rules 0c, 1 and 1b for the BitCorn wallet, before its window is opened: null
+ * when nothing stands in the way. It has no rule 1a (BitCorn pays the network fee)
+ * and none after 1b: its own window does the rest.
+ */
+export async function checkForBitcornWallet(
+  amountUnits: bigint,
+  calls: Pick<SettleCalls, "screen" | "readUsdcBalance" | "readPaymentLimit" | "readLeftToday">,
+): Promise<Refusal | null> {
+  const [screened, usdc, limit, left] = await Promise.all([
+    calls.screen().catch(() => null),
+    readOrNull(calls.readUsdcBalance),
+    readOrNull(calls.readPaymentLimit),
+    readOrNull(calls.readLeftToday),
+  ]);
+  return screenRefusal(screened) ?? fundsRefusal(usdc, amountUnits)
+    ?? paymentLimitRefusal(limit, amountUnits) ?? leftTodayRefusal(left, amountUnits);
+}
+
 async function readOrNull(read: () => Promise<bigint>): Promise<bigint | null> {
   try {
     return await read();
@@ -332,29 +393,13 @@ async function runOnce(
 
   // 0c. Sanctions, before anything else.
   const screened = await wait(calls.screen().catch(() => null), "check", false);
-  if (screened?.result !== "clear") {
-    const message =
-      screened?.result !== "listed"
-        ? LIST_UNAVAILABLE
-        : screened.listed === "own_wallet"
-        ? OWN_WALLET_LISTED
-        : RECIPIENT_LISTED;
-    return message === RECIPIENT_LISTED
-      ? { kind: "refused", message, fix: "change_address" }
-      : { kind: "refused", message };
-  }
+  const listed = screenRefusal(screened);
+  if (listed) return listed;
 
   // 1. Funds, before any wallet prompt.
   const usdc = await wait(readOrNull(calls.readUsdcBalance), "check", false);
-  if (usdc !== null && usdc < amountUnits) {
-    return {
-      kind: "refused",
-      message:
-        `You have ${formatUsdcGrouped(usdc)} USDC, less than the ${formatUsdcGrouped(amountUnits)} ` +
-        `you're sending. Nothing was sent.`,
-      fix: "add_usdc",
-    };
-  }
+  const short = fundsRefusal(usdc, amountUnits);
+  if (short) return short;
 
   // 1a. No ETH: the wallet's own fee comes out of the USDC.
   const eth = await wait(readOrNull(calls.readEthBalance), "check", false);
@@ -400,24 +445,11 @@ async function runOnce(
 
   // 1b. The contract's own limits.
   const paymentLimit = await wait(readOrNull(calls.readPaymentLimit), "check", false);
-  if (paymentLimit !== null && amountUnits > paymentLimit) {
-    return {
-      kind: "refused",
-      message:
-        `The most you can send in one payment is ${formatUsdcGrouped(paymentLimit)} USDC. ` +
-        `Nothing was sent.`,
-    };
-  }
+  const overPayment = paymentLimitRefusal(paymentLimit, amountUnits);
+  if (overPayment) return overPayment;
   const leftToday = await wait(readOrNull(calls.readLeftToday), "check", false);
-  if (leftToday !== null && amountUnits > leftToday) {
-    return {
-      kind: "refused",
-      message:
-        `All BitCorn payments share a limit for each 24 hours, and ` +
-        `${formatUsdcGrouped(leftToday)} USDC of it is left right now. Send less, or try again ` +
-        `later. Nothing was sent.`,
-    };
-  }
+  const overDay = leftTodayRefusal(leftToday, amountUnits);
+  if (overDay) return overDay;
 
   // 2. Network.
   const chain = await wait(

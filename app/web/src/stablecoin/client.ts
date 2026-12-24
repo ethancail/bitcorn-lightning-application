@@ -42,6 +42,7 @@ export interface ScreenResponse {
 export interface WalletRegisterRequest {
   message: string;
   signature: string;
+  kind?: "bitcorn";
 }
 
 export interface WalletRegisterResponse {
@@ -53,6 +54,33 @@ export interface WalletStatusResponse {
   wallet_address: string | null;
   registered_at: number | null;
   is_active: boolean;
+  /** Both only on a node that offers the BitCorn wallet (docs/API.md). */
+  bitcorn_wallet_url?: string;
+  /** Which wallet is linked; `other` is MetaMask. */
+  wallet_kind?: "bitcorn" | "other" | null;
+}
+
+/** A payment as it is asked of a wallet, by the random reference it goes out with. */
+export interface PaymentRequest {
+  trade_ref: string;
+  recipient_address: string;
+  amount_units: string;
+  /** The member's own words. They stay on the node. */
+  note?: string | null;
+}
+
+export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest };
+
+/** A payment that left, or may have, and that the node hasn't seen on the chain yet. */
+export interface AskedPayment {
+  trade_ref: `0x${string}`;
+  recipient_address: `0x${string}`;
+  amount_units_raw: string;
+  note: string | null;
+  asked_at: number;
+  /** `maybe`: nobody has said how it ended. Never "not paid". */
+  state: "maybe" | "sent";
+  tx_hash: `0x${string}` | null;
 }
 
 export interface BalanceResponse {
@@ -128,6 +156,8 @@ export interface SettlementRow {
   settled_at: number;
   discovered_at: number;
   direction: "sent" | "received";
+  /** The member's own note, when the node has one. */
+  note?: string;
 }
 
 export interface SettlementsResponse {
@@ -180,10 +210,30 @@ export const stablecoinApi = {
       body: JSON.stringify(body),
     }),
 
-  registerWallet: (message: string, signature: string) =>
+  registerWallet: (message: string, signature: string, kind?: "bitcorn") =>
     railFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
       method: "POST",
-      body: JSON.stringify({ message, signature }),
+      body: JSON.stringify({ message, signature, kind } satisfies WalletRegisterRequest),
+    }),
+
+  /** Just before the BitCorn wallet is asked for something BitCorn pays for. A payment is written down on the node by it. */
+  getTicket: (body: TicketRequest) =>
+    railFetch<{ ticket: string | null }>("/api/stablecoin/wallet/ticket", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12_000),
+    }),
+
+  getAskedPayments: () => railFetch<{ payments: AskedPayment[] }>("/api/stablecoin/payments/asked"),
+
+  /** The note of a payment by another wallet than the BitCorn one. */
+  keepNote: (payment: PaymentRequest) =>
+    railFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
+
+  endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string) =>
+    railFetch<void>("/api/stablecoin/payments/ended", {
+      method: "POST",
+      body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash }),
     }),
 
   unregisterWallet: () =>
