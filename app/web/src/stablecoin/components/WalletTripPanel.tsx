@@ -6,6 +6,7 @@
 // inside the form that asked.
 
 import type { ReactNode } from "react";
+import { getAddress } from "viem";
 import type { ContractStateResponse } from "../client";
 import { basescanTxUrl, formatUsdcGrouped } from "../contract";
 import type { BitcornWallet } from "../useBitcornWallet";
@@ -36,7 +37,8 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
         {isMoney(ask) && state !== "sent" && (
           <div className="f">
             <div className="lab">To</div>
-            <AddressInFours address={ask.recipient} label="Paying" boxed />
+            {/* In the same capitals as the wallet shows it: the member is asked to compare the two. */}
+            <AddressInFours address={getAddress(ask.recipient)} label="Paying" boxed />
           </div>
         )}
         {trip.txHash && (

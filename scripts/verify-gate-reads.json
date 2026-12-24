@@ -253,6 +253,12 @@
       "app/api/src/autoBuy/powerLaw.ts",
       "app/web/src/**"
     ],
+    "app/web/src/bitcorn-wallet/copy.test.ts": [
+      "wallet/client/node-client.ts",
+      "wallet/src/conversation.ts",
+      "wallet/src/origin.ts",
+      "app/web/src/bitcorn-wallet/**"
+    ],
     "app/web/src/buttonStates.test.ts": [
       "app/web/src/**"
     ],

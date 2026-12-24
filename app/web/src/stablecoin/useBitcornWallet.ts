@@ -28,7 +28,7 @@ const HERE_KEY = "bitcorn:stablecoin:asked-here";
 
 type Reader = Parameters<typeof findPayment>[0];
 /** What the client needs of the page as it is now. */
-interface Now { linked: Address | null; router: Hex | null; reader: Reader | null; onLinked: () => void }
+interface Now { linked: Address | null; router: Hex | null; reader: Reader | null; onLinked: () => void; /** The node knows more than it did. */ onEnded: () => void }
 
 const askedHere = (): string[] => {
   try {
@@ -40,7 +40,7 @@ const askedHere = (): string[] => {
 };
 
 function connect(url: string) {
-  const now: Now = { linked: null, router: null, reader: null, onLinked: () => {} };
+  const now: Now = { linked: null, router: null, reader: null, onLinked: () => {}, onEnded: () => {} };
   /** The member's words for a payment, until the node has them. They aren't part of what the wallet is asked. */
   const notes = new Map<string, string>();
   const since = new Map<string, number>();
@@ -66,7 +66,7 @@ function connect(url: string) {
     register: (message, signature) => stablecoinApi.registerWallet(message, signature, "bitcorn"),
     onLinked: () => now.onLinked(),
     linkError: bitcornLinkError,
-    end: (tradeRef, state, txHash) => stablecoinApi.endPayment(tradeRef, state, txHash),
+    end: (tradeRef, state, txHash) => stablecoinApi.endPayment(tradeRef, state, txHash).then(() => now.onEnded()),
     find,
     show,
   });
@@ -126,7 +126,6 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked }: {
   const reader = usePublicClient({ chainId: DEFAULT_CHAIN.id }) as unknown as Reader | undefined;
   const address = hasRegisteredWallet(walletStatus) ? (walletStatus!.wallet_address as Address) : null;
   const linked = address !== null && walletStatus?.wallet_kind === "bitcorn";
-  if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, reader: reader ?? null, onLinked } satisfies Now);
 
   const nothing = useCallback(() => () => {}, []);
   const trip = useSyncExternalStore(it?.subscribe ?? nothing, it?.getTrip ?? (() => null));
@@ -140,6 +139,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked }: {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
     }
   }, [it, linked, address]);
+  if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, reader: reader ?? null, onLinked, onEnded: () => void refresh() } satisfies Now);
   // Every 15 s, and whenever the wallet has said something. Those nobody has settled are looked for on the chain too.
   useEffect(() => {
     if (!it) return;
@@ -147,7 +147,9 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked }: {
     const id = setInterval(() => void refresh(), REFRESH_MS);
     return () => clearInterval(id);
   }, [it, refresh, trip]);
-  const maybe = asked.filter((p) => p.state === "maybe");
+  // One that is open in the wallet right now, or that it has just settled, is the trip panel's to tell of.
+  const inHand = trip?.ask.type === "pay" && trip.state !== "looking" && trip.state !== "unknown" ? trip.ask.tradeRef : null;
+  const maybe = asked.filter((p) => p.state === "maybe" && p.trade_ref !== inHand);
   const open = maybe.map((p) => p.trade_ref).join();
   useEffect(() => {
     if (!it || !address || !open) return;
