@@ -1877,11 +1877,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   border: 1px solid rgba(34, 197, 94, 0.3);
 }
 
-.payment-result.failed {
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-}
-
 .form-label {
   display: block;
   font-size: 0.8125rem;
@@ -1975,7 +1970,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 [data-theme="light"] .bolt11-text        { background: rgba(0,0,0,0.04); border-color: rgba(217,119,6,0.2); }
 [data-theme="light"] .payment-preview    { background: rgba(217,119,6,0.06); border-color: rgba(217,119,6,0.15); }
 [data-theme="light"] .payment-result.success { background: rgba(21,128,61,0.08); border-color: rgba(21,128,61,0.2); }
-[data-theme="light"] .payment-result.failed  { background: rgba(220,38,38,0.08); border-color: rgba(220,38,38,0.2); }
 
 /* Table row highlights */
 [data-theme="light"] .data-table tr.row-selected td       { background: rgba(217,119,6,0.08); }

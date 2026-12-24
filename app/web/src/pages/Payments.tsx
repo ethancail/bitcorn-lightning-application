@@ -577,42 +577,38 @@ function PayInvoiceForm({
     );
   }
 
-  if (result) {
+  // Success only: a failed payment answers 402, which apiFetch throws, so its
+  // reason shows in the warning line below.
+  if (result?.ok) {
     return (
-      <div className={`payment-result ${result.ok ? "success" : "failed"}`}>
+      <div className="payment-result success">
         <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: 8 }}>
-          {result.ok ? "Payment Sent!" : "Payment Failed"}
+          Payment Sent!
         </div>
-        {result.ok ? (
-          <>
-            <div>
-              <strong>Amount:</strong> {fmtSats(result.amount_sats)}
-              {result.amount_usd != null && (
-                <span className="text-dim"> (${result.amount_usd.toFixed(2)})</span>
-              )}
-            </div>
-            <div>
-              <strong>Fee:</strong> {fmtSats(result.fee_sats)}
-            </div>
-            <div>
-              <strong>To:</strong> <span className="ident">{resolveContactName(result.destination, contacts)}</span>
-            </div>
-            {result.memo && (
-              <div>
-                <strong>Memo:</strong> {result.memo}
-              </div>
-            )}
-            <div style={{ marginTop: 8 }}>
-              <TechnicalDetails>
-                <TechRow label="Payment hash"><span className="ident">{result.payment_hash}</span></TechRow>
-              </TechnicalDetails>
-            </div>
-          </>
-        ) : (
-          <div className="text-dim">{result.error}</div>
+        <div>
+          <strong>Amount:</strong> {fmtSats(result.amount_sats)}
+          {result.amount_usd != null && (
+            <span className="text-dim"> (${result.amount_usd.toFixed(2)})</span>
+          )}
+        </div>
+        <div>
+          <strong>Fee:</strong> {fmtSats(result.fee_sats)}
+        </div>
+        <div>
+          <strong>To:</strong> <span className="ident">{resolveContactName(result.destination, contacts)}</span>
+        </div>
+        {result.memo && (
+          <div>
+            <strong>Memo:</strong> {result.memo}
+          </div>
         )}
+        <div style={{ marginTop: 8 }}>
+          <TechnicalDetails>
+            <TechRow label="Payment hash"><span className="ident">{result.payment_hash}</span></TechRow>
+          </TechnicalDetails>
+        </div>
         <button className="btn btn-outline" onClick={handleReset} style={{ marginTop: 16 }}>
-          {result.ok ? "New Payment" : "Try Again"}
+          New Payment
         </button>
       </div>
     );
