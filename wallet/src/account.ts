@@ -7,9 +7,10 @@ import {
 } from "viem";
 import { createWebAuthnCredential, getUserOperationHash, toCoinbaseSmartAccount, toWebAuthnAccount, type UserOperation, type WebAuthnAccount } from "viem/account-abstraction";
 import { english, mnemonicToAccount } from "viem/accounts";
+import { LIMITS } from "../server/limits.ts";
 import { ENTRY_POINT, walletAbi, type Network } from "./config.ts";
 import { Failure } from "./failure.ts";
-import { build, describe, walletAddress, type Action, type PasskeyOnWallet } from "./policy.ts";
+import { build, describe, mostGwei, walletAddress, type Action, type PasskeyOnWallet } from "./policy.ts";
 import type { Status, Unsponsored, WireOperation } from "./protocol.ts";
 
 export type Client = PublicClient<Transport, Network["chain"]>;
@@ -149,7 +150,9 @@ export async function prepare(client: Client, server: Server, wallet: Wallet, wa
 export function checkOperation(op: WireOperation, given: Omit<Unsponsored, "signature">): Action {
   const same = isAddressEqual(op.sender, given.sender) && BigInt(op.nonce) < 2n ** 64n && op.initCode === given.initCode && op.callData === given.callData;
   if (!same) throw new Failure("bug");
-  if (size(op.paymasterAndData) < 20) throw new Failure("sponsor_refused"); // nobody is paying
+  // Nobody is paying: no sponsor, or the empty address, which means the wallet itself pays.
+  if (size(op.paymasterAndData) < 20 || BigInt(slice(op.paymasterAndData, 0, 20)) === 0n) throw new Failure("sponsor_refused");
+  if (mostGwei(op) > LIMITS.perOperation) throw new Failure("network_busy");
   return describe(op);
 }
 

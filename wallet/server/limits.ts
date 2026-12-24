@@ -19,7 +19,7 @@ export const LIMITS = {
   total: { create: 4_000_000, move: 15_000_000, recover: 4_000_000 } satisfies Record<Purpose, number>,
   /** The part of each pot one internet connection can hold: it takes ten to empty one. */
   sharePerSource: 0.1,
-  /** The most one operation may cost, in gwei. Above it the network is unusually expensive, and we wait. No more than one share of the smallest pot. */
+  /** The most one operation may cost, in gwei. The window holds to it too, whatever the server says. Above it the network is unusually expensive, and we wait. No more than one share of the smallest pot. */
   perOperation: 400_000,
   /** The most gas one operation may be counted at. An ordinary one is about 2,900,000 by the same count. */
   gasPerOperation: 4_000_000,

@@ -7,6 +7,7 @@ import { checkOperation } from "../src/account.ts";
 import { assertChain, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import { build, describe, describeLink, Refused, walletAddress, type Action } from "../src/policy.ts";
+import { LIMITS } from "../server/limits.ts";
 import { loadSiwe } from "../local/siwe.ts";
 
 const STARTER: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
@@ -65,8 +66,12 @@ test("the server can only add a price and a sponsor to what the window asked for
     callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1",
   } as const;
   assert.deepEqual(checkOperation(back, given), PAY);
+  const cost = (gwei: number) => ({ callGasLimit: toHex(1_000), verificationGasLimit: "0x0" as Hex, preVerificationGas: "0x0" as Hex, maxFeePerGas: toHex(BigInt(gwei) * 1_000_000n) });
+  assert.deepEqual(checkOperation({ ...back, ...cost(LIMITS.perOperation) }, given), PAY);
   const swapped = build({ ...PAY, recipient: EVE } as Action, ME).callData;
-  for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex }]) {
+  for (const change of [{ callData: swapped }, { sender: EVE }, { nonce: toHex(8453n << 64n) }, { paymasterAndData: "0x" as Hex },
+    // An address of nothing but zeros is nobody: the wallet itself would pay, at whatever price the server set.
+    { paymasterAndData: `0x${"00".repeat(20)}` as Hex }, cost(LIMITS.perOperation + 1)]) {
     assert.throws(() => checkOperation({ ...back, ...change }, given), Failure, JSON.stringify(Object.keys(change)));
   }
 });

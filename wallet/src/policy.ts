@@ -7,6 +7,13 @@ import {
 } from "viem";
 import { createSiweMessage, parseSiweMessage } from "viem/siwe";
 import { CHAIN_ID, ENTRY_POINT, FACTORY, factoryAbi, ROUTER, routerAbi, USDC, usdcAbi, WALLET_CODE_HASH, walletAbi } from "./config.ts";
+import type { WireOperation } from "./protocol.ts";
+
+type Priced = Pick<WireOperation, "callGasLimit" | "verificationGasLimit" | "preVerificationGas" | "maxFeePerGas">;
+/** The most gas EntryPoint 0.6 could charge for an operation, and what that costs in gwei, rounded up. */
+export const mostGas = (op: Priced): bigint => BigInt(op.callGasLimit) + 3n * BigInt(op.verificationGasLimit) + BigInt(op.preVerificationGas);
+export const inGwei = (wei: bigint): number => Number((wei + 999_999_999n) / 1_000_000_000n);
+export const mostGwei = (op: Priced): number => inGwei(mostGas(op) * BigInt(op.maxFeePerGas));
 
 interface Call { target: Address; value: bigint; data: Hex }
 /** What an operation does, before anyone signs or pays for it. */

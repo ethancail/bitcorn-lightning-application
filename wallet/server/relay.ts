@@ -4,7 +4,7 @@
 import { getUserOperationHash } from "viem/account-abstraction";
 import { encodeFunctionData, getAddress, isAddress, isAddressEqual, isHex, size, slice, toHex, type Address, type Hex } from "viem";
 import { CHAIN_ID, ENTRY_POINT, entryPointAbi, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SLOT } from "../src/config.ts";
-import { describe, type Action } from "../src/policy.ts";
+import { describe, inGwei, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Ledger } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
@@ -66,9 +66,6 @@ function refusal(err: unknown, step: string): No {
 
 const big = (x: unknown): bigint => { if (!isHex(x)) throw new Unreachable("not a number"); return BigInt(x); };
 
-/** Rounded up. */
-const inGwei = (wei: bigint): number => Number((wei + 999_999_999n) / 1_000_000_000n);
-
 /** The next nonce of a genuine wallet. Any other contract could take our call and burn gas with it, so it gets nothing. */
 async function nonceOf(sender: Address, s: Services): Promise<Hex> {
   const [code, contract, nonce] = await Promise.all([
@@ -120,10 +117,8 @@ export async function prepare(body: unknown, s: Services): Promise<WireOperation
     throw refusal(err, "estimate");
   }
 
-  // The most EntryPoint 0.6 could take from the sponsor for this, rounded up.
-  const gasLimit = big(op.callGasLimit) + 3n * big(op.verificationGasLimit) + big(op.preVerificationGas);
-  if (gasLimit > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
-  const gwei = inGwei(gasLimit * big(op.maxFeePerGas));
+  if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
+  const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
   const claimed = await s.ledger.claim({ wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), purpose, source: s.source, gwei });
   if ("refused" in claimed) throw new No(429, claimed.refused);
