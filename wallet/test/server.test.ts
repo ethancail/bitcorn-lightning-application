@@ -279,6 +279,30 @@ test("a ticket is for one wallet, for an hour, and for a few tries", async (t) =
   assert.equal(await alone({ ...pay(mine), ticket: old }, "6.0.113.1", at), "ticket_ended");
 });
 
+// catches: a member getting more than a day's worth out of BitCorn, by having many wallets or by asking again without a ticket
+test("without a ticket, all of one member's wallets share one day; and a place that was a member's stays counted to them", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const book = await ledger(at);
+  const [who, other] = [newMember(), newMember()];
+  const place = async (wallet: string, purpose: string, by: object, nonce = 0) => {
+    const r = await book.claim({ wallet, nonce, purpose, by, gwei: 1000 });
+    if ("id" in r) { const hash = toHex(++next, { size: 32 }); await book.agreed(r.id, { hash, block: "0x1", until: 0 }); await book.cost(hash, 1000); }
+    return r.refused ?? "yes";
+  };
+  const from = { source: ["a", "b", "c"] };
+  const { out } = LIMITS.withoutTicket.perMember.aDay;
+  const said: string[] = [];
+  for (let i = 0; i <= out; i++) { await place(`0xa${i}`, "create", { member: who }); said.push(await place(`0xa${i % 3}`, "out", from, i)); }
+  assert.deepEqual(said, [...Array(out).fill("yes"), "limit_wallet"]);
+  await place("0xb0", "create", { member: other });
+  assert.equal(await place("0xb0", "out", from), "yes");
+  // Five recoveries with tickets, each asked for again without one: the sixth is still one too many.
+  const { recover } = LIMITS.perMember.aDay;
+  for (let i = 0; i < recover; i++) { await place("0xb0", "recover", { member: other }, i); await book.claim({ wallet: "0xb0", nonce: i, purpose: "recover", by: from, gwei: 1 }); }
+  assert.equal(await place("0xb0", "recover", { member: other }, recover), "limit_wallet");
+});
+
 test("two requests at once can't both take a member's last place for a new wallet", async () => {
   const who = newMember();
   const all = await Promise.all(Array.from({ length: LIMITS.perMember.aDay.create + 3 }, () => paid(making(), { who })));
@@ -301,10 +325,10 @@ test("one member can't go past their own day, whichever wallet it is from, and i
 test("a stranger asking about your wallet can't use up its day", async () => {
   // What a stranger can't do is move your nonce: only your key does.
   const victim = await known();
-  for (let i = 0; i < LIMITS.withoutTicket.perWallet.aDay.recover + 2; i++) assert.equal(await alone(recovering(victim), `${50 + (i % 4)}.9.113.1`), "paid");
+  for (let i = 0; i < LIMITS.withoutTicket.perMember.aDay.recover + 2; i++) assert.equal(await alone(recovering(victim), `${50 + (i % 4)}.9.113.1`), "paid");
   assert.equal(await alone(recovering(victim), "21.0.113.1"), "paid");
   // Your own key does, and then there is an end to it.
-  for (nonce = 1; nonce < LIMITS.withoutTicket.perWallet.aDay.recover; nonce++) assert.equal(await alone(recovering(victim), "21.0.113.1"), "paid");
+  for (nonce = 1; nonce < LIMITS.withoutTicket.perMember.aDay.recover; nonce++) assert.equal(await alone(recovering(victim), "21.0.113.1"), "paid");
   assert.equal(await alone(recovering(victim), "21.0.113.1"), "limit_wallet");
   nonce = 0;
 });

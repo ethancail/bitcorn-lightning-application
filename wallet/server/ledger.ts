@@ -26,6 +26,8 @@ export type Claimed = { id: number } | { refused: "limit_wallet" | "limit_new_wa
 /** An operation we agreed to. `block` and `until` (in seconds) are as in protocol.ts. */
 export interface Agreed { hash: string; block: string; until: number }
 
+/** This wallet, and every other of the member it was first paid for. */
+const THEIRS = "SELECT address FROM wallet WHERE member = (SELECT member FROM wallet WHERE address = ?2)";
 const COLUMNS = ["source0", "source1", "source2"] as const;
 /** Clocks differ a little, and a node can be a little behind. */
 const MARGIN_SECONDS = 60;
@@ -42,14 +44,14 @@ export class Ledger extends DurableObject {
     this.chain = baseNode(env as { RPC_URL?: string });
     // `asking`: requests Coinbase hasn't answered yet. `look`: when to see what became of the place, in seconds, or 0: there is
     // nothing to see. `searched`: the blocks before this one hold nothing. `until`: when Coinbase's yes ends, or a ticket does.
-    // `wallet`: every wallet a member's ticket has paid something for. A ticket with no wallet is for making a new one.
+    // `wallet`: every wallet a member's ticket has paid something for, and the first such member: without a ticket, all of one member's wallets share one day. A ticket with no wallet is for making a new one.
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS claim (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, wallet TEXT NOT NULL, nonce INTEGER NOT NULL,
         purpose TEXT NOT NULL, member TEXT, source0 TEXT, source1 TEXT, source2 TEXT, gwei INTEGER NOT NULL, asking INTEGER NOT NULL,
         look INTEGER NOT NULL DEFAULT 0, searched INTEGER NOT NULL DEFAULT 0, UNIQUE (wallet, nonce, purpose));
       CREATE TABLE IF NOT EXISTS agreed (hash TEXT PRIMARY KEY, claim INTEGER NOT NULL, block INTEGER NOT NULL, until INTEGER NOT NULL, sends INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS used (hour INTEGER NOT NULL, what TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (hour, what, who));
-      CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL, member TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
     `);
   }
@@ -112,26 +114,31 @@ export class Ledger extends DurableObject {
       const today = this.number("COUNT(*) AS n FROM claim WHERE member = ? AND purpose = ? AND gwei > 0 AND id <> ?", member, c.purpose, mine?.id ?? 0);
       if (today >= LIMITS.perMember.aDay[c.purpose]) return { refused: c.purpose === "create" ? "limit_new_wallets" : "limit_wallet" };
     } else if (c.purpose === "recover" || c.purpose === "out") {
-      // Nonces we agreed to pay this for that are now behind the wallet: used, and only its own key can use them. One another operation used costs nothing (`cost`).
-      const used = this.number("COUNT(DISTINCT nonce) AS n FROM claim WHERE wallet = ? AND purpose = ? AND gwei > 0 AND nonce < ?", c.wallet, c.purpose, c.nonce);
-      if (used >= LIMITS.withoutTicket.perWallet.aDay[c.purpose]) return { refused: "limit_wallet" };
+      // What we agreed to pay for and that ran, on this wallet and the member's others: only their own keys can use those up. On this one a nonce
+      // that is behind it was used; of the others the network's record has said so (`cost`), which also makes one that something else used cost nothing.
+      const used = this.number(`COUNT(*) AS n FROM claim WHERE purpose = ?1 AND gwei > 0 AND wallet IN (${THEIRS})
+        AND ((wallet = ?2 AND nonce < ?3) OR (wallet <> ?2 AND look = 0 AND asking = 0))`, c.purpose, c.wallet, c.nonce);
+      if (used >= LIMITS.withoutTicket.perMember.aDay[c.purpose]) return { refused: "limit_wallet" };
     }
 
     const gwei = Math.max(c.gwei, mine?.gwei ?? 0);
     const pot = LIMITS.total[c.purpose];
     const held = (where = "", ...args: string[]) => this.number(`COALESCE(SUM(gwei), 0) AS n FROM claim WHERE purpose = ? AND id <> ?${where}`, c.purpose, mine?.id ?? 0, ...args);
     if (member && held(" AND member = ?", member) + gwei > pot * LIMITS.perMember.share) return { refused: "limit_member" };
+    if (!member && held(` AND wallet IN (${THEIRS.replaceAll("?2", "?")})`, c.wallet) + gwei > pot * LIMITS.perMember.share) return { refused: "limit_member" };
     if (source && LIMITS.withoutTicket.perSource.some(({ share }, i) => held(` AND ${COLUMNS[i]} = ?`, source[i]) + gwei > pot * share)) return { refused: "limit_source" };
     if (held() + gwei > pot) return { refused: "limit_total" };
 
+    // Once a member's, a place stays that member's: asking again without a ticket, or with another member's, doesn't take it off their day.
     const { id } = sql.exec<{ id: number }>(
       `INSERT INTO claim (at, wallet, nonce, purpose, gwei, asking, member, source0, source1, source2) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7, ?8, ?9)
-       ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, asking = asking + 1, member = ?6, source0 = ?7, source1 = ?8, source2 = ?9 RETURNING id`,
+       ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, asking = asking + 1, member = COALESCE(member, ?6),
+         source0 = iif(COALESCE(member, ?6) IS NULL, ?7, NULL), source1 = iif(COALESCE(member, ?6) IS NULL, ?8, NULL), source2 = iif(COALESCE(member, ?6) IS NULL, ?9, NULL) RETURNING id`,
       now, c.wallet, c.nonce, c.purpose, gwei, member, ...(source ?? [null, null, null]),
     ).one();
     // The nonce is still free, so what we agreed to there before, and has ended, never ran.
     this.forgetEnded(id, seconds());
-    if (member) sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim) VALUES (?, ?)", c.wallet, id);
+    if (member) sql.exec("INSERT OR IGNORE INTO wallet (address, first_claim, member) VALUES (?, ?, ?)", c.wallet, id, member);
     return { id };
   }
 

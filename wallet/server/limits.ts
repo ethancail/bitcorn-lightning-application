@@ -29,11 +29,10 @@ export const LIMITS = {
     share: 0.1,
   },
   withoutTicket: {
-    /**
-     * For one wallet that belonged to a member. `aDay` is in nonces, which only the wallet's own key can use up. `calls` an hour
-     * are for once its connection's are used up: a neighbour can't use those up without naming that very wallet.
-     */
-    perWallet: { aDay: { recover: 5, out: 10 }, calls: 9 },
+    /** In 24 hours, for all the wallets of one member together, or having many would be a way round their day. Only what really ran counts, and only their own keys can make it run. */
+    perMember: { aDay: { recover: 5, out: 10 } },
+    /** For one of those wallets, once its connection's calls are used up: a neighbour can't use these up without naming that very wallet. */
+    perWallet: { calls: 9 },
     /**
      * What one part of the internet may use: first one connection, then the blocks around it, because one person can hold a
      * whole block of addresses. `calls` are for one hour by the clock, `share` is the part of each pot it can hold at one time.
