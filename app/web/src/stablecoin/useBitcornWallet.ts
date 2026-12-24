@@ -52,8 +52,7 @@ function connect(url: string) {
     if (!now.reader || !now.router) throw new Error("not ready yet");
     return findPayment(now.reader, { router: now.router, wallet: ask.address, tradeRef: ask.tradeRef, askedAt });
   };
-  const ticketFor = (ask: Ask): TicketRequest | null => {
-    if (ask.type === "link") return null; // BitCorn pays for nothing there
+  const ticketFor = (ask: Exclude<Ask, { type: "link" }>): TicketRequest => {
     if (ask.type === "open" && !ask.address) return { for: "new_wallet" };
     if (ask.type !== "pay") return { for: "linked_wallet" };
     return { for: "payment", payment: { trade_ref: ask.tradeRef, recipient_address: ask.recipient, amount_units: ask.amount, note: notes.get(ask.tradeRef) ?? null } };
@@ -73,10 +72,7 @@ function connect(url: string) {
   const client = createWalletClient({
     walletOrigin: url,
     back: "/stablecoin",
-    ticket: async (ask) => {
-      const want = ticketFor(ask);
-      return want ? (await stablecoinApi.getTicket(want)).ticket ?? undefined : undefined;
-    },
+    ticket: async (ask) => (await stablecoinApi.getTicket(ticketFor(ask))).ticket ?? undefined,
     onAnswer: trips.onAnswer,
     onSilence: trips.onSilence,
   });

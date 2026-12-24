@@ -248,6 +248,11 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   before = await net.holds(COINBASE);
   await p.locator(".wline summary", { hasText: "Your wallet" }).click(SOON);
   await picture(p, "desktop-8-manage");
+  const opened = await popup(p, () => button(p, "Open my wallet").click(), keys);
+  await trip(p, "opened");
+  show("opened: the wallet says this device has the linked one", (await text(p)).includes("opens on this device"));
+  await opened.w.close();
+  await button(p, "Close").click();
   await button(p, "Send USDC out").click();
   await p.fill("#sc-out-to", COINBASE);
   await p.fill("#sc-out-amount", "5");

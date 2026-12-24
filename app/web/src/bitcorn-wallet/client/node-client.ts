@@ -21,9 +21,9 @@ export interface Options {
   /**
    * A ticket for this request, from the member's node: BitCorn pays only for members. Asked for right after the tap, while the
    * wallet opens. It goes to the wallet and nowhere else: not into this browser's storage, not into an address. With none the
-   * request still goes, and the wallet says what BitCorn won't pay for.
+   * request still goes, and the wallet says what BitCorn won't pay for. Not asked for a link, which costs BitCorn nothing.
    */
-  ticket?(ask: Ask): Promise<string | undefined>;
+  ticket?(ask: Exclude<Ask, { type: "link" }>): Promise<string | undefined>;
   onAnswer(answer: Answer, ask: Ask): void;
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer. `maybeSent`: a payment may
@@ -56,7 +56,7 @@ export function createWalletClient(o: Options) {
     nextWay = null;
     const id = newId();
     const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
-    const withTicket = () => Promise.resolve(o.ticket?.(what)).catch(() => undefined).then((ticket) => (ticket ? { ...what, ticket } : what));
+    const withTicket = () => Promise.resolve(what.type === "link" ? undefined : o.ticket?.(what)).catch(() => undefined).then((ticket) => (ticket ? { ...what, ticket } : what));
     if (way === "window") {
       if (win && !win.closed) win.focus();
       else win = window.open(`${o.walletOrigin}/`, "bitcorn-wallet", "popup,width=460,height=760");
