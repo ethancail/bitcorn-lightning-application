@@ -125,7 +125,6 @@ export class Ledger extends DurableObject {
     const pot = LIMITS.total[c.purpose];
     const held = (where = "", ...args: string[]) => this.number(`COALESCE(SUM(gwei), 0) AS n FROM claim WHERE purpose = ? AND id <> ?${where}`, c.purpose, mine?.id ?? 0, ...args);
     if (member && held(" AND member = ?", member) + gwei > pot * LIMITS.perMember.share) return { refused: "limit_member" };
-    if (!member && held(` AND wallet IN (${THEIRS.replaceAll("?2", "?")})`, c.wallet) + gwei > pot * LIMITS.perMember.share) return { refused: "limit_member" };
     if (source && LIMITS.withoutTicket.perSource.some(({ share }, i) => held(` AND ${COLUMNS[i]} = ?`, source[i]) + gwei > pot * share)) return { refused: "limit_source" };
     if (held() + gwei > pot) return { refused: "limit_total" };
 
