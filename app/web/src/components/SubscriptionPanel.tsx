@@ -334,7 +334,7 @@ function QrImage({ value, size = 176 }: { value: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(value.toUpperCase(), {
+    QRCode.toDataURL(value, {
       width: size,
       margin: 1,
       color: { dark: "#18181b", light: "#fdfaf2" },

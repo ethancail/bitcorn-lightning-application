@@ -526,8 +526,7 @@ export default function PayFromNodeModal({
               pre-filled, or copy the address from the deposit block in the
               panel.
             </div>
-            {/* Anchor uses the lowercase bip21Uri() output directly — NOT the
-                QR string (which is uppercased and would break wallet parsers).
+            {/* The bip21Uri() output as it is, the same text the panel's QR holds.
                 No window.open: bitcoin: URIs are protocol handoffs, not pages;
                 with no registered handler the click is a harmless no-op. */}
             <a
