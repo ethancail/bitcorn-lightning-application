@@ -33,7 +33,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `025_rebalance_topology_inventory.sql` | Topology monitor recommendations + treasury inventory snapshots |
 | `026_member_liquidity_actions.sql` | Treasury-side member liquidity: recommendations, estimates, outcomes, config |
 | `027_member_liquidity_advisor.sql` | Member-side advisor: channel classifications + advisor config |
-| `028_advisor_min_channel_capacity.sql` | Adds `min_channel_capacity_sat` to advisor config (undersized-channel detection) |
+| `028_advisor_min_channel_capacity.sql` | Adds `min_channel_capacity_sat` to advisor config (undersized-channel detection); no longer read |
 | `029_swap_subsystem.sql` | Loop-based swap subsystem: `swap_requests`, `swap_executions`, `swap_events`, `liquidity_actions` |
 | `030_swap_withdrawal_config.sql` | Adds `max_daily_withdrawal_sat`, `min_withdrawal_sat` to advisor config |
 | `031_swap_egress_peers.sql` | Approved external peers for swap egress routing (operator-managed allowlist) |
