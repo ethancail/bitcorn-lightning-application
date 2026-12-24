@@ -120,7 +120,8 @@ function readPayment(body: Partial<PaymentRequest> | null | undefined): Asked | 
  */
 export function writeDown(p: Asked, wallet: string, state: "maybe" | "noted", attempt: string | null = null, now = Date.now()): boolean {
     // Asked again after a certain no, it may leave after all. After "sent" that stays.
-    // The note is the one the member had last before the payment went: MetaMask can be asked again with another.
+    // The note is the last one given before the indexer had the payment, or before somebody said that it went. MetaMask can be asked again with another,
+    // and when the first try went after all, the payment has the newer one: both tries carry the same reference, so nothing tells them apart.
     return db.prepare(
         `INSERT INTO stablecoin_payment AS p (trade_ref, chain_id, wallet_address, recipient_address, amount_units, note, asked_at, state, attempt)
          VALUES (@trade_ref, @chain, @wallet, @recipient_address, @amount_units, @note, @now, @state, @attempt)

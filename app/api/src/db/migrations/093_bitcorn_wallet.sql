@@ -20,7 +20,7 @@ ALTER TABLE member_base_wallet ADD COLUMN chain_id INTEGER;
 --        'sent'      somebody says it went, in tx_hash, at told_at. Shown as
 --                    'maybe' again when the indexer is well past that and
 --                    hasn't seen it.
---        'not_sent'  the wallet said for certain that nothing went.
+--        'not_sent'  every request for it is over, and nothing went.
 --        'dismissed' the member took it off their list.
 --        'noted'     MetaMask's: only the note is kept here, the browser follows the rest.
 --

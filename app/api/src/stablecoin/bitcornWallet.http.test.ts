@@ -206,7 +206,7 @@ it("linking another wallet hides no payment that may have been sent, and that on
   expect(await asked()).toEqual([]);
 });
 
-it("the note is the one the member had last before the payment went, and shows only while the wallet is on", async () => {
+it("the note is the last one given before the payment was indexed, and shows only while the wallet is on", async () => {
   const note = (n: string | null | undefined) => call("POST", "/api/stablecoin/payments/note", payment(3, { note: n }));
   for (const n of ["invoice 12", "invoice 13"]) await note(n);
   settled(ref(3));
