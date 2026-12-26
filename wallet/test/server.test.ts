@@ -107,8 +107,19 @@ const operation = (action: Action, self: Address) => ({ ...build(action, self), 
 const making = (s = starter()) => operation({ kind: "create", starter: s, passkey: KEY, backup: null }, walletAddress(s));
 const sending = (from: Address, to: Address = BOB) => operation({ kind: "send", recipient: to, amount: 1n }, from);
 
+/**
+ * The local server puts a connection away once nobody has used it for five seconds. A test that keeps this process busy for so long doesn't notice, and its next request goes into a
+ * closed one: "fetch failed", ECONNRESET. So every request has a connection of its own.
+ */
+const reach = (at = worker) => (url: string, init: { headers?: object; [k: string]: unknown } = {}) => at.mf.dispatchFetch(url, { ...init, headers: { ...init.headers, connection: "close" } } as never);
+/** The same for what a test asks the server's insides by miniflare's own road, which takes no such wish. A question that never arrived is asked once more; an answer, a no among them, never is. */
+const onceMore = <T>(what: () => Promise<T>): Promise<T> => what().catch((err) => { if (["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(err?.cause?.code)) return what(); throw err; });
+const bookOf = async (name: string, at = worker) => {
+  const book = await onceMore(async () => { const all = await at.mf.getDurableObjectNamespace("LEDGER"); return { it: all.get(all.idFromName(name)) }; });
+  return new Proxy(book.it, { get: (it, what) => (what === "then" ? undefined : (...args: unknown[]) => onceMore(async () => it[what](...args))) });
+};
 async function post(path: string, body: unknown, { ip = "1.0.113.1", origin = ORIGIN, at = worker } = {}) {
-  const r = await at.mf.dispatchFetch(`${ORIGIN}${path}`, { method: "POST", headers: { origin, "cf-connecting-ip": ip }, body: JSON.stringify(body) });
+  const r = await reach(at)(`${ORIGIN}${path}`, { method: "POST", headers: { origin, "cf-connecting-ip": ip }, body: JSON.stringify(body) });
   const text = await r.text();
   assert.ok(!text.includes(SPONSOR_KEY) && !text.includes("sponsor.test"), "the sponsor's address got out");
   return { status: r.status as number, body: JSON.parse(text) };
@@ -118,7 +129,7 @@ const outcome = async (...args: Parameters<typeof post>) => { const { body } = a
 const member = (n: number) => `02${n.toString(16).padStart(64, "0")}`;
 /** A member nobody has met. */
 const newMember = () => member(1_000_000 + ++next);
-const ticketFor = (who: string, wallet: string | null = null, { at = worker, token = treasurer.token(who) } = {}) => askTicket(at.mf.dispatchFetch.bind(at.mf), wallet, token);
+const ticketFor = (who: string, wallet: string | null = null, { at = worker, token = treasurer.token(who) } = {}) => askTicket(reach(at) as never, wallet, token);
 /** What a member's node page has the window ask, with a ticket of its own each time: for the wallet itself, or for a new one. */
 async function ask(op: { sender: string; initCode: string }, { who = newMember(), at = worker } = {}) {
   const { ticket } = await ticketFor(who, op.initCode === "0x" ? op.sender : null, { at });
@@ -363,7 +374,7 @@ test("a ticket is given to a member's node, and to nobody else", async () => {
   assert.equal((await ticketFor(member(3), BOB, { token: treasury().token(member(3)) })).error, "bad_signature");
   assert.equal((await ticketFor(member(3), BOB, { token: treasurer.token(member(3), { scope: "payment" }) })).status, 403);
   assert.equal((await ticketFor(member(3), "0x12")).error, "bad_request");
-  const get = (headers: object, method = "POST") => worker.mf.dispatchFetch(`${ORIGIN}/ticket`, { method, headers, ...(method === "POST" ? { body: "{\"wallet\":null}" } : {}) });
+  const get = (headers: object, method = "POST") => reach()(`${ORIGIN}/ticket`, { method, headers, ...(method === "POST" ? { body: "{\"wallet\":null}" } : {}) });
   const authorization = `Bearer ${treasurer.token(member(3))}`;
   assert.equal((await get({ authorization })).status, 200);
   for (const origin of [ORIGIN, "http://192.168.1.20:3200", "null"]) assert.equal((await get({ authorization, origin })).status, 403, origin);
@@ -834,7 +845,7 @@ test("one connection can't read the chain without end, its neighbours still can,
   at = await start({ keep });
   assert.equal((await read("70.1.1.1")).status, 200);
   // All but one of what is left of the hour.
-  const count = async (n: number) => { const all = await at.mf.getDurableObjectNamespace("LEDGER"); return all.get(all.idFromName("reads")).count("reads", n, [["70.1.1.1", LIMITS.reads[0]]]); };
+  const count = async (n: number) => (await bookOf("reads", at)).count("reads", n, [["70.1.1.1", LIMITS.reads[0]]]);
   assert.equal(await count(LIMITS.reads[0] - 2), true);
   assert.equal((await read("70.1.1.1")).status, 200);
   chainAsked = [];
@@ -856,13 +867,13 @@ test("with the mainnet switch off, a mainnet sponsor is refused", () => {
 });
 
 test("the page is served with rules that keep everything but itself out", async () => {
-  const r = await worker.mf.dispatchFetch(`${ORIGIN}/wallet.js`);
+  const r = await reach()(`${ORIGIN}/wallet.js`);
   assert.equal(r.status, 200);
   const csp = r.headers.get("content-security-policy");
   for (const rule of ["default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"]) assert.ok(csp.includes(rule), rule);
 });
 
-const ledger = async (at = worker) => { const all = await at.mf.getDurableObjectNamespace("LEDGER"); return all.get(all.idFromName("everyone")); };
+const ledger = (at = worker) => bookOf("everyone", at);
 
 // catches: one person with a block of neighbouring addresses taking a whole pot, so nobody else can get back in or send their money out
 test("one block of addresses can't empty a pot, however many connections it is cut into", async (t) => {
@@ -973,7 +984,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
 
 // catches: the page, and the request for the 12 words on it, being served to someone who can read or change it on the way
 test("plain HTTP is never answered with the page: it is sent to HTTPS", async () => {
-  const get = (url: string) => worker.mf.dispatchFetch(url, { redirect: "manual" });
+  const get = (url: string) => reach()(url, { redirect: "manual" });
   const plain = await get("http://wallet.test/a?b=1");
   assert.deepEqual([plain.status, plain.headers.get("location")], [308, "https://wallet.test/a?b=1"]);
   const secure = await get(`${ORIGIN}/`);
@@ -983,7 +994,7 @@ test("plain HTTP is never answered with the page: it is sent to HTTPS", async ()
 
 // catches: a request shown in a private page's name though that page didn't post it, or markup getting onto the page with it
 test("a page that asks in the same tab is the one the browser names, and nothing it posts is more than data", async () => {
-  const ask = (origin: string | null, body: string) => worker.mf.dispatchFetch(`${ORIGIN}/`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body });
+  const ask = (origin: string | null, body: string) => reach()(`${ORIGIN}/`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body });
   const read = async (r: Response) => /<meta name="ask" content="([\w-]*)">/.exec(await r.text())![1];
   const node = "http://192.168.1.20:3200";
   const good = encode({ v: VERSION, type: "open", id: "a", back: "/stablecoin" });
