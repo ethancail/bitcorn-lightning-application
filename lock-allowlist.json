@@ -39,6 +39,22 @@
       "date": "2026-11-18"
     },
     {
+      "name": "axios",
+      "version": "1.22.0",
+      "kind": "security-fix",
+      "reason": "app/web overrides axios to 1.22.0, the first fixed release, because the lock held 1.21.1 for @coinbase/cdp-sdk@1.62.0 (^1.18.0). Drop the override when wagmi's own tree brings 1.22.0 or later.",
+      "advisory": "GHSA-26pv-57r2-4g6r",
+      "date": "2026-12-26"
+    },
+    {
+      "name": "ws",
+      "version": "8.23.1",
+      "kind": "security-fix",
+      "reason": "app/api and wallet override ws to 8.23.1 because viem@2.57.20 pins the vulnerable 8.21.0 exactly. viem 2.58.10 brings it by itself, but from 2.58.9 viem also writes sign-in messages for a page at an IPv6 address, which the API refuses today. The two stay on one viem: the wallet rebuilds the API's message byte for byte. Drop both overrides when viem moves.",
+      "advisory": "GHSA-37g9-w4hg-h9qr",
+      "date": "2026-12-26"
+    },
+    {
       "name": "viem",
       "kind": "new-dependency",
       "reason": "wallet/ pins viem 2.57.20: the one package that runs in the wallet window and its server.",
