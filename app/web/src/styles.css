@@ -3490,7 +3490,16 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sc.simple .does .two-lines { flex-direction: column; gap: 2px; padding-top: 10px; padding-bottom: 10px; }
 .sc.simple .does small { font-size: 0.8125rem; font-weight: 400; color: var(--text-2); }
 .sc.simple .does .add { align-self: center; min-height: 44px; font-size: 1rem; }
-.sc.simple .panel-body > .hint, .sc.simple form .hint { font-size: 0.875rem; }
+/* Nothing under 14 pixels, and it grows with the text size in Settings. */
+.sc.simple :is(.hint, .quiet, .hl-sub, .hl-label, .lab, .f > label, .mark, .s, .s2, .s .txt, .txt, .det, .ident, .r > span, .in, summary),
+.sc.simple .does small { font-size: 1rem; }
+.sc.simple :is(.hl-sub, .s, .s2, .quiet, .hint) { line-height: 1.45; }
+.sc.simple .mark.big { font-size: 1.25rem; }
+.sc.simple .btn:not(.btn-lg) { font-size: 1rem; }
+/* What is tapped is big enough to hit. */
+.sc.simple :is(.f, .panel-body) .txt { display: inline-flex; align-items: center; min-height: 44px; }
+.sc.simple .pays .t { overflow-wrap: anywhere; }
+.sc.simple .pays:not(.ppl) .s { gap: 0 12px; }
 .sc .ticks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .sc .ticks li { display: flex; gap: 8px; }
 .sc .ticks li::before { content: "✓"; color: var(--green); font-weight: 700; }

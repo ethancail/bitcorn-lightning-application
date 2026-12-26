@@ -65,8 +65,8 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
           <div className="alert-in amber" data-doubt>
             <i aria-hidden>⚠</i>
             <div>
-              <strong>We still can't tell if the {doubt.what} before it went.</strong>
-              It may have gone, so don't send it again yet.
+              <strong>We still can't tell if {doubt.address === null ? "the money you brought over before arrived" : `your earlier ${doubt.what} went`}.</strong>
+              {doubt.address === null ? "It may be there already, so check before you start again." : "It may have gone, so don't send it again yet."}
               {doubt.check && <div className="acts"><button type="button" className="btn btn-primary btn-lg" onClick={doubt.check}>Check in my wallet</button></div>}
             </div>
           </div>
@@ -176,7 +176,7 @@ function words({ ask, state, code, message, unheard }: Trip, feeBps: number | nu
       const yet = ask.type === "send" ? "move it again yet" : "pay again yet";
       return unheard
         // Whoever went back before approving and whoever's answer was lost look the same from here. The words have to be right for both, and can't be read as "it didn't go".
-        ? { title: `Did you approve the ${amount}${whom}?`, text: `If you approved it there, it may have gone. So don't ${yet}: check in your wallet first. It can tell you.` }
+        ? { title: `Did you approve the ${amount}${whom}?`, text: `If you approved it in your wallet, it may have gone. Don't ${yet}: check there first. It can tell you.` }
         : { title: `We can't tell yet if your ${amount} went.`, text: `It may have gone, so don't ${yet}. Check in your wallet: it can tell you. Until then it stays in your list.` };
     }
   }

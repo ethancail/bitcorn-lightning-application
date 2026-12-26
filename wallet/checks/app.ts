@@ -497,7 +497,8 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   show("MetaMask was asked for this wallet as the receiver, by the wallet's own page, and for half an hour at most", getAddress(signedFor.message.to) === getAddress(mine.wallet_address) && signedFor.primaryType === "ReceiveWithAuthorization" && Number(signedFor.message.validBefore) - Date.now() / 1000 <= 1800 && mm.asked.length === 2);
   await bring.close();
   await dismiss(p);
-  // The answer is lost: silence is never "it didn't come over"
+  // The answer is lost: silence is never "it didn't come over". This computer's clock is two minutes fast from here on, as the reviewer's was.
+  await c.addInitScript((wallet) => { if (location.origin === wallet) { const now = Date.now; Date.now = () => now() + 120_000; } }, WALLET);
   await net.fork.giveUsdc(OLD.address, 3_000_000n);
   before = await net.holds(mine.wallet_address);
   bring = await bringOver();
@@ -581,6 +582,15 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await yes.w.close();
   await net.fork.giveUsdc(both[1] as Address, 8_005_678n); // as fees of a quarter of a percent leave it
 
+  // The membership lapses while the page is open: MetaMask isn't asked to sign anything that BitCorn then doesn't pay for
+  await m.membership("payment");
+  await button(q, "Add money").click();
+  const unpaidFor = await popup(q, () => button(q, "Bring it over from MetaMask").click(), swapKeys);
+  await unpaidFor.w.locator(".problem:not(:empty)").waitFor();
+  const before2 = await unpaidFor.w.locator("main").innerText();
+  show("the membership ended meanwhile: that is said before MetaMask is asked for anything", before2.includes("your membership is active") && !(await unpaidFor.w.locator("#metamask").count()), before2);
+  await unpaidFor.w.click("#leave");
+  await unpaidFor.w.close().catch(() => {});
   // The membership lapses
   tier.set(m, "worker_lapsed");
   await m.membership("payment");

@@ -74,16 +74,17 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 | `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
 | `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
-| `send` | `address`, `recipient`, `amount`, `name?`, `ticket?` or `noTicket?` | the same as `pay` |
-| `collect` | `address`, `ticket?` or `noTicket?` | the same as `pay`. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
+| `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
+| `collect` | `address`, `nth?`, `ticket?` or `noTicket?` | the same as `pay`, or `arrived {userOpHash}`: it is in the wallet by USDC's own word, and the transaction isn't known yet. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
 
 `name` is made of plain letters, numbers and a few signs, 40 at most (`src/names.ts`); anything else and the whole request is refused. The window shows it as the node's word, always with the full address, and compares it
-with what this browser itself remembers. Leave it out when the member gave none: never make one up. What it can and can't catch: [SECURITY.md](SECURITY.md), "A saved name".
+with what this browser itself remembers. **Give the one the member tapped, with its address, and never look it up again later:** the names can change on the node meanwhile. Leave it out when the member gave none: never make one up. What it can and can't catch: [SECURITY.md](SECURITY.md), "A saved name".
 
 `unsent` means that nothing of this payment had left from this browser when the window took it up. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent". It isn't taken back when another window sends the
 same payment later, so it only speaks for its own request.
 `cancelled` and `failed` hold for every request up to `upTo`, by its `nth`: none of them sends the payment after that, one whose window is still loading included (`takeBack` in `src/money.ts`). A later request still can. Without `nth` they hold only for the requests whose window had
 already taken the payment up.
+Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded). Then they speak for this one request, and an earlier one may have gone.
 Every answer and every silence comes with the id of the request it is about.
 Any of them can also answer `cancelled {upTo?}`, `failed {code, upTo?}` or `busy`. Amounts are whole millionths of a USDC, as text.
 
@@ -101,11 +102,12 @@ The app must:
    for another amount (`reference_used`): nothing was sent for the new one. The window never sends the same one twice from the same browser, in any tab, unless the first try moved
    nothing: the network's record says so, or Coinbase or our server turned it away before it could run. **Another browser, or a private window, doesn't know,** so the app
    lets only the browser that asked for a payment ask for it again. Nor does this one know once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
-   A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
+   A `send` or a `collect` has no reference. It is told apart by its request's `id`: `ask()` makes a new one each time, unless the page gives it one. The same `id` again (a page loaded again in Safari, or a page that asks what became of it) is never sent twice; a new one is a second send.
 3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first, from the first time it was asked for. Number the requests for one payment (`nth`), in all tabs together, and never start over. Silence after `unsent` ends that one request;
    a no ends all up to its `upTo`. Say "not sent" only while every request ever made is over, and take it back when another is made: another tab's window may send it. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must
-   not say that nothing has left. A `send` or a `collect` has no `tradeRef`: send the member to
-   their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
+   not say that nothing has left. **An answer is about its own request: a no to a later one never settles an earlier one,
+   however alike they are, and is never said as "your money is still there".** A `send` or a `collect` has no `tradeRef`: keep each one that isn't settled, by its `id`, and ask again with that same `id`, counted by `nth`: the wallet
+   then says what became of it. Silence isn't an answer either: whoever went back before approving looks the same as whoever's answer was lost, so ask the member, in words that are right for both. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
    window's answer can still follow.
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.
    See "In one tab" below.
@@ -122,8 +124,8 @@ The app must:
 | Rule | Where | Shown by |
 |---|---|---|
 | 1 | `member_base_wallet.wallet_address`, `kind` and `chain_id` (migration 093), nothing else; `listActiveBaseWallets` | `bitcornWallet.http.test.ts`; `checks/app.ts` |
-| 2 | `tradeRef.ts` `newTradeRef`; one per payment in `MoneyForm.tsx` and `SettlementForm.tsx`; the same one from "Try again" and "Ask my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
-| 3 | `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `broughtBack.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (an answer that never comes, a second browser, two tabs with a window each, one of them still loading, Back after paying) |
+| 2 | `moves.ts` for a send and a collect; `tradeRef.ts` `newTradeRef`; one per payment in `MoneyForm.tsx` and `SettlementForm.tsx`; the same one from "Try again" and "Check in my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
+| 3 | `moves.ts` (money moved out or brought in that nobody has settled); `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `broughtBack.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same move started again after a lost answer, an answer that never comes, a second browser, two tabs with a window each, one of them still loading, Back after paying) |
 | 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
 | 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |
 | 6 | `useBitcornSettle.ts`, `checkForBitcornWallet` in `settleFlow.ts` | `checks/app.ts` (a wallet with no ETH pays) |

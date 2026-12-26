@@ -1,9 +1,9 @@
 # Security of the BitCorn wallet
 
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
-what doesn't. File names are where to look. Written 2026-12-22; corrected five times by 2026-12-24, after independent reviews by AI agents.
-They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; and each time sentences here that were wrong.
-**What was changed after the fifth review, no reviewer has read yet:** "A saved name" and the shorter way to make a wallet among it. No outside firm has audited this, and none is planned.
+what doesn't. File names are where to look. Written 2026-12-22; corrected six times by 2026-12-25, after independent reviews by AI agents.
+They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money; and each time sentences here that were wrong.
+**What was changed after the sixth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -43,7 +43,7 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 | A message from the page that opened the window | Only from a private address, `localhost` or a `.local` name; only that same page from then on; only five exact requests | `conversation.ts`, `origin.ts` |
 | A form posted to `/`, in the same tab | The same five, from the private page the browser itself names as the one that posted it. The answer can only go back to that site. The server copies what was posted into the page as letters and digits | `conversation.ts`, `server/index.ts` |
 | Someone opening the address directly | The member's own wallet screen. Nothing happens without their passkey, and nothing is read from the address bar | `window.ts` |
-| `POST /rpc` | `eth_chainId`, `eth_getCode`, and `eth_call` for nine named reading functions | `server/index.ts` |
+| `POST /rpc` | `eth_chainId`, `eth_getCode`, the newest block (for its time), and `eth_call` for nine named reading functions | `server/index.ts` |
 | `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits | `server/relay.ts` |
 | `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 4 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
@@ -103,15 +103,20 @@ know. The window goes by what it remembers by itself, on its own HTTPS site, whe
 | This name's last payment went to another address | A screen of its own **before** anything can be approved: "“Dave's Elevator” has a different address now", both in full, and "Stop, don't send" first |
 | The same address as last time | "Same address as last time" |
 | It paid this address before, under another name | Both names, and "Check that it's the right one" |
-| It doesn't know the address | "This browser doesn't remember paying this address. Check it with them, by phone or in person" |
+| It paid this address before, and never under a name | "but not under this name", as a warning and not as a tick: the tick would seem to vouch for the name |
+| It doesn't know the address | "This browser doesn't remember paying this address. Call them and have them read it to you" |
 
-The address is on the approve screen every time, in full. Capitals, accents, spaces, signs and letters that look alike (1, l and I; 0 and O; rn and m) don't make another name, and a name in any other alphabet is refused. A request alone teaches the window nothing: only a payment that the
+The address is on the approve screen every time, in full. Capitals, accents, spaces, signs and letters that look alike (1, l and I; 0 and O; rn and m; cl and d) don't make another name, and a name in any other alphabet is refused, and so is one with something in it that reads as an address (`0x90F7…`, or `Ox90F7…` with a letter O): it could be the right address, over the wrong one. The window puts the name in quotation marks, so that a name like "Same address as last time." isn't read as the window's own words. A request alone teaches the window nothing: only a payment that the
 member approved with their passkey, and that the network didn't turn down, does.
+
+**The name has to be the one the member tapped.** A device on the network needs no altered page to change that, only good timing: it points "Dave's Elevator" at itself, waits until the member has tapped it, and takes the name away, or puts an honest one in its
+place, while they type the amount. A page that looked the name up again then gave the window no name to compare, or the wrong one (found by the sixth review; $19.95 reached the reviewer's address). So the page keeps the name with the address from the tap on, gives the window that
+one, also when it asks again about an earlier payment, and stops when the node's name for that address changes while the form is open. `checks/app.ts` replays it.
 
 **What it can't catch:**
 - **The first payment to somebody from this browser.** There is nothing to compare with. On another phone, in a private window, after the browser's data was cleared (Safari may do that after a week without a visit), or more than 2,000 payments later, everybody is new again. It says so each time, and the member has to check.
-- **A name changed to a really different one,** like "Dave's Elevator Co". The page then shows a name the member may take for the old one. The window knows neither the name nor the address and says the last line of the table: a member who has paid Dave ten times should stop there.
-- **A page altered on the farm's Wi-Fi** can leave the name out, or show one name and send another. The window's own words are still about the address the money goes to.
+- **A name changed to a really different one,** like "Dave's Elevator Co". The page then shows a name the member may take for the old one. The window knows neither the name nor the address and says the last line of the table: a member who has paid Dave ten times should stop there. The same goes for a name that was changed before the member opened the page.
+- **A page altered on the farm's Wi-Fi** can still leave the name out, or show one name and send another. The window's own words are still about the address the money goes to.
 - **A wrong address from the start:** one the seller never gave, saved by the member or before their first payment.
 - **A member who taps "I checked it: use the new address"** without checking. From then on that address is the one it remembers.
 
@@ -149,11 +154,11 @@ A member with USDC in MetaMask can move it into this wallet with one signature t
 Both USDC contracts were read on 2026-12-24, on Base and Base Sepolia. It was run against the real test contract on a local copy, from an account with no ETH (`checks/chain.ts`).
 
 **What USDC itself holds it to:** this wallet as the receiver, exactly the amount signed, half an hour, and once. Only the receiver can use the signature, so a copy of it is of no use to anyone. **What we add:** the window takes only that account's own plain signature over exactly
-what was on screen; the server pays only for an operation it can read to the last byte, with a ticket, within the member's day of 40, for a signature that ends within half an hour, and not from an address on the sanctions list.
+what was on screen; the server pays only for an operation it can read to the last byte, with a ticket, within the member's day of 40, for a signature that ends within half an hour, and not from an address on the sanctions list. The half hour is counted from the network's newest block, because a computer's clock can be wrong. Without a ticket MetaMask isn't asked at all.
 
 **MetaMask is asked on this page and not on the node's page.** That one is plain HTTP: whoever alters it could have MetaMask sign the money over to themselves. Here the receiver is always the open wallet. The node page isn't told the amount or the account.
 **Not stopped:** an altered node page can still ask MetaMask for something by itself, as it could before this wallet existed. MetaMask shows whom the money would go to, and our node page never asks it for a signature that moves USDC without a fee in ETH: only this page does.
-**If the answer is lost,** the window doesn't say that nothing moved. It asks USDC whether that signature was used. The node page says that it can't tell, and sends the member here.
+**If the answer is lost,** the window doesn't say that nothing moved. It asks USDC whether that signature was used. The node page says that it can't tell, and asks this window about that very request.
 **A signature that was given and not used** is forgotten with the window, and ends by itself.
 **Where it doesn't work:** where MetaMask isn't in the same browser as this wallet, so on most phones; and for an account in MetaMask that is a contract. Tried only with a made-up MetaMask that signs as the real one does, not with the real extension.
 
@@ -277,10 +282,13 @@ With two passkeys and no words, the member **does** depend on our address stayin
    the network confirmed it or turned it down. A new request from the node for the same send is a new send: only a payment has a reference that tells the two apart. That record comes through our server (see "What the window trusts").
    **Brought back from the browser's memory by Back or Forward, this page starts anew** and doesn't offer what was on it: it can have been paid or cancelled in another window meanwhile. Our `no-store` already asks browsers not to keep it. Seen on 2026-12-24, going back to the node page and forward again:
    Chromium 148 never keeps it; Firefox 156 would without `no-store`, and then this step does it. Safari itself wasn't tried. An answer takes this page's place in the browser's history, so Back never leads to a page that has answered.
-   **Every "no" of the window goes through one check** (`sayFor` in `window.ts`), on a screen of its own, under a button, when the 90 seconds run out or the unlock is cancelled. If the payment has left from another window of this browser, it says that instead, also when it leaves
+   **Every "no" of the window goes through one check** (`sayFor` in `window.ts`), on a screen of its own, under a button, or when the unlock is cancelled. If the payment has left from another window of this browser, it says that instead, also when it leaves
    after the "no" was put on screen. While another window has it open, or had it and never said how that ended, this one says only that it wasn't sent from here.
    **When the window tells the node page that nothing was sent, that holds for every request made before it** for the same payment: those open in other windows, those whose window is still loading (the page numbers its requests, `nth`), and the same request loaded again. None of them sends it any more
    (`takeBack` in `money.ts`). Asked for anew, it is a new try, and a "no" from a request that was already over doesn't stop that.
+   **A move out, or money brought in, has no reference, so nothing but its own request can settle it** (the sixth review: a move whose answer was lost, started again and cancelled, was called "still in your wallet", and the next try sent it twice). The node page keeps each one in doubt by its request's id (`moves.ts`),
+   whatever is said of a later one, and asks this window about that very one. **And this window tells of it every time the same money to the same address is asked for again** (`doubled` in `money.ts`), on the approve screen, until the member has approved another one with that in front of them, or has asked what became of the first.
+   When this browser doesn't know of an earlier request, because its data was cleared or that window never loaded, it says so, on screen and to the page (`noMemory`), and its no doesn't count for that one.
    A window that is simply closed ends its own request and no other. **The node's page says "nothing was sent" only while every request this browser ever made for that payment is over, in whatever tab** (`askedHere.ts`), and the chain, searched from the first of them, doesn't have it. Only for the wallet's own no to
    the one request there ever was it doesn't look at the chain first. A payment the node lists as "may have been sent" never counts as asked for the first time, also when this browser's own count is gone. It takes the words back when any tab asks again, and as long as the node calls the payment "may have been sent", its row stays.
    **A node page that Back brings from the browser's memory** last said "nothing has left your wallet yet". The answer went to a page loaded after it, so it says that it hasn't heard: it looks for a payment on the chain, and for USDC sent out it says that it can't tell and that the wallet knows (`resume` in `node-client.ts`).
@@ -297,7 +305,8 @@ With two passkeys and no words, the member **does** depend on our address stayin
    could make our server refuse it. The 12 words, if they are still on the wallet, work with other software. A second-device wallet has nothing else.
 9. **A recovery takes the good ones off too.** Nobody can tell which passkey was lost, so a member with passkeys on three devices sets the others up again.
 10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device.
-11. **Not tested:** a real sponsor with these operations, a real iPhone or Android phone, a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
+11. **Money moved out, or brought in, is kept by the node page in its own browser** and not on the node, where any device on the farm's network could take a doubt away. Another browser, or this one once its data is cleared, doesn't show it. The balance comes from the network and is right everywhere.
+12. **Not tested:** a real sponsor with these operations, a real iPhone or Android phone, a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
 
 ## The mainnet switch
 

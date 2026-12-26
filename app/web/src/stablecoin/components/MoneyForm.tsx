@@ -22,7 +22,7 @@ import { cleanName, nameKey } from "../../bitcorn-wallet/src/names.ts";
 import { hasNoCapitals, hasTypo, shortAddress, TYPO, withCapitals } from "../address";
 import { AMOUNT_TYPED, billFor, toDeliver } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
-import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
+import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, formatUsdcGrouped, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
 import { whoToOffer, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isAddressLike } from "../submitGuard";
@@ -296,7 +296,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
           </div>
         </div>
       )}
-      {maybeMoved && <Problem>{maybeMoved.units === null ? "Money" : dollars(BigInt(maybeMoved.units))} moved to this address may have gone already. Check that one in your list of payments before you move it again.</Problem>}
+      {maybeMoved && <Problem>{maybeMoved.units === null ? "Money" : `The ${dollars(BigInt(maybeMoved.units))}`} you moved to this address before may have gone already. Check that one in your list of payments before you move it again.</Problem>}
       {maybeSent && <Problem>A payment of {dollars(BigInt(maybeSent.amount_units_raw))} to this address may already have been sent. Look for it in your payments before you pay again.</Problem>}
       {onItsWay && <Problem>A payment of {dollars(BigInt(onItsWay.amount_units_raw))} to this address is still on its way.</Problem>}
       <div className="f">
@@ -309,7 +309,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
           <input id="sc-amount" className="in-box" inputMode="decimal" autoComplete="off" placeholder="0.00" value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); setAsLastSeen(false); }} />
         </div>
         {out && balanceUnits !== null && <div><button type="button" className="txt" onClick={() => void allOfIt()}>All of it</button></div>}
-        {out && units !== null && units === all && !isWholeCents(units) && <div className="hint">That is exactly {formatUsdcExact(units)} USDC.</div>}
+        {out && units !== null && units === all && !isWholeCents(units) && <div className="hint">That is exactly {formatUsdcGrouped(units)} USDC.</div>}
         {notAnAmount && !problem && <Problem>{NOT_AN_AMOUNT}</Problem>}
         {asLastSeen && <div className="hint">We can't reach the network, so this is what your node last saw. Anything that came in since stays in your wallet.</div>}
       </div>
