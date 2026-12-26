@@ -486,6 +486,13 @@ export async function checkEarlier(
   const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), wallet, look);
   const tries = [...kept, ...triesOf(memberPubkey, p)];
   if (tries.length === 0) return null;
+  // One whose entry has gone since: listed, or the member said in another tab that it
+  // went, or it went from there. The page says to look.
+  const gone = (): Hold | null => {
+    const left = new Set(triesOf(memberPubkey, p).map((t) => t.id));
+    const on = kept.find((t) => !left.has(t.id));
+    return on ? { kind: "unread", on } : null;
+  };
   onReading?.();
   try {
     // The node's last look first: the list read after it is at least as new.
@@ -497,7 +504,7 @@ export async function checkEarlier(
     const look = seen !== null && all ? seen.look : null;
     const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at).reverse(); // newest first
     const hold = held(look);
-    if (hold !== null || seen === null || open.length === 0) return hold;
+    if (hold !== null || seen === null || open.length === 0) return hold ?? gone();
     const payer = await readAgain(() => reads.payer(seen.block), reads);
     if (!payer) return held(look) ?? { kind: "unread", on: open[0] };
     for (const on of open) {
@@ -505,13 +512,10 @@ export async function checkEarlier(
       if (!nothing) return held(look) ?? { kind: nothing === null ? "unread" : "ask", on };
     }
     // Once more: another tab may have asked for it during these reads.
-    return held(look);
+    return held(look) ?? gone();
   } catch {
-    // The node doesn't answer. An entry that is gone may have been found in the
-    // list, or answered in another tab: the page says to look.
-    const left = new Set(triesOf(memberPubkey, p).map((t) => t.id));
-    const gone = kept.find((t) => !left.has(t.id));
-    return held(null) ?? (gone ? { kind: "unread", on: gone } : null);
+    // The node doesn't answer.
+    return held(null) ?? gone();
   }
 }
 

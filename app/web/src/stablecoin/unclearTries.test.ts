@@ -181,6 +181,8 @@ it("an earlier try found in the list during a run stops it, also when its entry 
   forgetListed(ME, [first]); // the list's own refresh
   expect(await checkEarlier(ME, PAY, WALLET, kept, node([first]))).toMatchObject({ kind: "went" });
   expect(await checkEarlier(ME, PAY, WALLET, kept, down)).toMatchObject({ kind: "unread" });
+  // The list lacks it: the member said "it's there" in another tab, or paid from there.
+  expect(await checkEarlier(ME, PAY, WALLET, kept, node([]))).toMatchObject({ kind: "unread" });
   expect(await checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([first]))).toBeNull(); // the next payment
 });
 
