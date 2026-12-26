@@ -26,6 +26,31 @@ has stopped working.
 
 ---
 
+## 2026-12-24
+
+### A state named in a list is not a state that can occur
+
+**Scar:** The admin roster declares, counts and sorts a `no_channel` subscription state that it can never
+show. A roster row comes from a channel or a subscription row (`listRosterPubkeys`): with a subscription
+row the state is its tier, and with only a channel it is one of the other reasons. The same value is real
+in `GET /api/subscription/status`, where a member with neither gets it, so it can't simply be deleted.
+
+**Lesson:** Before building on a state, or removing one, find what produces it on that path. A type or a
+zero-filled counter proves only that someone listed it.
+
+**Disposition:** `[RECORDED]`
+
+### The external-peer list is kept by hand in three places
+
+**Scar:** ACINQ's pubkey is the curated external-peer list in `app/api/src/subscription/lanePurpose.ts`,
+in `app/web/src/components/liquidity/types.ts`, and inline in `app/web/src/App.tsx`. A peer added to only
+one is external on one screen and unclassified on another; the API copy also decides who is billed.
+
+**Lesson:** Change all three together: `grep -rn 03864ef025 app/api/src app/web/src`. That also prints
+migrations 031 and 038 and some tests, which are not copies to keep in step.
+
+**Disposition:** `[RECORDED]` — the comment in `lanePurpose.ts` says so; no check compares them.
+
 ## 2026-09-29
 
 ### A test run killed with exit 137 is the machine running out of memory, not a test result

@@ -156,7 +156,7 @@ describe("P3 — the gate itself", () => {
   it("an explicit false connection refuses, with the connection sentence", () => {
     expect(withdrawCtaGate(null, false)).toEqual({
       enabled: false,
-      explanation: "Withdrawals wait until your connection to Bitcorn is back.",
+      explanation: "Withdrawals wait until your connection to BitCorn is back.",
     });
   });
 

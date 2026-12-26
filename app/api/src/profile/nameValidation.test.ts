@@ -29,7 +29,7 @@ describe("validateBitcornName", () => {
     expect(validateBitcornName("").valid).toBe(false);
   });
 
-  it("rejects ':' — the charset must stay no wider than the alias's until the transport exists (§5.2)", () => {
+  it("rejects ':' — the name signature's format depends on there being none", () => {
     expect(validateBitcornName("Farm:1").valid).toBe(false);
   });
 

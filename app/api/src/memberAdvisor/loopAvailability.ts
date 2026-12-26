@@ -36,11 +36,7 @@ export interface LoopAvailability {
    * `recommendationEngine.ts`; nothing switches on the value and nothing may
    * start to without superseding
    * `decisions/2026-09-02-loop-unavailability-classification-taxonomy-and-copy.md`
-   * D2 and adding a union type plus a test pin. `LOOP_NOT_INSTALLED` is the
-   * cautionary case: emitted at `treasury-alerts.ts`, no consumer switches on
-   * it, typed as a bare string, printed raw — and `docs/LOOP_SETUP.md`
-   * nonetheless asserts renaming it would break an API contract. An identifier
-   * with no consumer acquires a phantom contract in documentation.
+   * D2 and adding a union type plus a test pin.
    *
    * The statement lives here, on the type, and not only in the decisions
    * record, because a decisions record is not read by whoever next edits this
@@ -53,6 +49,21 @@ export interface LoopAvailability {
    * code reads it.
    */
   unavailableReason: LoopUnavailableReason | null;
+}
+
+// ─── The cause of a failed terms read, for the log ───────────────────────────
+
+// The result says only "not available", so without this line a fired gRPC
+// deadline reads as Loop having no offer. The member shell asks every 15 s, so
+// a cause is logged when it appears or changes, not on every poll; a good read
+// clears it, so the same fault coming back is logged again.
+const lastTermsError: Record<"Out" | "In", string | null> = { Out: null, In: null };
+
+function noteTermsError(side: "Out" | "In", err: any): void {
+  const cause: string = err?.message ?? String(err);
+  if (lastTermsError[side] === cause) return;
+  lastTermsError[side] = cause;
+  console.warn(`[loop] Loop ${side} shown as unavailable: its terms could not be read: ${cause}`);
 }
 
 // ─── Detection ───────────────────────────────────────────────────────────────
@@ -97,6 +108,7 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
   // Step 2: Try to fetch Loop Out terms
   try {
     const terms = await getLoopOutTerms();
+    lastTermsError.Out = null;
     if (terms.min_swap_amount > 0 && terms.max_swap_amount > 0) {
       result.loopOutAvailable = true;
       result.loopOutTerms = {
@@ -104,8 +116,9 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
         maxSats: terms.max_swap_amount,
       };
     }
-  } catch {
+  } catch (err) {
     // Loop Out not available — leave as false
+    noteTermsError("Out", err);
   }
 
   // Loop In availability — real gRPC check
@@ -114,10 +127,12 @@ export async function checkLoopAvailability(): Promise<LoopAvailability> {
   try {
     const { getLoopInTerms } = await import("../lightning/loop");
     const terms = await getLoopInTerms();
+    lastTermsError.In = null;
     loopInAvailable = true;
     loopInTerms = { minSats: terms.min_swap_amount, maxSats: terms.max_swap_amount };
-  } catch {
+  } catch (err) {
     // Loop In not available
+    noteTermsError("In", err);
   }
 
   result.loopInAvailable = loopInAvailable;

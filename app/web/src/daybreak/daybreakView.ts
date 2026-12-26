@@ -132,6 +132,9 @@ export const TONE_COLOUR: Record<BandTone, string> = {
   above: "var(--blue)",
 };
 
+/** The same positions as words. Amber is a mark, never a word, so the centre reads in --text. */
+export const TONE_TEXT: Record<BandTone, string> = { ...TONE_COLOUR, centre: "var(--text)" };
+
 const MINUS = "−";
 
 /** A boundary as stamped, with a typographic minus. */

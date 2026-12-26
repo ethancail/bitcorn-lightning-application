@@ -187,12 +187,16 @@ test("G3 (green control): a .css-like word that names no .css file passes", () =
   assert.equal(r.code, 0, r.out);
 });
 
-test("G4 (green control): only ADDED lines count — a modified file keeping an old snapshot passes once tagged", () => {
-  const r = run({
-    [OLD]: tagged("money", OLD_TEXT + 'it("y", () => {});\n'),
-    [FROZEN_FILE]: `${FROZEN_HEAD}${OLD2}\n`,
-  });
-  assert.equal(r.code, 0, r.out);
+test("C9: the whole of a touched file counts — an old snapshot is red, unless the file is consent-text (ruled 2026-12-09)", () => {
+  const touch = (keys) =>
+    run({
+      [OLD]: tagged(keys, OLD_TEXT + 'it("y", () => {});\n'),
+      [FROZEN_FILE]: `${FROZEN_HEAD}${OLD2}\n`,
+    });
+  const r = touch("money");
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(errors(r.out), [`::error::${OLD}: old snapshot in a file not tagged consent-text: expect(x()).toMatchSnapshot();`]);
+  assert.equal(touch("money, consent-text").code, 0);
 });
 
 test("G5 (green control): comments are not scanned", () => {

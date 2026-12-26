@@ -1,6 +1,6 @@
 import http from "http";
 import net from "net";
-import { PORTS } from "./config/ports";
+import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
@@ -207,7 +207,7 @@ import {
 } from "./subscription/publicAlias";
 import { fetchDaybreakEdition, mapDaybreakErrorToHttp } from "./daybreak/editionClient";
 import { handleDaybreakEditorProxy } from "./daybreak/editorProxy";
-import { startBaseSyncLoop } from "./base/sync";
+import { currentForReader, startBaseSyncLoop } from "./base/sync";
 import {
   handleBalance as handleStablecoinBalance,
   handleChallenge as handleStablecoinChallenge,
@@ -319,13 +319,14 @@ export function bootSideEffects(): void {
 
   (async () => {
     try {
-      await syncLndState();
+      const sync = await syncLndState();
       // Subscription detection runs after LND sync resolves so the
       // address-set / channel-state it joins on is fresh. No-op (with a
       // skipped_reason) when the operator hasn't acknowledged the
       // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
       await scanSubscriptionDeposits();
-      console.log("[lnd] initial sync complete");
+      if (sync.ok) console.log("[lnd] initial sync complete");
+      else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
@@ -1831,6 +1832,7 @@ async function dispatchRequest(
       res.end(JSON.stringify({ error: err?.message }));
       return;
     }
+    await currentForReader();
     try {
       return handleRailFeeRevenue(req, res);
     } catch (err: any) {
@@ -1997,6 +1999,12 @@ async function dispatchRequest(
   // enforced here: LAN/tailnet always, plus whatever a tunnel's edge rules
   // admit. More specific routes (/wallet/challenge) must come
   // before /wallet — the raw-http if/else chain matches by exact pathname.
+  //
+  // Every read but the link itself serves what the BASE sync keeps, and the sync is slow
+  // while nobody looks: so it is brought up to date first (base/sync.ts currentForReader).
+  if (req.method === "GET" && req.url?.startsWith("/api/stablecoin/") && req.url !== "/api/stablecoin/wallet") {
+    await currentForReader();
+  }
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet/challenge") {
     return handleStablecoinChallenge(req, res);
   }
@@ -3334,17 +3342,15 @@ async function dispatchRequest(
       // that state — its two live reads are swallowed into lnd_live_read_ok
       // above and everything else is SQLite — and the cert itself needs no LND
       // at all (readCertExpiry.ts reads /lnd/tls.cert, a live bind mount). So
-      // the fact and its carrier are both available during the fault. Pinned by
-      // api/memberStatsCertExpiry.http.test.ts, which asserts one body carrying
-      // lnd_live_read_ok:false AND a non-null cert_expiry together.
+      // the fact and its carrier are both available during the fault.
+      // api/memberStatsCertExpiry.http.test.ts holds that cert_expiry is never
+      // null: a file it can't read is level "unknown".
       //
       // ⚠ COMPUTED PER REQUEST, deliberately. maybeCheckCertExpiry() is
       // rate-limited to once a day and retains no outcome, so calling it here
-      // would return nulls on ~95 of every 96 calls. Reading directly also
-      // sidesteps a live defect: certExpiryMessage's nowMs parameter is
-      // accepted but never read (certExpiry.ts:157-180), so a message rendered
-      // from a cached inspection would carry a daysRemaining frozen at check
-      // time. A fresh read makes that unreachable rather than worked around.
+      // would return nulls on ~95 of every 96 calls. The message's day count is
+      // fixed when the cert is inspected (certExpiry.ts), so one rendered from
+      // a cached inspection would go stale; a fresh read cannot.
       // Cost is one readFileSync + one X509 parse — the same order as the two
       // existsSync calls isLndAvailable() already makes on the LND hot path.
       //
@@ -3363,7 +3369,7 @@ async function dispatchRequest(
         const inspection = readLocalCertExpiry(Date.now());
         certExpiry = {
           level: certExpiryLevel(inspection),
-          message: certExpiryMessage(inspection, Date.now()),
+          message: certExpiryMessage(inspection),
           not_after_ms: inspection.ok ? inspection.notAfterMs : null,
         };
       } catch (err) {
@@ -5351,6 +5357,11 @@ function main(): void {
 
   const server = http.createServer(handleRequest);
 
+  server.on("error", (err) => {
+    console.error(serverErrorLine(err, PORTS.userApi));
+    process.exit(1);
+  });
+
   server.listen(PORTS.userApi, PORTS.listenHost, () => {
     console.log(`[api] listening on port ${PORTS.userApi}`);
     // Re-assert the member's stored alias once LND is reachable (~5s, matching
@@ -5401,7 +5412,8 @@ function main(): void {
     // stream ends or the LND client is rebuilt. Its state feeds the
     // "Channel gate offline" alert (T5).
     startChannelAcceptor(() => getNodeInfo()?.pubkey ?? null);
-    // BASE sync loop — polls the Worker /base/* endpoints at 60s cadence to
+    // BASE sync loop — polls the Worker /base/* endpoints, every 10 minutes and
+    // about once a minute while somebody looks (base/sync.ts § How often), to
     // refresh per-wallet USDC balances and the SettlementRouter governance
     // state. No-op on a MEMBER node until it registers a BASE wallet; the
     // TREASURY proceeds with zero wallets because it syncs as the fleet's

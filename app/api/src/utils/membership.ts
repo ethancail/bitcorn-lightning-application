@@ -3,7 +3,7 @@
  * Ensures only active members can perform network operations
  */
 
-const NOT_A_MEMBER = "Node is not authorized to participate in Bitcorn network";
+const NOT_A_MEMBER = "Node is not authorized to participate in BitCorn network";
 
 /**
  * Asserts that the node is an active member of the Bitcorn network

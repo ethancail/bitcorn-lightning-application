@@ -13,7 +13,7 @@ import { useChannelRole } from "./useChannelRole";
 type Role = "merchant" | "farmer";
 
 export default function ChannelRolePanel() {
-  const { role, loading, saving, handleSetRole } = useChannelRole();
+  const { role, loading, saving, saveFailed, handleSetRole } = useChannelRole();
   const [draft, setDraft] = useState<Role | null>(null);
   useEffect(() => { setDraft(role === "unknown" ? null : role); }, [role]);
 
@@ -69,6 +69,7 @@ export default function ChannelRolePanel() {
                 </button>
               )}
             </div>
+            {saveFailed && <div className="status-line" role="alert">Couldn't save your role. Try again.</div>}
           </>
         )}
       </div>

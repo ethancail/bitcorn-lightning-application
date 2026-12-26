@@ -29,8 +29,8 @@
 // Raise the cap in a release BEFORE raising the price: members get the new
 // cap only when they update, so a price raised first is refused by every node
 // still on the old cap. Never make it a per-node .env setting (BITCORN_CONTEXT
-// C6). docs/API.md § "Subscription price cap" states this value, and
-// priceCap.test.ts fails if the two disagree.
+// C6). docs/API.md § "Subscription price cap" states this value and
+// this line's number; no test compares them, so change both together.
 export const SUBSCRIPTION_PRICE_CAP_SATS: number | undefined = 100_000;
 
 export type PriceRefusalCode = "price_not_integer" | "price_above_cap";

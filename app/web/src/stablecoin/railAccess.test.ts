@@ -3,9 +3,8 @@
 //
 // THE TRAP THIS FILE EXISTS TO AVOID: a fixture set built entirely from
 // `current`-tier statuses would pass whether or not the gate exists. Every
-// discriminating case below names a NON-current tier explicitly, and the
-// fresh-grace case is asserted as its own property because trial access is a
-// deliberate decision that must fail loudly if someone removes it.
+// discriminating case below names a NON-current tier explicitly. There is no
+// trial access: a never-paid node is `prepay`, which is gated.
 
 import { describe, it, expect } from "vitest";
 import { isRailGated, railAccessFor, railGateNoticeFor } from "./railAccess";
@@ -52,17 +51,15 @@ describe("railAccessFor", () => {
     expect(railAccessFor(status("current"))).toEqual({ kind: "entitled" });
   });
 
-  it("reports `entitled` for a fresh-grace member who has NEVER paid", () => {
-    // The deliberate trial-access property. A never-paid node inside its 30-day
-    // fresh-grace window carries tier `current` and a full-scope token, so it
-    // keeps the rail. last_payment_txid === null is what makes this row
-    // unambiguously never-paid rather than merely current.
-    const freshGrace = status("current", {
+  it("reports `entitled` for tier `current` with no payment recorded", () => {
+    // The tier alone decides. A founding member's credit makes the tier
+    // `current` with no on-chain payment, so a null last payment gates nothing.
+    const founding = status("current", {
       last_payment_txid: null,
       last_payment_at: null,
     });
-    expect(railAccessFor(freshGrace)).toEqual({ kind: "entitled" });
-    expect(isRailGated(freshGrace)).toBe(false);
+    expect(railAccessFor(founding)).toEqual({ kind: "entitled" });
+    expect(isRailGated(founding)).toBe(false);
   });
 
   it.each(GATED_TIERS)("reports `gated` for %s", (tier) => {

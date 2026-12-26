@@ -11,16 +11,12 @@ import {
 import { format, parseISO } from "date-fns";
 import ChartTooltip from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
+import { btcPriceOn, type BtcDay } from "./btcPriceOn";
+import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
 type MAPeriod = "1M" | "1Y" | "5Y" | "10Y";
-
-// power-law-data.json carries dates and prices only (powerlaw-dca R23).
-type RawDataPoint = {
-  date: string;
-  btc: number | null;
-};
 
 type ChartPoint = {
   date: string;
@@ -169,16 +165,12 @@ export default function MovingAveragesChart({ period, currentPrice, historicPric
     const todayStr = new Date().toISOString().slice(0, 10);
     const { start, end } = getDateRange(period);
 
-    // Build full price array (fill gap days with historic API prices, fall back to spot)
-    const allData = (powerLawData as RawDataPoint[])
+    // Build full price array (btcPriceOn: a day with no known price stays null)
+    const allData = (powerLawData as BtcDay[])
       .filter((d) => d.date <= end)
       .map((d) => ({
         date: d.date,
-        btc: d.btc != null
-          ? d.btc
-          : d.date <= todayStr
-            ? historicPrices.get(d.date) ?? (currentPrice > 0 ? currentPrice : null)
-            : null,
+        btc: btcPriceOn(d, todayStr, historicPrices, currentPrice),
       }));
 
     // Extract prices for MA computation
@@ -248,6 +240,8 @@ export default function MovingAveragesChart({ period, currentPrice, historicPric
     }
     return ticks;
   }, [chartData, period]);
+
+  if (allValues.length < 2) return <ChartMessage text={NO_BTC_PRICE} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">

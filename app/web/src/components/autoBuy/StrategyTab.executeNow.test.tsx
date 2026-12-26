@@ -17,6 +17,7 @@ import type { AutoBuyStatus } from "../../api/client";
 
 const stub = vi.hoisted(() => ({
   executeAutoBuyNow: vi.fn(async () => ({ ok: true as const })),
+  getAutoBuyStatus: vi.fn(),
   getAutoBuyHistory: vi.fn(async () => ({ rows: [], total: 0, limit: 25, offset: 0 })),
   getAutoBuyCredentialsStatus: vi.fn(async () => null),
 }));
@@ -53,6 +54,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   stub.executeAutoBuyNow.mockClear();
+  stub.getAutoBuyStatus.mockReset().mockResolvedValue(status);
 });
 
 afterEach(() => {
@@ -87,5 +89,37 @@ describe("Execute Now's confirm text", () => {
   it("accepted: the request is sent once (permitting control)", async () => {
     await pressExecuteNow(true);
     expect(stub.executeAutoBuyNow).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Catches: the page saying a buy was placed when nothing was bought. The route
+// answers ok either way (d2b53ecc08).
+describe("what Execute Now did", () => {
+  const OLD_BUY = { id: 7, status: "buy_placed", intended_buy_usd: 100, error_code: null };
+  const withRuns = (...recent: object[]) => ({ ...status, recent }) as unknown as AutoBuyStatus;
+  const outcome = async (after: AutoBuyStatus): Promise<string> => {
+    stub.getAutoBuyStatus.mockResolvedValueOnce(withRuns(OLD_BUY)).mockResolvedValueOnce(after);
+    await pressExecuteNow(true);
+    return host.textContent ?? "";
+  };
+
+  it("a skipped buy: nothing was bought, and why, even with a missed interval recorded after it", async () => {
+    const text = await outcome(withRuns(
+      { id: 9, status: "skipped_missed_interval", intended_buy_usd: null, error_code: null },
+      { id: 8, status: "skipped_cap_hit", intended_buy_usd: 100, error_code: "7d_cap:450+100>500" },
+      OLD_BUY,
+    ));
+    expect(text).toContain("Nothing was bought: over the 7-day limit.");
+    expect(text).not.toContain("Order placed");
+  });
+
+  it("no new run: the last buy is not taken for this one", async () => {
+    const text = await outcome(withRuns(OLD_BUY));
+    expect(text).toContain("Nothing was bought yet.");
+    expect(text).not.toContain("Order placed");
+  });
+
+  it("a placed buy: its amount (permitting control)", async () => {
+    expect(await outcome(withRuns({ ...OLD_BUY, id: 8 }, OLD_BUY))).toContain("Order placed for $100.00.");
   });
 });

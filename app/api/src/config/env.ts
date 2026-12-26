@@ -106,9 +106,9 @@ export const ENV = {
 
     // --- BASE chain selection (SIWE wallet binding) ---
     // Numeric chainId the SIWE challenge/verify flow pins member wallet
-    // signatures to. Default: Base Sepolia (84532) — the current live
-    // deployment. Base mainnet (8453) is flipped via env at deploy day,
-    // never baked in code (mainnet-preflight runbook §B1). Guarded parse:
+    // signatures to. The rail is live on Base mainnet (8453), which every
+    // node gets from bitcorn-lightning-node/docker-compose.yml. This default,
+    // Base Sepolia (84532), is for a local run without it. Guarded parse:
     // unset, empty (compose ${VAR:-} interpolation yields ""), or garbage
     // all fall back to 84532 — Number("") is 0 and Number("abc") is NaN;
     // neither may reach SIWE verification.
@@ -119,8 +119,9 @@ export const ENV = {
 
     // --- BASE sync loop (spec §7) ---
     // Number of blocks to wait before considering a Settled event safely
-    // committed for event-sync purposes. Spec §7.4 + T7 recommend 64 blocks
-    // (~2 minutes at BASE's 2-second block time). Testnet dev can override
+    // committed for event-sync purposes. Spec §7.4 + T7 recommend 64 blocks:
+    // ~2 minutes when written, about 13 seconds since Base went from one block
+    // in 2 s to five a second (mainnet, 2026-11-05). Testnet dev can override
     // to a lower value (e.g. 12) for faster iteration; production should
     // use the default 64. A whole number ≥ 1 (NaN stalled the sync loop; 0
     // would mean no reorg depth at all, refused by Ethan's ruling 2026-11-24;

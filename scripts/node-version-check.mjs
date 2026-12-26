@@ -24,7 +24,7 @@
 // Callers: every dev:* script in the root package.json except dev:kill and
 // dev:loopserver-stop (teardown), app/api's and app/web's `dev`, and
 // scripts/polar-preflight.mjs, which imports checkNodeVersion.
-// No dependencies. Tests: scripts/node-version-check.test.mjs.
+// No dependencies, and no tests of its own.
 
 import fs from "node:fs";
 import path from "node:path";

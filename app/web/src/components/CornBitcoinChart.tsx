@@ -11,16 +11,13 @@ import {
 import { format, parseISO } from "date-fns";
 import ChartTooltip, { type ChartTooltipRow } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
+import { btcPriceOn, type BtcDay } from "./btcPriceOn";
+import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
 import { api, type CornHistoryEntry } from "../api/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
 type CBPeriod = "1M" | "1Y" | "5Y" | "10Y";
-
-type RawDataPoint = {
-  date: string;
-  btc: number | null;
-};
 
 type ChartPoint = {
   date: string;
@@ -135,6 +132,15 @@ export function interpolateCornPrices(
   return result;
 }
 
+/** Bushels per bitcoin, one point a day. A day with no ratio stays, so the line breaks there. */
+export function ratioPoints(btcData: BtcDay[], cornDaily: Map<string, number>): ChartPoint[] {
+  return btcData.map((d) => {
+    const cornPrice = cornDaily.get(d.date) ?? null;
+    const ratio = d.btc != null && cornPrice != null && cornPrice > 0 ? d.btc / cornPrice : null;
+    return { date: d.date, ts: parseISO(d.date).getTime(), ratio, btcPrice: d.btc, cornPrice };
+  });
+}
+
 function downsample(data: ChartPoint[]): ChartPoint[] {
   const len = data.length;
   if (len <= 400) return data;
@@ -199,15 +205,11 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
     const { start, end } = getDateRange(period);
 
     // Build BTC daily data
-    const btcData: RawDataPoint[] = (powerLawData as Array<{ date: string; btc: number | null }>)
+    const btcData = (powerLawData as BtcDay[])
       .filter((d) => d.date >= start && d.date <= end)
       .map((d) => ({
         date: d.date,
-        btc: d.btc != null
-          ? d.btc
-          : d.date <= todayStr
-            ? historicPrices.get(d.date) ?? (currentPrice > 0 ? currentPrice : null)
-            : null,
+        btc: btcPriceOn(d, todayStr, historicPrices, currentPrice),
       }));
 
     // Interpolate corn prices to daily
@@ -216,22 +218,7 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
       btcData.map((d) => d.date),
     );
 
-    // Compute ratio
-    const points: ChartPoint[] = btcData
-      .map((d) => {
-        const cornPrice = cornDaily.get(d.date) ?? null;
-        const ratio = d.btc != null && cornPrice != null && cornPrice > 0 ? d.btc / cornPrice : null;
-        return {
-          date: d.date,
-          ts: parseISO(d.date).getTime(),
-          ratio,
-          btcPrice: d.btc,
-          cornPrice,
-        };
-      })
-      .filter((d) => d.ratio != null);
-
-    return downsample(points);
+    return downsample(ratioPoints(btcData, cornDaily));
   }, [period, currentPrice, historicPrices, cornHistory]);
 
   // X axis ticks
@@ -297,23 +284,8 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
     );
   }
 
-  if (chartData.length === 0) {
-    return (
-      <div
-        style={{
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontFamily: getMono(),
-          color: TEXT_3,
-          fontSize: "0.8125rem",
-        }}
-      >
-        No corn price data available
-      </div>
-    );
-  }
+  if (chartData.length === 0) return <ChartMessage text="No corn price data available" />;
+  if (allValues.length < 2) return <ChartMessage text={NO_BTC_PRICE} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">

@@ -9,8 +9,9 @@
 // ⚠ R25: every user-facing string in this file is DRAFT copy for Ethan's
 // review.
 
-import type { AutoBuyCapWarning, AutoBuyEntitlement, AutoBuyModel, AutoBuyTier } from "../api/client";
+import type { AutoBuyCapWarning, AutoBuyEntitlement, AutoBuyModel, AutoBuyStatus, AutoBuyTier } from "../api/client";
 import { fmtUsd } from "../components/actionConfirm/confirmAction";
+import { exchangeName, type ExchangeName } from "./exchangeCopy";
 
 /**
  * A ratio as a whole percent of fair value, rounded DOWN.
@@ -157,14 +158,29 @@ export function capWarningFooter(w: AutoBuyCapWarning): string {
   );
 }
 
+/** The chosen exchange while it has no key, or null once it has one (or before the status loads). */
+export function missingKeyFor(status: AutoBuyStatus | null): ExchangeName | null {
+  if (!status?.config) return null;
+  const { provider } = status.config;
+  const key = provider === "kraken" ? status.kraken_credentials : status.credentials;
+  return key ? null : exchangeName(provider);
+}
+
 /**
  * The Strategy tab's next-buy line (Ethan's ruling on the copy follow-up,
  * item 4), worded from the served model only. Null while the model has not
  * loaded or failed: the page's notice covers that case. An inactive
  * membership comes first (capture review item 3): no buy is placed at all.
+ * Then `missingKeyFor`, the chosen exchange while it has no key: an amount there
+ * would promise a buy that can't happen (4622eaa3f4).
  */
-export function nextBuyLine(model: AutoBuyModel | null, entitlement?: AutoBuyEntitlement | null): string | null {
+export function nextBuyLine(
+  model: AutoBuyModel | null,
+  entitlement?: AutoBuyEntitlement | null,
+  missingKeyFor: ExchangeName | null = null,
+): string | null {
   if (isMembershipInactive(entitlement)) return "Next buy: paused — membership inactive.";
+  if (missingKeyFor) return `Next buy: none until you connect ${missingKeyFor}.`;
   if (!model) return null;
   const { spot, ratio, multiplier, next_buy_usd } = model.today;
   if (!spot.usable || ratio === null || multiplier === null) return "Next buy: waiting for a Bitcoin price.";
@@ -175,11 +191,17 @@ export function nextBuyLine(model: AutoBuyModel | null, entitlement?: AutoBuyEnt
 
 /**
  * The model display's "This buy" card (capture review items 3 and 7): an
- * inactive membership first, then the 0× tier, then the served amount. The
- * 0× bound is the served tier's own lower bound, never a copy.
+ * inactive membership first, then an exchange with no key, as in nextBuyLine,
+ * then the 0× tier, then the served amount. The 0× bound is the served tier's
+ * own lower bound, never a copy.
  */
-export function thisBuyCard(model: AutoBuyModel, entitlement: AutoBuyEntitlement | null | undefined): { value: string; sub: string } {
+export function thisBuyCard(
+  model: AutoBuyModel,
+  entitlement: AutoBuyEntitlement | null | undefined,
+  missingKeyFor: ExchangeName | null = null,
+): { value: string; sub: string } {
   if (isMembershipInactive(entitlement)) return { value: "Paused", sub: "Membership inactive" };
+  if (missingKeyFor) return { value: "None", sub: `Until you connect ${missingKeyFor}` };
   const { ratio, multiplier, next_buy_usd } = model.today;
   if (multiplier === 0 && ratio !== null) {
     const tier = model.tiers.find((t) => inTier(t, ratio));

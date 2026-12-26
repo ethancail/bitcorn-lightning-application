@@ -17,7 +17,7 @@
 // here sets a font, a scale or a theme.
 
 import { Z_TITLE, bandsUnavailableCopy, gaugeAriaLabel } from "./daybreakCopy";
-import { TONE_COLOUR, bandTone, centreIndex, formatBound, formatZ, type Band, type BandsView } from "./daybreakView";
+import { TONE_COLOUR, TONE_TEXT, bandTone, centreIndex, formatBound, formatZ, type Band, type BandsView } from "./daybreakView";
 
 const W = 240;
 const H = 160; // room below the pivot for the Z number at the largest text scale
@@ -25,6 +25,10 @@ const CX = 120;
 const CY = 118;
 const R = 88;
 const STROKE = 18;
+// The other bands: thinner, so the current one still stands out, and at the
+// lowest opacity where every tone keeps 3:1 on --bg-1 (light amber: 3.08).
+const REST_STROKE = 12;
+const REST_OPACITY = 0.8;
 
 function point(angle: number, radius: number): [number, number] {
   return [CX + radius * Math.cos(angle), CY - radius * Math.sin(angle)];
@@ -90,12 +94,14 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
             d={arc(angleAt(i, n), angleAt(i + 1, n))}
             fill="none"
             stroke={TONE_COLOUR[bandTone(i, centre)]}
-            strokeWidth={STROKE}
-            strokeOpacity={i === index ? 1 : 0.45}
+            strokeWidth={i === index ? STROKE : REST_STROKE}
+            strokeOpacity={i === index ? 1 : REST_OPACITY}
           />
         ))}
         {table.slice(1).map((b, j) => {
-          const [tx, ty] = point(angleAt(j + 1, n), R + STROKE);
+          const angle = angleAt(j + 1, n);
+          const [px, ty] = point(angle, R + STROKE);
+          const tx = px + 5 * Math.cos(angle); // side labels clear the band at the largest text scale
           return (
             <text
               key={`bound-${j}`}
@@ -104,7 +110,7 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
               y={ty.toFixed(2)}
               textAnchor="middle"
               fill="var(--text-3)"
-              style={{ fontSize: "0.5625rem", fontFamily: "var(--mono)" }}
+              style={{ fontSize: "0.75rem", fontFamily: "var(--mono)" }}
             >
               {formatBound(b.lower as number)}
             </text>
@@ -131,14 +137,14 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
       </svg>
       <div style={{ textAlign: "center", marginTop: 4 }}>
         <div style={{ fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)" }}>{Z_TITLE}</div>
-        <div data-testid="daybreak-band-current" style={{ fontSize: "1rem", fontWeight: 600, color: TONE_COLOUR[bandTone(index, centre)] }}>
+        <div data-testid="daybreak-band-current" style={{ fontSize: "1rem", fontWeight: 600, color: TONE_TEXT[bandTone(index, centre)] }}>
           {current.label}
         </div>
       </div>
       <ul style={{ listStyle: "none", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px 14px", marginTop: 10 }}>
         {table.map((b, i) => (
           <li key={`legend-${i}`} aria-current={i === index ? "true" : undefined} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.75rem" }}>
-            <span aria-hidden style={{ width: 10, height: 10, borderRadius: 2, background: TONE_COLOUR[bandTone(i, centre)] }} />
+            <span aria-hidden style={{ width: 10, height: 10, borderRadius: "var(--radius-xs)", background: TONE_COLOUR[bandTone(i, centre)] }} />
             <span data-testid="daybreak-band-label" style={{ color: i === index ? "var(--text)" : "var(--text-3)", fontWeight: i === index ? 600 : 400 }}>
               {b.label}
             </span>

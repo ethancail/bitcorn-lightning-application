@@ -11,6 +11,8 @@ import {
 import { format, parseISO } from "date-fns";
 import ChartTooltip from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
+import { btcPriceOn, type BtcDay } from "./btcPriceOn";
+import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
 import type { AutoBuyModel } from "../api/client";
 import { powerLawLabel, powerLawSeries, powerLawValues } from "./powerLawLines";
 import { fmtUsdWhole } from "../autoBuy/modelView";
@@ -21,12 +23,7 @@ type Period = "1Y" | "5Y" | "All" | "2042";
 
 // powerlaw-dca R23: the data file carries dates and prices only. The trend
 // and tier lines are computed per date from the served model.
-type RawDataPoint = {
-  date: string;
-  btc: number | null;
-};
-
-type ChartPoint = RawDataPoint & {
+type ChartPoint = BtcDay & {
   ts: number;
   /** The power-law lines, keyed "trend" / "fv_<percent>". */
   [line: string]: number | string | null;
@@ -151,17 +148,12 @@ export default function PowerLawChart({ period, currentPrice, historicPrices, mo
     const { start, end } = getDateRange(period);
     const todayStr = new Date().toISOString().slice(0, 10);
 
-    const filtered: ChartPoint[] = (powerLawData as RawDataPoint[])
+    const filtered: ChartPoint[] = (powerLawData as BtcDay[])
       .filter((d) => d.date >= start && d.date <= end)
       .map((d) => ({
         ...d,
         ...powerLawValues(d.date, model, series),
-        btc:
-          d.btc != null
-            ? d.btc
-            : d.date <= todayStr
-              ? historicPrices.get(d.date) ?? (currentPrice > 0 ? currentPrice : null)
-              : null,
+        btc: btcPriceOn(d, todayStr, historicPrices, currentPrice),
         ts: parseISO(d.date).getTime(),
       }));
 
@@ -214,6 +206,8 @@ export default function PowerLawChart({ period, currentPrice, historicPrices, mo
     }
     return ticks;
   }, [chartData, period]);
+
+  if (allValues.length < 2) return <ChartMessage text={NO_BTC_PRICE} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">

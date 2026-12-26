@@ -8,12 +8,13 @@
 //
 //   tsx scripts/base-rail-ops.ts tick
 //     Manually invoke one runOneTick() pass without waiting for the 60s
-//     interval. Prints the structured tick result.
+//     interval, and go on while there is more to read (a first sync stops
+//     after each minute). Prints the structured tick results.
 //
 //   tsx scripts/base-rail-ops.ts inspect
 //     Dump the current state of the rail's SQLite tables: wallets,
 //     contract state cache, balance cache, settlement event count + last 5
-//     rows, and the sync cursor.
+//     rows, and how far both readings of the sync have come.
 //
 // Runs against whatever DB_DIR/COINBASE_WORKER_URL the env exposes. Run
 // from app/api/ with the same env loader as the API itself:
@@ -22,12 +23,14 @@
 
 import { db } from "../src/db";
 import { runMigrations } from "../src/db/migrate";
+import { getNodeInfo } from "../src/api/read";
 import {
     listActiveBaseWallets,
     upsertMemberBaseWallet,
     getContractState,
     getUsdcBalance,
     getSyncCursor,
+    getSyncPlace,
     countSettlementEvents,
 } from "../src/base/store";
 import { runOneTick } from "../src/base/sync";
@@ -65,9 +68,12 @@ async function cmdRegister(memberPubkey: string, walletAddress: string) {
 async function cmdTick() {
     ensureSchema();
     console.log("[ops] running one sync tick...");
-    const result = await runOneTick();
-    console.log("[ops] tick result:");
-    console.log(JSON.stringify(result, null, 2));
+    let result: Awaited<ReturnType<typeof runOneTick>>;
+    do {
+        result = await runOneTick(() => getNodeInfo()?.node_role ?? null);
+        console.log("[ops] tick result:");
+        console.log(JSON.stringify(result, null, 2));
+    } while (result.run_again);
 }
 
 function cmdInspect() {
@@ -75,7 +81,13 @@ function cmdInspect() {
     console.log("─── Sync cursor ─────────────────────────────────────");
     const cursor = getSyncCursor();
     console.log(`  lastSyncedBlockNumber: ${cursor.lastSyncedBlockNumber}`);
-    console.log(`  lastSyncedAt:          ${new Date(cursor.lastSyncedAt).toISOString()} (${cursor.lastSyncedAt}ms)`);
+    const at = (ms: number) => (ms > 0 ? `${new Date(ms).toISOString()} (${ms}ms)` : "never");
+    console.log(`  lastSuccessAt:         ${at(cursor.lastSuccessAt)}`);
+    console.log(`  lastAttemptAt:         ${at(cursor.lastAttemptAt)}`);
+    if (cursor.lastSuccessAt <= 0 && cursor.lastSyncedBlockNumber > 0) console.log("  the first sync is part finished; it goes on from that block");
+    const place = getSyncPlace();
+    console.log(`  read twice up to:      ${place.completeTo > 0 ? place.completeTo : "nothing yet"}`);
+    console.log(`  of:                    chain ${place.chainId ?? "not known yet"}, router ${place.routerAddress ?? "not known yet"}`);
 
     console.log("\n─── Active BASE wallets ─────────────────────────────");
     const wallets = listActiveBaseWallets();
@@ -102,6 +114,8 @@ function cmdInspect() {
     console.log("\n─── Settlement events ───────────────────────────────");
     const total = countSettlementEvents();
     console.log(`  total rows: ${total}`);
+    const { missing } = db.prepare("SELECT COUNT(missing_since) AS missing FROM base_settlement_event").get() as { missing: number };
+    console.log(`  not found again by the second reading (missing_since): ${missing}`);
     if (total > 0) {
         const rows = db
             .prepare(

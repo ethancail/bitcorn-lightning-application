@@ -14,6 +14,25 @@ export function resolveListenHost(raw: string | undefined): string | undefined {
   return raw;
 }
 
+// PORT, checked the same way. Number("") is 0, which binds a random port with no
+// error, and a word gives NaN, which listen() throws on. Both are refused here.
+export function resolveUserApiPort(raw: string | undefined): number {
+  if (raw === undefined) return 3101;
+  const port = /^[0-9]+$/.test(raw) ? Number(raw) : 0;
+  if (port < 1 || port > 65_535) {
+    throw new Error(`PORT must be a whole number from 1 to 65535, or unset for 3101; got ${JSON.stringify(raw)}`);
+  }
+  return port;
+}
+
+// The one line index.ts prints before it exits on a server error. Node reports
+// a failed bind (a taken port, an address this machine lacks) as that event.
+export function serverErrorLine(err: NodeJS.ErrnoException, port: number): string {
+  return err.code === "EADDRINUSE"
+    ? `[api] not started: port ${port} is already in use by another program. Stop that program, or set PORT to a free port.`
+    : `[api] stopped by a server error on port ${port}: ${err.message}`;
+}
+
 // Port configuration
 // 3109 is reserved for any future authenticated, signed, replay-protected
 // node-to-node coordination API. Currently unimplemented and not bound —
@@ -22,7 +41,7 @@ export function resolveListenHost(raw: string | undefined): string | undefined {
 export const PORTS = {
     // PORT env var lets local-dev instances bind 3102/3103 etc. without
     // colliding. Production on Umbrel doesn't set PORT and falls back to 3101.
-    userApi: Number(process.env.PORT ?? "3101"),
+    userApi: resolveUserApiPort(process.env.PORT),
     nodeApi: 3109, // reserved, never bound, never proxied
     listenHost: resolveListenHost(process.env.API_LISTEN_HOST),
   };

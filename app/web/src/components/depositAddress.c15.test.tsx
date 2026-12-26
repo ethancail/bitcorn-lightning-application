@@ -148,7 +148,7 @@ describe("C15 — the deposit address renders only when verified and pinned", ()
     await show(React.createElement(SubscriptionPanel));
     expect(rendered(ADDR)).toEqual({ text: true, uri: false, qr: true, copy: true });
     expect(host.textContent).not.toContain("Payment address hidden while payments are paused");
-    expect(qr.toDataURL.mock.calls.some((c) => String(c[0]).startsWith("BITCOIN:"))).toBe(true);
+    expect(qr.toDataURL.mock.calls.some((c) => String(c[0]).startsWith("bitcoin:"))).toBe(true);
   });
 
   it("the pay modal (from the dashboard banner): no address or BIP-21 URI unless verified and matching", async () => {

@@ -59,6 +59,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `051_member_profile.sql` | Member public Lightning alias (opt-in) + operator blocklist |
 | `052_subscription_autopay.sql` | Subscription auto-pay: member-node-local renewal (opt-in config + double-send guard state) |
 | `053_base_sync_cursor_attempt_success.sql` | Stablecoin rail: splits "the BASE sync tick ran" from "the tick succeeded" on `base_sync_cursor`, so a dead event feed no longer reads as fresh |
+| `095_base_sync_second_reading.sql` | Stablecoin rail: the BASE sync reads every block a second time once it is 30 minutes old. `base_sync_cursor.complete_to_block` is that reading's place; `chain_id` and `router_address` say whose place both are, and both start anew when either changes. `base_settlement_event` gets `chain_id` / `router_address` (NULL: stored before this) and `missing_since`: the second reading didn't find the row where it was stored. Such a row is never removed. A `log_index` below 0: the row's own one now belongs to another payment of its transaction (`base/store.ts`) |
 | `054_autobuy_missed_interval_claim.sql` | Auto-Buy catch-up clamp: claim linkage for passed-over intervals (a separate nullable fact; `autobuy_runs.status` stays truthful) |
 | `055_member_profile_bitcorn_name.sql` | Member Bitcorn-level name: `member_profile.bitcorn_name` (nullable; NOT the LND alias; stored on this node, and sent to the treasury on each token refresh under its own signature since 058/059) |
 | `056_member_profile_bitcorn_name_set_at.sql` | `member_profile.bitcorn_name_set_at` (unix seconds) — companion to 055 |
@@ -99,7 +100,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `091_sanctions_screening.sql` | Stablecoin rail (§8.5): `sanctions_list` singleton — the last good copy of the `0x` addresses in OFAC's SDN file, its `publish_date`, `checked_at` (the last good read, a 304 included, which the 7-day limit counts from) and the file's `etag` / `last_modified` for the next conditional read; and `sanctions_hit` — one row per listed address a check found: time, address, `role` (`recipient` / `own_wallet`), `context` (`send` / `link`), `amount_units` (NULL when linking) and the list's publish date. Local to this node; passes are not recorded (`stablecoin/sanctions.ts`) |
 | `092_rebalance_cost_swap.sql` | `treasury_rebalance_costs.swap_id` (loopd's swap hash, NULL once settled) and `prepay_sat`: a Loop Out that failed at no cost gives its charge back (`utils/loss-cap.ts`) |
 
-The set is whatever `ls app/api/src/db/migrations/` prints. The runner tolerates a gap in the numbers: it applies any unapplied filename in sorted order (`migrate.ts`). Before you add a file, list the numbers other branches already use, then take the next free one above the highest:
+The set is whatever `ls app/api/src/db/migrations/` prints. The runner tolerates a gap in the numbers: it applies any unapplied filename in sorted order (`migrate.ts`). `093` and `094` are such a gap: the wallet arc holds them, on branches that haven't merged. Before you add a file, list the numbers other branches already use, then take the next free one above the highest:
 
 ```bash
 git fetch origin
@@ -167,7 +168,7 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 
 **Subscription (member, on-chain)**
 - `subscription_policy` — single-row policy: price (sats), period (days), tier grace windows, underpay tolerance
-- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`
+- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So a member who left still counts in the revenue view's `member_count`, which is every row, and stays in the admin roster; for members paying now, read `active_paid_member_count` (`src/subscription/revenueHandler.ts`)
 - `subscription_payment` — append-only ledger; `kind ∈ {onchain, admin_override}`; UNIQUE (txid, vout) where txid is non-null
 - `subscription_pending_attribution` — confirmed receipts that fell below the underpay tolerance, awaiting admin resolution
 

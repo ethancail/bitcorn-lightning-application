@@ -116,6 +116,7 @@ TREASURY_PUBKEY=<treasury-pubkey>
 PORT=3102
 DB_DIR=/home/user/.bitcorn-dev/member-a/db
 SECRETS_DIR=/home/user/.bitcorn-dev/member-a/secrets
+TREASURY_API_URL=http://localhost:3101
 ```
 
 `.env.dev.member-b`:
@@ -127,11 +128,14 @@ TREASURY_PUBKEY=<treasury-pubkey>
 PORT=3103
 DB_DIR=/home/user/.bitcorn-dev/member-b/db
 SECRETS_DIR=/home/user/.bitcorn-dev/member-b/secrets
+TREASURY_API_URL=http://localhost:3101
 ```
 
 A few notes:
 
 `TREASURY_PUBKEY` is the **same value across all three files** — it's the public identifier of the treasury node. The treasury instance recognizes itself because its local LND pubkey matches; the members detect themselves via the channel-to-treasury check.
+
+`TREASURY_API_URL` goes in the two member files only: it is where a member's API asks the treasury's for its membership token and status.
 
 The Polar gRPC ports are assigned per node by Polar — don't assume `10001`–`10003`. On the dev machine's `bitcorn-dev` network (id 1) the host gRPC ports are Farmer1 `10004`, Treasury `10005`, Merchant1 `10006` (External-Peer-1 `10007`), which is what the examples above use. Confirm in each node's Connect tab, or in the `ports:` mappings (`<host port>:10009`) of `~/.polar/networks/<id>/docker-compose.yml`.
 
@@ -205,6 +209,25 @@ The treasury tab should show treasury-only features; the member tabs should show
 
 To stop everything: `Ctrl+C` in the terminal running `dev:all`. Then release the lock and paste its report (below).
 
+### Once per fresh slot: four steps before its first gate or capture
+
+A slot set up by the steps above still fails any check that needs the treasury's screens, a payment or a membership token. (Found 2026-11-18, when the OptiPlex's slot 1 failed three conditions of its first gate.) With the APIs running and the slot's lock held:
+
+1. **The treasury's fee policy.** Until its rate is above 0, the treasury tab goes to the setup wizard. Set it there or with the API; base 0 and 500 ppm is what the OptiPlex's slot 1 was given:
+
+   ```bash
+   curl -X POST http://localhost:3101/api/treasury/fee-policy -H 'Content-Type: application/json' -d '{"base_fee_msat":0,"fee_rate_ppm":500}'
+   ```
+2. **The first-run acknowledgement.** Until it is made, the treasury issues no membership token. **Tag Farmer1 `farmer` and Merchant1 `merchant` on the treasury's Contacts page first**: only the first acknowledgement grandfathers the existing members, and it skips an untagged one (`skipped_out_of_scope` in the reply).
+
+   ```bash
+   curl -X POST http://localhost:3101/api/admin/subscription/acknowledge-first-run
+   ```
+3. **Sats for Merchant1 to send.** When Treasury opened the channel, everything starts on Treasury's side. Make an invoice on Merchant1's node and pay it from Treasury's, with `lncli` or in Polar; the OptiPlex's slot 1 used 2,000,000 sats.
+4. **The capture browser**, for captures: [Captures](#captures).
+
+If the LNDs are unsynced, mine a block first ([Stale tip](#stale-tip)). In slot N, the treasury's API is on `3101 + 10(N−1)`.
+
 ## The harness lock
 
 The dev harness on a host is shared by every arc that gates on it, so the rule is Ethan's: **one user per slot, a go before use, release reported.** `scripts/harness-slot.mjs` enforces it with a lock per slot and one host-wide lock for Polar setup windows, both in `~/.bitcorn-dev/locks/`.
@@ -251,10 +274,10 @@ One order for every job that needs both locks, so no two can deadlock on the pai
 - **`--pid <pid>`** ties both to a process, as on `heavy acquire`: when that process exits, however it exits, the holder removes the slot lock (only if it is still the one taken) and then lets go of heavy. Without `--pid`, an arc holds both until it releases the slot, as an arc held its slot before.
 - **The orphan:** with or without `--pid`, the holder looks at its slot lock every second, and once that lock has been gone, or been another lock, for 3 s, it lets go of heavy by itself and history.log's release line ends `reason="slot lock gone"` (or `"slot lock changed"`). Before this (2026-11-23), a slot lock that went any way but `lock release` or `--pid` — its file removed, a test's scratch lock home deleted with it — left its holder keeping a heavy slot with nothing to end it: `slot-1/workflow-app` held heavy-1 for 2.5 days. `lock status` and `heavy status` flag a slot's heavy holder whose slot lock is gone, or records another heavy, **ORPHANED**, naming the command that frees it, `heavy release --force --slot <k> --reason "<why>"` (a holder started by older code, which does not watch). The slot lock's home is recorded with the holder (`for_slot_home`), so a slot lock under another `$HOME` is still found.
 - **A command whose job already holds heavy** (its `HARNESS_HEAVY_JOB` is a live holder's) just takes the slot, recording that job (`heavy: { job: <token> }`), and the slot's release leaves that heavy alone (`heavy: left to job "<token>", …`). Such a heavy holder **may wait for a slot**: a busy slot is refused with the usual `is already locked by …`, which `browser-slot.py` waits on.
-- So **a slot holder never waits on heavy** (it took heavy first, and its own heavy jobs run inside its token). If a slot's heavy is gone while the slot lock stays (its holder process killed, or the job it was taken under ended), its holder would wait on heavy while holding the slot, so **`heavy run` and `heavy acquire` refuse at once** when `HARNESS_HOLDER` holds a slot whose heavy is not live (`heavy refused: HARNESS_HOLDER "<arc>" holds slot N (…, not live), and waiting on heavy while holding a slot breaks the lock order …`); release the slot and take it again, which takes heavy first. A slot lock with no heavy record at all counts as not live. `lock status` flags such a slot SUSPECT. On ubuntu-pc (limit 2) a slot holder and one ordinary heavy job run together, and a further job waits; on the OptiPlex (limit 1), or when every heavy slot is taken, a second `lock acquire --slot` waits on heavy, never on the slot.
+- So **a slot holder never waits on heavy** (it took heavy first, and its own heavy jobs run inside its token). If a slot's heavy is gone while the slot lock stays (its holder process killed, or the job it was taken under ended), its holder would wait on heavy while holding the slot, so **`heavy run` and `heavy acquire` refuse at once** when `HARNESS_HOLDER` holds a slot whose heavy is not live (`heavy refused: HARNESS_HOLDER "<arc>" holds slot N (…, not live), and waiting on heavy while holding a slot breaks the lock order …`), and so does `lock acquire --slot` for its `--holder` (`slot M refused: "<arc>" holds slot N (…, not live) …`); release the slot and take it again, which takes heavy first. A slot lock with no heavy record at all counts as not live. `lock status` flags such a slot SUSPECT. On ubuntu-pc (limit 2) a slot holder and one ordinary heavy job run together, and a further job waits; on the OptiPlex (limit 1), or when every heavy slot is taken, a second `lock acquire --slot` waits on heavy, never on the slot.
 - **Setup sits between heavy and the slot** (2026-11-23). Setup's holder takes heavy *before* setup (`heavy acquire`, keeping its token), then setup, then its slot with that token. Holding setup, `lock acquire --slot N --holder <setup's holder>` without a live token is refused at once, taking no heavy: `slot N refused: "<arc>" holds setup.lock, and waiting on heavy while holding setup breaks the lock order (heavy, then setup, then the slot) …`. `heavy run` and `heavy acquire` refuse the same way (`heavy refused: …`) when `HARNESS_HOLDER` holds setup. Another holder's `lock acquire --slot` under setup is unchanged: it takes heavy, meets `slot N refused: setup.lock is held by …`, and lets heavy go again.
 - **The residual:** if the slot's holder process itself is killed (not the `--pid` process), the kernel frees heavy at once, but the slot lock file stays, as any slot lock does, until it is released or `--force`d. `lock status` flags it, and its holder's `heavy run` and `heavy acquire` refuse (above).
-- **Rolling this out: old and new code take the locks in opposite orders.** A checkout from before this change takes the slot first and then waits on heavy; this code takes heavy first and then may wait on the slot. An old-code arc holding slot 1 while it waits on heavy, and a new-code arc holding heavy while it waits on slot 1, wait on each other for ever. So **every arc calls the main checkout's script by absolute path** (`<home>/Documents/BitCorn/bitcorn-lightning-application/scripts/harness-slot.mjs`), never a worktree's copy, and **a worktree cut before this change is rebased onto it or retired** before it takes either lock.
+- **Rolling this out: old and new code take the locks in opposite orders.** A checkout from before this change takes the slot first and then waits on heavy; this code takes heavy first and then may wait on the slot. An old-code arc holding slot 1 while it waits on heavy, and a new-code arc holding heavy while it waits on slot 1, wait on each other for ever. So **every arc calls the main checkout's script by absolute path** (`scripts/harness-slot.mjs` in `~/Documents/BitCorn/bitcorn-lightning-application` on ubuntu-pc, `~/repos/bitcorn-lightning-application` on the OptiPlex), never a worktree's copy, and **a worktree cut before this change is rebased onto it or retired** before it takes either lock.
 
 For slot N, use `--slot N` and the same `HARNESS_SLOT` as the scripts: slot 1's lock does not cover slot 2.
 
@@ -271,7 +294,7 @@ node scripts/harness-slot.mjs heavy status                              # each s
 
 The wrapper takes a slot, starts the command holding it, and lets go when the command ends, however it ends; the wrapper's exit code is the command's (128 + the signal's number if a signal ended it; 127 if it could not start). The wrapper ends itself on that signal, except SIGUSR1 and SIGPIPE, which Node does not die of: for those it only exits with the code, since sending itself SIGUSR1 would start Node's inspector, which on Node 20 sometimes aborted the process (exit 134). When the command's top process exits, whatever it left running in its process group is ended (SIGTERM, then SIGKILL after 2 s). If a process that left the group still holds a slot (it inherited fd 9), the wrapper waits up to 3 s for it to let go; if it has not, the wrapper says `heavy-<k> NOT released: pid <n> (<name>) still holds its descriptor`, logs no release for that slot, and exits 2 if the command had succeeded; the slot frees when that process exits.
 
-**No release is reported before the lock is free.** A process's pid can be gone while the lock is not: a probe (2026-11-20) caught a SIGKILLed Node holder whose main thread already read as a zombie while another of its threads still held the descriptor, and the flock with it, for about 5 ms more. So `heavy release` (and `--force`) and `lock release`'s heavy stop the holder process under the admission flock (so no job can take the slot meanwhile), wait for its pid to go, then wait up to 3 s until no process holds the lock (each process's `fdinfo` lock line, read through its threads when its leader has exited), and only then write and print the release. If the lock is still held then, they say `heavy NOT released: pid <n> (<name>) still holds the lock 3 s after holder pid <m> ended`, exit 2, and log nothing. The holder process gets SIGTERM (SIGKILL with `--force`), SIGKILL after 10 s if it is still there, and then at most 2 s more: a holder still running 2 s after its SIGKILL is reported the same way (`heavy NOT released: holder pid <m> (<name>) is still running 2 s after its SIGKILL`), never waited on without end. Callers in other repos run the main checkout's copy, `<home>/Documents/BitCorn/bitcorn-lightning-application/scripts/harness-slot.mjs`, under the Node pinned in `.nvmrc` (24), with an argument list.
+**No release is reported before the lock is free.** A process's pid can be gone while the lock is not: a probe (2026-11-20) caught a SIGKILLed Node holder whose main thread already read as a zombie while another of its threads still held the descriptor, and the flock with it, for about 5 ms more. So `heavy release` (and `--force`) and `lock release`'s heavy stop the holder process under the admission flock (so no job can take the slot meanwhile), wait for its pid to go, then wait up to 3 s until no process holds the lock (each process's `fdinfo` lock line, read through its threads when its leader has exited), and only then write and print the release. If the lock is still held then, they say `heavy NOT released: pid <n> (<name>) still holds the lock 3 s after holder pid <m> ended`, exit 2, and log nothing. The holder process gets SIGTERM (SIGKILL with `--force`), SIGKILL after 10 s if it is still there, and then at most 2 s more: a holder still running 2 s after its SIGKILL is reported the same way (`heavy NOT released: holder pid <m> (<name>) is still running 2 s after its SIGKILL`), never waited on without end. Callers in other repos run the main checkout's copy, `scripts/harness-slot.mjs` in `~/Documents/BitCorn/bitcorn-lightning-application` on ubuntu-pc, `~/repos/bitcorn-lightning-application` on the OptiPlex, under the Node pinned in `.nvmrc` (24), with an argument list.
 
 - **One account per machine.** The slots are `heavy.lock` (slot 0, the single lock's own file) and `heavy-1.lock` (and `heavy-2.lock`, … for a higher limit) in the `locks/` directory of the machine's heavy-job account: `user` on ubuntu-pc, `harnessagent` on the OptiPlex (`bitcorn-harness`). That home comes from the password database, never `$HOME`, so a scratch `HOME` does not move it. A heavy job started as any other account (`arcagent`, `vaultagent`, …), or on a host not in the table, is refused.
 - **The limit is the host table's** (`HEAVY_HOSTS` in `harness-slot.mjs`): ubuntu-pc 2, `bitcorn-harness` 1. `HARNESS_HEAVY_LIMIT` overrides it for tests only: it is honoured only beside `HARNESS_HEAVY_TEST_HOME`, and announced on stderr.
@@ -409,6 +432,8 @@ Container names embed the Polar network id: `polar-n<id>-<Node>`, so `polar-n1-*
 
 **`lncli` inside a Polar LND container fails to find its files.** Run it as the `lnd` user: with `docker exec -u lnd polar-n1-<Node> lncli --network regtest …`, `--lnddir` isn't needed (observed 2026-10-28). Whether running as root needs `--lnddir=/home/lnd/.lnd` — the earlier advice, on the grounds that root's default `/root/.lnd` doesn't exist in the container — is unverified.
 
+**`lncli closechannel` exits 1 with `latest fee proposal exceeds max fee`.** The channel may still close, at a higher fee. The exit code reports the first fee negotiation: the peer asked for more than your cap, which is 3 times your own fee unless you pass `--max_fee_rate`. When the peer reconnects, LND starts the close again at its own fee estimate, not yours. Seen on LND 0.20.0 on 2026-11-17: asked for 1 sat/vB, retried 8 seconds later, broadcast at about 25 sat/vB. So before you run it again, look for the close with `lncli pendingchannels`. A higher `--max_fee_rate` makes the first negotiation likelier to succeed (LND's help text; not tried here).
+
 **`npm run dev:loopserver` fails or crash-loops.** It runs on Polar's bridge network (`polar-network-1_default`), so the Polar network must be up first; otherwise `docker run` fails with `network polar-network-1_default not found`. It reaches External-Peer-1 and backend1 by container name (`polar-n1-External-Peer-1:10009`, `polar-n1-backend1:18443`), and `docker logs bitcorn-loopserver --tail 20` shows which one it could not reach. Its embedded Postgres stays inside the container, so a Postgres on the host's 5432 no longer collides with it.
 
 **No `sqlite3` CLI on the host (or installed version too old).**
@@ -489,9 +514,9 @@ This section is the single statement of the gate procedure. `docs/RELEASE.md` on
 
 1. Install check, right after `npm ci` in `app/api` ([Install check](#install-check)).
 2. Pre-flight.
-3. DB backup.
-4. The spec's checks.
-5. Teardown with a sha256 restore, then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
+3. DB backup ([DB backup and restore](#db-backup-and-restore)).
+4. The spec's checks. Before a check that swaps with Loop, run the "Verify reachability" commands in [Step F](#step-f-start-the-loop-layer) (slot N: its own loopd ports): the pre-flight looks at neither loopserver nor loopd.
+5. Teardown: [stop the slot's processes](#stopping-a-slots-processes), then the [sha256 restore](#db-backup-and-restore), then the deposit sweep ([Teardown: sweep the deposit addresses](#teardown-sweep-the-deposit-addresses)).
 6. Post-run harness state.
 7. Pre-flight again.
 
@@ -527,7 +552,7 @@ It also reads the slot's treasury DB (`~/.bitcorn-dev/treasury/db/bitcorn.sqlite
 
 The check needs the `sqlite3` CLI on the host; without it, the check reports CANNOT-LOOK. ubuntu-pc has `3.45.1-1ubuntu2.8`. The OptiPlex had none: `3.45.1-1ubuntu2.9` was installed there on 2026-11-13 under the outside-code adoption rule, pinned to that host's own `libsqlite3-0` version. Check a host with `dpkg-query -W sqlite3 libsqlite3-0`.
 
-`--repair` is opt-in and makes exactly two writes, re-checking after each. It mines one block, only when every LND was read and every unsynced LND matches bitcoind's best height and hash; one mismatch and it mines nothing. It runs `lncli connect` by hostname, only for an expected peer missing from Treasury. An unexpected peer stays a FAIL. It never restarts or stops a container or the daemon, never edits the compose file or bitcoind's `settings.json`, and never opens or closes a channel. A mined block advances the regtest chain, and the teardown does not undo it.
+`--repair` is opt-in and makes exactly two writes, re-checking after each. It mines one block, only when every LND was read and every unsynced LND matches bitcoind's best height and hash; one mismatch and it mines nothing. It runs `lncli connect` by hostname, only for an expected peer missing from Treasury. After a mined block it first gives the missing peers about 10 seconds to return by themselves, so the report names the cause: `peer-returned:<node>` is a peer the block brought back ([Stale tip](#stale-tip)), and `repair-peer:<node>` is one it had to connect, usually for a stale IP. An unexpected peer stays a FAIL. It never restarts or stops a container or the daemon, never edits the compose file or bitcoind's `settings.json`, and never opens or closes a channel. A mined block advances the regtest chain, and the teardown does not undo it.
 
 ### Readiness probes
 
@@ -538,6 +563,7 @@ To wait for a slot's API, probe only routes with no side effects. A probe that m
 - **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
 - **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
 - **NEVER — `POST /api/coinbase/onramp-session`:** mints a new address on every call and asks the Worker for a session token (`handleBitcoinOnrampSession` in `app/api/src/api/coinbase-onramp.ts`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
+- **NEVER, on a member's API — `GET /api/subscription/status`, `GET /api/subscription/pay-from-node/quote` and `GET /api/profile/auto-pay`:** each fetches the treasury's status and, when it verifies and the node has no deposit-address pin yet, writes the first one (`ensurePin` in `app/api/src/subscription/depositAddressPin.ts`, called from `memberStatusClient.ts` and `payFromNode.ts`). That fixes the address the node will pay. The auto-pay scheduler's tick writes it the same way with no probe at all, so a gate about the first pin reads `subscription_deposit_address_pin` before it starts the member's API.
 
 ### Auto-Buy in a gate
 
@@ -561,6 +587,34 @@ for g in $(lsof -t -nP -iTCP:$P -sTCP:LISTEN | xargs -r ps -o pgid= -p | tr -d '
 done
 lsof -nP -iTCP:$P -sTCP:LISTEN || echo "ports free"
 ```
+
+### DB backup and restore
+
+One method, so every gate's "restored by sha256" means the same thing: a sha256 list and a tar of the slot's `db` directories, first used on 2026-11-17. **Stop the slot's processes first, both times** ([Stopping a slot's processes](#stopping-a-slots-processes)): a running API writes to these files.
+
+**Backup** (phase 3), into a new directory outside the four:
+
+```bash
+cd ~   # the list's and the tar's paths are relative to it
+B=<backup dir, absolute>; mkdir -p "$B"
+DBS=(.bitcorn-dev/{treasury,member-a,member-b,alert-test}/db)   # slot N: (.bitcorn-dev/slot-N/{treasury,member-a,member-b}/db)
+find "${DBS[@]}" -type f -print0 | sort -z | xargs -0 sha256sum > "$B/manifest.sha256"
+tar -cpf "$B/db-dirs.tar" "${DBS[@]}"
+```
+
+Slot 1's fourth directory, `alert-test`, belongs to no script on this page; leave it out on a host that has none. Add `member-c` when the gate starts [member-c](#network-1s-extension-r-76-r-79-farmer2-and-member-c).
+
+**Restore** (phase 5), with `B` and `DBS` set as above:
+
+```bash
+cd ~
+tar -xpf "$B/db-dirs.tar"
+sha256sum -c "$B/manifest.sha256"      # every line OK
+find "${DBS[@]}" -type f | wc -l       # the same number as the next line
+wc -l < "$B/manifest.sha256"
+```
+
+`tar` puts files back but removes none. A higher count means a file the gate made is still there, and a leftover `-wal` beside a restored `bitcorn.sqlite` can change what the DB holds. Delete each extra file by its exact name, then run the last three commands again, before anything opens the DB.
 
 ### Reading a backup
 
@@ -782,11 +836,9 @@ In the Polar UI:
 2. Click the **+** in the network sidebar to add a new node. Choose **LND** (NOT Terminal/litd — Polar's pure LND nodes are what we use; matches the production role's image).
 3. Name it `External-Peer-1`.
 4. Restart the network. Wait for green status on all five nodes (the existing four plus the new one).
-5. Click `External-Peer-1` → Connect tab. Capture:
-   - **Pubkey** (66-char hex) → goes into `EXTERNAL_PEER_PUBKEY`
-   - **gRPC** port (e.g. `127.0.0.1:10007`) → goes into `EXTERNAL_PEER_LND_GRPC`
+5. Click `External-Peer-1` → Connect tab. Capture the **pubkey** (66-char hex): Step C tags it, and it goes into `LOOP_SERVER_PUBKEYS` in Step E.
 
-Polar appends a numeric suffix and creates the LND data directory at `~/.polar/networks/<id>/volumes/lnd/External-Peer-1/` — that path goes into `EXTERNAL_PEER_LND_DIR`.
+Polar creates the LND data directory at `~/.polar/networks/<id>/volumes/lnd/External-Peer-1/`.
 
 ### Step B: Open and fund the Treasury↔External-Peer-1 channel
 
@@ -849,28 +901,9 @@ You also need to be in the `docker` group to run the loopserver container — `s
 
 ### Step E: Configure `.env.dev.*` with the Loop layer vars
 
-Add the new env vars to each of the three `.env.dev.*` files. Per-role values:
-
-```bash
-# In .env.dev.treasury / .env.dev.member-a / .env.dev.member-b — same in all three:
-LOOPSERVER_HOST=localhost:11009
-EXTERNAL_PEER_PUBKEY=<from-Step-A>
-EXTERNAL_PEER_LND_GRPC=127.0.0.1:<port-from-Step-A>
-EXTERNAL_PEER_LND_DIR=/home/<you>/.polar/networks/<id>/volumes/lnd/External-Peer-1
-
-# Per-role (different value in each .env.dev.*):
-LOOPD_DIR_TREASURY=/home/<you>/.bitcorn-dev/treasury/loopd
-LOOPD_DIR_MEMBER_A=/home/<you>/.bitcorn-dev/member-a/loopd
-LOOPD_DIR_MEMBER_B=/home/<you>/.bitcorn-dev/member-b/loopd
-
-LOOPD_RPC_TREASURY=11010
-LOOPD_RPC_MEMBER_A=11020
-LOOPD_RPC_MEMBER_B=11030
-```
-
 Create the three loopd data directories: `mkdir -p ~/.bitcorn-dev/{treasury,member-a,member-b}/loopd`.
 
-You also need to wire each role's API process to its corresponding loopd. Add these to each `.env.dev.*` file with role-specific values:
+Then wire each role's API process to its corresponding loopd. Add these to each `.env.dev.*` file with role-specific values:
 
 `.env.dev.treasury`:
 ```bash
@@ -921,10 +954,11 @@ npm run dev:loopserver
 # Wait for loopserver's own log line, up to 60 s. Not `nc -z` on its port: Docker's proxy
 # accepts on the host port before loopserver listens, so a port check passes early, and a
 # loopd started then exits ("connection reset by peer"). On an empty Postgres, loopserver has
-# taken from about 10 to 35 s to start listening; the wait allows 60.
+# taken from about 10 to 35 s to start listening; the wait allows 60. Only lines since the
+# container's last start count: a container started again still holds its older logs.
 LS=bitcorn-loopserver; [ "${HARNESS_SLOT:-1}" = 1 ] || LS="bitcorn-loopserver-$HARNESS_SLOT"
 ready=; for i in $(seq 60); do
-  if docker logs "$LS" 2>&1 | grep -q 'RPC server listening on'; then ready=1; break; fi
+  if docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$LS")" "$LS" 2>&1 | grep -q 'RPC server listening on'; then ready=1; break; fi
   sleep 1
 done
 if [ -n "$ready" ]; then echo "loopserver ($LS) is listening"
@@ -951,7 +985,7 @@ What the scripts run:
   - `--bitcoin.host=polar-n1-backend1:18443 --bitcoin.user=polaruser --bitcoin.password=polarpass` — Polar's bitcoind RPC (default Polar credentials)
   - `--bitcoin.zmqpubrawblock=tcp://polar-n1-backend1:28334 --bitcoin.zmqpubrawtx=tcp://polar-n1-backend1:28335` — Polar's bitcoind ZMQ ports for raw block/tx notifications. **Required** — loopserver crashes at startup with `invalid config: zmqpubrawblock must be set` if these aren't passed. Inside the container rawblock is `28334` and rawtx `28335`; on the host they are `28335` and `29336`, so the host numbers must not be carried over.
   - `--maxamt=5000000` — caps any single swap at 5M sats, half of Step B's 10,000,000-sat channel
-  - `docker rm -f bitcorn-loopserver` runs first to wipe any prior container by name. The container is NOT auto-removed on crash (no `--rm`), so `docker logs bitcorn-loopserver` is available for post-mortem if it dies.
+  - An existing `bitcorn-loopserver` container is started, not replaced, so its swap history stays; one is created only when there is none. It keeps the settings it was created with. To apply a changed `docker run` line, or if `docker start` refuses because the Polar network was recreated, remove the container yourself (`docker rm bitcorn-loopserver`) and run the script again: that starts with an empty swap history. The container is NOT auto-removed on crash (no `--rm`), so `docker logs bitcorn-loopserver` is available for post-mortem if it dies.
 - **`dev:loopd-{T,A,B}`** runs `loopd --network=regtest --loopdir=<per-role dir> --rpclisten=localhost:<role port> --lnd.host=127.0.0.1:<that role's LND gRPC> --lnd.macaroonpath=<...> --lnd.tlspath=<...> --server.host=localhost:11009 --server.notls`. The `--server.notls` flag is required because the regtest loopserver doesn't run TLS.
 
 Verify reachability:
@@ -959,7 +993,8 @@ Verify reachability:
 ```bash
 # loopserver: its own log line, not nc -z on 11009 (Docker's proxy answers that port first)
 LS=bitcorn-loopserver; [ "${HARNESS_SLOT:-1}" = 1 ] || LS="bitcorn-loopserver-$HARNESS_SLOT"
-docker logs "$LS" 2>&1 | grep -q 'RPC server listening on' && echo "loopserver OK" || echo "loopserver NOT listening: docker logs $LS --tail 30"
+# It must also be running: a stopped container keeps the line in its logs.
+[ "$(docker inspect -f '{{.State.Running}}' "$LS")" = true ] && docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$LS")" "$LS" 2>&1 | grep -q 'RPC server listening on' && echo "loopserver OK" || echo "loopserver NOT listening: docker logs $LS --tail 30"
 nc -z localhost 11010 && echo "loopd-T OK"
 nc -z localhost 11020 && echo "loopd-A OK"
 nc -z localhost 11030 && echo "loopd-B OK"
@@ -1061,7 +1096,7 @@ npm run dev:all
 
 **What it serves**, GET only: `/prices` (`updated_at` stamped when served), `/prices/corn-history`, `/daybreak/edition` (a "Fixture edition", its Z closes' `fetchedAt` stamped when served) and `/treasury-info` (every field null, so the members' JWT trust key stays unset, as it is with no Worker). Everything else is 404 `not_stubbed`: Onramp's `POST /`, the Daybreak editor and draft routes, `/valuation/*`, `/fees` (asked on mainnet only, so never by a slot) and `/base/*`. The editor and Onramp routes still answer 503 before they reach it (no `DAYBREAK_EDITOR_SECRET` or `COINBASE_APP_ID` on a slot).
 
-**The BASE loop.** A Worker URL is also the API's switch for the BASE sync loop (`app/api/src/index.ts`, `startBaseSyncLoop`). With the stub on, the loop runs, gets 404 for `/base/*` every 60 s, and records each failed attempt in the slot's own DB; that is accepted (ruling 4). **A rail gate runs with the stub off.**
+**The BASE loop.** A Worker URL is also the API's switch for the BASE sync loop (`app/api/src/index.ts`, `startBaseSyncLoop`). With the stub on, the loop runs, gets 404 for `/base/*` every 10 minutes (every minute while the Stablecoin page or the treasury's dashboard is open), and records each failed attempt in the slot's own DB; that is accepted (ruling 4). **A rail gate runs with the stub off.**
 
 **What it never does**, each guarded by `scripts/worker-stub.test.mjs` (run in CI's API job): proxy anything (its only imports are `node:fs`, `node:http`, `node:path`, `node:url`), listen anywhere but `127.0.0.1` (the host is a constant; no argument changes it), answer a write, or log a header (each request logs its method, path and status only; the `Authorization` header carries the slot's JWT). It cannot reach a member node: it lives in `scripts/`, outside the API image's build context (`./app/api`), and both composes pin the production Worker URL.
 

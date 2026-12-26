@@ -3,6 +3,7 @@ import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from 
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
+import { statusBadge } from "../components/swapStatus";
 // The pure challenge helpers, not the generic modal: this page has its own
 // dialog, and the typed-amount logic stays in one place.
 import {
@@ -35,21 +36,6 @@ type ChannelInfo = {
   peerName: string;
   localPct: number;
 };
-
-// Exported for the 'initiating' mapping test (swapStatus.initiating.test.ts).
-export function statusBadge(status: string): { label: string; cls: string } {
-  switch (status) {
-    case "initiating": return { label: "Starting…", cls: "badge-amber" };
-    case "initiated": return { label: "Processing", cls: "badge-amber" };
-    case "executing": return { label: "In Progress", cls: "badge-amber" };
-    case "confirming": return { label: "Confirming", cls: "badge-blue" };
-    case "completed": return { label: "Complete", cls: "badge-green" };
-    case "failed": return { label: "Failed", cls: "badge-red" };
-    case "quoted": return { label: "Quoted", cls: "badge-muted" };
-    case "expired": return { label: "Expired", cls: "badge-muted" };
-    default: return { label: status, cls: "badge-muted" };
-  }
-}
 
 function typeBadge(swapType: string): { label: string; cls: string } {
   if (swapType === "loop_out" || swapType === "loopout") return { label: "Loop Out", cls: "badge-muted" };

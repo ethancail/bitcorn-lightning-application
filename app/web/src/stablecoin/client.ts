@@ -89,6 +89,13 @@ export interface SyncCursorResponse {
   last_success_at?: number;
   /** Last tick that RAN. Diagnostic only; nothing user-facing reads it. */
   last_attempt_at?: number;
+  /**
+   * Every settlement made on `chain_id` through `settlement_router_address`, up to and
+   * including `block_number`, is in the node's list. The one to go by before saying that
+   * a payment never went: a payment in a later block can be missing. Null: nothing is
+   * promised yet. Missing: an API from before it.
+   */
+  complete_to?: { chain_id: number; settlement_router_address: string; block_number: number } | null;
   staleness_seconds: number;
   staleness_label: RailStalenessLabel;
 }

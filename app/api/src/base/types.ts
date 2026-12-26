@@ -22,11 +22,49 @@ export interface BaseSyncCursorRow {
     /** Last tick that RAN (migration 053). Diagnostic; drives no UI. */
     lastAttemptAt: number;
     /**
-     * Last tick that proved the Settled stream current (migration 053). This is
-     * the staleness signal. 0 = never — the seeded sentinel, rendered as
+     * When the last tick that read the whole Settled stream BEGAN (migration
+     * 053): it looked no further than the tip it read then. This is the
+     * staleness signal. 0 = never — the seeded sentinel, rendered as
      * `never_synced` rather than as an absurd age.
      */
     lastSuccessAt: number;
+}
+
+/** The network and the router that settlements are read from. */
+export interface SettledSource {
+    chainId: number;
+    routerAddress: string;
+}
+
+/** How far the two readings of the settlements have come, and whose place it is (migration 095). */
+export interface SyncPlace {
+    /** Null: a place from before migration 095 that no run has confirmed yet, or none at all. */
+    chainId: number | null;
+    routerAddress: string | null;
+    /** The first reading: last_synced_block_number. */
+    readTo: number;
+    /** The second: every block up to here was read when it was at least 30 minutes old. 0: none yet. */
+    completeTo: number;
+}
+
+/** One Settled event as it is stored. */
+export interface SettledEvent {
+    blockNumber: number;
+    txHash: string;
+    logIndex: number;
+    senderAddress: string;
+    recipientAddress: string;
+    amountUnits: bigint;
+    feeUnits: bigint;
+    tradeRef: string;
+}
+
+/** A stored settlement that the second reading didn't find. */
+export interface MissingSettlement {
+    txHash: string;
+    blockNumber: number;
+    /** When it first wasn't found, unix ms. */
+    since: number;
 }
 
 export interface BaseUsdcBalanceCacheRow {
@@ -130,6 +168,17 @@ export interface SyncTickResult {
     events_processed: number; // count of Settled rows newly written this tick
     events_already_indexed: number; // duplicates skipped by UNIQUE(tx_hash, log_index)
     decode_errors_count: number; // malformed logs surfaced by the Worker
-    event_chunks_attempted: number; // number of /base/events calls in this tick
-    errors: Array<{ context: string; error: string }>;
+    event_chunks_attempted: number; // number of /base/events calls in this tick, both readings
+    /** The run's time was up before everything was read, and nothing failed: the loop starts the next one at once. */
+    run_again?: boolean;
+    /**
+     * Something is half done, so the next run comes in a minute, also while nobody looks: the
+     * Worker named another router for the first time, a stored settlement wasn't found and is
+     * asked for again, or there is more to read. Never for a run that got nowhere.
+     */
+    soon?: boolean;
+    /** Settlements the first reading had missed and the second one found. */
+    found_by_second_reading: number;
+    /** `refused`: the Worker answered 401 or 403. */
+    errors: Array<{ context: string; error: string; refused?: true }>;
 }

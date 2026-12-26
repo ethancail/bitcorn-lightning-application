@@ -52,6 +52,10 @@ The sync loop:
 8. Asks LND for each pending receive no `payments_inbound` row matches (`reconcilePendingReceives`, `getInvoice`): a settled invoice gets its `payments_inbound` row (step 5 reads only LND's 100 newest invoices), a cancelled one (LND cancels at expiry) marks the row `expired`; then auto-settles inbound network payments by matching against `payments_inbound`
 9. Settles pending sends against LND's own record (`reconcilePendingSends`, `getPayment`): a payment whose stream broke, or whose API process restarted mid-payment. Rows a payment call in this process is still paying are skipped
 
+## Member Public Alias
+
+A member's public Lightning alias is set while LND runs, not in `lnd.conf`: `updateNodeAlias` (`src/lightning/lnd.ts`) calls ln-service's `updateAlias`, which needs an LND built with the `peersrpc` tag. LND forgets it at restart, so the alias is stored in `member_profile` and `reassertMemberAlias` (`src/index.ts`) applies it again when the API starts. It tries once per start; after a failure the next start, or saving the alias again, retries. An LND restart without an API restart therefore leaves the alias unapplied until then. The treasury's own alias comes from Umbrel/`lnd.conf`, and app code never touches it.
+
 ## Three-Layer Pattern
 
 1. `src/lightning/` — LND gRPC integration via `ln-service`
@@ -214,9 +218,9 @@ Three layers:
 
 - **Browser ↔ BASE**: the wallet transacts with the chain directly. The Stablecoin page drives registration + settlement, in both shells: members, and the treasury since 2026-12-21, so its operator can pay a member in USDC. A node links one wallet, so the treasury's page shows its operator's. The member's page is gated on their membership; the treasury has none, so its page never reads the subscription status and is never gated. wagmi connections live in `RailScope`, which wraps each shell; only the rail uses them.
 - **Worker = authenticated read-only RPC proxy**: public `/base/contract-info` plus allowlisted full-scope reads (`/base/contract-state`, `/base/balance`, `/base/events`). RPC URL and contract addresses are Worker secrets; no write methods are proxied.
-- **API = sync + identity**: a 60s sync loop ingests `Settled` events through the Worker (64-block confirmation depth, singleton cursor, idempotent `UNIQUE(tx_hash, log_index)` indexing), caches wallet balances + router governance state, and derives the staleness signals behind the UI banners. Wallet↔member binding uses SIWE (EIP-4361; single-use nonce; EOA and ERC-1271 smart-wallet verification). Trust model matches the subscription endpoints: local-node-pubkey identity + CORS, not bearer roles.
+- **API = sync + identity**: a sync loop (every 10 minutes, and once a minute while somebody looks) ingests `Settled` events through the Worker (64-block confirmation depth, and every block once more when it is 30 minutes old; one row per payment, however often it is read), caches wallet balances + router governance state, and derives the staleness signals behind the UI banners. Wallet↔member binding uses SIWE (EIP-4361; single-use nonce; EOA and ERC-1271 smart-wallet verification). Trust model matches the subscription endpoints: local-node-pubkey identity + CORS, not bearer roles.
 
-**Deployment status: pre-mainnet.** The rail currently runs against Base Sepolia (testnet). SettlementRouter v1 is deployed and smoke-tested there; v2 (blast-radius caps) lives on a feature branch of `bitcorn-stablecoin-rail`, rehearsal-deployed on Sepolia — not merged to main and not on mainnet. Mainnet is gated on third-party audit + regulatory memos, plus repointing the testnet-pinned chain configuration (API `readChainId()`, frontend `VITE_BASE_CHAIN_ID`, Worker secrets).
+**Deployment status: live on Base mainnet** (chain 8453), with SettlementRouter v2 (blast-radius caps), deployed 2026-08-07. Every node gets the chain from `bitcorn-lightning-node/docker-compose.yml` (`BASE_CHAIN_ID`), and release builds of the web app need `VITE_BASE_CHAIN_ID` set. A local build of the web app, and an API run without `BASE_CHAIN_ID`, use Base Sepolia (testnet).
 
 ## Configuration
 
@@ -257,8 +261,8 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Corn-Bitcoin Price (Bushels/Bitcoin) — bushels per BTC, USDA monthly interpolated to daily
 - Corn Moving Averages
 
-**Stablecoin rail (pre-mainnet — Base Sepolia)**
-- USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, 60s event sync (see § Stablecoin Rail above)
+**Stablecoin rail (live on Base mainnet)**
+- USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, event sync (see § Stablecoin Rail above)
 
 **Other**
 - Coinbase Onramp via Cloudflare Worker session token (see `docs/COINBASE_INTEGRATION.md`)

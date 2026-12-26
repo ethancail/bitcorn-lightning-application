@@ -256,6 +256,29 @@ function lines(el: Element): string[] {
 
 // Slice 5, ruling (5): the FULL address under its label, never cut or
 // ellipsised (it was cut in the middle, then ellipsised).
+// Backlog a51cef46c7: a send could be confirmed before the quote had said
+// whether this node will pay at all.
+describe("Confirm waits for the quote's answer", () => {
+  it("disabled while the quote loads; a click sends nothing", async () => {
+    stub.getPayFromNodeQuote.mockImplementation(() => new Promise(() => {}));
+    await mountInCard();
+    await toConfirm();
+    expect(buttonNamed("Confirm send")!.disabled).toBe(true);
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    expect(stub.payFromNode).not.toHaveBeenCalled();
+  });
+
+  it("a quote that fails without refusing leaves Confirm working", async () => {
+    stub.getPayFromNodeQuote.mockRejectedValue(refusal(502, { error: "fee_estimate_failed" }));
+    stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
+    await mountInCard();
+    await toConfirm();
+    expect(cardText()).toContain("estimate unavailable");
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    expect(stub.payFromNode).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("slice 5 (5): the amounts, and the full address", () => {
   it("on confirm: the amount and the fee are dollars over sats; the address is whole, under its label", async () => {
     await mountInCard();
