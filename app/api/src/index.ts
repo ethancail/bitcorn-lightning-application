@@ -223,7 +223,7 @@ import {
   handleSaveName as handleStablecoinSaveName,
   handleWalletTicket as handleStablecoinWalletTicket,
 } from "./stablecoin/handlers";
-import { handleAskedPayments as handleStablecoinAskedPayments } from "./stablecoin/bitcornWallet";
+import { bitcornWalletUrl, handleAskedPayments as handleStablecoinAskedPayments } from "./stablecoin/bitcornWallet";
 import { handleNames as handleStablecoinNames, handleRemoveName as handleStablecoinRemoveName } from "./stablecoin/payeeNames";
 import { handleRailFeeRevenue } from "./stablecoin/feeRevenue";
 import { sweepExpiredChallenges } from "./stablecoin/nonceStore";
@@ -668,6 +668,8 @@ async function dispatchRequest(
         // null. Settings shows both, in both shells.
         app_version: ENV.appVersion,
         app_update_version: newerAppRelease(ENV.appVersion, getLatestAppRelease()),
+        // Only there when this node offers the BitCorn wallet: the member's menu then says "Dollar wallet".
+        ...(bitcornWalletUrl() ? { dollar_wallet: true } : {}),
       }));
     } catch {
       res.writeHead(500);

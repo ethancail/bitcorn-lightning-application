@@ -465,7 +465,7 @@ function AppShell() {
 
 // ─── Member AppShell ───────────────────────────────────────────────────────
 
-function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose: () => void; channelRole: string }) {
+function MemberSidebar({ open, onClose, channelRole, dollarWallet }: { open: boolean; onClose: () => void; channelRole: string; /** This node offers the BitCorn wallet. */ dollarWallet: boolean }) {
   const subStatus = useSubscriptionStatus();
   const isMerchant = channelRole === "merchant";
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
@@ -487,7 +487,7 @@ function MemberSidebar({ open, onClose, channelRole }: { open: boolean; onClose:
     // Always there, a lapsed member included: the page tells them why sending is
     // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
     // the Worker's full-scope gate do.
-    { to: "/stablecoin", icon: "◇", label: "Stablecoin" },
+    { to: "/stablecoin", icon: "◇", label: dollarWallet ? "Dollar wallet" : "Stablecoin" },
   ];
 
   return (
@@ -567,7 +567,7 @@ function MemberShell() {
       <div className="app-shell">
         <Topbar node={node} role="MEMBER" displayName={bitcornName} onMenuToggle={() => setMenuOpen((v) => !v)} />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
-        <MemberSidebar open={menuOpen} onClose={() => setMenuOpen(false)} channelRole={channelRole} />
+        <MemberSidebar open={menuOpen} onClose={() => setMenuOpen(false)} channelRole={channelRole} dollarWallet={node?.dollar_wallet === true} />
         <main className="main-content">
           <Routes>
             <Route path="/dashboard" element={<MemberDashboard />} />
