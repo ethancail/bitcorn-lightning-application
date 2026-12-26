@@ -190,5 +190,5 @@ re-resolve `node` from `PATH`:
 ~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/polar-preflight.test.mjs
 ```
 
-CI's API job runs it. The Stop hook does not watch `scripts/`, so run it yourself
+No CI job runs it and the Stop hook does not watch `scripts/`, so run it by hand
 after changing the script.

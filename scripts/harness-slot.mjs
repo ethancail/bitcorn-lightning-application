@@ -69,8 +69,8 @@
 // H7 to H12, H14 (the lock) and H15 (dev:kill, listeners only). The heavy lock:
 // decisions/2026-11-18-workflow-app-heavy-lock-and-rulings-… (H1–H7) and
 // specs/2026-11-18-heavy-lock-spec.md, as amended by Ethan's A1–A4.
-// Tests: scripts/harness-slot.test.mjs, run by CI's API job, and here under the
-// Node pinned in .nvmrc (24).
+// Tests: scripts/harness-slot.test.mjs,
+// run by hand under the Node pinned in .nvmrc (24).
 
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";

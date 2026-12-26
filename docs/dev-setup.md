@@ -1080,7 +1080,7 @@ node scripts/harness-slot.mjs lock release --slot 2 --holder <arc>
 
 `HARNESS_SLOT=2 node scripts/harness-slot.mjs command <script>` prints what any script would run. `dev:kill` acts only on its slot's ports and never on loopserver's. The pre-flight prints a `slot` line first for slot N, and its Polar-GUI check stays host-wide in every slot. On the OptiPlex (7.6 GiB RAM) on 2026-11-12, two complete slots ran in parallel and both pre-flights passed; available memory (`free -h`'s available column) bottomed out at 3.0 GiB. That is the stop line, the 3 GiB available-memory stop rule in the app repo's `CLAUDE.md`, applied on both machines, so it works there with no margin. Running two slots at once on ubuntu-pc has not been tried.
 
-CI's API job runs the module's tests; the Stop hook does not. To run them here: `~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/harness-slot.test.mjs`.
+The module's tests run by hand, nothing runs them automatically: `~/.nvm/versions/node/v$(cat .nvmrc)/bin/node --test scripts/harness-slot.test.mjs`.
 
 ### The Worker stub
 
