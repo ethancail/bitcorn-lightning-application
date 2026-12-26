@@ -77,6 +77,7 @@ import {
   ownSent,
   refFor,
   saidNo,
+  saidYes,
   samePayment,
   stoppedWaiting,
   triesOf,
@@ -116,9 +117,14 @@ type FormStep =
   | { kind: "notice"; message: string; mayBeSent: boolean }
   /** The wallet wasn't asked: an earlier try for this payment may have gone. */
   | { kind: "held"; hold: Hold }
+  /** The member said whether that try went. */
+  | { kind: "answered"; message: string }
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
+
+const SAID_YES = "Noted: that payment went. If you send it again, you pay a second time.";
+const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
 
 /** How long a payment waits for the wallet's count, which only a later try needs. */
 const COUNT_LIMIT_MS = 3_000;
@@ -698,15 +704,17 @@ export default function SettlementForm({
   const heldForNone = held !== null && !earlierTry;
   // What was said of the payment in the form ends when the form changes.
   useEffect(() => {
-    setStep((s) => (s.kind === "held" ? { kind: "idle" } : s));
+    setStep((s) => (s.kind === "held" || s.kind === "answered" ? { kind: "idle" } : s));
   }, [recipient, amount, reference]);
   /** While one may have gone, no sentence here may say that nothing was sent. */
   const say = (message: string) => (unclear.length > 0 ? aboutThisTry(message) : message);
   const notice = heldForNone
-    ? "This try sent nothing. Your earlier try for this payment may be in your history below by now. " +
+    ? "This try sent no USDC. Your earlier try for this payment may be in your history below by now. " +
       "Check there before you send again."
     : step.kind === "validation_error" || step.kind === "notice"
     ? say(step.message)
+    : step.kind === "answered"
+    ? step.message
     : null;
 
   // ─── Render ──────────────────────────────────────────────────────────
@@ -870,22 +878,19 @@ export default function SettlementForm({
           key={`${earlierTry.id} ${step.kind}`}
           tried={earlierTry}
           hold={hold}
+          linkedWallet={registeredWalletAddress}
           walletName={walletName}
           justRefused={held !== null}
           justEnded={step.kind === "notice" && step.mayBeSent}
-          onSaidNo={() => {
-            saidNo(memberPubkey, earlierTry.ref);
-            // The wallet never answered that one: the warning now says from when. One from
-            // another wallet won't show in this one's list, as the sentence below says.
-            if (earlierTry.ended_at === undefined || hold?.kind === "other_wallet") return setStep({ kind: "idle" });
-            setStep({
-              kind: "notice",
-              message:
-                "Put away. If that payment did go after all, it will still show in your history below. " +
-                "That can take a few minutes.",
-              mayBeSent: false,
-            });
+          noGoesAtOnce={sameTries.every((t) => t.ended_at !== undefined)}
+          onSaidYes={() => {
+            saidYes(memberPubkey, earlierTry.ref);
+            setStep({ kind: "answered", message: SAID_YES });
           }}
+          // For one the wallet never answered, the wait starts: the warning says from when.
+          onSaidNo={() =>
+            setStep(saidNo(memberPubkey, earlierTry.ref) ? { kind: "answered", message: SAID_NO } : { kind: "idle" })
+          }
         />
       )}
       {step.kind === "wrong_chain" && (

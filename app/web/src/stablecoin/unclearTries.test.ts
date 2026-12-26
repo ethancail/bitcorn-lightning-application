@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
 import {
-  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, ownSent, refFor, saidNo,
+  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, ownSent, refFor, saidNo, saidYes,
   stoppedWaiting, triesOf, tryAsked, tryEnded, tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
@@ -233,6 +233,10 @@ it("a try from a wallet that isn't linked now is held until the member says no, 
     saidNo(ME, ref);
     expect(await check(NEW)).toBeNull();
   }
+  // Paid to the wallet that is linked now: its list has the payment, as received.
+  const received = { trade_ref: ref, direction: "received", discovered_at: 0 } as SettlementRow;
+  const list = { ...node([]), page: async () => ({ settlements: [received], next_before_block: null }) };
+  expect(await checkEarlier(ME, PAY, NEW, triesOf(ME, PAY), list)).toMatchObject({ kind: "went" });
 });
 
 // Catches a second payment when the node's list lacks the first for good.
@@ -296,6 +300,14 @@ it("what this page itself sent since is known not to be the payment; anything el
   later(30 * MIN);
   expect(await check(6, { [approval]: 5 }, next)).toBeNull();
   expect(await check(7, { [approval]: 5 }, next)).toMatchObject({ kind: "ask" });
+});
+
+// Catches a payment held for good because the only way out was a "no" that wasn't true.
+it("the member's yes ends that payment's tries and no others", () => {
+  const ref = attempt(PAY, "unclear");
+  attempt({ ...PAY, amountUnits: 1n }, "unclear");
+  saidYes(ME, ref);
+  expect(unclearTries(ME).map((t) => t.units)).toEqual(["1"]);
 });
 
 // Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.

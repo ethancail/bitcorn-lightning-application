@@ -1,7 +1,7 @@
 // guards: money, consent-text
 // catches: a payment asked for after the member left the page, one that went then
-// and is recorded nowhere, a payment stopped without a word, and the page's own approval
-// held against the member.
+// and is recorded nowhere, a payment stopped without a word, the page's own approval
+// held against the member, and a "no" said to wait for a check that never comes.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -195,7 +195,7 @@ it("says why it stopped, also when the earlier try's entry went during the run",
   approval.answer(HASH);
   await settle();
   expect(settles()).toBe(1);
-  expect(page.textContent).toMatch(/This try sent nothing.*Check there before you send again/);
+  expect(page.textContent).toMatch(/This try sent no USDC.*Check there before you send again/);
 });
 
 const unclear = (a: (typeof asked)[number]) => (
@@ -223,4 +223,33 @@ it("the page's own approval isn't held against the member, in the run it was for
   await press("Send USDC");
   expect(settles()).toBe(3);
   expect(getPendingEntries(ME).map((e) => e.tx_hash)).toEqual([payment]);
+});
+
+it("what the page says a no does is what it does", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = unclear;
+  await open();
+  await send();
+  tenMinutesLater();
+  w.sent.push("0x03"); // the wallet did something: maybe this payment
+  await press("Send USDC");
+  expect(settles()).toBe(1);
+  expect(page.textContent).toMatch(/pay twice/);
+  await press("No, it didn't go");
+  expect(page.textContent).toMatch(/pay twice/);
+  w.write = (a) => (asked.push(a), new Promise(() => {})); // no answer from here on
+  await press("Send USDC");
+  expect(settles()).toBe(2);
+  // As after a reload with that request open: here a no starts the wait.
+  await leave();
+  sharedSettlePrompt.open = false;
+  const [key] = Object.keys(localStorage).filter((k) => k.includes("unclear"));
+  localStorage.setItem(key, localStorage.getItem(key)!.replaceAll('"id":"0x', '"id":"reloaded'));
+  await open();
+  await send();
+  expect(settles()).toBe(2);
+  expect(page.textContent).not.toMatch(/pay twice/);
+  await press("No, it didn't go");
+  await press("Send USDC");
+  expect(settles()).toBe(2);
 });

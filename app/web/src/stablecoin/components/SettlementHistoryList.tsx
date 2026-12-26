@@ -41,7 +41,7 @@ import {
   PENDING_CHANGED_EVENT,
   type PendingEntry,
 } from "../pendingStore";
-import { forgetListed, isFrom, sentRefs, tryToLookFor, unclearTries } from "../unclearTries";
+import { forgetListed, isFrom, refsIn, tryToLookFor, unclearTries } from "../unclearTries";
 import { basescanBlockUrl, basescanTxUrl, formatUsdcExact, USDC_ADDRESS_BY_CHAIN } from "../contract";
 import { viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import { classifyRevertOnChain } from "../revertClassifier";
@@ -118,7 +118,7 @@ export default function SettlementHistoryList({
       const { removed } = reconcileAgainstSettled(memberPubkey, settledSet);
       if (removed > 0) refreshPending();
       // A payment that may have gone is in the list: it did.
-      forgetListed(memberPubkey, sentRefs(resp.settlements));
+      forgetListed(memberPubkey, refsIn(resp.settlements));
     } catch (err) {
       const e = err as { detail?: string; message?: string };
       const detail = e.detail ?? e.message;
@@ -262,7 +262,7 @@ export default function SettlementHistoryList({
       {maybeGone && (
         <div className="stablecoin-submit-hint" style={{ marginBottom: 8 }}>
           A try to send {formatUsdcExact(BigInt(maybeGone.units))} USDC to {truncate(maybeGone.recipient)} may
-          have gone. If it did, it will show here. That can take a few minutes.
+          have gone. If it did, it should show here after a few minutes.
         </div>
       )}
       <ul className="stablecoin-history-list">

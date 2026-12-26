@@ -214,40 +214,50 @@ export function isLive(t: UnclearTry): boolean {
   return live.has(t.id);
 }
 
-/** The references of the payments the member sent. */
-export function sentRefs(rows: readonly SettlementRow[]): string[] {
-  return rows.filter((r) => r.direction === "sent").map((r) => r.trade_ref);
+/** The references in the member's list. Received ones too: a payment from a wallet that
+ *  was linked before to the one linked now is in the list as received. */
+export function refsIn(rows: readonly SettlementRow[]): string[] {
+  return rows.map((r) => r.trade_ref);
 }
 
 function isListed(t: UnclearTry, listed: readonly string[]): boolean {
   return listed.some((ref) => samePayment(ref, t.ref));
 }
 
-/** The member's list has these payments (sentRefs): they went. */
+/** The member's list has these payments (refsIn): they went. */
 export function forgetListed(memberPubkey: string, listed: readonly string[]): void {
   const tries = read(memberPubkey);
   const next = tries.filter((t) => !isListed(t, listed));
   if (next.length < tries.length) write(memberPubkey, next);
 }
 
-/** Whether the member's word that it didn't go counts by now. Not while this page's
- *  own request is open, nor before a node that works must have seen the payment. */
+/** From when the member's word that it didn't go counts: a node that works must have
+ *  seen the payment by then. */
+export function noCountsFrom(t: UnclearTry): number {
+  return t.ended_at === undefined ? 0 : t.ended_at + SHOWS_WITHIN_MS;
+}
+
+/** Whether it counts by now. Not while this page's own request is open. */
 export function canSayNo(t: UnclearTry, now = Date.now()): boolean {
-  return !live.has(t.id) && (t.ended_at === undefined || now >= t.ended_at + SHOWS_WITHIN_MS);
+  return !live.has(t.id) && now >= noCountsFrom(t);
 }
 
 /** The member looked in the wallet and says that this payment didn't go. One the
  *  wallet never answered is over as of now, and waits like any other; else it is
- *  put away. */
-export function saidNo(memberPubkey: string, ref: Hex): void {
+ *  put away. True: nothing holds this payment any more, so the next Send goes. */
+export function saidNo(memberPubkey: string, ref: Hex): boolean {
   const now = Date.now();
-  write(
-    memberPubkey,
-    read(memberPubkey).map((t) => {
-      if (!samePayment(t.ref, ref) || !canSayNo(t, now)) return t;
-      return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
-    }),
-  );
+  const tries = read(memberPubkey).map((t) => {
+    if (!samePayment(t.ref, ref) || !canSayNo(t, now)) return t;
+    return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
+  });
+  write(memberPubkey, tries);
+  return tries.every((t) => !samePayment(t.ref, ref) || t.put_away_at !== undefined);
+}
+
+/** The member looked in the wallet and says that this payment went: its tries end. */
+export function saidYes(memberPubkey: string, ref: Hex): void {
+  write(memberPubkey, read(memberPubkey).filter((t) => !samePayment(t.ref, ref)));
 }
 
 /** Every payment that may have gone, those the member put away for a day after. */
@@ -291,7 +301,7 @@ export type Hold = { on: UnclearTry } & (
    *  go, and not that only the member can say. */
   | { kind: "unread" }
   /** The wallet never answered, so it can still go, or the list can't tell: only
-   *  the member can say (saidNo). */
+   *  the member can say (saidNo, saidYes). */
   | { kind: "ask" }
   /** It was from a wallet that isn't linked now, so the list hasn't got it: only
    *  the member can say, or link that wallet again. */
@@ -406,7 +416,7 @@ async function sentNothing(
   return true;
 }
 
-/** The references sent since a day before `since` (the node has another clock).
+/** The references listed since a day before `since` (the node has another clock).
  *  `all` is false when some of them may not have been read. */
 async function refsSince(since: number, reads: EarlierReads): Promise<{ refs: string[]; all: boolean }> {
   const rows = new Map<string, SettlementRow>();
@@ -417,13 +427,13 @@ async function refsSince(since: number, reads: EarlierReads): Promise<{ refs: st
     for (const row of settlements) rows.set(`${row.tx_hash} ${row.log_index}`, row);
     const oldest = settlements[settlements.length - 1];
     if (last === null || !oldest || oldest.discovered_at < since - RECENT_MS) {
-      return { refs: sentRefs([...rows.values()]), all };
+      return { refs: refsIn([...rows.values()]), all };
     }
     // That block's other rows are on the next page, unless one block fills a page.
     if (before === last + 1) all = false;
     before = before === last + 1 ? last : last + 1;
   }
-  return { refs: sentRefs([...rows.values()]), all: false };
+  return { refs: refsIn([...rows.values()]), all: false };
 }
 
 /**
@@ -481,6 +491,8 @@ export function aboutThisTry(message: string): string {
   return message
     .replace(/\bNothing was sent\b/g, "This try sent nothing")
     .replace(/\bNo USDC was sent\b/g, "This try sent no USDC")
-    .replace(/\b(nothing was sent|it was not sent)\b/g, "this try sent nothing")
+    .replace(/\bnothing was sent\b/g, "this try sent nothing")
+    // Said after an approval too, and that was sent.
+    .replace(/\bit was not sent\b/g, "this try sent no USDC")
     .replace(/^The settlement didn't go through\b/, "This try failed");
 }
