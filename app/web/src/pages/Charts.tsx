@@ -36,13 +36,12 @@ type CoinbaseHistoricResponse = {
 
 // Coinbase's v2 historic endpoint downsamples the response (~305 entries
 // across 365 days, with roughly 14 missing dates per 90-day window). Without
-// gap-fill, the chart's fallback to `currentPrice` for missing dates produces
-// a visible sawtooth past the power-law-data.json cutoff. Linearly interpolate
-// between adjacent known prices to smooth the line.
+// gap-fill, the line would break at each missing date past the
+// power-law-data.json cutoff. Linearly interpolate between adjacent known
+// prices to smooth it.
 //
-// Boundary: only fills *between* known dates. Dates after the last known
-// entry fall through to `currentPrice` in the chart components' existing
-// fill chain, which is correct (don't fabricate prices past real data).
+// Boundary: only fills *between* known dates. A date outside them has no known
+// price and is left as a gap (btcPriceOn.ts); only today takes the live price.
 function fillDateGaps(sparse: Map<string, number>): Map<string, number> {
   if (sparse.size < 2) return sparse;
   const dates = [...sparse.keys()].sort();
