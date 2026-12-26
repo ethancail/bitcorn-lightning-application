@@ -142,6 +142,8 @@ async function createWithWords(w: Page): Promise<void> {
 }
 /** How each payment stands on the node. The page says "cancelled" and tells the node in the same moment, so it gets a few seconds to hear of it. */
 const states = async (m: Member, wanted: string) => { let now = ""; for (let i = 0; i < 30 && now !== wanted; i++) { if (i) await sleep(100); now = (await m.payments()).map((x) => x.state).join(); } return now; };
+/** The same for the newest one, whatever became of those before it. */
+const lastIs = async (m: Member, wanted: string) => { for (let i = 0; i < 30; i++) { if (i) await sleep(100); if ((await m.payments()).at(-1)?.state === wanted) return true; } return false; };
 /** Put away what the wallet last said. */
 const dismiss = (p: Page) => p.locator("[data-trip] .acts button", { hasText: /^(Done|Close)$/ }).click();
 /** Who, by pasting or by name, and how much, up to the button that opens the wallet. */
@@ -293,7 +295,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await sleep(1500);
   await quiet.w.close();
   await trip(p, "sent");
-  show("the wallet never answers: the payment is found on the chain by its reference, and called sent", (await net.holds(SELLER)) - before === 997_500n && (await m.payments()).at(-1)!.state === "sent");
+  show("the wallet never answers: the payment is found on the chain by its reference, and called sent", (await net.holds(SELLER)) - before === 997_500n && (await lastIs(m, "sent")));
   await dismiss(p);
 
   // The same, and the page can't see the chain either
@@ -348,7 +350,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   show("this browser's wallet has its own record of it", kept.includes("bitcorn-wallet-sent"));
   await trip(p, "sent");
   blind.delete(c); blind.delete(other);
-  show("asked again: it went once, and both sides say so", (await net.holds(SELLER)) - before === 1_995_000n && (await m.payments()).at(-1)!.state === "sent", await ask.w.locator("main").innerText().catch(() => ""));
+  show("asked again: it went once, and both sides say so", (await net.holds(SELLER)) - before === 1_995_000n && (await lastIs(m, "sent")), await ask.w.locator("main").innerText().catch(() => ""));
   await ask.w.close();
   await m.sync();
   await p.reload();
@@ -367,7 +369,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await later.w.close();
   await trip(tab, "sent");
   const both2 = await text(tab);
-  show("another tab's window, closed without a word, doesn't make a payment unsent that went from the first", !unpaid(both2) && (await net.holds(SELLER)) - before === 5_985_000n && (await m.payments()).at(-1)!.state === "sent", unpaid(both2) ?? "");
+  show("another tab's window, closed without a word, doesn't make a payment unsent that went from the first", !unpaid(both2) && (await net.holds(SELLER)) - before === 5_985_000n && (await lastIs(m, "sent")), unpaid(both2) ?? "");
   // The other way round: a no in one window holds for the other.
   before = await net.holds(SELLER);
   await dismiss(tab);
@@ -384,7 +386,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await trip(tab, "cancelled");
   await left.w.click("#approve");
   await left.w.getByText("already cancelled or stopped").waitFor();
-  show("cancelled in one window: nothing was sent, and the other one can't send it any more", (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await m.payments()).at(-1)!.state === "not_sent");
+  show("cancelled in one window: nothing was sent, and the other one can't send it any more", (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await lastIs(m, "not_sent")));
   await left.w.close();
 
   // Cancelled in the first tab's window while the second one's is still loading. That one can still send it, and does.
@@ -413,7 +415,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await late.w.click("#approve");
   await trip(tab, "sent");
   await trip(p, "sent");
-  show("the other window sends it, and both tabs say so", (await net.holds(SELLER)) - before === 7_980_000n && !unpaid(await text(p)) && (await m.payments()).at(-1)!.state === "sent", unpaid(await text(p)) ?? "");
+  show("the other window sends it, and both tabs say so", (await net.holds(SELLER)) - before === 7_980_000n && !unpaid(await text(p)) && (await lastIs(m, "sent")), unpaid(await text(p)) ?? "");
   await dismiss(p);
   await m.sync();
   const seen: number[] = [];
@@ -437,7 +439,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await locked.w.click("#leave");
   await trip(p, "failed");
   await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
-  show("a cancelled unlock speaks for its own window alone; the wallet's answer then holds for both, and settles the payment", !notHere.includes("Nothing was sent") && notHere.includes("wasn't sent from this window") && (await text(p)).includes("Nothing was sent") && (await m.payments()).at(-1)!.state === "not_sent" && (await net.holds(SELLER)) === before, notHere);
+  show("a cancelled unlock speaks for its own window alone; the wallet's answer then holds for both, and settles the payment", !notHere.includes("Nothing was sent") && notHere.includes("wasn't sent from this window") && (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before, notHere);
   await idle.w.close();
   await locked.w.close().catch(() => {});
   await tab.close();
@@ -541,7 +543,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await title(no.w, "Approve this payment");
   await no.w.click("#cancel");
   await trip(p, "cancelled");
-  show("cancelled in the wallet: nothing was sent, and it is off the list", (await text(p)).includes("Nothing was sent") && (await m.payments()).at(-1)!.state === "not_sent" && !(await p.locator("[data-maybe]").count()));
+  show("cancelled in the wallet: nothing was sent, and it is off the list", (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && !(await p.locator("[data-maybe]").count()));
   await dismiss(p);
 
   // Another wallet in its place, from the second browser
@@ -721,7 +723,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.click("#cancel");
   await trip(p, "cancelled");
   await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
-  show("one tab: asked again from the row after a reload, and cancelled: that settles it", (await text(p)).includes("Nothing was sent") && (await m.payments()).at(-1)!.state === "not_sent" && (await net.holds(SELLER)) === before);
+  show("one tab: asked again from the row after a reload, and cancelled: that settles it", (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before);
   await dismiss(p);
 
   before = await net.holds(COINBASE);
@@ -810,7 +812,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   kept = (await go("goBack")) && kept;
   await trip(p, "sent");
   all.push(...await said());
-  show(`${how}: cancelled, tried again and paid, both pages from before say it was paid`, kept && !wrong(all) && (await net.holds(SELLER)) - before === 22_942_500n && (await m.payments()).at(-1)!.state === "sent", `kept ${kept}: ${all.join(" => ")}`);
+  show(`${how}: cancelled, tried again and paid, both pages from before say it was paid`, kept && !wrong(all) && (await net.holds(SELLER)) - before === 22_942_500n && (await lastIs(m, "sent")), `kept ${kept}: ${all.join(" => ")}`);
 
   // Out of the wallet: the page from before didn't hear the answer, and finds it in this browser's own list.
   await p.goto(`${m.page}/stablecoin`);
