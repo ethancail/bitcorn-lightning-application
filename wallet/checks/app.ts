@@ -1066,6 +1066,7 @@ async function answerLostOutside(m: Member, { COINBASE }: Others) {
     await device(q, keys);
     await q.goto(`${page}/stablecoin`);
     await button(q, "Pay").waitFor(SOON);
+    await q.locator(".pays li, .hint", { hasText: /May have gone|No payments yet/ }).first().waitFor(SOON);
     const home = await said(q);
     await (await moveOut(q, { named: PLACE }, "5")).click();
     await q.locator("#approve").waitFor();
