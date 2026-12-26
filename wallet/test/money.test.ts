@@ -2,11 +2,12 @@
 // catches: a payment going out with a fee, amount or address other than the one shown, or going out twice
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Hex } from "viem";
-import { settle, submit, type Prepared, type Server } from "../src/account.ts";
+import { createPublicClient, http, type Hex } from "viem";
+import { settle, submit, type Client, type Prepared, type Server } from "../src/account.ts";
+import { NETWORK } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, RECENT_MS, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readQuote, recall, RECENT_MS, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -259,6 +260,15 @@ test("after a send, nothing is said to have failed until the network's record sa
   }
   // Even a clear no gets one look: what ran may have been this very payment.
   assert.deepEqual(await Promise.all([ran, waiting].map((s) => outcome(new Failure("would_fail"), s))), ["sent", "would_fail"]);
+});
+
+// catches: "too many requests from here" told as something about the fee, or as the end of a payment that may be on its way
+test("a question refused for being one too many says to try again, and nothing about what was asked", async () => {
+  const fetchFn = async () => new Response(JSON.stringify({ error: "limit_source" }), { status: 429, headers: { "content-type": "application/json" } });
+  const client = createPublicClient({ chain: NETWORK.chain, transport: http("https://wallet.test/rpc", { retryCount: 0, fetchFn }) }) as Client;
+  await assert.rejects(readQuote(client, { kind: "pay", recipient: BOB, amount: 5n, tradeRef: "0x01" }), { code: "limit_source" });
+  const server = { status: async () => { throw new Failure("limit_source"); } } as unknown as Server;
+  await assert.rejects(settle(server, SENT, 0), { code: "unsure" });
 });
 
 const send = (over: Partial<MoneyAction> = {}) => ({ kind: "send", recipient: BOB, amount: 5n, ...over }) as MoneyAction;

@@ -28,6 +28,9 @@ export class Failure extends Error {
 const TURNED_AWAY = new Set<FailureCode>(["would_fail", "sponsor_refused", "sponsor_off", "not_allowed", "bad_request", "own_page_only", "limit_source", "limit_wallet"]);
 export const wasTurnedAway = (f: Failure): boolean => TURNED_AWAY.has(f.code);
 
+/** A read of the chain that got no answer: it says nothing about what was read. */
+export const unanswered = (f: Failure): boolean => f.code === "offline" || f.code === "limit_source";
+
 /** What went wrong, whoever threw it. `offline` is only for answers that never came. */
 export function asFailure(err: unknown): Failure {
   if (err instanceof Failure) return err;
@@ -37,6 +40,8 @@ export function asFailure(err: unknown): Failure {
     if (e.name === "InvalidStateError") return new Failure("passkey_same_device", { cause: err });
     if (e.name === "NotSupportedError") return new Failure("passkey_wrong_type", { cause: err });
     if (e.name === "SecurityError") return new Failure("no_passkeys_here", { cause: err });
+    // Our server says so of a plain read when this connection has made too many. It is about the connection, and nothing that was asked.
+    if (e.name === "HttpRequestError" && (e as { status?: number }).status === 429) return new Failure("limit_source", { cause: err });
     if (e.name === "HttpRequestError" || e.name === "TimeoutError") return new Failure("offline", { cause: err });
   }
   // The passkey step failed and the browser gave no reason.

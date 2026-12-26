@@ -4,7 +4,7 @@ import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Ad
 import type { Client, Prepared } from "./account.ts";
 import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
 import type { Answer } from "./conversation.ts";
-import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
+import { asFailure, Failure, unanswered, wasTurnedAway } from "./failure.ts";
 import { sameName } from "./names.ts";
 import { canReceive, type Action } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
@@ -44,7 +44,7 @@ export async function readQuote(client: Client, action: MoneyAction): Promise<Qu
     if (fee + net !== action.amount) throw new Error("the fee and the rest don't add up");
     return { fee, net };
   } catch (err) {
-    throw asFailure(err).code === "offline" ? asFailure(err) : new Failure("fee_unknown", { cause: err });
+    throw unanswered(asFailure(err)) ? asFailure(err) : new Failure("fee_unknown", { cause: err });
   }
 }
 

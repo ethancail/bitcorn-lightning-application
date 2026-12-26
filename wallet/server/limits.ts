@@ -59,6 +59,12 @@ export const LIMITS = {
   },
   /** Questions an hour about what became of an operation, for a connection and the blocks around it. They go to the Base node, at most 3 calls each. A payment asks a few times, a slow one about 30. */
   looks: [1_000, 3_000, 10_000],
+  /**
+   * Plain reads of the chain an hour (`/rpc`), for a connection and the blocks around it. Each is one call to the Base node. Counted on 2026-12-26 for a wallet with 3 keys: a payment
+   * takes 19, from the window opening to its end, and one more for each time its screen is kept fresh; the wallet's own page 12, linking 11, getting back in 26. So one connection has
+   * room for six members who each make a whole day's 40 payments in the same hour.
+   */
+  reads: [5_000, 15_000, 50_000],
   /** How often one operation we agreed to may be handed to the bundler. Counted for the operation: nobody else can use it up. */
   sendsPerOperation: 3,
   /** Everyone together, in gwei. Separate pots, so that a rush of one thing can't stop another, and nobody without a ticket can fill what members with one are paid from. */

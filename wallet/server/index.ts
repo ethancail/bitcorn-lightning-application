@@ -6,6 +6,7 @@ import { withAsk } from "../src/conversation.ts";
 import { memberOf } from "./membership.ts";
 import { No, prepare, send, status, type Services } from "./relay.ts";
 import type { Ledger, Source } from "./ledger.ts";
+import { LIMITS } from "./limits.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { baseNode, isSponsorFor, Unreachable, UpstreamError } from "./upstream.ts";
 
@@ -18,7 +19,7 @@ export interface Env {
   SANCTIONS: DurableObjectNamespace<Sanctions>;
   /** Secret. Coinbase's sponsor for this network. Unset: wallets can be opened and linked, nothing can be sent. */
   SPONSOR_URL?: string;
-  /** Secret when it holds a key. Unset: Base's public one. */
+  /** Secret when it holds a key. Unset: Base's public one, which on the main network doesn't answer what record.ts asks (SECURITY.md, "The mainnet switch"). */
   RPC_URL?: string;
   /** The treasury's public key, the same value as on the rail's Worker. Unset: no member can be told from a stranger, so nobody gets a ticket. */
   SUBSCRIPTION_PUBLIC_KEY?: string;
@@ -99,12 +100,20 @@ async function ticket(request: Request, env: Env): Promise<Response> {
 
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
   const chain = baseNode(env);
-  if (path === "/rpc") return chainRead(body, chain);
+  const source = sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown");
+  if (path === "/rpc") {
+    // Counted in a book of its own: whoever asks without end is in the way of nobody's payment.
+    const reads = env.LEDGER.get(env.LEDGER.idFromName("reads"));
+    return chainRead(body, async (method, params) => {
+      if (!(await reads.use("reads", 1, source.map((x, i) => [x, LIMITS.reads[i]])))) throw new No(429, "limit_source");
+      return chain(method, params);
+    });
+  }
   const sponsorUrl = env.SPONSOR_URL && isSponsorFor(env.SPONSOR_URL) ? env.SPONSOR_URL : null;
   const services: Services = {
     chain, sponsorUrl: sponsorUrl ?? "",
     ledger: env.LEDGER.get(env.LEDGER.idFromName("everyone")), sanctions: env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")),
-    source: sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown"),
+    source,
   };
   // What became of a payment is on the chain, whether or not BitCorn is paying for new ones.
   if (path === "/sponsor/status") return status(body, services);

@@ -680,6 +680,22 @@ test("the way to the chain only reads", async () => {
   }
 });
 
+// catches: one stranger using up our Base node's allowance with plain reads; and a member behind another connection, or an ordinary visit, held up by that
+test("one connection can't read the chain without end, and its neighbours still can", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const read = (ip: string) => post("/rpc", { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }, { ip, at });
+  assert.equal((await read("70.1.1.1")).status, 200);
+  // All but one of what is left of the hour.
+  const all = await at.mf.getDurableObjectNamespace("LEDGER");
+  assert.equal(await all.get(all.idFromName("reads")).use("reads", LIMITS.reads[0] - 2, [["70.1.1.1", LIMITS.reads[0]]]), true);
+  assert.equal((await read("70.1.1.1")).status, 200);
+  chainAsked = [];
+  const no = await read("70.1.1.1");
+  assert.deepEqual([no.status, no.body, chainAsked], [429, { error: "limit_source" }, []]);
+  assert.equal((await read("70.1.1.2")).status, 200);
+});
+
 test("with the mainnet switch off, a mainnet sponsor is refused", () => {
   assert.equal(isSponsorFor(SPONSOR_URL, networkFor(false)), true);
   for (const url of [SPONSOR_URL.replace("base-sepolia", "base"), SPONSOR_URL.replace("base-sepolia", "8453"), SPONSOR_URL.replace("https", "http"), ""]) {

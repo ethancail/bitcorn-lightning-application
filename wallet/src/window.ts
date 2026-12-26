@@ -8,7 +8,7 @@ import {
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
-import { asFailure, Failure, type FailureCode } from "./failure.ts";
+import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
 import {
   afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
@@ -107,7 +107,7 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
   }
   if (ends[mine] === "unsure") return finish(asker, answerFor(it), T.unsureTitle, problem("unsure"));
   const next = () => attempt(asker, async () => {
-    try { assertChain(await client.getChainId()); } catch (err) { throw asFailure(err).code === "offline" ? err : new Failure("wrong_network", { cause: err }); }
+    try { assertChain(await client.getChainId()); } catch (err) { throw unanswered(asFailure(err)) ? err : new Failure("wrong_network", { cause: err }); }
     await then();
   });
   if (!open.length) return next();
