@@ -10,6 +10,7 @@
 // identity + local-network CORS, NOT by subscription scope.
 
 import type { IncomingMessage, ServerResponse } from "http";
+import { isIPv4 } from "net";
 import type { Hex } from "viem";
 import { SiweInvalidMessageFieldError } from "viem/siwe";
 import { db } from "../db";
@@ -121,6 +122,19 @@ function siweSite(req: IncomingMessage): { domain: string; uri: string } | null 
     return { domain: new URL(origin).host, uri: origin };
 }
 
+/**
+ * The pages a sign-in message may name: `localhost`, an IPv4 address, or a plain
+ * `.local` name. refuseCrossSiteMutation lets in two more, and a wallet can't be
+ * linked from those: an IPv6 address, and a `.local` name with characters a host
+ * name can't have (`my_node.local`). Our own rule, because viem's moves: from
+ * 2.58.9 it names an IPv6 page.
+ */
+function canBeNamed(uri: string): boolean {
+    const { hostname } = new URL(uri);
+    return hostname === "localhost" || isIPv4(hostname)
+        || /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+local$/i.test(hostname);
+}
+
 const ORIGIN_REQUIRED_DETAIL =
     "wallet registration must come from the BitCorn web app (no Origin header was sent)";
 
@@ -183,6 +197,8 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
         return jsonError(res, 503, "sanctions_list_unavailable", "no current copy of the US sanctions list");
     }
 
+    if (!canBeNamed(site.uri)) return jsonError(res, 400, "page_address_unsupported", PAGE_ADDRESS_DETAIL);
+
     const chainId = readChainId();
     const issuedAt = Date.now();
     const expiresAt = issuedAt + NONCE_LIFETIME_MS;
@@ -200,7 +216,7 @@ export async function handleChallenge(req: IncomingMessage, res: ServerResponse)
             expiresAtMs: expiresAt,
         });
     } catch (err) {
-        // viem refuses an IPv6 page address as the message's domain. Uncaught, that stopped the API.
+        // An Origin no browser sends, such as one with a path viem can't write. Uncaught, it would stop the API.
         if (!(err instanceof SiweInvalidMessageFieldError)) throw err;
         return jsonError(res, 400, "page_address_unsupported", PAGE_ADDRESS_DETAIL);
     }
