@@ -301,7 +301,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const dark = await popup(p, () => send.click(), keys);
   // The wallet first tells of the payment before, which nobody had confirmed to it.
   await title(dark.w, "Your last payment");
-  lost.clear();
+  lost.delete(mine.wallet_address);
   await dark.w.click("#earlier-next");
   await title(dark.w, "Approve this payment");
   lost.add(mine.wallet_address);
@@ -336,7 +336,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await button(q, "Close").click();
 
   // The network is back. Asked again with the same reference, the wallet says what became of it
-  lost.clear();
+  lost.delete(mine.wallet_address);
   const ask = await popup(p, async () => {
     await p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click();
     // Before the wallet has said a word.
@@ -346,7 +346,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   }, keys);
   show("this browser's wallet has its own record of it", kept.includes("bitcorn-wallet-sent"));
   await trip(p, "sent");
-  blind.clear();
+  blind.delete(c); blind.delete(other);
   show("asked again: it went once, and both sides say so", (await net.holds(SELLER)) - before === 1_995_000n && (await m.payments()).at(-1)!.state === "sent", await ask.w.locator("main").innerText().catch(() => ""));
   await ask.w.close();
   await m.sync();
@@ -525,7 +525,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const told2 = await back.w.locator("main").innerText();
   await trip(p, "sent");
   show("its answer lost: the page says it can't tell, and the wallet asks USDC, which knows that it arrived; and then the page knows too", !/still in MetaMask|nothing/i.test(inDoubt) && told2.includes("$3.00 came over") && (await net.holds(mine.wallet_address)) - before === 3_000_000n && !(await p.locator("[data-maybe]").count()), `${inDoubt} => ${told2}`);
-  lost.clear();
+  lost.delete(mine.wallet_address);
   await back.w.close();
   await dismiss(p);
   const after3 = await popup(p, async () => { await p.locator(".wline summary", { hasText: "Your wallet" }).click(); await button(p, "Open my wallet").click(); }, keys);
@@ -881,7 +881,7 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   await first.close();
   await trip(p, "unknown");
   await picture(p, "doubt-1-unknown");
-  lost.clear();
+  lost.delete(mine);
   const second = await out({ named: PLACE });
   await second.locator("#earlier-next").waitFor();
   const told = await main(second);
@@ -941,7 +941,7 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   await sleep(1500);
   await w.close();
   await trip(p, "sent"); // found on the chain by its reference
-  lost.clear();
+  lost.delete(mine);
   await dismiss(p);
   go = await fillIn(p, COINBASE, "7");
   w = (await popup(p, () => go.click(), keys)).w;
