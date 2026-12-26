@@ -93,16 +93,28 @@ const live = new Set<string>();
 
 function read(memberPubkey: string): UnclearTry[] {
   try {
-    const kept: unknown = JSON.parse(load(KEY_PREFIX + memberPubkey.toLowerCase()) ?? "[]");
+    const key = KEY_PREFIX + memberPubkey.toLowerCase();
+    const kept: unknown = JSON.parse(load(key) ?? "[]");
     if (!Array.isArray(kept)) return [];
-    return kept.filter(
+    const now = Date.now();
+    const tries: UnclearTry[] = kept.filter(
       (t) =>
         typeof t?.id === "string" &&
         typeof t.ref === "string" &&
         typeof t.recipient === "string" &&
         /^\d+$/.test(t.units) &&
-        !(Date.now() - t.put_away_at > RECENT_MS),
+        !(now - t.put_away_at > RECENT_MS),
     );
+    // Asked or ended later than now: the clock was fast then, and has been set right.
+    // It was by now at the latest, so the wait starts now, and this is kept.
+    if (!tries.some((t) => Math.max(t.asked_at, t.ended_at ?? 0) > now)) return tries;
+    const right = tries.map((t) => ({
+      ...t,
+      asked_at: Math.min(t.asked_at, now),
+      ended_at: t.ended_at === undefined ? undefined : Math.min(t.ended_at, now),
+    }));
+    save(key, JSON.stringify(right));
+    return right;
   } catch {
     return [];
   }

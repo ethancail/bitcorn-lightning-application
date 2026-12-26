@@ -341,6 +341,16 @@ it("the member's yes ends that payment's tries and no others", () => {
   expect(unclearTries(ME).map((t) => t.units)).toEqual(["1"]);
 });
 
+// Catches a payment held for a day because the clock was a day fast when it was tried.
+it("a try from the future ended by now at the latest: it waits from now, once", async () => {
+  attempt(PAY, "unclear");
+  later(-24 * 60 * MIN);
+  const check = () => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([]));
+  expect(await check()).toMatchObject({ kind: "wait" });
+  later(7 * MIN);
+  expect(await check()).toBeNull();
+});
+
 // Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.
 it("a request the wallet didn't take leaves no entry, and an earlier one may be what is waiting", () => {
   attempt(PAY, "not_taken");
