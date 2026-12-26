@@ -13,9 +13,11 @@
 //     in any tab, and the node's list of payments, whole for long enough by then
 //     (tradeRef.ts), doesn't have it. That takes about two hours. The list isn't
 //     waited for after the wallet's own no to the only request there ever was, or to
-//     one after others that are known to have sent nothing. askedHere.ts keeps count,
-//     and is asked again each time it is said (`stillTrue`), because another tab can
-//     ask for the same payment at any time.
+//     one after others that are known to have sent nothing. Nor is it when the wallet
+//     itself knows of every request there was, up to the newest this page knows of,
+//     and has nothing on record that left by any (`all`; knowsAll in wallet/src/money.ts).
+//     askedHere.ts keeps count, and is asked again each time it is said (`stillTrue`),
+//     because another tab can ask for the same payment at any time.
 //   - "unsure", or silence when something may have left, is "we can't tell yet",
 //     never "not paid". The node keeps it as maybe sent. Once the node lists it, it
 //     was sent, whatever anybody said of it (`stillTrue`, `settled`).
@@ -87,7 +89,7 @@ export interface TripDeps {
   /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
-  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "forgot" | "went">;
+  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "isNewest" | "forgot" | "went">;
   /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
   moves?: Pick<MovesHere, "over" | "closed" | "sent" | "went" | "forgot">;
   show(trip: Trip): void;
@@ -125,23 +127,23 @@ export function createTrips(d: TripDeps) {
       case "sent": return sent(ask, a.txHash);
       case "arrived": return sent(ask);
       case "unsure": return unclear(ask);
-      case "cancelled": return notSent({ ask, state: "cancelled" }, a.upTo, a.noMemory);
-      case "failed": return notSent({ ask, state: "failed", code: a.code }, a.upTo, a.noMemory);
+      case "cancelled": return notSent({ ask, state: "cancelled" }, a);
+      case "failed": return notSent({ ask, state: "failed", code: a.code }, a);
     }
   }
 
   function onSilence(ask: Ask, maybeSent: boolean, _id?: string, given = true): void {
     // The wallet had said "sending", here on this page: then it was approved.
     if (maybeSent) return unclear(ask, !(trip?.state === "sending" && trip.ask === ask));
-    notSent({ ask, state: "closed" }, 0, false, given);
+    notSent({ ask, state: "closed" }, { given });
   }
 
   /**
-   * This request sent nothing. `upTo`: nor did any other up to that one. `noMemory`: the wallet doesn't know what came of an earlier try, so its no is about
-   * this request alone. The node's list can settle a payment then; a move is in no list, so it stays in doubt. `given`: false when the wallet never got the request, so there is
-   * nothing to wait for unless one was made before it.
+   * This request sent nothing. `upTo`: nor did any other up to that one. `all`: and the wallet knows that of each of them by itself. `noMemory`: the wallet doesn't know what came of
+   * an earlier try, so its no is about this request alone. The node's list can settle a payment then; a move is in no list, so it stays in doubt. `given`: false when the wallet never
+   * got the request, so there is nothing to wait for unless one was made before it.
    */
-  function notSent(is: Trip, upTo = 0, noMemory = false, given = true): void {
+  function notSent(is: Trip, { upTo = 0, all = false, noMemory = false, given = true }: { upTo?: number; all?: boolean; noMemory?: boolean; given?: boolean }): void {
     const so: Trip = noMemory ? { ...is, forgotten: true } : is;
     const { ask } = so;
     if (isMove(ask)) {
@@ -164,7 +166,10 @@ export function createTrips(d: TripDeps) {
     if (!d.here?.allOver(ask.tradeRef)) return unclear(ask, false, noMemory);
     // A window that was closed gave no word of its own. So the node's list has to answer for that request too, and not only for those before it.
     const listAnswersFor = so.state === "closed" && given ? nth : nth - 1;
-    if (nth > 0 && d.here.clearTo(ask.tradeRef) >= listAnswersFor) end(ask, "not_sent", undefined, d.here.noneSent(ask.tradeRef));
+    const answered = d.here.clearTo(ask.tradeRef) >= listAnswersFor && d.here.isNewest(ask.tradeRef, nth);
+    // Or the wallet answers for all of them, up to the newest there is.
+    const walletKnows = all && !noMemory && d.here.isNewest(ask.tradeRef, upTo);
+    if (nth > 0 && (answered || walletKnows)) end(ask, "not_sent", undefined, d.here.noneSent(ask.tradeRef));
     // If not, it isn't said yet (stillTrue). It is once the list has answered, also without this panel (useBitcornWallet.ts).
     show(so);
   }

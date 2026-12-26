@@ -210,6 +210,14 @@ export async function takeBack(store: Storage, asked: Asked | AskedIn): Promise<
 }
 /** Every request for this payment up to this one is over. */
 export const noUpTo = (store: Storage, asked: Pick<Asked, "id" | "tradeRef">): number => backOf(turns(store), nameOf(asked)).upTo;
+/**
+ * Does this browser know what became of every request for this payment there ever was, from the first up to that one? It has a note of each, and each was taken up when a record
+ * was sure to reach the disk (`onDisk`). So with none here (`takeBack`), none of them sent it. A note is missing when that window never loaded, or when it was lost or cleared.
+ */
+export function knowsAll(store: Storage, asked: Pick<Asked, "id" | "tradeRef">, upTo: number): boolean {
+  const notes = turns(store).at.filter((r) => r.what === nameOf(asked) && r.nth > 0 && r.nth <= upTo);
+  return upTo > 0 && notes.every((r) => r.onDisk) && new Set(notes.map((r) => r.nth)).size === upTo;
+}
 /** Another request took this same payment up, and nobody has taken it back from it: a window with it may still be open, and send it. */
 export function openElsewhere(store: Storage, asked: Pick<Asked, "id" | "tradeRef">): boolean {
   const t = turns(store);

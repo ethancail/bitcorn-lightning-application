@@ -8,7 +8,7 @@ import { NETWORK } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import * as money from "../src/money.ts";
 import {
-  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, knowsAll, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -408,6 +408,21 @@ test("a browser that died has back what it sent; where that may be lost, the wal
   const without = (await died(false)).after;
   await takeUp(without, one);
   assert.deepEqual([askedBefore(without, two), money.needsDisk(without, one)], [false, false]);
+});
+
+// catches: "nothing was sent" said at once, without the node's list, by a browser that can have missed or lost a request that sent it
+test("the wallet answers for every request only when it has a note of each, all of them taken up when a record was sure to reach the disk", async () => {
+  /** Requests by their number, and whether that browser had a disk then. */
+  const knows = async (...taken: [nth: number, onDisk: boolean][]) => {
+    const store = memory();
+    for (const [i, [nth, onDisk]] of taken.entries()) await takeUp(store, asks("0xab", { id: `r${i}`, nth }), onDisk);
+    await takeUp(store, asks("0xcd", { id: "other", nth: 2 }));
+    await takeBack(store, asks("0xab", { id: `r${taken.length - 1}`, nth: taken.at(-1)![0] }));
+    return knowsAll(store, asks("0xab"), noUpTo(store, asks("0xab")));
+  };
+  assert.deepEqual(await Promise.all([knows([1, true]), knows([1, true], [3, true], [2, true])]), [true, true]);
+  // One that never loaded, or was lost; one without a disk; and one number twice, of which one had none.
+  assert.deepEqual(await Promise.all([knows([2, true]), knows([1, true], [3, true]), knows([1, false], [2, true]), knows([1, true], [2, false], [2, true])]), [false, false, false, false]);
 });
 
 test("a mistyped address or amount is refused, not guessed at", () => {

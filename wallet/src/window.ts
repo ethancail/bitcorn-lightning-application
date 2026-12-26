@@ -11,7 +11,7 @@ import { createChannel, fromTab, type Answer, type Request } from "./conversatio
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, needsDisk, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, knowsAll, lastSent, needsDisk, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -757,6 +757,16 @@ addEventListener("pageshow", (e) => {
 
 type Moves = Extract<Request, { type: "pay" | "send" | "collect" }>;
 const moves = (r: Request): r is Moves => r.type === "pay" || r.type === "send" || r.type === "collect";
+/**
+ * For which requests for this payment a no holds, and whether this browser knows of all of them, so that the page needn't wait for its node's list. It does when it has a note of each,
+ * and none can have sent it without a record (`knowsAll`); when what is on the disk could be read (`disk.read`); and when it has forgotten nothing (`known`: `knewBefore`).
+ * That the no covers the newest request there is, only the page can tell (`notSent` in walletTrips.ts).
+ */
+function noFor(asked: Extract<Request, { type: "pay" }>, known: boolean | null): { upTo?: number; all?: true } {
+  if (!asked.nth) return {};
+  const upTo = noUpTo(localStorage, asked);
+  return { upTo, ...(known !== false && disk.read && knowsAll(localStorage, asked, upTo) ? { all: true } : {}) };
+}
 async function handle(request: Request, from: Asker): Promise<void> {
   if (moves(request)) {
     busy(T.homeTitle);
@@ -776,7 +786,9 @@ async function handle(request: Request, from: Asker): Promise<void> {
       if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
-        return from.answer(asFarAsKnown(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a, knewBefore()));
+        const known = knewBefore();
+        const says = it ? answerFor(it) : a;
+        return from.answer(asFarAsKnown((says.type === "cancelled" || says.type === "failed") && request.type === "pay" ? { ...says, ...noFor(request, known) } : says, known));
       });
     },
   };

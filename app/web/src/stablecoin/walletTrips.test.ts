@@ -173,6 +173,20 @@ describe("what the node's list has to answer for", () => {
     expect([t.listAnswers(), t.says()]).toEqual([["r1", "r2"], "cancelled"]);
   });
 
+  it("nothing, when the wallet itself knows what became of every request there was; but the list still does when it has forgotten one, or a newer request was made", () => {
+    for (const no of [{ type: "cancelled", upTo: 2, all: true }, { type: "failed", code: "x", upTo: 2, all: true }] as const) {
+      const t = setup({ asked: 2 });
+      t.trips.onAnswer(no, t.pay);
+      expect([t.says(), t.d.end.mock.calls]).toEqual([no.type, [[REF, "not_sent", undefined, ["r1", "r2"]]]]);
+
+      const [forgot, newer] = [setup({ asked: 2 }), setup({ asked: 2 })];
+      forgot.trips.onAnswer({ ...no, noMemory: true }, forgot.pay);
+      newer.ask();
+      newer.trips.onAnswer(no, newer.pay);
+      for (const other of [forgot, newer]) expect([other.says(), other.d.end.mock.calls.length]).toEqual(["unknown", 0]);
+    }
+  });
+
   it("cancelled, tried again and cancelled: nothing is left for it to answer, so it is unsent at once; closed the second time, there is", () => {
     for (const [second, says] of [["cancelled", "cancelled"], ["closed", "unknown"]] as const) {
       const t = setup();
