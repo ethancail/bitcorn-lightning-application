@@ -35,6 +35,8 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | GET | `/api/node` | Current node info (`node_role`, `membership_status`, etc.). Also `app_version`: this node's BitCorn Lightning release, baked into the API image by CI as `APP_VERSION` (`null` on a local build); and `app_update_version`: the newer release's version when the Worker's `/app-release` reports one above `app_version`, else `null` (see § App release). Settings shows both, in both shells |
 | GET | `/api/node/balances` | Total / on-chain / lightning balances. `lightning_sats` and `total_sats` count ACTIVE channels only (the treasury dashboard reads them); `lightning_inactive_sats` is the local balance in inactive channels, which the member dashboard adds to its Total (drive-mode P3, `api/nodeBalances.ts`) |
 | GET | `/api/node/preflight` | Pre-flight check array (e.g. `keysend_enabled`) |
+| GET | `/api/node/address` | A new on-chain address in this node's wallet: `{ address }`, a different one on every call. 500 `failed_to_generate_address` |
+| GET | `/api/node/onchain-status` | `{ confirmed_balance_sat, pending_balance_sat, recent_deposits }`, read from LND now. `recent_deposits`: the last 20 incoming transactions, newest first, each `{ tx_hash, amount_sat, confirmations, is_confirmed, block_height, time_stamp }`. 500 `failed_to_fetch_onchain_status` |
 | GET | `/api/peers` | Persisted peers |
 | GET | `/api/channels` | Persisted channels |
 | GET | `/api/channels/pending` | Pending channel opens (for ConnectToHub reload persistence) |
@@ -47,6 +49,8 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | DELETE | `/api/contacts/:pubkey` | Delete contact |
 | POST | `/api/contacts/sync-peers` | Import channel peers + live connected peers. A contact is added ONLY for a peer announcing a real alias — none for an empty alias, LND's 20-hex default, a node not in the graph, or a failed lookup. Response: `{ ok, added, skipped, none_announced, not_in_graph, failed }` (`skipped` = already in contacts). Not role-gated |
 | GET | `/api/exchange-rate` | The cached BTC/USD rate (`price/btcUsdCache.ts`, in memory, refreshed every 60 s): `{ usd, source, fetched_at, age_ms, state, last_attempt_at, last_error }`. `state` is `fresh` (≤ 10 min), `stale` (older) or `none` (> 6 h, or no rate yet), and in `none` `usd` is null. Always 200, never a 502 |
+| GET | `/api/treasury-info` | How to reach the treasury (proxied from Worker). 503 `worker_not_configured`; 502 or 503 `treasury_info_unavailable` |
+| GET | `/api/network/recommended-peers` | The Worker's list of outside peers, each with this node's own state: `connected`, `has_channel`, `channels`. 503 `lnd_unavailable` when LND can't be read, never an empty state; 503 `worker_not_configured`, 502 `recommended_peers_unavailable`. Reads only: nothing opens a channel from it |
 | POST | `/api/network/invoice` | Create BOLT11 invoice (Request Payment) |
 | POST | `/api/network/decode` | Decode BOLT11 for preview. Adds `max_fee_sats`: the most the payment can cost in fees — the member limit, 10 sats + 1%, rounded up; null on the treasury |
 | GET | `/api/network/payments` | Payment history. Each row carries `fee_state`, derived from status: `paid`, `zero`, `pending`, `failed` (failed or expired) or `none` (a receive) |
@@ -127,7 +131,7 @@ Save and publish bodies are capped by the proxy at 32 KiB, the Worker's own cap;
 
 ## Auto-Buy: the power-law model (powerlaw-dca)
 
-The Auto-Buy routes are not yet listed in full in this file (pre-existing drift). What powerlaw-dca changed:
+What powerlaw-dca changed. The routes it didn't touch are under "Auto-Buy: the other routes" below:
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -150,6 +154,25 @@ Rulings 2026-12-14. A Kraken buy whose AddOrder answer was lost, and that the ad
 | POST | `/api/autobuy/provider` | The drain guard counts `buy_outcome_unknown` runs: 409 `provider_switch_in_flight` |
 | GET | `/api/autobuy/status` | `config.failure_pause_threshold` (the env threshold, null when its value was rejected), `config.buy_outcome_unknown` (boolean); `kraken_credentials.address_whitelisted` (matched and approved; false during a withdrawals pause); `in_flight` lists `buy_outcome_unknown` runs |
 | GET | `/api/autobuy/history` | `status=buy_outcome_unknown` filters the held runs |
+
+## Auto-Buy: the other routes
+
+Guard `assertNonEmpty(node_role)`: the treasury and members alike. None needs `x-bitcorn-confirm`.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/api/autobuy/enable` | Turn it on, and clear the pause and the failure count: 200 `{ ok, enabled: true }`. 400 `no_credentials` or `address_not_whitelisted`, for the exchange in use |
+| POST | `/api/autobuy/pause` | Turn it off (`user_paused`): 200 `{ ok, enabled: false }` |
+| POST | `/api/autobuy/credentials` | Store a Coinbase key: `{ json_blob }` (the file Coinbase gives) or `{ key_name, private_key }`. It is tried on Coinbase first and stored encrypted: 200 `{ ok, key_name, connected_at }`. 400 `invalid_json_blob`, `key_name_and_private_key_required` or `invalid_private_key_format`; 401 or 502 `verification_failed` |
+| DELETE | `/api/autobuy/credentials` | Remove the Coinbase key and turn Auto-Buy off |
+| POST | `/api/autobuy/credentials/verify` | Try the stored key again: 200 `{ ok, last_verified_at, accounts: [{ currency, available }] }`. 400 `no_credentials`, 500 `credentials_corrupted`; 401 or 502 with Coinbase's own error |
+| POST | `/api/autobuy/kraken/credentials` | Store a Kraken key: `{ api_key, api_secret }`. Its permissions and the node's saved withdrawal address are checked first: 200 `{ ok, connected_at, address_status, minimum_warning }`. 400 `api_key_and_api_secret_required`, `invalid_kraken_key_format`, `key_permissions_missing` or `key_permissions_too_broad`; 401 or 502 `verification_failed` or `address_lookup_failed`; 409 `ambiguous_withdraw_method` or `no_withdraw_methods` |
+| DELETE | `/api/autobuy/kraken/credentials` | Remove the Kraken key; turns Auto-Buy off when Kraken is the exchange in use |
+| POST | `/api/autobuy/kraken/credentials/verify` | Check the stored key and address again: 200 `{ ok, last_verified_at, address_status, balances, minimum_warning }`, `balances` (`usd`, `usdc`, `btc`) null when they couldn't be read. Refusals as above, plus 400 `no_credentials` and 500 `credentials_corrupted` |
+| GET | `/api/autobuy/alerts` | `{ alerts }`: the active ones |
+| GET | `/api/autobuy/alerts/history` | `{ alerts }`: those of the last 30 days, newest first, whatever their status |
+| GET | `/api/autobuy/alerts/badge-count` | `{ active_count, highest_severity }` (`warning`, `critical` or null) |
+| POST | `/api/autobuy/alerts/:id/dismiss` | Dismiss one alert: 200 `{ ok, alert }`, also when it was dismissed before; 400 `invalid_alert_id`, 404 `alert_not_found` |
 
 ## Member Endpoints
 
@@ -199,14 +222,14 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration. The message's `domain` is the requesting page's `host[:port]` and its `uri` is the page's origin, both from the `Origin` header — not the API's `Host`, because the wallet compares the domain with the page that asks it to sign. `Origin` is required: 400 `origin_required` without it (no fallback to `Host`), and 400 `page_address_unsupported` when the page is at an IPv6 address, or at a `.local` name with characters a host name can't have (`canBeNamed`). The wallet is checked against the sanctions list first: 403 `wallet_sanctioned` when listed, 503 `sanctions_list_unavailable` without a current list, and no challenge is issued |
+| POST | `/api/stablecoin/wallet/challenge` | Issue SIWE challenge (single-use nonce) for wallet registration. The message's `domain` is the requesting page's `host[:port]` and its `uri` is the page's origin, both from the `Origin` header — not the API's `Host`, because the wallet compares the domain with the page that asks it to sign. `Origin` is required: 400 `origin_required` without it (no fallback to `Host`), and 400 `page_address_unsupported` when the page is at an IPv6 address, which the message can't name. The wallet is checked against the sanctions list first: 403 `wallet_sanctioned` when listed, 503 `sanctions_list_unavailable` without a current list, and no challenge is issued |
 | POST | `/api/stablecoin/wallet` | Register BASE wallet — verifies the signed SIWE message (EOA or ERC-1271 smart wallet). The expected domain is derived from this request's `Origin` the same way as at issue, so both calls must come from the same page origin (otherwise 400 `domain_mismatch`); 400 `origin_required` without `Origin` |
 | GET | `/api/stablecoin/wallet` | Wallet registration status |
 | DELETE | `/api/stablecoin/wallet` | Unlink the registered wallet |
 | GET | `/api/stablecoin/balance` | Cached USDC balance for the registered wallet (from the sync loop) |
 | POST | `/api/stablecoin/onramp-session` | Buy on Base through Coinbase. Body `{ asset: "USDC" \| "ETH" }` → `{ url, wallet_address, asset }`: a single-use Coinbase page (expires after 5 minutes) that delivers `asset` on Base to `wallet_address`. The destination is the linked wallet from `member_base_wallet`; an address in the request is ignored. 400 `invalid_asset`, 404 `no_wallet`, 503 `node_not_ready`, and the failures it shares with the bitcoin route: `docs/COINBASE_INTEGRATION.md` § When Coinbase can't be opened. `detail` is the sentence the page shows |
 | GET | `/api/stablecoin/contract-state` | Cached SettlementRouter governance state (feeBps, paused, fee recipient) + staleness |
-| GET | `/api/stablecoin/sync-cursor` | BASE sync-loop cursor + staleness signal. `last_synced_block_number` moves with every part of the history read (10,000 blocks); `last_success_at` only when all of it was read, up to 64 blocks below the newest. So `never_synced` with a block above 0 is a first sync that is part finished: the settlements served so far are only a part |
+| GET | `/api/stablecoin/sync-cursor` | BASE sync-loop cursor + staleness signal |
 | GET | `/api/stablecoin/settlements` | Indexed settlement history for the registered wallet (query: `limit`, `before_block` paging) |
 | POST | `/api/stablecoin/screen` | The sanctions check before a send. Body `{ recipient_address, sender_address, amount_units }`; answer `{ result: "clear" \| "listed" \| "unavailable", listed: "recipient" \| "own_wallet" \| null }`, always 200 for a valid body. Answered from this node's copy of the list; the addresses go nowhere |
 
@@ -219,6 +242,10 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 - **A hit** writes one `sanctions_hit` row on this node. Passes are not recorded and nothing is sent to Bitcorn.
 - **The web app** (`settleFlow.ts`) sends only on `clear`, and asks before the balance reads and any wallet prompt. This is a check in the member's own software, not a barrier: a wallet can still transact without it. A pass means "not listed", never "safe".
 
+### How far the settlement history has been read
+
+`GET /api/stablecoin/sync-cursor` and `freshness` in `/api/admin/rail/fee-revenue`. `last_synced_block_number` moves with every part read (10,000 blocks), and a restart goes on from there. `last_success_at` moves only when a run read everything up to 64 blocks below the newest block it saw when it began; a run that failed partway leaves it alone. So `never_synced` with a block above 0 is a first sync that is part finished: the settlements served so far are only a part of the history.
+
 ## Treasury Endpoints
 
 **Metrics & policy**
@@ -227,8 +254,11 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 |--------|------|---------|
 | GET | `/api/treasury/metrics` | Aggregate metrics (flow, liquidity, capital efficiency) |
 | GET | `/api/treasury/channel-metrics` | Per-channel profitability and payback |
+| GET | `/api/treasury/peers/performance` | Per-peer totals over its channels (capacity, local, forwarded volume and fees, rebalance costs, net fees), `weighted_roi_ppm`, `uptime_ratio`, and `peer_score`, the two multiplied |
 | GET | `/api/treasury/fee-policy` | Current routing fee policy |
 | POST | `/api/treasury/fee-policy` | Set policy and apply to LND |
+| GET | `/api/treasury/fees/dynamic-preview` | The fee rate each channel would get from its liquidity health: `[{ channel_id, peer_pubkey, health_classification, imbalance_ratio, base_fee_rate_ppm, target_fee_rate_ppm, adjustment_factor }]`. Changes nothing |
+| POST | `/api/treasury/fees/apply-dynamic` | Work those rates out again and set them in LND (no body; exempt from confirmation): `{ ok, applied, total, results }` |
 | GET | `/api/treasury/liquidity-health` | Per-channel health + recommendations |
 | GET | `/api/treasury/capital-policy` | Current capital guardrails |
 | POST | `/api/treasury/capital-policy` | Update guardrails (partial body) |
@@ -378,6 +408,14 @@ mechanism, not introduced here.
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, is_private? }`) |
+
+**Rotation (closing a channel that doesn't earn)**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/treasury/rotation/candidates` | Channels worth closing, each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
+| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run? }`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
+| GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
 **Rebalance executions**
 
@@ -529,6 +567,16 @@ The Loop Out route probe tries the quote's `swap_payment_dest` first and falls
 back to the configured Loop servers; on the fallback branch the final hop
 (Loop server → destination) is Loop's own channel and is not probed.
 
+**Swaps (treasury-only, `assertTreasury`)**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/api/admin/swaps/loop-out/quote` | Quote a treasury Loop Out (`{ amount_sat, channel_id? }`): `{ swap_request, quote, ceilings, policy_check }`. 400 `invalid_amount`, 503 `loop_unavailable` |
+| POST | `/api/admin/swaps/loop-out` | Start a quoted one: `{ swap_request_id }` and its five ceilings, confirmed (above): `{ swap_request, execution }`. 404 `swap_request_not_found`, 429 `policy_violation` |
+| POST | `/api/admin/swaps/loop-in/quote`, `/api/admin/swaps/loop-in` | Always 410 `treasury_loop_in_deprecated`: the treasury doesn't Loop In |
+| GET | `/api/admin/swaps` | `{ swaps }`, newest first (query: `limit`, default 50) |
+| GET | `/api/admin/swaps/:id` | `{ swap_request, execution, events }`, or 404 `swap_not_found` |
+
 **Peers**
 
 | Method | Path | Purpose |
@@ -542,10 +590,18 @@ back to the configured Loop servers; on the fallback branch the final hop
 |--------|------|---------|
 | GET | `/api/admin/members` | Stage 5b members list — the enrollment ledger: one row per member across the UNION of channel peers and subscription rows (a channel-less subscription row still appears), carrying subscription state, lane, tier, paid-through, last payment. Pubkeys are emitted canonical-lowercase; `totals` are roster-wide, not channel-wide |
 | GET | `/api/admin/subscription/revenue` | Per-member on-chain revenue sums (kind=`onchain` only) + dashboard aggregates: total earned (sats/USD-at-receipt), recurring entitlement vs actual for the current policy window, paying/enrolled counts ("paying" = ≥1 confirmed on-chain payment, not tier). Names are joined client-side from contacts |
+| GET | `/api/admin/subscription/public-key` | The key the Worker checks membership tokens with (its `SUBSCRIPTION_PUBLIC_KEY`): `{ algorithm, curve, public_key_b64url, jwk }`. The pair is made on the first read. 500 with the reason |
+| GET | `/api/admin/subscription/first-run-status` | `{ acknowledged, acknowledged_at }`: whether the operator has done the step below |
 | POST | `/api/admin/subscription/acknowledge-first-run` | The operator's first-run acknowledgement of the subscription rail (no body; exempt from confirmation, "local flag"). The call that first sets `subscription_policy.first_run_acknowledged_at` runs the one-shot backfill, which grandfathers every in-scope peer already in `lnd_channels` (tier `current`, a founding-member credit) and answers `{ acknowledged_at, backfill: { members_seen, newly_allocated, already_present, skipped_out_of_scope, errors } }`. A repeat call answers `{ acknowledged_at, backfill: null }` with the stored timestamp and grants nothing (security swarm 2026-12-21, membership-01): peers that appear after the acknowledgement start in prepay via the detector's per-tick discovery |
 | GET | `/api/admin/members/public-aliases` | The public-alias store: `{ aliases: [{ pubkey, outcome, alias, outcome_at, last_attempt_at, last_attempt_ok }] }`. `outcome` is `alias` / `none_announced` / `not_in_graph`, or null when never definitively learned. Read separately by the roster so its failure degrades one column |
 | POST | `/api/admin/members/public-aliases/refresh` | Button-driven gossip lookup of every roster pubkey (channel peers ∪ subscription rows), at most 4 in flight, each with the 10s gossip deadline. Returns `{ ok, total, alias, none_announced, not_in_graph, failed }`; `409 refresh_in_progress` if one is already running. Never writes `contacts`. Confirmation: EXEMPT |
 | GET | `/api/admin/members/private-names` | The treasury's store of members' Bitcorn-level names: `{ names: [{ pubkey, name, signed_at, received_at }] }` — each sent by the member under its own signature on `/api/subscription/token`, then verified, validated and blocklist-checked. `signed_at` is the challenge timestamp that signed it. 500 `private_name_read_failed`. Read separately by the roster so its failure degrades one column. A read — GETs are not classified for confirmation |
+
+**Admin — stablecoin rail (treasury-only, `assertTreasury`)**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/admin/rail/fee-revenue` | Fees the router charged, in USDC, from this node's own copy of the settlements (`stablecoin/feeRevenue.ts`): `{ all_time, last_24h, freshness, basis: "delivered", fee_recipient_address, currency, decimals }`. Each total is `{ fee_units_raw, fee_human, gross_units_raw, gross_human, settlement_count }`. `last_24h` adds `from_at`: it counts what this node saw in the 24 hours before its last good sync. The totals mean nothing without `freshness`: under `never_synced` they are not zeros (§ How far the settlement history has been read) |
 
 **Member liquidity (treasury-side) — removed 2026-10-13**
 
