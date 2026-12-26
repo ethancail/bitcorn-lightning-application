@@ -22,6 +22,11 @@
       "app/api/src/lightning/channelAcceptor.ts",
       "app/api/src/lightning/lndVersion.ts"
     ],
+    "app/api/src/autoBuy/__fixtures__/powerLawGates.ts": [
+      "app/api/src/db/migrations/039_subscription_local_token.sql",
+      "app/api/src/db/migrations/040_subscription_local_token_payment_scope.sql",
+      "app/api/src/db/migrations/090_autobuy_runs_power_law.sql"
+    ],
     "app/api/src/autoBuy/alertStore.episode.test.ts": [
       "app/api/src/db/migrations/050_autobuy_alerts.sql"
     ],
