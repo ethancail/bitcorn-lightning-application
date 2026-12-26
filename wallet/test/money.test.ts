@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -308,6 +308,9 @@ test("asked for again, the wallet says that it hasn't gone only when it remember
     await takeBack(cleared, { recipient: BOB, amount: "5", ...asked("r2", 2) } as Parameters<typeof takeBack>[1]);
     assert.equal(askedBefore(cleared, asked("r3", 3)), false);
   }
+  // The page hears that with every no, one about a try that the network turned down too.
+  const heard = (before: boolean | null) => ([{ type: "cancelled" }, { type: "failed", code: "reverted" }, { type: "sent", txHash: "0x99", userOpHash: "0x01" }] as const).map((a) => "noMemory" in asFarAsKnown(a, before));
+  assert.deepEqual([heard(false), heard(true), heard(null)], [[true, true, false], [false, false, false], [false, false, false]]);
 });
 
 test("a mistyped address or amount is refused, not guessed at", () => {

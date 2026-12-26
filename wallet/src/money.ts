@@ -3,6 +3,7 @@
 import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Address, type Hex } from "viem";
 import type { Client, Prepared } from "./account.ts";
 import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
+import type { Answer } from "./conversation.ts";
 import { asFailure, Failure, wasTurnedAway } from "./failure.ts";
 import { sameName } from "./names.ts";
 import { canReceive, type Action } from "./policy.ts";
@@ -223,6 +224,10 @@ export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef"
   if (Math.min(asked.nth ?? 1, ...mine.map((r) => r.nth || 1)) > 1) return false;
   return mine.some((r) => !isOver(b, r)) || null;
 }
+
+/** Every "no" that the page hears, whatever it is built from: it says so when an earlier try is unknown here, so that nobody takes it for an answer about that one. */
+export const asFarAsKnown = (a: Answer, before: boolean | null): Answer =>
+  (before === false && (a.type === "failed" || a.type === "cancelled") ? { ...a, noMemory: true } : a);
 
 /** Left, and nobody has said how it ended. */
 export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);

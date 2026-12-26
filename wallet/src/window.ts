@@ -10,7 +10,7 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -739,8 +739,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
       if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
-        const no: Answer = { ...a, ...(asBefore === false ? { noMemory: true as const } : {}) };
-        return from.answer(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...no, upTo: noUpTo(localStorage, request) } : no);
+        return from.answer(asFarAsKnown(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a, asBefore));
       });
     },
   };
