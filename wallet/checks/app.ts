@@ -3,6 +3,7 @@
 // where the wallet is a window, one on a phone, in one tab, and two who use Back and Forward there. The node page is plain HTTP at umbrel.local, and comes
 // from the web image's own server, as in real life.
 //   node checks/app.ts [chromium path] [where to put pictures]      (needs Foundry)
+//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -60,12 +61,15 @@ const net = await serveNetwork({
   chain: (copy) => async (method, params) => { if (method === "eth_getLogs" && about(params)) throw new Error("no answer"); return copy(method, params); },
 });
 const web = buildWeb();
-const [desk, phone, ...back] = await Promise.all([
+const [desk, phone, backA, backB, doubting, renamed] = await Promise.all([
   serveMember(net, web, { pubkey: `02${"a1".repeat(32)}`, page: 8760, api: 8761 }),
   serveMember(net, web, { pubkey: `02${"b2".repeat(32)}`, page: 8762, api: 8763 }),
   serveMember(net, web, { pubkey: `02${"c3".repeat(32)}`, page: 8764, api: 8765 }),
   serveMember(net, web, { pubkey: `02${"d4".repeat(32)}`, page: 8766, api: 8767 }),
+  serveMember(net, web, { pubkey: `02${"e5".repeat(32)}`, page: 8768, api: 8769 }),
+  serveMember(net, web, { pubkey: `02${"f6".repeat(32)}`, page: 8780, api: 8781 }),
 ]);
+const everyone = [desk, phone, backA, backB, doubting, renamed];
 /** Keeps pages in memory for Back and Forward, as members' browsers do: Playwright turns that off by itself. */
 const open = (...more: string[]) => chromium.launch({
   executablePath: process.argv[2] || `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`, ignoreDefaultArgs: ["--disable-back-forward-cache"],
@@ -76,7 +80,7 @@ const browser = await open();
 const crowded = await open("--renderer-process-limit=1");
 
 /** What each member's status says, as the treasury would (its signed answer isn't what is looked at here). */
-const tier = new Map<Member, "current" | "worker_lapsed">([desk, phone, ...back].map((m) => [m, "current"]));
+const tier = new Map<Member, "current" | "worker_lapsed">(everyone.map((m) => [m, "current"]));
 /** How long the node takes to get a ticket: a wallet's window shows nothing until then. */
 let ticketTakes = 0;
 /** Set to cut a page off from the network, as a farm's internet does. */
@@ -159,6 +163,8 @@ async function moveOut(p: Page, to: Address | { named: string }, amount: string 
   await go.waitFor();
   return go;
 }
+/** What the wallet says when it is asked again about a payment that never left. */
+const NOT_GONE = "This payment hasn't gone";
 /** Words that belong to MetaMask, or to a wallet that needs ETH, on a page that pays with a BitCorn wallet. */
 const foreign = (said: string) => /metamask|\bETH\b|\bgas\b|payment contract, not/i.exec(said)?.[0] ?? null;
 const unpaid = (said: string) => /not (been )?(paid|sent)\b|nothing was sent|didn't go/i.exec(said)?.[0] ?? null;
@@ -205,7 +211,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const getPaid = await text(p);
   await picture(p, "desktop-12-get-paid");
   await button(p, "Close").click();
-  show("Get paid gives the wallet's own address, and says that this is a test network", paid === mine.wallet_address && getPaid.includes("test network") && !getPaid.includes("on the Base network"), paid);
+  show("Get paid gives the wallet's own address, and says that this is a test network", paid === getAddress(mine.wallet_address) && getPaid.includes("test network") && !getPaid.includes("on the Base network"), paid);
 
   // Pay
   let before = await net.holds(SELLER);
@@ -223,9 +229,9 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   show("paid: the seller got it less the fee, from a wallet that never had any ETH", (await net.holds(SELLER)) - before === 19_950_000n && (await net.fork.client.getBalance({ address: mine.wallet_address })) === 0n);
   show("no word of MetaMask's, of ETH or of its fee on the way", !foreign(check + asked) && asked.includes("BitCorn covers the network fee"), foreign(check + asked) ?? "");
   show("one fee, with the contract's own rate: what they pay, the fee, what they get, the same on both pages", [check, asked].every((x) => /You pay\s+\$20\.00\s+BitCorn's fee \(0\.25%\)\s+\$0\.05\s+They get\s+\$19\.95/.test(x)), asked);
-  show("the wallet's window shows the name as the node's word, the whole address, and that it doesn't know it yet", asked.includes(DAVE) && asked.includes("the name on your node") && asked.includes("doesn't remember paying") && (await pay.w.locator(".address").count()) >= 0);
+  show("the wallet's window shows the name as the node's word, the whole address, and that it doesn't know it yet", asked.includes(DAVE) && asked.includes("saved on your node") && asked.includes("doesn't remember paying") && (await pay.w.locator(".address").count()) >= 0);
   show("the page says whom they paid", (await text(p)).includes(`You paid ${DAVE} $20.00`), await text(p));
-  await p.getByText("On its way").first().waitFor(SOON);
+  await p.locator(".pays li", { hasText: "Paid" }).first().waitFor(SOON);
   await pay.w.close();
   await dismiss(p);
 
@@ -245,7 +251,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   show("the same note twice is two payments, each with a reference of its own", (await net.holds(SELLER)) - before === 19_950_000n && all.length === 2 && all[0].trade_ref !== all[1].trade_ref && all.every((x) => x.state === "sent" && x.note === "corn"));
   await again.w.close();
   await p.reload();
-  await button(p, "Details").first().click(SOON);
+  await p.locator(".pays button", { hasText: "Details" }).first().click(SOON);
   show("the note shows in the payment's details, from the node", (await p.locator(".det").first().innerText()).includes("corn"));
 
   // Something else on the farm's network points the saved name at an address of its own. The node has no login, so its page can't know.
@@ -254,7 +260,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const swapped = [await node("DELETE", `/${SELLER}`), await node("POST", "", { address: COINBASE, name: DAVE, place: false })].join();
   await p.reload();
   await button(p, "Pay").waitFor(SOON);
-  await p.getByText("0x90f7").first().waitFor(SOON); // the list shows the seller without a name now
+  await p.getByText("0x90F7").first().waitFor(SOON); // the list shows the seller without a name now
   before = await net.holds(COINBASE);
   send = await fillIn(p, { named: DAVE }, "20");
   const tricked = await popup(p, () => send.click(), keys);
@@ -314,7 +320,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await q.locator("[data-maybe]").waitFor(SOON);
   const second = await text(q);
   await picture(q, "desktop-7-second-browser");
-  show("a second browser knows it is a BitCorn wallet, and that a payment may have gone, and doesn't offer to ask again", second.includes("BitCorn wallet") && second.includes("another browser") && !foreign(second) && !(await button(q, "Ask my wallet").count()), foreign(second) ?? "");
+  show("a second browser knows it is a BitCorn wallet, and that a payment may have gone, and doesn't offer to ask again", second.includes("BitCorn wallet") && second.includes("another browser") && !foreign(second) && !(await button(q, "Check in my wallet").count()), foreign(second) ?? "");
   await button(q, "Pay").click();
   await q.fill("#sc-who", SELLER);
   await button(q, "Next").click();
@@ -325,7 +331,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   // The network is back. Asked again with the same reference, the wallet says what became of it
   lost.clear();
   const ask = await popup(p, async () => {
-    await p.locator("[data-trip] button", { hasText: "Ask my wallet" }).click();
+    await p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click();
     // Before the wallet has said a word.
     const asking = await text(p);
     show("while the wallet is asked, the payment may still have been sent, and its row and warning stay", (await p.locator("[data-trip=asking]").count()) === 1 && asking.includes("may already have been sent") && !asking.includes("Nothing has left") && (await p.locator("[data-maybe]").count()) === 1, asking.slice(0, 300));
@@ -346,8 +352,8 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await title(first.w, "Approve this payment");
   const tab = await c.newPage();
   await openPage(tab, m);
-  const later = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON), keys);
-  await title(later.w, "Approve this payment");
+  const later = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
+  await title(later.w, NOT_GONE);
   await first.w.click("#approve");
   await trip(p, "sent");
   await later.w.close();
@@ -364,8 +370,8 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const left = await popup(p, () => send.click(), keys);
   await title(left.w, "Approve this payment");
   await tab.reload();
-  const right = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON), keys);
-  await title(right.w, "Approve this payment");
+  const right = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
+  await title(right.w, NOT_GONE);
   await right.w.click("#cancel");
   await trip(tab, "cancelled");
   await left.w.click("#approve");
@@ -383,12 +389,12 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await tab.reload();
   await tab.locator("[data-maybe]").waitFor(SOON);
   ticketTakes = 4000;
-  const late = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(), keys);
+  const late = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(), keys);
   await early.w.click("#cancel");
   await p.locator("[data-maybe]").waitFor(SOON);
   const told = await text(p);
   ticketTakes = 0;
-  await title(late.w, "Approve this payment");
+  await title(late.w, "Approve this payment"); // the one before it is over by now, so this is a new try
   await button(p, "Pay").click();
   await p.fill("#sc-who", SELLER);
   await button(p, "Next").click();
@@ -405,6 +411,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const seen: number[] = [];
   for (let i = 0; i < 100; i++) { seen.push(await p.locator(".pays li", { hasText: "8.00" }).count()); await sleep(180); }
   show("while its row goes from on its way to settled, it is never shown twice", seen.every((n) => n <= 1) && !(await text(p)).includes("On its way"), [...new Set(seen)].join());
+  show("a page left open in another browser, whose list has these payments too, shows the same money", (await figure(q)) === (await figure(p)), `${await figure(q)}, ${await figure(p)}`);
   await late.w.close();
   await early.w.close().catch(() => {});
 
@@ -414,8 +421,8 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const locked = await popup(p, () => send.click());
   await title(locked.w, "Approve this payment");
   await tab.reload();
-  const idle = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON), keys);
-  await title(idle.w, "Approve this payment");
+  const idle = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
+  await title(idle.w, NOT_GONE);
   await locked.w.click("#approve");
   const notHere = await locked.w.locator(".problem:not(:empty)").first().innerText();
   await locked.w.screenshot({ path: `${SHOTS}/desktop-16-not-from-this-window.png`, fullPage: true });
@@ -464,7 +471,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await bring.getByText("MetaMask isn't in this browser").waitFor();
   await bring.click("#cancel");
   await trip(p, "cancelled");
-  show("no MetaMask in this browser: said so, and the money is said to be where it was", (await text(p)).includes("still in MetaMask"));
+  show("no MetaMask in this browser: said so, and nothing was brought over", (await text(p)).includes("Nothing was brought over"));
   await dismiss(p);
   const mm = await withMetaMask(c);
   await net.fork.giveUsdc(OLD.address, 12_345_678n);
@@ -486,7 +493,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await bring.screenshot({ path: `${SHOTS}/desktop-20-bring-in.png`, fullPage: true });
   await bring.click("#approve");
   await trip(p, "sent");
-  show("brought over from MetaMask, all of it, to the last digit, with no ETH on either side", filled === "12.345678" && (await net.holds(mine.wallet_address)) - before === 12_345_678n && (await net.holds(OLD.address)) === 0n && (await net.fork.client.getBalance({ address: OLD.address })) === 0n);
+  show("brought over from MetaMask, all of it, to the last digit, with no ETH on either side", filled === "12.34" && (await net.holds(mine.wallet_address)) - before === 12_345_678n && (await net.holds(OLD.address)) === 0n && (await net.fork.client.getBalance({ address: OLD.address })) === 0n);
   show("MetaMask was asked for this wallet as the receiver, by the wallet's own page, and for half an hour at most", getAddress(signedFor.message.to) === getAddress(mine.wallet_address) && signedFor.primaryType === "ReceiveWithAuthorization" && Number(signedFor.message.validBefore) - Date.now() / 1000 <= 1800 && mm.asked.length === 2);
   await bring.close();
   await dismiss(p);
@@ -505,18 +512,17 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "unknown");
   const inDoubt = await p.locator("[data-trip]").innerText();
   // The operation still can't be looked up. USDC itself knows that its signature was used.
-  const back = await popup(p, () => p.locator("[data-trip] button", { hasText: "Open my wallet" }).click(), keys);
-  await back.w.locator("#earlier-next").waitFor();
+  const back = await popup(p, () => p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click(), keys);
+  await title(back.w, "It's in your wallet");
   const told2 = await back.w.locator("main").innerText();
-  show("its answer lost: the page says it can't tell, and the wallet asks USDC, which knows that it arrived", !/still in MetaMask|nothing/i.test(inDoubt) && told2.includes("You brought $3.00 over from this address. It arrived") && (await net.holds(mine.wallet_address)) - before === 3_000_000n, `${inDoubt} => ${told2}`);
+  await trip(p, "sent");
+  show("its answer lost: the page says it can't tell, and the wallet asks USDC, which knows that it arrived; and then the page knows too", !/still in MetaMask|nothing/i.test(inDoubt) && told2.includes("$3.00 came over") && (await net.holds(mine.wallet_address)) - before === 3_000_000n && !(await p.locator("[data-maybe]").count()), `${inDoubt} => ${told2}`);
   lost.clear();
-  await back.w.click("#earlier-next");
-  await trip(p, "opened");
   await back.w.close();
   await dismiss(p);
   const after3 = await popup(p, async () => { await p.locator(".wline summary", { hasText: "Your wallet" }).click(); await button(p, "Open my wallet").click(); }, keys);
   await trip(p, "opened");
-  show("and it isn't told a second time", !(await after3.w.locator("main").innerText()).includes("You brought"));
+  show("and it isn't told a second time", !/came over|brought/i.test(await after3.w.locator("main").innerText()));
   await after3.w.close();
   await dismiss(p);
 
@@ -670,12 +676,12 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.locator("[data-maybe]").waitFor(SOON);
   const after = await text(p);
   await picture(p, "phone-6-unknown");
-  show("one tab: back without an answer is 'may have been sent', never 'not paid'", !unpaid(silent) && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(silent + after) ?? "");
+  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("don't pay again yet") && !unpaid(silent) && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(silent + after) ?? "");
   // The next request opens a window, and it is the same payment.
   before = await net.holds(SELLER);
   const keys = await d.keys();
-  const ask = await popup(p, () => p.locator("[data-trip] button", { hasText: "Ask my wallet" }).click(), keys);
-  await title(ask.w, "Approve this payment");
+  const ask = await popup(p, () => p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click(), keys);
+  await title(ask.w, NOT_GONE);
   await ask.w.click("#approve");
   await trip(p, "sent");
   show("asked again it is the same payment, with the same reference, and goes once", (await net.holds(SELLER)) - before === 3_990_000n && (await m.payments()).length === 3);
@@ -691,8 +697,8 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.goBack({ waitUntil: "commit" });
   await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
   await p.reload();
-  await p.locator("[data-maybe] button", { hasText: "Ask my wallet" }).click(SOON);
-  await title(p, "Approve this payment");
+  await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
+  await title(p, NOT_GONE);
   await p.click("#cancel");
   await trip(p, "cancelled");
   await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
@@ -807,8 +813,8 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
     await title(p, "Approve this payment");
     await go("goBack");
     await trip(p, "unknown", 40_000);
-    const ask = await popup(p, () => p.locator("[data-trip] button", { hasText: "Ask my wallet" }).click(), await d.keys());
-    await title(ask.w, "Approve this payment");
+    const ask = await popup(p, () => p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click(), await d.keys());
+    await title(ask.w, NOT_GONE);
     await ask.w.click(`#${end}`);
     await trip(p, end === "cancel" ? "cancelled" : "sent");
     await ask.w.close().catch(() => {});
@@ -819,6 +825,166 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   }
 }
 
+/** Someone who has a wallet and this much in it, on their page. */
+async function withWallet(m: Member, units: bigint) {
+  const c = await visitor(m);
+  const p = await c.newPage();
+  await p.goto(`${m.page}/stablecoin`);
+  const { w, d } = await popup(p, () => button(p, "Create my wallet").click());
+  await createWithWords(w);
+  await title(w, "Link this wallet to your node?");
+  await w.click("#approve");
+  await trip(p, "linked");
+  const mine = (await m.linked())!.wallet_address;
+  const keys = await d.keys();
+  await w.close();
+  await net.fork.giveUsdc(mine, units);
+  await m.sync();
+  await p.reload();
+  await button(p, "Pay").waitFor(SOON);
+  return { c, p, mine, keys };
+}
+const main = async (w: Page) => (await w.locator("main").innerText()).replace(/\s+/g, " ");
+/** The big one. */
+const figure = (p: Page) => p.locator(".hl-num").innerText();
+const said = async (p: Page) => (await text(p)).replace(/\s+/g, " ");
+
+/** Review A, 1: the answer to a move out is lost, the member starts it again and does the right thing, and the page then says that the money never left. */
+async function inDoubt(m: Member, { COINBASE }: Others) {
+  const { p, mine, keys } = await withWallet(m, 100_000_000n);
+  const before = await net.holds(COINBASE);
+  const out = async (to: Address | { named: string }) => { const go = await moveOut(p, to, "5", typeof to === "string" ? PLACE : ""); return (await popup(p, () => go.click(), keys)).w; };
+  const first = await out(COINBASE);
+  await title(first, "Move this money out?");
+  lost.add(mine);
+  await first.click("#approve");
+  await trip(p, "sending");
+  await sleep(1500);
+  await first.close();
+  await trip(p, "unknown");
+  await picture(p, "doubt-1-unknown");
+  lost.clear();
+  const second = await out({ named: PLACE });
+  await second.locator("#earlier-next").waitFor();
+  const told = await main(second);
+  await second.click("#cancel");
+  await trip(p, "cancelled");
+  const page = await said(p);
+  await picture(p, "doubt-2-cancelled-the-second");
+  show("a move out whose answer was lost, asked for again and cancelled: the page still can't tell about the first, and doesn't say its money is there", told.includes("It went through") && !/still in your wallet/i.test(page) && /can't tell/i.test(page), page.slice(0, 400));
+  await second.close().catch(() => {});
+  for (const end of ["cancel", "leave it open"] as const) {
+    await p.reload();
+    await button(p, "Pay").waitFor(SOON);
+    const next = await out({ named: PLACE });
+    await next.locator("#earlier-next, #approve").first().waitFor();
+    const says = await main(next);
+    await next.screenshot({ path: `${SHOTS}/doubt-3-again.png`, fullPage: true });
+    show(`the wallet tells of the first one on the approve screen, each time (${end})`, /already moved \$5\.00 to this address/i.test(says) && says.includes("Move this money out?"), says);
+    if (end === "cancel") await next.click("#cancel");
+    else await next.close();
+    await trip(p, end === "cancel" ? "cancelled" : "closed");
+    await next.close().catch(() => {});
+  }
+  show("and $5.00 has left, once", (await net.holds(COINBASE)) - before === 5_000_000n, (await net.holds(COINBASE)) - before);
+  // They deal with it: the wallet is asked about that very one.
+  await p.reload();
+  const settling = await popup(p, () => p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
+  await trip(p, "sent");
+  await settling.w.close();
+  await dismiss(p);
+  const home = await said(p);
+  await picture(p, "doubt-4-settled");
+  show("asked about by its own request, the first one is settled: in the list once, off the figure, and in doubt no more", !(await p.locator("[data-maybe]").count()) && (await p.locator("[data-move]").count()) === 1 && /Moved to My Coinbase account/.test(home) && home.includes("$95.00"), home);
+  // The node still has the old balance: it hasn't looked since. A move that simply went isn't told of the next time.
+  const third = await out({ named: PLACE });
+  await title(third, "Move this money out?");
+  show("and then the next one like it is only the next one", !(await third.locator("#twice").count()));
+  await third.click("#approve");
+  await trip(p, "sent");
+  const after = await figure(p);
+  await third.close();
+  await dismiss(p);
+  await button(p, "Pay").click();
+  await p.fill("#sc-who", COINBASE);
+  await button(p, "Next").click();
+  await p.fill("#sc-amount", "95");
+  await p.locator(".stablecoin-form .alert-in.red").waitFor();
+  const form = await said(p);
+  show("what has just left is off the figure at once, and the form says the same as the figure", after === "$90.00" && form.includes("You have $90.00") && form.includes("You don't have that much"), `${after} => ${form.slice(0, 300)}`);
+  // The same for a payment: its answer is lost, and it is paid again to the same person for the same amount.
+  await p.reload();
+  let go = await fillIn(p, COINBASE, "7");
+  let w = (await popup(p, () => go.click(), keys)).w;
+  await title(w, "Approve this payment");
+  lost.add(mine);
+  await w.click("#approve");
+  await trip(p, "sending");
+  await sleep(1500);
+  await w.close();
+  await trip(p, "sent"); // found on the chain by its reference
+  lost.clear();
+  await dismiss(p);
+  go = await fillIn(p, COINBASE, "7");
+  w = (await popup(p, () => go.click(), keys)).w;
+  await w.click("#earlier-next");
+  await title(w, "Approve this payment");
+  show("a payment whose answer was lost: the wallet tells of it on the next one's approve screen", /already paid \$7\.00 to this address.*went through/i.test(await main(w)), await main(w));
+  await w.click("#cancel");
+  await trip(p, "cancelled");
+}
+
+/** Review A, 2: a device on the farm's network points a saved name at itself, and takes the name away again while the member types the amount. */
+async function nameTakenAway(m: Member, { SELLER, COINBASE: EVE }: Others) {
+  const { p, keys } = await withWallet(m, 100_000_000n);
+  const lan = async (method: string, url = "", body?: object) =>
+    (await fetch(`${m.apiBase.replace("umbrel.local", "127.0.0.1")}/api/stablecoin/names${url}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).status;
+  const JOE = "Joe's Seed";
+  for (const [who, name] of [[SELLER, DAVE], [EVE, JOE]] as const) { // both really paid before; the second one turns out not to be honest
+    const go = await fillIn(p, who, "1", { name });
+    const { w } = await popup(p, () => go.click(), keys);
+    await title(w, "Approve this payment");
+    await w.click("#approve");
+    await trip(p, "sent");
+    await w.close();
+    await dismiss(p);
+  }
+  await m.sync();
+  const before = await net.holds(EVE);
+  for (const [how, after] of [["the name taken away again", null], ["an honest name put back", JOE]] as const) {
+    await lan("DELETE", `/${SELLER}`); await lan("DELETE", `/${EVE}`); await lan("POST", "", { address: EVE, name: DAVE });
+    await p.reload();
+    await button(p, "Pay").waitFor(SOON);
+    await button(p, "Pay").click();
+    await p.locator(".who button", { hasText: DAVE }).click();
+    await p.fill("#sc-amount", "20");
+    await lan("DELETE", `/${EVE}`);
+    if (after) await lan("POST", "", { address: EVE, name: after });
+    // The page reads the names again every half minute.
+    const stopped = await p.locator("[data-name-changed]").waitFor({ timeout: 40_000 }).then(() => true, () => false);
+    await picture(p, `name-1-${after ? "put-back" : "taken-away"}`);
+    const go = p.locator("form button[data-ready=true]", { hasText: /^Pay \$/ });
+    const offered = (await go.count()) > 0;
+    const w = offered ? (await popup(p, () => go.click(), keys)).w : null;
+    if (w) await w.locator("#go-on, #approve").first().waitFor();
+    const says = w ? await main(w) : "";
+    show(`picked by name, and ${how} while the form is open: the page stops and says so, or the wallet does`, stopped ? !offered && (await said(p)).includes(DAVE) : says.includes("has a different address now"), `page stopped ${stopped}, offered ${offered} => ${says}`);
+    if (w) { await w.click("#cancel"); await trip(p, "cancelled"); await w.close().catch(() => {}); }
+  }
+  // Before the page has read the names again, the wallet gets the name that was tapped, whatever the node says by then.
+  await lan("DELETE", `/${EVE}`); await lan("POST", "", { address: EVE, name: DAVE });
+  await p.reload();
+  await button(p, "Pay").waitFor(SOON);
+  const go = await fillIn(p, { named: DAVE }, "20");
+  await lan("DELETE", `/${EVE}`);
+  const { w } = await popup(p, () => go.click(), keys);
+  await title(w, "has a different address now");
+  show("the wallet gets the name that was tapped, and stops", true);
+  await w.click("#cancel");
+  await trip(p, "cancelled");
+  show("nothing reached the other address", (await net.holds(EVE)) === before);
+}
+
 const run = async (name: string, flow: (m: Member, others: Others) => Promise<void>, m: Member, others: Others) => {
   try { await flow(m, others); } catch (err) {
     show(`${name}: ran to the end`, false, String(err).split("\n").slice(0, 4).join(" "));
@@ -826,15 +992,22 @@ const run = async (name: string, flow: (m: Member, others: Others) => Promise<vo
     console.log(m.api.log().slice(-600));
   }
 };
+const NEW = (n: number): Address => privateKeyToAccount(toHex(n, { size: 32 })).address;
+const flows: Record<string, () => Promise<void>> = {
+  computer: () => run("computer", onAComputer, desk, DESK),
+  phone: () => run("phone", onAPhone, phone, PHONE),
+  back: () => run("back", (m, o) => andBack(m, o, browser, "a page with its own copy"), backA, BACK[0]),
+  crowded: () => run("back, crowded", (m, o) => andBack(m, o, crowded, "a page without"), backB, BACK[1]),
+  doubts: () => run("doubts", inDoubt, doubting, { SELLER: NEW(9001), COINBASE: NEW(9002) }),
+  names: () => run("names", nameTakenAway, renamed, { SELLER: NEW(9003), COINBASE: NEW(9004) }),
+};
+const wanted = process.env.ONLY?.split(",") ?? Object.keys(flows);
 try {
-  await Promise.all([
-    run("computer", onAComputer, desk, DESK), run("phone", onAPhone, phone, PHONE),
-    run("back", (m, o) => andBack(m, o, browser, "a page with its own copy"), back[0], BACK[0]), run("back, crowded", (m, o) => andBack(m, o, crowded, "a page without"), back[1], BACK[1]),
-  ]);
+  await Promise.all(wanted.map((name) => flows[name]()));
 } finally {
   await browser.close();
   await crowded.close();
-  for (const m of [desk, phone, ...back]) m.stop();
+  for (const m of everyone) m.stop();
   await net.stop();
 }
 console.log(failed ? `\n${failed} FAILED` : "\nall ok");
