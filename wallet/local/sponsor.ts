@@ -13,6 +13,8 @@ export async function startSponsor(forkUrl: string): Promise<MockSponsor> {
   if (new URL(forkUrl).hostname !== "127.0.0.1") throw new Error("the mock sponsor only runs against a local copy");
   const client = clientFor(forkUrl);
   const [executor] = (await client.request({ method: "eth_accounts" as never })) as Address[];
+  // Its key is public, and somebody has put code on it on the live test network, which the copy inherits. The entry point's refund to it then fails (AA91).
+  await client.request({ method: "anvil_setCode" as never, params: [executor, "0x"] as never });
   const wallet = createWalletClient({ account: executor, chain: NETWORK.chain, transport: transport(forkUrl) });
   const hash = await wallet.sendTransaction({ data: encodeDeployData({ abi: parseAbi(["constructor() payable"]), bytecode: sponsorBytecode() }), value: parseEther("1") });
   const paymaster = (await client.waitForTransactionReceipt({ hash })).contractAddress!;
