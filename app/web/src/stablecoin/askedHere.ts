@@ -67,11 +67,16 @@ export function askedHere(store: () => Storage) {
     /**
      * The same, and whether nothing asked before can have sent it. `listed`: the node lists it as one that went, or may have. Then it has been asked for
      * at least once, also when this browser doesn't know of it any more: its own count goes with its stored data.
+     *
+     * When the node lists one that this browser is sure about, this browser has forgotten a request: one that dies loses what it wrote in its last minute. So it isn't sure
+     * any more, and that request is counted. The wallet has no note of one by that number, or knows what became of it.
      */
     askNext(ref: string, router: string | null, last = 0, listed = false): { nth: number; firstTry: boolean } {
-      const before = of(ref)?.times ?? (last || Number(listed));
-      const firstTry = before === 0 || (!listed && this.saysNoneSent(ref));
-      return { nth: this.askAnew(ref, router, before), firstTry };
+      const sure = this.saysNoneSent(ref);
+      const forgot = listed && sure;
+      if (forgot) change(ref, () => ({ none: 0, unlisted: 0 }));
+      const before = (of(ref)?.times ?? (last || Number(listed))) + Number(forgot);
+      return { nth: this.askAnew(ref, router, before), firstTry: before === 0 || (sure && !forgot) };
     },
     /** Only the first time: asked for again, it is the same payment, to whom it was then. */
     picked: (ref: string, name: string | null) => change(ref, (was) => (was.name === undefined ? { name } : {})),

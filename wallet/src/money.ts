@@ -162,8 +162,11 @@ function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: 
 const TURNS_KEY = "bitcorn-wallet-turns";
 /** Of one payment or send. `times`: how often it was taken back. `newest`: the highest `nth` that took it up. `upTo`: every request up to that one is over, seen here or not. */
 interface Back { what: string; times: number; newest: number; upTo: number }
-/** A request that took one up, and how often that had been taken back by then. */
-interface TakenUp { id: string; what: string; times: number; nth: number }
+/**
+ * A request that took one up, and how often that had been taken back by then. `onDisk`: this browser had shown by then that it puts a record on the disk before anything
+ * leaves (disk.ts), and nothing leaves by such a request without one. So what it sent is known, also after the browser died. Without it a record can have been lost, and nobody can tell.
+ */
+interface TakenUp { id: string; what: string; times: number; nth: number; onDisk?: true }
 interface Turns { back: Back[]; at: TakenUp[] }
 const turns = (store: Storage): Turns => { try { return { back: [], at: [], ...(JSON.parse(store.getItem(TURNS_KEY) ?? "{}") as Partial<Turns>) }; } catch { return { back: [], at: [] }; } };
 /** A payment is told by its reference, whoever asks. A send has none: each request is one of its own. */
@@ -173,14 +176,17 @@ const keep = (store: Storage, t: Turns, b: Back) =>
   store.setItem(TURNS_KEY, JSON.stringify({ back: [...t.back.filter((x) => x.what !== b.what), b].slice(-REMEMBER), at: t.at.slice(-REMEMBER) }));
 const isOver = (b: Back, r: TakenUp) => r.times !== b.times || (r.nth > 0 && r.nth <= b.upTo);
 
-/** This request has the payment or send now. The same request again, on a page loaded again, is where it was and not a new try. False: it was taken back since. */
-export async function takeUp(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">): Promise<boolean> {
+/**
+ * This request has the payment or send now. The same request again, on a page loaded again, is where it was and not a new try. False: it was taken back since.
+ * `onDisk`: only noted for a new one. What a page loaded before did with the same request, without a disk, can't be made good by this one.
+ */
+export async function takeUp(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">, onDisk: boolean): Promise<boolean> {
   let good = false;
   await navigator.locks.request(SENT_KEY, () => {
     const t = turns(store);
     const b = backOf(t, nameOf(asked));
     let mine = t.at.find((r) => r.id === asked.id);
-    if (!mine) keep(store, { ...t, at: [...t.at, mine = { id: asked.id, what: b.what, times: b.times, nth: asked.nth ?? 0 }] }, { ...b, newest: Math.max(b.newest, mine.nth) });
+    if (!mine) keep(store, { ...t, at: [...t.at, mine = { id: asked.id, what: b.what, times: b.times, nth: asked.nth ?? 0, ...(onDisk ? { onDisk } : {}) }] }, { ...b, newest: Math.max(b.newest, mine.nth) });
     good = !isOver(b, mine);
   });
   return good;
@@ -214,14 +220,16 @@ export function openElsewhere(store: Storage, asked: Pick<Asked, "id" | "tradeRe
 /**
  * This payment or send was asked for before, nobody has ended that, and this browser remembers it: with nothing written down as sent, it hasn't gone from here.
  * `false`: the page says that it asked before, and this browser doesn't know of the first time: that window never loaded, or its data was cleared since. That
- * stays so, however often it is asked for from then on. `null`: this is the first time, or a new try after a certain no. Look before the request takes it up (`takeUp`).
+ * stays so, however often it is asked for from then on. It is said too when a record of what an earlier request sent can have been lost: `read` is false when the disk
+ * can't be read now (disk.ts). `null`: this is the first time, or a new try after a certain no. Look before the request takes it up (`takeUp`).
  */
-export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">): boolean | null {
+export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">, read: boolean): boolean | null {
   const t = turns(store);
   const b = backOf(t, nameOf(asked));
   const mine = t.at.filter((r) => r.what === b.what);
   // The first one this browser knows of wasn't the first there was.
   if (Math.min(asked.nth ?? 1, ...mine.map((r) => r.nth || 1)) > 1) return false;
+  if (mine.length && !(read && mine.every((r) => r.onDisk))) return false;
   return mine.some((r) => !isOver(b, r)) || null;
 }
 
@@ -235,6 +243,18 @@ export const stillKnown = (store: Storage, { id }: Pick<Asked, "id">): boolean =
 export const asFarAsKnown = (a: Answer, before: boolean | null): Answer =>
   (before === false && (a.type === "failed" || a.type === "cancelled") ? { ...a, noMemory: true } : a);
 
+/** What may leave by this request only once its record is on the disk: that is how it was taken up, and what is said of it later goes by that. */
+export const needsDisk = (store: Storage, { id }: Pick<Asked, "id">): boolean => turns(store).at.some((r) => r.id === id && r.onDisk);
+
+/** Records that this browser lost when it died (disk.ts). Nothing that is here already is changed. Those that weren't here. */
+export async function putBack(store: Storage, kept: SentRecord[]): Promise<SentRecord[]> {
+  const lost = () => { const here = new Set(sentRecords(store).map((r) => r.hash)); return kept.filter((r) => !here.has(r.hash)); };
+  const missing = lost();
+  if (missing.length) await change(store, (all) => [...all, ...lost()]);
+  return missing;
+}
+/** By the operation itself. */
+export const recordOf = (store: Storage, hash: Hex): SentRecord | undefined => sentRecords(store).find((r) => r.hash === hash);
 /** Left, and nobody has said how it ended. */
 export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
 /** This very payment or send. Never by the reference, or the request, alone. */

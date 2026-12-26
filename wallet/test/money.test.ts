@@ -6,8 +6,9 @@ import { createPublicClient, http, type Hex } from "viem";
 import { settle, submit, type Client, type Prepared, type Server } from "../src/account.ts";
 import { NETWORK } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
+import * as money from "../src/money.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readQuote, recall, RECENT_MS, stillKnown, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -64,6 +65,9 @@ const memory = () => {
   const kept = new Map<string, string>();
   return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) } as unknown as Storage;
 };
+/** In a browser that puts a record on the disk before anything leaves, and can read it, unless it is said. */
+const takeUp = (store: Storage, asked: Parameters<typeof money.takeUp>[1], onDisk = true) => money.takeUp(store, asked, onDisk);
+const askedBefore = (store: Storage, asked: Parameters<typeof money.askedBefore>[1], read = true) => money.askedBefore(store, asked, read);
 const KEPT = "bitcorn-wallet-sent";
 const pay = (tradeRef: string, over: Partial<MoneyAction> = {}) => ({ kind: "pay", recipient: BOB, amount: 5n, tradeRef, ...over }) as MoneyAction;
 const asks = (tradeRef: string, over = {}) => ({ id: "r1", address: BOB, recipient: BOB, amount: "5", tradeRef: tradeRef as Hex, ...over }) as const;
@@ -371,6 +375,39 @@ test("asked for again, the wallet says that it hasn't gone only when it remember
   // The page hears that with every no, one about a try that the network turned down too.
   const heard = (before: boolean | null) => ([{ type: "cancelled" }, { type: "failed", code: "reverted" }, { type: "sent", txHash: "0x99", userOpHash: "0x01" }] as const).map((a) => "noMemory" in asFarAsKnown(a, before));
   assert.deepEqual([heard(false), heard(true), heard(null)], [[true, true, false], [false, false, false], [false, false, false]]);
+});
+
+// catches: "this payment hasn't gone" said, and the money sent a second time, by a browser that died and forgot what it had just sent (review F, 1)
+test("a browser that died has back what it sent; where that may be lost, the wallet says that it doesn't know", async () => {
+  const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  const TURNS = "bitcorn-wallet-turns";
+  /** Taken up, sent, and the browser dies: the note of the request is on the disk, and what localStorage was told after that isn't. */
+  const died = async (onDisk: boolean) => {
+    const before = memory();
+    await takeUp(before, one, onDisk);
+    await writeDown(before, pay("0xab"), SENT, "r1");
+    const after = memory();
+    after.setItem(TURNS, before.getItem(TURNS)!);
+    return { after, record: money.recordOf(before, SENT.hash)! };
+  };
+  const { after, record } = await died(true);
+  assert.equal(findSent(after, two), undefined);
+  assert.deepEqual(await putBack(after, [record]), [record]);
+  assert.equal(findSent(after, two)?.hash, SENT.hash);
+  assert.equal((await takeBack(after, two))?.hash, SENT.hash);
+  assert.equal(await writeDown(after, pay("0xab"), { ...SENT, hash: "0x02" }, null), false);
+  // How it ended is known here, and the record on the disk doesn't undo that.
+  await noteEnd(after, SENT.hash, "never_ran");
+  assert.deepEqual([await putBack(after, [record]), findSent(after, one)?.ended], [[], "never_ran"]);
+
+  // No record can have come back: the disk can't be read now, or none was put there.
+  assert.equal(askedBefore((await died(true)).after, two, false), false);
+  assert.equal(askedBefore((await died(false)).after, two), false);
+  assert.equal(askedBefore(memory(), one, false), null); // the very first time there is nothing to have lost
+  // Nor does a page loaded again, with a disk now, make that good.
+  const without = (await died(false)).after;
+  await takeUp(without, one);
+  assert.deepEqual([askedBefore(without, two), money.needsDisk(without, one)], [false, false]);
 });
 
 test("a mistyped address or amount is refused, not guessed at", () => {

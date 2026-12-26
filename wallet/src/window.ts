@@ -8,9 +8,10 @@ import {
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
+import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, stillKnown, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, needsDisk, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -56,6 +57,25 @@ async function attempt(asker: Asker, what: () => Promise<void> | void): Promise<
     show(T.homeTitle, problem(f.code), asker.page === null ? button("retry", T.again, onItsOwn) : button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code })));
   }
 }
+
+// ── Nothing leaves without a record of it ──────────────────────────────────
+let disk: Disk = { read: false, writes: false };
+/** On an approve screen, when a record can't be put on the disk: the member decides, knowing that. */
+const noDisk = (): HTMLElement | false => !disk.writes && mark(false, T.noDisk);
+/**
+ * Right before it goes: written down, and on the disk. What this throws stops it, unsent. `told`: `noDisk` was on the screen that the member approved. Only then it may go with
+ * no more than what localStorage makes of it, and never by a request that was taken up as one that waits for the disk (`needsDisk`: `handle` turns that away).
+ */
+async function noteLeaving(told: boolean, action: MoneyAction | CollectAction, sent: Sent, id: string | null, name: string | undefined, shown: Hex | null): Promise<void> {
+  if (!(await writeDown(localStorage, action, sent, id, name, shown))) throw new Failure("already_sent");
+  const onDisk = keep(recordOf(localStorage, sent.hash)!);
+  if (told || (await onDisk)) return;
+  await forget(sent.hash);
+  disk = { ...disk, writes: false };
+  throw new Failure("not_noted");
+}
+/** It never left. */
+const forget = (hash: Hex): Promise<void> => { void unkeep(hash); return noteEnd(localStorage, hash, null); };
 
 // ── What already left from here comes before anything else is said ─────────
 const outcome = (r: SentRecord): Promise<"sent" | Ended | "unsure"> =>
@@ -529,6 +549,8 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
     const to = getAddress(action.recipient);
     const alike = () => doubled(localStorage, { sender: wallet.address, recipient: to, amount: String(action.amount), into: false });
     const like = alike();
+    const unsafe = noDisk();
+    const told = unsafe !== false;
 
     let out: Sent | null = null;
     const yes = button("approve", pay ? (like ? T.payAgain : T.approve) : like ? T.sendAgain : T.approveSend, async () => {
@@ -539,7 +561,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
         quote: () => readQuote(client, action),
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent, id, name, like?.hash ?? null))) throw new Failure("already_sent");
+          await noteLeaving(told, action, sent, id, name, like?.hash ?? null);
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText, T.sendingLong);
@@ -557,7 +579,8 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
       onFailure(raw) {
         if (!out) {
           if (raw.code === "already_sent") void restart(); // says what became of the other one
-          else if (raw.code === "withdrawn") finish(asker, { type: "failed", code: raw.code }, heading, problem(raw.code));
+          // This request can't send it any more. One that wasn't noted can go by a new one, which then knows of that.
+          else if (raw.code === "withdrawn" || (raw.code === "not_noted" && asked)) finish(asker, { type: "failed", code: raw.code }, heading, problem(raw.code));
           // Not out yet, and the member stays where they were, with the new figures and that they are new.
           else if (raw.code === "fee_changed") { report(raw); void fresh.renew().then(() => fresh.watch(yes), stop); }
           // A cancelled unlock can be tried again right here.
@@ -566,12 +589,12 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
         }
         const after = afterSending(raw);
         if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
-        void noteEnd(localStorage, out.hash, isEnded(after.code) ? after.code : null).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
+        void (isEnded(after.code) ? noteEnd(localStorage, out.hash, after.code) : forget(out.hash)).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
         return true;
       },
     });
     const notGone = seen.before === true;
-    show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), seen.before === false && mark(false, T.noMemory), twice(wanted.kind, like), changed,
+    show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), seen.before === false && mark(false, T.noMemory), unsafe, twice(wanted.kind, like), changed,
       figuresOnScreen, !pay && exactly(action.amount), whom(to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker, notGone ? T.cancelIt : T.cancel));
     fresh.watch(yes);
     whileOpen(yes, () => left() || alike()?.hash !== like?.hash, restart);
@@ -622,13 +645,15 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
     const like = doubled(localStorage, { sender: wallet.address, recipient: getAddress(action.from), amount: String(action.amount), into: true });
     const amount = dollars(action.amount);
     const free = { fee: 0n, net: action.amount };
+    const unsafe = noDisk();
+    const told = unsafe !== false;
     let out: Sent | null = null;
     const yes = button("approve", like ? T.bringMore : T.bringYes, async () => {
       const { txHash, userOpHash } = await approve(free, await fresh.take(), {
         quote: async () => free,
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent, asked.id, undefined, like?.hash ?? null))) throw new Failure("already_sent");
+          await noteLeaving(told, action, sent, asked.id, undefined, like?.hash ?? null);
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText, T.sendingLong);
@@ -643,11 +668,12 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
     }, {
       slow: true,
       onFailure(raw) {
+        if (!out && raw.code === "not_noted") return finish(asker, { type: "failed", code: raw.code }, T.bringApprove, problem(raw.code)), true;
         if (!out) return stop(raw), true;
         const after = afterSending(raw);
         const { hash } = out;
         if (after.code !== "unsure") {
-          void noteEnd(localStorage, hash, isEnded(after.code) ? after.code : null).finally(() => finish(asker, { type: "failed", code: after.code }, T.bringApprove, problem(after.code)));
+          void (isEnded(after.code) ? noteEnd(localStorage, hash, after.code) : forget(hash)).finally(() => finish(asker, { type: "failed", code: after.code }, T.bringApprove, problem(after.code)));
           return true;
         }
         // Silence is never "nothing moved". USDC says whether the signature was used.
@@ -656,7 +682,7 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
         return true;
       },
     });
-    show(T.bringApprove, twice("collect", like), amounts([T.comesIn, amount], [T.noFee, T.none]), exactly(action.amount), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
+    show(T.bringApprove, unsafe, twice("collect", like), amounts([T.comesIn, amount], [T.noFee, T.none]), exactly(action.amount), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
       p(T.bringFinal), yes, hint(T.unlockHint), cancel(asker));
     fresh.watch(yes);
   } catch (err) {
@@ -679,7 +705,7 @@ function whom(to: Address, name: string | undefined, recalled: Recalled, pay: bo
 
 // ── On its own: the member's way out, with no node ─────────────────────────
 const nobody: Asker = { page: null, live: false, answer: () => home() };
-const onItsOwn = (): Promise<void> => lookBack(nobody, home);
+const onItsOwn = async (): Promise<void> => { disk = await openDisk(localStorage); return lookBack(nobody, home); };
 
 function home(): void {
   void attempt(nobody, () => withWallet(nobody, undefined, balance));
@@ -732,8 +758,12 @@ addEventListener("pageshow", (e) => {
 type Moves = Extract<Request, { type: "pay" | "send" | "collect" }>;
 const moves = (r: Request): r is Moves => r.type === "pay" || r.type === "send" || r.type === "collect";
 async function handle(request: Request, from: Asker): Promise<void> {
+  if (moves(request)) {
+    busy(T.homeTitle);
+    disk = await openDisk(localStorage);
+  }
   // Before it takes this one up: did this browser know of it?
-  const asBefore = moves(request) ? askedBefore(localStorage, request) : null;
+  const asBefore = moves(request) ? askedBefore(localStorage, request, disk.read) : null;
   // And does it still, whenever a "no" is said? Its data can be cleared while this window is open, with what another window sent.
   let taken = false;
   const knewBefore = () => (taken && moves(request) && !stillKnown(localStorage, request) ? false : asBefore);
@@ -753,7 +783,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
   speak(moves(request) ? sayFor(request, knewBefore) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
-    const good = !moves(request) || (await takeUp(localStorage, request));
+    const good = !moves(request) || (await takeUp(localStorage, request, disk.writes));
     taken = true;
     if (request.type === "link") payWith(undefined);
     else payWith(request.ticket, request.noTicket);
@@ -763,6 +793,8 @@ async function handle(request: Request, from: Asker): Promise<void> {
     await lookBack(asker, () => {
       if (before()) return handle(request, from); // sent from another tab while this one looked
       if (!good) throw new Failure("withdrawn");
+      // Taken up by a page loaded before, when the disk still took a record.
+      if (moves(request) && needsDisk(localStorage, request) && !disk.writes) throw new Failure("not_noted");
       if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
       return withWallet(asker, request.address, async (w) => {
         if (request.type === "link") return link(asker, w, request.message, request.linked);

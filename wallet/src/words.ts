@@ -100,6 +100,8 @@ export const T = {
   collectNotGone: "The last try brought nothing over. You can go on here, or cancel.",
   /** Asked for before, and this browser doesn't know of that. */
   noMemory: "Your node asked for this once before, and this browser doesn't remember what came of it. If you approved it then, don't approve it again.",
+  /** On an approve screen, when this browser can't put a record on the disk before it goes. */
+  noDisk: "This browser can't save a lasting note of what you approve. If it crashes right after you tap, it may not remember that this went. Then find out whether it went before you approve it again.",
   /**
    * The same money, to the same address, left before: in the last three days, or with nobody to say how it ended. On the approve screen each time
    * (`doubled` in money.ts).
@@ -228,6 +230,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: lookAgain },
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
   withdrawn: no("This was already cancelled or stopped, here or in another window of your wallet.", "If you still want to send it, start again from your node."),
+  not_noted: no("This browser couldn't save a note of this, so we stopped it before it went.", "Start it again."),
   no_reference: no("Your node didn't give this payment a reference, so nothing would stop it going twice.", "Start again from your node. If it keeps happening, call BitCorn."),
   reference_used: { what: "Your node gave this payment the reference of another one that already left your wallet.", sent: "not this", next: "Start again from your node. If it keeps happening, call BitCorn." },
 

@@ -304,10 +304,12 @@ it("asked for again: a first try only when neither this browser nor the node kno
   expect(here.askNext(REF, ROUTER, 1)).toEqual({ nth: 2, firstTry: false });
   here.isOver(REF, 2);
   here.noneSent(REF);
-  expect(here.askNext(REF, ROUTER, 2, true)).toEqual({ nth: 3, firstTry: false }); // the node says otherwise
-  here.isOver(REF, 3);
+  // The node says otherwise: this browser died, and forgot a request. That one is counted, and nothing is certain any more.
+  expect(here.askNext(REF, ROUTER, 2, true)).toEqual({ nth: 4, firstTry: false });
+  expect([here.saysNoneSent(REF), here.clearTo(REF)]).toEqual([false, 0]);
+  here.isOver(REF, 4);
   here.noneSent(REF);
-  expect(here.askNext(REF, ROUTER, 3)).toEqual({ nth: 4, firstTry: true });
+  expect(here.askNext(REF, ROUTER, 4)).toEqual({ nth: 5, firstTry: true });
   // This browser's data was cleared: from the node's list, and from a panel that still shows it.
   expect(browser().askNext(REF, ROUTER, undefined, true)).toEqual({ nth: 2, firstTry: false });
   expect(browser().askNext(REF, ROUTER, 1)).toEqual({ nth: 2, firstTry: false });

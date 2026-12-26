@@ -53,6 +53,8 @@ async function simulator(p: Page) {
   await cdp.send("WebAuthn.enable");
   return { cdp, id: await key(cdp, "internal") };
 }
+/** As a browser does it when it is told to: all that this page's site keeps here. */
+const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
 const logged = (p: Page, text: string) => p.locator("#log", { hasText: text }).waitFor();
 const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
 const problem = async (p: Page, text: string) => { const e = p.locator(".problem", { hasText: text }); await e.waitFor(); return e.innerText(); };
@@ -187,7 +189,7 @@ try {
 
     // Everything lost but the paper
     const third = await reopen(page, "#open", []);
-    await third.w.evaluate(() => localStorage.clear());
+    await clearData(third.w);
     await third.w.click("#recover");
     await shot(third.w, "14-recover");
     await third.w.click("#recover-words");
@@ -266,7 +268,7 @@ try {
     await first.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first.id });
     await touch(true);
     await tab.goto(WALLET);
-    await tab.evaluate(() => localStorage.clear());
+    await clearData(tab);
     await tab.reload();
     await title(tab, "Your BitCorn wallet");
     await shot(tab, "19-home");

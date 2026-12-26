@@ -3,10 +3,11 @@
 // where the wallet is a window, and on a phone, in one tab; some use Back and Forward there, and some lose an answer. The node page is plain HTTP at umbrel.local, and comes
 // from the web image's own server, as in real life.
 //   node checks/app.ts [chromium path] [where to put pictures]      (needs Foundry)
-//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared
+//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared, dies
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
-import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { getAddress, keccak256, stringToHex, toHex, type Address } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
@@ -61,7 +62,7 @@ const net = await serveNetwork({
   chain: (copy) => async (method, params) => { if (method === "eth_getLogs" && about(params)) throw new Error("no answer"); return copy(method, params); },
 });
 const web = buildWeb();
-const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped] = await Promise.all([
+const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed] = await Promise.all([
   serveMember(net, web, { pubkey: `02${"a1".repeat(32)}`, page: 8760, api: 8761 }),
   serveMember(net, web, { pubkey: `02${"b2".repeat(32)}`, page: 8762, api: 8763 }),
   serveMember(net, web, { pubkey: `02${"c3".repeat(32)}`, page: 8764, api: 8765 }),
@@ -74,15 +75,19 @@ const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inT
   serveMember(net, web, { pubkey: `02${"da".repeat(32)}`, page: 8788, api: 8789 }),
   serveMember(net, web, { pubkey: `02${"eb".repeat(32)}`, page: 8790, api: 8791 }),
   serveMember(net, web, { pubkey: `02${"fc".repeat(32)}`, page: 8792, api: 8793 }),
+  serveMember(net, web, { pubkey: `02${"1d".repeat(32)}`, page: 8794, api: 8795 }),
 ]);
-const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped];
+const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed];
 /** The node by a number, as its members reach it when the name doesn't work. A browser keeps separate memory for it. */
 const BY_NUMBER = "192.168.1.50";
 /** Keeps pages in memory for Back and Forward, as members' browsers do: Playwright turns that off by itself. */
-const open = (...more: string[]) => chromium.launch({
+const CHROME = {
   executablePath: process.argv[2] || `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`, ignoreDefaultArgs: ["--disable-back-forward-cache"],
-  args: [`--host-resolver-rules=MAP umbrel.local 127.0.0.1, MAP ${BY_NUMBER} 127.0.0.1, MAP * ~NOTFOUND , EXCLUDE localhost`, `--ignore-certificate-errors-spki-list=${net.tls.spki}`, ...more],
-});
+  args: [`--host-resolver-rules=MAP umbrel.local 127.0.0.1, MAP ${BY_NUMBER} 127.0.0.1, MAP * ~NOTFOUND , EXCLUDE localhost`, `--ignore-certificate-errors-spki-list=${net.tls.spki}`],
+};
+const open = (...more: string[]) => chromium.launch({ ...CHROME, args: [...CHROME.args, ...more] });
+/** One with a memory on the disk, in `dir`, that can die and be started again. */
+const onDisk = (dir: string) => ({ newContext: (o: object) => chromium.launchPersistentContext(dir, { ...CHROME, ...o }) }) as unknown as Browser;
 const browser = await open();
 /** With all its pages in one process, as when many are open or memory is short: a page brought back then sees what the pages after it did to this tab's storage. */
 const crowded = await open("--renderer-process-limit=1");
@@ -875,8 +880,8 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
 }
 
 /** Someone who has a wallet and this much in it, on their page. */
-async function withWallet(m: Member, units: bigint) {
-  const c = await visitor(m);
+async function withWallet(m: Member, units: bigint, by: Browser = browser) {
+  const c = await visitor(m, {}, by);
   const p = await c.newPage();
   await p.goto(`${m.page}/stablecoin`);
   const { w, d } = await popup(p, () => button(p, "Create my wallet").click());
@@ -894,6 +899,8 @@ async function withWallet(m: Member, units: bigint) {
   return { c, p, mine, keys };
 }
 const main = async (w: Page) => (await w.locator("main").innerText()).replace(/\s+/g, " ");
+/** As a browser does it when it is told to: all that this page's site keeps here. */
+const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
 /** The big one. */
 const figure = (p: Page) => p.locator(".hl-num").innerText();
 const said = async (p: Page) => (await text(p)).replace(/\s+/g, " ");
@@ -1319,7 +1326,7 @@ async function clearedWhileOpen(m: Member, { SELLER }: Others) {
   for (let i = 0; i < 200 && (await net.holds(SELLER)) === before; i++) await sleep(50);
   await sleep(1000);
   await one.close();
-  await two.evaluate(() => localStorage.clear());
+  await clearData(two);
   await two.click("#leave");
   const says = new Set<string>();
   // Until the page has asked how far the list goes, and again.
@@ -1330,6 +1337,48 @@ async function clearedWhileOpen(m: Member, { SELLER }: Others) {
   show("a wallet whose data was cleared while its window was open: the payment that went is never called unsent, on the page or on the node",
     (await net.holds(SELLER)) - before === 2_992_500n && !unpaid(all) && all.includes("Your wallet doesn't remember it") && state === "maybe" && (await q.locator("[data-maybe]").count()) === 1, `${state}: ${all}`);
   lost.delete(mine);
+}
+
+/**
+ * Review F, 1: the money goes, and the browser dies before the wallet has its answer. Chrome hadn't put what localStorage was told last on the disk: the wallet remembered being asked, and
+ * not that it had sent, and the page had forgotten its second request. Cancelled once before, because then the page was sure that nothing had gone.
+ */
+async function browserDies(m: Member, { SELLER }: Others) {
+  const dir = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "chrome-"));
+  try {
+    const { c, p, mine, keys } = await withWallet(m, 100_000_000n, onDisk(dir));
+    const before = await net.holds(SELLER);
+    const one = await popup(p, async () => (await fillIn(p, SELLER, "4")).click(), keys);
+    await one.w.locator("#approve:not([disabled])").waitFor();
+    await sleep(6000); // so that Chrome has put the older notes on the disk, and takes its time with the next
+    await one.w.click("#cancel");
+    await trip(p, "cancelled");
+    const two = await popup(p, () => button(p, "Try again").click(), keys);
+    await two.w.locator("#approve:not([disabled])").waitFor();
+    await sleep(6000);
+    lost.add(mine);
+    await two.w.click("#approve");
+    for (let i = 0; i < 400 && (await net.holds(SELLER)) === before; i++) await sleep(25);
+    process.kill(Number(execFileSync("pgrep", ["-o", "-f", `user-data-dir=${dir}`]).toString().trim()), "SIGKILL");
+    await sleep(1000);
+    await c.close().catch(() => {});
+    lost.delete(mine);
+
+    const again = await visitor(m, {}, onDisk(dir));
+    try {
+      const q = await again.newPage();
+      await q.goto(`${m.page}/stablecoin`);
+      const row = q.locator("[data-maybe]").first();
+      await row.waitFor(SOON);
+      const lists = await said(q);
+      const { w } = await popup(q, () => row.locator("button", { hasText: "Check in my wallet" }).click(), keys);
+      await w.locator("#approve, #close, #leave").first().waitFor(SOON);
+      const wallet = await main(w);
+      await trip(q, "sent");
+      show("the browser dies right after the money went: started again, neither page calls it unsent, and the wallet knows that it went",
+        (await net.holds(SELLER)) - before === 3_990_000n && !unpaid(lists) && wallet.includes("already sent this payment") && !(await w.locator("#approve").count()) && (await lastIs(m, "sent")), `${lists} => ${wallet}`);
+    } finally { await again.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 const run = async (name: string, flow: (m: Member, others: Others) => Promise<void>, m: Member, others: Others) => {
@@ -1352,12 +1401,14 @@ const flows: Record<string, () => Promise<void>> = {
   never: () => run("never", neverArrived, slow, { SELLER: NEW(9009), COINBASE: NEW(9010) }),
   old: () => run("old", leftForADay, idle, { SELLER: NEW(9011), COINBASE: NEW(9012) }),
   cleared: () => run("cleared", clearedWhileOpen, wiped, { SELLER: NEW(9013), COINBASE: NEW(9014) }),
+  dies: () => run("dies", browserDies, crashed, { SELLER: NEW(9015), COINBASE: NEW(9016) }),
 };
+/** By themselves: with more pages open at once the browser puts away those that "back" needs it to keep. */
+const ALONE = ["cleared", "dies"];
 const wanted = process.env.ONLY?.split(",") ?? Object.keys(flows);
 try {
-  await Promise.all(wanted.filter((name) => name !== "cleared").map((name) => flows[name]()));
-  // By itself: with more pages open at once the browser puts away those that "back" needs it to keep.
-  if (wanted.includes("cleared")) await flows.cleared();
+  await Promise.all(wanted.filter((name) => !ALONE.includes(name)).map((name) => flows[name]()));
+  for (const name of ALONE) if (wanted.includes(name)) await flows[name]();
   show("no page ever searched the network: the node does that", !askedOfNetwork.has("eth_getLogs"), JSON.stringify(Object.fromEntries(askedOfNetwork)));
 } finally {
   await browser.close();

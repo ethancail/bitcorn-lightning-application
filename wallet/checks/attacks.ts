@@ -300,7 +300,92 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
+const NO_DISK = "can't save a lasting note";
 const attacks: Record<string, (x: World) => Promise<void>> = {
+  // Review F, 1: a browser that died kept the note that a payment was asked for, and not the one that it left.
+  "disk: the record of a payment is lost with the browser": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    await x.device(p);
+    await x.makeWithWords(p);
+    x.w.blind = true;
+    await x.pay(p, x.PAY(1, { nth: 1 }));
+    for (let i = 0; i < 100 && !x.w.moved.length; i++) await sleep(50);
+    await forgetRecord(p, x.WALLET);
+    await x.fromNode(p, x.PAY(1, { nth: 2 }));
+    await p.locator("#approve, #leave, #close").first().waitFor({ timeout: 12_000 });
+    const said = await x.screen(p);
+    x.show("asked for again, the wallet knows that it may have gone, and doesn't offer it", !(await p.locator("#approve").count()) && said.includes("may have been sent"), said);
+    x.w.blind = false;
+    await x.fromNode(p, x.PAY(1, { nth: 3 }));
+    await p.locator("#approve, #leave, #close").first().waitFor({ timeout: 12_000 });
+    const later = await x.screen(p);
+    x.show("and once the network says so, that it went", !(await p.locator("#approve").count()) && later.includes("already sent") && x.w.moved.length === 1, later);
+  },
+  // The same where no record can be put on the disk: a browser without one, one that turns it down, and one that never answers.
+  "disk: a browser that can't put a record on its disk": async (x) => {
+    const c = await x.visitor();
+    const p = await c.newPage();
+    const d = await x.device(p);
+    await x.makeWithWords(p);
+    /** A page in which the disk behaves like this. `sent`: only when the record itself is written. */
+    const page = async (how: "none" | "full" | "stuck", when: "always" | "sent" = "always") => {
+      const q = await c.newPage();
+      await (await x.device(q)).put((await d.keys())[0]);
+      await q.addInitScript(([how, when]) => {
+        if (how === "none") return void Object.defineProperty(self, "indexedDB", { get() { throw new DOMException("no", "SecurityError"); } });
+        const put = IDBObjectStore.prototype.put;
+        const open = IDBFactory.prototype.open;
+        let opened = 0;
+        if (how === "full") IDBObjectStore.prototype.put = function (...x) { if (when === "always" || this.name === "sent") throw new DOMException("full", "QuotaExceededError"); return put.apply(this, x); };
+        // The first two are to read what is there, and to try whether it takes a record.
+        else IDBFactory.prototype.open = function (...x) { return when === "sent" && opened++ < 2 ? open.apply(this, x) : (new EventTarget() as IDBOpenDBRequest); };
+      }, [how, when] as const);
+      return q;
+    };
+    let n = 1;
+    for (const how of ["none", "full", "stuck"] as const) {
+      const [q, went] = [await page(how), x.w.moved.length];
+      await x.fromNode(q, x.PAY(n, { nth: 1 }));
+      await x.title(q, "Approve this payment");
+      const said = await x.screen(q);
+      await q.click("#cancel");
+      await q.waitForURL(`${x.NODE}/stablecoin`);
+      await x.fromNode(q, x.PAY(n++, { nth: 2 }));
+      await x.title(q, "Approve this payment");
+      const again = await x.screen(q);
+      await q.click("#approve");
+      await q.waitForURL(`${x.NODE}/stablecoin`);
+      x.show(`${how}: the member is told before they approve, asked again it says that it can't know, and it can be paid`, said.includes(NO_DISK) && again.includes("doesn't remember what came of it") && !again.includes("hasn't gone") && x.w.moved.length === went + 1, `${said} => ${again}`);
+    }
+    for (const how of ["full", "stuck"] as const) {
+      const [q, went] = [await page(how, "sent"), x.w.moved.length];
+      await x.fromNode(q, x.PAY(n++, { nth: 1 }));
+      await x.title(q, "Approve this payment");
+      const said = await x.screen(q);
+      await q.click("#approve");
+      await q.locator("#close").waitFor({ timeout: 15_000 });
+      const stopped = await x.screen(q);
+      await q.click("#close");
+      await q.waitForURL(`${x.NODE}/stablecoin`);
+      await sleep(300);
+      x.show(`${how}, and only when the payment is about to go: it is stopped, and the node hears that nothing was sent`, !said.includes(NO_DISK) && stopped.includes("couldn't save a note") && stopped.includes("Nothing was sent") && (await x.nodeLog(q)).endsWith("failed not_noted") && x.w.moved.length === went, `${stopped} => ${await x.nodeLog(q)}`);
+    }
+    // On its own, with no node: stopped the same way, and it can go right there once the member has been told.
+    const q = await page("full", "sent");
+    await q.goto(x.WALLET);
+    await q.click("#send-out");
+    await q.fill("#send-to", BOB);
+    await q.fill("#send-amount", "1");
+    await q.click("#review");
+    await q.click("#earlier-next", { timeout: 1500 }).catch(() => {});
+    await q.click("#approve");
+    await q.click("#retry");
+    await q.locator("#approve").waitFor();
+    const [told, before] = [await x.screen(q), x.w.moved.length];
+    await q.click("#approve");
+    await x.title(q, "Sent");
+    x.show("money moved out from the wallet's own page: stopped, told, and then it goes", told.includes(NO_DISK) && x.w.moved.length === before + 1, told);
+  },
   // Review B of the simple wallet: "check it with them, by phone", and after 90 seconds the address was gone.
   "r7 a long call about the address": async (x) => {
     const p = await (await x.visitor()).newPage();
@@ -899,8 +984,23 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
   },
 };
 
+/** What localStorage loses when a browser dies: the record of what just left, and not the older note that it was asked for. */
+const forgetRecord = async (p: Page, wallet: string) => {
+  if (!p.url().startsWith(wallet)) await p.goto(`${wallet}/wallet.css`);
+  await p.evaluate(() => localStorage.removeItem("bitcorn-wallet-sent"));
+};
+
 /** What only Safari's engine does: its reload button posts the request again. */
 const inSafari: typeof attacks = {
+  "disk safari the record of a payment is lost, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    x.w.blind = true;
+    await s.ask(x.PAY(5, { nth: 1 }));
+    await s.approve();
+    await forgetRecord(s.p, x.WALLET);
+    const { said, asks } = await s.reload();
+    x.show("not asked again, and told that it may have been sent", !asks && said.includes("may have been sent") && x.w.moved.length === 1, said);
+  },
   "r3 safari a send that went, then the page is loaded again": async (x) => {
     const s = await x.safari();
     const what = x.PAY(0, { type: "send", amount: "49000000", tradeRef: undefined });
