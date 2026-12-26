@@ -4,7 +4,8 @@
 // went; two payments sharing a reference, or a second try getting a new one; a try
 // that surely didn't go wiping out an earlier one that may have; and a node that is
 // behind taken for one that has caught up, or the other way round; and a payment
-// from a wallet that isn't linked now taken for one that didn't go.
+// from a wallet that isn't linked now, or one the node's list lacks for good, taken
+// for one that didn't go.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
@@ -21,7 +22,7 @@ const WALLET = "0x" + "11".repeat(20);
 /** The wallet is asked; `end` undefined: the page never hears how it ended. */
 function attempt(p = PAY, end?: TryEnd) {
   const ref = refFor(ME, p);
-  const id = tryAsked(ME, ref, p, WALLET);
+  const id = tryAsked(ME, ref, p, WALLET, 5);
   if (end) tryEnded(ME, id, end);
   stoppedWaiting();
   return ref;
@@ -34,12 +35,13 @@ const cursor = (over: Partial<SyncCursorResponse> = {}): SyncCursorResponse => {
 };
 /** Base, by the ages of the node's last block and of the newest one. */
 const blocks = (nodes: number, newest = 0) => ({
-  blockTime: async (block?: number) => Date.now() - (block === undefined ? newest : nodes),
+  block: async (number?: number) => ({ number: number ?? 100, time: Date.now() - (number === undefined ? newest : nodes) }),
 });
 /** A node whose list has `listed`, newest first, `size` rows to a page. */
 const node = (listed: string[], over: Partial<SyncCursorResponse> = {}, size = 50): EarlierReads => ({
   cursor: async () => cursor(over),
   ...blocks(33_000),
+  payer: async () => ({ count: 5, hasCode: false }),
   page: async (before = Infinity) => {
     const rows = listed.map((trade_ref, i) => ({
       trade_ref, tx_hash: `0x${i}`, log_index: 0, block_number: 1000 - i, direction: "sent", discovered_at: Date.now(),
@@ -189,7 +191,7 @@ it("how far the node has read goes by the time of its last block, not by its wor
     ["it says it is current, and read only a part", blocks(40 * MIN)],
     ["the page's Base node stands still too", blocks(40 * MIN, 40 * MIN)],
     ["the node's clock is slow", blocks(40 * MIN), { last_synced_at: Date.now() - 39 * MIN }],
-    ["the block's time can't be read", { blockTime: (b) => (b === undefined ? blocks(0).blockTime() : Promise.reject(new Error("down"))) }],
+    ["the block's time can't be read", { block: (b) => (b === undefined ? blocks(0).block() : Promise.reject(new Error("down"))) }],
     ["the block is from the future", blocks(-10 * MIN)],
   ] as [string, Partial<EarlierReads>, object?][]) {
     expect(await check(reads, over), why).toEqual({ kind: "node_behind" });
@@ -227,6 +229,22 @@ it("a try from a wallet that isn't linked now is held until the member says no, 
     saidNo(ME, ref);
     expect(await check(NEW)).toBeNull();
   }
+});
+
+// Catches a second payment when the node's list lacks the first for good.
+it("a payment that isn't in the list is sent again only when the wallet has sent nothing since, or on the member's word", async () => {
+  const ref = attempt(PAY, "unclear");
+  later(30 * MIN);
+  const check = (payer: EarlierReads["payer"]) => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), { ...node([]), payer });
+  expect(await check(async () => ({ count: 5, hasCode: false }))).toBeNull();
+  const unproven: EarlierReads["payer"][] = [
+    async () => ({ count: 6, hasCode: false }),
+    async () => ({ count: 5, hasCode: true }), // somebody else can send for it
+    () => Promise.reject(new Error("down")),
+  ];
+  for (const payer of unproven) expect(await check(payer)).toEqual({ kind: "ask" });
+  saidNo(ME, ref);
+  expect(await check(unproven[0])).toBeNull();
 });
 
 // Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.

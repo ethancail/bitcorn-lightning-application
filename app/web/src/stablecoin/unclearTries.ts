@@ -67,6 +67,8 @@ export interface UnclearTry {
   /** The wallet that was asked. The list has only the linked wallet's payments. Missing
    *  on an entry from before this was kept: then the list proves nothing. */
   from?: string;
+  /** How many transactions that wallet had sent just before it was asked. */
+  count?: number;
   asked_at: number;
   /** When the wallet answered. Without an answer it can still go at any time. */
   ended_at?: number;
@@ -120,7 +122,7 @@ export function refFor(memberPubkey: string, p: Payment): Hex {
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id. */
-export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: string): string {
+export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: string, count?: number): string {
   const id = newTradeRef();
   waitingOn = id;
   live.add(id);
@@ -133,6 +135,7 @@ export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: str
       units: p.amountUnits.toString(),
       note: p.note.trim(),
       from: wallet.toLowerCase(),
+      count,
       asked_at: Date.now(),
     },
   ]);
@@ -272,8 +275,11 @@ export function holdOn(tries: UnclearTry[], wallet: string, look: number | null,
 /** The node and Base, as checkEarlier reads them. */
 export interface EarlierReads {
   cursor: () => Promise<SyncCursorResponse>;
-  /** When this block on Base was made, in ms; without a number, the newest one. */
-  blockTime: (block?: number) => Promise<number>;
+  /** This block on Base, and when it was made, in ms; without a number, the newest one. */
+  block: (number?: number) => Promise<{ number: number; time: number }>;
+  /** The linked wallet as of that block: how many transactions it had sent, and whether
+   *  it has code, as a contract does and an upgraded account (EIP-7702). */
+  payer: (block: number) => Promise<{ count: number; hasCode: boolean }>;
   /** The member's list, newest first. */
   page: (beforeBlock?: number) => Promise<SettlementsResponse>;
 }
@@ -283,18 +289,35 @@ export interface EarlierReads {
  *  The block's age is counted from the node's clock or from the newest block,
  *  whichever is later, so neither a slow clock nor a page's Base node that stands
  *  still makes it look newer. This browser's clock isn't used for it. Two reads of
- *  Base. Null when one fails or the times make no sense: it can't be told then. */
-async function lookOf(reads: EarlierReads): Promise<number | null> {
+ *  Base. Null when one fails or the times make no sense: it can't be told then.
+ *  `block`: the newer of the two. */
+async function lookOf(reads: EarlierReads): Promise<{ look: number; block: number } | null> {
   const readAt = Date.now();
   const cursor = await reads.cursor();
-  const [made, newest] = await Promise.all([
-    reads.blockTime(cursor.last_synced_block_number),
-    reads.blockTime(),
-  ]).catch(() => [NaN, NaN]);
+  const read = await Promise.all([reads.block(cursor.last_synced_block_number), reads.block()]).catch(() => null);
+  if (read === null) return null;
+  const [last, newest] = read;
   const nodeNow = cursor.last_synced_at + cursor.staleness_seconds * 1000;
-  const age = Math.max(nodeNow, newest) - made;
+  const age = Math.max(nodeNow, newest.time) - last.time;
   if (!(age >= 0)) return null; // also when a time is missing (NaN)
-  return Math.min(lastLook(cursor, readAt), readAt - Math.max(0, age - BLOCK_AGE_MS));
+  return {
+    look: Math.min(lastLook(cursor, readAt), readAt - Math.max(0, age - BLOCK_AGE_MS)),
+    block: Math.max(last.number, newest.number),
+  };
+}
+
+/**
+ * Whether these tries surely sent nothing, up to that block. The list isn't proof
+ * enough: the node reads each block once, so a payment can be missing from it for
+ * good (the search was answered by a Base node that lagged, or the chain dropped
+ * its newest blocks). settle() takes the money of whoever calls it, and an account
+ * without code calls only by a transaction of its own, which counts. An upgrade to
+ * a smart account counts too. So the same count, and no code, is proof. With code,
+ * somebody else can send for it; with a higher count, it did something, maybe this.
+ */
+async function sentNothing(tries: readonly UnclearTry[], block: number, reads: EarlierReads): Promise<boolean> {
+  const payer = await reads.payer(block).catch(() => null);
+  return payer !== null && !payer.hasCode && tries.every((t) => t.count === payer.count);
 }
 
 /** The references sent since a day before `since` (the node has another clock).
@@ -339,7 +362,11 @@ export async function checkEarlier(
     const look = await lookOf(reads);
     const { refs, all } = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
     forgetListed(memberPubkey, refs);
-    return tries.some((t) => refs.includes(t.ref)) ? { kind: "went" } : held(all ? look : null);
+    if (tries.some((t) => refs.includes(t.ref))) return { kind: "went" };
+    const hold = held(look !== null && all ? look.look : null);
+    const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at);
+    if (hold !== null || look === null || open.length === 0) return hold;
+    return (await sentNothing(open, look.block, reads)) ? null : { kind: "ask" };
   } catch {
     // The node doesn't answer. An entry that is gone may have been found in the
     // list, or answered with a no in another tab: the page says to look.

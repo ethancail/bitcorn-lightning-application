@@ -118,8 +118,9 @@ export interface SettleCalls {
   /** The node's sanctions check of the recipient and the member's own wallet. */
   screen: () => Promise<ScreenResponse>;
   /** An earlier try for this same payment, read afresh: it is in the member's
-   *  list, or it may have gone and can't be ruled out yet. Null: neither. */
-  checkEarlier: () => Promise<{ kind: "went" } | Hold | null>;
+   *  list, or it may have gone and can't be ruled out yet. Null: neither.
+   *  `last`: the wallet is asked for the payment right after this. */
+  checkEarlier: (last: boolean) => Promise<{ kind: "went" } | Hold | null>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
   /** Put the wallet on the settlement chain; call `onSwitching` just before
@@ -363,8 +364,8 @@ async function runOnce(
   }
 
   /** Rule 0d. */
-  async function stopForEarlier(note = ""): Promise<SettleOutcome | null> {
-    const earlier = await wait(calls.checkEarlier(), "check", false);
+  async function stopForEarlier(last: boolean, note = ""): Promise<SettleOutcome | null> {
+    const earlier = await wait(calls.checkEarlier(last), "check", false);
     if (earlier === null) return null;
     if (earlier.kind !== "went") return { kind: "held", hold: earlier };
     return {
@@ -374,7 +375,7 @@ async function runOnce(
         `history below yet, it will be in a few seconds.${note}`,
     };
   }
-  const stopped = await stopForEarlier();
+  const stopped = await stopForEarlier(false);
   if (stopped) return stopped;
 
   // 1. Funds, before any wallet prompt.
@@ -431,7 +432,7 @@ async function runOnce(
     }
 
     calls.onProgress({ kind: "checking" });
-    const stopped = await stopForEarlier();
+    const stopped = await stopForEarlier(true);
     if (stopped) return stopped;
     calls.onProgress({ kind: "paying", sent: false });
     calls.onPaymentAsked();
@@ -543,6 +544,7 @@ async function runOnce(
   // The wallet's answer is recorded however it arrives: in time, or after the
   // page stopped waiting. Until it arrives, the prompt counts as open.
   const stoppedLate = await stopForEarlier(
+    true,
     approvedNow ? " Your approval stays in place for the next payment." : "",
   );
   if (stoppedLate) return stoppedLate;

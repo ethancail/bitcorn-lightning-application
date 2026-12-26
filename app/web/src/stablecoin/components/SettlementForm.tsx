@@ -341,6 +341,7 @@ export default function SettlementForm({
       const tradeRef = refFor(memberPubkey, payment);
       const keptTries = triesOf(memberPubkey, payment);
       let tryId = "";
+      let count: number | undefined;
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -375,13 +376,25 @@ export default function SettlementForm({
                 sender_address: wallet,
                 amount_units: amountUnits.toString(),
               }),
-            checkEarlier: () =>
-              checkEarlier(memberPubkey, payment, wallet, keptTries, {
+            checkEarlier: async (last) => {
+              // Read before the wallet is asked, and kept with the try (unclearTries.ts sentNothing).
+              const counted = last ? client.getTransactionCount({ address: wallet }).catch(() => undefined) : undefined;
+              const earlier = await checkEarlier(memberPubkey, payment, wallet, keptTries, {
                 cursor: stablecoinApi.getSyncCursor,
-                blockTime: async (n) =>
-                  Number((await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) })).timestamp) * 1000,
+                block: async (n) => {
+                  const b = await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) });
+                  return { number: Number(b.number), time: Number(b.timestamp) * 1000 };
+                },
+                payer: async (n) => {
+                  const at = { address: wallet, blockNumber: BigInt(n) };
+                  const [sent, code] = await Promise.all([client.getTransactionCount(at), client.getCode(at)]);
+                  return { count: sent, hasCode: code !== undefined };
+                },
                 page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
-              }),
+              });
+              count = await counted;
+              return earlier;
+            },
             readUsdcBalance: async () =>
               (await client.readContract({
                 address: usdc,
@@ -485,7 +498,7 @@ export default function SettlementForm({
                 status: "submitted",
               }),
             onPaymentAsked: () => {
-              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet);
+              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count);
             },
             onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
             onProgress: (progress) => {

@@ -23,7 +23,9 @@ vi.mock("wagmi", () => {
     readContract: async (a: { functionName: string }) => (a.functionName === "balanceOf" ? 10n ** 12n : w.allowance),
     getBalance: async () => 1n,
     estimateContractGas: async () => 90_000n,
-    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
+    getTransactionCount: async () => 7,
+    getCode: async () => undefined,
+    getBlock: async () => ({ number: 100n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
     waitForTransactionReceipt: async () => ({ status: "success" }),
   };
   return {
