@@ -485,7 +485,13 @@ export default function RefillChannel() {
 
   // ─── Insufficient on-chain helper ─────────────────────────────────────
   // The same rule's floor: below it, not even the minimum top-up fits.
-  const insufficientOnchain = availableNow != null && minR != null && availableNow < minR;
+  const nothingFits = availableNow != null && minR != null && availableNow < minR;
+  // available_now_sats is under the daily limit too. When the wallet covers the
+  // floor, only the daily limit is short, and a deposit wouldn't help.
+  const dailyLimitShort =
+    nothingFits && limits != null && limits.loop_in.daily_remaining_sats < minR! &&
+    onchainBalance != null && onchainFloor != null && onchainBalance >= onchainFloor;
+  const insufficientOnchain = nothingFits && !dailyLimitShort;
   // R41(1): the hub channel is down, so the server can't land a top-up in it.
   const connectionDown = hubActive === false;
 
@@ -651,10 +657,23 @@ export default function RefillChannel() {
               </div>
             )}
 
+            {dailyLimitShort && (
+              <div className="alert warning" style={{ marginBottom: 0 }}>
+                <span className="alert-icon">!</span>
+                <div className="alert-body">
+                  <div className="alert-msg">
+                    You've topped up as much as the daily limit allows. It frees up over the next 24 hours.
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Drive-mode P3 (R11(6)): Top Up's two option cards. A card only
                 pre-fills the amount below; the quote and its confirmation are
-                unchanged. None while the connection is down (R41(1)). */}
-            {!connectionDown && options && (
+                unchanged. None while the connection is down (R41(1)), nor while
+                only the daily limit is short: the server's cards then ask for a
+                deposit. */}
+            {!connectionDown && !dailyLimitShort && options && (
               <OptionCards
                 options={options}
                 usd={rateInfo?.state === "none" ? null : usdRate}
@@ -783,7 +802,7 @@ export default function RefillChannel() {
               className="btn btn-primary"
               style={{ width: "100%" }}
               onClick={handleGetQuote}
-              disabled={stage === "quoting" || connectionDown || insufficientOnchain || overCapacity || minR == null || amount < minR}
+              disabled={stage === "quoting" || connectionDown || nothingFits || overCapacity || minR == null || amount < minR}
             >
               {stage === "quoting" ? "Getting quote..." : "Get Quote"}
             </button>
