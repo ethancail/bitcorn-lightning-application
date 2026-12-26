@@ -3,7 +3,8 @@
 // because only the newest blocks were searched, however long ago it was asked for,
 // or because the network makes blocks faster than it did;
 // a node of the network's that is behind taken at its word that it isn't there; and
-// a search that never ends, because a phone loads the page anew on each trip.
+// a search that never ends, or that a phone, which loads the page anew on each trip,
+// starts again each time.
 
 import { expect, it, vi } from "vitest";
 import { askedHere } from "./askedHere";
@@ -19,82 +20,120 @@ it("every reference is new, and none is the empty one", () => {
 });
 
 const NOW = 1_900_000_000_000;
-/** `every`: seconds between blocks. Base had 2, and has 0.2 since the autumn of 2026. */
-const chain = (at: bigint, every = 2) => {
-  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => (at >= fromBlock && at <= toBlock ? [{ transactionHash: TX }] : []));
-  return { getLogs, client: {
-    getBlockNumber: async () => 100_000n, getLogs,
-    getBlock: async ({ blockNumber: n }: { blockNumber: bigint }) => ({ timestamp: BigInt(Math.floor(NOW / 1000 - Number(100_000n - n) * every)) }),
-  } as never };
+const TIP = 500_000_000n;
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+/** The network at `every` seconds a block (Base had 2, and has 0.2 since the autumn of 2026), with a payment at the time `at`. It can be moved on. */
+const chain = ({ every = 0.2, at = null as number | null } = {}) => {
+  const c = { now: NOW, tip: TIP, blocks: 0 };
+  const paid = at === null ? -1n : TIP - BigInt(Math.round((NOW - at) / 1000 / every));
+  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => (paid >= fromBlock && paid <= toBlock ? [{ transactionHash: TX }] : []));
+  const getBlock = async ({ blockNumber: n = c.tip }: { blockNumber?: bigint } = {}) => { c.blocks++; return { number: n, timestamp: BigInt(Math.floor(c.now / 1000 - Number(c.tip - n) * every)) }; };
+  return { c, getLogs, client: { getLogs, getBlock } as never, later: (ms: number) => { c.now += ms; c.tip += BigInt(Math.round(ms / 1000 / every)); }, calls: () => getLogs.mock.calls.length + c.blocks };
 };
+const at = (ago: number) => ({ from: NOW - ago, to: NOW - ago });
+const looker = (client: never, tradeRef = A as `0x${string}`, searched: Searched = new Map()) => ({
+  searched, look: (...asked: { from: number; to: number }[]) => findPayment(client, { router: A, wallet: A, tradeRef, asked }, searched),
+});
+/** Look after look, as the page does, until it is found or there is nothing left to look at. */
+async function toTheEnd({ searched, look }: ReturnType<typeof looker>, ...asked: { from: number; to: number }[]) {
+  let looks = 1;
+  let found = await look(...asked);
+  for (; !found && ![...searched.values()][0].whole && looks < 100; looks++) found = await look(...asked);
+  return { found, looks };
+}
 
-it.each([2, 0.2, 0.05])("with a block every %s seconds, a payment of some minutes ago is found", async (every) => {
-  for (const minutes of [1, 9, 25, 80]) {
-    const { client } = chain(100_000n - BigInt(Math.round((minutes * 60) / every)), every);
-    const searched: Searched = new Map();
-    const look = () => findPayment(client, { router: A, wallet: A, tradeRef: A, askedAt: NOW - (minutes * 60 + 20) * 1000 }, searched);
-    let found = await look();
-    for (let i = 0; !found && !searched.get(A)!.whole && i < 50; i++) found = await look();
-    expect(found, `${minutes} minutes ago`).toBe(TX);
+it.each([2, 0.2, 0.05])("with a block every %s seconds, a payment is found, whenever it was, an hour after it was asked for too", async (every) => {
+  for (const ago of [MINUTE, 9 * MINUTE, 80 * MINUTE, DAY, 31 * DAY]) for (const waited of [20_000, 60 * MINUTE]) {
+    if (waited >= ago) continue;
+    const { client } = chain({ every, at: NOW - ago + waited });
+    expect((await toTheEnd(looker(client), at(ago))).found, `${ago / MINUTE} minutes ago, ${waited} ms later`).toBe(TX);
   }
 });
 
-it("searches from when it was asked, 200 blocks at a time, for this wallet and this reference only", async () => {
+it("a clock ten minutes wrong, either way, doesn't hide it", async () => {
+  for (const wrong of [-9.5 * MINUTE, 9.5 * MINUTE]) {
+    const { client } = chain({ at: NOW - 3 * 60 * MINUTE });
+    expect((await toTheEnd(looker(client), at(3 * 60 * MINUTE - wrong))).found).toBe(TX);
+  }
+});
+
+it("searches 200 blocks at a time, for this wallet and this reference only, and a recent payment first", async () => {
   const tradeRef = newTradeRef();
-  const { client, getLogs } = chain(100_000n - 700n); // about 23 minutes ago
-  const now = NOW;
-  const ask = (askedAt: number) => findPayment(client, { router: A, wallet: A, tradeRef, askedAt });
-  expect(await ask(now - 1_400_000)).toBe(TX);
+  const { client, getLogs } = chain({ at: NOW - 40_000 });
+  expect(await looker(client, tradeRef).look(at(MINUTE), at(5 * DAY))).toBe(TX);
+  expect(getLogs.mock.calls.length).toBeLessThanOrEqual(4);
   for (const [q] of getLogs.mock.calls as unknown as [{ fromBlock: bigint; toBlock: bigint; args: unknown }][]) {
     expect(q.toBlock - q.fromBlock).toBeLessThan(200n);
     expect(q.args).toEqual({ sender: A, tradeRef });
   }
-  expect(await ask(now)).toBeNull(); // asked just now: a payment from before isn't it
 });
 
-it("looks that follow each other cover all of it, a day back, and start again when it turns out to have been asked for earlier", async () => {
-  const tradeRef = newTradeRef();
-  const now = NOW;
-  const day = 86_400_000;
-  const looks = async (at: bigint, askedAt: number[]) => {
-    const { client, getLogs } = chain(at);
-    const searched: Searched = new Map();
-    for (const [i, from] of askedAt.entries()) {
-      getLogs.mockClear();
-      if (await findPayment(client, { router: A, wallet: A, tradeRef, askedAt: from }, searched)) return i;
-      if (from === now - day && i < 5) expect(searched.get(tradeRef)!.whole).toBe(false); // so nobody takes it for "not there"
-      expect(getLogs.mock.calls.length).toBeLessThanOrEqual(20);
+// catches: a search that costs more the older a payment is, without end (review C, 3)
+it("one that never went is searched for to an end, and a month costs no more than an hour or two", async () => {
+  for (const ago of [2 * 60 * MINUTE, DAY, 31 * DAY]) {
+    const { client, getLogs, calls } = chain();
+    const l = looker(client);
+    let last = 0;
+    for (let i = 0; i < 100 && !l.searched.get(A)?.over; i++) {
+      expect(await l.look(at(ago))).toBeNull();
+      expect(getLogs.mock.calls.length - last).toBeLessThanOrEqual(24);
+      last = getLogs.mock.calls.length;
     }
-    return null;
-  };
-  expect(await looks(100_000n - 20_000n, Array(12).fill(now - day))).not.toBeNull();
-  const none = new Map() as Searched;
-  await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, none);
-  expect(none.get(tradeRef)!.whole).toBe(true);
-  // The newest blocks, which a node may not have had yet, are looked at each time.
-  const searched: Searched = new Map();
-  const look = (at: bigint) => findPayment(chain(at).client, { router: A, wallet: A, tradeRef, askedAt: now }, searched);
-  expect([await look(-1n), await look(100_000n - 5n)]).toEqual([null, TX]);
-  expect(await looks(100_000n - 20_000n, [now, now, ...Array(12).fill(now - day)])).not.toBeNull();
-  // This node is behind the one asked before: it can't be read for this, and nothing is taken for searched.
-  const ahead: Searched = new Map([[tradeRef, { since: now, next: 100_500n, whole: false }]]);
-  await expect(findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now }, ahead)).rejects.toThrow();
-  expect(ahead.get(tradeRef)).toEqual({ since: now, next: 100_500n, whole: false });
+    expect(l.searched.get(A)!.over).toBe(true);
+    expect(calls()).toBeLessThan(200);
+  }
 });
 
-it("a page loaded anew goes on where the last one stopped", async () => {
+it("'not there' is only said of all of it; and while it can still leave, the search isn't over, and the newest blocks are looked at each time", async () => {
+  const day = looker(chain().client);
+  await day.look(at(DAY));
+  expect(day.searched.get(A)).toMatchObject({ whole: false, over: false });
+  const t = chain({ at: NOW - 1_000 }); // in a block that the node asked first doesn't have yet
+  const l = looker(t.client);
+  t.getLogs.mockResolvedValue([]);
+  await toTheEnd(l, at(5 * MINUTE));
+  expect(l.searched.get(A)).toMatchObject({ whole: true, over: false });
+  t.getLogs.mockReset();
+  t.getLogs.mockImplementation(async ({ toBlock }) => (toBlock >= TIP - 5n ? [{ transactionHash: TX }] : []));
+  expect(await l.look(at(5 * MINUTE))).toBe(TX);
+});
+
+it("asked for again long after, that time is searched as well, and what was searched isn't searched again", async () => {
+  const t = chain({ at: NOW - 30_000 });
+  const l = looker(t.client);
+  const [first, again] = [at(31 * DAY), at(MINUTE)];
+  while (!l.searched.get(A)?.over) await l.look(first);
+  const before = t.getLogs.mock.calls.length;
+  expect(await l.look(first, again)).toBe(TX);
+  expect(t.getLogs.mock.calls.length - before).toBeLessThanOrEqual(4);
+});
+
+it("a node of the network's that is behind can't say that it isn't there, and nothing is taken for searched", async () => {
+  const t = chain();
+  const l = looker(t.client);
+  await toTheEnd(l, at(5 * MINUTE));
+  const was = l.searched.get(A)!.parts[0].next;
+  t.c.tip -= 5_000n;
+  await expect(l.look(at(5 * MINUTE))).rejects.toThrow();
+  expect(l.searched.get(A)!.parts[0].next).toBe(was);
+});
+
+it("a page loaded anew goes on where the last one stopped, for a payment from another browser too, and when nothing can be kept it still looks", async () => {
   const kept = new Map<string, string>();
-  const tradeRef = newTradeRef();
-  const page = () => askedHere(() => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }) as unknown as Storage);
-  page().askAnew(tradeRef);
-  const now = NOW;
+  const page = (full = false) => askedHere(() => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error("full"); kept.set(k, v); } }) as unknown as Storage);
+  const { client, getLogs } = chain();
   let pages = 0;
-  for (let whole = false; !whole && pages < 20; pages++) {
-    const [here, searched] = [page(), new Map() as Searched];
-    here.searchFrom(tradeRef, searched);
-    await findPayment(chain(0n).client, { router: A, wallet: A, tradeRef, askedAt: now - 86_400_000 }, searched);
-    here.searchedTo(tradeRef, searched);
-    whole = searched.get(tradeRef)!.whole;
+  for (let over = false; !over && pages < 50; pages++) {
+    const l = looker(client);
+    page().searchFrom(A, l.searched);
+    await l.look(at(DAY));
+    page(true).searchedTo(A, l.searched);
+    page().searchedTo(A, l.searched);
+    over = l.searched.get(A)!.over;
   }
-  expect(pages).toBeLessThan(15); // a day back, some two hours at a time
+  expect(getLogs.mock.calls.length).toBeLessThan(150);
+  const again: Searched = new Map();
+  page().searchFrom(A, again);
+  expect(again.get(A)!.over).toBe(true);
 });

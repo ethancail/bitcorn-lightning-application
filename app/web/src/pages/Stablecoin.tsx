@@ -50,7 +50,8 @@ import WalletHome from "../stablecoin/components/WalletHome";
 import WalletTripPanel from "../stablecoin/components/WalletTripPanel";
 import { basescanTxUrl, formatUsdcGrouped, groupThousands } from "../stablecoin/contract";
 import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments";
-import { askAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
+import type { Move } from "../stablecoin/moves";
+import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
 import { useNames } from "../stablecoin/useNames";
 import { usePayments, type Payments } from "../stablecoin/usePayments";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
@@ -224,6 +225,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   }, [taskKind]);
 
   const onAskWallet = bitcorn && !offline ? (p: AskedPayment) => { bitcorn.start(askAgain(p)); } : undefined;
+  const onAskMove = bitcorn && !offline ? (m: Move) => { bitcorn.start(moveAgain(m)); } : undefined;
+  const inDoubt = bitcorn ? bitcorn.maybe.length + bitcorn.movesInDoubt.length : 0;
   const close = () => setTask(null);
   const addUsdc = () => setTask({ kind: "add" });
   const sendTo = (to: string | null) => {
@@ -304,7 +307,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
         </section>
       )}
 
-      {bitcorn && trip && <WalletTripPanel wallet={bitcorn} trip={trip} contractState={contractState} linkedAddress={walletAddress} names={names} />}
+      {bitcorn && trip && <WalletTripPanel wallet={bitcorn} trip={trip} linkedAddress={walletAddress} names={names} />}
 
       {openTask && walletAddress && memberPubkey ? (
         <section className="panel ops">
@@ -362,13 +365,14 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 onPayAgain={canAct && !offline ? sendTo : undefined}
                 bitcorn={bitcorn}
                 onAskWallet={onAskWallet}
+                onAskMove={onAskMove}
                 linkedAddress={walletAddress}
               />
             )
           )}
           {/* No wallet is linked, or a new one: a payment from the one before that may have been sent isn't settled by that. */}
-          {startStep !== null && bitcorn && bitcorn.maybe.length > 0 && (
-            <PaymentsList payments={payments} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} linkedAddress={walletAddress} />
+          {startStep !== null && bitcorn && inDoubt > 0 && (
+            <PaymentsList payments={payments} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} />
           )}
           {startStep === "link" && (
             <p className="quiet">This is optional. Lightning payments and your membership work without it.</p>

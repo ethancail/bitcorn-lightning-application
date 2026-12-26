@@ -238,6 +238,7 @@
     ],
     "app/web/src/bitcorn-wallet/copy.test.ts": [
       "wallet/client/node-client.ts",
+      "wallet/server/limits.ts",
       "wallet/src/conversation.ts",
       "wallet/src/names.ts",
       "wallet/src/origin.ts",

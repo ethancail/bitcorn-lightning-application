@@ -1,7 +1,7 @@
 // guards: money, trust
 // catches: a payment that may have left, or that another tab or window can still
 // send, being called unsent, on this page or on the node; "nothing has left yet"
-// said of one that may have, or that the node lists; a certain no that settles nothing; a second request
+// said of one that may have, or that the node lists; a move the page's own list says went, asked about; a certain no that settles nothing; a second request
 // taking the place of one still open; and a linked wallet replaced without its
 // member being asked about that very one.
 
@@ -35,7 +35,7 @@ function setup({ onChain = null as `0x${string}` | null, linked = null as `0x${s
   const trips = createTrips(d);
   /** What the page says now. */
   const says = () => { const t = shown.at(-1)!; return stillTrue(t, { noneSent: here.saysNoneSent(REF), newest: here.isNewest(REF, (t.ask as PayAsk).nth!) }).state; };
-  return { d, trips, here, pay, ask, says, states: () => shown.map((t) => t.state), settle: () => new Promise((r) => setTimeout(r, 5)) };
+  return { d, trips, here, pay, ask, says, shown, states: () => shown.map((t) => t.state), settle: () => new Promise((r) => setTimeout(r, 5)) };
 }
 
 describe("a payment nobody has said the end of", () => {
@@ -96,7 +96,7 @@ describe("money moved out, or brought in: only the wallet's answer for that very
     const t = setup({ onChain });
     const trips = createTrips({ ...t.d, moves });
     const start = (ask: MoveAsk) => { const nth = moves.asked(ask as Parameters<typeof moves.asked>[0]); trips.start({ ...ask, nth }, nth === 1); };
-    return { t, trips, moves, start, doubts: () => moves.all().filter((m) => m.state === "maybe").map((m) => m.id), state: () => t.states().at(-1) };
+    return { t, trips, moves, start, doubts: () => moves.all().filter((m) => m.state === "maybe").map((m) => m.id), state: () => t.states().at(-1), shown: () => t.shown.at(-1)! };
   };
 
   it.each([SEND, COLLECT])("one in doubt stays so, whatever is said of the next one like it", (ask) => {
@@ -129,15 +129,25 @@ describe("money moved out, or brought in: only the wallet's answer for that very
     expect([b.state(), b.doubts()]).toEqual(["cancelled", []]);
   });
 
-  it("nor does the no of a wallet that doesn't remember the first try", () => {
-    const { trips, start, doubts, state } = page(storage());
+  it("nor does the no of a wallet that doesn't remember the first try; and the page knows then that the wallet can't tell", () => {
+    const { t, trips, start, doubts, state, shown, moves } = page(storage());
     start(SEND);
     trips.onSilence(SEND, true);
     for (const no of [{ type: "cancelled", noMemory: true }, { type: "failed", code: "x", noMemory: true }] as const) {
       start(SEND);
       trips.onAnswer(no, SEND);
-      expect([state(), doubts()]).toEqual(["unknown", ["s1"]]);
+      expect([state(), doubts(), t.d.find.mock.calls.length]).toEqual(["unknown", ["s1"], 0]);
+      expect([shown().forgotten, moves.all()[0].forgotten]).toEqual([true, true]);
     }
+  });
+
+  it("one that its own list says went is said to have gone, to a page that Back brought from memory too", () => {
+    const store = storage();
+    const [before, after] = [page(store), page(store)];
+    before.start(SEND);
+    after.trips.onAnswer({ type: "sent", txHash: TX, userOpHash: TX }, SEND);
+    before.trips.onSilence(SEND, true);
+    expect(before.shown()).toEqual({ ask: SEND, state: "sent", txHash: TX });
   });
 
   it("a doubt is never dropped to make room", () => {
@@ -219,6 +229,12 @@ describe("another request for the same payment was made, in whatever tab", () =>
       expect(t.says()).toBe("cancelled");
     }
   });
+});
+
+it("one the wallet never got is unsent at once, without a word of looking for it; but not when one was asked for before", async () => {
+  const states = async (asked: number) => { const t = setup({ asked }); t.trips.onSilence(t.pay, false, "", false); await t.settle(); return t.states(); };
+  expect(await states(1)).toEqual(["closed"]);
+  expect((await states(2))[0]).not.toBe("closed");
 });
 
 it("asked again about a payment that may have gone, it is 'asking', on its way too, until there is an answer", () => {

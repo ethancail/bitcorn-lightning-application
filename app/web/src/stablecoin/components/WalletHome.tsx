@@ -108,16 +108,17 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
     scrollTo(0, 0);
   };
   const close = () => setTask(null);
-  // Asked again it is the same payment, to whom it was then: by the name it was picked by, not by what the node calls that address now.
-  const askPayment = (p: AskedPayment) => { const name = bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address); bitcorn.start({ ...askAgain(p), ...(name ? { name } : {}) }); };
+  // Asked again it is the same payment, to whom it was then: by the name it was picked by, or by none. What the node calls that address now is no word
+  // of the member's: any device on the farm's network can have put it there since.
+  const askPayment = (p: AskedPayment) => { const name = bitcorn.pickedAs(p.trade_ref); bitcorn.start({ ...askAgain(p), ...(name ? { name } : {}) }); };
   const askMove = (m: Move) => { bitcorn.start(moveAgain(m)); };
   const inTrip = trip && (isMove(trip.ask) ? trip.ask.id : trip.ask.type === "pay" ? trip.ask.tradeRef : null);
   const doubts: Doubt[] = [
-    ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) ? () => askPayment(p) : undefined })),
-    ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: () => askMove(m) })),
+    ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) && !bitcorn.forgotten(p.trade_ref) ? () => askPayment(p) : undefined })),
+    ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: m.forgotten ? undefined : () => askMove(m) })),
   ].filter((d) => d.key !== inTrip).sort((a, b) => b.at - a.at);
   const empty = units === 0n;
-  const list = (address !== null || bitcorn.maybe.length > 0) && (
+  const list = (address !== null || bitcorn.maybe.length + bitcorn.movesInDoubt.length > 0) && (
     <PaymentsList
       payments={payments} feeBps={contractState?.current_fee_bps ?? null} offline={offline} names={names}
       onPayAgain={canPay && address !== null && !offline ? (to, name) => go({ kind: "pay", to: { address: to, name: names.loaded ? name : undefined } }) : undefined}
@@ -129,7 +130,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
     <div className="page stablecoin-page sc simple" ref={rootRef}>
       <header><h1 tabIndex={-1}>{address === null ? "Get your wallet" : "Your wallet"}</h1></header>
       {notices}
-      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} contractState={contractState} linkedAddress={address} names={names} doubts={offline ? doubts.map((d) => ({ ...d, check: undefined })) : doubts} />}
+      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} linkedAddress={address} names={names} doubts={offline ? doubts.map((d) => ({ ...d, check: undefined })) : doubts} />}
 
       {address === null && (
         <section className="panel ops">

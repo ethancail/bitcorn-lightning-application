@@ -10,8 +10,7 @@
 // another page of the app, and resume() may run only once.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { usePublicClient } from "wagmi";
-import type { Address, Hex } from "viem";
+import { createPublicClient, http, type Address, type Hex } from "viem";
 import { createWalletClient } from "../bitcorn-wallet/client/node-client.ts";
 import { askedHere } from "./askedHere";
 import { movesHere, type Move } from "./moves";
@@ -19,21 +18,29 @@ import { stablecoinApi, type AskedPayment, type ContractStateResponse, type Sett
 import { bitcornLinkError } from "./linkErrors";
 import type { PendingEntry } from "./pendingStore";
 import { formatUsdc } from "./contract";
+import { IN_THE_BACKGROUND, MOST_AN_HOUR, sparing } from "./sparing";
 import { findPayment, newTradeRef, type Searched } from "./tradeRef";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { hasRegisteredWallet } from "./walletStatusView";
 import { createTrips, isLive, isMove, stillTrue, type Ask, type MoveAsk, type PayAsk, type Trip } from "./walletTrips";
 
 const REFRESH_MS = 15_000;
+/** One look for one payment in this time, whatever there is to look for. */
+const TURN_MS = 30_000;
+/** One that wasn't there is looked for again after a tenth of its age, and at the latest after this. */
+const RARELY_MS = 10 * 60_000;
 const here = askedHere(() => localStorage);
 const moves = movesHere(() => localStorage);
 /** Money moved out or brought in is known by its request, so that has its name before the wallet is asked. */
 const newId = (): string => newTradeRef().slice(2, 26);
 
-type Reader = Parameters<typeof findPayment>[0];
+/** For looking for payments, and nothing else. What the network's node refuses isn't asked again by itself. */
+const reader = sparing(createPublicClient({ chain: DEFAULT_CHAIN, transport: http(undefined, { retryCount: 0 }) }) as unknown as Parameters<typeof sparing>[0]);
+/** How the search for a payment stands. `can't`: the network's node gave no answer the last time. `over`: all the time it can have left in was looked at. */
+export type Search = "looking" | "can't" | "over";
 /** What the client needs of the page as it is now. */
 interface Now {
-  linked: Address | null; router: Hex | null; reader: Reader | null; onLinked: () => void;
+  linked: Address | null; router: Hex | null; onLinked: () => void;
   /** Ask the node again which payments nobody has settled: it knows more than it did, or another tab has asked for one. */
   refresh: () => Promise<void>;
   /** The node lists it as one that went, or may have. */
@@ -41,12 +48,15 @@ interface Now {
 }
 
 function connect(url: string) {
-  const now: Now = { linked: null, router: null, reader: null, onLinked: () => {}, refresh: async () => {}, listed: () => false };
+  const now: Now = { linked: null, router: null, onLinked: () => {}, refresh: async () => {}, listed: () => false };
   /** The member's words for a payment, until the node has them. They aren't part of what the wallet is asked. */
   const notes = new Map<string, string>();
   /** When each payment was first asked for, as the node has it. */
   const since = new Map<string, number>();
   const searched: Searched = new Map();
+  /** When each payment was last looked for, and how that went. */
+  const looks = new Map<string, { at: number; is: Search; more: boolean }>();
+  const looking = new Map<string, Promise<Hex | null | undefined>>();
   /** Payments whose end the node is being told of right now: until it has answered, its list is behind. */
   const telling = new Map<string, number>();
   /** New whenever something changed, here or in another tab, so that the page looks at all of it again. */
@@ -62,14 +72,45 @@ function connect(url: string) {
   // A page the browser had put aside, for its Back button, heard of nothing meanwhile.
   addEventListener("pageshow", (e) => { if (e.persisted) lookAgain(); });
 
-  const find = async (ask: { address: Address; tradeRef: Hex }) => {
-    if (!now.reader || !now.router) throw new Error("not ready yet");
-    const first = Math.min(since.get(ask.tradeRef) ?? Infinity, here.of(ask.tradeRef)?.first ?? Infinity);
-    here.searchFrom(ask.tradeRef, searched);
-    const txHash = await findPayment(now.reader, { router: now.router, wallet: ask.address, tradeRef: ask.tradeRef, askedAt: first === Infinity ? Date.now() - 30 * 60_000 : first }, searched);
-    here.searchedTo(ask.tradeRef, searched);
-    // "Not there" is only said of the whole search. The next look goes on with it.
-    return txHash ?? (searched.get(ask.tradeRef)?.whole ? null : undefined);
+  const look = async ({ address, tradeRef }: { address: Address; tradeRef: Hex }, most: number) => {
+    if (!now.router) throw new Error("not ready yet");
+    const onNode = since.get(tradeRef);
+    const asked = [...(here.of(tradeRef)?.asks ?? []), ...(onNode === undefined ? [] : [{ from: onNode, to: onNode }])];
+    here.searchFrom(tradeRef, searched);
+    const was = looks.get(tradeRef)?.is;
+    let is: Search = "can't";
+    let more = false;
+    try {
+      const txHash = await findPayment(reader(most), { router: now.router, wallet: address, tradeRef, asked: asked.length ? asked : [{ from: Date.now() - 30 * 60_000, to: Date.now() }] }, searched);
+      const at = searched.get(tradeRef);
+      is = at?.over ? "over" : "looking";
+      more = !at?.whole;
+      // "Not there" is only said of the whole search. The next look goes on with it.
+      return txHash ?? (more ? undefined : null);
+    } finally {
+      here.searchedTo(tradeRef, searched);
+      looks.set(tradeRef, { at: Date.now(), is, more });
+      if (is !== was) show(state.trip);
+    }
+  };
+  /** Two who want to know of the same one at once share one look. */
+  const find = (ask: { address: Address; tradeRef: Hex }, most = MOST_AN_HOUR) => {
+    const going = looking.get(ask.tradeRef) ?? look(ask, most).finally(() => looking.delete(ask.tradeRef));
+    looking.set(ask.tradeRef, going);
+    return going;
+  };
+  const lastAsked = (tradeRef: string): number => Math.max(since.get(tradeRef) ?? 0, here.of(tradeRef)?.asks[0]?.to ?? 0);
+  /** All the time it can have left in was searched, and it wasn't there. It isn't looked for again unless it is asked for again. */
+  const isOver = (tradeRef: string): boolean => {
+    here.searchFrom(tradeRef, searched);
+    const at = searched.get(tradeRef);
+    return at?.over === true && lastAsked(tradeRef) <= at.parts[0].to;
+  };
+  /** A recent one often, an old one rarely; and one whose search has more to look at goes on with the next turn. */
+  const isDue = (tradeRef: string): boolean => {
+    const last = looks.get(tradeRef);
+    if (isOver(tradeRef)) return false;
+    return !last || last.more || Date.now() - last.at >= Math.min(RARELY_MS, Math.max(TURN_MS, (Date.now() - lastAsked(tradeRef)) / 10)) - 1000;
   };
   /** Tell the node how a payment ended, and read its list again. */
   const tell = async (tradeRef: Hex, how: () => Promise<unknown>) => {
@@ -110,10 +151,13 @@ function connect(url: string) {
     walletOrigin: url,
     back: "/stablecoin",
     ticket: async (ask, id) => {
-      if (ask.type === "pay") here.named(ask.tradeRef, id);
+      const pay = ask.type === "pay" ? ask.tradeRef : null;
+      if (pay) here.named(pay, id);
       // Asked again of a wallet that was linked before: it can still say what became of it.
       if (isMove(ask) && now.linked && ask.address.toLowerCase() !== now.linked.toLowerCase()) return { none: "other_wallet" };
       const got = await stablecoinApi.getTicket(ticketFor(ask, id));
+      // The window was closed while the node was at it: nothing was sent, and the node has only now written it down as one that may have been.
+      if (pay && here.saysNoneSent(pay)) void end(pay, "not_sent", undefined, [id]).catch(() => {});
       if (got.ticket !== null) return got.ticket;
       return got.why === "not_a_member" ? undefined : { none: got.why === "other_wallet" ? "other_wallet" : "unchecked" };
     },
@@ -121,7 +165,8 @@ function connect(url: string) {
     onSilence: trips.onSilence,
   });
   return {
-    now, find, since, end, found: trips.found,
+    now, find, isDue, isOver, lastAsked, since, end, found: trips.found,
+    searchOf: (tradeRef: string): Search => (isOver(tradeRef) ? "over" : looks.get(tradeRef)?.is === "can't" ? "can't" : "looking"),
     isTelling: (tradeRef: string) => telling.has(tradeRef),
     getState: () => state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -130,21 +175,36 @@ function connect(url: string) {
     dismissMove: (id: string) => { moves.dismiss(id); show(state.trip); },
     seen: (id: string, block: number, units?: bigint) => { moves.seen(id, block, units); show(state.trip); },
     start(ask: Ask, note = ""): boolean {
-      if (isMove(ask) && !isLive(state.trip)) {
-        const what = { ...ask, id: ask.id ?? newId() };
-        const nth = moves.asked(what);
-        return trips.start({ ...what, nth }, nth === 1);
+      if (isLive(state.trip) || (ask.type !== "pay" && !isMove(ask))) return trips.start(ask);
+      let what: Ask;
+      let nth: number;
+      let firstTry: boolean;
+      // Written down before the wallet is asked, or it isn't asked: what nobody has noted could be sent twice.
+      try {
+        if (isMove(ask)) {
+          const id = ask.id ?? newId();
+          what = { ...ask, id };
+          nth = moves.asked({ ...ask, id });
+          firstTry = nth === 1;
+        } else {
+          what = ask;
+          if (note.trim()) notes.set(ask.tradeRef, note.trim());
+          ({ nth, firstTry } = here.askNext(ask.tradeRef, ask.nth, now.listed(ask.tradeRef)));
+          here.picked(ask.tradeRef, ask.name ?? null);
+        }
+      } catch {
+        // For one asked for before nothing new is known.
+        const before = isMove(ask) ? ask.id !== undefined : here.of(ask.tradeRef) !== undefined || now.listed(ask.tradeRef);
+        show(before ? { ask, state: "unknown" } : { ask, state: "failed", message: NO_ROOM, notAsked: true });
+        return true;
       }
-      if (ask.type !== "pay" || isLive(state.trip)) return trips.start(ask);
-      if (note.trim()) notes.set(ask.tradeRef, note.trim());
-      const { nth, firstTry } = here.askNext(ask.tradeRef, ask.nth, now.listed(ask.tradeRef));
-      here.picked(ask.tradeRef, ask.name ?? null);
-      return trips.start({ ...ask, nth }, firstTry);
+      return trips.start({ ...what, nth }, firstTry);
     },
   };
 }
 let connection: { url: string; is: ReturnType<typeof connect>; resumed: boolean } | null = null;
 
+const NO_ROOM = "This browser has no room left to note down what you send, so your wallet wasn't asked. Use another browser, or call BitCorn.";
 const NO_ROWS: readonly SettlementRow[] = [];
 
 export interface BitcornWallet {
@@ -172,6 +232,10 @@ export interface BitcornWallet {
   onTheirWay: PendingEntry[];
   /** Whether this browser asked for it: only then can its wallet say what became of it. */
   askedHere: (tradeRef: string) => boolean;
+  /** Its wallet was asked about it, and doesn't remember it. */
+  forgotten: (tradeRef: string) => boolean;
+  /** How the search for it on the network stands. */
+  searchOf: (tradeRef: string) => Search;
   dismiss: (tradeRef: string) => void;
 }
 
@@ -185,7 +249,6 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   const url = walletStatus?.bitcorn_wallet_url ?? null;
   if (url && connection?.url !== url) connection = { url, is: connect(url), resumed: false };
   const it = url ? connection!.is : null;
-  const reader = usePublicClient({ chainId: DEFAULT_CHAIN.id }) as unknown as Reader | undefined;
   const address = hasRegisteredWallet(walletStatus) ? (walletStatus!.wallet_address as Address) : null;
   const linked = address !== null && walletStatus?.wallet_kind === "bitcorn";
 
@@ -213,7 +276,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   const asked = list.filter((p) => !settledTx.has(p.trade_ref));
   /** What the node lists, but for what it is just being told the end of. */
   const listed = (tradeRef: string) => asked.some((p) => p.trade_ref === tradeRef) && !it?.isTelling(tradeRef);
-  if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, reader: reader ?? null, onLinked, refresh, listed } satisfies Now);
+  if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, onLinked, refresh, listed } satisfies Now);
   // Every 15 s, and whenever the wallet has said something. Those nobody has settled are looked for on the chain too.
   useEffect(() => {
     if (!it) return;
@@ -236,32 +299,33 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   useEffect(() => {
     if (!it || !openRefs) return;
     let stopped = false;
-    let looking = false;
+    let busy = false;
     const right = new Set<string>();
-    const look = async () => {
-      if (looking) return;
-      looking = true;
-      for (const p of open) {
-        if (right.has(p.trade_ref)) continue;
-        // One asked for days ago takes many searches: all of them now when it was asked here, where that can settle it. This browser keeps how far
-        // it came, so it is done once. For any other, one look at a time: the network's node is everybody's.
-        let txHash: Hex | null | undefined | "unread";
-        do txHash = await it.find({ address: p.wallet_address, tradeRef: p.trade_ref }).catch(() => "unread" as const); while (txHash === undefined && !stopped && here.of(p.trade_ref));
-        if (stopped) return;
-        if (txHash === null && p.state === "maybe") {
-          // Not there. If every request for it is over, however long ago the wallet said so, that settles it.
-          const requests = here.noneSent(p.trade_ref);
-          if (requests.length) await it.end(p.trade_ref, "not_sent", undefined, requests).catch(() => {});
-        } else if (txHash && txHash !== "unread") {
-          right.add(p.trade_ref);
-          it.found(p.trade_ref, txHash);
-          if (txHash !== p.tx_hash) await it.end(p.trade_ref, "sent", txHash).catch(() => {});
-        }
+    /** One look a turn, for the one asked for last among those whose time has come: a recent payment is the one that can still be found. This browser keeps how far each search came. */
+    const turn = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const newestFirst = open.filter((p) => !right.has(p.trade_ref)).sort((a, b) => it.lastAsked(b.trade_ref) - it.lastAsked(a.trade_ref));
+        // Searched for all of the time already. If every request for it is over, however long ago the wallet said so, that settles it.
+        for (const p of newestFirst) if (it.isOver(p.trade_ref)) await notThere(p);
+        const p = newestFirst.find((x) => it.isDue(x.trade_ref));
+        const txHash = p && !stopped ? await it.find({ address: p.wallet_address, tradeRef: p.trade_ref }, IN_THE_BACKGROUND).catch(() => undefined) : undefined;
+        if (!p || stopped || txHash === undefined) return;
+        if (txHash === null) return await notThere(p);
+        right.add(p.trade_ref);
+        it.found(p.trade_ref, txHash);
+        if (txHash !== p.tx_hash) await it.end(p.trade_ref, "sent", txHash).catch(() => {});
+      } finally {
+        busy = false;
       }
-      looking = false;
     };
-    void look();
-    const id = setInterval(() => void look(), 2 * REFRESH_MS);
+    const notThere = async (p: AskedPayment) => {
+      const requests = p.state === "maybe" ? here.noneSent(p.trade_ref) : [];
+      if (requests.length) await it.end(p.trade_ref, "not_sent", undefined, requests).catch(() => {});
+    };
+    void turn();
+    const id = setInterval(() => void turn(), TURN_MS);
     return () => { stopped = true; clearInterval(id); };
     // `openRefs` stands for `open`, which is a new list on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -287,6 +351,8 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
     moves: allMoves, movesInDoubt: allMoves.filter((m) => m.state === "maybe" && !(firstTime && isMove(trip!.ask) && trip!.ask.id === m.id)),
     dismissMove: it.dismissMove, sawMove: it.seen, pickedAs: (tradeRef) => here.of(tradeRef)?.name,
     askedHere: (tradeRef) => here.of(tradeRef) !== undefined,
+    forgotten: (tradeRef) => here.of(tradeRef)?.forgotten === true,
+    searchOf: it.searchOf,
     dismiss: (tradeRef) => void stablecoinApi.endPayment(tradeRef, "dismissed").then(refresh, () => {}),
   };
 }

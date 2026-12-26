@@ -75,3 +75,21 @@ export function nextStartStep(s: {
   if (s.balanceUnits === null) return s.awaitingFirstSync ? "add" : null;
   return s.balanceUnits === 0n ? "add" : null;
 }
+
+/** Something in the list of payments. `block`: null when nobody has told in which one it was. `at`: when it was, or undefined while that isn't known. */
+export interface Placed { block: number | null; at: number | undefined }
+/**
+ * The newest first, by their place on the network. What has no place there goes by its date: above everything older than it. `more`: there are
+ * older ones that aren't here, so one that is older than all of these is left out until they are.
+ */
+export function byPlace<T extends Placed>(all: readonly T[], more = false): T[] {
+  const out = all.filter((x) => x.block !== null).sort((a, b) => b.block! - a.block! || (b.at ?? 0) - (a.at ?? 0));
+  const dated = out.some((x) => x.at !== undefined);
+  for (const x of all.filter((x) => x.block === null).sort((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
+    const under = out.findIndex((y) => y.at !== undefined && y.at <= (x.at ?? Infinity));
+    if (under >= 0) out.splice(under, 0, x);
+    else if (!dated) out.unshift(x); // no date is known yet
+    else if (!more) out.push(x);
+  }
+  return out;
+}

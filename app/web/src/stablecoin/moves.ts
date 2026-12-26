@@ -36,6 +36,8 @@ export interface Move {
   /** How often it was asked for. */
   times: number;
   state: "maybe" | "sent";
+  /** The wallet was asked about it, and doesn't remember it: nobody but the member can find out what became of it. */
+  forgotten?: true;
   /** When the wallet said that it went. */
   sentAt?: number;
   txHash?: Hex;
@@ -60,6 +62,9 @@ export function movesHere(store: () => Storage) {
 
   return {
     KEY, all,
+    /** It is among those that went. */
+    went: (id: string): Move | undefined => all().find((m) => m.id === id && m.state === "sent"),
+    forgot: (id: string): void => change(id, () => ({ forgotten: true })),
     /** About to be asked of the wallet. The how-manieth time that is. */
     asked(ask: MoveAsk, now = Date.now()): number {
       const was = all().find((m) => m.id === ask.id);

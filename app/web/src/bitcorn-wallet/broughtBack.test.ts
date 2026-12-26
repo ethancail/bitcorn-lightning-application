@@ -1,6 +1,6 @@
 // guards: money, consent-text
 // catches: a page that the browser brings back from memory still saying that nothing has left, about a payment whose answer another page has had;
-// and the same silence told twice.
+// the same silence told twice; and "it may have gone" said of a request that the wallet's window was never given (review C, 2).
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWalletClient, type Ask } from "./client/node-client.ts";
@@ -34,7 +34,7 @@ it.each([["still seeing its own copy of the note", false], ["with the note gone"
   expect(onSilence).not.toHaveBeenCalled();
   broughtBack();
   broughtBack();
-  expect(onSilence.mock.calls).toEqual([[PAY, true, expect.any(String)]]);
+  expect(onSilence.mock.calls).toEqual([[PAY, true, expect.any(String), true]]);
   client.ask(PAY, "tab");
   expect(onAnswer).not.toHaveBeenCalled(); // not "busy"
 });
@@ -48,7 +48,30 @@ it("brought back with the wallet's window still open: what the window said befor
   const says = (what: object) => window.dispatchEvent(new MessageEvent("message", { origin: WALLET, data: { v: "bitcorn-wallet/1", id, ...what } }));
   says({ type: "unsent" });
   broughtBack();
-  expect(onSilence.mock.calls).toEqual([[PAY, true, id]]);
+  expect(onSilence.mock.calls).toEqual([[PAY, true, id, true]]);
   says({ type: "sent", txHash: "0x1", userOpHash: "0x2" });
   expect(onAnswer.mock.calls).toEqual([[{ type: "sent", txHash: "0x1", userOpHash: "0x2" }, PAY, id]]);
+});
+
+it.each([["closed", (_: object) => {}], ["with the page loaded again meanwhile", (w: { closed: boolean }) => { w.closed = false; }]])("the window %s before it was given the request: nothing can have gone; given it, it can", async (how, then) => {
+  for (const given of [false, true]) {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+    const w = Object.assign(document.createElement("iframe"), { closed: false, postMessage: vi.fn(), focus: vi.fn() });
+    vi.spyOn(window, "open").mockReturnValue(w as unknown as Window);
+    const first = page();
+    first.client.ask(PAY, "window");
+    if (given) window.dispatchEvent(Object.assign(new Event("message"), { origin: WALLET, source: w, data: { v: "bitcorn-wallet/1", type: "ready" } }));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(w.postMessage.mock.calls.some(([m]) => (m as { type: string }).type === "pay")).toBe(given);
+    w.closed = true;
+    then(w);
+    let { onSilence } = first;
+    if (how !== "closed") { const again = page(); ({ onSilence } = again); again.client.resume(); }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onSilence.mock.calls).toEqual([[PAY, given, expect.any(String), given]]);
+    w.closed = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+  }
 });

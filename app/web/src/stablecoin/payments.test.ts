@@ -1,11 +1,12 @@
 // guards: money, trust, logic
 // catches: a look-alike address that paid the member offered as someone they paid;
-// "1,85" sent as 185; a new member shown the wrong next step.
+// "1,85" sent as 185; a new member shown the wrong next step; money from MetaMask
+// whose transaction nobody knows standing above every newer payment for good.
 
 import { describe, expect, it } from "vitest";
 import type { SettlementRow } from "./client";
 import { parseUsdcAmount, withoutThousandsCommas } from "./contract";
-import { nextStartStep, paidPeople } from "./payments";
+import { byPlace, nextStartStep, paidPeople } from "./payments";
 
 const SELLER = "0x" + "c2".repeat(20);
 const STRANGER = "0x" + "d3".repeat(20);
@@ -54,4 +55,12 @@ describe("what a new member does next", () => {
   ] as const)("%s", (_name, over, step) => {
     expect(nextStartStep({ ...base, ...over })).toBe(step);
   });
+});
+
+it("what has no block goes by its date; and by none while no date is known, or when only older payments could tell", () => {
+  const [a, b, c] = [{ block: 30, at: 300 }, { block: 20, at: 200 }, { block: 10, at: undefined }];
+  const place = (at: number, more = false) => byPlace([b, { block: null, at }, c, a], more).map((x) => x.block);
+  expect([place(400), place(250), place(100)]).toEqual([[null, 30, 20, 10], [30, null, 20, 10], [30, 20, 10, null]]);
+  expect(place(100, true)).toEqual([30, 20, 10]);
+  expect(byPlace([c, { block: null, at: 5 }]).map((x) => x.block)).toEqual([null, 10]);
 });

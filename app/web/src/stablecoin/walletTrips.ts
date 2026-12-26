@@ -22,6 +22,8 @@
 //   - A send has no reference, and nor has money brought over from MetaMask. Only
 //     the wallet knows what became of it. It is asked with the same request again,
 //     by its id, and until it has answered for that one the doubt stays (moves.ts).
+//     The wallet can have forgotten it, or never have had it. Then nobody here can
+//     tell, the page says so, and the member may take it off the list at once.
 //   - An answer is about its own request and no other. "Nothing was sent" is said of
 //     that one, never of the member's money: one before it may have gone.
 //   - Silence isn't an answer. A member who went back before approving, and one whose
@@ -63,6 +65,10 @@ export interface Trip {
   mayHaveGone?: true;
   /** `unknown`, and the wallet has never said that it was approved: the member may have gone back before that. */
   unheard?: true;
+  /** The wallet doesn't remember being asked for it before. */
+  forgotten?: true;
+  /** `failed`, before anything was asked for it, now or ever. */
+  notAsked?: true;
   /** Why it failed: the wallet's own code, or our words. */
   code?: string;
   message?: string;
@@ -80,9 +86,9 @@ export interface TripDeps {
   /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
-  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "noneSent">;
+  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "noneSent" | "forgot">;
   /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
-  moves?: Pick<MovesHere, "over" | "closed" | "sent">;
+  moves?: Pick<MovesHere, "over" | "closed" | "sent" | "went" | "forgot">;
   /** The payment on the chain; null when it isn't there; undefined when there is more to search: ask again. It throws when the chain can't be read. */
   find(ask: PayAsk): Promise<Hex | null | undefined>;
   show(trip: Trip): void;
@@ -129,31 +135,39 @@ export function createTrips(d: TripDeps) {
     }
   }
 
-  function onSilence(ask: Ask, maybeSent: boolean): void {
+  function onSilence(ask: Ask, maybeSent: boolean, _id?: string, given = true): void {
     // The wallet had said "sending", here on this page: then it was approved.
     if (maybeSent) return void unclear(ask, !(trip?.state === "sending" && trip.ask === ask));
-    void notSent({ ask, state: "closed" });
+    void notSent({ ask, state: "closed" }, 0, false, given);
   }
 
   /**
    * This request sent nothing. `upTo`: nor did any other up to that one. `noMemory`: the wallet doesn't know what came of an earlier try. A payment is then
-   * looked for on the chain, as always; a move can't be, so it stays in doubt.
+   * looked for on the chain, as always; a move can't be, so it stays in doubt. `given`: false when the wallet never got the request, so there is
+   * nothing to look for unless one was made before it.
    */
-  async function notSent(so: Trip, upTo = 0, noMemory = false): Promise<void> {
+  async function notSent(is: Trip, upTo = 0, noMemory = false, given = true): Promise<void> {
+    const so: Trip = noMemory ? { ...is, forgotten: true } : is;
     const { ask } = so;
     if (isMove(ask)) {
       // The wallet's own no holds for this request. A window that was closed speaks for itself alone.
-      if (noMemory) return void unclear(ask);
+      if (noMemory) {
+        d.moves?.forgot(ask.id!);
+        return show({ ask, state: "unknown", forgotten: true });
+      }
+      const went = d.moves?.went(ask.id!);
+      if (went) return show(gone(ask, went));
       if (so.state !== "closed") d.moves?.over(ask.id!);
       else if (!d.moves?.closed(ask.id!)) return void unclear(ask);
       return show(so);
     }
     if (ask.type !== "pay") return show(so);
+    if (noMemory) d.here?.forgot(ask.tradeRef);
     const nth = ask.nth ?? 0;
     if (so.state === "closed") d.here?.wasClosed(ask.tradeRef, nth);
     else d.here?.isOver(ask.tradeRef, Math.max(nth, upTo));
     if (!d.here?.allOver(ask.tradeRef)) return void unclear(ask);
-    if (so.state === "closed" || nth !== 1) {
+    if ((so.state === "closed" && given) || nth !== 1) {
       const found = await look(ask);
       if (found === "answered") return;
       if (found) return sent(ask, found);
@@ -169,11 +183,18 @@ export function createTrips(d: TripDeps) {
   function sent(ask: Ask, txHash?: Hex): void {
     if (isMove(ask)) d.moves?.sent(ask.id!, txHash);
     end(ask, "sent", txHash);
-    show({ ask, state: "sent", ...(txHash ? { txHash } : {}) });
+    show(gone(ask, { txHash }));
   }
 
-  /** It may have gone. Look before saying anything; and what is then said is never "not paid". `unheard`: then the page asks the member at once, and looks meanwhile. */
+  const gone = (ask: Ask, { txHash }: { txHash?: Hex }): Trip => ({ ask, state: "sent", ...(txHash ? { txHash } : {}) });
+
+  /**
+   * It may have gone. Look before saying anything; and what is then said is never "not paid". `unheard`: then the page asks the member at once, and
+   * looks meanwhile. A move is looked for in this browser's own list: a page that Back brings from memory didn't hear what the one after it was told.
+   */
   async function unclear(ask: Ask, unheard = false): Promise<void> {
+    const went = isMove(ask) && d.moves?.went(ask.id!);
+    if (went) return show(gone(ask, went));
     const unknown: Trip = { ask, state: "unknown", ...(unheard ? { unheard } : {}) };
     if (ask.type !== "pay") return show(isMove(ask) ? unknown : { ask, state: "closed" });
     const found = await look(ask, true, unheard ? unknown : undefined);
@@ -190,11 +211,10 @@ export function createTrips(d: TripDeps) {
     show(looking);
     let found: Hex | null | undefined;
     for (let i = 0; i < LOOKS; i++) {
-      let wait = mayCome;
-      found = await d.find(ask).catch(() => { wait = true; return undefined; });
+      found = await d.find(ask).catch(() => undefined);
       if (trip !== looking) return "answered";
       if (found || (found === null && !mayCome)) return found;
-      if (wait && i < LOOKS - 1) await sleep(BETWEEN_LOOKS_MS);
+      if (i < LOOKS - 1) await sleep(BETWEEN_LOOKS_MS);
       if (trip !== looking) return "answered";
     }
     return found;
@@ -242,10 +262,10 @@ export function createTrips(d: TripDeps) {
  */
 export function stillTrue(trip: Trip, now: { noneSent: boolean; newest: boolean; settled?: Hex }): Trip {
   const { ask, state } = trip;
-  if (ask.type !== "pay") return trip;
+  if (ask.type !== "pay" || trip.notAsked) return trip;
   if (state === "waiting") return now.newest && !now.settled ? trip : { ask, state: "asking", mayHaveGone: true };
   if (isLive(trip) || state === "sent") return trip;
   if (now.settled) return { ask, state: "sent", txHash: now.settled };
   if (state === "unknown") return now.noneSent ? { ask, state: "closed" } : trip;
-  return state === "looking" || now.noneSent ? trip : { ask, state: "unknown" };
+  return state === "looking" || now.noneSent ? trip : { ask, state: "unknown", ...(trip.forgotten ? { forgotten: true } : {}) };
 }

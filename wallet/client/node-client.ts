@@ -11,8 +11,8 @@ type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket" | "noTicket"> : 
 /** With an `id`: the very request that was asked before, for a send or a collect, which nothing else tells apart. The wallet then says what became of it, and never sends it twice. */
 export type Ask = WithoutId<Request> & { id?: string };
 type Way = "window" | "tab";
-/** `maybe`: it may have left, for all this page knows. */
-interface Pending { ask: Ask; id: string; way: Way; maybe: boolean }
+/** `handed`: the wallet has been given it, so from then on it can leave. Until then it certainly hasn't. `maybe`: it may have left, for all this page knows. */
+interface Pending { ask: Ask; id: string; way: Way; handed: boolean; maybe: boolean }
 
 export interface Options {
   /** https://wallet.bitcornlightning.com, with no slash at the end. */
@@ -32,9 +32,10 @@ export interface Options {
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer; or the browser brought this page back from
    * memory, and a page after it has had the answer. `maybeSent`: a payment may have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
-   * False: this window said that nothing had left, and then was closed. That speaks for this one request, and for no other for the same payment.
+   * False: this window was never given the request, or said that nothing had left and then was closed. That speaks for this one request, and for no other for the same payment.
+   * `given`: false when the wallet never got this request at all.
    */
-  onSilence(ask: Ask, maybeSent: boolean, id: string): void;
+  onSilence(ask: Ask, maybeSent: boolean, id: string, given: boolean): void;
 }
 
 const KEY = "bitcorn-wallet-asked";
@@ -52,6 +53,8 @@ export function createWalletClient(o: Options) {
 
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const end = () => { pending = null; sessionStorage.removeItem(KEY); };
+  /** Written down before it is handed over, so that a page loaded again knows too. In one tab that is as far as this page can see: whether the wallet's page ever loaded, it can't. */
+  const handOver = (mine: Pending) => { mine.handed = true; mine.maybe = isMoney(mine.ask); sessionStorage.setItem(KEY, JSON.stringify(mine)); };
 
   /** Call it straight from a tap: browsers block a window opened later than that. */
   function ask(what: Ask, way: Way = nextWay ?? (isPhone() ? "tab" : "window")): void {
@@ -62,7 +65,7 @@ export function createWalletClient(o: Options) {
     }
     nextWay = null;
     const id = what.id ?? newId();
-    const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
+    const mine: Pending = { ask: what, id, way, handed: false, maybe: false };
     const withTicket = async (): Promise<object> => {
       if (what.type === "link" || !o.ticket) return what;
       try {
@@ -86,7 +89,7 @@ export function createWalletClient(o: Options) {
 
   /** To the wallet in this tab. A form, because browsers put this page's own name on one, and nobody else can (see fromTab in conversation.ts). */
   function leave(mine: Pending, request: object): void {
-    sessionStorage.setItem(KEY, JSON.stringify(mine));
+    handOver(mine);
     pending = null; // from here on it is resume() that hears of it
     left = mine;
     const form = document.createElement("form");
@@ -111,7 +114,7 @@ export function createWalletClient(o: Options) {
         if (!closed) return void (closed = true);
         clearInterval(timer);
         end();
-        return o.onSilence(mine.ask, mine.maybe, mine.id);
+        return o.onSilence(mine.ask, mine.maybe, mine.id, mine.handed);
       }
       if (!greeted) w.postMessage({ v: VERSION, type: "hello" }, o.walletOrigin);
     }, 300);
@@ -119,7 +122,11 @@ export function createWalletClient(o: Options) {
     ready = () => {
       if (greeted) return;
       greeted = true;
-      void request.then((it) => { if (pending === mine) w.postMessage({ v: VERSION, id: mine.id, ...it }, o.walletOrigin); });
+      void request.then((it) => {
+        if (pending !== mine) return;
+        handOver(mine);
+        w.postMessage({ v: VERSION, id: mine.id, ...it }, o.walletOrigin);
+      });
     };
   }
   let ready: () => void = () => {};
@@ -130,6 +137,7 @@ export function createWalletClient(o: Options) {
     const mine = [pending, earlier].find((x) => x?.id === e.data.id);
     if (!mine) return;
     const { v: _, id: __, ...answer } = e.data;
+    mine.handed = true;
     if (answer.type === "unsent") return void (mine.maybe = false);
     if (answer.type === "sending") mine.maybe = true;
     else if (mine === pending) end();
@@ -161,7 +169,9 @@ export function createWalletClient(o: Options) {
     }
     if (mine.way === "window") earlier = mine;
     else if (kept) nextWay = "window";
-    o.onSilence(mine.ask, isMoney(mine.ask), mine.id);
+    // What the window said before this page was put aside ("nothing has left") doesn't count any more: it can have gone since.
+    const given = mine.handed || asked?.handed === true;
+    o.onSilence(mine.ask, given && isMoney(mine.ask), mine.id, given);
   }
   addEventListener("pageshow", (e) => { if (e.persisted) resume(); });
 

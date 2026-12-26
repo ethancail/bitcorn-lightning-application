@@ -28,12 +28,14 @@ import {
 import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import type { Move } from "../moves";
-import type { BitcornWallet } from "../useBitcornWallet";
+import { byPlace } from "../payments";
+import type { BitcornWallet, Search } from "../useBitcornWallet";
 import { dayAndTime, dayOf } from "../useBlockTimes";
 import type { Names } from "../useNames";
 import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
 import NameIt from "./NameIt";
+import { RemoveIt, YourWalletOnScan } from "./TakeOff";
 
 export default function PaymentsList({
   payments,
@@ -75,7 +77,8 @@ export default function PaymentsList({
   const [gettingOlder, setGettingOlder] = useState(false);
   const [noOlder, setNoOlder] = useState(false);
   const { older } = payments;
-  const movesInDoubt = names && bitcorn ? bitcorn.movesInDoubt : [];
+  // Also on MetaMask's page: linking another wallet doesn't settle what the BitCorn one was asked for.
+  const movesInDoubt = bitcorn?.movesInDoubt ?? [];
   // While there are older payments that aren't here, a move from before the oldest one would stand in the wrong place.
   const oldest = older ? rows.at(-1)?.block_number ?? 0 : 0;
   const moved = names && bitcorn ? bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === linkedAddress && (m.block ?? Infinity) >= oldest) : [];
@@ -96,11 +99,11 @@ export default function PaymentsList({
     const key = `${row.tx_hash}-${row.log_index}`;
     return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} randomRefs={bitcorn !== null} names={names} at={timeOf?.(row.block_number)} />;
   };
-  /** By their place on the network, the newest first. What hasn't one yet has only just gone. */
-  const inOrder = (): ReactNode[] => [
-    ...rows.map((r) => ({ block: r.block_number, at: 0, row: settledRow(r) })),
-    ...moved.map((m) => ({ block: m.block ?? Infinity, at: m.sentAt ?? m.at, row: <MoveRow key={m.id} move={m} names={names} open={open === m.id} onToggle={() => toggle(m.id)} /> })),
-  ].sort((a, b) => (a.block === b.block ? b.at - a.at : b.block > a.block ? 1 : -1)).map((x) => x.row);
+  /** By their place on the network, the newest first (payments.ts). */
+  const inOrder = (): ReactNode[] => byPlace([
+    ...rows.map((r) => ({ block: r.block_number, at: timeOf?.(r.block_number), row: settledRow(r) })),
+    ...moved.map((m) => ({ block: m.block ?? null, at: m.sentAt ?? m.at, row: <MoveRow key={m.id} move={m} names={names} open={open === m.id} onToggle={() => toggle(m.id)} /> })),
+  ], older !== null).map((x) => x.row);
 
   return (
     <section>
@@ -118,7 +121,7 @@ export default function PaymentsList({
       {!empty && (
         <ul className="pays">
           {maybe.map((p) => (
-            <MaybeRow key={p.trade_ref} payment={p} names={names} otherWallet={p.wallet_address !== linkedAddress} here={bitcorn!.askedHere(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
+            <MaybeRow key={p.trade_ref} payment={p} names={names} otherWallet={p.wallet_address !== linkedAddress} here={bitcorn!.askedHere(p.trade_ref)} forgotten={bitcorn!.forgotten(p.trade_ref)} search={bitcorn!.searchOf(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
           ))}
           {movesInDoubt.map((m) => (
             <MaybeMove key={m.id} move={m} names={names} otherWallet={m.wallet !== linkedAddress} onAsk={onAskMove && (() => onAskMove(m))} onDismiss={() => bitcorn!.dismissMove(m.id)} />
@@ -160,8 +163,15 @@ const whoIn = (address: string, names: Names | null): string => names?.of(addres
 /** After this long, a payment nobody has seen may be taken off the list by hand. */
 const DISMISS_AFTER_MS = 60 * 60_000;
 
+/** A search that has ended, or can't be made, is said to be so: the row would otherwise promise an answer that never comes. */
+const SEARCH: Record<Search, string> = {
+  looking: "We're looking for it on the network.",
+  over: "We looked for it on the network and didn't find it. That doesn't prove it wasn't sent.",
+  "can't": "We can't look for it on the network right now.",
+};
+
 /** A payment that may have been sent. It is never called unpaid: it stays until the wallet or the chain settles it. */
-function MaybeRow({ payment, names, otherWallet, here, onAsk, onDismiss }: { payment: AskedPayment; names: Names | null; /** Asked of a wallet that isn't the linked one any more. */ otherWallet: boolean; here: boolean; onAsk?: () => void; onDismiss: () => void }) {
+function MaybeRow({ payment, names, otherWallet, here, forgotten, search, onAsk, onDismiss }: { payment: AskedPayment; names: Names | null; /** Asked of a wallet that isn't the linked one any more. */ otherWallet: boolean; here: boolean; /** Its wallet doesn't remember it. */ forgotten: boolean; search: Search; onAsk?: () => void; onDismiss: () => void }) {
   const old = Date.now() - payment.asked_at > DISMISS_AFTER_MS;
   return (
     <li data-maybe={payment.trade_ref}>
@@ -169,14 +179,18 @@ function MaybeRow({ payment, names, otherWallet, here, onAsk, onDismiss }: { pay
         <div className="t">To <Who address={payment.recipient_address} names={names} /></div>
         <div className="s wait">
           <span>May have been sent</span>
-          {here && onAsk && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
-          {old && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+          {here && !forgotten && onAsk && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
         </div>
         <div className="s">
-          {here
-            ? "We're looking for it on the network. Don't pay it again until this says what became of it."
-            : "It was asked for in another browser or on another device. Your wallet there can say what became of it. Don't pay it again before that."}
+          {SEARCH[search]}{" "}
+          {forgotten
+            ? "Your wallet doesn't remember it. Ask them if it came before you pay it again."
+            : here
+            ? "Check in your wallet before you pay it again."
+            : "It was asked for in another browser or on another device. Check in your wallet there before you pay it again."}
         </div>
+        {(search !== "looking" || forgotten) && <div className="s"><YourWalletOnScan wallet={payment.wallet_address} /></div>}
+        {(old || forgotten) && <RemoveIt onRemove={onDismiss} />}
         {otherWallet && <div className="s">From the wallet you had linked before <span className="ident">{shortAddress(payment.wallet_address)}</span></div>}
         {payment.note && <div className="s">Note: {payment.note}</div>}
       </div>
@@ -194,10 +208,16 @@ function MaybeMove({ move, names, otherWallet, onAsk, onDismiss }: { move: Move;
         <div className="t">{move.to ? <>To {move.name ?? <Who address={move.to} names={names} />}</> : "From MetaMask"}</div>
         <div className="s wait">
           <span>{move.to ? "May have gone" : "May have come over"}</span>
-          {onAsk && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
-          {old && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+          {onAsk && !move.forgotten && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
         </div>
-        <div className="s">{dayAndTime(move.at)}. Don't {move.to ? "move it" : "bring it over"} again until your wallet says what became of it.</div>
+        <div className="s">
+          {dayAndTime(move.at)}.{" "}
+          {move.forgotten
+            ? `Your wallet doesn't remember it. Look ${move.to ? "in the account it was for before you move it" : "at what is left in MetaMask before you bring it over"} again.`
+            : `Check in your wallet before you ${move.to ? "move it" : "bring it over"} again.`}
+        </div>
+        {move.forgotten && <div className="s"><YourWalletOnScan wallet={move.wallet} /></div>}
+        {(old || move.forgotten) && <RemoveIt onRemove={onDismiss} />}
         {otherWallet && <div className="s">From the wallet you had linked before <span className="ident">{shortAddress(withCapitals(move.wallet))}</span></div>}
       </div>
       <div>{move.units !== null && <div className="a">{dollars(BigInt(move.units))}</div>}</div>
@@ -216,7 +236,7 @@ function MoveRow({ move, names, open, onToggle }: { move: Move; names: Names | n
         <div className="t">{move.to ? <>Moved to {move.name ?? <Who address={move.to} names={names} />}</> : "Brought in from MetaMask"}</div>
         <div className="s">
           <span>{dayOf(at)}</span>
-          <DetailsButton open={open} onToggle={onToggle} of={`the ${dollars(units ?? 0n)} ${move.to ? "to" : "from"} ${where}`} />
+          <DetailsButton open={open} onToggle={onToggle} of={`the ${units === null ? "money" : dollars(units)} ${move.to ? "to" : "from"} ${where}`} />
         </div>
       </div>
       <div>{units !== null && <div className="a">{move.to ? "−" : "+"}{dollars(units)}</div>}</div>
@@ -288,7 +308,7 @@ function PendingRow({
         <div className="s2">
           {failed
             ? "still in your wallet"
-            : feeBps !== null && (names ? `they ${paid ? "got" : "will get"} ${dollars(units - feeOn(units, feeBps))}` : `they'll get ${formatUsdcGrouped(units - feeOn(units, feeBps))}`)}
+            : !paid && feeBps !== null && (names ? `they will get ${dollars(units - feeOn(units, feeBps))}` : `they'll get ${formatUsdcGrouped(units - feeOn(units, feeBps))}`)}
         </div>
       </div>
       {open && (

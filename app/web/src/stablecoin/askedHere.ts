@@ -12,16 +12,19 @@
 // told, and a "no" from the wallet holds for every request up to the one it names
 // (conversation.ts, `upTo`), a window that is still loading included.
 
-import type { Searched } from "./tradeRef";
+import { together, type Asked, type Searched } from "./tradeRef";
 
 const KEY = "bitcorn:stablecoin:asked-here";
+/** How far the chain has been searched for each payment, one asked for in another browser too, so that a page loaded again goes on from there. */
+const SEARCHED = "bitcorn:stablecoin:searched";
+const SEARCHES = 100;
 const PAYMENTS = 500;
 const IDS = 10;
 
 export interface Here {
   ref: string;
-  /** When it was first asked for. */
-  first: number;
+  /** When it was asked for: it can only have left within some time of that. */
+  asks: Asked[];
   /** How often, ever. */
   times: number;
   /** Every request up to this one is over: nothing leaves by it any more. */
@@ -32,8 +35,8 @@ export interface Here {
   ids: string[];
   /** What the member picked it by when they first asked for it, or null for an address alone. The names on the node can have changed since. */
   name?: string | null;
-  /** How far the chain has been searched for it, so that a page loaded again goes on from there. */
-  searched?: { since: number; next: string };
+  /** The wallet was asked about it, and doesn't remember it. */
+  forgotten?: true;
 }
 
 export function askedHere(store: () => Storage) {
@@ -41,7 +44,7 @@ export function askedHere(store: () => Storage) {
     try {
       const kept: unknown = JSON.parse(store().getItem(KEY) ?? "[]");
       if (!Array.isArray(kept)) return [];
-      return kept.filter((x) => typeof x?.ref === "string" && typeof x.first === "number" && typeof x.times === "number").map((x): Here => ({ over: 0, none: 0, ids: [], ...x }));
+      return kept.filter((x) => typeof x?.ref === "string" && Array.isArray(x.asks) && typeof x.times === "number").map((x): Here => ({ over: 0, none: 0, ids: [], ...x }));
     } catch {
       return [];
     }
@@ -49,6 +52,14 @@ export function askedHere(store: () => Storage) {
   const of = (ref: string): Here | undefined => all().find((x) => x.ref === ref);
   const keep = (is: Here): void => store().setItem(KEY, JSON.stringify([...all().filter((x) => x.ref !== is.ref), is].slice(-PAYMENTS)));
   const change = (ref: string, how: (was: Here) => Partial<Here>): void => { const was = of(ref); if (was) keep({ ...was, ...how(was) }); };
+  const searches = (): [string, { parts: Record<string, unknown>[] }][] => {
+    try {
+      const kept: unknown = JSON.parse(store().getItem(SEARCHED) ?? "[]");
+      return Array.isArray(kept) ? kept : [];
+    } catch {
+      return [];
+    }
+  };
   const allOver = (ref: string): boolean => { const it = of(ref); return it !== undefined && it.over >= it.times; };
 
   return {
@@ -57,7 +68,8 @@ export function askedHere(store: () => Storage) {
     askAnew(ref: string, last = 0): number {
       const was = of(ref);
       const nth = Math.max(was?.times ?? 0, was?.over ?? 0, last) + 1;
-      keep({ ...(was ?? { ref, first: Date.now(), over: 0, none: 0, ids: [] }), times: nth });
+      const now = Date.now();
+      keep({ ...(was ?? { ref, over: 0, none: 0, ids: [] }), asks: together([...(was?.asks ?? []), { from: now, to: now }]), times: nth });
       return nth;
     },
     /**
@@ -87,14 +99,24 @@ export function askedHere(store: () => Storage) {
     /** Is this the newest request there is? */
     isNewest: (ref: string, nth: number): boolean => (of(ref)?.times ?? Infinity) <= nth,
 
-    /** Take up the search where a page loaded before this one left it. */
+    forgot: (ref: string) => change(ref, () => ({ forgotten: true })),
+
+    /** Take up the search where a page loaded before this one left it. What can't be read is searched again. */
     searchFrom(ref: string, searched: Searched): void {
-      const at = of(ref)?.searched;
-      if (at && !searched.has(ref)) searched.set(ref, { since: at.since, next: BigInt(at.next), whole: false });
+      if (searched.has(ref)) return;
+      const kept = searches().find(([r]) => r === ref)?.[1];
+      if (!kept) return;
+      try {
+        const block = (x: unknown) => (x === null ? null : BigInt(x as string));
+        const parts = kept.parts.map((p) => ({ from: Number(p.from), to: Number(p.to), done: p.done === true, start: BigInt(p.start as string), next: BigInt(p.next as string), early: block(p.early), end: block(p.end) }));
+        searched.set(ref, { parts, whole: false, over: parts.length > 0 && parts.every((p) => p.done) });
+      } catch { /* from the start */ }
     },
     searchedTo(ref: string, searched: Searched): void {
       const at = searched.get(ref);
-      if (at) change(ref, () => ({ searched: { since: at.since, next: String(at.next) } }));
+      if (!at) return;
+      const parts = at.parts.map((p) => ({ ...p, start: String(p.start), next: String(p.next), early: p.early === null ? null : String(p.early), end: p.end === null ? null : String(p.end) }));
+      try { store().setItem(SEARCHED, JSON.stringify([...searches().filter(([r]) => r !== ref), [ref, { parts }]].slice(-SEARCHES))); } catch { /* this page still knows */ }
     },
   };
 }

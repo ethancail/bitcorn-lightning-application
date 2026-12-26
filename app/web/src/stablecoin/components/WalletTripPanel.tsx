@@ -11,15 +11,14 @@
 
 import type { ReactNode } from "react";
 import { getAddress } from "viem";
-import type { ContractStateResponse } from "../client";
 import { basescanTxUrl, dollars } from "../contract";
-import { feeOn } from "../amountTyped";
 import { anew, type BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
 import { isLive, type Ask, type Trip } from "../walletTrips";
 import { DEFAULT_CHAIN } from "../wagmi";
 import AddressInFours from "./AddressInFours";
 import NameIt from "./NameIt";
+import { RemoveIt, YourWalletOnScan } from "./TakeOff";
 
 type MoneyAsk = Extract<Ask, { type: "pay" | "send" }>;
 const isMoney = (ask: Ask): ask is MoneyAsk => ask.type === "pay" || ask.type === "send";
@@ -36,10 +35,9 @@ export interface Doubt {
   check?: () => void;
 }
 
-export default function WalletTripPanel({ wallet, trip, contractState, linkedAddress, names, doubts = [] }: {
+export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [] }: {
   wallet: BitcornWallet;
   trip: Trip;
-  contractState: ContractStateResponse | null;
   linkedAddress: string | null;
   names: Names;
   /** All of them but the one this is about, the newest first. */
@@ -48,7 +46,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
   const { ask, state } = trip;
   // The name the wallet was given. One given since, on this very panel, only counts once the money has gone.
   const name = isMoney(ask) ? ask.name ?? (state === "sent" ? names.of(ask.recipient) : null) : null;
-  const said = words(trip, contractState?.current_fee_bps ?? null, name, doubts.length > 0);
+  const said = words(trip, name, doubts.length > 0);
   const over = state === "cancelled" || state === "closed" || state === "failed";
   const to = isMoney(ask) ? ask.recipient.toLowerCase() : null;
   const alike = doubts.find((d) => isMoney(ask) ? d.address === to && d.units === ask.amount : ask.type === "collect" && d.address === null);
@@ -84,6 +82,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
         {isMoney(ask) && state === "sent" && names.of(ask.recipient) === null && (
           <div><NameIt address={ask.recipient} names={names} place={ask.type === "send"} label="Save a name for next time" /></div>
         )}
+        {trip.forgotten && state === "unknown" && (isMoney(ask) || ask.type === "collect") && <YourWalletOnScan wallet={ask.address} />}
         {trip.txHash && (
           <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, trip.txHash)} target="_blank" rel="noopener noreferrer">
             See it on BaseScan&nbsp;↗
@@ -92,7 +91,7 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
         {!isLive(trip) && state !== "looking" && (
           <div className="acts">
             {/* The very same request again: a payment by its reference, a move by its id. So the wallet can say what became of it, and never sends it twice. */}
-            {state === "unknown" && (isMoney(ask) || ask.type === "collect") && (
+            {state === "unknown" && !trip.forgotten && (isMoney(ask) || ask.type === "collect") && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask)}>Check in my wallet</button>
             )}
             {over && trip.code !== "not_linked_now" && !(doubt && doubt === alike) && (
@@ -100,6 +99,9 @@ export default function WalletTripPanel({ wallet, trip, contractState, linkedAdd
             )}
             <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>{said.good ? "Done" : "Close"}</button>
           </div>
+        )}
+        {trip.forgotten && state === "unknown" && (isMoney(ask) || ask.type === "collect") && (
+          <RemoveIt onRemove={() => { if (ask.type === "pay") wallet.dismiss(ask.tradeRef); else wallet.dismissMove(ask.id!); wallet.clearTrip(); }} />
         )}
       </div>
     </section>
@@ -121,7 +123,7 @@ const REASONS: Record<string, string> = {
 
 interface Said { title: string; text?: ReactNode; good?: boolean; /** Neither good nor bad: no sign beside it. */ plain?: boolean }
 
-function words({ ask, state, code, message, unheard }: Trip, feeBps: number | null, name: string | null, others: boolean): Said {
+function words({ ask, state, code, message, unheard, forgotten }: Trip, name: string | null, others: boolean): Said {
   const amount = isMoney(ask) ? dollars(BigInt(ask.amount)) : "";
   const whom = name ? ` to ${name}` : "";
   const why = message ?? (code && REASONS[code]);
@@ -130,14 +132,16 @@ function words({ ask, state, code, message, unheard }: Trip, feeBps: number | nu
   if (ask.type === "collect") {
     switch (state) {
       case "waiting": return { title: "Go on in your wallet", text: "It asks MetaMask for one signature, and then for your approval. Nothing has moved yet." };
-      case "asking": return { title: "Asking your wallet if your money came over", text: "It may be there already. Your wallet tells you." };
+      case "asking": return { title: "Asking your wallet if your money came over", text: "It may be there already. See what your wallet says." };
       case "sending": return { title: "Waiting for your money to come over", text: "It takes a few seconds." };
       case "sent": return { good: true, title: "Your money is in your wallet.", text: "The network has confirmed it." };
       case "closed": return { title: `Your wallet was closed before it finished.${nothing}` };
       case "failed": return { title: `It didn't come over.${nothing}`, text: why };
-      case "unknown": return unheard
+      case "unknown": return forgotten
+        ? { title: "We can't tell if your money came over.", text: "Your wallet doesn't remember it, so it can't tell you. Look at what is left in MetaMask before you start again." }
+        : unheard
         ? { title: "Did you approve bringing your money over?", text: "If you did, it may be in your wallet already. Check there before you start again." }
-        : { title: "We can't tell yet if your money came over.", text: "Your wallet can tell you. Check there before you start again." };
+        : { title: "We can't tell yet if your money came over.", text: "Check in your wallet before you start again." };
     }
   }
   switch (state) {
@@ -146,7 +150,7 @@ function words({ ask, state, code, message, unheard }: Trip, feeBps: number | nu
         ? { title: `Approve ${amount}${whom} in your wallet`, text: "Check the amount and the address there. Nothing of it has left your wallet yet." }
         : { title: "Go on in your wallet", text: "It's open in its own window. If you don't see it, look behind this one." };
     case "asking":
-      return { title: `Asking your wallet what became of ${amount}`, text: `It may already have been sent, so don't ${ask.type === "send" ? "move" : "pay"} it again. Your wallet tells you if it went. If it didn't, you can approve it there now.` };
+      return { title: `Asking your wallet what became of ${amount}`, text: `It may already have been sent, so don't ${ask.type === "send" ? "move" : "pay"} it again. See what your wallet says.` };
     case "sending":
       return { title: "Waiting for it to go through", text: `You approved ${amount}${whom}. It takes a few seconds.` };
     case "linking":
@@ -155,9 +159,8 @@ function words({ ask, state, code, message, unheard }: Trip, feeBps: number | nu
       return { title: "Looking for your payment on the network…", text: `Your ${amount} may have been sent, so don't pay again yet.` };
     case "sent": {
       if (ask.type !== "pay") return { good: true, title: `You moved ${amount}${whom}.`, text: "The network has confirmed it." };
-      const units = BigInt(ask.amount);
-      const gets = feeBps === null ? "" : `They get ${dollars(units - feeOn(units, feeBps))}. `;
-      return { good: true, title: name ? `You paid ${name} ${amount}.` : `You paid ${amount}.`, text: `${gets}The network has confirmed it.` };
+      // What they got isn't said here: the fee can have changed since this page read it. The list has it from the network's record.
+      return { good: true, title: name ? `You paid ${name} ${amount}.` : `You paid ${amount}.`, text: "The network has confirmed it." };
     }
     case "linked":
       return { good: true, title: "Your wallet is ready and linked." };
@@ -174,10 +177,12 @@ function words({ ask, state, code, message, unheard }: Trip, feeBps: number | nu
       return { title: `${isMoney(ask) ? "It didn't go through." : "That didn't work."}${nothing}`, text: why };
     case "unknown": {
       const yet = ask.type === "send" ? "move it again yet" : "pay again yet";
+      // It was asked, and doesn't know. Asking it once more gives no other answer.
+      if (forgotten) return { title: `We can't tell if your ${amount} went.`, text: `Your wallet doesn't remember it, so it can't tell you. ${ask.type === "send" ? "Look in the account it was for before you move it again." : "Ask them if it came before you pay again."}` };
       return unheard
         // Whoever went back before approving and whoever's answer was lost look the same from here. The words have to be right for both, and can't be read as "it didn't go".
-        ? { title: `Did you approve the ${amount}${whom}?`, text: `If you approved it in your wallet, it may have gone. Don't ${yet}: check there first. It can tell you.` }
-        : { title: `We can't tell yet if your ${amount} went.`, text: `It may have gone, so don't ${yet}. Check in your wallet: it can tell you. Until then it stays in your list.` };
+        ? { title: `Did you approve the ${amount}${whom}?`, text: `If you approved it in your wallet, it may have gone. Don't ${yet}: check there first.` }
+        : { title: `We can't tell yet if your ${amount} went.`, text: `It may have gone, so don't ${yet}. Check in your wallet first. It stays in your list.` };
     }
   }
 }
