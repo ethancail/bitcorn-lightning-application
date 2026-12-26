@@ -141,6 +141,12 @@ describe("money moved out, or brought in: only the wallet's answer for that very
     }
   });
 
+  it("the browser's data cleared while the page still asks about it: it is asked as one that was asked before, or the wallet, cleared too, would call it unsent", () => {
+    const { moves } = page(storage());
+    expect(moves.asked({ ...SEND, id: "s1", nth: 1 } as never)).toBe(2);
+    expect([moves.closed("s1"), page(storage()).moves.closed("s1", 2)]).toEqual([false, false]); // cleared once more, with its window open
+  });
+
   it("one that its own list says went is said to have gone, to a page that Back brought from memory too", () => {
     const store = storage();
     const [before, after] = [page(store), page(store)];
@@ -229,6 +235,22 @@ describe("another request for the same payment was made, in whatever tab", () =>
       expect(t.says()).toBe("cancelled");
     }
   });
+});
+
+// catches: a payment that went, called unsent by a wallet whose data was cleared, and so paid twice (review D, 1)
+it("the no of a wallet that doesn't remember an earlier try speaks for its own request: the payment is unsent only when the earlier ones are known to be over", async () => {
+  for (const no of [{ type: "cancelled", upTo: 2, noMemory: true }, { type: "failed", code: "x", upTo: 2, noMemory: true }] as const) {
+    const doubt = setup({ asked: 2 });
+    doubt.trips.onAnswer(no, doubt.pay);
+    await doubt.settle();
+    expect([doubt.says(), doubt.shown.at(-1)!.forgotten, doubt.d.end.mock.calls.length]).toEqual(["unknown", true, 0]);
+
+    const over = setup({ asked: 2 });
+    over.here.wasClosed(REF, 1); // the first never reached the wallet
+    over.trips.onAnswer(no, over.pay);
+    await over.settle();
+    expect([over.says(), over.d.end.mock.calls]).toEqual([no.type, [[REF, "not_sent", undefined, ["r1", "r2"]]]]);
+  }
 });
 
 it("one the wallet never got is unsent at once, without a word of looking for it; but not when one was asked for before", async () => {

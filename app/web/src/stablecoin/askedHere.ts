@@ -85,9 +85,9 @@ export function askedHere(store: () => Storage) {
     picked: (ref: string, name: string | null) => change(ref, (was) => (was.name === undefined ? { name } : {})),
     /** What that request is called. */
     named: (ref: string, id: string) => change(ref, (was) => ({ ids: [...was.ids, id].slice(-IDS) })),
-    /** The wallet's own no, for every request up to this one. */
+    /** The wallet's own no, for every request up to this one: it remembers them. */
     isOver: (ref: string, upTo: number) => change(ref, (was) => ({ over: Math.max(was.over, upTo) })),
-    /** The window of this one request was closed with nothing sent. It speaks for no other, so it only counts when those before it are over. */
+    /** The window of this one request was closed with nothing sent, or its wallet said no and doesn't remember those before it. It speaks for no other, so it only counts when those before it are over. */
     wasClosed: (ref: string, nth: number) => change(ref, (was) => (was.over >= nth - 1 ? { over: Math.max(was.over, nth) } : {})),
     /** The chain has been searched and doesn't have it, or needn't be. The names of the requests that this settles; none when one was made meanwhile. */
     noneSent(ref: string): string[] {

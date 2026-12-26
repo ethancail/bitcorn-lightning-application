@@ -5,7 +5,8 @@
 // app", is the source of the rules:
 //
 //   - Only two things end a request with nothing sent. The wallet's own "cancelled"
-//     or "failed": it holds for every request up to the one it names. Or its window
+//     or "failed": it holds for every request up to the one it names, but for its
+//     own alone when the wallet doesn't remember an earlier one. Or its window
 //     said that nothing had left and was then closed: that is the end of that one
 //     request, and of no other.
 //   - A payment wasn't sent only when every request ever made for it has ended so,
@@ -142,8 +143,8 @@ export function createTrips(d: TripDeps) {
   }
 
   /**
-   * This request sent nothing. `upTo`: nor did any other up to that one. `noMemory`: the wallet doesn't know what came of an earlier try. A payment is then
-   * looked for on the chain, as always; a move can't be, so it stays in doubt. `given`: false when the wallet never got the request, so there is
+   * This request sent nothing. `upTo`: nor did any other up to that one. `noMemory`: the wallet doesn't know what came of an earlier try, so its no is about
+   * this request alone. A payment is then looked for on the chain; a move can't be, so it stays in doubt. `given`: false when the wallet never got the request, so there is
    * nothing to look for unless one was made before it.
    */
   async function notSent(is: Trip, upTo = 0, noMemory = false, given = true): Promise<void> {
@@ -158,15 +159,15 @@ export function createTrips(d: TripDeps) {
       const went = d.moves?.went(ask.id!);
       if (went) return show(gone(ask, went));
       if (so.state !== "closed") d.moves?.over(ask.id!);
-      else if (!d.moves?.closed(ask.id!)) return void unclear(ask);
+      else if (!d.moves?.closed(ask.id!, ask.nth)) return void unclear(ask);
       return show(so);
     }
     if (ask.type !== "pay") return show(so);
     if (noMemory) d.here?.forgot(ask.tradeRef);
     const nth = ask.nth ?? 0;
-    if (so.state === "closed") d.here?.wasClosed(ask.tradeRef, nth);
+    if (so.state === "closed" || noMemory) d.here?.wasClosed(ask.tradeRef, nth);
     else d.here?.isOver(ask.tradeRef, Math.max(nth, upTo));
-    if (!d.here?.allOver(ask.tradeRef)) return void unclear(ask);
+    if (!d.here?.allOver(ask.tradeRef)) return void unclear(ask, false, noMemory);
     if ((so.state === "closed" && given) || nth !== 1) {
       const found = await look(ask);
       if (found === "answered") return;
@@ -192,10 +193,10 @@ export function createTrips(d: TripDeps) {
    * It may have gone. Look before saying anything; and what is then said is never "not paid". `unheard`: then the page asks the member at once, and
    * looks meanwhile. A move is looked for in this browser's own list: a page that Back brings from memory didn't hear what the one after it was told.
    */
-  async function unclear(ask: Ask, unheard = false): Promise<void> {
+  async function unclear(ask: Ask, unheard = false, forgotten = false): Promise<void> {
     const went = isMove(ask) && d.moves?.went(ask.id!);
     if (went) return show(gone(ask, went));
-    const unknown: Trip = { ask, state: "unknown", ...(unheard ? { unheard } : {}) };
+    const unknown: Trip = { ask, state: "unknown", ...(unheard ? { unheard } : {}), ...(forgotten ? { forgotten } : {}) };
     if (ask.type !== "pay") return show(isMove(ask) ? unknown : { ask, state: "closed" });
     const found = await look(ask, true, unheard ? unknown : undefined);
     if (found === "answered") return;

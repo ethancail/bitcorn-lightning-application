@@ -43,7 +43,7 @@ export interface Move {
   txHash?: Hex;
   block?: number;
 }
-export interface MoveAsk { type: "send" | "collect"; id: string; address: string; recipient?: string; amount?: string; name?: string }
+export interface MoveAsk { type: "send" | "collect"; id: string; address: string; recipient?: string; amount?: string; name?: string; nth?: number }
 
 export function movesHere(store: () => Storage) {
   const all = (): Move[] => {
@@ -65,12 +65,13 @@ export function movesHere(store: () => Storage) {
     /** It is among those that went. */
     went: (id: string): Move | undefined => all().find((m) => m.id === id && m.state === "sent"),
     forgot: (id: string): void => change(id, () => ({ forgotten: true })),
-    /** About to be asked of the wallet. The how-manieth time that is. */
+    /** About to be asked of the wallet. The how-manieth time that is: after the last one on this page (`nth`), also when the store was emptied since. */
     asked(ask: MoveAsk, now = Date.now()): number {
       const was = all().find((m) => m.id === ask.id);
-      if (was) change(ask.id, () => ({ times: was.times + 1 }));
-      else write([...all(), { id: ask.id, kind: ask.type, wallet: ask.address.toLowerCase(), to: ask.recipient?.toLowerCase() ?? null, units: ask.amount ?? null, name: ask.name ?? null, at: now, times: 1, state: "maybe" }]);
-      return (was?.times ?? 0) + 1;
+      const times = Math.max(was?.times ?? 0, ask.nth ?? 0) + 1;
+      if (was) change(ask.id, () => ({ times }));
+      else write([...all(), { id: ask.id, kind: ask.type, wallet: ask.address.toLowerCase(), to: ask.recipient?.toLowerCase() ?? null, units: ask.amount ?? null, name: ask.name ?? null, at: now, times, state: "maybe" }]);
+      return times;
     },
     /** The wallet's own no to this request: it sent nothing, and never will. */
     over: (id: string): void => write(all().filter((m) => m.id !== id || m.state === "sent")),
@@ -78,8 +79,8 @@ export function movesHere(store: () => Storage) {
      * The window was closed after it had said that nothing had left. That speaks for that one window. Asked for only once, there is no other, and it is
      * over: true. Asked for again, in whatever tab, another window can have sent it, or still can.
      */
-    closed(id: string): boolean {
-      if ((all().find((m) => m.id === id)?.times ?? 1) > 1) return false;
+    closed(id: string, nth = 1): boolean {
+      if (Math.max(all().find((m) => m.id === id)?.times ?? 1, nth) > 1) return false;
       this.over(id);
       return true;
     },
