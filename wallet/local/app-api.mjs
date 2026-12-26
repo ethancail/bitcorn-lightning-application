@@ -35,6 +35,8 @@ const orders = {
     store.recordSyncAttempt(now);
     store.recordSyncSuccess(block, now);
   },
+  /** Its second reading of every block has come as far as this one, so the list is whole up to there. 0: it hasn't begun. */
+  whole: ({ router, block }) => void db.prepare("UPDATE base_sync_cursor SET complete_to_block = ?, chain_id = 84532, router_address = lower(?) WHERE id = 1").run(block, router),
   rows: ({ sql }) => db.prepare(sql).all(),
 };
 process.on("message", ({ id, order, ...rest }) => {

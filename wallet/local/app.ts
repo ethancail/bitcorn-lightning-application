@@ -106,6 +106,8 @@ export async function serveMember(net: Net, web: string, { pubkey, page, api: po
       })) : [];
       await api.order("sync", { router: ROUTER, feeBps: 25, block: Number(await net.fork.client.getBlockNumber()), balances: it ? [[it.wallet_address, String(await net.holds(it.wallet_address))]] : [], events });
     },
+    /** Up to which block the node's list of payments is whole, by its own word (`complete_to`). */
+    whole: (block: number): Promise<void> => api.order("whole", { router: ROUTER, block }),
     payments: (): Promise<{ trade_ref: Hex; state: string; note: string | null; tx_hash: Hex | null }[]> => api.order("rows", { sql: "SELECT * FROM stablecoin_payment ORDER BY asked_at" }),
     stop: () => { api.stop(); stopWeb(); rail.close(); },
   };

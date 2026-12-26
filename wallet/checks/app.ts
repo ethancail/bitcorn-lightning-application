@@ -93,12 +93,31 @@ const tier = new Map<Member, "current" | "worker_lapsed">(everyone.map((m) => [m
 const ticketTakes = new Map<Member, number>();
 /** Set to cut a page off from the network, as a farm's internet does. */
 const blind = new Set<BrowserContext>();
+/** What every page has asked the network's public node for. The node looks for payments, so no page may search. */
+const askedOfNetwork = new Map<string, number>();
+/** A block of a member's node that their pages are told was made at this time, in ms. */
+const madeAt = new Map<Member, { block: number; at: number }>();
+/** Two and a half hours later for this member's page, for as long as `meanwhile` takes: their node has read every block up to now twice. `seen` false: and has missed what is in them. */
+async function hoursLater(m: Member, meanwhile: () => Promise<unknown>, { seen = true } = {}): Promise<void> {
+  await m.sync({ seen });
+  const block = Number(await net.fork.client.getBlockNumber());
+  madeAt.set(m, { block, at: Date.now() + 150 * 60_000 });
+  await m.whole(block);
+  try { await meanwhile(); } finally { await m.whole(0); }
+}
 async function visitor(m: Member, options: Parameters<typeof browser.newContext>[0] = {}, by: Browser = browser) {
   const c = await by.newContext({ viewport: { width: 1280, height: 900 }, ...options });
   c.setDefaultTimeout(15_000);
   await c.addInitScript((base) => { (window as any).__API_BASE__ = base.replace("umbrel.local", location.hostname === "localhost" ? "umbrel.local" : location.hostname); localStorage.setItem("bitcorn_theme", "dark"); }, m.apiBase);
   await c.route(`${PUBLIC_RPC}/**`, async (r) => {
+    const q = JSON.parse(r.request().postData()!);
+    askedOfNetwork.set(q.method, (askedOfNetwork.get(q.method) ?? 0) + 1);
     if (blind.has(c)) return r.abort();
+    const made = madeAt.get(m);
+    if (q.method === "eth_getBlockByNumber" && made && q.params[0] === toHex(made.block)) {
+      const block = await net.fork.client.request({ method: "eth_getBlockByNumber", params: [toHex(made.block), false] }) as object;
+      return r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: q.id, result: { ...block, timestamp: toHex(Math.floor(made.at / 1000)) } }) });
+    }
     const answer = await fetch(net.fork.url, { method: "POST", headers: { "content-type": "application/json" }, body: r.request().postData()! });
     await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: await answer.text() });
   });
@@ -144,6 +163,10 @@ async function createWithWords(w: Page): Promise<void> {
 const states = async (m: Member, wanted: string) => { let now = ""; for (let i = 0; i < 30 && now !== wanted; i++) { if (i) await sleep(100); now = (await m.payments()).map((x) => x.state).join(); } return now; };
 /** The same for the newest one, whatever became of those before it. */
 const lastIs = async (m: Member, wanted: string) => { for (let i = 0; i < 30; i++) { if (i) await sleep(100); if ((await m.payments()).at(-1)?.state === wanted) return true; } return false; };
+/** The wallet's no has reached this browser, for every request it ever made for its last payment. */
+const heardNo = (p: Page) => p.waitForFunction(() => { const last = JSON.parse(localStorage.getItem("bitcorn:stablecoin:asked-here") ?? "[]").at(-1); return last && last.over >= last.times; }, undefined, { timeout: 15_000 });
+/** What the node has written down as asked for and doesn't have in its list of settled payments. */
+const inTheAir = async (m: Member) => ((await (await fetch(`${m.apiBase.replace("umbrel.local", "127.0.0.1")}/api/stablecoin/payments/asked`)).json()) as { payments: unknown[] }).payments.length;
 /** Put away what the wallet last said. */
 const dismiss = (p: Page) => p.locator("[data-trip] .acts button", { hasText: /^(Done|Close)$/ }).click();
 /** Who, by pasting or by name, and how much, up to the button that opens the wallet. */
@@ -284,7 +307,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await node("DELETE", `/${COINBASE}`);
   await node("POST", "", { address: SELLER, name: DAVE });
 
-  // The answer is lost, and the page can see the chain
+  // The answer is lost, and the node reads the payment from the chain a minute later
   before = await net.holds(SELLER);
   send = await fillIn(p, SELLER, "1");
   const quiet = await popup(p, () => send.click(), keys);
@@ -294,11 +317,14 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "sending");
   await sleep(1500);
   await quiet.w.close();
+  await trip(p, "unknown");
+  const waiting = await text(p);
+  await m.sync();
   await trip(p, "sent");
-  show("the wallet never answers: the payment is found on the chain by its reference, and called sent", (await net.holds(SELLER)) - before === 997_500n && (await lastIs(m, "sent")));
+  show("the wallet never answers: nobody can tell, until the node lists the payment, and then it was paid", !unpaid(waiting) && (await net.holds(SELLER)) - before === 997_500n && (await inTheAir(m)) === 0 && (await text(p)).includes("$1.00"), unpaid(waiting) ?? "");
   await dismiss(p);
 
-  // The same, and the page can't see the chain either
+  // The same, and the node hasn't read that far
   before = await net.holds(SELLER);
   send = await fillIn(p, SELLER, "2");
   const dark = await popup(p, () => send.click(), keys);
@@ -314,13 +340,11 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await sleep(1500);
   const kept = await dark.w.evaluate(() => JSON.stringify({ ...localStorage }));
   await dark.w.close();
-  await trip(p, "looking");
-  const looking = await text(p);
-  await trip(p, "unknown", 40_000);
+  await trip(p, "unknown");
   await p.locator("[data-maybe]").waitFor(SOON);
   const unknown = await text(p);
   await picture(p, "desktop-6-unknown");
-  show("nobody can say: it may have been sent, on the page and in the list, and never 'not paid'", (await m.payments()).at(-1)!.state === "maybe" && !unpaid(looking) && !unpaid(unknown) && unknown.includes("May have been sent"), unpaid(looking + unknown) ?? "");
+  show("nobody can say: it may have been sent, on the page and in the list, and never 'not paid'", (await m.payments()).at(-1)!.state === "maybe" && !unpaid(unknown) && unknown.includes("May have been sent"), unpaid(unknown) ?? "");
 
   // A second browser: another phone in the family
   const other = await visitor(m);
@@ -383,10 +407,13 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const right = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
   await title(right.w, NOT_GONE);
   await right.w.click("#cancel");
-  await trip(tab, "cancelled");
+  await heardNo(tab);
+  await trip(tab, "unknown");
+  const notYet = await text(tab);
   await left.w.click("#approve");
   await left.w.getByText("already cancelled or stopped").waitFor();
-  show("cancelled in one window: nothing was sent, and the other one can't send it any more", (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await lastIs(m, "not_sent")));
+  await hoursLater(m, () => trip(tab, "cancelled"));
+  show("cancelled in one window: the other one can't send it any more, and once the node's list is whole for long enough the page says that nothing was sent, not before", !unpaid(notYet) && (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await lastIs(m, "not_sent")));
   await left.w.close();
 
   // Cancelled in the first tab's window while the second one's is still loading. That one can still send it, and does.
@@ -586,6 +613,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await picture(q, "desktop-15-old-wallet-in-doubt");
   show("another wallet linked: a payment from the old one that may have been sent stays in the list", (await text(q)).includes("From the wallet you had linked before"));
   await open.w.click("#cancel");
+  await trip(p, "cancelled"); // a window closed before it has said so is no word of the wallet's
   await open.w.close().catch(() => {});
   await q.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
   show("and with their yes the new one takes its place", (await m.linked())!.wallet_address === both[1].toLowerCase());
@@ -691,13 +719,11 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await send.click();
   await title(p, "Approve this payment");
   await p.goBack({ waitUntil: "commit" }); // from memory, so it isn't loaded
-  await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
-  const silent = await text(p);
-  await trip(p, "unknown", 40_000);
+  await trip(p, "unknown");
   await p.locator("[data-maybe]").waitFor(SOON);
   const after = await text(p);
   await picture(p, "phone-6-unknown");
-  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("Don't pay again yet") && !unpaid(silent) && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(silent + after) ?? "");
+  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("Don't pay again yet") && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(after) ?? "");
   // The next request opens a window, and it is the same payment.
   before = await net.holds(SELLER);
   const keys = await d.keys();
@@ -716,14 +742,16 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await send.click();
   await title(p, "Approve this payment");
   await p.goBack({ waitUntil: "commit" });
-  await p.locator("[data-trip=looking], [data-trip=unknown]").first().waitFor();
+  await trip(p, "unknown");
   await p.reload();
   await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
   await title(p, NOT_GONE);
   await p.click("#cancel");
-  await trip(p, "cancelled");
-  await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
-  show("one tab: asked again from the row after a reload, and cancelled: that settles it", (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before);
+  await trip(p, "unknown");
+  const yet = await text(p);
+  await picture(p, "phone-9-cancelled-the-second-time");
+  await hoursLater(m, async () => { await trip(p, "cancelled"); await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON }); });
+  show("one tab: asked again from the row after a reload, and cancelled: that settles it two hours later, when the node's list doesn't have it", !unpaid(yet) && yet.includes("May have been sent") && (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before);
   await dismiss(p);
 
   before = await net.holds(COINBASE);
@@ -833,11 +861,11 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
     await (await fillIn(p, SELLER, "4")).click();
     await title(p, "Approve this payment");
     await go("goBack");
-    await trip(p, "unknown", 40_000);
+    await trip(p, "unknown");
     const ask = await popup(p, () => p.locator("[data-trip] button", { hasText: "Check in my wallet" }).click(), await d.keys());
     await title(ask.w, NOT_GONE);
     await ask.w.click(`#${end}`);
-    await trip(p, end === "cancel" ? "cancelled" : "sent");
+    if (end === "cancel") await heardNo(p); else await trip(p, "sent");
     await ask.w.close().catch(() => {});
     kept = await go("goForward");
     await sleep(1500);
@@ -943,7 +971,8 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   await trip(p, "sending");
   await sleep(1500);
   await w.close();
-  await trip(p, "sent"); // found on the chain by its reference
+  await m.sync();
+  await trip(p, "sent"); // in the node's list, by its reference
   lost.delete(mine);
   await dismiss(p);
   go = await fillIn(p, COINBASE, "7");
@@ -1191,9 +1220,18 @@ async function neverArrived(m: Member, { SELLER, COINBASE }: Others) {
   show("taken off, nothing says that it wasn't sent", !unpaid(await said(q)), await said(q));
 }
 
-/** Review C, 3, 5 and 10: two payments somebody backed out of a day ago; another wallet linked instead; and a browser with no room left. */
+/** A node that hasn't read the past yet; and review C, 3, 5 and 10: two payments somebody backed out of a day ago; another wallet linked instead; and a browser with no room left. */
 async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
   const { c, p, keys } = await withWallet(m, 100_000_000n);
+  await m.api.order("rows", { sql: "UPDATE base_sync_cursor SET last_success_at = 0, last_synced_at = 0 RETURNING id" });
+  await p.reload();
+  await p.getByText("hasn't read all past payments").waitFor(SOON);
+  await sleep(1000);
+  const unread = await said(p);
+  await picture(p, "old-0-past-not-read");
+  await m.sync();
+  await p.getByText("No payments yet").waitFor(SOON);
+  show("while the node hasn't read all of the past, the page says that, and never that there are no payments; and once it has, it does", !unread.includes("No payments yet") && !(await said(p)).includes("hasn't read all"), unread);
   for (const amount of ["11", "12"]) {
     const { w } = await popup(p, async () => (await fillIn(p, SELLER, amount)).click(), keys);
     await title(w, "Approve this payment");
@@ -1206,30 +1244,25 @@ async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
   await m.api.order("rows", { sql: `UPDATE stablecoin_payment SET asked_at = asked_at - ${DAY} RETURNING trade_ref` });
   await p.evaluate((day) => {
     const k = "bitcorn:stablecoin:asked-here";
-    const back = (x: any) => ({ ...x, first: x.first - day, searched: undefined, asks: x.asks?.map((a: any) => ({ from: a.from - day, to: a.to - day })) });
-    localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k)!).map(back)));
-    localStorage.removeItem("bitcorn:stablecoin:searched");
+    localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k)!).map((x: any) => ({ ...x, last: x.last - day }))));
   }, DAY);
-  // The network at Base's pace, five blocks a second, which holds nothing of theirs. Nothing old is asked of the real one.
-  const tip = Number(await net.fork.client.getBlockNumber());
-  const t0 = Date.now();
-  let searches = 0;
-  await c.route(`${PUBLIC_RPC}/**`, async (r) => {
-    const q = JSON.parse(r.request().postData()!);
-    const say = (result: unknown) => r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: q.id, result }) }).catch(() => {});
-    const now = tip + Math.floor((Date.now() - t0) / 200);
-    if (q.method === "eth_getLogs") { searches++; return say([]); }
-    if (q.method === "eth_blockNumber") return say(toHex(now));
-    if (q.method === "eth_getBlockByNumber") {
-      const n = q.params[0] === "latest" ? now : Number(q.params[0]);
-      return say({ ...(await net.fork.client.request({ method: "eth_getBlockByNumber", params: ["latest", false] }) as object), number: toHex(n), timestamp: toHex(Math.floor(t0 / 1000 + (n - tip) / 5)) });
-    }
-    return r.fallback();
-  });
+  // Nobody can say how far the node has read; then it has read all of it.
   await p.reload();
-  await button(p, "Pay").waitFor(SOON);
-  await sleep(35_000);
-  show("two payments of a day ago that nobody settled: one look a turn, so at most 48 searches in 35 seconds", searches > 0 && searches <= 48, searches);
+  const rows = p.locator("[data-maybe]");
+  await rows.filter({ hasText: "We can't look for it on the network right now" }).nth(1).waitFor(SOON);
+  await hoursLater(m, async () => {
+    await rows.filter({ hasText: "We looked for it on the network and didn't find it" }).nth(1).waitFor(SOON);
+    show("two payments of a day ago that nobody settled: the node's list doesn't have them, and without the wallet's no they still aren't called unsent", !unpaid((await said(p)).replaceAll("That doesn't prove it wasn't sent", "")) && (await m.payments()).every((x) => x.state === "maybe"), await said(p));
+    // The wallet is asked about one of them now, a day later.
+    const { w } = await popup(p, () => p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).first().click(), keys);
+    await title(w, NOT_GONE);
+    await m.whole(0); // and the node's word isn't to be had any more
+    await w.click("#cancel");
+    await trip(p, "cancelled");
+    show("asked about one of them, the wallet's no settles it at once: the node's list has answered for the first time it was asked for", (await said(p)).includes("Nothing was sent") && (await rows.count()) === 1, await said(p));
+    await w.close().catch(() => {});
+    await dismiss(p);
+  });
   await picture(p, "old-1-rows");
 
   // MetaMask linked instead, with a move out of the BitCorn wallet in doubt.
@@ -1262,16 +1295,11 @@ async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
 
 /**
  * Review E, 1: two tabs with a window each for one payment. The money goes from the first and its answer is lost, this browser's data for the wallet is cleared, and
- * then the second window says no. The page's own search of the network comes back empty: only the wallet can say that it doesn't know.
+ * then the second window says no. The node's list is whole and has missed the payment both times: only the wallet can say that it doesn't know.
  */
 async function clearedWhileOpen(m: Member, { SELLER }: Others) {
   const { c, p, mine, keys } = await withWallet(m, 100_000_000n);
   let cut = false;
-  await c.route(`${PUBLIC_RPC}/**`, async (r) => {
-    const q = JSON.parse(r.request().postData()!);
-    if (q.method !== "eth_getLogs") return r.fallback();
-    await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }) });
-  });
   await c.route(`${WALLET}/rpc`, (r) => (cut ? r.abort() : r.fallback()));
   const before = await net.holds(SELLER);
   const go = await fillIn(p, SELLER, "3");
@@ -1294,8 +1322,8 @@ async function clearedWhileOpen(m: Member, { SELLER }: Others) {
   await two.evaluate(() => localStorage.clear());
   await two.click("#leave");
   const says = new Set<string>();
-  // Until the page has looked as often as it does.
-  for (let i = 0; i < 160 && !(i > 8 && !(await q.locator("[data-trip=asking], [data-trip=looking]").count())); i++) { says.add((await q.locator("[data-trip]").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)); await sleep(250); }
+  // Until the page has asked how far the list goes, and again.
+  await hoursLater(m, async () => { for (let i = 0; i < 80; i++) { says.add((await q.locator("[data-trip]").innerText().catch(() => "")).replace(/\s+/g, " ")); await sleep(250); } }, { seen: false });
   says.add((await q.locator("[data-trip]").innerText().catch(() => "")).replace(/\s+/g, " "));
   const [all, state] = [[...says].join(" | "), (await m.payments()).at(-1)!.state];
   await picture(q, "cleared-1-second-tab");
@@ -1330,6 +1358,7 @@ try {
   await Promise.all(wanted.filter((name) => name !== "cleared").map((name) => flows[name]()));
   // By itself: with more pages open at once the browser puts away those that "back" needs it to keep.
   if (wanted.includes("cleared")) await flows.cleared();
+  show("no page ever searched the network: the node does that", !askedOfNetwork.has("eth_getLogs"), JSON.stringify(Object.fromEntries(askedOfNetwork)));
 } finally {
   await browser.close();
   await crowded.close();
