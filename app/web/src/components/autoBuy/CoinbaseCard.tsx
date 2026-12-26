@@ -206,11 +206,10 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
             {holdDuration(status.config?.hold_seconds) ? `${holdDuration(status.config?.hold_seconds)} later` : "later"}.
           </p>
           <ol className="text-dim" style={{ fontSize: "0.8125rem", marginTop: 0, marginBottom: 12, paddingLeft: 20 }}>
-            <li>Sign into <a className="autobuy-link" href="https://coinbase.com" target="_blank" rel="noopener noreferrer">coinbase.com</a> → top-right avatar → <strong>Settings</strong></li>
-            <li>Open <strong>Privacy &amp; data → Allow list</strong> (or search "allowlist" in Settings)</li>
-            <li>Toggle <strong>Allow list</strong> on if it isn't already</li>
-            <li>Click <strong>Add address</strong> → asset <strong>Bitcoin (BTC)</strong> → paste the address below → label it (e.g. "BitCorn Lightning Node")</li>
-            <li>Confirm with 2FA — Coinbase enforces this in their UI, not ours</li>
+            <li>Sign into <a className="autobuy-link" href="https://coinbase.com" target="_blank" rel="noopener noreferrer">coinbase.com</a> → your profile → <strong>Settings</strong> → <strong>Allow list</strong></li>
+            <li>If allowlisting is off, turn it on: select <strong>Enable Allowlisting</strong> and follow the prompts. Coinbase asks for your 2FA</li>
+            <li>Select <strong>Add address</strong>, choose <strong>Bitcoin (BTC)</strong> and paste the address below</li>
+            <li>Select <strong>Add address</strong> again and confirm</li>
             <li>Wait 48 hours: Coinbase holds a new address that long before it can send to it</li>
           </ol>
           <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
@@ -222,7 +221,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button className="btn btn-outline" onClick={copyAddress} disabled={!address}>Copy</button>
                 <a className="autobuy-link"
-                  href="https://help.coinbase.com/en/coinbase/privacy-and-security/security/allow-list"
+                  href="https://help.coinbase.com/en/coinbase/managing-my-account/other/address-book-allowlist"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ fontSize: "0.8125rem", alignSelf: "center" }}

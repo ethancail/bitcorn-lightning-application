@@ -37,11 +37,11 @@ A checklist for wiring up Auto-Buy on a BitCorn Lightning node: on Coinbase (Ste
 
 The address in the BitCorn card has to be on Coinbase's withdrawal allowlist. **This entire step happens on coinbase.com, not in our UI** — the "I've whitelisted this in Coinbase" button only flips a local flag.
 
-1. Sign into **coinbase.com** → top-right avatar → **Settings**.
-2. Open **Privacy & data → Allow list** (or search "allowlist" in Settings).
-3. Toggle **Allow list** on if it isn't already.
-4. Click **Add address** → asset **Bitcoin (BTC)** → paste the BitCorn deposit address → label it `BitCorn Lightning Node`.
-5. Confirm with 2FA. Coinbase enforces this — there's no API path around it.
+1. Sign into **coinbase.com** → your profile → **Settings**.
+2. Select **Allow list**.
+3. If allowlisting is off, turn it on: select **Enable Allowlisting** and follow the prompts. Coinbase asks for your 2FA; there's no API path around it.
+4. Select **Add address**, choose **Bitcoin (BTC)** and paste the BitCorn deposit address.
+5. Select **Add address** again and confirm.
 6. **Coinbase holds a new address for 48 hours before it can send to it** ([Coinbase's page](https://help.coinbase.com/en/coinbase/managing-my-account/other/address-book-allowlist)). Its **Date added** column shows when the address is ready. This activation hold runs in parallel with the rest of setup; nothing else blocks on it.
 7. Back in BitCorn → click **I've whitelisted this in Coinbase**. Card flips to "Connected & Whitelisted".
 
