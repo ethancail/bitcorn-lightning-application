@@ -16,6 +16,7 @@ import { askedHere } from "./askedHere";
 import { movesHere, type Move } from "./moves";
 import { stablecoinApi, type AskedPayment, type ContractStateResponse, type SettlementRow, type TicketRequest, type WalletStatusResponse } from "./client";
 import { bitcornLinkError } from "./linkErrors";
+import { untilCounted } from "./payments";
 import type { PendingEntry } from "./pendingStore";
 import { formatUsdc } from "./contract";
 import { IN_THE_BACKGROUND, MOST_AN_HOUR, sparing } from "./sparing";
@@ -265,7 +266,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
       if (read < reads.current.shown) return; // a later one was quicker
       reads.current.shown = read;
       for (const p of payments) it.since.set(p.trade_ref, p.asked_at);
-      setAsked(payments);
+      setAsked((was) => untilCounted(was, payments, address)); // `asked`, below, leaves out what the other list has by now
     } catch {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
     }

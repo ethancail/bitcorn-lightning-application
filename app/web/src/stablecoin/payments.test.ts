@@ -1,12 +1,13 @@
 // guards: money, trust, logic
 // catches: a look-alike address that paid the member offered as someone they paid;
 // "1,85" sent as 185; a new member shown the wrong next step; money from MetaMask
-// whose transaction nobody knows standing above every newer payment for good.
+// whose transaction nobody knows standing above every newer payment for good; a
+// payment in neither of the node's two lists for a moment, and its money shown as there.
 
 import { describe, expect, it } from "vitest";
-import type { SettlementRow } from "./client";
+import type { AskedPayment, SettlementRow } from "./client";
 import { parseUsdcAmount, withoutThousandsCommas } from "./contract";
-import { byPlace, nextStartStep, paidPeople } from "./payments";
+import { byPlace, nextStartStep, paidPeople, untilCounted } from "./payments";
 
 const SELLER = "0x" + "c2".repeat(20);
 const STRANGER = "0x" + "d3".repeat(20);
@@ -63,4 +64,14 @@ it("what has no block goes by its date; and by none while no date is known, or w
   expect([place(400), place(250), place(100)]).toEqual([[null, 30, 20, 10], [30, null, 20, 10], [30, 20, 10, null]]);
   expect(place(100, true)).toEqual([30, 20, 10]);
   expect(byPlace([c, { block: null, at: 5 }]).map((x) => x.block)).toEqual([null, 10]);
+});
+
+it("a payment that went stays until it is among the counted ones; one that is in doubt, or another wallet's, goes as the node says", () => {
+  const asked = (trade_ref: string, over: object = {}) => ({ trade_ref, wallet_address: ME, state: "sent", tx_hash: "0x1", ...over }) as unknown as AskedPayment;
+  const was = [asked("went"), asked("doubt", { state: "maybe", tx_hash: null }), asked("other", { wallet_address: STRANGER })];
+  const refs = (all: AskedPayment[]) => all.map((p) => p.trade_ref);
+  expect(refs(untilCounted(was, [], ME))).toEqual(["went"]);
+  expect(refs(untilCounted(was, [asked("went", { state: "maybe" }), asked("new")], ME))).toEqual(["went", "new"]);
+  expect(untilCounted(was, [asked("went", { state: "maybe" })], ME)[0].state).toBe("maybe");
+  expect(untilCounted(was, [], null)).toEqual([]);
 });

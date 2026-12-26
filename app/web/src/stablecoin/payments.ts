@@ -1,7 +1,7 @@
 // What the Stablecoin page works out from the member's payments. Pure, so it
 // tests without a renderer.
 
-import type { SavedName, SettlementRow } from "./client";
+import type { AskedPayment, SavedName, SettlementRow } from "./client";
 import type { PendingEntry } from "./pendingStore";
 
 export interface PaidPerson {
@@ -74,6 +74,16 @@ export function nextStartStep(s: {
   if (s.payments !== 0) return null;
   if (s.balanceUnits === null) return s.awaitingFirstSync ? "add" : null;
   return s.balanceUnits === 0n ? "add" : null;
+}
+
+/**
+ * The node's list of payments that nobody has counted yet, as it is `now`. The node takes one that went off it the moment its own loop has counted it,
+ * and this page reads the list of counted ones at another time. So one that went stays until that list has it: otherwise it is in neither for some
+ * seconds, and its money looks as if it were still there. Another wallet's don't stay.
+ */
+export function untilCounted(was: readonly AskedPayment[], now: readonly AskedPayment[], wallet: string | null): AskedPayment[] {
+  const gone = was.filter((p) => p.state === "sent" && p.tx_hash !== null && p.wallet_address === wallet?.toLowerCase() && !now.some((q) => q.trade_ref === p.trade_ref));
+  return [...now, ...gone];
 }
 
 /** Something in the list of payments. `block`: null when nobody has told in which one it was. `at`: when it was, or undefined while that isn't known. */

@@ -417,7 +417,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await m.sync();
   const seen: number[] = [];
   for (let i = 0; i < 100; i++) { seen.push(await p.locator(".pays li", { hasText: "8.00" }).count()); await sleep(180); }
-  show("while its row goes from on its way to settled, it is never shown twice", seen.every((n) => n <= 1) && !(await text(p)).includes("On its way"), [...new Set(seen)].join());
+  show("while its row goes from on its way to settled, it is there once, and never twice or not at all", seen.every((n) => n === 1) && !(await text(p)).includes("On its way"), [...new Set(seen)].join());
   show("a page left open in another browser, whose list has these payments too, shows the same money", (await figure(q)) === (await figure(p)), `${await figure(q)}, ${await figure(p)}`);
   await late.w.close();
   await early.w.close().catch(() => {});
