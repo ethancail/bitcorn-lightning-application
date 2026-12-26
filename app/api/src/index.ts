@@ -4971,8 +4971,7 @@ async function dispatchRequest(
           if (d) funds = fundsCoverage(snap, cfg.base_unit_usd, d.multiplier, nowS);
         }
       }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
+      const answer = JSON.stringify({
         config: cfg ? {
           enabled: cfg.enabled === 1,
           base_unit_usd: cfg.base_unit_usd,
@@ -5020,7 +5019,9 @@ async function dispatchRequest(
         recent,
         missed,
         missed_error: missedError,
-      }));
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-status]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
