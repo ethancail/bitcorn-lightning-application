@@ -27,7 +27,7 @@ there is no ticket. It also says what it calls the person being paid. That is sh
 | The device and its browser | keeping the passkey, checking the person, saying which page asked | A device under someone else's control can have a payment approved on it |
 | The wallet contract | obeying only its keys | Out of our hands |
 | The BitCorn router contract | taking no more than its fee, 1% at most | Its owner is a 2-of-3 Safe |
-| A Base node, through our server | balances, the fee, the keys on a wallet | Wrong figures on screen, a wallet said not to be finished or its keys to have changed, or a refusal. It can't change what is signed: the amount and address come from the operation itself |
+| A Base node, through our server | balances, the fee, the keys on a wallet, and what became of an operation | Wrong figures on screen, a wallet said not to be finished or its keys to have changed, or a refusal. It can't change what is signed: the amount and address come from the operation itself. One that leaves a payment out, is behind, is on another network or refuses makes the window say that it doesn't know. One that lies on purpose, and gives a false number for the wallet, can make it say that a payment never ran when it did |
 | Coinbase's sponsor | paying, and putting operations on the network | Payments stop. It can't change one |
 | **Our own server** | what became of an operation, and passing the Base node's answers on | It could say a payment went when it didn't, or never ran when it did, and a member could pay twice. The network's record settles it, and anyone can look there |
 
@@ -43,9 +43,9 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 | A message from the page that opened the window | Only from a private address, `localhost` or a `.local` name; only that same page from then on; only five exact requests | `conversation.ts`, `origin.ts` |
 | A form posted to `/`, in the same tab | The same five, from the private page the browser itself names as the one that posted it. The answer can only go back to that site. The server copies what was posted into the page as letters and digits | `conversation.ts`, `server/index.ts` |
 | Someone opening the address directly | The member's own wallet screen. Nothing happens without their passkey, and nothing is read from the address bar | `window.ts` |
-| `POST /rpc` | `eth_chainId`, `eth_getCode`, the newest block (for its time), and `eth_call` for nine named reading functions | `server/index.ts` |
+| `POST /rpc` | `eth_chainId`, `eth_getCode`, the newest block (for its time), and `eth_call` for nine named reading functions. One call to the Base node each, and 5,000 an hour from one connection | `server/index.ts` |
 | `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits | `server/relay.ts` |
-| `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 4 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
+| `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 3 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
 | `POST /ticket` | A member's node, with a membership token the treasury signed, that hasn't ended and has full scope. A browser is refused: it puts a page's name on every post. The answer is a ticket | `server/index.ts`, `server/membership.ts` |
 | Two timers | One reads the US sanctions list. The other gives back places nobody used | `server/sanctions.ts`, `server/ledger.ts` |
@@ -226,10 +226,11 @@ operation on. An owner who points a wallet at another contract after that, or ha
 
 **A place nobody uses comes back by itself.** Coinbase's yes lasts two minutes. A minute after it ends the server looks, on a timer, at what ran at that wallet's nonce (`alarm` in
 `server/ledger.ts`). If it wasn't ours, the place is free, whoever asks next or doesn't. It goes by place and not by request, the longest waiting first, and no request can put the timer off, so neither one wallet asked about
-a thousand times, nor a full pot, nor someone who asks without a pause holds up another. When Coinbase never answered, the timer looks 11 minutes after we asked, and if something ran there it is counted. One kind of place stays for the whole day, to keep the ceiling true: one whose
-yes has no end we can read.
+a thousand times, nor a full pot, nor someone who asks without a pause holds up another. When Coinbase never answered, the timer looks 11 minutes after we asked, and if something ran there it is counted. Two kinds of place stay for the whole day, to keep the ceiling true: one whose
+yes has no end we can read, and one whose nonce was used while the record doesn't show by what. That can have been ours, left out by the Base node. The timer goes on looking, and gives the place back or counts it once the record says.
+A wallet's owner can make such places on purpose, by moving the nonce by hand, which leaves no trace in the record. So each counts for that wallet's own day, like an operation that ran: without a ticket that is 2 and 2, and the 5 and 10 that a member's wallets share.
 
-**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one, 4 to say what became of one, 1 for a plain read, none for a ticket, and 37 each time the timer runs (12 places, 3 each, and 1). Cloudflare's
+**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one, 3 to say what became of one, 1 for a plain read, none for a ticket, and 36 each time the timer runs (12 places, 3 each). Cloudflare's
 free plan allows 50.
 
 ### The membership token and the ticket: where they go, and what a stolen one does
@@ -264,6 +265,7 @@ is no longer held up by any of that: what their ticket pays for comes out of pot
 A node whose membership is active isn't held up by any of the first three. Members' money stays safe through all of it, and the 12 words, while they are still on the wallet, work with other software.
 
 ### A dishonest or broken Base node, or Coinbase
+**It can't make a payment look unsent by saying nothing:** "never" takes the wallet's own number, read from the network it is meant for (gap 2). A false number, given on purpose, still can, and whoever believes it can pay twice. We ask one node only.
 A wrong balance or a wrong fee on screen: the router can't take more than 1%, but the window doesn't check the figure it was told. A wallet said not to be finished, or its keys to have changed. It never says on such an answer that a
 wallet holds no money or that a passkey can be deleted. The total that leaves can't change. Coinbase can refuse to carry a payment, for
 everyone or for one member. The 12 words work with any other software that knows this wallet contract, so nobody can lock a member out for good while the words are on the wallet. Any one passkey can take them off.
@@ -276,7 +278,12 @@ With two passkeys and no words, the member **does** depend on our address stayin
    seller is the difference up to 1%. What leaves the member's wallet can't change. Only the 2-of-3 Safe can change the fee.
 2. **"Did it go?"** The window says "nothing was sent" only when it is known: it never left this browser, it was turned away before it could run, for a reason that is
    about the payment itself, or the network's own record shows that it didn't run and can't any more. Any other answer, or none, and the window
-   looks in that record for up to 160 seconds. If the record still doesn't settle it, the window says it doesn't know. **Every payment and send is written down in this browser right before it goes.** The next time the
+   looks in that record for up to 160 seconds. If the record still doesn't settle it, the window says it doesn't know.
+   **A search that finds nothing is no proof** (`outcome` in `server/record.ts`). Until 2026-12-26 it was taken for one, and a Base node that left a payment out of its answer made this window say that the network never took it. The proof is the wallet's number (its nonce), which the network moves on with every
+   operation that runs. "Never ran" is said when that number was still free in a block more than 30 seconds after the end of the sponsor's yes, or when another operation is found that used it. The network's name, the block's time and the number come in one answer, of one block, so a node of another network, or one that is behind, can't give it.
+   A number that was used, with nothing found that used it, is "we don't know". So is everything about a payment whose yes has no end we can read, unless another operation used its number. "The network turned this payment down" waits until that is 30 seconds old too, or until the yes has ended: the network can drop its newest blocks, and in another one the same payment could work.
+   A payment that never ran, looked up only after a later one has used its number, needs the state of an old block. A node that doesn't keep that leaves it at "we don't know".
+   **Every payment and send is written down in this browser right before it goes.** The next time the
    window is opened, for whatever reason, it looks up those nobody has settled and shows them before anything else. One that isn't settled is never forgotten to make room.
    **Loading the page again never asks again for something that already left.** Safari's reload button sends the node page's request a second time. The record says which request it was for, so the page shows what became of it instead, also after
    the network confirmed it or turned it down. A new request from the node for the same send is a new send: only a payment has a reference that tells the two apart. That record comes through our server (see "What the window trusts").
@@ -310,8 +317,9 @@ With two passkeys and no words, the member **does** depend on our address stayin
    A window that a page opened, and whose data was cleared while it was open, can't send any more (`writeDown`): another window's "no" can have been said that it doesn't know of.
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
-4. **Plain reads of the chain (`/rpc`) aren't rate-limited** by this code, and 1,000 questions to `/sponsor/status` are up to 4,000 reads. A stranger can use up our Base node's allowance. A Cloudflare rule should cap both.
-5. **Internet addresses** are kept only of whoever comes without a ticket, and of questions about what became of an operation: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared at the next request after that. With a ticket it is the member's node ID that is kept, for a day, and which wallets were theirs, for good.
+4. **Our Base node's allowance can still be used up from many connections at once.** In an hour one connection has 5,000 plain reads (`/rpc`), and 1,000 questions to `/sponsor/status` of up to 3 calls; the blocks around it 3 and 10 times that; everybody together has no limit. A payment takes about 20 plain reads and a look at the wallet about 12, so six members behind one line can
+   each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. A Cloudflare rule should cap all of it, and the node's own account a day's cost.
+5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared at the next request after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
 6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
 8. **Very many keys.** One recovery can take off about 80 keys by the size our server accepts, but when a passkey approves it, the gas limit comes first, at about 45 to 50 (the review's measurement; we tried 13). A thief who first added more
@@ -319,12 +327,15 @@ With two passkeys and no words, the member **does** depend on our address stayin
 9. **A recovery takes the good ones off too.** Nobody can tell which passkey was lost, so a member with passkeys on three devices sets the others up again.
 10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device.
 11. **Money moved out, or brought in, is kept by the node page in its own browser** and not on the node, where any device on the farm's network could take a doubt away. Another browser, or this one once its data is cleared, doesn't show it. The balance comes from the network and is right everywhere.
-12. **Not tested:** a real sponsor with these operations, a real iPhone or Android phone, a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
+12. **Not tested:** a paid Base node, with its searches and its old blocks, a real sponsor with these operations, a real iPhone or Android phone, a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
 
 ## The mainnet switch
 
 `MAINNET_ON` in `src/config.ts`, off. It is in the code and not a setting, so turning it on is a reviewed change to the published files.
 **Before it is turned on,** a wallet made on the test network must not be taken for one on the main network: with a second device, nobody could ever open it there. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
+**And `RPC_URL` has to be set, to a node that answers searches** (`eth_getLogs`, 200 blocks at a time) and knows the state of older blocks. Base's public node for the main network refuses every search (measured 2026-12-26: code -32011), and the server learns that a payment went from nothing else.
+Without it every payment there ends after 160 seconds with "we don't know if this went through", also when it went at once, and its place in the book is held at its highest cost all day. The test network's public node does answer them, so a test there doesn't show this.
+The server says so in its own log, once a minute at most, when it is refused a search or finds the node on another network, with the node's code and never its address: look for `[record]`.
 While it is off the window opens no wallet on chain 8453, signs only for 84532 even if our server's answer names another network, and the server refuses a mainnet sponsor.
 
 ## To check it yourself

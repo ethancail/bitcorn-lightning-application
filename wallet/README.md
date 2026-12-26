@@ -2,6 +2,7 @@
 
 The window at `wallet.bitcornlightning.com` where a member makes a wallet, links it, pays, sends their money out and gets
 back in, and the small server behind it. Test network only until Ethan turns on `MAINNET_ON` in `src/config.ts`.
+**The main network also needs `RPC_URL`**, a secret of the server's: a Base node that answers searches. The public one there refuses them, and then no payment is ever confirmed (SECURITY.md, "The mainnet switch").
 
 **What it trusts and what could go wrong: [SECURITY.md](SECURITY.md).** Every sentence a member reads: `src/words.ts`.
 What BitCorn pays for in a day: `server/limits.ts`.
@@ -40,7 +41,7 @@ Run one of these at a time: each builds `dist/` anew.
 | `src/window.ts`, `src/ui.ts` | the screens |
 | `server/relay.ts`, `server/ledger.ts` | what BitCorn pays for, and the book of it |
 | `server/membership.ts` | whether a membership token is one BitCorn pays for |
-| `server/record.ts` | what the network's own record says became of an operation |
+| `server/record.ts` | what the network's own record says became of an operation, and what it takes to say that one never ran |
 | `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts`, `src/origin.ts` and `src/names.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. The API has one of `src/names.ts`. A test there fails when they differ. **This is the source** |
 | `local/` | a local network copy, a **mock** sponsor, a stand-in node page, and the real app for `checks/app.ts` |
 
