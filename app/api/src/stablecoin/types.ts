@@ -216,8 +216,11 @@ export interface SyncCursorResponse {
      * up to last_synced_block_number, were read once, seconds after they were made,
      * and a payment in them can be missing. A payment through another router isn't
      * covered at any block.
+     *
+     * `made_at`: when the network made that block, in Unix ms. Only where the BitCorn
+     * wallet is on, and only when this node knows (bitcornWallet.ts, madeAt).
      */
-    complete_to: { chain_id: number; settlement_router_address: string; block_number: number } | null;
+    complete_to: { chain_id: number; settlement_router_address: string; block_number: number; made_at?: number } | null;
     /**
      * The §7 rail-specific label using 3-minute / 15-minute thresholds, plus the
      * distinct `never_synced` state for a cursor that has no successful sync on

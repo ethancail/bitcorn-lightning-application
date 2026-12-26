@@ -56,13 +56,15 @@ const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < @wholeTo -
 let known = { chain: 0, block: 0, at: 0, tried: 0 };
 /** One plain read, and the page waits for it. */
 const BLOCK_TIMEOUT_MS = 4_000;
+/** The page calls a payment missing from the list only by a block that was made more than 85 minutes after it was asked for (tradeRef.ts in the web app). Before that no time is of use to it. */
+const IN_DOUBT_MS = 85 * 60_000;
 /**
  * Up to when this node's list of settled payments is whole: when the block was made up to which the indexer has read everything twice (`complete_to`, docs/API.md, "How
  * far the settlement history has been read"). A payment can be missing from what it has read once, seconds after the blocks were made. The Worker gives no block
  * times, so this node asks the network itself, where it also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
  *
- * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, and once for each block: about every half hour. No answer:
- * the time known before, or 0. A "sent" is then believed for longer, and nothing can call that payment unsent.
+ * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, or a payment is in doubt for so long that the page may call it missing (`madeAt`); and
+ * once for each block: about every half hour. No answer: the time known before, or 0. A "sent" is then believed for longer, and nothing can call that payment unsent.
  */
 async function listIsWholeTo(): Promise<number> {
     const place = getSyncPlace();
@@ -72,8 +74,9 @@ async function listIsWholeTo(): Promise<number> {
     if (known.chain !== ENV.baseChainId || known.block > block) known = { chain: ENV.baseChainId, block: 0, at: 0, tried: 0 };
     const chain = resolveSiweChain(ENV.baseChainId);
     if (!chain || !block || known.tried === block) return known.at;
-    const unsettled = db.prepare(`SELECT 1 FROM stablecoin_payment p WHERE p.state = 'sent' AND p.chain_id = ? AND p.told_at < ? AND p.told_at >= ? AND NOT ${SETTLED} LIMIT 1`)
-        .get(ENV.baseChainId, Date.now() - BELIEVED_MS, known.at - BELIEVED_MS);
+    const unsettled = db.prepare(`SELECT 1 FROM stablecoin_payment p WHERE p.chain_id = @chain AND NOT ${SETTLED}
+        AND ((p.state = 'sent' AND p.told_at < @old AND p.told_at >= @known) OR (p.state = 'maybe' AND p.asked_at < @doubted)) LIMIT 1`)
+        .get({ chain: ENV.baseChainId, old: Date.now() - BELIEVED_MS, known: known.at - BELIEVED_MS, doubted: Date.now() - IN_DOUBT_MS });
     if (!unsettled) return known.at;
     known.tried = block;
     try {
@@ -85,6 +88,16 @@ async function listIsWholeTo(): Promise<number> {
         console.warn(`[bitcorn-wallet] the network didn't say when block ${block} was made, so a payment that was said to be sent stays "sent"`);
     }
     return known.at;
+}
+
+/**
+ * When the network made that block, for the page, which goes by it before it calls a payment missing: a member's browser can be cut off from the network's public node, by an
+ * ad blocker for the whole house for instance, and would then never know. undefined: not known here, or not yet. Nobody waits for it: the page asks again in 15 seconds.
+ */
+export function madeAt(block: number): number | undefined {
+    if (!bitcornWalletUrl()) return undefined;
+    void listIsWholeTo().catch(() => {});
+    return known.chain === ENV.baseChainId && known.block === block ? known.at : undefined;
 }
 
 /** Base's main network, the only one Coinbase sells on. */

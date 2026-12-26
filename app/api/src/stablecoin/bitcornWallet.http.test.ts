@@ -223,6 +223,37 @@ it("a wrong 'sent' doesn't last; a right one isn't doubted until the node's list
   expect(await one()).toEqual([]);
 });
 
+// Catches: a payment called missing by the time of another block, or of none; and one that a member's browser never hears the end of, because it can't ask the network itself.
+it("the page gets the time of the very block up to which the list is whole, once a payment has been in doubt for long enough; and none otherwise", async () => {
+  const start = Date.now();
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  let made: number | null = start + 90 * 60_000;
+  const net = vi.fn(async (_url: unknown, init: { body: string }) => {
+    const { id, params } = JSON.parse(init.body);
+    return Response.json(made === null ? { jsonrpc: "2.0", id, error: { code: -32000, message: "no" } }
+      : { jsonrpc: "2.0", id, result: { number: params[0], timestamp: `0x${Math.floor(made / 1000).toString(16)}`, transactions: [] } });
+  });
+  vi.stubGlobal("fetch", net);
+  /** Asked twice, as the page does: the first time the node only begins to find out. */
+  const says = async () => { await call("GET", "/api/stablecoin/sync-cursor"); await new Promise((r) => setTimeout(r, 30)); return (await call("GET", "/api/stablecoin/sync-cursor")).body.complete_to; };
+  const promise = (block: number) => ({ chain_id: 84532, settlement_router_address: FOREIGN, block_number: block });
+  await ask(1, "first");
+  wholeTo(21);
+  expect(await says()).toEqual(promise(21));
+  expect(net).not.toHaveBeenCalled(); // too soon to be of use
+  vi.setSystemTime(start + 125 * 60_000);
+  const inSeconds = Math.floor(made / 1000) * 1000;
+  expect(await says()).toEqual({ ...promise(21), made_at: inSeconds });
+  // The list goes on, and nobody can say when that block was made: the time of the one before isn't passed off as its own.
+  [made] = [null];
+  wholeTo(22);
+  expect(await says()).toEqual(promise(22));
+  expect(net).toHaveBeenCalledTimes(2); // once for each block
+  ENV.bitcornWalletUrl = null;
+  wholeTo(21);
+  expect(await says()).toEqual(promise(21));
+});
+
 it("linking another wallet hides no payment that may have been sent, and that one gets no ticket any more", async () => {
   await ask(1);
   await ask(2);

@@ -33,7 +33,7 @@ export type Search = "looking" | "can't" | "over";
 export interface Reads {
   /** How far the node's list is whole, and for which router (docs/API.md, "How far the settlement history has been read"). */
   completeTo(): Promise<SyncCursorResponse["complete_to"]>;
-  /** When the network made that block, in Unix ms. */
+  /** When the network made that block, in Unix ms. Asked of the network itself, and only when the node doesn't say (`made_at`). */
   timeOf(block: number): Promise<number>;
   /** The payments asked for that the node's list of settled ones doesn't have. */
   notListed(): Promise<readonly AskedPayment[]>;
@@ -47,7 +47,7 @@ export interface Reads {
  */
 export async function lookInList(read: Reads, chainId: number, askedFor: (p: AskedPayment) => { last: number; router: string | null }): Promise<Map<string, Search>> {
   const to = (await read.completeTo().catch(() => null)) ?? null;
-  const at = to !== null && to.chain_id === chainId ? await read.timeOf(to.block_number).catch(() => null) : null;
+  const at = to !== null && to.chain_id === chainId ? to.made_at ?? await read.timeOf(to.block_number).catch(() => null) : null;
   const inDoubt = (await read.notListed()).filter((p) => p.state === "maybe");
   return new Map(inDoubt.map((p) => {
     const { last, router } = askedFor(p);

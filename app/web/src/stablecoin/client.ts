@@ -139,9 +139,10 @@ export interface SyncCursorResponse {
    * Every settlement made on `chain_id` through `settlement_router_address`, up to and
    * including `block_number`, is in the node's list. The one to go by before saying that
    * a payment never went: a payment in a later block can be missing. Null: nothing is
-   * promised yet. Missing: an API from before it.
+   * promised yet. Missing: an API from before it. `made_at`: when the network made that
+   * block, in Unix ms, when the node knows.
    */
-  complete_to?: { chain_id: number; settlement_router_address: string; block_number: number } | null;
+  complete_to?: { chain_id: number; settlement_router_address: string; block_number: number; made_at?: number } | null;
   staleness_seconds: number;
   staleness_label: RailStalenessLabel;
 }

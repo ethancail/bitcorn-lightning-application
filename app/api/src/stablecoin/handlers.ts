@@ -50,6 +50,7 @@ import {
     handleTicket as answerTicket,
     linkedKind,
     linkedSince,
+    madeAt,
     notesFor,
     setLinkedKind,
     walletStatusExtras,
@@ -516,7 +517,7 @@ export function handleSyncCursor(_req: IncomingMessage, res: ServerResponse): vo
         // A place kept from another network, until the first run on this one, promises nothing.
         complete_to:
             completeTo > 0 && chainId === readChainId() && routerAddress != null
-                ? { chain_id: chainId, settlement_router_address: routerAddress, block_number: completeTo }
+                ? { chain_id: chainId, settlement_router_address: routerAddress, block_number: completeTo, made_at: madeAt(completeTo) }
                 : null,
         staleness_seconds: railStalenessSeconds(cursor.lastSuccessAt, now),
         staleness_label: classifyRailStaleness(cursor.lastSuccessAt, now),

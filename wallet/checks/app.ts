@@ -1253,7 +1253,8 @@ async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
     const k = "bitcorn:stablecoin:asked-here";
     localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k)!).map((x: any) => ({ ...x, last: x.last - day }))));
   }, DAY);
-  // Nobody can say how far the node has read; then it has read all of it.
+  // Nobody can say how far the node has read; then it has read all of it. This browser can't ask the network itself, so it goes by the node for the time of the block too.
+  blind.add(c);
   await p.reload();
   const rows = p.locator("[data-maybe]");
   await rows.filter({ hasText: "We can't look for it on the network right now" }).nth(1).waitFor(SOON);
@@ -1270,6 +1271,7 @@ async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
     await w.close().catch(() => {});
     await dismiss(p);
   });
+  blind.delete(c);
   await picture(p, "old-1-rows");
 
   // MetaMask linked instead, with a move out of the BitCorn wallet in doubt.

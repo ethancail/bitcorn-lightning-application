@@ -469,7 +469,7 @@ export function resolveSiweChain(chainId: number): typeof base | typeof baseSepo
  *     single call site, pinned by a test in siwe.test.ts. If that ever changes,
  *     rate limits start mattering and this decision needs revisiting. The one
  *     other reader here is bitcornWallet.ts (listIsWholeTo): the time of one block,
- *     about every half hour, and only while a "sent" payment is in doubt.
+ *     about every half hour, and only while a payment is in doubt.
  *   - It is not a new trusted party for this application: the web bundle already
  *     reads through the same endpoint on every Stablecoin page load (wagmi.ts
  *     uses `http()` with no URL, which resolves to exactly this value).

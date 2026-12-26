@@ -41,6 +41,10 @@ it("a payment would be in the node's list once that is whole, for its own networ
   })) expect(await look(unknown), why).toBe("can't");
 });
 
+it("a browser that can't ask the network goes by the time that the node gives for that block, and by the same rule", async () => {
+  for (const [minutes, says] of [[86, "over"], [85, "looking"]] as const) expect(await look({ made: null, to: { made_at: ASKED + minutes * MINUTE } }), says).toBe(says);
+});
+
 it("one that the node finds while the page is looking isn't called missing", async () => {
   // The node is at block 6, without the payment. Between any two of the page's reads it reads the next part, finds the payment there, and promises that part.
   let reads = 0;
