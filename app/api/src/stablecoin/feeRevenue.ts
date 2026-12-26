@@ -95,11 +95,12 @@ export function buildRailFeeRevenue(nowMs: number): RailFeeRevenueResponse {
     const cursor = getSyncCursor();
     const state = getContractState();
 
-    // The 24h window ends at the CURSOR's last success, not now. The data only
-    // extends as far as we have indexed, so ending it now would silently yield an
-    // empty window whenever sync lags. Anchored here, the window means "the last
-    // 24h of indexed data" — and how old THAT is, is exactly what the freshness
-    // block below reports.
+    // The 24h count back from the CURSOR's last success, not from now. The data
+    // only extends as far as we have indexed, so counting back from now would
+    // silently yield an empty window whenever sync lags. How old the anchor is, is
+    // exactly what the freshness block below reports. It is when the last good run
+    // began, so what that run itself brought in counts too: after a long one the
+    // window is 24h and the length of the run.
     const toBlock = cursor.lastSyncedBlockNumber;
     const fromAt = Math.max(0, cursor.lastSuccessAt - WINDOW_MS);
 

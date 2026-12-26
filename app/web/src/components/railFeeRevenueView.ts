@@ -18,8 +18,9 @@
 //   - zero + stale cursor        → a DOUBTED zero. Newer settlements may exist
 //                                  and simply not be indexed yet.
 //   - zero + never_synced        → NOT A ZERO AT ALL. Nothing was ever looked
-//                                  at, so rendering "$0.00" asserts something
-//                                  the node does not know. Show no figure.
+//                                  at, or only the first part of it, so
+//                                  rendering "$0.00" asserts something the node
+//                                  does not know. Show no figure.
 //
 // Collapsing those is the specific failure this module exists to prevent, and
 // it is not hypothetical for long: nothing has settled on the rail yet, so the
@@ -37,6 +38,10 @@ export type RailFeeView =
   | { kind: "loading" }
   /** Indexing has never run here. A STATUS, not a failure — render no figure. */
   | { kind: "never_synced" }
+  /** The first sync, or the first since the router or network was moved, has read
+   *  up to this block and isn't done, or has stopped there. Also a status, and
+   *  also no figure: what was counted so far is only a part. */
+  | { kind: "first_sync"; readTo: number }
   /** Cursor fresh: the numbers are current and may be stated as fact. */
   | { kind: "ok"; data: RailFeeRevenueResponse }
   /** Last-known numbers of uncertain age — render them WITH a staleness marker. */
@@ -77,9 +82,13 @@ export function deriveRailFeeView(
   // === 0` is the seeded sentinel (migration 044/053), not a 1970 timestamp;
   // treating it as one is what produced the "cursor age: 29,758,925 min" banner
   // this rail already fixed once (stablecoin/staleness.ts).
-  const { staleness_label, last_success_at } = data.freshness;
+  const { staleness_label, last_success_at, last_synced_block_number } = data.freshness;
   if (staleness_label === "never_synced" || last_success_at <= 0) {
-    return { kind: "never_synced" };
+    // The API keeps its place chunk by chunk, so a block without a success is a
+    // first sync that isn't done (base/store.ts recordSyncProgress).
+    return last_synced_block_number > 0
+      ? { kind: "first_sync", readTo: last_synced_block_number }
+      : { kind: "never_synced" };
   }
 
   if (staleness_label === "stale" || staleness_label === "very_stale") {

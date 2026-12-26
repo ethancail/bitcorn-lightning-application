@@ -14,8 +14,11 @@
 //     idempotent via UNIQUE(tx_hash, log_index), chunked over large ranges,
 //     with a cold-start backfill from the router deploy block.
 //   - Advances base_sync_cursor to the last block whose Settled events are
-//     committed (the block advances only on event-commit progress; the
-//     freshness timestamp refreshes on every successful tick).
+//     committed, chunk by chunk, so a restart goes on from there. The freshness
+//     timestamp refreshes only when a tick has read the whole range.
+//   - Reads every block a second time once it is at least 30 minutes old, with a
+//     place of its own (readAgain). The first reading is quick and can miss a
+//     payment for good; the second is what a missing payment is judged by.
 //
 // Settled-event ingestion is LIVE. (It was deferred in the first v1 cut —
 // PR #197 shipped eth_call reads only — but the Worker /base/events endpoint
@@ -42,14 +45,16 @@ import {
 } from "./workerClient";
 import {
     getSyncCursor,
+    getSyncPlace,
+    keepPlaceFor,
     listActiveBaseWallets,
     recordSyncAttempt,
     recordSyncSuccess,
+    storeSettledRange,
     upsertContractState,
-    upsertSettlementEvent,
     upsertUsdcBalance,
 } from "./store";
-import type { DecodedSettledFields, SyncTickResult } from "./types";
+import type { DecodedSettledFields, SettledEvent, SettledSource, SyncTickResult } from "./types";
 import { ENV } from "../config/env";
 
 // Max blocks per /base/events call — matches the Worker's MAX_BLOCK_RANGE
@@ -58,6 +63,65 @@ import { ENV } from "../config/env";
 const MAX_EVENT_RANGE = 10_000;
 
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
+
+// ─── The second reading ───────────────────────────────────────────────────
+//
+// How old a block is when it is read again. By then the provider's nodes have
+// long caught up with each other and the block is final: on 2026-12-26 Base's
+// newest final block was 19 minutes old.
+const OLD_AFTER_MS = 30 * 60_000;
+// A block this far below the tip is old whatever Base's pace: 5½ hours at five a
+// second, and half an hour still at 55 a second. So a first sync, or a node that
+// was off for days, reads nearly all of it once, not twice.
+const SURELY_OLD_DEPTH = 100_000;
+// How many chunks a tick reads again. Only a node with history from before
+// migration 095 has that many: spread over hours, no tick gets long and the
+// Worker isn't asked by every updated node at once.
+const AGAIN_PER_TICK = 10;
+
+// Where the first reading stood, and when, until that is 30 minutes ago; and the
+// newest block that is therefore old. The Worker sends no block time, and a number
+// of blocks isn't a time: Base went from one in 2 s to five a second. By
+// performance.now(), which a corrected clock doesn't move, and in memory: after a
+// restart the wait begins again.
+let ageing: { block: number; at: number } | null = null;
+let oldTo = 0;
+
+function noteWhereWeStand(readTo: number): void {
+    const now = performance.now();
+    if (ageing && now - ageing.at >= OLD_AFTER_MS) {
+        oldTo = ageing.block;
+        ageing = null;
+    }
+    ageing ??= { block: readTo, at: now };
+}
+
+function forgetWhereWeStood(): void {
+    ageing = null;
+    oldTo = 0;
+}
+
+// The router the last answer named, when that isn't the one the place belongs to. In
+// memory: after a restart it takes two runs again.
+let otherRouter: string | null = null;
+
+/**
+ * Whether the Worker names another router than the place's, and the run before didn't
+ * name that one too. While a change of the Worker spreads, its servers name the old and
+ * the new router in turn, and each move is a full first sync. Such a run changes nothing
+ * for the new one. A run that got no answer names none, and doesn't count. Another
+ * network isn't this: that is the node's own setting.
+ */
+function namedOnlyOnce(router: string): boolean {
+    const place = getSyncPlace();
+    const isOther =
+        place.routerAddress != null &&
+        place.routerAddress !== router &&
+        (place.chainId == null || place.chainId === ENV.baseChainId);
+    const namedBefore = otherRouter === router;
+    otherRouter = isOther ? router : null;
+    return isOther && !namedBefore;
+}
 
 // Module-scoped concurrency guard. Single-instance per process.
 let tickInProgress = false;
@@ -87,6 +151,7 @@ export async function runOneTick(
         events_already_indexed: 0,
         decode_errors_count: 0,
         event_chunks_attempted: 0,
+        found_by_second_reading: 0,
     };
 
     if (tickInProgress) {
@@ -252,7 +317,34 @@ export async function runOneTick(
                     ],
                 };
             }
-            if (
+            // The place kept belongs to one network and one router. Before anything
+            // of the new one is cached.
+            const waiting =
+                info.settlement_router_address != null && namedOnlyOnce(info.settlement_router_address.toLowerCase());
+            if (!waiting && info.settlement_router_address && info.as_of_block_number != null) {
+                const anew = keepPlaceFor(
+                    { chainId: ENV.baseChainId, routerAddress: info.settlement_router_address },
+                    { tip: info.as_of_block_number, deployBlock: info.settlement_router_deploy_block },
+                );
+                if (anew) {
+                    forgetWhereWeStood();
+                    console.warn(
+                        `[base/sync] reading the settlements of chain ${ENV.baseChainId}, router ` +
+                            `${info.settlement_router_address}, from the start: the place kept was another one's`,
+                    );
+                }
+            }
+            if (waiting) {
+                // The old one is read on, as far as the Worker still answers for it
+                // (readSettled). Without the deploy block: that is the new one's.
+                chainTip = info.as_of_block_number;
+                errors.push({
+                    context: "contract_info",
+                    error:
+                        `the Worker names another router, ${info.settlement_router_address}; ` +
+                        `nothing changes until a second run in a row names it`,
+                });
+            } else if (
                 info.settlement_router_address &&
                 info.current_fee_bps != null &&
                 info.is_paused != null &&
@@ -326,8 +418,9 @@ export async function runOneTick(
         // we got past every early-return guard, so the loop is alive.
         //
         // last_success_at is written ONLY when the Settled stream is provably
-        // current: Step 5 either advanced the high-water mark, or confirmed the
-        // cursor was already at (tip − confirmation depth) with no chunk errors.
+        // current: Step 5 read every chunk up to (tip − confirmation depth), or
+        // the cursor was already there. Moving forward is not enough: a run whose
+        // later chunk failed keeps its place, but the newest part is missing.
         //
         // WHY THIS IS STRICTER THAN IT USED TO BE: the previous condition was
         // `chainTip != null`, i.e. "some chain read worked." That refreshed the
@@ -337,21 +430,34 @@ export async function runOneTick(
         // member's settlement history was frozen — the failure looked healthier
         // than a misconfiguration. Freshness now means "the settlement stream is
         // current", which is what the banner actually claims.
-        const cursorNow = Date.now();
-        recordSyncAttempt(cursorNow);
-        let cursorAdvancedTo: number | undefined;
-        if (eventResult.cursorAdvancedTo != null) {
-            recordSyncSuccess(eventResult.cursorAdvancedTo, cursorNow);
-            cursorAdvancedTo = eventResult.cursorAdvancedTo;
-        } else if (eventResult.upToDate) {
-            // Nothing to fetch — the chain hasn't advanced past (cursor +
-            // confirmation depth) since the last tick. Normal steady state, and
-            // a genuine success: our view IS current. Refresh the timestamp
-            // without moving the block.
-            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, cursorNow);
+        //
+        // It is the time this tick BEGAN, before the tip was read: the tick has
+        // looked no further than that tip, however long it took.
+        recordSyncAttempt(Date.now());
+        const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
+        // A run that read several chunks and took over a minute, such as a first sync,
+        // leaves the minutes since it began unread. The loop runs again at once: that
+        // run has a chunk or two, so this can't go on and on.
+        const runAgain =
+            eventResult.upToDate &&
+            eventResult.chunksAttempted > 1 &&
+            Date.now() - started_at > DEFAULT_TICK_INTERVAL_MS;
+        // And a first sync isn't done before that run. Stamped now, with the time it
+        // began, the page would go from "hasn't read all past settlements" to "reconnecting".
+        const firstSyncNotDone = runAgain && getSyncCursor().lastSuccessAt === 0;
+        if (eventResult.upToDate && !firstSyncNotDone) {
+            // Also when there was nothing to fetch. The block is there already:
+            // Step 5 keeps the place of every chunk as it lands.
+            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, started_at);
         }
-        // Otherwise: leave last_success_at alone so staleness grows and the
-        // banner tells the truth about the stream being stuck.
+        // Short of the whole range, last_success_at stays as it is, so staleness
+        // grows and the banner tells the truth about the stream being stuck.
+
+        // ─── Step 7: the second reading ───
+        // After the first one is recorded: what goes wrong here says nothing about
+        // how current the list is.
+        noteWhereWeStand(getSyncPlace().readTo);
+        const again = await readAgain(chainTip, routerDeployBlock, errors);
 
         return {
             started_at,
@@ -361,10 +467,12 @@ export async function runOneTick(
             wallets_failed: walletsFailed,
             contract_state_synced: contractStateSynced,
             cursor_advanced_to: cursorAdvancedTo,
-            events_processed: eventResult.processed,
+            events_processed: eventResult.processed + again.found,
             events_already_indexed: eventResult.alreadyIndexed,
             decode_errors_count: eventResult.decodeErrorsCount,
-            event_chunks_attempted: eventResult.chunksAttempted,
+            event_chunks_attempted: eventResult.chunksAttempted + again.chunksAttempted,
+            found_by_second_reading: again.found,
+            run_again: runAgain,
             errors,
         };
     } finally {
@@ -395,10 +503,55 @@ interface EventSyncResult {
 }
 
 /**
+ * One /base/events call. Throws when the Worker searched another router than the
+ * one the place belongs to: it can be moved between two ticks, or between two
+ * calls of one, and its rows would then be stored, and the blocks counted as read,
+ * for the wrong one.
+ */
+async function readSettled(
+    from: number,
+    to: number,
+    routerAddress: string,
+): Promise<{ events: SettledEvent[]; undecoded: number }> {
+    const response = await fetchSettledEvents(from, to);
+    if (response.contract?.toLowerCase() !== routerAddress) {
+        throw new Error(`the Worker answered for router ${response.contract}, not ${routerAddress}`);
+    }
+    const events = response.logs.map((log): SettledEvent => {
+        // The Worker returns the decoded payload under `log.decoded`;
+        // for Settled events it carries the five DecodedSettledFields.
+        const d = log.decoded as unknown as DecodedSettledFields;
+        return {
+            blockNumber: log.block_number,
+            txHash: log.tx_hash,
+            logIndex: log.log_index,
+            senderAddress: d.sender,
+            recipientAddress: d.recipient,
+            amountUnits: BigInt(d.amount),
+            feeUnits: BigInt(d.fee),
+            tradeRef: d.trade_ref,
+        };
+    });
+    return { events, undecoded: response.decode_errors.length };
+}
+
+/** The network and router the place belongs to, or null while no tick has settled it. */
+function placeSource(): SettledSource | null {
+    const { chainId, routerAddress } = getSyncPlace();
+    return chainId === ENV.baseChainId && routerAddress != null ? { chainId, routerAddress } : null;
+}
+
+/** The first block the second reading hasn't had. Null when it can't start: no deploy block. */
+function nextToReadAgain(routerDeployBlock: number | null): number | null {
+    const { completeTo } = getSyncPlace();
+    return completeTo > 0 ? completeTo + 1 : routerDeployBlock;
+}
+
+/**
  * Pull Settled events from the Worker over [fromBlock, toBlock] (chunked at
- * MAX_EVENT_RANGE) and upsert each into base_settlement_event. Idempotent
- * via the UNIQUE(tx_hash, log_index) constraint. Returns the last block
- * whose events were successfully committed, or null if no progress was made.
+ * MAX_EVENT_RANGE) and store them (store.ts storeSettledRange: one row per
+ * payment, however often it is read). A chunk that is old already counts as its
+ * second reading too, when that is where the second reading stands.
  *
  * Cold-start handling: when the cursor is still at its seeded (0,0) value,
  * the fromBlock anchors on `routerDeployBlock` per the Option B decision
@@ -406,8 +559,8 @@ interface EventSyncResult {
  * cold-start can't run — surfaces an error and returns no progress.
  *
  * Failure isolation: a failed chunk stops further processing but does NOT
- * roll back previously-committed chunks. The cursor reflects the last
- * fully-committed chunk so the next tick resumes from there.
+ * roll back previously-committed chunks. The cursor moves with every committed
+ * chunk, so the next tick, or the next start of the API, resumes from there.
  *
  * decode_errors handling: per the T-gate decision, malformed logs (surfaced
  * by the Worker in `response.decode_errors`) are SKIPPED — no row written —
@@ -442,6 +595,15 @@ async function syncSettledEvents(
     const toBlock = chainTip - confDepth;
     if (toBlock < 0) {
         // Brand-new chain — won't happen on Sepolia/mainnet in practice.
+        return out;
+    }
+
+    const source = placeSource();
+    if (source == null) {
+        errors.push({
+            context: "event_sync",
+            error: "cold-start: contract_info hasn't named this network's router yet; cannot anchor cursor",
+        });
         return out;
     }
 
@@ -480,34 +642,17 @@ async function syncSettledEvents(
         const chunkTo = Math.min(chunkFrom + MAX_EVENT_RANGE - 1, toBlock);
         out.chunksAttempted += 1;
         try {
-            const response = await fetchSettledEvents(chunkFrom, chunkTo);
-            const now = Date.now();
-            for (const log of response.logs) {
-                // The Worker returns the decoded payload under `log.decoded`;
-                // for Settled events it carries the five DecodedSettledFields.
-                const d = log.decoded as unknown as DecodedSettledFields;
-                const inserted = upsertSettlementEvent({
-                    blockNumber: log.block_number,
-                    txHash: log.tx_hash,
-                    logIndex: log.log_index,
-                    senderAddress: d.sender,
-                    recipientAddress: d.recipient,
-                    amountUnits: BigInt(d.amount),
-                    feeUnits: BigInt(d.fee),
-                    tradeRef: d.trade_ref,
-                    // v1 limitation: /base/events doesn't return block.timestamp.
-                    // Using discovery time as a proxy. block_number is the
-                    // definitive ordering anchor; UI displays "discovered at"
-                    // for the wall-clock cue. Follow-up: extend the Worker
-                    // response with block_timestamp or do a separate
-                    // eth_getBlockByNumber call.
-                    settledAt: now,
-                    discoveredAt: now,
-                });
-                if (inserted) out.processed += 1;
-                else out.alreadyIndexed += 1;
-            }
-            out.decodeErrorsCount += response.decode_errors.length;
+            const { events, undecoded } = await readSettled(chunkFrom, chunkTo, source.routerAddress);
+            // Kept now, not at the end of the run: a first sync is thousands of
+            // chunks, and a restart in the middle goes on from here.
+            const old =
+                chunkTo <= oldBlock(chainTip) && chunkFrom === nextToReadAgain(routerDeployBlock) && undecoded === 0;
+            const { added } = storeSettledRange(
+                { from: chunkFrom, to: chunkTo }, events, source, { first: true, old }, Date.now(),
+            );
+            out.processed += added;
+            out.alreadyIndexed += events.length - added;
+            out.decodeErrorsCount += undecoded;
             lastCommittedTo = chunkTo;
             chunkFrom = chunkTo + 1;
         } catch (err) {
@@ -530,6 +675,68 @@ async function syncSettledEvents(
     // kept) but does NOT count as current — the tail is missing, so the
     // staleness banner should keep climbing until it lands.
     out.upToDate = !errored && chunkFrom > toBlock;
+    return out;
+}
+
+/** The newest block that is at least 30 minutes old for certain. */
+function oldBlock(chainTip: number): number {
+    return Math.max(oldTo, chainTip - SURELY_OLD_DEPTH);
+}
+
+/**
+ * The second reading (migration 095): every block once more, when it is at least 30
+ * minutes old. It finds what the first one can miss for good: a search answered by
+ * a Base node that was behind, and a payment the chain took out of one block and put
+ * into another. Its place, complete_to_block, is what `complete_to` in GET
+ * /api/stablecoin/sync-cursor promises, so it moves only over what was answered whole:
+ * not past a settlement the Worker couldn't decode, and past a stored one that the
+ * answer lacks only after ten minutes of asking (storeSettledRange).
+ *
+ * A stored settlement whose block was dropped, and that never came back, is found
+ * here and nowhere else. Its row stays, marked with missing_since, and the log names it.
+ */
+async function readAgain(
+    chainTip: number | null,
+    routerDeployBlock: number | null,
+    errors: SyncTickResult["errors"],
+): Promise<{ found: number; chunksAttempted: number }> {
+    const out = { found: 0, chunksAttempted: 0 };
+    const source = placeSource();
+    let from = nextToReadAgain(routerDeployBlock);
+    if (chainTip == null || source == null || from == null) return out;
+
+    // Not past the newest block this run was told about, less the usual depth: a provider
+    // that has fallen back leaves out what it doesn't have, however old the block is.
+    const to = Math.min(oldBlock(chainTip), getSyncPlace().readTo, chainTip - ENV.baseConfirmationDepth);
+    // Every turn moves on or returns: a place that can't move costs one call a tick.
+    while (from <= to && out.chunksAttempted < AGAIN_PER_TICK) {
+        const chunkTo = Math.min(from + MAX_EVENT_RANGE - 1, to);
+        const context = `event_second_reading:${from}-${chunkTo}`;
+        out.chunksAttempted += 1;
+        try {
+            const { events, undecoded } = await readSettled(from, chunkTo, source.routerAddress);
+            if (undecoded > 0) throw new Error(`${undecoded} settlement(s) couldn't be decoded; asking again`);
+            const { added, complete, missing } = storeSettledRange(
+                { from, to: chunkTo }, events, source, { first: false, old: true }, Date.now(),
+            );
+            out.found += added;
+            if (missing.length > 0) {
+                // One line however many: an empty answer can lack a whole busy stretch.
+                errors.push({
+                    context,
+                    error:
+                        `${missing.length} stored settlement(s) aren't on the chain there, such as ${missing[0].txHash} ` +
+                        `(block ${missing[0].blockNumber}); ` +
+                        (complete ? "the rows stay, marked missing_since" : "asking again"),
+                });
+            }
+            if (!complete) return out;
+            from = chunkTo + 1;
+        } catch (err) {
+            errors.push({ context, error: err instanceof Error ? err.message : String(err) });
+            return out;
+        }
+    }
     return out;
 }
 
@@ -572,11 +779,15 @@ export function startBaseSyncLoop(opts: {
                         `cursor=${result.cursor_advanced_to ?? "unchanged"}, ` +
                         `errors=${result.errors.length}`,
                 );
+                if (result.found_by_second_reading > 0) {
+                    console.warn(`[base/sync] the second reading found ${result.found_by_second_reading} settlement(s) the first had missed`);
+                }
                 if (result.errors.length > 0) {
                     for (const e of result.errors) {
                         console.warn(`[base/sync]   ${e.context}: ${e.error}`);
                     }
                 }
+                if (result.run_again) tick();
             })
             .catch((err) => {
                 // Defensive — runOneTick already catches per-step errors and
@@ -601,7 +812,9 @@ export function stopBaseSyncLoop(): void {
     }
 }
 
-/** Test helper: reset the in-progress flag. Production code never calls this. */
+/** Test helper: what a new process starts with. Production code never calls this. */
 export function __resetTickFlagForTests(): void {
     tickInProgress = false;
+    otherRouter = null;
+    forgetWhereWeStood();
 }
