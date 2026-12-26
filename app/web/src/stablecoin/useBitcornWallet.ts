@@ -62,7 +62,7 @@ function connect(url: string) {
     if (!now.reader || !now.router) throw new Error("not ready yet");
     const first = Math.min(since.get(ask.tradeRef) ?? Infinity, here.of(ask.tradeRef)?.first ?? Infinity);
     here.searchFrom(ask.tradeRef, searched);
-    const txHash = await findPayment(now.reader, { router: now.router, wallet: ask.address, tradeRef: ask.tradeRef, askedAt: first === Infinity ? Date.now() - 30 * 60_000 : first }, Date.now(), searched);
+    const txHash = await findPayment(now.reader, { router: now.router, wallet: ask.address, tradeRef: ask.tradeRef, askedAt: first === Infinity ? Date.now() - 30 * 60_000 : first }, searched);
     here.searchedTo(ask.tradeRef, searched);
     // "Not there" is only said of the whole search. The next look goes on with it.
     return txHash ?? (searched.get(ask.tradeRef)?.whole ? null : undefined);
