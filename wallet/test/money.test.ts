@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, RECENT_MS, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -154,7 +154,7 @@ test("a window knows whether another one can still send the same payment, and th
   assert.deepEqual([one, two].map((r) => openElsewhere(store, r)), [true, true]);
   await takeBack(store, two);
   assert.deepEqual([one, two].map((r) => openElsewhere(store, r)), [false, false]);
-  for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) assert.doesNotMatch(failureText(code, true), /Nothing was sent\.|No money left/, code);
+  for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) assert.doesNotMatch(failureText(code, "elsewhere") + failureText(code, "forgotten"), /Nothing was sent\.|No money left/, code);
 });
 
 // catches: a saved name that something on the farm's network pointed at another address, taken for the person this member paid before
@@ -261,16 +261,50 @@ test("after a send, nothing is said to have failed until the network's record sa
   assert.deepEqual(await Promise.all([ran, waiting].map((s) => outcome(new Failure("would_fail"), s))), ["sent", "would_fail"]);
 });
 
-// catches: the same money sent a second time because the first one's answer was lost, and the wallet told of it only once, on a screen before (review A, 1)
-test("a move whose end wasn't known is told of again each time the same one is asked for, until the member has dealt with it", async () => {
-  const send = (over: Partial<MoneyAction> = {}) => ({ kind: "send", recipient: BOB, amount: 5n, ...over }) as MoneyAction;
-  const collect = { kind: "collect", from: BOB, amount: 5n, validBefore: 1n, nonce: "0x0a", signature: "0x" } as const;
-  const like = (over = {}) => ({ sender: SENT.sender, recipient: BOB, amount: "5", into: false, ...over }) as const;
+const send = (over: Partial<MoneyAction> = {}) => ({ kind: "send", recipient: BOB, amount: 5n, ...over }) as MoneyAction;
+const collect = { kind: "collect", from: BOB, amount: 5n, validBefore: 1n, nonce: "0x0a", signature: "0x" } as const;
+const like = (over = {}) => ({ sender: SENT.sender, recipient: BOB, amount: "5", into: false, ...over }) as const;
+/** As if everything in it had left so long ago. */
+const ago = (store: Storage, ms: number) => store.setItem(KEPT, JSON.stringify((JSON.parse(store.getItem(KEPT)!) as SentRecord[]).map((r) => ({ ...r, at: r.at! - ms }))));
+
+// catches: the same money sent twice because the node's page lost the answer, was closed or is open at another address, and the wallet, which knew, kept still (review C, 1); and a weekly bill warned of
+test("the same money to the same address within three days is told of, whatever is known of the first; after that it is a bill that comes again", async () => {
   for (const [what, into] of [[send(), false], [pay("0xab"), false], [collect, true]] as const) {
     const store = memory();
     await writeDown(store, what, SENT, null);
-    // While it is on its way, and once it has simply gone, there is nothing to tell.
+    assert.equal(doubled(store, like({ into }))?.hash, SENT.hash); // on its way
+    await noteEnd(store, SENT.hash, "0x99");
+    await noteTold(store, SENT.hash);
+    assert.equal(doubled(store, like({ into }))?.txHash, "0x99"); // it went, and this window said so
+    for (const other of [{ recipient: EVE }, { amount: "6" }, { sender: EVE }, { into: !into }]) assert.equal(doubled(store, like({ into, ...other })), undefined);
+    ago(store, RECENT_MS - 60_000);
+    assert.ok(doubled(store, like({ into })));
+    ago(store, 120_000);
     assert.equal(doubled(store, like({ into })), undefined);
+  }
+  assert.ok(RECENT_MS >= 86_400_000 && RECENT_MS < 6 * 86_400_000); // a second try on the same day; and no bill of every week, paid a day early
+  const store = memory();
+  await writeDown(store, send(), SENT, null);
+  await noteEnd(store, SENT.hash, "never_ran");
+  assert.equal(doubled(store, like()), undefined);
+});
+
+// catches: two windows open with the same money, each approved without a word of the other
+test("another one like it that left since the member was shown this one: it isn't sent before they are told", async () => {
+  for (const what of [send(), collect]) {
+    const store = memory();
+    assert.equal(await writeDown(store, what, SENT, null, undefined, null), true);
+    assert.equal(await writeDown(store, what, { ...SENT, hash: "0x02" }, null, undefined, null), false);
+    assert.equal(await writeDown(store, what, { ...SENT, hash: "0x02" }, null, undefined, SENT.hash), true);
+  }
+});
+
+// catches: the same money sent a second time because the first one's answer was lost, and the wallet told of it only once, on a screen before (review A, 1)
+test("a move whose end wasn't known is told of again each time the same one is asked for, however late, until the member has dealt with it", async () => {
+  for (const [what, into] of [[send(), false], [pay("0xab"), false], [collect, true]] as const) {
+    const store = memory();
+    await writeDown(store, what, SENT, null);
+    ago(store, 30 * 86_400_000);
     await noteDoubt(store, [SENT.hash]);
     assert.equal(doubled(store, like({ into }))?.hash, SENT.hash);
     // Finding out how it ended, on the way to something else, is not dealing with it.
@@ -282,6 +316,7 @@ test("a move whose end wasn't known is told of again each time the same one is a
     asked.setItem(KEPT, store.getItem(KEPT)!);
     await noteTold(asked, SENT.hash);
     await writeDown(approved, what.kind === "pay" ? pay("0xcd") : what, { ...SENT, hash: "0x02" }, null);
+    ago(approved, 30 * 86_400_000);
     for (const s of [asked, approved]) assert.equal(doubled(s, like({ into })), undefined);
   }
   // One that moved nothing isn't told of.

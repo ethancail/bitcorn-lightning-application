@@ -129,7 +129,7 @@ export const isEnded = (code: string): code is Ended => code === "reverted" || c
  * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
  * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
  */
-export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string; /** Money that came in: `recipient` is then where it came from, and this the signature's own number, by which USDC knows whether it was used. */ auth?: Hex; /** USDC said it arrived, and the member has been told. */ arrived?: true; /** When it left, by this browser's clock. */ at?: number; /** Its end wasn't known when this wallet was opened next: nobody had told the member. Until they have dealt with it, the same again is not offered without a word (`doubled`). */ doubt?: true }
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string; /** Money that came in: `recipient` is then where it came from, and this the signature's own number, by which USDC knows whether it was used. */ auth?: Hex; /** USDC said it arrived, and the member has been told. */ arrived?: true; /** When it left, by this browser's clock. */ at?: number; /** Its end wasn't known when this wallet was opened next: nobody had told the member. Until they have dealt with it, the same again is not offered without a word (`doubled`), however long ago it was. */ doubt?: true }
 /** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
 export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex; /** For a payment: the how-manieth request for it this is. */ nth?: number; /** What the node calls the recipient. */ name?: string }
 /** Bringing money in: the page says neither from where nor how much, so it is told by the request alone. */
@@ -242,8 +242,10 @@ export function assertNewRef(store: Storage, ref: Hex): void {
  * Write it down, right before sending. `id`: the page's request. False: another tab already sent one for it, or with its reference,
  * and nothing is changed. It throws when it was taken back since this request took it up. Every request takes it up first (`takeUp`), so when
  * nothing says that this one did, this browser's data was cleared since, and a "no" can have been said that nobody here knows of.
+ * `shown`: the one like it that the member was told of when they approved this one, or null for none. False too when there is another by now, from
+ * another window: they haven't been told of that one.
  */
-export async function writeDown(store: Storage, action: MoneyAction | CollectAction, sent: Sent, id: string | null, name?: string): Promise<boolean> {
+export async function writeDown(store: Storage, action: MoneyAction | CollectAction, sent: Sent, id: string | null, name?: string, shown?: Hex | null): Promise<boolean> {
   const tradeRef = action.kind === "pay" ? action.tradeRef : undefined;
   const recipient = action.kind === "collect" ? action.from : action.recipient;
   const auth = action.kind === "collect" ? action.nonce : undefined;
@@ -255,9 +257,11 @@ export async function writeDown(store: Storage, action: MoneyAction | CollectAct
     const mineNow = t.at.find((r) => r.id === id);
     takenBack = id !== null && (!mineNow || isOver(backOf(t, mineNow.what), mineNow));
     if (takenBack) return all;
-    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, auth ? { id, address: sent.sender } : { id, address: sent.sender, recipient, amount, tradeRef }));
+    const like: Like = { sender: sent.sender, recipient, amount, into: auth !== undefined };
+    mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, auth ? { id, address: sent.sender } : { id, address: sent.sender, recipient, amount, tradeRef }))
+      && (shown === undefined || (newestLike(all, like)?.hash ?? null) === shown);
     // One like it that was in doubt was on screen when the member approved this one: they have dealt with it.
-    return mine ? [...all.map((r) => (isLike(r, { sender: sent.sender, recipient, amount, into: auth !== undefined }) ? settled(r) : r)),
+    return mine ? [...all.map((r) => (isLike(r, like) ? settled(r) : r)),
       { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, at: Date.now(), ...(name ? { name } : {}), ...(auth ? { auth } : {}) }] : all;
   });
   if (takenBack) throw new Failure("withdrawn");
@@ -273,10 +277,19 @@ export const noteDoubt = (store: Storage, hashes: Hex[]): Promise<void> =>
 /** The member asked what became of this very one, and was told that it went. */
 export const noteTold = (store: Storage, hash: Hex): Promise<void> => change(store, (all) => all.map((r) => (r.hash === hash ? settled(r) : r)));
 /**
- * The newest one like this that was in doubt, and that the member hasn't dealt with: it went, or may have. Being shown it once, on the way to
- * something else, isn't dealing with it. Approving another one with this on screen is, and so is asking after it.
+ * For so long the same money to the same address can still be a mistake: an answer that got lost, and a second try. Three days, because a second try
+ * can wait for the next day at the desk, or for the Monday after a Friday. A bill that comes every week stays quiet, paid three days early or late too.
  */
-export const doubled = (store: Storage, like: Like): SentRecord | undefined => sentRecords(store).filter((r) => r.doubt && !r.ended && isLike(r, like)).at(-1);
+export const RECENT_MS = 3 * 24 * 60 * 60 * 1000;
+const newestLike = (all: SentRecord[], like: Like): SentRecord | undefined => all.filter((r) => !r.ended && isLike(r, like) && (r.doubt || (r.at ?? 0) > Date.now() - RECENT_MS)).at(-1);
+/**
+ * The newest one like this that the member is told of before they approve another: it went, or may have.
+ *   - One of the last three days, whatever this browser knows of it. The node's page can have lost the answer, be open at another address or in
+ *     another tab, or be closed, and then nobody but this window can tell them.
+ *   - An older one that was in doubt, until they have dealt with it. Being shown it once, on the way to something else, isn't dealing with it.
+ *     Approving another one with this on screen is, and so is asking after it.
+ */
+export const doubled = (store: Storage, like: Like): SentRecord | undefined => newestLike(sentRecords(store), like);
 
 /**
  * What this browser itself remembers of a recipient, whatever the node says. `moved`: the newest payment or send that left under this name went to

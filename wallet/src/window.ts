@@ -70,13 +70,14 @@ const answerFor = ({ hash, txHash, ended, arrived }: SentRecord): Answer =>
 
 /**
  * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
- * left from another window is told instead, and while another one could still send it, this one speaks for itself alone.
+ * left from another window is told instead, and while another one could still send it, this one speaks for itself alone. So it does when the page
+ * had asked before and this browser doesn't know what came of that (`before`: `askedBefore`).
  */
-const sayFor = (asked: Asked | AskedIn) => (code: FailureCode): string => {
+const sayFor = (asked: Asked | AskedIn, before: boolean | null) => (code: FailureCode): string => {
   if (!saysUnsent(code)) return failureText(code);
   const it = findSent(localStorage, asked);
   if (it && !it.ended) return failureText(it.txHash ? "already_sent" : "unsure");
-  return failureText(code, openElsewhere(localStorage, asked));
+  return failureText(code, openElsewhere(localStorage, asked) ? "elsewhere" : before === false ? "forgotten" : undefined);
 };
 
 /** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: what already left for the request `id`. It isn't asked for again. */
@@ -455,7 +456,7 @@ function keepFresh<T>(first: T, get: () => Promise<T>, changed: (now: T) => void
   };
 }
 
-/** Another window can send what is on this screen, or have it sent. Then this one starts over, and tells. */
+/** Another window can send what is on this screen, or the same money by a request of its own. Then this one starts over, and tells. */
 function whileOpen(on: Node, left: () => boolean, restart: () => Promise<void>): void {
   const hear = () => {
     if (on.isConnected && !left()) return;
@@ -465,7 +466,7 @@ function whileOpen(on: Node, left: () => boolean, restart: () => Promise<void>):
   addEventListener("storage", hear);
 }
 
-/** One like this left before, and nobody could say at the time how that ended. Said on the approve screen each time (`doubled` in money.ts). */
+/** One like this left before, lately or with nobody to say how that ended. Said on the approve screen each time (`doubled` in money.ts). */
 function twice(kind: "pay" | "send" | "collect", it: SentRecord | undefined): HTMLElement | false {
   if (!it) return false;
   const day = it.at && new Date(it.at);
@@ -526,7 +527,8 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
     });
     const action = first.prepared.action as MoneyAction;
     const to = getAddress(action.recipient);
-    const like = doubled(localStorage, { sender: wallet.address, recipient: to, amount: String(action.amount), into: false });
+    const alike = () => doubled(localStorage, { sender: wallet.address, recipient: to, amount: String(action.amount), into: false });
+    const like = alike();
 
     let out: Sent | null = null;
     const yes = button("approve", pay ? (like ? T.payAgain : T.approve) : like ? T.sendAgain : T.approveSend, async () => {
@@ -537,7 +539,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
         quote: () => readQuote(client, action),
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent, id, name))) throw new Failure("already_sent");
+          if (!(await writeDown(localStorage, action, sent, id, name, like?.hash ?? null))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText, T.sendingLong);
@@ -572,7 +574,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
     show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), seen.before === false && mark(false, T.noMemory), twice(wanted.kind, like), changed,
       figuresOnScreen, !pay && exactly(action.amount), whom(to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker, notGone ? T.cancelIt : T.cancel));
     fresh.watch(yes);
-    whileOpen(yes, left, restart);
+    whileOpen(yes, () => left() || alike()?.hash !== like?.hash, restart);
   } catch (err) {
     stop(asFailure(err));
   }
@@ -604,6 +606,8 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
   const stop = (f: Failure) => {
     report(f);
     if (findSent(localStorage, asked)) return void restart();
+    // The same money came over from another window meanwhile: this one is shown again, and tells of that.
+    if (f.code === "already_sent") return void again();
     // The signature may have run out meanwhile: start over with a new one. This one can't be used by anybody else.
     show(T.bringApprove, problem(f.code), button("retry", T.again, f.code === "would_fail" ? () => bringOver(asker, wallet, asked, restart) : again),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
@@ -624,7 +628,7 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
         quote: async () => free,
         sign: (x) => sign(client, x),
         async sending(sent) {
-          if (!(await writeDown(localStorage, action, sent, asked.id))) throw new Failure("already_sent");
+          if (!(await writeDown(localStorage, action, sent, asked.id, undefined, like?.hash ?? null))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
           busy(T.sending, T.sendingText, T.sendingLong);
@@ -743,7 +747,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
       });
     },
   };
-  speak(moves(request) ? sayFor(request) : undefined);
+  speak(moves(request) ? sayFor(request, asBefore) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = !moves(request) || (await takeUp(localStorage, request));

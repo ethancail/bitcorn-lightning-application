@@ -101,8 +101,8 @@ export const T = {
   /** Asked for before, and this browser doesn't know of that. */
   noMemory: "Your node asked for this once before, and this browser doesn't remember what came of it. If you approved it then, don't approve it again.",
   /**
-   * The same money, to the same address, left before; and how that ended wasn't known at the time. On the approve screen each time, until the member
-   * approves another one with this in front of them, or asks what became of it.
+   * The same money, to the same address, left before: in the last three days, or with nobody to say how it ended. On the approve screen each time
+   * (`doubled` in money.ts).
    */
   twice: {
     pay: (amount: string, on: string, went: boolean) => `You already paid ${amount} to this address${on}, ${went ? "and it went through. This pays it again." : "and we can't tell yet if it went. If it did, this pays it again."}`,
@@ -257,9 +257,11 @@ const SENT: Record<Said["sent"], string> = {
 };
 /** When another window has, or had, the same payment open: this one can only speak for itself. */
 const NOT_FROM_HERE = "It wasn't sent from this window, but it was open in another one too.";
-export const failureText = (code: FailureCode, elsewhere = false): string => {
+/** The page had asked for it before, and this browser doesn't know of that. */
+const FIRST_UNKNOWN = "Nothing was sent this time. This browser doesn't remember the time before, so that one may have gone.";
+export const failureText = (code: FailureCode, but?: "elsewhere" | "forgotten"): string => {
   const { what, sent, next } = FAILURES[code];
-  return [what, elsewhere && saysUnsent(code) ? NOT_FROM_HERE : SENT[sent], next].filter(Boolean).join(" ");
+  return [what, but && saysUnsent(code) ? (but === "elsewhere" ? NOT_FROM_HERE : FIRST_UNKNOWN) : SENT[sent], next].filter(Boolean).join(" ");
 };
 /** Does it say that no money left? */
 export const saysUnsent = (code: FailureCode): boolean => FAILURES[code].sent === "no" || FAILURES[code].sent === "returned";
