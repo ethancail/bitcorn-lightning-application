@@ -80,3 +80,10 @@ export const entryPointAbi = parseAbi([
   "function getNonce(address sender, uint192 key) view returns (uint256)",
   "event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)",
 ]);
+/** Multicall3: several reads in one call, so all of one block. At the same address on both networks (read from both, 2026-12-26). The server reads with it, the window doesn't. */
+export const MULTICALL: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
+export const multicallAbi = parseAbi([
+  "function aggregate((address target, bytes callData)[] calls) returns (uint256 blockNumber, bytes[] returnData)",
+  "function getChainId() view returns (uint256)",
+  "function getCurrentBlockTimestamp() view returns (uint256)",
+]);

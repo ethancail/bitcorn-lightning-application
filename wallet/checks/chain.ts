@@ -56,6 +56,11 @@ try {
   const prepareFor = async (op: Parameters<Server["prepare"]>[0]) => post("/sponsor/prepare", { ...op, ticket: (await askTicket(worker.mf.dispatchFetch.bind(worker.mf), op.initCode === "0x" ? op.sender : null, newMember())).ticket });
   const server: Server = { prepare: prepareFor, send: (op) => post("/sponsor/send", op), status: (sent) => post("/sponsor/status", sent) };
   const run = async (w: Wallet, a: Action) => { const { op, sent } = await sign(client, await prepare(client, server, w, a)); return submit(server, op, sent, 20_000); };
+  /** One that runs and fails. The server says so when that is half a minute old, and here time only goes by when we let it. */
+  const fails = async (w: Wallet, a: Action) => {
+    const { op, sent } = await sign(client, await prepare(client, server, w, a));
+    return code(submit({ ...server, async send(o) { const r = await server.send(o); await fork.wait(31); return r; } }, op, sent, 20_000));
+  };
   const usdc = (a: Address) => client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
   const pay = (amount: bigint, recipient = SELLER): MoneyAction => ({ kind: "pay", recipient, amount, tradeRef: toHex(1, { size: 32 }) });
   const withPasskey = async (address: Address, signer = softPasskey(), way: Way = "words") => ({ address, signer, way, ownerIndex: Number((await readOwners(client, address))!.find((o) => o.owner === signer.publicKey)?.index ?? 1) }) satisfies Wallet;
@@ -94,7 +99,7 @@ try {
   show("the wallet never held any ETH", (await client.getBalance({ address })) === 0n);
   const thief = await code(run(stranger, pay(1_000_000n)));
   show("another passkey can't pay", thief !== "accepted", thief);
-  const [tooMuch, short] = [await code(run(wallet, pay(500_000_000n))), await code(assertPossible(client, address, pay(500_000_000n)))];
+  const [tooMuch, short] = [await fails(wallet, pay(500_000_000n)), await code(assertPossible(client, address, pay(500_000_000n)))];
   show("more than it holds: named before asking, and moves nothing if tried anyway", short === "too_little_usdc" && tooMuch === "reverted" && (await usdc(address)) === 80_000_000n, `${short}, ${tooMuch}`);
   const listed = await code(run(wallet, { kind: "send", recipient: `0x${"de".repeat(20)}`, amount: 1n }));
   show("a listed address is refused", listed === "recipient_listed", listed);
@@ -175,7 +180,7 @@ try {
   const making = { starter: thrown.address, passkey: softPasskey().publicKey, backup: softPasskey().publicKey };
   const start: Wallet = { address: third, signer: thrown, ownerIndex: 0, way: "device" };
   starve = true;
-  const halfway = await code(run(start, { kind: "create", ...making }));
+  const halfway = await fails(start, { kind: "create", ...making });
   const after = (await readOwners(client, third))!;
   await run(start, { kind: "finish", ...making });
   const whole = (await readOwners(client, third))!;

@@ -57,7 +57,7 @@ export const LIMITS = {
       /* the /16, or the IPv6 /32         */ { calls: 600, share: 0.5 },
     ],
   },
-  /** Questions an hour about what became of an operation, for a connection and the blocks around it. They go to the Base node, at most 4 calls each. A payment asks a few times, a slow one about 30. */
+  /** Questions an hour about what became of an operation, for a connection and the blocks around it. They go to the Base node, at most 3 calls each. A payment asks a few times, a slow one about 30. */
   looks: [1_000, 3_000, 10_000],
   /** How often one operation we agreed to may be handed to the bundler. Counted for the operation: nobody else can use it up. */
   sendsPerOperation: 3,

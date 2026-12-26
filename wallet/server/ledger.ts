@@ -16,7 +16,7 @@
 // whoever asks next or doesn't, and whatever else is in the book. Every place that isn't settled has a time to be looked at.
 import { DurableObject } from "cloudflare:workers";
 import { DAY_MS, LIMITS, type Pot, type Purpose } from "./limits.ts";
-import { blockAt, whatRan, type Place } from "./record.ts";
+import { whatRan, type Place } from "./record.ts";
 import { baseNode, type Chain } from "./upstream.ts";
 
 /** One internet connection, and the two blocks of addresses around it. */
@@ -40,7 +40,7 @@ const COLUMNS = ["source0", "source1", "source2"] as const;
 /** Clocks differ a little, and a node can be a little behind. */
 const MARGIN_SECONDS = 60;
 const HOUR_MS = 60 * 60 * 1000;
-/** Places looked at in one go. Each takes at most 3 calls to the Base node, after 1 for the newest block: 37, and Cloudflare's free plan allows 50. */
+/** Places looked at in one go. Each takes at most 3 calls to the Base node: 36, and Cloudflare's free plan allows 50. */
 const AT_ONCE = 12;
 const RETRY_SECONDS = 60;
 /**
@@ -296,12 +296,16 @@ export class Ledger extends DurableObject {
     this.forget(Date.now());
     const places = this.due(now);
     // No answer: this place later, the others now.
-    const head = places.length ? await blockAt(this.chain, "latest").catch(() => null) : null;
-    const seen = await Promise.all(places.map((p) => (head ? whatRan(p, head, this.chain).catch(() => null) : null)));
+    const seen = await Promise.all(places.map((p) => whatRan(p, this.chain).catch(() => null)));
     for (const [i, { id }] of places.entries()) {
       const s = seen[i];
       if (s === null) this.lookAt(id, now + RETRY_SECONDS);
-      else if (s !== "nothing" && "from" in s) {
+      // It may have been ours, so the place stays, and counts for the wallet's own day like one that ran: a wallet's owner can move its nonce by hand, and
+      // could hold a whole pot that way. All of it is searched again.
+      else if (s === "hidden") {
+        sql.exec("UPDATE claim SET searched = 0, ran = 1 WHERE id = ?", id);
+        this.lookAt(id, now + RETRY_SECONDS);
+      } else if (s !== "nothing" && "from" in s) {
         sql.exec("UPDATE claim SET searched = ? WHERE id = ?", s.from, id);
         this.lookAt(id, now + 1);
       } else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei);

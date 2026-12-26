@@ -5,10 +5,10 @@ import { after, before, test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { encodeAbiParameters, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
-import { CHAIN_ID, ENTRY_POINT, networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
+import { CHAIN_ID, ENTRY_POINT, multicallAbi, networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
 import { decode, encode, fromTab, VERSION } from "../src/conversation.ts";
 import { LIMITS } from "../server/limits.ts";
@@ -32,6 +32,12 @@ let say: ((method: string) => unknown) | null = null;
 let nonce = 0;
 /** For wallets whose nonce isn't everyone's. */
 const nonces = new Map<string, number>();
+/** The block in which everyone's nonce came to be what it is. Before that it was one less. */
+let moved = 0;
+/** The network this node is on. `mute`: it finds nothing, whatever ran, and says so as if that were all. `refuses`: it doesn't search at all. */
+let network: number = CHAIN_ID;
+let mute = false;
+let refuses: RpcError | null = null;
 /** How many keys a wallet has ever had, and every question the Base node was asked. */
 let keysEver = 1;
 let chainAsked: string[] = [];
@@ -45,9 +51,11 @@ let began = 1_800_000_000;
 const ran = new Map<string, { at: number; success: boolean; cost: number; nonce?: number; sender?: Address }>();
 const block = (n: number) => ({ number: toHex(n), timestamp: toHex(began + n - START), baseFeePerGas: toHex(baseFee) });
 const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
+  if (refuses) throw refuses;
+  if (mute) return [];
   if (Number(toBlock) - Number(fromBlock) >= 200 || Number(toBlock) > head) throw new RpcError(-32614, "eth_getLogs is limited to a 200 range"); // as Base's public node says
   return [...ran].filter(([hash, it]) => (topics[1] ? topics[1] === hash : pad(it.sender ?? "0x").toLowerCase() === topics[2].toLowerCase()) && it.at >= Number(fromBlock) && it.at <= Number(toBlock)).map(([hash, it]) => ({
-    transactionHash: `0x${"22".repeat(32)}`, topics: [topics[0], hash, topics[2], pad(PAYMASTER)],
+    blockNumber: toHex(it.at), transactionHash: `0x${"22".repeat(32)}`, topics: [topics[0], hash, topics[2], pad(PAYMASTER)],
     data: encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [BigInt(it.nonce ?? 0), it.success, BigInt(it.cost), 1n]),
   }));
 };
@@ -56,12 +64,21 @@ const NEXT_OWNER = toFunctionSelector("function nextOwnerIndex()");
 const VALIDATE = toFunctionSelector("function validateUserOp((address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes),bytes32,uint256)");
 /** A signature the wallet's own key didn't make. */
 const FALSE: Hex = "0xbad0bad0";
-const called = ({ data, from }: { data: Hex; from?: Address }) => data.startsWith(VALIDATE) ? toHex(from === ENTRY_POINT && !data.includes(FALSE.slice(2)) ? 0 : 1, { size: 32 }) : toHex(data.startsWith(NEXT_OWNER) ? keysEver : nonces.get(`0x${data.slice(34, 74)}`) ?? nonce, { size: 32 });
+/** One look at one block (record.ts): the network, the block's number and time, and a wallet's next nonce there. */
+const looked = (data: Hex, tag: "latest" | Hex) => {
+  const at = tag === "latest" ? head : Number(tag);
+  if (at > head) throw new RpcError(-32000, "header not found");
+  const [calls] = decodeFunctionData({ abi: multicallAbi, data }).args as unknown as [{ callData: Hex }[]];
+  const wallet = `0x${calls[2].callData.slice(34, 74)}`;
+  return encodeFunctionResult({ abi: multicallAbi, functionName: "aggregate", result: [BigInt(at), [network, began + at - START, nonces.get(wallet) ?? nonce - Number(at < moved)].map((x) => toHex(x, { size: 32 }))] });
+};
+const AGGREGATE = toFunctionSelector("function aggregate((address,bytes)[])");
+const called = ({ data, from }: { data: Hex; from?: Address }, tag: "latest" | Hex) => data.startsWith(AGGREGATE) ? looked(data, tag) : data.startsWith(VALIDATE) ? toHex(from === ENTRY_POINT && !data.includes(FALSE.slice(2)) ? 0 : 1, { size: 32 }) : toHex(data.startsWith(NEXT_OWNER) ? keysEver : nonces.get(`0x${data.slice(34, 74)}`) ?? nonce, { size: 32 });
 const outside: Parameters<typeof startWorker>[0] = {
     listed: [LISTED],
     chain: async (method, params) => (chainAsked.push(method), {
       eth_getBlockByNumber: () => block(params[0] === "latest" ? head : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
-      eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => called(params[0]), eth_getLogs: () => events(params[0]),
+      eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => called(params[0], params[1]), eth_getLogs: () => events(params[0]),
     } as Record<string, () => unknown>)[method]?.(),
     sponsor: async (method) => {
       asked.push(method);
@@ -181,43 +198,94 @@ test("only a no about the operation itself counts as not sent; anything else is 
   assert.equal(await answers(new Error("no answer")), "send_unsure");
 });
 
-test("what became of an operation comes from the network's record, however old, and never from Coinbase", async () => {
-  const hash = (n: number) => toHex(n, { size: 32 });
-  const ask = async (n: number, over = {}) => (await post("/sponsor/status", { hash: hash(n), sender: BOB, nonce: "0x5", block: toHex(START), until: 1_800_000_120, ...over })).body.state;
+const hash = (n: number) => toHex(n, { size: 32 });
+/** What the server says became of operation `n` of BOB's, at nonce 5. The sponsor's yes for it ended 120 s after START. */
+const became = async (n: number, over = {}, at = worker) => (await post("/sponsor/status", { hash: hash(n), sender: BOB, nonce: "0x5", block: toHex(START), until: 1_800_000_120, ...over }, { at })).body;
+
+test("what became of an operation comes from the network's record, however old, and never from Coinbase", async (t) => {
+  t.after(() => { ran.clear(); [head, nonce, moved] = [START, 0, 0]; });
+  const ask = async (n: number, over = {}) => (await became(n, over)).state;
   asked = [];
   nonce = 5;
-  ran.set(hash(1), { at: START + 90, success: true, cost: 1 });
   head = START + 100;
-  assert.deepEqual([await ask(1), await ask(2)], ["done", "waiting"]); // the second can still run
-  nonce = 6;
-  assert.equal(await ask(2), "waiting"); // another one used its nonce, but only just: a node a little behind would say the same
-  head = START + 160;
-  assert.equal(await ask(2, { until: 0 }), "never");
-  nonce = 5;
-  assert.equal(await ask(2, { until: 0 }), "waiting"); // its nonce is still free
-  head = START + 121;
+  assert.equal(await ask(2), "waiting"); // it can still run
+  head = START + 150;
   assert.equal(await ask(2), "waiting"); // the sponsor's yes ran out, but only just
   head = START + 151;
-  assert.equal(await ask(2), "never");
-  // A month later. With no end to the yes, and too much to search, it isn't guessed at.
+  assert.equal(await ask(2), "never"); // and its nonce was never used
+  assert.equal(await ask(2, { until: 0 }), "waiting"); // no end that we know of: it can run at any time
+  // Another one used the nonce. That is sure once the network can't drop its block again.
+  ran.set(hash(1), { at: START + 90, success: true, cost: 1, nonce: 5, sender: BOB });
+  [nonce, moved] = [6, START + 90];
+  assert.deepEqual([await ask(1), await ask(2)], ["done", "never"]);
+  head = START + 119;
+  assert.deepEqual([await ask(2), await ask(2, { until: 0 })], ["waiting", "waiting"]);
+  head = START + 120;
+  assert.deepEqual([await ask(2), await ask(2, { until: 0 })], ["never", "never"]);
+  // One that ran and failed is as sure as that, and no sooner: in another block it could still work.
+  ran.set(hash(1), { at: START + 90, success: false, cost: 1, nonce: 5, sender: BOB });
+  assert.deepEqual(await became(1), { state: "done", success: false, txHash: `0x${"22".repeat(32)}` });
+  head = START + 119;
+  assert.equal(await ask(1), "waiting");
+  // A month later, and the nonce was only used days after that yes had ended: it was still free when it did.
+  ran.clear();
   head = START + 30 * 86_400;
-  assert.deepEqual([await ask(1), await ask(2), await ask(2, { until: 0 })], ["done", "never", "waiting"]);
+  moved = START + 5 * 86_400;
+  assert.equal(await ask(2, { block: toHex(START + 100) }), "never");
+  assert.equal(await ask(2, { until: 0 }), "waiting");
   assert.deepEqual(asked, []);
   // However much there is to search, one question is a few calls. Asking again goes on from where that one stopped, and gets there.
-  ran.set(hash(3), { at: START + 900, success: true, cost: 1 });
+  ran.set(hash(3), { at: START + 900, success: true, cost: 1, nonce: 5, sender: BOB });
   let said = { state: "waiting", block: toHex(START) };
   let questions = 0;
   for (; said.state === "waiting" && questions < 10; questions++) {
     chainAsked = [];
-    said = (await post("/sponsor/status", { hash: hash(3), sender: BOB, nonce: "0x5", block: said.block, until: 0 })).body;
-    assert.ok(chainAsked.length <= 4, chainAsked.join());
+    said = await became(3, { block: said.block, until: 1_800_001_200 });
+    assert.ok(chainAsked.length <= 3, chainAsked.join());
   }
   assert.deepEqual([said.state, questions], ["done", 5]);
   // But not past blocks so new that a node may not have them yet.
   head = START + 250;
-  assert.equal((await post("/sponsor/status", { hash: hash(4), sender: BOB, nonce: "0x5", block: toHex(START), until: 0 })).body.block, toHex(START + 100));
-  head = START;
-  nonce = 0;
+  assert.equal((await became(4, { until: 0 })).block, toHex(START + 100));
+});
+
+// catches: a member told that a payment didn't go, and so paying twice, because a node left it out of its answer, was behind, or was on another network
+test("a node that finds nothing is never proof that nothing ran", async (t) => {
+  t.after(() => { ran.clear(); [head, nonce, moved, mute, network] = [START, 0, 0, false, CHAIN_ID]; });
+  ran.set(hash(1), { at: START + 60, success: true, cost: 1, nonce: 5, sender: BOB });
+  [nonce, moved, mute] = [6, START + 60, true];
+  // The number was used, and the node shows nothing that used it. Now, when there are more blocks than one search, and a day later.
+  for (const at of [100, 180, 400, 86_400]) {
+    head = START + at;
+    for (let block = toHex(START), i = 0; i < 6; i++) {
+      const said = await became(1, { block });
+      assert.equal(said.state, "waiting", String(at));
+      block = said.block;
+    }
+  }
+  mute = false;
+  assert.equal((await became(1)).state, "done");
+  // The same wallet on another network, where nothing of this ran.
+  ran.clear();
+  [nonce, moved, network] = [5, 0, 1];
+  assert.equal((await became(1)).state, "waiting");
+  // And a node that hasn't got the block it was agreed at.
+  network = CHAIN_ID;
+  assert.equal((await became(1, { block: toHex(head + 1) })).state, "waiting");
+  assert.equal((await became(1)).state, "never");
+});
+
+// catches: nobody noticing that the Base node won't search, so that no payment can ever be confirmed; and its address, which can hold a key, in the log
+test("a node that refuses to search is named as the trouble in the log, and its address isn't", async (t) => {
+  const at = await start({ bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey, RPC_URL: "https://node.test/key-0123456789" } });
+  t.after(async () => { refuses = null; [head, nonce] = [START, 0]; await at.stop(); });
+  [head, nonce] = [START + 100, 6];
+  refuses = new RpcError(-32011, "no searches at https://node.test/key-0123456789");
+  assert.equal((await became(1, {}, at)).state, "waiting");
+  await new Promise((r) => setTimeout(r, 200));
+  const log = at.logs.join("");
+  assert.match(log, /-32011.*RPC_URL/);
+  assert.ok(!log.includes("key-0123456789") && !log.includes("node.test"));
 });
 
 const hashOf = (op: any): Hex => getUserOperationHash({ chainId: CHAIN_ID, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: {
@@ -655,7 +723,7 @@ test("one block of addresses can't empty a pot, however many connections it is c
   assert.equal(calls, around.calls);
 });
 
-// catches: a pot kept full by people who only ask, however they stuff the book; a place given back though its money can still be, or was, spent;
+// catches: a pot kept full by people who only ask, however they stuff the book; a place given back though its money can still be, or was, or may have been, spent;
 // and a stranger's wallet taken for a member's because someone once asked about it
 test("a place nobody used comes back by itself once the sponsor's yes has ended, and only then", async (t) => {
   const own = await start(); // a book of its own
@@ -699,6 +767,13 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   // Asked about once, and nothing ever ran there: not a member's wallet. One that holds another place still is.
   const [once, twice] = [walletAddress(starter()), walletAddress(starter())];
   for (const w of [once, twice]) await yes(w, "move", now() - 61, { gwei: 1 });
+  // A member's wallet that used all of these nonces, and the record shows nothing that did. What ran can have been what we agreed to: none of them is free.
+  const hidden = walletAddress(starter());
+  const { recover: most } = LIMITS.withoutTicket.perMember.aDay;
+  nonces.set(hidden.toLowerCase(), most);
+  await yes(hidden, "move", now() + 120, { gwei: 1 });
+  const again = (nonce: number, gwei = 1) => book.claim({ wallet: hidden.toLowerCase(), nonce, purpose: "recover", by: someone("recover"), gwei });
+  for (let i = 0; i < most; i++) await book.agreed((await again(i, i ? 1 : LIMITS.perOperation)).id, { hash: toHex(++next, { size: 32 }), block: toHex(START), until: now() - 61 });
   await yes(twice, "recover", now() + 120, { gwei: 1 });
 
   // One wallet asked about 60 times, whose nonce then moved, and one in another pot, both there first. The pot is full behind them. Nobody asks again.
@@ -717,11 +792,12 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   // Still good, and only just over: either may yet run.
   assert.ok((await fill("move", now() + 120)) > 0);
   await new Promise((r) => setTimeout(r, 8000));
-  // All of the first pot, but for the one still held; of the second, all but what ran, so the place where something else ran too; none of the third.
+  // All of the first pot, but for the two still held; of the second, all but what ran, so the place where something else ran too; none of the third.
   // The timer runs all the while. If it gives that one place back before the pot is full, one more was paid for there.
   const all = LIMITS.total.create / LIMITS.perOperation;
   assert.ok(paidFor === all - 1 || paidFor === all, String(paidFor));
-  assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation - 1, all - paidFor, 0]);
+  assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation - 2, all - paidFor, 0]);
+  assert.equal((await again(most)).refused, "limit_wallet"); // and they count for that wallet's day, or its owner could hold the whole pot with them
   assert.deepEqual([await book.knows(once.toLowerCase()), await book.knows(twice.toLowerCase())], [false, true]);
   [began, head] = [1_800_000_000, START];
 });

@@ -8,7 +8,7 @@ import { approvalEnds, COLLECT_SECONDS, describe, mostGas, mostGwei, type Action
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Claim, Claimed, Ledger, Source } from "./ledger.ts";
 import { LIMITS, type Purpose } from "./limits.ts";
-import { big, nonceAt, outcome } from "./record.ts";
+import { big, nextNonce, outcome } from "./record.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { rpc, Unreachable, UpstreamError, type Chain } from "./upstream.ts";
 
@@ -160,7 +160,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
     const there = given.initCode === "0x";
     const [newest, tip, nonce] = await Promise.all([
       s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", []),
-      there ? nonceAt(s.chain, given.sender, "latest") : 0n, there && assertGenuine(given.sender, s), action.kind === "finish" && assertUnfinished(given.sender, s),
+      there ? nextNonce(s.chain, given.sender) : 0n, there && assertGenuine(given.sender, s), action.kind === "finish" && assertUnfinished(given.sender, s),
     ]);
     // The same allowance viem makes: the bundler refuses less.
     const priority = big(tip) * 2n;
