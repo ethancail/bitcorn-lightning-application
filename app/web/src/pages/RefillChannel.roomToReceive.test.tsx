@@ -92,9 +92,16 @@ async function mountWith(roomToReceive: number) {
 const WARNING = "That's more than your connection can take right now. Try a smaller amount.";
 
 describe("P3 — Top Up's 'can take' check reads room to receive", () => {
-  it("amount (the 100,000 default) above room to receive (60,000) warns, though local + amount is well under capacity", async () => {
-    await mountWith(60_000);
+  it("amount (the 250,000 default) above room to receive (150,000) warns, though local + amount is well under capacity", async () => {
+    await mountWith(150_000);
     expect(text()).toContain(WARNING);
+  });
+
+  // Catches: advice to try an amount the page refuses.
+  it("room (60,000) under the minimum (100,000): it says so, and suggests no smaller amount", async () => {
+    await mountWith(60_000);
+    expect(text()).toMatch(/room for 60,000 sats/);
+    expect(text()).not.toMatch(/smaller amount/);
   });
 
   it("amount within room to receive: no warning", async () => {
@@ -104,6 +111,25 @@ describe("P3 — Top Up's 'can take' check reads room to receive", () => {
 });
 
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+
+// Catches: a full wallet blamed, and a deposit asked for, when only the daily
+// limit is short of the minimum.
+describe("nothing fits: the page names what is short", () => {
+  it("only the daily limit is short: it says so, and asks for no deposit", async () => {
+    stub.getSwapLimits.mockResolvedValue(limits({ daily_remaining_sats: 60_000, available_now_sats: 60_000 }));
+    await mountWith(700_000);
+    expect(text()).toMatch(/daily limit/);
+    expect(text()).not.toMatch(/Not enough in your Bitcoin balance|Deposit Bitcoin/);
+    expect(button("Get Quote")!.disabled).toBe(true);
+  });
+
+  it("the wallet is short too: it says the wallet is", async () => {
+    stub.getNodeBalances.mockResolvedValue({ onchain_sats: 90_000, lightning_sats: 0, total_sats: 90_000 });
+    stub.getSwapLimits.mockResolvedValue(limits({ daily_remaining_sats: 60_000, available_now_sats: 27_790 }));
+    await mountWith(700_000);
+    expect(text()).toMatch(/Not enough in your Bitcoin balance/);
+  });
+});
 
 describe("Top Up offers only an amount that can move", () => {
   it("room (60,000) under the minimum (100,000): Get Quote is disabled and Max is not offered", async () => {
