@@ -5,7 +5,7 @@
 //  1. TESTABILITY. Importing index.ts pulls in ./db, which opens SQLite at its
 //     own module scope, so anything tested through index.ts needs a scratch
 //     DB_DIR and loads better-sqlite3's native bindings (see
-//     index.boot.test.ts). The logic worth testing — the timeout, the deps
+//     lndProbeRoute.http.test.ts). The logic worth testing — the timeout, the deps
 //     wiring — has no reason to pay that, so it lives here and takes injected
 //     deps. index.ts keeps only the dispatch guard and the node-role check.
 //

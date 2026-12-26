@@ -11,6 +11,7 @@
 
 import type { AutoBuyCapWarning, AutoBuyEntitlement, AutoBuyModel, AutoBuyTier } from "../api/client";
 import { fmtUsd } from "../components/actionConfirm/confirmAction";
+import type { ExchangeName } from "./exchangeCopy";
 
 /**
  * A ratio as a whole percent of fair value, rounded DOWN.
@@ -162,9 +163,16 @@ export function capWarningFooter(w: AutoBuyCapWarning): string {
  * item 4), worded from the served model only. Null while the model has not
  * loaded or failed: the page's notice covers that case. An inactive
  * membership comes first (capture review item 3): no buy is placed at all.
+ * Then `missingKeyFor`, the chosen exchange while it has no key: an amount there
+ * would promise a buy that can't happen (4622eaa3f4).
  */
-export function nextBuyLine(model: AutoBuyModel | null, entitlement?: AutoBuyEntitlement | null): string | null {
+export function nextBuyLine(
+  model: AutoBuyModel | null,
+  entitlement?: AutoBuyEntitlement | null,
+  missingKeyFor: ExchangeName | null = null,
+): string | null {
   if (isMembershipInactive(entitlement)) return "Next buy: paused — membership inactive.";
+  if (missingKeyFor) return `Next buy: none until you connect ${missingKeyFor}.`;
   if (!model) return null;
   const { spot, ratio, multiplier, next_buy_usd } = model.today;
   if (!spot.usable || ratio === null || multiplier === null) return "Next buy: waiting for a Bitcoin price.";

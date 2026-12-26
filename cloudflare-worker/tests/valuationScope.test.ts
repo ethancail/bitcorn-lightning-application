@@ -161,7 +161,7 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
     describe(ep.name, () => {
       it(`full-scope token PASSES the gate and reaches the handler (${ep.handlerNote})`, async () => {
         const jwt = await signer.token("full");
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectReachedHandler(res, ep);
       });
 
@@ -172,12 +172,12 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
         // 403 not 401 is deliberate — the token is authentic, just under-scoped
         // (src/lib/jwt.ts:158-167).
         const jwt = await signer.token("payment");
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectRefusedAtGate(res, ep, 403, "scope_insufficient");
       });
 
       it("no Authorization header is REFUSED 401 missing", async () => {
-        const res = await worker.fetch(ep.request(), makeEnv(), {} as any);
+        const res = await worker.fetch(ep.request(), makeEnv());
         await expectRefusedAtGate(res, ep, 401, "missing");
       });
 
@@ -185,14 +185,13 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
         const res = await worker.fetch(
           withAuth(ep.request(), "not-a-jwt"),
           makeEnv(),
-          {} as any,
         );
         await expectRefusedAtGate(res, ep, 401, "malformed");
       });
 
       it("a token signed by an untrusted key is REFUSED 401 bad_signature", async () => {
         const jwt = await foreignSigner.token("full");
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectRefusedAtGate(res, ep, 401, "bad_signature");
       });
 
@@ -215,7 +214,7 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
         // exp is an hour in the past, comfortably clear of the gate's
         // `clockTolerance: "60s"` (src/lib/jwt.ts:121).
         const jwt = await signer.tokenWith({ scope: "full", exp: expiredExp() });
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectRefusedAtGate(res, ep, 401, "expired");
       });
 
@@ -224,13 +223,13 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
           scope: "full",
           issuer: `not-${ISSUER}`,
         });
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectRefusedAtGate(res, ep, 401, "bad_issuer");
       });
 
       it("a token whose sub is not a 66-char hex pubkey is REFUSED 401 bad_subject", async () => {
         const jwt = await signer.tokenWith({ scope: "full", subject: "nope" });
-        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv(), {} as any);
+        const res = await worker.fetch(withAuth(ep.request(), jwt), makeEnv());
         await expectRefusedAtGate(res, ep, 401, "bad_subject");
       });
 
@@ -243,7 +242,6 @@ describe("/valuation/* JWT gate — the valuation engine is a paid benefit", () 
         const res = await worker.fetch(
           withAuth(ep.request(), jwt),
           unconfiguredEnv(),
-          {} as any,
         );
         await expectRefusedAtGate(res, ep, 503, "service_unconfigured");
       });
@@ -267,7 +265,6 @@ describe("gate check ORDER: missing-Bearer is decided before the key is loaded",
     const res = await worker.fetch(
       new Request("https://w/valuation/current"),
       unconfiguredEnv(),
-      {} as any,
     );
     expect(res.status).toBe(401);
     expect(((await res.json()) as { error?: string }).error).toBe("missing");
@@ -306,7 +303,7 @@ describe("the two POST /valuation/* routes are HMAC-gated, NOT JWT-gated", () =>
         }),
         jwt,
       );
-      const res = await worker.fetch(req, hmacEnv(), {} as any);
+      const res = await worker.fetch(req, hmacEnv());
       expect(res.status).toBe(401);
       const body = (await res.json()) as { error?: string };
       expect(body.error).toBe("missing_signature_headers");

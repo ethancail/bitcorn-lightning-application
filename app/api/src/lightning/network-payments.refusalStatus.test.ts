@@ -126,7 +126,7 @@ describe("POST /api/network/pay — over the hub's room is 422, a non-member 403
     ln.decode = async () => ({ id: "aa".repeat(32), destination: OTHER, tokens: 1_000, mtokens: "1000000", description: "t" });
     const r = await pay("lnbcrt1member");
     expect(r.status).toBe(403);
-    expect(r.body).toEqual({ error: "Node is not authorized to participate in Bitcorn network" });
+    expect(r.body).toEqual({ error: "Node is not authorized to participate in BitCorn network" });
     expect(ln.payViaPaymentRequest).not.toHaveBeenCalled();
   });
 

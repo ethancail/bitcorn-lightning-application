@@ -174,6 +174,15 @@ describe("the challenge names the page's origin, not the API's host", () => {
     expect(r.body?.error).toBe("origin_required");
     expect(nonceRows()).toBe(0);
   });
+
+  // Catches: one request from a page at an IPv6 address stopping the whole API.
+  // Rows 1 and 3 are the permit case.
+  it("4b. a page at an IPv6 address → 400 page_address_unsupported, and no challenge is stored", async () => {
+    const r = await challenge("[fd7a::1]:3101", "http://[fd7a::1]:3200");
+    expect(r.status).toBe(400);
+    expect(r.body?.error).toBe("page_address_unsupported");
+    expect(nonceRows()).toBe(0);
+  });
 });
 
 describe("registration verifies against the same derivation", () => {

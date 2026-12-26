@@ -52,7 +52,6 @@ describe.each(ROUTES)("GET $path: any member token, never no token", ({ path, kv
     const res = await worker.fetch(
       withAuth(request(), await signer.token("payment")),
       makeEnv().env,
-      {} as any,
     );
     expect(res.status).toBe(200);
     expect(await res.text()).toBe(planted);
@@ -60,7 +59,7 @@ describe.each(ROUTES)("GET $path: any member token, never no token", ({ path, kv
 
   it("no token is refused 401, and the prices are never read", async () => {
     const { env, get } = makeEnv();
-    const res = await worker.fetch(request(), env, {} as any);
+    const res = await worker.fetch(request(), env);
     expect(res.status).toBe(401);
     expect(((await res.json()) as { error?: string }).error).toBe("missing");
     expect(get).not.toHaveBeenCalled();

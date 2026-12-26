@@ -39,7 +39,7 @@ vi.mock("../api/client", async (importOriginal) => {
 import RefillChannel, { statusText } from "./RefillChannel";
 
 const CONNECTION_DOWN =
-  "Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.";
+  "Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.";
 
 const CHANNEL = (isActive: boolean) => ({
   channel_id: "1", local_sats: 150_000, remote_sats: 840_000, capacity_sats: 1_000_000, is_active: isActive,

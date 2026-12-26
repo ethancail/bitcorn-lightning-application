@@ -202,6 +202,10 @@ export default function MemberDashboard() {
   // hard-coded one; null until the pending check has answered once.
   const hubPk = stats?.hub_pubkey ?? HUB_PUBKEY;
   const pendingTreasuryChannel = pendingChannels?.some((p) => p.peer_pubkey === hubPk && p.status === "opening") ?? null;
+  // The connection's tile and Your Node fill the grid's first row, so Costs,
+  // the third, takes a whole row. With no connection tile it pairs with Your
+  // Node (the Connect card has its own row).
+  const costsAlone = hasChannel || (noChannel && pendingTreasuryChannel === true);
   const balStatus = freshnessStatus(balFresh, balances != null);
 
   // SH9: the DECLARED role, which the API returns whether or not the
@@ -236,13 +240,16 @@ export default function MemberDashboard() {
   // "Room to receive" is room_to_receive_sats for every role that shows it,
   // the unknown role included, so the label means one thing (R33 finding 6).
   // The unknown role's balance stays the local balance.
-  // Pinned by MemberDashboard.topRegion.test.tsx (D2.2).
+  // MemberDashboard.headline.test.tsx holds these figures.
   // Drive-mode P3: a member's Total counts the balance in inactive channels
   // too — it is still theirs. total_sats is active-only (the treasury
   // dashboard reads it), so the member page adds lightning_inactive_sats.
   const memberTotal = balances ? balances.total_sats + (balances.lightning_inactive_sats ?? 0) : null;
-  const hl1Label = isMerchant ? "Available to send" : isFarmer ? "In your connection" : "Your balance";
-  const hl1Sats = ch ? (isMerchant ? ch.room_to_send_sats : ch.local_sats) : null;
+  // While the connection is down nothing can be sent, so a merchant's first
+  // number is the farmer's: what is in their connection.
+  const canSend = isMerchant && ch?.is_active !== false;
+  const hl1Label = canSend ? "Available to send" : isMerchant || isFarmer ? "In your connection" : "Your balance";
+  const hl1Sats = ch ? (canSend ? ch.room_to_send_sats : ch.local_sats) : null;
   const hl2Label = isMerchant ? "Total" : "Room to receive";
   const hl2Sats = isMerchant
     ? memberTotal
@@ -383,7 +390,7 @@ export default function MemberDashboard() {
       <div className="dash-header">
         <h1>My Dashboard</h1>
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
-          Your connection to the Bitcorn Lightning hub
+          Your connection to the BitCorn Lightning hub
         </p>
         {/* drive-mode P2 item 8: state "none" is the no-price alert below the
             chart, not this line; "Price as of" (stale) stays here. */}
@@ -481,7 +488,7 @@ export default function MemberDashboard() {
             <span className="alert-icon" aria-hidden>⚠</span>
             <div className="alert-body">
               <div className="alert-msg">
-                Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
+                Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
               <button className="btn btn-outline alert-action" onClick={() => void loadStats()}>
                 Check again
@@ -696,7 +703,7 @@ export default function MemberDashboard() {
                         Loop In available, so no Loop In alert is beside it). */}
                     <div className="caption">
                       {rec?.suggestedAmountSats
-                        ? `Bitcorn recommends ${rec.suggestedAmountSats.toLocaleString()} sats — pre-filled for you.`
+                        ? `BitCorn recommends ${rec.suggestedAmountSats.toLocaleString()} sats — pre-filled for you.`
                         : "Add funds from your Bitcoin balance to keep paying."}
                     </div>
                   </div>
@@ -823,7 +830,7 @@ export default function MemberDashboard() {
           if (!isFarmer || costs.topup_fees_sat > 0) rows.push(["Top Up fees", costs.topup_fees_sat]);
           const dollars = toUsd(costs.total_sat);
           return (
-            <div className="panel fade-in">
+            <div className={`panel fade-in${costsAlone ? " span-all" : ""}`}>
               <div className="panel-header">
                 <span className="panel-title"><span className="icon">≡</span>Costs, last 30 days</span>
               </div>

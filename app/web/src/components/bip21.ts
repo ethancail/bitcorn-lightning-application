@@ -2,10 +2,9 @@
 // unit-tested and shared by the pay-from-node modal's "I have BTC
 // elsewhere" path.
 //
-// Casing matters: BIP-21 query keys are case-sensitive. The deposit-QR
-// component uppercases its input for QR alphanumeric-mode efficiency,
-// which would turn `?amount=` into `?AMOUNT=` and break wallet parsers.
-// Anchors must use THIS lowercase output directly, never the QR string.
+// Casing matters: BIP-21 query keys are case-sensitive, so `?AMOUNT=` can
+// lose the amount in a wallet. Links and QR codes both use THIS output as it
+// is; never upper-case it to make a smaller QR.
 //
 // The amount is rendered with 8 decimals: `bitcoin:<addr>?amount=0.00050000`
 // — equivalent to 0.0005 BTC per BIP-21, but fixed-precision so it reads

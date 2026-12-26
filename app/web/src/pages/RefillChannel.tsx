@@ -388,8 +388,16 @@ export default function RefillChannel() {
       setError(minR == null ? "Top Up limits are unavailable — try again shortly" : `Minimum top up is ${minR.toLocaleString()} sats`);
       return;
     }
-    if (maxRefill != null && amount > maxRefill) {
-      setError("Amount exceeds available on-chain balance");
+    // available_now_sats is the least of three limits, so the refusal names the
+    // one this amount passes. The room to receive is overCapacity's line, which
+    // disables the button.
+    if (limits && availableNow != null && amount > availableNow) {
+      const { max_sats, daily_remaining_sats } = limits.loop_in;
+      setError(
+        amount > max_sats ? `Maximum top up is ${max_sats.toLocaleString()} sats`
+          : amount > daily_remaining_sats ? `The daily limit allows ${daily_remaining_sats.toLocaleString()} sats more right now. It frees up over the next 24 hours.`
+          : "Amount exceeds available on-chain balance",
+      );
       return;
     }
     setStage("quoting");
@@ -570,7 +578,7 @@ export default function RefillChannel() {
                     fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6,
                     fontStyle: "italic",
                   }}>
-                    Bitcorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
+                    BitCorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
                   </p>
                 )}
               </div>
@@ -661,7 +669,7 @@ export default function RefillChannel() {
                 after-line — only P2's connection-down sentence. */}
             {connectionDown && (
               <div data-testid="topup-connection-down" style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 4 }}>
-                Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
+                Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
             )}
 
@@ -687,7 +695,8 @@ export default function RefillChannel() {
                       : `${(preset / 1_000).toFixed(0)}k`}
                   </button>
                 ))}
-                {maxRefill != null && maxRefill > 0 && (
+                {/* As "Most you can add": under the minimum there is no most. */}
+                {maxRefill != null && minR != null && maxRefill >= minR && (
                   <button
                     className={`btn ${amount === maxRefill ? "btn-primary" : "btn-outline"}`}
                     style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto", fontWeight: 600 }}
@@ -774,7 +783,7 @@ export default function RefillChannel() {
               className="btn btn-primary"
               style={{ width: "100%" }}
               onClick={handleGetQuote}
-              disabled={stage === "quoting" || connectionDown || insufficientOnchain || minR == null || amount < minR}
+              disabled={stage === "quoting" || connectionDown || insufficientOnchain || overCapacity || minR == null || amount < minR}
             >
               {stage === "quoting" ? "Getting quote..." : "Get Quote"}
             </button>

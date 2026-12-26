@@ -25,7 +25,7 @@ import path from "path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // index.ts transitively imports ./db, which opens SQLite at its own module
-// scope. Point it at a scratch dir, same as index.boot.test.ts.
+// scope. Point it at a scratch dir.
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-probe-route-db-"));
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 process.env.DB_DIR = TMP_DB;

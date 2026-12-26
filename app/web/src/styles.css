@@ -1387,6 +1387,8 @@ input[type="number"] {
   backdrop-filter: blur(2px);
 }
 
+/* Capped at the window and scrolling, so a short window can still reach the
+   buttons. ActionConfirmModal's card, below, scrolls only its middle. */
 .dialog-card {
   background: var(--bg-1);
   border: 1px solid var(--border-hi);
@@ -1394,6 +1396,9 @@ input[type="number"] {
   padding: 28px;
   max-width: 400px;
   width: 90%;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }
 
 /* ActionConfirmModal's card (ruling ll): capped at the viewport, with only the
@@ -1622,6 +1627,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 
 /* ─── Mobile hamburger button ─────────────────────────────────── */
 .hamburger-btn {
+  position: relative;
   display: none;
   align-items: center;
   justify-content: center;
@@ -1637,6 +1643,19 @@ div:has(> .action-confirm-input) + .dialog-actions {
   transition: background 0.15s;
 }
 .hamburger-btn:hover { background: var(--bg-2); }
+/* A sidebar badge is showing behind the closed menu; its colours. */
+.hamburger-mark {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--amber);
+}
+.hamburger-mark-blue { background: var(--blue); }
+.hamburger-mark-orange { background: var(--orange); }
+.hamburger-mark-red { background: var(--red); }
 
 /* ─── Mobile sidebar overlay ──────────────────────────────────── */
 .sidebar-overlay {
@@ -2934,9 +2953,10 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sub-held > * { grid-area: 1 / 1; }
 .sub-held-ruler { visibility: hidden; }
 .sub-held-ruler::before { content: attr(data-text); }
-/* One height for the panel's button, the outline .sub-btn (paid up) and the
-   primary .btn (due, not active) alike, and the skeleton's bar for it. */
-.membership-button { height: 2.1875rem; }
+/* One height and text size for the panel's button, the outline .sub-btn (paid
+   up) and the primary .btn (due, not active) alike, and the skeleton's bar for
+   it. The size is .sub-btn's, which the panel's other buttons use. */
+.membership-button { height: 2.1875rem; font-size: 1rem; }
 /* The rate's held line: a faint bar, read as loading. */
 .membership-amount-hold .sub-skeleton-bar { opacity: 0.6; }
 /* An error panel holding the skeleton's height: its message, button and
@@ -3999,8 +4019,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
    The three dashboards (Dashboard.tsx, MemberDashboard.tsx) are one column
    of sections: notices, the page header, H2's headline numbers, the Bitcoin
    price chart IMMEDIATELY beneath them (CHART), then the detail grid. Sizes
-   that vary with density read --d-* tokens from the DENSITY block below.
-   dashLayout.test.ts pins these rules. */
+   that vary with density read --d-* tokens from the DENSITY block below. */
 .dash {
   display: flex;
   flex-direction: column;
@@ -4388,10 +4407,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .at-section + .at-section { border-top: 1px solid var(--border); }
 
 .at-status-line { display: flex; align-items: center; gap: 10px; font-size: 1rem; font-weight: 600; }
-.at-dot {
-  width: 10px; height: 10px; flex-shrink: 0; border-radius: var(--radius-full);
-  background: transparent; box-shadow: inset 0 0 0 2px var(--text-3);
-}
+.at-status-line + .at-lede { margin-top: 8px; }
+/* Solid: a hollow circle reads as an unchecked radio button. */
+.at-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: var(--radius-full); background: var(--text-3); }
 
 .at-q { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .at-q h2 { font-size: 1.0625rem; }

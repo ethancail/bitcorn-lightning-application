@@ -152,8 +152,7 @@ export function certExpiryLevel(
  * operator". On a member node the farmer IS the node operator, so that phrasing
  * routes them back to themselves. Same rule as
  * app/web/src/components/actionConfirm/confirmAction.ts:96 and
- * app/api/src/stablecoin/secureContext.ts:53, and it is pinned by a test in the
- * same shape as confirmMachine.test.ts:153-154.
+ * app/api/src/stablecoin/secureContext.ts:53. No test holds it.
  *
  * The remediation named here is the one a farmer can actually perform on their
  * own node: restart the Lightning app so LND issues a fresh certificate,
@@ -182,12 +181,12 @@ export function certExpiryMessage(inspection: CertInspection): string | null {
     const days = Math.abs(inspection.daysRemaining);
     // drive-mode P2 item 9 (R6(c)): the plain-sentence pass changes the
     // sentences BEFORE the restart step only; the step itself stays verbatim
-    // and whole (certExpiry.p2.test.ts).
+    // and whole.
     return (
       `Your Lightning app's security certificate expired on ${on} (${days} day${days === 1 ? "" : "s"} ago). ` +
       `Until a new one is issued, your channel figures won't update and ` +
-      `payments sent from Bitcorn won't go through. ` +
-      `Restart the Lightning app to regenerate it, then restart Bitcorn. ` +
+      `payments sent from BitCorn won't go through. ` +
+      `Restart the Lightning app to regenerate it, then restart BitCorn. ` +
       `The second restart is what gets Loop working again — it doesn't pick up ` +
       `the new certificate on its own.`
     );
@@ -196,8 +195,8 @@ export function certExpiryMessage(inspection: CertInspection): string | null {
     `Your Lightning app's security certificate expires on ${on} ` +
     `(${inspection.daysRemaining} day${inspection.daysRemaining === 1 ? "" : "s"} away). ` +
     `Once it lapses, your channel figures will stop updating and payments sent ` +
-    `from Bitcorn won't go through. The fix at that point: restart the Lightning ` +
-    `app so LND issues a new certificate, then restart Bitcorn. The second ` +
+    `from BitCorn won't go through. The fix at that point: restart the Lightning ` +
+    `app so LND issues a new certificate, then restart BitCorn. The second ` +
     `restart is what gets Loop working again — it doesn't pick up the new ` +
     `certificate on its own.`
   );

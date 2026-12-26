@@ -31,8 +31,8 @@
  * this state on every restart.
  * The two terms-failed sentences are the ones the engine already ships
  * (recommendationEngine.ts), unchanged by D2's own ruling.
- * No daemon internals and no transport vocabulary in any case; pinned by
- * loopAlert.test.ts.
+ * No daemon internals and no transport vocabulary in any case. No test holds
+ * the wording.
  */
 
 import type { LoopAvailability } from "./loopAvailability";
@@ -68,7 +68,7 @@ export function loopAlertFor(loop: LoopAvailability, direction: LoopDirection): 
       return {
         text:
           `Loop is still setting up on this node, so ${PAGE[direction]} isn't available yet. ` +
-          `If this lasts more than 10 minutes, restart Bitcorn.`,
+          `If this lasts more than 10 minutes, restart BitCorn.`,
         action: { label: "Check again" },
       };
     }

@@ -178,9 +178,9 @@ export function grpcStatusCode(err: unknown): number | null {
 /** The app's own pre-flight failures (getLndClient in lnd.ts). Checked FIRST. */
 const APP_OWN_RE = /LND files not available|Failed to initialize LND client/i;
 
-/** Transport-level failure signatures. */
+/** Transport-level failure signatures, and LND answering (gRPC 2) that it is still starting. */
 const CONNECTIVITY_RE =
-  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|FailedToConnect|No connection established|\b14 UNAVAILABLE\b|UNAVAILABLE/i;
+  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|FailedToConnect|No connection established|\b14 UNAVAILABLE\b|UNAVAILABLE|in the process of starting up/i;
 
 /** Authenticated-but-refused. Checked BEFORE the auth rules: more specific. */
 const PERMISSION_RE = /permission denied|not authorized to access|PermissionDenied/i;

@@ -1,6 +1,6 @@
 // guards: logic
 // catches: a release reported before its 2-hour hold ends, or the manifest's version line misread
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
   APP_MANIFEST_URL,
   APP_RELEASE_CHECKED_KV_KEY,
@@ -41,7 +41,7 @@ function envWith(kv: ReturnType<typeof mockKV>): Env {
 }
 
 const T0 = Date.UTC(2026, 11, 21, 15, 0, 0);
-let fetchSpy: ReturnType<typeof vi.spyOn>;
+let fetchSpy: MockInstance<typeof fetch>;
 
 beforeEach(() => {
   fetchSpy = vi.spyOn(globalThis, "fetch");

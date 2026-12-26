@@ -10,11 +10,11 @@
 // traffic (the Settings panel keeps its own richer 15s poll; this hook
 // is new code for the new surfaces only).
 //
-// Consumer model: per-consumer instantiation (MemberSidebar badge,
+// Consumer model: per-consumer instantiation (MemberShell's badges,
 // MemberDashboard banner), not a context provider — at most two cached
 // reads per 60s, matching the useAutoBuyBadge precedent. Member-shell
 // only: the treasury has no subscription row and cannot subscribe to
-// itself, so this must never be mounted in TreasurySidebar or any treasury
+// itself, so this must never be mounted in AppShell or any treasury
 // page (pages/Stablecoin.tsx has a treasury wrapper that skips it).
 //
 // Error handling is fail-silent: a failed poll retains the last
