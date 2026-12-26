@@ -89,10 +89,10 @@ export default function RailFeeRevenuePanel() {
 
         {view.kind === "first_sync" && (
           <div className="empty-state">
-            <div style={{ marginBottom: 4 }}>This node is still reading the settlement history for the first time.</div>
+            <div style={{ marginBottom: 4 }}>This node hasn&rsquo;t read all past settlements yet.</div>
             <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
               Read so far: up to block {view.readTo.toLocaleString()}. Fee revenue
-              appears here once all of it is read. A restart doesn&rsquo;t start it over.
+              appears here once the rest is read. A restart doesn&rsquo;t start it over.
             </div>
           </div>
         )}

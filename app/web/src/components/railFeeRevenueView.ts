@@ -38,7 +38,8 @@ export type RailFeeView =
   | { kind: "loading" }
   /** Indexing has never run here. A STATUS, not a failure — render no figure. */
   | { kind: "never_synced" }
-  /** The first sync has read up to this block and isn't done. Also a status, and
+  /** The first sync, or the first since the router or network was moved, has read
+   *  up to this block and isn't done, or has stopped there. Also a status, and
    *  also no figure: what was counted so far is only a part. */
   | { kind: "first_sync"; readTo: number }
   /** Cursor fresh: the numbers are current and may be stated as fact. */
@@ -84,7 +85,7 @@ export function deriveRailFeeView(
   const { staleness_label, last_success_at, last_synced_block_number } = data.freshness;
   if (staleness_label === "never_synced" || last_success_at <= 0) {
     // The API keeps its place chunk by chunk, so a block without a success is a
-    // first sync under way (base/store.ts recordSyncProgress).
+    // first sync that isn't done (base/store.ts recordSyncProgress).
     return last_synced_block_number > 0
       ? { kind: "first_sync", readTo: last_synced_block_number }
       : { kind: "never_synced" };

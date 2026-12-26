@@ -26,15 +26,17 @@ export default function StaleBanner({
   if (!cursor) return null;
   if (cursor.staleness_label === "fresh") return null;
 
-  // A block and no success yet: the node is in its first sync (docs/API.md).
+  // A block and no success yet: only a part of the past is read (docs/API.md). The
+  // sentence has to be true whether the node is reading now or the Worker has stopped
+  // answering, the first time ever or anew for another router or network. Without a
+  // linked wallet the node reads nothing, so then the page gives this no cursor.
   // `stablecoin-unread` keeps the list from calling itself empty (styles.css).
   if (cursor.staleness_label === "never_synced" && cursor.last_synced_block_number > 0) {
     return (
       <div className="sub-alert sub-alert-dashed stablecoin-banner stablecoin-unread" role="status">
         <span className="sub-alert-icon" aria-hidden>◌</span>
         <div className="sub-alert-body">
-          Your node is reading past settlements for the first time. That can take 10 minutes or
-          more. Until it's done, some may be missing here.
+          Your node hasn't read all past settlements yet. Some may be missing here.
         </div>
       </div>
     );

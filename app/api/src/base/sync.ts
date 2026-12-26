@@ -443,7 +443,7 @@ export async function runOneTick(
             eventResult.chunksAttempted > 1 &&
             Date.now() - started_at > DEFAULT_TICK_INTERVAL_MS;
         // And a first sync isn't done before that run. Stamped now, with the time it
-        // began, the page would go from "reading for the first time" to "reconnecting".
+        // began, the page would go from "hasn't read all past settlements" to "reconnecting".
         const firstSyncNotDone = runAgain && getSyncCursor().lastSuccessAt === 0;
         if (eventResult.upToDate && !firstSyncNotDone) {
             // Also when there was nothing to fetch. The block is there already:
