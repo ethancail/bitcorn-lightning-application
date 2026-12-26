@@ -671,7 +671,9 @@ async function readAgain(
     let from = nextToReadAgain(routerDeployBlock);
     if (chainTip == null || source == null || from == null) return out;
 
-    const to = Math.min(oldBlock(chainTip), getSyncPlace().readTo);
+    // Not past the newest block this run was told about, less the usual depth: a provider
+    // that has fallen back leaves out what it doesn't have, however old the block is.
+    const to = Math.min(oldBlock(chainTip), getSyncPlace().readTo, chainTip - ENV.baseConfirmationDepth);
     // Every turn moves on or returns: a place that can't move costs one call a tick.
     while (from <= to && out.chunksAttempted < AGAIN_PER_TICK) {
         const chunkTo = Math.min(from + MAX_EVENT_RANGE - 1, to);

@@ -176,6 +176,28 @@ it("one that only the answer lacked is found by asking again, and its mark goes"
     expect(getSyncPlace().completeTo).toBeGreaterThan(block);
 });
 
+// Catches: a promise, or a payment called missing, for blocks that the Base node which
+// answers doesn't have: an hour behind, it leaves out what it hasn't seen.
+it("while Base's provider has fallen back behind a block, that block isn't promised and its payment isn't called missing", async () => {
+    updated();
+    await minutes(1);
+    const block = chain.tip + 200;
+    chain.logs = [payment(1, block, 4), payment(2, block, 5)];
+    answer = (logs) => logs.filter((l) => l.tx_hash !== hash(1)); // the first reading misses 1
+    await minutes(25);
+
+    chain.tip = block - 12_000;
+    answer = (logs) => logs.filter((l) => l.block_number <= chain.tip);
+    await minutes(38);
+    expect(chain.tip).toBeLessThan(block);
+    expect(rows()).toMatchObject([{ n: 2, missing: false }]);
+    expect(getSyncPlace().completeTo).toBeLessThan(block);
+
+    answer = null;
+    await minutes(40);
+    expect(rows()).toMatchObject([{ n: 1, missing: false }, { n: 2, missing: false }]);
+});
+
 // Catches: the payments of another network, or of a new router, skipped for good
 // because the old one's place was kept.
 it.each([
