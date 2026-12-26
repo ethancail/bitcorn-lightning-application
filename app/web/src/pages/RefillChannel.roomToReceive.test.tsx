@@ -92,9 +92,16 @@ async function mountWith(roomToReceive: number) {
 const WARNING = "That's more than your connection can take right now. Try a smaller amount.";
 
 describe("P3 — Top Up's 'can take' check reads room to receive", () => {
-  it("amount (the 100,000 default) above room to receive (60,000) warns, though local + amount is well under capacity", async () => {
-    await mountWith(60_000);
+  it("amount (the 250,000 default) above room to receive (150,000) warns, though local + amount is well under capacity", async () => {
+    await mountWith(150_000);
     expect(text()).toContain(WARNING);
+  });
+
+  // Catches: advice to try an amount the page refuses.
+  it("room (60,000) under the minimum (100,000): it says so, and suggests no smaller amount", async () => {
+    await mountWith(60_000);
+    expect(text()).toMatch(/room for 60,000 sats/);
+    expect(text()).not.toMatch(/smaller amount/);
   });
 
   it("amount within room to receive: no warning", async () => {

@@ -781,7 +781,9 @@ export default function RefillChannel() {
 
             {overCapacity && (
               <div className="alert warning" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
-                That's more than your connection can take right now. Try a smaller amount.
+                {minR != null && channelRemote! < minR
+                  ? `Your connection has room for ${channelRemote!.toLocaleString()} sats right now. The least you can top up is ${minR.toLocaleString()} sats.`
+                  : "That's more than your connection can take right now. Try a smaller amount."}
               </div>
             )}
             </>)}
