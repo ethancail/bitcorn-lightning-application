@@ -54,7 +54,7 @@ const iAm = (pubkey: string) => db.prepare(
 ).run(pubkey);
 
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   iAm(MEMBER);
   ENV.baseChainId = 84532;
@@ -176,19 +176,37 @@ it("a 'no' closes only the last request for a payment; and the search starts at 
   expect(await asked()).toEqual([]);
 });
 
-it("a wrong 'sent' doesn't last: another transaction takes its place, and one the chain never shows is 'maybe' again", async () => {
+// Catches: a payment that went called doubtful, and so paid twice, because the node's own list is behind while its last run counts as good: it stopped partway,
+// took longer than ten minutes, or was told of no new block by a network's node that stands still.
+it("a wrong 'sent' doesn't last; a right one isn't doubted until the node has read the blocks of ten minutes later, by their own time", async () => {
   const start = Date.now();
   vi.useFakeTimers({ now: start, toFake: ["Date"] });
-  await ask(1);
+  /** When the network made the block the indexer stands at. null: its node doesn't say. */
+  let made: number | null = null;
+  const net = vi.fn(async (_url: unknown, init: { body: string }) => {
+    const { id, method } = JSON.parse(init.body);
+    expect(method).toBe("eth_getBlockByNumber");
+    return Response.json(made === null ? { jsonrpc: "2.0", id, error: { code: -32000, message: "no" } }
+      : { jsonrpc: "2.0", id, result: { number: "0x5", timestamp: `0x${Math.floor(made / 1000).toString(16)}`, transactions: [] } });
+  });
+  vi.stubGlobal("fetch", net);
+  await ask(1, "first");
   await ended(ref(1), "sent", ref(666));
   await ended(ref(1), "sent", ref(77));
   const one = async () => (await call("GET", "/api/stablecoin/payments/asked")).body.payments.map((p: any) => [p.state, p.tx_hash]);
   expect(await one()).toEqual([["sent", ref(77)]]);
-  // The indexer isn't past it yet, however late it is; then it is, and has seen nothing.
+  expect(net).not.toHaveBeenCalled(); // an ordinary payment asks the network nothing
   vi.setSystemTime(start + 3_600_000);
-  recordSyncSuccess(5, start + 5 * 60_000);
-  expect(await one()).toEqual([["sent", ref(77)]]);
-  recordSyncSuccess(6, start + 11 * 60_000);
+  for (const [block, at] of [[5, null], [6, start - 60_000], [7, start + 9 * 60_000]] as const) {
+    recordSyncSuccess(block, start + 3_600_000);
+    made = at;
+    expect(await one()).toEqual([["sent", ref(77)]]);
+    for (const say of [["dismissed"], ["not_sent", undefined, "first"]] as const) await ended(ref(1), say[0], ...say.slice(1) as [undefined, string]);
+    expect(await one()).toEqual([["sent", ref(77)]]);
+  }
+  expect(net).toHaveBeenCalledTimes(3); // once for each place the indexer stood at
+  recordSyncSuccess(8, start + 3_600_000);
+  made = start + 11 * 60_000;
   expect(await one()).toEqual([["maybe", null]]);
   await ended(ref(1), "dismissed");
   expect(await one()).toEqual([]);

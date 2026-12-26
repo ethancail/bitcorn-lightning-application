@@ -14,12 +14,13 @@
 // caller never picks that wallet. wallet/SECURITY.md says what a stolen ticket does.
 
 import type { IncomingMessage, ServerResponse } from "http";
-import { size, type Hex } from "viem";
+import { createPublicClient, http, size, type Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
-import { listActiveBaseWallets } from "../base/store";
+import { getSyncCursor, listActiveBaseWallets } from "../base/store";
 import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
+import { resolveSiweChain, siweRpcUrl } from "./siwe";
 import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse } from "./types";
 
 type Row = {
@@ -45,8 +46,44 @@ const BELIEVED_MS = 10 * 60_000;
 
 /** The indexer has this payment: that settles it, whoever says what. */
 const SETTLED = "EXISTS (SELECT 1 FROM base_settlement_event e WHERE e.trade_ref = p.trade_ref AND e.sender_address = p.wallet_address)";
-/** Nobody knows how it ended: nobody has said, or somebody said "sent" and the chain doesn't have it. */
-const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < (SELECT last_success_at FROM base_sync_cursor WHERE id = 1) - ${BELIEVED_MS}))`;
+/**
+ * Nobody knows how it ended: nobody has said, or somebody said "sent" and the chain doesn't have it. The second takes both of these being ten minutes past the
+ * "sent": the indexer's last good run, by this node's clock, and @readTo (readUpTo, below), by the network's.
+ */
+const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < MIN((SELECT last_success_at FROM base_sync_cursor WHERE id = 1), @readTo) - ${BELIEVED_MS}))`;
+
+/** The newest block that the indexer has read and whose time we know, in ms. `tried`: the last one whose time was asked for. */
+let known = { chain: 0, block: 0, at: 0, tried: 0 };
+/** One plain read, and the page waits for it. */
+const BLOCK_TIMEOUT_MS = 4_000;
+/**
+ * Up to when the indexer has read the chain, by the time of the block it stands at. Its last run having been good doesn't say so: a run can stop partway or
+ * take many minutes, and the network's node that it asks can stand still. The Worker gives no block times, so this node asks the network itself, where it
+ * also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
+ *
+ * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, and once for each block the indexer stands at: about once a minute. No answer:
+ * the time known before, or 0. A "sent" is then believed for longer, and nothing can call that payment unsent.
+ */
+async function readUpTo(): Promise<number> {
+    const block = getSyncCursor().lastSyncedBlockNumber;
+    // Another network, or the indexer was put back.
+    if (known.chain !== ENV.baseChainId || known.block > block) known = { chain: ENV.baseChainId, block: 0, at: 0, tried: 0 };
+    const chain = resolveSiweChain(ENV.baseChainId);
+    if (!chain || !block || known.tried === block) return known.at;
+    const unsettled = db.prepare(`SELECT 1 FROM stablecoin_payment p WHERE p.state = 'sent' AND p.chain_id = ? AND p.told_at < ? AND p.told_at >= ? AND NOT ${SETTLED} LIMIT 1`)
+        .get(ENV.baseChainId, Date.now() - BELIEVED_MS, known.at - BELIEVED_MS);
+    if (!unsettled) return known.at;
+    known.tried = block;
+    try {
+        const network = createPublicClient({ chain, transport: http(siweRpcUrl(chain, ENV.baseRpcUrl), { retryCount: 0, timeout: BLOCK_TIMEOUT_MS }) });
+        const { timestamp } = await network.getBlock({ blockNumber: BigInt(block) });
+        if (known.tried === block) Object.assign(known, { block, at: Number(timestamp) * 1000 });
+    } catch {
+        // Not its words: they can name the address, which can hold a key.
+        console.warn(`[bitcorn-wallet] the network didn't say when block ${block} was made, so a payment that was said to be sent stays "sent"`);
+    }
+    return known.at;
+}
 
 /** Base's main network, the only one Coinbase sells on. */
 export const BASE_MAINNET = 8453;
@@ -203,7 +240,7 @@ export function handlePaymentNote(body: PaymentRequest | null, res: ServerRespon
 }
 
 // POST /api/stablecoin/payments/ended: how a payment that may have left turned out.
-export function handlePaymentEnded(body: Partial<Record<"trade_ref" | "state" | "tx_hash" | "attempt", unknown>> | null, res: ServerResponse): void {
+export async function handlePaymentEnded(body: Partial<Record<"trade_ref" | "state" | "tx_hash" | "attempt", unknown>> | null, res: ServerResponse): Promise<void> {
     if (!bitcornWalletUrl()) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
     const { trade_ref, state, tx_hash, attempt } = body ?? {};
     const known = state === "sent" ? isHash(tx_hash) : tx_hash === undefined && (state === "dismissed" || (state === "not_sent" && isAttempt(attempt)));
@@ -216,8 +253,9 @@ export function handlePaymentEnded(body: Partial<Record<"trade_ref" | "state" | 
         not_sent: `p.attempt = @attempt AND ${OPEN}`,
         dismissed: OPEN,
     }[state as PaymentEnded["state"]];
+    const readTo = state === "sent" ? {} : { readTo: await readUpTo() };
     db.prepare(`UPDATE stablecoin_payment AS p SET state = @state, tx_hash = @tx, told_at = @now WHERE p.trade_ref = @trade_ref AND ${may}`)
-        .run({ trade_ref, state, tx: state === "sent" ? tx_hash : null, now: Date.now(), ...(state === "not_sent" ? { attempt } : {}) });
+        .run({ trade_ref, state, tx: state === "sent" ? tx_hash : null, now: Date.now(), ...readTo, ...(state === "not_sent" ? { attempt } : {}) });
     res.writeHead(204);
     res.end();
 }
@@ -225,13 +263,13 @@ export function handlePaymentEnded(body: Partial<Record<"trade_ref" | "state" | 
 // GET /api/stablecoin/payments/asked: payments that left, or may have, and that the
 // indexer hasn't seen yet. Every browser gets the same list. One that may have left is
 // in it whichever wallet it was asked of: linking another doesn't settle it.
-export function handleAskedPayments(_req: IncomingMessage, res: ServerResponse): void {
+export async function handleAskedPayments(_req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!bitcornWalletUrl()) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
     const rows = db.prepare(
         `SELECT p.*, ${OPEN} AS open FROM stablecoin_payment p
-         WHERE p.state IN ('maybe', 'sent') AND p.chain_id = ? AND (p.wallet_address = ? OR ${OPEN}) AND NOT ${SETTLED}
+         WHERE p.state IN ('maybe', 'sent') AND p.chain_id = @chain AND (p.wallet_address = @wallet OR ${OPEN}) AND NOT ${SETTLED}
          ORDER BY p.asked_at DESC LIMIT 100`,
-    ).all(ENV.baseChainId, linkedWallet() ?? "") as (Row & { open: 0 | 1 })[];
+    ).all({ chain: ENV.baseChainId, wallet: linkedWallet() ?? "", readTo: await readUpTo() }) as (Row & { open: 0 | 1 })[];
     const payments = rows.map((r): AskedPayment => ({
         trade_ref: r.trade_ref, wallet_address: r.wallet_address, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,
         asked_at: r.asked_at, state: r.open ? "maybe" : "sent", tx_hash: r.open ? null : r.tx_hash,
