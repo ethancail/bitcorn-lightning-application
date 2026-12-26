@@ -2,7 +2,7 @@
 
 The window at `wallet.bitcornlightning.com` where a member makes a wallet, links it, pays, sends their money out and gets
 back in, and the small server behind it. Test network only until Ethan turns on `MAINNET_ON` in `src/config.ts`.
-**The main network also needs `RPC_URL`**, a secret of the server's: a Base node that answers searches. The public one there refuses them, and then no payment is ever confirmed (SECURITY.md, "The mainnet switch").
+**What must be true before that is one list:** SECURITY.md, "The mainnet switch". First on it is `RPC_URL`, a secret of the server's: a Base node that answers searches. The public one there refuses them, and then no payment is ever confirmed.
 
 **What it trusts and what could go wrong: [SECURITY.md](SECURITY.md).** Every sentence a member reads: `src/words.ts`.
 What BitCorn pays for in a day: `server/limits.ts`.

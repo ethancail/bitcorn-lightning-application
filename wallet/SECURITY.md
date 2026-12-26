@@ -1,9 +1,9 @@
 # Security of the BitCorn wallet
 
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
-what doesn't. File names are where to look. Written 2026-12-22; corrected eight times by 2026-12-26, after independent reviews by AI agents.
-They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money, and in the fixes for those twelve, one about money, and in the fixes for those three, one about money; and each time sentences here that were wrong.
-**What was changed after the eighth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
+what doesn't. File names are where to look. Written 2026-12-22; corrected nine times by 2026-12-26, after independent reviews by AI agents.
+They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money, and in the fixes for those twelve, one about money, and in the fixes for those three, one about money, and in the fix for that one and what came with it, eight, one of them about money; and each time sentences here that were wrong.
+**What was changed after the ninth review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -145,9 +145,7 @@ publishes, and the packages in the build.
 the page names the exact hash of its script); one runtime package, `viem`, at an exact version, with every package it brings pinned by hash;
 the same source always builds the same files, so what is served can be compared with what was reviewed (`npm run build` prints every hash).
 **What doesn't:** none of that helps once the page itself is replaced. A browser has no way to refuse a changed page.
-**Before launch, outside this code:** no name under `wallet.bitcornlightning.com`, ever (a wildcard DNS record counts as one); a hardware key on the Cloudflare and registrar accounts, a registrar lock, a CAA record for the
-domain, one person allowed to publish, and something outside Cloudflare that fetches the page every few minutes and raises an alarm when a
-hash changes.
+**What closes most of it is outside this code:** point 8 of the list under "The mainnet switch".
 
 ### Money brought over from MetaMask
 A member with USDC in MetaMask can move it into this wallet with one signature there, no ETH, and one approval here. MetaMask signs USDC's own signed transfer (`receiveWithAuthorization`), and this wallet collects it, as an operation that BitCorn pays for.
@@ -254,7 +252,7 @@ We are on the free plan (Ethan, December 2026). Its day, for **all** of the acco
 | **So many payments fit in a day** | **about 3,100** | **about 3,800** | **about 800** |
 
 Rows read run out first, because every place that is taken reads all the others. 800 a day is about 600 members with 40 payments a month each, 80 with 10 a day, or 20 with their whole 40. **The nodes come before that:** each one with a linked wallet asks the app's own Worker four things a minute (`app/api/src/base/sync.ts`), 5,760 requests a day, so if that Worker is on the same account the requests are gone at 17 such members, whatever they pay.
-**And no sum holds against a stranger:** every request to our address counts, also for the page itself, so one computer can use up the day in minutes. That is why the main network takes the paid plan ($5 a month), which has no end of the day.
+**And no sum holds against a stranger:** every request to our address counts, also for the page itself, so one computer can use up the day in minutes. That is why the main network takes the paid plan ($5 a month): what goes over is paid for, and nothing stops at the end of an allowance.
 
 **What a member sees on such a day.** Requests gone: Cloudflare's own error page (1027) in place of the wallet. Rows gone: objects that aren't running can't start, so the page opens and says "We couldn't reach the network. Nothing was sent.", and there are no tickets. A payment approved just as it runs out is "we don't know yet", also when it never left, until the wallet is opened on the next day. Nothing false is said, and nobody's money is held: it can be moved with the 12 words
 and other software, and with a passkey again after midnight UTC.
@@ -353,7 +351,7 @@ With two passkeys and no words, the member **does** depend on our address stayin
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
 4. **Our Base node's allowance can still be used up from many connections at once.** In an hour one connection has 5,000 plain reads (`/rpc`), and 1,000 questions to `/sponsor/status` of up to 3 calls; the blocks around it 3 and 10 times that; everybody together has no limit. A payment takes about 20 plain reads and a look at the wallet about 12, so six members behind one line can
-   each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. A Cloudflare rule should cap all of it, and the node's own account a day's cost.
+   each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. A Cloudflare rule should cap all of it, and the node's own account a day's cost: points 1 and 2 under "The mainnet switch".
 5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared when the next such thing is counted after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
 6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
@@ -362,14 +360,27 @@ With two passkeys and no words, the member **does** depend on our address stayin
 9. **A recovery takes the good ones off too.** Nobody can tell which passkey was lost, so a member with passkeys on three devices sets the others up again.
 10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device.
 11. **Money moved out, or brought in, is kept by the node page in its own browser** and not on the node, where any device on the farm's network could take a doubt away. Another browser, or this one once its data is cleared, doesn't show it. The balance comes from the network and is right everywhere.
-12. **Not tested:** a paid Base node, with its searches and its old blocks, a real sponsor with these operations, a real iPhone or Android phone, a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
+12. **Not tested:** points 1 to 5 under "The mainnet switch", a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader.
 
 ## The mainnet switch
 
 `MAINNET_ON` in `src/config.ts`, off. It is in the code and not a setting, so turning it on is a reviewed change to the published files.
-**Before it is turned on,** a wallet made on the test network must not be taken for one on the main network: with a second device, nobody could ever open it there. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
-**And `RPC_URL` has to be set, to a node that answers searches** (`eth_getLogs`, 200 blocks at a time) and knows the state of older blocks. Base's public node for the main network refuses every search (measured 2026-12-26: code -32011), and the server learns that a payment went from nothing else.
-Without it every payment there ends after 160 seconds with "we don't know if this went through", also when it went at once, and its place in the book is held at its highest cost all day. The test network's public node does answer them, so a test there doesn't show this.
+
+**What must be true before it is turned on.** This is the only list. Nothing in this repository shows that any of it is done.
+
+1. **The Base node.** `RPC_URL`, a secret that Ethan sets on the production server, leads to a node that answers searches (`eth_getLogs`, 200 blocks at a time) and still knows the state of blocks of a day ago. Coinbase's own is the plan; nobody has checked it for either. With a limit on what it may cost in a day.
+2. **Cloudflare's paid plan** ("Cloudflare's plan", above), and the server published once more after the change: what was published before keeps the free plan's 10 ms of computing for a request. With a rule at Cloudflare that caps the requests from one address, and an alert on the cost. Not a spending limit: that one stops everything, like the end of the free plan's day.
+3. **The real sponsor.** `SPONSOR_URL` for the main network. A wallet made, a payment, money moved out and a recovery, each once.
+4. **A real phone.** An iPhone in Safari and an Android phone: a wallet made, a payment, and getting back in with the 12 words.
+5. **The real MetaMask.** Money brought over once, on a computer.
+6. **The treasury's key.** `SUBSCRIPTION_PUBLIC_KEY`, the same as on the app's own Worker, or nobody gets a ticket.
+7. **The app's own Worker** reads the main network, from a provider that answers searches there too. The node's list of payments comes from it, and on the main network the page can't look for itself.
+8. **The address.** No name under `wallet.bitcornlightning.com`, ever (a wildcard DNS record counts as one); a hardware key on the Cloudflare and registrar accounts, a registrar lock, a CAA record for the domain, one person allowed to publish, and something outside Cloudflare that fetches the page every few minutes and raises an alarm when a hash changes.
+9. **A review** of what was changed after the ninth one, by somebody who didn't make the changes.
+
+Built already: a wallet made on the test network isn't taken for one on the main network, where with a second device nobody could ever open it. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
+
+**Without 1** every payment there ends after 160 seconds with "we don't know if this went through", also when it went at once, and its place in the book is held at its highest cost all day: Base's public node for the main network refuses every search (measured 2026-12-26: code -32011), and the server learns that a payment went from nothing else. The test network's public node does answer them, so a test there doesn't show this.
 The server says so in its own log, once a minute at most, when it is refused a search or finds the node on another network, with the node's code and never its address: look for `[record]`.
 While it is off the window opens no wallet on chain 8453, signs only for 84532 even if our server's answer names another network, and the server refuses a mainnet sponsor.
 
