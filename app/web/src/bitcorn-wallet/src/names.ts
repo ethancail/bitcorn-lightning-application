@@ -17,8 +17,25 @@ export function cleanName(typed: string): string | null {
 }
 const written = (typed: string) => typed.normalize("NFKC").replace(/[\u2018\u2019\u02bc\u0060\u00b4]/g, "'").replace(/[\u2010-\u2015]/g, "-").replace(/\s+/g, " ").trim();
 const noAccents = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "");
-/** Something in it reads as an address. After "ox" that takes four or more of an address's own characters (0-9, a-f) in a row, with a number among them. */
-export const likeAddress = (typed: string): boolean => /^0x|(?<!\d)0x[a-z0-9]|(?<![a-z0-9])ox(?=[a-f]*\d)[0-9a-f]{4}/i.test(noAccents(written(typed)));
+/** What an address is made of, and the letters that pass for a number in it: "Ox9OF7" has an O, "OxA1l2" an l. */
+const IN_ADDRESS = "0-9a-foil";
+/**
+ * Something in it reads as an address: "0x" and anything, or "ox" and three or more characters of one, a number among them. Signs between them don't
+ * help, and nor does a space before more of the same: "Ox90.F7", "Ox90F 7b3C". A number alone after "ox" is a name's: "Ox5 Ranch".
+ */
+export function likeAddress(typed: string): boolean {
+  const plain = noAccents(written(typed));
+  if (/^0x|(?<!\d)0x[a-z0-9]/i.test(plain)) return true;
+  return [...plain.matchAll(/(?<![a-z0-9])ox(?=\S)/gi)].some(({ index }) => {
+    const [first, ...more] = plain.slice(index + 2).split(" ").map((word) => word.replace(/[^a-z0-9]/gi, ""));
+    let run = new RegExp(`^[${IN_ADDRESS}]*`, "i").exec(first)![0];
+    if (run === first) for (const word of more) {
+      if (!new RegExp(`^(?=.*\\d)[${IN_ADDRESS}]+$`, "i").test(word)) break;
+      run += word;
+    }
+    return run.length >= 3 && /\d/.test(run);
+  });
+}
 /** Already as it is kept. */
 export const isName = (x: unknown): x is string => typeof x === "string" && cleanName(x) === x;
 

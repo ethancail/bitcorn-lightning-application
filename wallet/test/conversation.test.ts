@@ -55,9 +55,9 @@ test("ignores public pages, other windows, and anything not exactly a request", 
 test("a payment's name is plain letters, numbers and a few signs, or it is no request", () => {
   const { heard, opener, channel } = setup();
   const pay = (name: string, id: string) => channel.receive({ source: opener, origin: NODE, data: { v: VERSION, type: "pay", id, address: ONE, recipient: TWO, amount: "5", tradeRef: `0x${"01".repeat(32)}`, name } });
-  ["Dave's Elevator", "Müller & Sons #2", "Oxford Seed", "Ox5 Ranch", "OX4 Cattle", "Oxbow2 Farms", "Oxbow Farms 2", "10x20 Storage"].forEach((name, i) => pay(name, `ok${i}`));
-  ["", " Dave", "D\u0430ve", "Da\u200bve", "D\u0336ave", "\u202eevaD", "0x90F7 9bf6", "a".repeat(41), "Dave\nPaid", "$5", "Cedar Creek Seed 0x90F7...b906", "Ox90F7...b906", "Seed OxFaCe12"].forEach((name, i) => pay(name, `no${i}`));
-  assert.deepEqual(heard.map((r) => r.id), Array.from({ length: 8 }, (_, i) => `ok${i}`));
+  ["Dave's Elevator", "Müller & Sons #2", "Oxford Seed", "Ox5 Ranch", "OX4 Cattle", "Oxbow2 Farms", "Oxbow Farms 2", "Ox5 Beef", "Ox-Bow 40", "Oxfield Co 2", "10x20 Storage"].forEach((name, i) => pay(name, `ok${i}`));
+  ["", " Dave", "D\u0430ve", "Da\u200bve", "D\u0336ave", "\u202eevaD", "0x90F7 9bf6", "a".repeat(41), "Dave\nPaid", "$5", "Cedar Creek Seed 0x90F7...b906", "Ox90F7...b906", "Seed OxFaCe12", "Ox9OF7", "OxA1l2", "Ox90.F7", "Ox90F 7b3C"].forEach((name, i) => pay(name, `no${i}`));
+  assert.deepEqual(heard.map((r) => r.id), Array.from({ length: 11 }, (_, i) => `ok${i}`));
 });
 
 test("same tab: goes by the browser's word for who posted, and answers only there", () => {
