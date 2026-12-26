@@ -150,7 +150,9 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/stablecoin/amountTyped.ts` | `AMOUNT_TYPED`, the one constant that says whether the amount a member types is what they pay or what the other person gets, with both sums |
 | `app/web/src/stablecoin/useBlockTimes.ts` | When payments happened: each block's own time, read once and kept. Never worked out from a block's number: Base's blocks changed pace in 2026 |
 | `app/web/src/stablecoin/useBitcornSettle.ts` | The send form's other way to pay (`Sender` in `useSettle.ts`): the checks when the check screen opens, then the wallet, straight from the tap |
-| `app/web/src/stablecoin/tradeRef.ts` | A random reference for each payment, and finding a payment on the chain by it, from the first time it was asked for |
+| `app/web/src/stablecoin/tradeRef.ts` | A random reference for each payment, and finding a payment on the chain by it: from each time it was asked for until it can't leave any more, the newest first |
+| `app/web/src/stablecoin/sparing.ts` | What that search may ask of the network's public node: a pause between two questions, and so many an hour from one page |
+| `app/web/src/stablecoin/components/TakeOff.tsx` | "Remove from list" for a payment or a move nobody can settle, which says that it may still have gone, and the link to the wallet on BaseScan |
 | `app/web/src/bitcorn-wallet/` | A copy of the wallet's own client (`wallet/client`, `wallet/src`), held to it byte for byte by `copy.test.ts`. Never edit it here |
 | `app/web/src/stablecoin/usePayments.ts` | Settled payments from the node, plus the ones on their way from this browser (reconciled, and checked every 30 s for a revert) |
 | `app/web/src/stablecoin/payments.ts` | What the page works out from them: people this wallet has paid (only payments it sent), what is on its way, a new member's next step |
