@@ -79,10 +79,11 @@ export function nextStartStep(s: {
 /**
  * The node's list of payments that nobody has counted yet, as it is `now`. The node takes one that went off it the moment its own loop has counted it,
  * and this page reads the list of counted ones at another time. So one that went stays until that list has it: otherwise it is in neither for some
- * seconds, and its money looks as if it were still there. Another wallet's don't stay.
+ * seconds, and its money looks as if it were still there. Another wallet's don't stay. `counted`: those that list has had. It shows the newest only, so one
+ * that newer ones have pushed off it must not come back.
  */
-export function untilCounted(was: readonly AskedPayment[], now: readonly AskedPayment[], wallet: string | null): AskedPayment[] {
-  const gone = was.filter((p) => p.state === "sent" && p.tx_hash !== null && p.wallet_address === wallet?.toLowerCase() && !now.some((q) => q.trade_ref === p.trade_ref));
+export function untilCounted(was: readonly AskedPayment[], now: readonly AskedPayment[], wallet: string | null, counted: ReadonlySet<string> = new Set()): AskedPayment[] {
+  const gone = was.filter((p) => p.state === "sent" && p.tx_hash !== null && p.wallet_address === wallet?.toLowerCase() && !counted.has(p.trade_ref) && !now.some((q) => q.trade_ref === p.trade_ref));
   return [...now, ...gone];
 }
 

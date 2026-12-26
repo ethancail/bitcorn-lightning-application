@@ -54,6 +54,8 @@ function connect(url: string) {
   const notes = new Map<string, string>();
   /** When each payment was first asked for, as the node has it. */
   const since = new Map<string, number>();
+  /** Payments that the node's list of settled ones has had, since this page was loaded. */
+  const counted = new Set<string>();
   const searched: Searched = new Map();
   /** When each payment was last looked for, and how that went. */
   const looks = new Map<string, { at: number; is: Search; more: boolean }>();
@@ -166,7 +168,7 @@ function connect(url: string) {
     onSilence: trips.onSilence,
   });
   return {
-    now, find, isDue, isOver, lastAsked, since, end, found: trips.found,
+    now, find, isDue, isOver, lastAsked, since, counted, end, found: trips.found,
     searchOf: (tradeRef: string): Search => (isOver(tradeRef) ? "over" : looks.get(tradeRef)?.is === "can't" ? "can't" : "looking"),
     isTelling: (tradeRef: string) => telling.has(tradeRef),
     getState: () => state,
@@ -266,7 +268,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
       if (read < reads.current.shown) return; // a later one was quicker
       reads.current.shown = read;
       for (const p of payments) it.since.set(p.trade_ref, p.asked_at);
-      setAsked((was) => untilCounted(was, payments, address)); // `asked`, below, leaves out what the other list has by now
+      setAsked((was) => untilCounted(was, payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
     } catch {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
     }
@@ -274,6 +276,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [it, address]);
   const settledTx = new Map(rows.filter((r) => r.direction === "sent").map((r) => [r.trade_ref, r.tx_hash as Hex]));
+  for (const ref of settledTx.keys()) it?.counted.add(ref);
   const asked = list.filter((p) => !settledTx.has(p.trade_ref));
   /** What the node lists, but for what it is just being told the end of. */
   const listed = (tradeRef: string) => asked.some((p) => p.trade_ref === tradeRef) && !it?.isTelling(tradeRef);

@@ -74,4 +74,7 @@ it("a payment that went stays until it is among the counted ones; one that is in
   expect(refs(untilCounted(was, [asked("went", { state: "maybe" }), asked("new")], ME))).toEqual(["went", "new"]);
   expect(untilCounted(was, [asked("went", { state: "maybe" })], ME)[0].state).toBe("maybe");
   expect(untilCounted(was, [], null)).toEqual([]);
+  // Counted once, and pushed off the newest page of the counted ones since (review D, 3); unless the node itself lists it again.
+  expect(refs(untilCounted(was, [], ME, new Set(["went"])))).toEqual([]);
+  expect(refs(untilCounted(was, [asked("went")], ME, new Set(["went"])))).toEqual(["went"]);
 });
