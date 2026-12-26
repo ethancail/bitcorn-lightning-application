@@ -1327,7 +1327,9 @@ const flows: Record<string, () => Promise<void>> = {
 };
 const wanted = process.env.ONLY?.split(",") ?? Object.keys(flows);
 try {
-  await Promise.all(wanted.map((name) => flows[name]()));
+  await Promise.all(wanted.filter((name) => name !== "cleared").map((name) => flows[name]()));
+  // By itself: with more pages open at once the browser puts away those that "back" needs it to keep.
+  if (wanted.includes("cleared")) await flows.cleared();
 } finally {
   await browser.close();
   await crowded.close();
