@@ -220,7 +220,7 @@ Three layers:
 - **Worker = authenticated read-only RPC proxy**: public `/base/contract-info` plus allowlisted full-scope reads (`/base/contract-state`, `/base/balance`, `/base/events`). RPC URL and contract addresses are Worker secrets; no write methods are proxied.
 - **API = sync + identity**: a 60s sync loop ingests `Settled` events through the Worker (64-block confirmation depth, singleton cursor, idempotent `UNIQUE(tx_hash, log_index)` indexing), caches wallet balances + router governance state, and derives the staleness signals behind the UI banners. Wallet↔member binding uses SIWE (EIP-4361; single-use nonce; EOA and ERC-1271 smart-wallet verification). Trust model matches the subscription endpoints: local-node-pubkey identity + CORS, not bearer roles.
 
-**Deployment status: pre-mainnet.** The rail currently runs against Base Sepolia (testnet). SettlementRouter v1 is deployed and smoke-tested there; v2 (blast-radius caps) lives on a feature branch of `bitcorn-stablecoin-rail`, rehearsal-deployed on Sepolia — not merged to main and not on mainnet. Mainnet is gated on third-party audit + regulatory memos, plus repointing the testnet-pinned chain configuration (API `readChainId()`, frontend `VITE_BASE_CHAIN_ID`, Worker secrets).
+**Deployment status: live on Base mainnet** (chain 8453), with SettlementRouter v2 (blast-radius caps), deployed 2026-08-07. Every node gets the chain from `bitcorn-lightning-node/docker-compose.yml` (`BASE_CHAIN_ID`), and release builds of the web app need `VITE_BASE_CHAIN_ID` set. A local build of the web app, and an API run without `BASE_CHAIN_ID`, use Base Sepolia (testnet).
 
 ## Configuration
 
@@ -261,7 +261,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Corn-Bitcoin Price (Bushels/Bitcoin) — bushels per BTC, USDA monthly interpolated to daily
 - Corn Moving Averages
 
-**Stablecoin rail (pre-mainnet — Base Sepolia)**
+**Stablecoin rail (live on Base mainnet)**
 - USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, 60s event sync (see § Stablecoin Rail above)
 
 **Other**
