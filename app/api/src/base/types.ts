@@ -169,7 +169,7 @@ export interface SyncTickResult {
     events_already_indexed: number; // duplicates skipped by UNIQUE(tx_hash, log_index)
     decode_errors_count: number; // malformed logs surfaced by the Worker
     event_chunks_attempted: number; // number of /base/events calls in this tick, both readings
-    /** The run took so long that newer blocks are waiting: the loop starts the next one at once. */
+    /** The run's time was up before everything was read, and nothing failed: the loop starts the next one at once. */
     run_again?: boolean;
     /** Settlements the first reading had missed and the second one found. */
     found_by_second_reading: number;

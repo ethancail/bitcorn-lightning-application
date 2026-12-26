@@ -64,6 +64,11 @@ const MAX_EVENT_RANGE = 10_000;
 
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
 
+// How long a run goes on starting new searches. A first sync is thousands of them, minutes
+// to hours, and the balance, the fee and the pause are read at the start of a run: so it
+// stops here, and the next run goes on at once from the same place.
+const RUN_LIMIT_MS = 60_000;
+
 // ─── The second reading ───────────────────────────────────────────────────
 //
 // How old a block is when it is read again. By then the provider's nodes have
@@ -143,6 +148,7 @@ export async function runOneTick(
     getNodeRole: () => string | null,
 ): Promise<SyncTickResult> {
     const started_at = Date.now();
+    const stopAt = performance.now() + RUN_LIMIT_MS;
     const errors: SyncTickResult["errors"] = [];
 
     // Zero defaults for event-sync counters; used by all early-return paths.
@@ -410,7 +416,7 @@ export async function runOneTick(
         // whose Settled events are committed to base_settlement_event. Stricter
         // than v1 (which advanced cursor on any observed block); matches §7.4's
         // reorg-safe replay guarantee.
-        const eventResult = await syncSettledEvents(chainTip, routerDeployBlock, errors);
+        const eventResult = await syncSettledEvents(chainTip, routerDeployBlock, stopAt, errors);
 
         // ─── Step 6: cursor maintenance (migration 053 semantics) ───
         //
@@ -435,17 +441,7 @@ export async function runOneTick(
         // looked no further than that tip, however long it took.
         recordSyncAttempt(Date.now());
         const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
-        // A run that read several chunks and took over a minute, such as a first sync,
-        // leaves the minutes since it began unread. The loop runs again at once: that
-        // run has a chunk or two, so this can't go on and on.
-        const runAgain =
-            eventResult.upToDate &&
-            eventResult.chunksAttempted > 1 &&
-            Date.now() - started_at > DEFAULT_TICK_INTERVAL_MS;
-        // And a first sync isn't done before that run. Stamped now, with the time it
-        // began, the page would go from "hasn't read all past settlements" to "reconnecting".
-        const firstSyncNotDone = runAgain && getSyncCursor().lastSuccessAt === 0;
-        if (eventResult.upToDate && !firstSyncNotDone) {
+        if (eventResult.upToDate) {
             // Also when there was nothing to fetch. The block is there already:
             // Step 5 keeps the place of every chunk as it lands.
             recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, started_at);
@@ -472,7 +468,7 @@ export async function runOneTick(
             decode_errors_count: eventResult.decodeErrorsCount,
             event_chunks_attempted: eventResult.chunksAttempted + again.chunksAttempted,
             found_by_second_reading: again.found,
-            run_again: runAgain,
+            run_again: eventResult.cutShort,
             errors,
         };
     } finally {
@@ -492,10 +488,12 @@ interface EventSyncResult {
      * at/past that point so there was nothing to fetch.
      *
      * False on every error path — no chain tip, cold-start with no deploy block,
-     * or a chunk that threw. Drives last_success_at (migration 053), so a false
+     * or a chunk that threw — and for a run that was cut short. Drives last_success_at (migration 053), so a false
      * here is what lets the staleness banner correctly report a stuck stream.
      */
     upToDate: boolean;
+    /** Nothing failed, but the run's time was up: the next one goes on at once. */
+    cutShort: boolean;
     processed: number;
     alreadyIndexed: number;
     decodeErrorsCount: number;
@@ -572,11 +570,14 @@ function nextToReadAgain(routerDeployBlock: number | null): number | null {
 async function syncSettledEvents(
     chainTip: number | null,
     routerDeployBlock: number | null,
+    /** By performance.now(): no new chunk after this, but always one, so that every run moves on. */
+    stopAt: number,
     errors: SyncTickResult["errors"],
 ): Promise<EventSyncResult> {
     const out: EventSyncResult = {
         cursorAdvancedTo: null,
         upToDate: false,
+        cutShort: false,
         processed: 0,
         alreadyIndexed: 0,
         decodeErrorsCount: 0,
@@ -639,6 +640,10 @@ async function syncSettledEvents(
     let lastCommittedTo: number | null = null;
     let errored = false;
     while (chunkFrom <= toBlock) {
+        if (out.chunksAttempted > 0 && performance.now() >= stopAt) {
+            out.cutShort = true;
+            break;
+        }
         const chunkTo = Math.min(chunkFrom + MAX_EVENT_RANGE - 1, toBlock);
         out.chunksAttempted += 1;
         try {
@@ -671,7 +676,7 @@ async function syncSettledEvents(
         out.cursorAdvancedTo = lastCommittedTo;
     }
     // Provably current only if we drained the whole range without a chunk
-    // failing. A partial drain still advances the cursor (progress is real and
+    // failing or the time running out. A partial drain still advances the cursor (progress is real and
     // kept) but does NOT count as current — the tail is missing, so the
     // staleness banner should keep climbing until it lands.
     out.upToDate = !errored && chunkFrom > toBlock;
