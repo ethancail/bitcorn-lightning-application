@@ -54,12 +54,12 @@ describe("a payment nobody has said the end of", () => {
     expect(t.says(TX)).toBe("sent");
   });
 
-  it("an answer that still comes is what counts", () => {
-    const { d, trips, states } = setup();
+  it("an answer that still comes is what counts, and this browser's other pages can know of it", () => {
+    const { d, trips, states, here } = setup();
     trips.onSilence(PAY, true);
     trips.onAnswer({ type: "sent", txHash: TX, userOpHash: TX }, PAY);
     expect(states()).toEqual(["unknown", "sent"]);
-    expect(d.end.mock.calls).toEqual([[REF, "sent", TX, undefined]]);
+    expect([d.end.mock.calls, here.of(REF)!.txHash]).toEqual([[[REF, "sent", TX, undefined]], TX]);
   });
 
   it("a send, which has no reference, is unknown at once", () => {

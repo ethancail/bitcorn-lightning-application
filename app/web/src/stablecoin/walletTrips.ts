@@ -87,7 +87,7 @@ export interface TripDeps {
   /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
-  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "forgot">;
+  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "forgot" | "went">;
   /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
   moves?: Pick<MovesHere, "over" | "closed" | "sent" | "went" | "forgot">;
   show(trip: Trip): void;
@@ -171,6 +171,7 @@ export function createTrips(d: TripDeps) {
 
   function sent(ask: Ask, txHash?: Hex): void {
     if (isMove(ask)) d.moves?.sent(ask.id!, txHash);
+    else if (ask.type === "pay" && txHash) d.here?.went(ask.tradeRef, txHash);
     end(ask, "sent", txHash);
     show(gone(ask, { txHash }));
   }
@@ -178,8 +179,8 @@ export function createTrips(d: TripDeps) {
   const gone = (ask: Ask, { txHash }: { txHash?: Hex }): Trip => ({ ask, state: "sent", ...(txHash ? { txHash } : {}) });
 
   /**
-   * It may have gone, and what is said is never "not paid". `unheard`: then the page asks the member. A payment that went shows as such once the node lists it
-   * (stillTrue). A move is looked for in this browser's own list: a page that Back brings from memory didn't hear what the one after it was told.
+   * It may have gone, and what is said is never "not paid". `unheard`: then the page asks the member. A payment that went shows as such once the node lists it,
+   * or another page here has heard so (stillTrue). A move is looked for in this browser's own list: a page that Back brings from memory didn't hear what the one after it was told.
    */
   function unclear(ask: Ask, unheard = false, forgotten = false): void {
     const went = isMove(ask) && d.moves?.went(ask.id!);
@@ -221,7 +222,7 @@ export function createTrips(d: TripDeps) {
 /**
  * What may be said of a trip now. It was true of its own request when it was shown; another tab can have asked for the same payment since.
  * `noneSent`: askedHere.ts's one check, and the node doesn't say otherwise. `newest`: no other request came after it. `settled`: its transaction, once
- * the node lists it.
+ * the node lists it, or as soon as the wallet has told another page of this browser that it went.
  */
 export function stillTrue(trip: Trip, now: { noneSent: boolean; newest: boolean; settled?: Hex }): Trip {
   const { ask, state } = trip;

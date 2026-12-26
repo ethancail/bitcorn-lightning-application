@@ -36,6 +36,8 @@ export interface Here {
   name?: string | null;
   /** The wallet was asked about it, and doesn't remember it. */
   forgotten?: true;
+  /** The wallet has said, to one of this browser's pages, that it went in this transaction. */
+  txHash?: string;
 }
 
 export function askedHere(store: () => Storage) {
@@ -94,6 +96,7 @@ export function askedHere(store: () => Storage) {
     isNewest: (ref: string, nth: number): boolean => (of(ref)?.times ?? Infinity) <= nth,
 
     forgot: (ref: string) => change(ref, () => ({ forgotten: true })),
+    went: (ref: string, txHash: string) => change(ref, () => ({ txHash })),
   };
 }
 export type AskedHere = ReturnType<typeof askedHere>;
