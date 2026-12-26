@@ -66,7 +66,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   // What has gone, and what came in: from the node's list, settled ones too (another browser may have paid since this page read the balance), from
   // what this browser moved, and the one the wallet has just told of. So the figure never says other than the list under it.
   const went: Went[] = [
-    ...(address === null ? [] : payments.rows.slice(0, NEWEST)).map((r) => ({ key: `${r.tx_hash}-${r.log_index}`, txHash: null, units: BigInt(r.amount_units_raw), into: r.direction === "received", block: r.block_number })),
+    ...(address === null ? [] : payments.rows.slice(0, NEWEST)).map((r) => ({ key: `${r.tx_hash}-${r.log_index}`, txHash: null, units: BigInt(r.amount_units_raw), into: r.direction === "received", block: r.block_number, onNode: true })),
     ...payments.pending.filter((p) => p.status === "submitted").map((p) => ({ key: p.tx_hash, txHash: p.tx_hash, units: BigInt(p.amount_units_raw), into: false })),
     ...bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === address).map((m) => ({ key: m.id, txHash: m.txHash ?? null, units: m.units === null ? null : BigInt(m.units), into: m.kind === "collect", heard: m.sentAt ?? m.at, block: m.block ?? null })),
   ];

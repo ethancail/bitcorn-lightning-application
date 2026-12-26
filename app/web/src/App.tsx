@@ -614,6 +614,8 @@ const TEXT_SCALE_PRESETS = [
 const MEMBERSHIP_SECTION_ID = "settings-membership";
 
 function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
+  /** This node offers the BitCorn wallet: the page has another name in the menu then. */
+  const [dollarWallet, setDollarWallet] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // ?focus=membership: once the panel has loaded, scroll its section into view
@@ -643,7 +645,9 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     api
       .getNode()
       .then((n) => {
-        if (!cancelled) setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        if (cancelled) return;
+        setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        setDollarWallet(n.dollar_wallet === true);
       })
       .catch(() => {});
     return () => {
@@ -718,15 +722,16 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
       {!isTreasury && (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">◇</span>Stablecoin Wallet</span>
+            <span className="panel-title"><span className="icon">◇</span>{dollarWallet ? "Dollar wallet" : "Stablecoin Wallet"}</span>
           </div>
           <div className="panel-body">
             <p style={{ color: "var(--text-2)", fontSize: "0.875rem", marginBottom: 12 }}>
-              Wallet setup now lives on the Stablecoin page, alongside the settlements it's
-              used for — connect, replace, or disconnect your BASE wallet there.
+              {dollarWallet
+                ? "Your wallet for paying and getting paid in dollars has its own page."
+                : "Wallet setup now lives on the Stablecoin page, alongside the settlements it's used for — connect, replace, or disconnect your BASE wallet there."}
             </p>
             <Link to="/stablecoin" className="btn btn-outline btn-sm">
-              Go to Stablecoin
+              {dollarWallet ? "Go to Dollar wallet" : "Go to Stablecoin"}
             </Link>
           </div>
         </div>

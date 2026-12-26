@@ -29,6 +29,8 @@ export interface Went {
   /** When this browser heard of it, when that is kept. */
   heard?: number;
   block?: number | null;
+  /** The node lists it as settled. */
+  onNode?: boolean;
 }
 
 export function useMoney({ address, balance, went, wake, onSeen }: {
@@ -49,7 +51,7 @@ export function useMoney({ address, balance, went, wake, onSeen }: {
   const node = useMemo((): Read | null => balance && { units: BigInt(balance.balance_units_raw), block: balance.as_of_block_number - NODE_BEHIND, at: Date.now() - balance.staleness_seconds * 1000 }, [balance]);
 
   for (const w of went) if (!heard.current.has(w.key)) heard.current.set(w.key, w.heard ?? Date.now());
-  const moved = (): Moved[] => now.current.went.map((w) => ({ units: w.units, into: w.into, block: w.block ?? blocks.current.get(w.key) ?? null, heard: heard.current.get(w.key)! }));
+  const moved = (): Moved[] => now.current.went.map((w) => ({ units: w.units, into: w.into, block: w.block ?? blocks.current.get(w.key) ?? null, heard: heard.current.get(w.key)!, onNode: w.onNode }));
   const now = useRef({ went, onSeen });
   now.current = { went, onSeen };
 

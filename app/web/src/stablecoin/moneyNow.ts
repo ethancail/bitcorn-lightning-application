@@ -24,6 +24,8 @@ export interface Moved {
   block: number | null;
   /** When this page heard of it. It had gone by then. */
   heard: number;
+  /** The node has it among its payments. It reads the balance before it looks for payments, so its own figure has it too. */
+  onNode?: boolean;
 }
 
 /** A balance read this long after something was confirmed has it, whichever of the network's nodes was asked. */
@@ -38,7 +40,7 @@ const isIn = (read: Read, m: Moved): boolean => (m.block !== null && read.block 
 export function moneyNow(network: Read | null, node: Read | null, moved: readonly Moved[]): { units: bigint; missing: boolean } | null {
   const read = network && (!node || (network.block >= node.block && network.at >= node.at - SURELY_IN_MS)) ? network : node;
   if (!read) return null;
-  const not = moved.filter((m) => !isIn(read, m));
+  const not = moved.filter((m) => !isIn(read, m) && !(m.onNode && read === node));
   const left = not.reduce((sum, m) => sum + (m.into ? 0n : m.units ?? 0n), 0n);
   return { units: left > read.units ? 0n : read.units - left, missing: not.some((m) => m.into) };
 }

@@ -27,6 +27,12 @@ it("when nobody can say which block it was in, a balance read well after it has 
   expect(moneyNow(null, read(20n, 1, T + 60_000), [paid])!.units).toBe(20n);
 });
 
+it("a payment the node has already counted doesn't come off its figure a second time", () => {
+  const settled = { ...out(80n, 105), onNode: true };
+  expect(moneyNow(null, read(20n, 100), [settled])!.units).toBe(20n);
+  expect(moneyNow(read(100n, 100), null, [settled])!.units).toBe(20n);
+});
+
 it("the page's own read counts until the node's is a good deal newer", () => {
   const [network, soon, later] = [read(20n, 105), read(100n, 100, T + 20_000), read(15n, 105, T + 90_000)];
   expect(moneyNow(network, soon, [out(80n, 105)])!.units).toBe(20n);
