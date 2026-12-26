@@ -377,6 +377,21 @@ test("asked for again, the wallet says that it hasn't gone only when it remember
   assert.deepEqual([heard(false), heard(true), heard(null)], [[true, true, false], [false, false, false], [false, false, false]]);
 });
 
+// catches: "this payment hasn't gone" said by a wallet that has no note of a request in between, which can have sent it (review G, 4); and said to be unknown of a payment it knows all of
+test("the screen knows that a request in between is missing, and not only the first one", async () => {
+  const [one, two, three] = [1, 2, 3].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  const store = memory();
+  // The second sent it, and the data was cleared. The first one's window loads only now.
+  await takeUp(store, one);
+  assert.deepEqual([askedBefore(store, three), money.missesOne(store, three)], [true, true]);
+  await takeUp(store, two);
+  assert.deepEqual([one, two, three].map((r) => money.missesOne(store, r)), [false, false, false]);
+  // Money moved out has one note, however often it is asked for.
+  const move = { id: "m1", address: BOB, nth: 3 };
+  await takeUp(store, { ...move, nth: 1 });
+  assert.equal(money.missesOne(store, move), false);
+});
+
 // catches: "this payment hasn't gone" said, and the money sent a second time, by a browser that died and forgot what it had just sent (review F, 1)
 test("a browser that died has back what it sent; where that may be lost, the wallet says that it doesn't know", async () => {
   const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));

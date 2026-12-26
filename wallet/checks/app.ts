@@ -785,10 +785,12 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "unknown");
   await p.reload();
   await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
-  await title(p, NOT_GONE);
+  await p.locator("#approve").waitFor();
+  const third = await main(p);
   await p.click("#cancel");
   await trip(p, "unknown");
   const yet = await text(p);
+  show("one tab: a request in between that never reached the wallet: the wallet doesn't say that the payment hasn't gone, but that it doesn't remember", third.includes("doesn't remember what came of it") && !third.includes("hasn't gone"), third);
   await hoursLater(m, async () => { await trip(p, "cancelled"); await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON }); });
   show("one tab: a request in between that never reached the wallet: its no settles the payment only once the node's list, whole for long enough, doesn't have it", !unpaid(yet) && yet.includes("May have been sent") && (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before, yet);
   await dismiss(p);

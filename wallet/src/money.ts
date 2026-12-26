@@ -242,6 +242,17 @@ export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef"
 }
 
 /**
+ * The page has asked for this payment by a number below this one that this browser has no note of. `askedBefore` looks at the first one only. That one's window can have loaded after this
+ * browser's data was cleared, and then what was sent in between is forgotten too (review G, 4). For the screen alone: the page counts for itself, and its no waits for the node's list
+ * (`knowsAll`). A send asked for again is the same request and has one note, so of a send this can't be told.
+ */
+export function missesOne(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">): boolean {
+  const nth = asked.nth ?? 1;
+  const known = turns(store).at.filter((r) => r.what === nameOf(asked) && r.nth > 0 && r.nth < nth).map((r) => r.nth);
+  return asked.tradeRef !== undefined && new Set(known).size < nth - 1;
+}
+
+/**
  * This request took the payment or send up here (`takeUp`), and that is still noted. When it isn't, this browser's data was cleared while its window was open: whatever
  * another window sent meanwhile is forgotten with it, so from then on this one speaks for itself alone, like one that never knew (`askedBefore`: false).
  */

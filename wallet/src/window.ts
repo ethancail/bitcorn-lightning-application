@@ -11,7 +11,7 @@ import { createChannel, fromTab, type Answer, type Request } from "./conversatio
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, isSureOf, knowsAll, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, notSureOf, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, isSureOf, knowsAll, lastSent, missesOne, noteArrived, noteDoubt, noteEnd, noteTold, notSureOf, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -91,7 +91,7 @@ const answerFor = ({ hash, txHash, ended, arrived }: SentRecord): Answer =>
 /**
  * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
  * left from another window is told instead, and while another one could still send it, this one speaks for itself alone. So it does when the page
- * had asked before and this browser doesn't know what came of that (`before`: `askedBefore`, as of now).
+ * had asked before and this browser doesn't know what came of that (`before`: `seenBefore` in `handle`).
  */
 const sayFor = (asked: Asked | AskedIn, before: () => boolean | null) => (code: FailureCode): string => {
   if (!saysUnsent(code)) return failureText(code);
@@ -496,7 +496,7 @@ function twice(kind: "pay" | "send" | "collect", it: SentRecord | undefined): HT
   return m;
 }
 
-/** What came before this screen. `moved`: the member has seen that the name leads to another address now. `before`: `askedBefore`, as of now. */
+/** What came before this screen. `moved`: the member has seen that the name leads to another address now. `before`: `seenBefore` in `handle`. */
 interface Before { moved?: boolean; before?: () => boolean | null }
 
 /** `asked`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
@@ -783,6 +783,9 @@ async function handle(request: Request, from: Asker): Promise<void> {
   // And does it still, whenever a "no" is said? Its data can be cleared while this window is open, with what another window sent.
   let taken = false;
   const knewBefore = () => (lost || (taken && moves(request) && !stillKnown(localStorage, request)) ? false : asBefore);
+  // On screen a request in between that this browser has no note of counts as well. The page hears only of what it can't work out by itself.
+  const missed = moves(request) && missesOne(localStorage, request);
+  const seenBefore = () => (missed ? false : knewBefore());
   const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
   const asker: Asker = {
     ...from,
@@ -800,7 +803,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
       });
     },
   };
-  speak(moves(request) ? sayFor(request, knewBefore) : undefined);
+  speak(moves(request) ? sayFor(request, seenBefore) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = !moves(request) || (await takeUp(localStorage, request, disk.writes && !lost));
@@ -831,11 +834,11 @@ async function handle(request: Request, from: Asker): Promise<void> {
         if (request.type === "collect") {
           // Before MetaMask is asked to sign anything for a wallet that BitCorn won't pay for.
           if (!hasTicket()) throw new Failure(noTicket());
-          return bringOver(asker, w, request, () => handle(request, from), knewBefore);
+          return bringOver(asker, w, request, () => handle(request, from), seenBefore);
         }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          request, () => handle(request, from), { before: knewBefore });
+          request, () => handle(request, from), { before: seenBefore });
       });
     }, asked, request.id);
   });
