@@ -129,6 +129,19 @@ function namedOnlyOnce(router: string): boolean {
     return isOther && !namedBefore;
 }
 
+/** What went wrong, for the run's result. */
+function failure(context: string, err: unknown): SyncTickResult["errors"][number] {
+    const refused = err instanceof BaseWorkerError && err.kind === "auth_error";
+    return { context, error: err instanceof Error ? err.message : String(err), ...(refused && { refused }) };
+}
+
+/**
+ * The Worker refused this node in this run: its membership has lapsed, or its token isn't
+ * good. All but contract-info need the same token, so nothing more is asked: a refused
+ * request counts toward the Worker's daily limit like any other.
+ */
+const isRefused = (errors: SyncTickResult["errors"]): boolean => errors.some((e) => e.refused);
+
 // How long a fee recipient that was read is good for. It changes about never, no check
 // before a payment needs it, and one line on the treasury's fee panel shows it.
 const FEE_RECIPIENT_GOOD_MS = 60 * 60_000;
@@ -151,7 +164,7 @@ async function currentFeeRecipient(router: string, errors: SyncTickResult["error
         return read;
     } catch (err) {
         if (stored == null) throw err;
-        errors.push({ context: "fee_recipient", error: err instanceof Error ? err.message : String(err) });
+        errors.push(failure("fee_recipient", err));
         return stored;
     }
 }
@@ -405,16 +418,14 @@ export async function runOneTick(
                 });
             }
         } catch (err) {
-            errors.push({
-                context: "contract_info",
-                error: err instanceof Error ? err.message : String(err),
-            });
+            errors.push(failure("contract_info", err));
         }
 
         // ─── Step 3: per-wallet balance fetch + upsert ───
         let walletsSucceeded = 0;
         let walletsFailed = 0;
         for (const wallet of wallets) {
+            if (isRefused(errors)) break;
             try {
                 const balance = await fetchUsdcBalance(wallet.walletAddress);
                 upsertUsdcBalance(
@@ -432,10 +443,7 @@ export async function runOneTick(
                 }
             } catch (err) {
                 walletsFailed += 1;
-                errors.push({
-                    context: `balance:${wallet.walletAddress}`,
-                    error: err instanceof Error ? err.message : String(err),
-                });
+                errors.push(failure(`balance:${wallet.walletAddress}`, err));
             }
         }
 
@@ -612,6 +620,7 @@ async function syncSettledEvents(
         chunksAttempted: 0,
     };
 
+    if (isRefused(errors)) return out;
     if (chainTip == null) {
         errors.push({
             context: "event_sync",
@@ -689,10 +698,7 @@ async function syncSettledEvents(
             lastCommittedTo = chunkTo;
             chunkFrom = chunkTo + 1;
         } catch (err) {
-            errors.push({
-                context: `event_sync:${chunkFrom}-${chunkTo}`,
-                error: err instanceof Error ? err.message : String(err),
-            });
+            errors.push(failure(`event_sync:${chunkFrom}-${chunkTo}`, err));
             // Stop processing further chunks; cursor reflects last successful
             // chunk only. Next tick retries from chunkFrom.
             errored = true;
@@ -736,7 +742,7 @@ async function readAgain(
     const out = { found: 0, chunksAttempted: 0 };
     const source = placeSource();
     let from = nextToReadAgain(routerDeployBlock);
-    if (chainTip == null || source == null || from == null) return out;
+    if (chainTip == null || source == null || from == null || isRefused(errors)) return out;
 
     // Not past the newest block this run was told about, less the usual depth: a provider
     // that has fallen back leaves out what it doesn't have, however old the block is.
@@ -766,7 +772,7 @@ async function readAgain(
             if (!complete) return out;
             from = chunkTo + 1;
         } catch (err) {
-            errors.push({ context, error: err instanceof Error ? err.message : String(err) });
+            errors.push(failure(context, err));
             return out;
         }
     }

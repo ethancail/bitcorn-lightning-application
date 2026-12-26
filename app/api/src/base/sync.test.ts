@@ -39,6 +39,7 @@ vi.mock("./workerClient", () => ({
     },
 }));
 
+const { BaseWorkerError } = await import("./workerClient");
 const { runOneTick, startBaseSyncLoop, stopBaseSyncLoop, __resetTickFlagForTests } = await import("./sync");
 const {
     upsertMemberBaseWallet,
@@ -230,6 +231,25 @@ describe("runOneTick — failure isolation", () => {
         await runOneTick(asMember);
         expect(fetchFeeRecipient).toHaveBeenCalledTimes(2);
         expect(getContractState()).toMatchObject({ isPaused: true, currentFeeBps: 50, feeRecipientAddress: FEE_RECIPIENT });
+    });
+
+    // Catches: a lapsed member's node that spends the Worker's daily requests on answers
+    // it is refused anyway; and one whose fee and pause then stand still.
+    it("a node that the Worker refuses stops asking in that run, and still has the fee and the pause", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        fetchContractInfo.mockResolvedValue(okContractInfo);
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance());
+        await runOneTick(asMember);
+        const { lastSuccessAt } = getSyncCursor();
+        fetchSettledEvents.mockClear();
+
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, is_paused: true, as_of_block_number: 41_853_000 });
+        fetchUsdcBalance.mockRejectedValue(new BaseWorkerError("HTTP 403: scope_insufficient", "auth_error"));
+        await runOneTick(asMember);
+        expect(fetchSettledEvents).not.toHaveBeenCalled();
+        expect(getContractState()!.isPaused).toBe(true);
+        expect(getSyncCursor().lastSuccessAt).toBe(lastSuccessAt);
     });
 
     it("worker unconfigured: skipped cleanly without touching state", async () => {

@@ -173,5 +173,6 @@ export interface SyncTickResult {
     run_again?: boolean;
     /** Settlements the first reading had missed and the second one found. */
     found_by_second_reading: number;
-    errors: Array<{ context: string; error: string }>;
+    /** `refused`: the Worker answered 401 or 403. */
+    errors: Array<{ context: string; error: string; refused?: true }>;
 }
