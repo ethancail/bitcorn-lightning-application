@@ -138,7 +138,8 @@ async function countTo(ticket: unknown, kind: Action["kind"], sender: Address, {
 
 /** Decide whether BitCorn pays, and if so fill in the operation, ready to sign. At most 9 calls outside: 6 to the Base node and 3 to Coinbase. */
 export async function prepare(body: unknown, s: Services): Promise<Offer> {
-  const { ticket, ...asked } = (body ?? {}) as Record<string, unknown>;
+  const { ticket, page, ...asked } = (body ?? {}) as Record<string, unknown>;
+  if (page !== undefined && !(typeof page === "string" && /^[0-9a-f]{24}$/.test(page))) throw new No(400, "bad_request");
   const given: Unsponsored = fields(asked, ["sender", "initCode", "callData", "signature"]);
   if (size(given.signature) > 2000) throw new No(400, "bad_request"); // a real one is under 1,000 bytes; its length costs gas
   const action = allowed(given);
@@ -154,6 +155,8 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   // Making or recovering a wallet moves no money, so it doesn't wait for the list.
   if (screened !== "clear" && (moves || collects || screened !== "list_unavailable")) throw new No(screened === "list_unavailable" ? 503 : 403, screened);
 
+  // Before anything is counted to it: also one that pays for nothing any more was used, and a move goes on without it.
+  const before = typeof ticket === "string" && typeof page === "string" ? await s.ledger.usedElsewhere(ticket, page) : null;
   const ways = await countTo(ticket, action.kind, given.sender, s);
 
   let op: WireOperation;
@@ -212,7 +215,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   }
   const until = approvalEnds(op.paymasterAndData, Math.floor(Date.now() / 1000));
   await s.ledger.agreed(claimed.id, { hash: hashOf(op), block, until });
-  return { op, block, until };
+  return { op, block, until, ...(before === null ? {} : { before }) };
 }
 
 /** Hand a signed operation to the bundler: only one we agreed to pay for, exactly as we agreed it. At most 4 calls outside. */

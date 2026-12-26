@@ -44,6 +44,7 @@ function setup({ linked = null as `0x${string}` | null, asked = 1, here = browse
 describe("a payment nobody has said the end of", () => {
   it.each([
     ["unsure", undefined, (t: ReturnType<typeof setup>) => t.trips.onAnswer({ type: "unsure", userOpHash: TX }, t.pay)],
+    ["a wallet that had this very request before, and has forgotten what came of it", undefined, (t: ReturnType<typeof setup>) => t.trips.onAnswer({ type: "unsure", noMemory: true }, t.pay)],
     ["a busy wallet", undefined, (t: ReturnType<typeof setup>) => t.trips.onAnswer({ type: "busy" }, t.pay)],
     ["silence: the member is asked whether they approved it", true, (t: ReturnType<typeof setup>) => t.trips.onSilence(t.pay, true)],
   ] as const)("%s: unknown, and never unsent, also when the node's list doesn't have it; sent as soon as it does", (_, unheard, happens) => {
@@ -114,7 +115,7 @@ describe("money moved out, or brought in: only the wallet's answer for that very
     const { trips, start, doubts, state, shown, moves } = page(storage());
     start(SEND);
     trips.onSilence(SEND, true);
-    for (const no of [{ type: "cancelled", noMemory: true }, { type: "failed", code: "x", noMemory: true }] as const) {
+    for (const no of [{ type: "cancelled", noMemory: true }, { type: "failed", code: "x", noMemory: true }, { type: "unsure", noMemory: true }] as const) {
       start(SEND);
       trips.onAnswer(no, SEND);
       expect([state(), doubts()]).toEqual(["unknown", ["s1"]]);

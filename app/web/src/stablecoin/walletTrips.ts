@@ -128,7 +128,7 @@ export function createTrips(d: TripDeps) {
       case "sending": return show({ ask, state: "sending", ...(trip && (trip.mayHaveGone || trip.state === "unknown") ? { mayHaveGone: true } : {}) });
       case "sent": return sent(ask, a.txHash);
       case "arrived": return sent(ask);
-      case "unsure": return unclear(ask);
+      case "unsure": return a.noMemory ? forgotten(ask) : unclear(ask);
       case "cancelled": return notSent({ ask, state: "cancelled" }, a);
       case "failed": return notSent({ ask, state: "failed", code: a.code }, a);
     }
@@ -149,10 +149,7 @@ export function createTrips(d: TripDeps) {
     const { ask } = so;
     if (isMove(ask)) {
       // The wallet's own no holds for this request. A window that was closed speaks for itself alone.
-      if (noMemory) {
-        d.moves?.forgot(ask.id!);
-        return show({ ask, state: "unknown", forgotten: true });
-      }
+      if (noMemory) return forgotten(ask);
       const went = d.moves?.went(ask.id!);
       if (went) return show(gone(ask, went));
       if (so.state !== "closed") d.moves?.over(ask.id!);
@@ -192,6 +189,13 @@ export function createTrips(d: TripDeps) {
     if (went) return show(gone(ask, went));
     if (ask.type !== "pay" && !isMove(ask)) return show({ ask, state: "closed" });
     show({ ask, state: "unknown", ...(unheard ? { unheard } : {}), ...(forgotten ? { forgotten } : {}) });
+  }
+
+  /** It may have gone by this very request, and the wallet can't tell any more. */
+  function forgotten(ask: Ask): void {
+    if (isMove(ask)) d.moves?.forgot(ask.id!);
+    else if (ask.type === "pay") d.here?.forgot(ask.tradeRef);
+    unclear(ask, false, true);
   }
 
   async function link(ask: Ask, address: Address): Promise<void> {

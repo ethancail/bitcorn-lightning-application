@@ -28,7 +28,7 @@ node checks/off.ts <commit>                          # with the setting unset, t
 
 Run one of these at a time: each builds `dist/` anew.
 
-**The book's tables have changed since the first commits, and nothing changes old ones over,** because nothing has shipped. A test deployment from before 2026-12-24 must have its storage deleted, or its requests fail: delete that test Worker, with its Durable Objects, and publish it again.
+**The book's tables have changed since the first commits, and nothing changes old ones over,** because nothing has shipped. A test deployment from before 2026-12-27 must have its storage deleted, or its requests fail: delete that test Worker, with its Durable Objects, and publish it again.
 
 | Path | What |
 |---|---|
@@ -74,7 +74,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 |---|---|---|
 | `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
 | `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
 | `collect` | `address`, `nth?`, `ticket?` or `noTicket?` | the same as `pay`, or `arrived {userOpHash}`: it is in the wallet by USDC's own word, and the transaction isn't known yet. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
 
@@ -89,6 +89,7 @@ Both carry `all` when this browser knows what became of every one of those reque
 Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded), or when that data was cleared while this window was open. Then they speak for this one request, and an earlier one may have gone.
 Every answer and every silence comes with the id of the request it is about.
 **The window itself warns of the same money to the same address,** for three days, on its approve screen (`doubled` in `src/money.ts`). It needs nothing from the page for that, and the page can't turn it off.
+`unsure` carries `noMemory`, and no hash, when this very request was open here before and this browser doesn't know what came of it: Safari posted it again after its data was cleared. Then it may have gone, and asking again tells nobody more.
 Any of them can also answer `cancelled {upTo?, all?, noMemory?}`, `failed {code, upTo?, all?, noMemory?}` or `busy`. Amounts are whole millionths of a USDC, as text.
 
 **The ticket.** BitCorn pays for members. The member's node trades its membership token for a ticket, server to server: `POST /ticket`,

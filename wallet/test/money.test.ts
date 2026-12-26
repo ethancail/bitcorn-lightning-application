@@ -407,7 +407,12 @@ test("a browser that died has back what it sent; where that may be lost, the wal
   // Nor does a page loaded again, with a disk now, make that good.
   const without = (await died(false)).after;
   await takeUp(without, one);
-  assert.deepEqual([askedBefore(without, two), money.needsDisk(without, one)], [false, false]);
+  assert.deepEqual([askedBefore(without, two), money.isSureOf(without, one)], [false, false]);
+  // One that turns out to have been open before, with data that was cleared: nobody is sure of that payment any more, and of others they are.
+  const cleared = memory();
+  for (const r of [one, asks("0xcd", { id: "r9", nth: 1 })]) await takeUp(cleared, r);
+  await money.notSureOf(cleared, one);
+  assert.deepEqual([askedBefore(cleared, two), askedBefore(cleared, asks("0xcd", { id: "r10", nth: 2 }))], [false, true]);
 });
 
 // catches: "nothing was sent" said at once, without the node's list, by a browser that can have missed or lost a request that sent it

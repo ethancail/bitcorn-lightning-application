@@ -251,8 +251,13 @@ export const stillKnown = (store: Storage, { id }: Pick<Asked, "id">): boolean =
 export const asFarAsKnown = (a: Answer, before: boolean | null): Answer =>
   (before === false && (a.type === "failed" || a.type === "cancelled") ? { ...a, noMemory: true } : a);
 
-/** What may leave by this request only once its record is on the disk: that is how it was taken up, and what is said of it later goes by that. */
-export const needsDisk = (store: Storage, { id }: Pick<Asked, "id">): boolean => turns(store).at.some((r) => r.id === id && r.onDisk);
+/** Whatever left by this request is on record here: it was taken up when a record was sure to reach the disk, and nothing may leave by it without one. */
+export const isSureOf = (store: Storage, { id }: Pick<Asked, "id">): boolean => turns(store).at.some((r) => r.id === id && r.onDisk);
+/** It turns out that this request was open before, and that this browser has forgotten it. So nobody here is sure of it, or of the payment, from now on. */
+export const notSureOf = (store: Storage, { id }: Pick<Asked, "id">): Promise<void> => navigator.locks.request(SENT_KEY, () => {
+  const t = turns(store);
+  store.setItem(TURNS_KEY, JSON.stringify({ ...t, at: t.at.map(({ onDisk, ...r }) => (onDisk && r.id !== id ? { ...r, onDisk } : r)) }));
+});
 
 /** Records that this browser lost when it died (disk.ts). Nothing that is here already is changed. Those that weren't here. */
 export async function putBack(store: Storage, kept: SentRecord[]): Promise<SentRecord[]> {

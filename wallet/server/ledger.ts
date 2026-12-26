@@ -67,7 +67,8 @@ export class Ledger extends DurableObject {
     // `sends`: how often it was handed on. `away`: how many of those may have got through.
     // wallet: every wallet a member's ticket has paid something for, and the first such member. One that a ticket was to make is in it once
     // the network's record shows that our operation made it.
-    // ticket: for `wallet`; or, with none, for making one, and then `making` is the one it asked to make. Whether it did is for `wallet` to say.
+    // ticket: for `wallet`; or, with none, for making one, and then `making` is the one it asked to make. Whether it did is for `wallet` to say. `page`: the first of the
+    // wallet's pages that came with it.
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS claim (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, wallet TEXT NOT NULL, nonce INTEGER NOT NULL,
         purpose TEXT NOT NULL, member TEXT, source0 TEXT, source1 TEXT, source2 TEXT, gwei INTEGER NOT NULL, ran INTEGER NOT NULL DEFAULT 0,
@@ -78,7 +79,7 @@ export class Ledger extends DurableObject {
       CREATE INDEX IF NOT EXISTS agreed_claim ON agreed (claim);
       CREATE TABLE IF NOT EXISTS used (hour INTEGER NOT NULL, what TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (hour, what, who));
       CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL, member TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, making TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, making TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, page TEXT);
     `);
   }
 
@@ -143,6 +144,17 @@ export class Ledger extends DurableObject {
     this.ctx.storage.sql.exec("DELETE FROM ticket WHERE until <= ?", seconds());
     this.ctx.storage.sql.exec("INSERT INTO ticket (id, member, wallet, until) VALUES (?, ?, ?, ?)", id, member, wallet, until);
     return { ticket: id, until };
+  }
+  /**
+   * Was this ticket used by another page of the wallet before this one? The first that comes with it is noted. null: it has ended and is forgotten, so nobody can tell. Asked
+   * whether or not the ticket still pays for anything.
+   */
+  usedElsewhere(id: string, page: string): boolean | null {
+    const sql = this.ctx.storage.sql;
+    const t = sql.exec<{ page: string | null }>("SELECT page FROM ticket WHERE id = ?", id).toArray()[0];
+    if (!t) return null;
+    if (t.page === null) sql.exec("UPDATE ticket SET page = ? WHERE id = ?", page, id);
+    return t.page !== null && t.page !== page;
   }
   /**
    * Whose ticket this is and what it pays for here, when it covers this. It counts as a use.

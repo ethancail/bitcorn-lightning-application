@@ -27,8 +27,11 @@ export type Answer =
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
   /** For a collect: the money is in the wallet, by USDC's own word. In which transaction isn't known yet. */
   | { type: "arrived"; userOpHash: Hex }
-  /** It may still go through. Never treat this as "not paid". */
-  | { type: "unsure"; userOpHash: Hex }
+  /**
+   * It may have gone, or still go through. Never treat this as "not paid". `noMemory`: this very request was open here before, and this browser doesn't know what came of
+   * that, so there is no hash. Asking again gives no better answer.
+   */
+  | { type: "unsure"; userOpHash?: Hex; noMemory?: true }
   /**
    * For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every request
    * up to `upTo` (its `nth`): none of them sends it any more, one whose window is still loading included. A later request can.

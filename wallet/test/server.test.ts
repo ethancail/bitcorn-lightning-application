@@ -384,6 +384,21 @@ test("no ticket: no new wallet and no payment, but a member's wallet can be got 
   for (const op of [recovering, sending]) assert.equal(await alone(op(from)), "paid");
 });
 
+// catches: a payment that went offered again as new, where the browser's data was cleared since: only this tells the window that its request was open before (review F, 3)
+test("a page is told whether another one came with its ticket first, also when the ticket pays for nothing any more; and nothing when nobody knows", async () => {
+  const mine = walletAddress(starter());
+  const { ticket } = await ticketFor(newMember(), mine);
+  const [one, two] = ["ab", "cd"].map((x) => x.repeat(12));
+  const before = async (more: object) => { const { status, body } = await post("/sponsor/prepare", { ...sending(mine), ...more }); assert.equal(status, 200); return body.before; };
+  // However often the first one asks, and whether or not it heard the answer.
+  assert.deepEqual([await before({ ticket, page: one }), await before({ ticket, page: one }), await before({ ticket, page: two }), await before({ ticket, page: one })], [false, false, true, false]);
+  for (let i = 4; i < LIMITS.ticket.uses; i++) await before({ ticket, page: one });
+  assert.equal(await outcome("/sponsor/prepare", { ...operation({ kind: "pay", recipient: BOB, amount: 1n, tradeRef: `0x${"01".repeat(32)}` }, mine), ticket, page: two }), "ticket_ended");
+  assert.equal(await before({ ticket, page: two }), true); // a move goes on without it
+  assert.deepEqual([await before({}), await before({ ticket: "ab".repeat(24), page: one })], [undefined, undefined]);
+  assert.equal(await outcome("/sponsor/prepare", { ...sending(mine), ticket, page: "x" }), "bad_request");
+});
+
 // catches: a copied ticket paying for someone else's wallet, or using up its member's room
 test("a ticket is for one wallet, for an hour, and for a few tries", async (t) => {
   const [mine, other] = [walletAddress(starter()), walletAddress(starter())];

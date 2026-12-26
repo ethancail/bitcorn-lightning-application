@@ -54,8 +54,8 @@ async function world() {
   interface OnChain { next: number; owners: Map<number, Hex>; nonce: number }
   const chain = new Map<string, OnChain>();
   const ran = new Map<string, { success: boolean; txHash: Hex }>();
-  /** Set to make something go wrong. `sendSays`: the answer to a send that did go through. `blind`: nobody can say what became of anything. */
-  const w = { moved: [] as { kind: string; amount: bigint; recipient: Address }[], failNext: false, sendSays: null as string | null, blind: false, readsFail: false, noCode: false, nodeTakes: 0, feeOf: 400n, prepared: 0 };
+  /** Set to make something go wrong. `sendSays`: the answer to a send that did go through. `blind`: nobody can say what became of anything. `before`: what the server says of the ticket: whether another page used it before. */
+  const w = { moved: [] as { kind: string; amount: bigint; recipient: Address }[], failNext: false, sendSays: null as string | null, blind: false, readsFail: false, noCode: false, nodeTakes: 0, feeOf: 400n, prepared: 0, before: false as boolean | undefined };
   const on = (a: string) => chain.get(a.toLowerCase());
   const hashOf = (op: any): Hex => getUserOperationHash({ chainId: CHAIN_ID, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: { ...op, ...Object.fromEntries(NUMBERS.map((f) => [f, BigInt(op[f])])) } });
   function apply(op: any): boolean {
@@ -100,10 +100,10 @@ async function world() {
   function serverSays(route: string, body: any): [number, unknown] {
     if (route === "/rpc") return w.readsFail && body.method !== "eth_chainId" ? [502, { error: "sponsor_down" }] : [200, rpc(body)];
     if (route === "/sponsor/prepare") {
-      const { ticket: _, ...given } = body;
+      const { ticket: _, page: __, ...given } = body;
       w.prepared++;
       const op = { ...given, nonce: toHex(on(body.sender)?.nonce ?? 0), callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", paymasterAndData: `0x${"99".repeat(20)}` };
-      return [200, { op, block: "0x1", until: 0 }];
+      return [200, { op, block: "0x1", until: 0, before: w.before }];
     }
     if (route === "/sponsor/send") {
       if (!apply(body)) return [409, { error: "would_fail" }];
@@ -320,6 +320,35 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await p.locator("#approve, #leave, #close").first().waitFor({ timeout: 12_000 });
     const later = await x.screen(p);
     x.show("and once the network says so, that it went", !(await p.locator("#approve").count()) && later.includes("already sent") && x.w.moved.length === 1, later);
+  },
+  // Review F, 3: one window, its data cleared after the money went, and the same request once more. Here our server says so: its ticket was used before.
+  "cleared: the same request again, and only our server knows of the first time": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    await x.device(p);
+    await x.makeWithWords(p);
+    x.w.before = true;
+    await x.fromNode(p, x.PAY(1, { nth: 1 }));
+    await x.title(p, "Approve this payment");
+    const said = await x.screen(p);
+    await p.click("#cancel");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    await sleep(300);
+    x.show("the wallet says that it doesn't remember, and its no isn't one for the page", said.includes("doesn't remember what came of it") && (await x.nodeLog(p)).endsWith("unsure"), `${said} => ${await x.nodeLog(p)}`);
+    x.w.before = false;
+    await x.fromNode(p, x.PAY(1, { nth: 2 }));
+    await x.title(p, "Approve this payment");
+    const later = await x.screen(p);
+    x.show("nor does it, asked for anew", later.includes("doesn't remember what came of it"), later);
+    await x.fromNode(p, x.PAY(2, { nth: 1 }));
+    await x.title(p, "Approve this payment");
+    const other = await x.screen(p);
+    x.show("another payment has nothing to do with that", !other.includes("doesn't remember what came of it"), other);
+    // A ticket that has ended and is forgotten. A move goes on without one, so nobody can say that this request is new.
+    x.w.before = undefined;
+    await x.fromNode(p, x.PAY(0, { type: "send", tradeRef: undefined, id: "m1", nth: 1 }));
+    await x.title(p, "Move this money out?");
+    const silent = await x.screen(p);
+    x.show("and when our server can't tell, the wallet doesn't take that for a first time", silent.includes("doesn't remember what came of it"), silent);
   },
   // The same where no record can be put on the disk: a browser without one, one that turns it down, and one that never answers.
   "disk: a browser that can't put a record on its disk": async (x) => {
@@ -984,6 +1013,8 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
   },
 };
 
+/** As a browser does it when it is told to: all that the wallet's site keeps here. */
+const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
 /** What localStorage loses when a browser dies: the record of what just left, and not the older note that it was asked for. */
 const forgetRecord = async (p: Page, wallet: string) => {
   if (!p.url().startsWith(wallet)) await p.goto(`${wallet}/wallet.css`);
@@ -1000,6 +1031,23 @@ const inSafari: typeof attacks = {
     await forgetRecord(s.p, x.WALLET);
     const { said, asks } = await s.reload();
     x.show("not asked again, and told that it may have been sent", !asks && said.includes("may have been sent") && x.w.moved.length === 1, said);
+  },
+  "cleared safari a payment that went, its data cleared, then the page is loaded again": async (x) => {
+    const s = await x.safari();
+    for (const what of [x.PAY(5, { nth: 1 }), x.PAY(0, { type: "send", tradeRef: undefined, id: "m1", nth: 1 })]) {
+      const went = x.w.moved.length;
+      await s.ask(what);
+      await s.approve();
+      await clearData(s.p);
+      const { said } = await s.reload();
+      x.show(`a ${what.type}: it isn't offered as one that hasn't gone`, x.w.moved.length === went + 1 && said.includes("doesn't remember what came of it") && !said.includes("hasn't"), said);
+      x.w.nodeTakes = 0;
+      await s.p.click("#cancel");
+      await s.p.waitForURL(s.node);
+      await sleep(300);
+      const log = await x.nodeLog(s.p);
+      x.show(`a ${what.type}: and Cancel doesn't tell the node that nothing was sent`, log.endsWith("unsure"), log);
+    }
   },
   "r3 safari a send that went, then the page is loaded again": async (x) => {
     const s = await x.safari();
