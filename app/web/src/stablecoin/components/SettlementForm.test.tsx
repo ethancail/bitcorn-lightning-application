@@ -1,6 +1,7 @@
 // guards: money, consent-text
 // catches: a payment asked for after the member left the page, one that went then
-// and is recorded nowhere, and a payment stopped without a word.
+// and is recorded nowhere, a payment stopped without a word, and the page's own approval
+// held against the member.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -14,6 +15,8 @@ const w = vi.hoisted(() => ({
   allowance: 0n,
   nodeDown: false,
   rows: [] as unknown[],
+  // What the wallet has sent, in order: each counts, and an approval does too.
+  sent: [] as string[],
   write: (_: { functionName: string; args: readonly unknown[] }): Promise<string> => Promise.reject(new Error("unset")),
   switchChain: (): Promise<void> => Promise.reject(new Error("unset")),
 }));
@@ -23,7 +26,8 @@ vi.mock("wagmi", () => {
     readContract: async (a: { functionName: string }) => (a.functionName === "balanceOf" ? 10n ** 12n : w.allowance),
     getBalance: async () => 1n,
     estimateContractGas: async () => 90_000n,
-    getTransactionCount: async () => 7,
+    getTransactionCount: async () => w.sent.length,
+    getTransaction: async ({ hash }: { hash: string }) => ({ from: WALLET, blockNumber: 1n, nonce: w.sent.indexOf(hash) }),
     getCode: async () => undefined,
     getBlock: async () => ({ number: 100n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
     waitForTransactionReceipt: async () => ({ status: "success" }),
@@ -35,7 +39,13 @@ vi.mock("wagmi", () => {
     usePublicClient: () => client,
     useSendCalls: () => ({}),
     useSwitchChain: () => ({ switchChainAsync: () => w.switchChain() }),
-    useWriteContract: () => ({ writeContractAsync: (a: Parameters<typeof w.write>[0]) => w.write(a) }),
+    useWriteContract: () => ({
+      writeContractAsync: async (a: Parameters<typeof w.write>[0]) => {
+        const hash = await w.write(a);
+        w.sent.push(hash);
+        return hash;
+      },
+    }),
   };
 });
 vi.mock("wagmi/actions", () => ({ getCapabilities: async () => ({}), getAccount: () => ({ chainId: w.chain }) }));
@@ -113,7 +123,7 @@ beforeEach(() => {
   localStorage.clear();
   sharedSettlePrompt.open = false;
   asked = [];
-  Object.assign(w, { chain: 8453, allowance: 0n, nodeDown: false, rows: [] });
+  Object.assign(w, { chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"] });
 });
 afterEach(async () => {
   await leave();
@@ -186,4 +196,31 @@ it("says why it stopped, also when the earlier try's entry went during the run",
   await settle();
   expect(settles()).toBe(1);
   expect(page.textContent).toMatch(/This try sent nothing.*Check there before you send again/);
+});
+
+const unclear = (a: (typeof asked)[number]) => (
+  asked.push(a), Promise.reject(Object.assign(new Error("Internal"), { code: -32603 }))
+);
+const tenMinutesLater = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+
+it("the page's own approval isn't held against the member, in the run it was for or in the next", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = unclear;
+  await open();
+  await send();
+  tenMinutesLater();
+  w.allowance = 0n;
+  const payment = "0x" + "d".repeat(64);
+  w.write = (a) => {
+    asked.push(a);
+    if (a.functionName === "approve") return Promise.resolve(HASH);
+    return Promise.reject(Object.assign(new Error("no"), { code: 4001 }));
+  };
+  await press("Send USDC"); // approved, and the payment itself turned down in the wallet
+  expect(settles()).toBe(2);
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), payment);
+  await press("Send USDC");
+  expect(settles()).toBe(3);
+  expect(getPendingEntries(ME).map((e) => e.tx_hash)).toEqual([payment]);
 });

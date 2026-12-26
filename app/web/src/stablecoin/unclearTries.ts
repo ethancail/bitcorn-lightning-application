@@ -22,6 +22,7 @@ import { load, save } from "./browserStore";
 import type { SettlementRow, SettlementsResponse, SyncCursorResponse } from "./client";
 import { PENDING_CHANGED_EVENT } from "./pendingStore";
 import { newTradeRef } from "./tradeRef";
+import { waitForWallet } from "./walletPrompt";
 
 const KEY_PREFIX = "bitcorn:stablecoin:unclear:";
 const MOST = 50;
@@ -69,6 +70,9 @@ export interface UnclearTry {
   from?: string;
   /** How many transactions that wallet had sent just before it was asked. */
   count?: number;
+  /** This page's other transactions from that wallet since then: approvals, and other
+   *  payments. They count too, and aren't this payment. */
+  own?: Hex[];
   asked_at: number;
   /** When the wallet answered. Without an answer it can still go at any time. */
   ended_at?: number;
@@ -111,6 +115,11 @@ function isFor(t: UnclearTry, p: Payment): boolean {
   );
 }
 
+/** Tries for the same payment share their reference. */
+export function samePayment(a: string, b: string): boolean {
+  return a === b;
+}
+
 /** The tries under which this same payment may have gone. */
 export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
   return read(memberPubkey).filter((t) => isFor(t, p));
@@ -121,8 +130,16 @@ export function refFor(memberPubkey: string, p: Payment): Hex {
   return triesOf(memberPubkey, p)[0]?.ref ?? newTradeRef(p.note);
 }
 
-/** Just before the wallet is asked for the payment itself. Returns the try's id. */
-export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: string, count?: number): string {
+/** Just before the wallet is asked for the payment itself. Returns the try's id.
+ *  `approval`: this payment's own, which a count read just after it may lack. */
+export function tryAsked(
+  memberPubkey: string,
+  ref: Hex,
+  p: Payment,
+  wallet: string,
+  count?: number,
+  approval?: Hex,
+): string {
   const id = newTradeRef();
   waitingOn = id;
   live.add(id);
@@ -136,10 +153,26 @@ export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: str
       note: p.note.trim(),
       from: wallet.toLowerCase(),
       count,
+      own: approval && [approval],
       asked_at: Date.now(),
     },
   ]);
   return id;
+}
+
+/** This page sent something from that wallet: an approval, or with `ref` a payment,
+ *  which says nothing about the other tries, but settles those for the same one. */
+export function ownSent(memberPubkey: string, wallet: string, hash: Hex, ref?: Hex): void {
+  const tries = read(memberPubkey);
+  if (tries.length === 0) return;
+  write(
+    memberPubkey,
+    tries.map((t) =>
+      t.from !== wallet.toLowerCase() || (ref && samePayment(t.ref, ref))
+        ? t
+        : { ...t, own: [...(t.own ?? []), hash].slice(-MOST) },
+    ),
+  );
 }
 
 /**
@@ -156,12 +189,12 @@ export function tryEnded(memberPubkey: string, id: string, end: TryEnd): void {
   if (waitingOn === id) waitingOn = null;
   live.delete(id);
   const tries = read(memberPubkey);
-  const ref = tries.find((t) => t.id === id)?.ref;
+  const ref = tries.find((t) => t.id === id)?.ref ?? "";
   write(
     memberPubkey,
     tries.flatMap((t): UnclearTry[] => {
       if (t.id === id) return end === "unclear" ? [{ ...t, ended_at: Date.now(), put_away_at: undefined }] : [];
-      if (t.ref !== ref) return [t];
+      if (!samePayment(t.ref, ref)) return [t];
       // The payment went, and this try was ruled out before the wallet was asked again.
       if (end === "sent" && t.ended_at !== undefined) return [];
       return [end === "not_taken" ? { ...t, ended_at: undefined, put_away_at: undefined } : t];
@@ -186,10 +219,14 @@ export function sentRefs(rows: readonly SettlementRow[]): string[] {
   return rows.filter((r) => r.direction === "sent").map((r) => r.trade_ref);
 }
 
+function isListed(t: UnclearTry, listed: readonly string[]): boolean {
+  return listed.some((ref) => samePayment(ref, t.ref));
+}
+
 /** The member's list has these payments (sentRefs): they went. */
 export function forgetListed(memberPubkey: string, listed: readonly string[]): void {
   const tries = read(memberPubkey);
-  const next = tries.filter((t) => !listed.includes(t.ref));
+  const next = tries.filter((t) => !isListed(t, listed));
   if (next.length < tries.length) write(memberPubkey, next);
 }
 
@@ -207,7 +244,7 @@ export function saidNo(memberPubkey: string, ref: Hex): void {
   write(
     memberPubkey,
     read(memberPubkey).map((t) => {
-      if (t.ref !== ref || !canSayNo(t, now)) return t;
+      if (!samePayment(t.ref, ref) || !canSayNo(t, now)) return t;
       return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
     }),
   );
@@ -244,32 +281,45 @@ export function lastLook(cursor: SyncCursorResponse, readAt: number): number {
   return cursor.staleness_label === "never_synced" ? 0 : readAt - cursor.staleness_seconds * 1000;
 }
 
-/** Why the wallet isn't asked for a payment again yet. */
-export type Hold =
+/** Why the wallet isn't asked for a payment again yet, and which try is in the way. */
+export type Hold = { on: UnclearTry } & (
   /** It can still be missing from the list, until then. */
   | { kind: "wait"; until: number }
-  /** The node is behind or doesn't answer: the time that passes proves nothing. */
+  /** The node is behind: the time that passes proves nothing. */
   | { kind: "node_behind" }
+  /** Something couldn't be read just now, so nothing is known: not that it didn't
+   *  go, and not that only the member can say. */
+  | { kind: "unread" }
   /** The wallet never answered, so it can still go, or the list can't tell: only
    *  the member can say (saidNo). */
   | { kind: "ask" }
   /** It was from a wallet that isn't linked now, so the list hasn't got it: only
    *  the member can say, or link that wallet again. */
-  | { kind: "other_wallet"; from: string };
+  | { kind: "other_wallet" }
+);
+
+function holdOf(on: UnclearTry, wallet: string, look: number | null, now: number): Hold | null {
+  if (!isFrom(on, wallet)) return { kind: "other_wallet", on };
+  if (on.ended_at === undefined) return { kind: "ask", on };
+  if (look !== null && now - look > NODE_BEHIND_MS) return { kind: "node_behind", on };
+  const until = on.ended_at + SHOWS_WITHIN_MS;
+  if (now < until) return { kind: "wait", until, on };
+  if (look === null) return { kind: "unread", on };
+  if (look < on.ended_at + LOOK_HAS_IT_MS) return { kind: "node_behind", on };
+  return on.from === undefined ? { kind: "ask", on } : null;
+}
+
+/** With several tries, the one that takes the most is told first, then the newest: an
+ *  older one was ruled out before the wallet was asked again. */
+const TOLD_FIRST: Hold["kind"][] = ["other_wallet", "ask", "node_behind", "unread", "wait"];
 
 /** `tries`: those for one payment. `wallet`: the linked one, whose payments the list has.
  *  `look`: lastLook(), or null when the node's state isn't known. */
 export function holdOn(tries: UnclearTry[], wallet: string, look: number | null, now = Date.now()): Hold | null {
-  const same = tries.filter((t) => !t.put_away_at);
-  if (same.length === 0) return null;
-  const elsewhere = same.find((t) => !isFrom(t, wallet));
-  if (elsewhere) return { kind: "other_wallet", from: elsewhere.from! };
-  if (same.some((t) => t.ended_at === undefined)) return { kind: "ask" };
-  const ended = Math.max(...same.map((t) => t.ended_at!));
-  if (look !== null && now - look > NODE_BEHIND_MS) return { kind: "node_behind" };
-  if (now < ended + SHOWS_WITHIN_MS) return { kind: "wait", until: ended + SHOWS_WITHIN_MS };
-  if (look === null || look < ended + LOOK_HAS_IT_MS) return { kind: "node_behind" };
-  return same.some((t) => t.from === undefined) ? { kind: "ask" } : null;
+  const holds = [...tries].reverse().flatMap((t) => (t.put_away_at ? [] : (holdOf(t, wallet, look, now) ?? [])));
+  const until = (h: Hold) => (h.kind === "wait" ? h.until : 0);
+  holds.sort((a, b) => TOLD_FIRST.indexOf(a.kind) - TOLD_FIRST.indexOf(b.kind) || until(b) - until(a));
+  return holds[0] ?? null;
 }
 
 /** The node and Base, as checkEarlier reads them. */
@@ -280,8 +330,28 @@ export interface EarlierReads {
   /** The linked wallet as of that block: how many transactions it had sent, and whether
    *  it has code, as a contract does and an upgraded account (EIP-7702). */
   payer: (block: number) => Promise<{ count: number; hasCode: boolean }>;
+  /** That transaction's number among the linked wallet's own (its nonce). Null: it isn't
+   *  on the chain, or another account sent it. */
+  numberOf: (hash: Hex) => Promise<number | null>;
   /** The member's list, newest first. */
   page: (beforeBlock?: number) => Promise<SettlementsResponse>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Base's public address is many servers, some a few blocks behind the others: one that
+ *  lacks a new block says so, and has it a second later. So a read that fails, or finds
+ *  nothing, is tried again. Null: it finds nothing. Undefined: it can't be read. */
+const READS = 5;
+const READ_AGAIN_MS = 1000;
+const READ_LIMIT_MS = 5000;
+async function readAgain<T>(read: () => Promise<T>, reads: EarlierReads): Promise<T | null | undefined> {
+  const sleep = reads.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let found: T | null | undefined;
+  for (let i = 0; i < READS && (found === undefined || found === null); i++) {
+    if (i > 0) await sleep(READ_AGAIN_MS);
+    found = await waitForWallet(read(), { timeoutMs: READ_LIMIT_MS }).catch(() => found);
+  }
+  return found;
 }
 
 /** lastLook(), or earlier when the last block the node read is old: its look may
@@ -307,17 +377,33 @@ async function lookOf(reads: EarlierReads): Promise<{ look: number; block: numbe
 }
 
 /**
- * Whether these tries surely sent nothing, up to that block. The list isn't proof
- * enough: the node reads each block once, so a payment can be missing from it for
- * good (the search was answered by a Base node that lagged, or the chain dropped
+ * Whether this try surely sent nothing, up to the block `payer` was read at. The list
+ * isn't proof enough: the node reads each block once, so a payment can be missing from
+ * it for good (the search was answered by a Base node that lagged, or the chain dropped
  * its newest blocks). settle() takes the money of whoever calls it, and an account
- * without code calls only by a transaction of its own, which counts. An upgrade to
- * a smart account counts too. So the same count, and no code, is proof. With code,
+ * without code calls only by a transaction of its own, which counts. An upgrade to a
+ * smart account counts too. So no code, and the same count, is proof. With code,
  * somebody else can send for it; with a higher count, it did something, maybe this.
+ *
+ * Unless this page did it: a wallet numbers its transactions in order and uses each
+ * number once, so when the page's own have every number since, there is none left for
+ * this payment. Null: one of those can't be read.
  */
-async function sentNothing(tries: readonly UnclearTry[], block: number, reads: EarlierReads): Promise<boolean> {
-  const payer = await reads.payer(block).catch(() => null);
-  return payer !== null && !payer.hasCode && tries.every((t) => t.count === payer.count);
+async function sentNothing(
+  t: UnclearTry,
+  payer: { count: number; hasCode: boolean },
+  reads: EarlierReads,
+): Promise<boolean | null> {
+  if (payer.hasCode || t.count === undefined || payer.count < t.count) return false;
+  const own = t.own ?? [];
+  const since = payer.count - t.count;
+  if (since === 0) return true;
+  if (since > own.length) return false;
+  const numbers = await Promise.all(own.map((hash) => readAgain(() => reads.numberOf(hash), reads)));
+  for (let n = t.count; n < payer.count; n++) {
+    if (!numbers.includes(n)) return numbers.includes(undefined) ? null : false;
+  }
+  return true;
 }
 
 /** The references sent since a day before `since` (the node has another clock).
@@ -345,7 +431,8 @@ async function refsSince(since: number, reads: EarlierReads): Promise<{ refs: st
  * a Hold, it can't be ruled out yet; null, nothing stands in the way. `wallet`:
  * the linked one, which pays. `kept`:
  * triesOf() when this run began, since the list on the page may have found the
- * payment, and dropped its entry, while an approval was confirming.
+ * payment, and dropped its entry, while an approval was confirming. `onReading`:
+ * there is such a try, and this takes a moment.
  */
 export async function checkEarlier(
   memberPubkey: string,
@@ -353,25 +440,36 @@ export async function checkEarlier(
   wallet: string,
   kept: readonly UnclearTry[],
   reads: EarlierReads,
+  onReading?: () => void,
 ): Promise<{ kind: "went" } | Hold | null> {
   const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), wallet, look);
   const tries = [...kept, ...triesOf(memberPubkey, p)];
   if (tries.length === 0) return null;
+  onReading?.();
   try {
     // The node's last look first: the list read after it is at least as new.
-    const look = await lookOf(reads);
+    const seen = await lookOf(reads);
     const { refs, all } = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
     forgetListed(memberPubkey, refs);
-    if (tries.some((t) => refs.includes(t.ref))) return { kind: "went" };
-    const hold = held(look !== null && all ? look.look : null);
-    const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at);
-    if (hold !== null || look === null || open.length === 0) return hold;
-    return (await sentNothing(open, look.block, reads)) ? null : { kind: "ask" };
+    if (tries.some((t) => isListed(t, refs))) return { kind: "went" };
+    const look = seen !== null && all ? seen.look : null;
+    const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at).reverse(); // newest first
+    const hold = held(look);
+    if (hold !== null || seen === null || open.length === 0) return hold;
+    const payer = await readAgain(() => reads.payer(seen.block), reads);
+    if (!payer) return held(look) ?? { kind: "unread", on: open[0] };
+    for (const on of open) {
+      const nothing = await sentNothing(on, payer, reads);
+      if (!nothing) return held(look) ?? { kind: nothing === null ? "unread" : "ask", on };
+    }
+    // Once more: another tab may have asked for it during these reads.
+    return held(look);
   } catch {
     // The node doesn't answer. An entry that is gone may have been found in the
-    // list, or answered with a no in another tab: the page says to look.
-    const left = new Set(triesOf(memberPubkey, p).map((t) => t.ref));
-    return held(null) ?? (kept.some((t) => !left.has(t.ref)) ? { kind: "node_behind" } : null);
+    // list, or answered in another tab: the page says to look.
+    const left = new Set(triesOf(memberPubkey, p).map((t) => t.id));
+    const gone = kept.find((t) => !left.has(t.id));
+    return held(null) ?? (gone ? { kind: "unread", on: gone } : null);
   }
 }
 

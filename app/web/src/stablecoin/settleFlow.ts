@@ -377,6 +377,7 @@ async function runOnce(
   }
   const stopped = await stopForEarlier(false);
   if (stopped) return stopped;
+  calls.onProgress({ kind: "checking" });
 
   // 1. Funds, before any wallet prompt.
   const usdc = await wait(readOrNull(calls.readUsdcBalance), "check", false);

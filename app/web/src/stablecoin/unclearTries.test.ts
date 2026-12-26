@@ -3,15 +3,16 @@
 // yet, also on the member's word; a warning left over from a try after its retry
 // went; two payments sharing a reference, or a second try getting a new one; a try
 // that surely didn't go wiping out an earlier one that may have; and a node that is
-// behind taken for one that has caught up, or the other way round; and a payment
+// behind taken for one that has caught up, or the other way round; a payment
 // from a wallet that isn't linked now, or one the node's list lacks for good, taken
-// for one that didn't go.
+// for one that didn't go; the member asked when only a read failed, or when only the
+// page's own approval was sent since.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
 import {
-  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, refFor, saidNo, stoppedWaiting, triesOf, tryAsked,
-  tryEnded, tryToLookFor, unclearTries, type TryEnd,
+  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, ownSent, refFor, saidNo,
+  stoppedWaiting, triesOf, tryAsked, tryEnded, tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
 const ME = "02" + "a".repeat(64);
@@ -42,6 +43,8 @@ const node = (listed: string[], over: Partial<SyncCursorResponse> = {}, size = 5
   cursor: async () => cursor(over),
   ...blocks(33_000),
   payer: async () => ({ count: 5, hasCode: false }),
+  numberOf: async () => null,
+  sleep: async () => {},
   page: async (before = Infinity) => {
     const rows = listed.map((trade_ref, i) => ({
       trade_ref, tx_hash: `0x${i}`, log_index: 0, block_number: 1000 - i, direction: "sent", discovered_at: Date.now(),
@@ -122,16 +125,17 @@ it("the same payment waits until a good look at Base must have found the first; 
   const hold = (look: number | null, p = PAY) => holdOn(triesOf(ME, p), WALLET, look);
   later(4 * MIN); // the node's worst good case is under 3.5 minutes
   expect(hold(Date.now())).toMatchObject({ kind: "wait" });
-  expect(hold(Date.now() - 4 * MIN)).toEqual({ kind: "node_behind" }); // no time is promised
+  expect(hold(Date.now() - 4 * MIN)).toMatchObject({ kind: "node_behind" }); // no time is promised
   for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, note: "another" }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
     expect(hold(Date.now(), other)).toBeNull();
   }
   later(60 * MIN);
   expect(hold(Date.now() - 30_000)).toBeNull();
   // Time alone proves nothing: the node stopped, never looked, or isn't known.
-  for (const look of [ended + MIN, lastLook(cursor({ staleness_label: "never_synced", staleness_seconds: 0 }), Date.now()), null]) {
-    expect(hold(look)).toEqual({ kind: "node_behind" });
+  for (const look of [ended + MIN, lastLook(cursor({ staleness_label: "never_synced", staleness_seconds: 0 }), Date.now())]) {
+    expect(hold(look)).toMatchObject({ kind: "node_behind" });
   }
+  expect(hold(null)).toMatchObject({ kind: "unread" });
 });
 
 // Catches a request still open in the wallet cleared by the clock after a reload.
@@ -139,7 +143,7 @@ it("a try the wallet never answered is cleared by the member's word only, not by
   attempt(PAY, "unclear");
   const ref = attempt(); // no answer
   later(30 * MIN);
-  expect(await checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([]))).toEqual({ kind: "ask" });
+  expect(await checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([]))).toMatchObject({ kind: "ask" });
 });
 
 // Catches the wallet opened again on the member's word before the node must have seen the first try.
@@ -157,16 +161,16 @@ it("the member's no starts the wait for a try the wallet never answered, and end
   expect(await check(node([]))).toMatchObject({ kind: "wait" });
   saidNo(ME, ref); // again at once, also with the node behind
   expect(await check(node([]))).toMatchObject({ kind: "wait" });
-  expect(await check(behind)).toEqual({ kind: "node_behind" });
+  expect(await check(behind)).toMatchObject({ kind: "node_behind" });
 
   // The way out when the node stays behind: by now a node that works would have it.
   later(7 * MIN);
-  expect(await check(behind)).toEqual({ kind: "node_behind" });
+  expect(await check(behind)).toMatchObject({ kind: "node_behind" });
   saidNo(ME, ref);
   expect(tryToLookFor(unclearTries(ME), PAY)).toBeUndefined();
   expect(unclearTries(ME)).toHaveLength(1); // still counts for the page's words
   expect(await check(behind)).toBeNull();
-  expect(await check(node([ref]))).toEqual({ kind: "went" }); // the member was wrong
+  expect(await check(node([ref]))).toMatchObject({ kind: "went" }); // the member was wrong
 });
 
 // Catches a second payment asked for after the list on the page found the first.
@@ -174,8 +178,8 @@ it("an earlier try found in the list during a run stops it, also when its entry 
   const first = attempt(PAY, "unclear");
   const kept = triesOf(ME, PAY);
   forgetListed(ME, [first]); // the list's own refresh
-  expect(await checkEarlier(ME, PAY, WALLET, kept, node([first]))).toEqual({ kind: "went" });
-  expect(await checkEarlier(ME, PAY, WALLET, kept, down)).toEqual({ kind: "node_behind" });
+  expect(await checkEarlier(ME, PAY, WALLET, kept, node([first]))).toMatchObject({ kind: "went" });
+  expect(await checkEarlier(ME, PAY, WALLET, kept, down)).toMatchObject({ kind: "unread" });
   expect(await checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([first]))).toBeNull(); // the next payment
 });
 
@@ -187,14 +191,14 @@ it("how far the node has read goes by the time of its last block, not by its wor
   const check = (reads: Partial<EarlierReads>, over = {}) => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), { ...node([], over), ...reads });
   // Permits: just before the next look, at five blocks a second and at one in two.
   for (const depth of [13_000, 128_000]) expect(await check(blocks(depth + 60_000), { staleness_seconds: 60 })).toBeNull();
-  for (const [why, reads, over] of [
-    ["it says it is current, and read only a part", blocks(40 * MIN)],
-    ["the page's Base node stands still too", blocks(40 * MIN, 40 * MIN)],
-    ["the node's clock is slow", blocks(40 * MIN), { last_synced_at: Date.now() - 39 * MIN }],
-    ["the block's time can't be read", { block: (b) => (b === undefined ? blocks(0).block() : Promise.reject(new Error("down"))) }],
-    ["the block is from the future", blocks(-10 * MIN)],
-  ] as [string, Partial<EarlierReads>, object?][]) {
-    expect(await check(reads, over), why).toEqual({ kind: "node_behind" });
+  for (const [why, kind, reads, over] of [
+    ["it says it is current, and read only a part", "node_behind", blocks(40 * MIN)],
+    ["the page's Base node stands still too", "node_behind", blocks(40 * MIN, 40 * MIN)],
+    ["the node's clock is slow", "node_behind", blocks(40 * MIN), { last_synced_at: Date.now() - 39 * MIN }],
+    ["the block's time can't be read", "unread", { block: (b) => (b === undefined ? blocks(0).block() : Promise.reject(new Error("down"))) }],
+    ["the block is from the future", "unread", blocks(-10 * MIN)],
+  ] as [string, string, Partial<EarlierReads>, object?][]) {
+    expect(await check(reads, over), why).toMatchObject({ kind });
   }
 });
 
@@ -205,9 +209,9 @@ it("a payment further down the list is found, and a list that can't be read whol
   const others = Array.from({ length: 7 }, (_, i) => `0x${i}`);
   const check = (n: EarlierReads) => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), n);
   expect(await check(node(others, {}, 3))).toBeNull();
-  expect(await check(node(Array(40).fill("0x"), {}, 2))).toEqual({ kind: "node_behind" }); // too long to read
-  expect(await check(node(others, {}, 1))).toEqual({ kind: "node_behind" }); // one block fills a page
-  expect(await check(node([...others, first], {}, 3))).toEqual({ kind: "went" });
+  expect(await check(node(Array(40).fill("0x"), {}, 2))).toMatchObject({ kind: "unread" }); // too long to read
+  expect(await check(node(others, {}, 1))).toMatchObject({ kind: "unread" }); // one block fills a page
+  expect(await check(node([...others, first], {}, 3))).toMatchObject({ kind: "went" });
 });
 
 // Catches a second payment after another wallet was linked: its list never has the first.
@@ -217,13 +221,13 @@ it("a try from a wallet that isn't linked now is held until the member says no, 
   later(30 * MIN);
   const check = (wallet: string) => checkEarlier(ME, PAY, wallet, triesOf(ME, PAY), node([]));
   const NEW = "0x" + "22".repeat(20);
-  expect(await check(NEW)).toEqual({ kind: "other_wallet", from: WALLET });
+  expect(await check(NEW)).toMatchObject({ kind: "other_wallet" });
   expect(await check(WALLET.toUpperCase().replace("0X", "0x"))).toBeNull();
   // One kept without its wallet: nobody knows whose list to look in.
   const [key] = Object.keys(localStorage);
   const kept = localStorage.getItem(key)!;
   localStorage.setItem(key, kept.replace(`"from":"${WALLET}",`, ""));
-  expect(await check(WALLET)).toEqual({ kind: "ask" });
+  expect(await check(WALLET)).toMatchObject({ kind: "ask" });
   for (const before of [localStorage.getItem(key)!, kept]) {
     localStorage.setItem(key, before);
     saidNo(ME, ref);
@@ -237,14 +241,61 @@ it("a payment that isn't in the list is sent again only when the wallet has sent
   later(30 * MIN);
   const check = (payer: EarlierReads["payer"]) => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), { ...node([]), payer });
   expect(await check(async () => ({ count: 5, hasCode: false }))).toBeNull();
-  const unproven: EarlierReads["payer"][] = [
-    async () => ({ count: 6, hasCode: false }),
-    async () => ({ count: 5, hasCode: true }), // somebody else can send for it
-    () => Promise.reject(new Error("down")),
-  ];
-  for (const payer of unproven) expect(await check(payer)).toEqual({ kind: "ask" });
+  const moved: EarlierReads["payer"] = async () => ({ count: 6, hasCode: false });
+  const upgraded: EarlierReads["payer"] = async () => ({ count: 5, hasCode: true }); // somebody else can send for it
+  for (const payer of [moved, upgraded]) expect(await check(payer)).toMatchObject({ kind: "ask" });
   saidNo(ME, ref);
-  expect(await check(unproven[0])).toBeNull();
+  expect(await check(moved)).toBeNull();
+});
+
+// Catches the member asked, or the payment sent, because one of Base's servers lacked the newest block.
+it("a count that can't be read is read again, and proves nothing either way when it never can", async () => {
+  attempt(PAY, "unclear");
+  later(30 * MIN);
+  const check = (failures: number, count: number) => {
+    const payer = async () => {
+      if (failures-- > 0) throw new Error("block not found");
+      return { count, hasCode: false };
+    };
+    return checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), { ...node([]), payer });
+  };
+  expect(await check(2, 5)).toBeNull();
+  expect(await check(2, 6)).toMatchObject({ kind: "ask" });
+  expect(await check(Infinity, 5)).toMatchObject({ kind: "unread" });
+});
+
+// Catches the member asked about a payment because of the page's own approval, and one that went taken for that approval.
+it("what this page itself sent since is known not to be the payment; anything else may be it", async () => {
+  const [approval, payment, strange] = ["0xa1", "0xa2", "0xa3"] as const;
+  const ref = attempt(PAY, "unclear"); // the wallet had sent 5: numbers 0 to 4
+  ownSent(ME, WALLET, approval);
+  ownSent(ME, WALLET, payment, refFor(ME, { ...PAY, amountUnits: 1n }));
+  later(30 * MIN);
+  const check = (count: number, numbers: Record<string, number | null | Error>, p = PAY) =>
+    checkEarlier(ME, p, WALLET, triesOf(ME, p), {
+      ...node([]),
+      payer: async () => ({ count, hasCode: false }),
+      numberOf: async (hash) => {
+        const n = numbers[hash] ?? null;
+        if (n instanceof Error) throw n;
+        return n;
+      },
+    });
+  expect(await check(7, { [approval]: 5, [payment]: 6 })).toBeNull();
+  expect(await check(6, { [approval]: 5, [payment]: null })).toBeNull(); // that one isn't on the chain yet
+  // This payment took number 5, and the approval came after it.
+  expect(await check(7, { [approval]: 6, [payment]: 7 })).toMatchObject({ kind: "ask" });
+  expect(await check(8, { [approval]: 5, [payment]: 6, [strange]: 7 })).toMatchObject({ kind: "ask" });
+  expect(await check(7, { [approval]: new Error("down"), [payment]: 6 })).toMatchObject({ kind: "unread" });
+  // A retry of this same payment that went is no reason to send it once more.
+  ownSent(ME, WALLET, strange, ref);
+  expect(await check(6, { [strange]: 5 })).toMatchObject({ kind: "ask" });
+  // Read just after its own approval, from a server that was behind: 5, and it had sent 6.
+  const next = { ...PAY, amountUnits: 3n };
+  tryEnded(ME, tryAsked(ME, refFor(ME, next), next, WALLET, 5, approval), "unclear");
+  later(30 * MIN);
+  expect(await check(6, { [approval]: 5 }, next)).toBeNull();
+  expect(await check(7, { [approval]: 5 }, next)).toMatchObject({ kind: "ask" });
 });
 
 // Catches a warning about a request the wallet never took, and an earlier one cleared while it waits there.
@@ -254,7 +305,7 @@ it("a request the wallet didn't take leaves no entry, and an earlier one may be 
   attempt(PAY, "unclear");
   attempt(PAY, "not_taken");
   expect(unclearTries(ME)).toHaveLength(1);
-  expect(holdOn(triesOf(ME, PAY), WALLET, Date.now())).toEqual({ kind: "ask" });
+  expect(holdOn(triesOf(ME, PAY), WALLET, Date.now())).toMatchObject({ kind: "ask" });
 });
 
 // Catches "Nothing was sent" and a second payment when the browser stores nothing.

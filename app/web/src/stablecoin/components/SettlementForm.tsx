@@ -74,8 +74,10 @@ import {
   checkEarlier,
   holdOn,
   lastLook,
+  ownSent,
   refFor,
   saidNo,
+  samePayment,
   stoppedWaiting,
   triesOf,
   tryAsked,
@@ -89,8 +91,9 @@ import { stablecoinApi, type ContractStateResponse, type OnrampAsset, type SyncC
 type FormStep =
   | { kind: "idle" }
   | { kind: "validation_error"; message: string }
-  /** Reading balances and the wallet's network. */
-  | { kind: "checking" }
+  /** Reading balances and the wallet's network, or `earlier`: whether an earlier try
+   *  for this payment went. */
+  | { kind: "checking"; earlier?: boolean }
   /** The wallet's network-switch prompt is open. */
   | { kind: "switching" }
   /** The wallet will ask to upgrade the account: explained here first. */
@@ -116,6 +119,9 @@ type FormStep =
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
+
+/** How long a payment waits for the wallet's count, which only a later try needs. */
+const COUNT_LIMIT_MS = 3_000;
 
 /** Leaving the page stopped a payment: said when the form is opened again. */
 let stoppedByLeaving = false;
@@ -342,6 +348,7 @@ export default function SettlementForm({
       const keptTries = triesOf(memberPubkey, payment);
       let tryId = "";
       let count: number | undefined;
+      let approval: Hex | undefined;
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -378,20 +385,40 @@ export default function SettlementForm({
               }),
             checkEarlier: async (last) => {
               // Read before the wallet is asked, and kept with the try (unclearTries.ts sentNothing).
-              const counted = last ? client.getTransactionCount({ address: wallet }).catch(() => undefined) : undefined;
-              const earlier = await checkEarlier(memberPubkey, payment, wallet, keptTries, {
-                cursor: stablecoinApi.getSyncCursor,
-                block: async (n) => {
-                  const b = await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) });
-                  return { number: Number(b.number), time: Number(b.timestamp) * 1000 };
+              // Without it only the member can say later whether that try went.
+              const counted = last
+                ? waitForWallet(client.getTransactionCount({ address: wallet }), { timeoutMs: COUNT_LIMIT_MS }).catch(
+                    () => undefined,
+                  )
+                : undefined;
+              const earlier = await checkEarlier(
+                memberPubkey,
+                payment,
+                wallet,
+                keptTries,
+                {
+                  cursor: stablecoinApi.getSyncCursor,
+                  block: async (n) => {
+                    const b = await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) });
+                    return { number: Number(b.number), time: Number(b.timestamp) * 1000 };
+                  },
+                  payer: async (n) => {
+                    const at = { address: wallet, blockNumber: BigInt(n) };
+                    const [sent, code] = await Promise.all([client.getTransactionCount(at), client.getCode(at)]);
+                    return { count: sent, hasCode: code !== undefined };
+                  },
+                  numberOf: async (hash) => {
+                    const tx = await client.getTransaction({ hash }).catch((err) => {
+                      if ((err as { name?: string }).name === "TransactionNotFoundError") return null;
+                      throw err;
+                    });
+                    const own = tx !== null && tx.blockNumber !== null && tx.from.toLowerCase() === wallet.toLowerCase();
+                    return own ? tx.nonce : null;
+                  },
+                  page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
                 },
-                payer: async (n) => {
-                  const at = { address: wallet, blockNumber: BigInt(n) };
-                  const [sent, code] = await Promise.all([client.getTransactionCount(at), client.getCode(at)]);
-                  return { count: sent, hasCode: code !== undefined };
-                },
-                page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
-              });
+                () => setStep({ kind: "checking", earlier: true }),
+              );
               count = await counted;
               return earlier;
             },
@@ -442,15 +469,18 @@ export default function SettlementForm({
                 }),
                 router,
               ),
-            approve: (units) =>
-              writeContractAsync({
+            approve: async (units) => {
+              approval = await writeContractAsync({
                 chainId: DEFAULT_CHAIN.id,
                 account: wallet,
                 address: usdc,
                 abi: ERC20_ABI,
                 functionName: "approve",
                 args: [router, units],
-              }),
+              });
+              ownSent(memberPubkey, wallet, approval);
+              return approval;
+            },
             waitForReceipt: async (hash): Promise<ReceiptOutcome> => {
               // viem resolves (does not reject) when the wallet replaced the
               // tx, with the replacement's receipt: a cancel's receipt is a
@@ -487,7 +517,7 @@ export default function SettlementForm({
             // rpc_url is null here (we don't have direct access to the
             // wallet's RPC endpoint; reverted-tx detection uses wagmi's
             // publicClient, pinned to the settlement chain).
-            onSettleSent: (settleHash) =>
+            onSettleSent: (settleHash) => {
               addPendingEntry(memberPubkey, {
                 tx_hash: settleHash,
                 submitted_at: Date.now(),
@@ -496,9 +526,11 @@ export default function SettlementForm({
                 amount_units_raw: amountUnits.toString(),
                 rpc_url: null,
                 status: "submitted",
-              }),
+              });
+              ownSent(memberPubkey, wallet, settleHash, tradeRef);
+            },
             onPaymentAsked: () => {
-              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count);
+              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count, approval);
             },
             onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
             onProgress: (progress) => {
@@ -650,13 +682,20 @@ export default function SettlementForm({
   const unclear = unclearTries(memberPubkey);
   const amountUnits = parseUsdcAmount(amount);
   const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
-  const earlierTry = tryToLookFor(unclear, typed);
+  const held = step.kind === "held" ? step.hold : null;
+  const earlierTry = held
+    ? unclear.find((t) => t.id === held.on.id && !t.put_away_at)
+    : tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.
-  const sameTries = unclear.filter((t) => t.ref === earlierTry?.ref);
-  const hold = holdOn(sameTries, registeredWalletAddress, cursor && lastLook(cursor, cursorReadAt));
-  // Held for a try whose entry has gone since: the list has it, or another tab heard a no.
-  const heldForNone = step.kind === "held" && !(typed && triesOf(memberPubkey, typed).length > 0);
+  const sameTries = unclear.filter((t) => !t.put_away_at && earlierTry && samePayment(t.ref, earlierTry.ref));
+  // What the check found, unless the wallet has answered that try since.
+  const hold =
+    held && held.on.ended_at === earlierTry?.ended_at
+      ? held
+      : holdOn(sameTries, registeredWalletAddress, cursor && lastLook(cursor, cursorReadAt));
+  // Held for a try whose entry has gone since: the list has it, or another tab was told.
+  const heldForNone = held !== null && !earlierTry;
   // What was said of the payment in the form ends when the form changes.
   useEffect(() => {
     setStep((s) => (s.kind === "held" ? { kind: "idle" } : s));
@@ -830,9 +869,9 @@ export default function SettlementForm({
         <EarlierTry
           key={`${earlierTry.id} ${step.kind}`}
           tried={earlierTry}
-          hold={step.kind === "held" ? step.hold : hold}
+          hold={hold}
           walletName={walletName}
-          justRefused={step.kind === "held"}
+          justRefused={held !== null}
           justEnded={step.kind === "notice" && step.mayBeSent}
           onSaidNo={() => {
             saidNo(memberPubkey, earlierTry.ref);
@@ -955,7 +994,9 @@ function StepProgress({
 }) {
   const label =
     step.kind === "checking"
-      ? "Checking your balance and network…"
+      ? step.earlier
+        ? "Checking whether your earlier try went. You can press Cancel to stop."
+        : "Checking your balance and network…"
       : step.kind === "switching"
       ? switchPromptLabel(DEFAULT_CHAIN.id, walletName)
       : step.kind === "paying"

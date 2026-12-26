@@ -18,13 +18,15 @@ function nextStep(hold: Hold | null, walletName: string): string {
     }
     case "node_behind":
       return (
-        "It takes longer now: your node is behind, or can't be checked. You can send it again here " +
+        "It takes longer now: your node is behind. You can send it again here " +
         "once the node has caught up, if it isn't there then."
       );
+    case "unread":
+      return "This page can't check right now whether it went. You can try again in a minute.";
     case "ask":
       return `${walletName} hasn't told this page how it ended. If it didn't go, say so below. You can then send it again here a few minutes later, if it isn't there by then.`;
     case "other_wallet":
-      return `It was from wallet ${shortAddress(hold.from)}, which isn't linked now, so it won't show in your history below. Look in that wallet before you send it again.`;
+      return `It was from wallet ${shortAddress(hold.on.from!)}, which isn't linked now, so it won't show in your history below. Look in that wallet before you send it again.`;
     default:
       return "Check there before you send it again.";
   }
@@ -73,7 +75,7 @@ export default function EarlierTry({
         {mayAsk && asking && (
           <div style={{ marginTop: 8 }}>
             <strong>
-              Open {elsewhere ? `wallet ${shortAddress(hold.from)}` : walletName} and look at its activity. Is this payment there, or still waiting for your answer?
+              Open {elsewhere ? `wallet ${shortAddress(hold.on.from!)}` : walletName} and look at its activity. Is this payment there, or still waiting for your answer?
             </strong>
             <div style={{ marginTop: 4 }}>One marked failed may still have gone.</div>
             <div className="stablecoin-actions" style={{ marginTop: 8 }}>
