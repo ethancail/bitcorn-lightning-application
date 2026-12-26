@@ -7,7 +7,8 @@
 // gating D1 removed fresh grace). The column is still read here because
 // the status response keeps reporting `grace.fresh_until` for older member
 // nodes. Migration 071 moves grace_days_worker from 7 to 30.
-// Values can be edited via /api/admin/subscription-policy (Stage 5).
+// No route edits these values: they change by a migration in a release, as
+// 071 did.
 
 import { db } from "../db";
 import type { SubscriptionPolicySnapshot } from "./paymentMath";

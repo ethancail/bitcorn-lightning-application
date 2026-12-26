@@ -2,8 +2,9 @@
 // polar-preflight.test.mjs — node:test suite for the deposit-utxos-unledgered
 // check in scripts/polar-preflight.mjs, section (k) below: the one part of the
 // preflight that reads a ledger; and network 1's declared extension (D16 as
-// amended by R-76 and R-79), section (x): one permit and one refuse case. Only
-// those are tested here.
+// amended by R-76 and R-79), section (x): one permit and one refuse case; and
+// what --repair says brought a missing peer back, section (r). Only those are
+// tested here.
 //
 // Run the pinned Node 24 binary (.nvmrc) by its path, not whatever `node` is
 // first on PATH:
@@ -595,4 +596,42 @@ test("(x) refuse: with Farmer2 declared, an undeclared sixth LND container still
   assert.equal(statusOf(lines, "containers"), "FAIL");
   assert.match(lineOf(lines, "containers"), / expected=6 found=7 missing=\[\] unexpected=\[polar-n1-dave\] not-running=\[\]$/);
   assert.equal(exitCode, 1);
+});
+
+// ─── (r) --repair: a stale tip's peer drop, or a stale IP's ───────────────
+// Catches a pre-flight that runs `connect` for a peer the block was bringing
+// back by itself, and so reports the wrong cause.
+
+test("(r) after the block, a peer that returns by itself is reported so; only the one still missing is connected", async () => {
+  const { home } = ledgerHome();
+  const connect = (n) => lncli("Treasury", "connect", `${PUB[n]}@${n}:9735`);
+  let mined = false;
+  let peerReads = 0;
+  const connected = [];
+  const lines = [];
+  const docker = async (args) => {
+    const key = args.join(" ");
+    if (key.includes("generatetodescriptor")) { mined = true; return ok("{}"); }
+    if (key.includes(" connect ")) { connected.push(key); return ok("{}"); }
+    if (key.endsWith(" getinfo")) return getinfoOut(ALL_NODES.find((n) => key === K.getinfo(n)), { synced_to_chain: mined });
+    if (key === K.peers) {
+      peerReads += 1;
+      return peersOut([
+        PUB["External-Peer-1"],
+        ...(peerReads >= 3 ? [PUB.Merchant1] : []), // back by itself, two reads after the first
+        ...(connected.length > 0 ? [PUB.Farmer1] : []), // back only once connected
+      ]);
+    }
+    return healthy()[key] ?? bad("unplanned");
+  };
+  const { exitCode } = await runPreflight({
+    docker, ps: async () => ok(QUIET_PS), readCompose: async () => COMPOSE, readSettings: readGoodSettings, sleep: async () => {},
+    print: (line) => lines.push(line), env: {}, readNetworks: readFiveNetworks, home, repair: true,
+  });
+  assert.equal(statusOf(lines, "repair-stale-tip"), "REPAIRED"); // setup: the block was mined
+  assert.deepEqual(connected, [connect("Farmer1")]);
+  assert.equal(statusOf(lines, "peer-returned:Merchant1"), "REPAIRED");
+  assert.equal(statusOf(lines, "repair-peer:Farmer1"), "REPAIRED");
+  assert.equal(statusOf(lines, "treasury-peers"), "REPAIRED");
+  assert.equal(exitCode, 0);
 });

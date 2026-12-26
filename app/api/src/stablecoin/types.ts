@@ -197,8 +197,11 @@ export interface RailFeeTotals {
 }
 
 export interface RailFeeWindowTotals extends RailFeeTotals {
-    /** Inclusive block range actually counted, stated so no reader has to
-     *  trust the word "24h" — the window is block-keyed, not time-keyed. */
+    /** Where the window starts, in ms: 24 hours before the last successful sync.
+     *  It counts what this node indexed since then. */
+    from_at: number;
+    /** The oldest block counted (to_block when nothing was) and the last synced
+     *  one. Information only: the window goes by time. */
     from_block: number;
     to_block: number;
 }

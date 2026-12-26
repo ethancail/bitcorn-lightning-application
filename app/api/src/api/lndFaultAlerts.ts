@@ -148,7 +148,7 @@ function certEscalation(
     note:
       ` — NOT TRANSIENT: LND's TLS certificate EXPIRED on ${on} ` +
       `(${days} day${days === 1 ? "" : "s"} ago), so this will not clear on its own. ` +
-      `Restart the Lightning app so LND issues a new certificate, then restart Bitcorn.`,
+      `Restart the Lightning app so LND issues a new certificate, then restart BitCorn.`,
   };
 }
 

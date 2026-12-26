@@ -8,7 +8,8 @@
 // on the member-local API, which proxies to the treasury (same Bearer
 // resolution + 401/503 discrimination as /status; see paymentsHandler.ts).
 //
-// Error-state parity with the panel: maps 401 → loading, 503 +
+// Error-state parity with the panel: maps 401 → loading (asked again every 15 s,
+// and "couldn't load" once five in a row are refused), 503 +
 // no_local_token/no_treasury_key → infrastructure error, 503 +
 // treasury_unreachable → transport-unreachable (added in PR #177).
 //
@@ -17,7 +18,7 @@
 // surfaces at the bottom (oldest received_at) — exactly where the
 // member's mental model expects "how my membership started" to live.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   api,
@@ -35,20 +36,27 @@ type ViewState =
   | { kind: "transport_unreachable"; detail?: string }
   | { kind: "network_error"; detail?: string };
 
+/** As the panel's POLL_INTERVAL_MS and AUTH_ERROR_LIMIT: about a minute of 401s. */
+const AUTH_RETRY_MS = 15_000;
+const AUTH_ERROR_LIMIT = 5;
+
 export default function SubscriptionPayments() {
   const [view, setView] = useState<ViewState>({ kind: "loading" });
   const [refreshingSinceMs, setRefreshingSinceMs] = useState<number | null>(null);
 
+  const authErrorsInARow = useRef(0);
   const fetchPayments = useCallback(async () => {
     setRefreshingSinceMs(Date.now());
     try {
       const res = await api.getSubscriptionPayments();
+      authErrorsInARow.current = 0;
       setView({ kind: "ok", payments: res.payments });
     } catch (err: any) {
       const statusCode: number | undefined = err?.status;
       const detail: string | undefined = err?.detail ?? err?.message;
       const code: string | undefined = err?.code;
-      if (statusCode === 401) {
+      authErrorsInARow.current = statusCode === 401 ? authErrorsInARow.current + 1 : 0;
+      if (statusCode === 401 && authErrorsInARow.current < AUTH_ERROR_LIMIT) {
         setView({ kind: "auth_error" });
       } else if (statusCode === 503 && code === "treasury_unreachable") {
         setView({ kind: "transport_unreachable", detail });
@@ -65,6 +73,14 @@ export default function SubscriptionPayments() {
   useEffect(() => {
     void fetchPayments();
   }, [fetchPayments]);
+
+  // This page reads once, so a 401 needs its own next read, or the skeleton
+  // would stay after the token came back.
+  useEffect(() => {
+    if (view.kind !== "auth_error") return;
+    const id = setTimeout(() => void fetchPayments(), AUTH_RETRY_MS);
+    return () => clearTimeout(id);
+  }, [view, fetchPayments]);
 
   return (
     <div className="sub-history-page">
@@ -96,7 +112,8 @@ function SubscriptionPaymentsBody({
 }) {
   if (view.kind === "loading" || view.kind === "auth_error") {
     // 401 is a transient state (token re-issuance via the refresh
-    // scheduler) — render the skeleton, same affordance as the panel.
+    // scheduler) — render the skeleton, same affordance as the panel. Past
+    // AUTH_ERROR_LIMIT the view is network_error, below.
     return <PaymentsSkeleton />;
   }
   if (view.kind === "infrastructure_error") {

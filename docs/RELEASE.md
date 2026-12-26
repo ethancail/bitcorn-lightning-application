@@ -401,13 +401,11 @@ sudo docker ps --format '{{.Names}}\t{{.Image}}' | grep bitcorn   # every Bitcor
 ```
 That also gives you the API container's **actual** name, which you need below.
 
-> ⚠ **The API container's name is not consistent across this repo's docs.**
-> `docs/operator-runbook.md:69` uses `bitcorn-lightning-node_api_1` (underscores,
-> Compose v1) and `docs/AUTOBUY_OPERATOR_GUIDE.md:85` uses
-> `bitcorn-lightning-node-api-1` (hyphens, Compose v2). Which one is live depends on
-> the Compose version `umbreld` invokes on that host, and I could not determine it
-> from the repo. **Read the name off `docker ps` rather than typing either form.**
-> Below, `$API` stands for whichever it is:
+> ⚠ **The API container's name depends on the host.** Both live nodes ran
+> `bitcorn-lightning-node_api_1` (underscores) on 2026-11-20. A Compose version that
+> joins names with hyphens would make it `bitcorn-lightning-node-api-1`. **Read the
+> name off `docker ps` rather than typing either form.** Below, `$API` stands for
+> whichever it is:
 > ```bash
 > API=$(sudo docker ps --format '{{.Names}}' | grep -E 'bitcorn.*api')
 > ```

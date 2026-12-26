@@ -52,7 +52,7 @@
 // these fees go?" — do not let a future edit imply otherwise.
 
 import type { IncomingMessage, ServerResponse } from "http";
-import { getContractState, getSyncCursor, sumSettlementFees } from "../base/store";
+import { getContractState, getSyncCursor, sumSettlementFees, type SettlementFeeTotals } from "../base/store";
 import { classifyRailStaleness, railStalenessSeconds } from "./staleness";
 import { formatUsdcUnits } from "./handlers";
 import type { RailFeeRevenueResponse, RailFeeTotals } from "./types";
@@ -62,26 +62,19 @@ const JSON_CT = { "Content-Type": "application/json" };
 const USDC_DECIMALS = 6;
 
 /**
- * Blocks in a 24h window on Base.
+ * The window is a length of TIME. It used to be 43,200 blocks, a day at one
+ * block in 2 s; Base now makes five a second (its Denim upgrade, 2026), and the
+ * "24h" figure covered 2.4 hours. Never turn blocks into time here.
  *
- * MEASURED, not assumed (2026-08-10, Base mainnet): the timestamp delta across
- * exactly 43,200 blocks was exactly 86,400 s — 2.0000 s/block — and six
- * 1,000-block samples spanning that range were each exactly 2,000 s. Base is an
- * OP Stack chain with a fixed 2 s slot; empty blocks are produced when there is
- * no demand, so the rate does not vary with traffic.
- *
- * The one thing that breaks it is a sequencer outage, and it breaks in a single
- * direction: if blocks stop for D, then (anchor - 43200) reaches back 24h + D,
- * so the window OVER-covers and the figure over-states. It cannot under-report.
- *
- * The sound fix is real block timestamps, which /base/events does not return
- * (see the note in base/sync.ts on settled_at). Until then the mitigation is
- * disclosure rather than cleverness: from_block/to_block ship in the response
- * so a reader can always see what was actually counted, and the UI says "~24h".
+ * What is timed is when THIS NODE INDEXED a settlement: about a minute after it
+ * happened while the loop runs. /base/events returns no block time (see the note
+ * in base/sync.ts on settled_at). So after the node was off, or on a first sync,
+ * what it catches up on counts as new for a day: the figure can say too much
+ * then, never too little. That is why the panel says "seen by this node since".
  */
-const BLOCKS_PER_24H = 43_200;
+const WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function toTotals(t: { feeUnits: bigint; grossUnits: bigint; settlementCount: number }): RailFeeTotals {
+function toTotals(t: SettlementFeeTotals): RailFeeTotals {
     return {
         // Raw base units are the contract; the *_human strings are a courtesy.
         fee_units_raw: t.feeUnits.toString(),
@@ -102,23 +95,28 @@ export function buildRailFeeRevenue(nowMs: number): RailFeeRevenueResponse {
     const cursor = getSyncCursor();
     const state = getContractState();
 
-    // The 24h window is anchored on the CURSOR, not the chain tip. The data only
-    // extends as far as we have indexed, so anchoring on the tip would silently
-    // yield an empty window whenever sync lags. Anchored here, the window means
-    // "the last ~24h of indexed data" — and how old THAT is, is exactly what the
-    // freshness block below reports.
+    // The 24h window ends at the CURSOR's last success, not now. The data only
+    // extends as far as we have indexed, so ending it now would silently yield an
+    // empty window whenever sync lags. Anchored here, the window means "the last
+    // 24h of indexed data" — and how old THAT is, is exactly what the freshness
+    // block below reports.
     const toBlock = cursor.lastSyncedBlockNumber;
-    const fromBlock = Math.max(0, toBlock - BLOCKS_PER_24H);
+    const fromAt = Math.max(0, cursor.lastSuccessAt - WINDOW_MS);
 
     const allTime = sumSettlementFees();
-    // A never-synced node has toBlock 0, so the window is [0, 0] and the query
-    // matches nothing — correct, and the never_synced label is what stops the
-    // client rendering that as a meaningful zero.
-    const window = sumSettlementFees(fromBlock);
+    // A never-synced node has no settlements, so the query matches nothing —
+    // correct, and the never_synced label is what stops the client rendering that
+    // as a meaningful zero.
+    const window = sumSettlementFees(fromAt);
 
     return {
         all_time: toTotals(allTime),
-        last_24h: { ...toTotals(window), from_block: fromBlock, to_block: toBlock },
+        last_24h: {
+            ...toTotals(window),
+            from_at: fromAt,
+            from_block: window.firstBlock ?? toBlock,
+            to_block: toBlock,
+        },
         // ⚠ SHIPS IN THE SAME PAYLOAD ON PURPOSE. SUM(fee) === 0 means
         // "genuinely zero" only when the cursor is fresh; under never_synced it
         // means "nothing was ever looked at". Returning the numbers without the

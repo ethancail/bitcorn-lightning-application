@@ -284,13 +284,15 @@ export const api = {
   getMemberCosts: () => apiFetch<MemberCosts>("/api/member/costs"),
   /** The effective member swap limits per direction (drive-mode P1 item 6). */
   getSwapLimits: () => apiFetch<SwapLimits>("/api/swaps/limits"),
-  /** `only: "withdrawals"`: Loop Outs that were started, no top-ups and no
-   *  unconfirmed quotes. The server filters before the limit, so neither uses
-   *  up a place. */
-  getSwapHistory: (limit?: number, only?: "withdrawals") => {
+  /** `only`: one page's own swaps that were started ("withdrawals" are Loop
+   *  Outs, "top-ups" Loop Ins), no unconfirmed quotes. `running`: of those,
+   *  the ones not finished. The server filters before the limit, so nothing
+   *  left out uses up a place. */
+  getSwapHistory: (limit?: number, only?: "withdrawals" | "top-ups", running = false) => {
     const q = new URLSearchParams();
     if (limit) q.set("limit", String(limit));
-    if (only === "withdrawals") { q.set("type", "loop_out"); q.set("started", "true"); }
+    if (only) { q.set("type", only === "withdrawals" ? "loop_out" : "loop_in"); q.set("started", "true"); }
+    if (running) q.set("running", "true");
     return apiFetch<{ swaps: SwapRequest[] }>(`/api/swaps/history${q.size ? `?${q}` : ""}`);
   },
   // Swaps — admin
@@ -994,8 +996,9 @@ export type RailFeeTotals = {
 };
 
 export type RailFeeWindowTotals = RailFeeTotals & {
-  /** Inclusive block range actually counted. Stated so a reader never has to
-   *  trust the word "24h" — see the API handler's note on block-keyed windows. */
+  /** Where the window starts, in ms. It counts what the node indexed since then. */
+  from_at: number;
+  /** The oldest block counted and the last synced one. Information only. */
   from_block: number;
   to_block: number;
 };

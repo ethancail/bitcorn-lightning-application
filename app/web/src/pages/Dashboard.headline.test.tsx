@@ -1,4 +1,5 @@
-// guards: money
+// guards: money, logic
+// catches: "All systems healthy" shown after a failed read, or while Lightning is unsynced, or no channel is active
 // PR 6 on the treasury dashboard:
 //   H2 — the headline numbers are the treasury's own money: 24-hour net,
 //        total capital (the balances' total), capital deployed. Before
@@ -20,6 +21,7 @@ const stub = vi.hoisted(() => ({
   getAlerts: vi.fn(),
   getTreasuryMetrics: vi.fn(),
   getNodeBalances: vi.fn(),
+  getNode: vi.fn(),
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -37,12 +39,12 @@ const period = (net: number, rebalance = 0) => ({
   rebalance_costs_sats: rebalance, net_sats: net,
 });
 
-const metrics = (o: { per1m?: number; fraction?: number; deployed?: number; net24?: number; rebalance24?: number } = {}) => ({
+const metrics = (o: { per1m?: number; fraction?: number; deployed?: number; net24?: number; rebalance24?: number; active?: number } = {}) => ({
   as_of: 0,
   all_time: period(9_000),
   last_24h: period(o.net24 ?? 1_234, o.rebalance24 ?? 0),
   liquidity: {
-    channels_total: { local_sats: 0, remote_sats: 0, capacity_sats: 0, active_count: 2, total_count: 3 },
+    channels_total: { local_sats: 0, remote_sats: 0, capacity_sats: 0, active_count: o.active ?? 2, total_count: 3 },
     treasury_channel: null,
   },
   capital_efficiency: {
@@ -60,6 +62,7 @@ let root: Root;
 
 beforeEach(() => {
   stub.getNodeBalances.mockResolvedValue(balances);
+  stub.getNode.mockResolvedValue({ synced_to_chain: 1 });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -145,5 +148,32 @@ describe("signed figures: a loss or a cost never reads as a gain", () => {
     root = createRoot(host);
     await renderWith(metrics({ rebalance24: 1_234 }));
     expect(rebalanceCost()).toBe("−1,234sats");
+  });
+});
+
+describe("the all-clear is shown only when it is known", () => {
+  const allClear = () => host.textContent!.includes("All systems healthy");
+
+  it("shows when the alerts loaded empty, Lightning is synced and a channel is active", async () => {
+    await renderWith(metrics());
+    expect(allClear()).toBe(true);
+  });
+
+  it.each<[string, () => void]>([
+    ["Lightning is not synced", () => stub.getNode.mockResolvedValue({ synced_to_chain: 0 })],
+    ["no channel is active", () => stub.getTreasuryMetrics.mockResolvedValue(metrics({ active: 0 }))],
+    ["the alerts could not be read", () => stub.getAlerts.mockRejectedValue(new Error("down"))],
+    ["the node could not be read", () => stub.getNode.mockRejectedValue(new Error("down"))],
+  ])("goes away at the next poll when %s", async (_name, breakIt) => {
+    vi.useFakeTimers();
+    try {
+      await renderWith(metrics());
+      expect(allClear()).toBe(true);
+      breakIt();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(allClear()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

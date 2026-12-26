@@ -114,6 +114,7 @@ async function renderDashboard() {
 }
 
 const nums = () => [...host.querySelectorAll(".headline .hl-num")].map((e) => e.textContent);
+const firstLabel = () => host.querySelector(".headline .hl-label")!.textContent;
 
 describe("H2: the member's headline numbers, per declared role", () => {
   it("farmer: in your connection (the local balance), then room to receive (P1's figure)", async () => {
@@ -125,6 +126,16 @@ describe("H2: the member's headline numbers, per declared role", () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
     expect(nums()).toEqual(["630,000", "740,000"]);
+    expect(firstLabel()).toBe("Available to send");
+  });
+
+  // Backlog e7a8ad2f80: nothing can be sent, so no amount is called available.
+  it("merchant with the connection down: what is in it, not an amount available to send", async () => {
+    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant", false));
+    stub.getMemberStats.mockResolvedValue(memberStats({ active: false }));
+    await renderDashboard();
+    expect(nums()[0]).toBe("640,000");
+    expect(firstLabel()).toBe("In your connection");
   });
 
   it("unknown role (P6-7): your balance, then room to receive (P1's figure, R33 finding 6)", async () => {

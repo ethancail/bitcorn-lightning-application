@@ -34,7 +34,7 @@ const NONZERO = {
 function response(over: Partial<RailFeeRevenueResponse> = {}): RailFeeRevenueResponse {
   return {
     all_time: { ...ZERO },
-    last_24h: { ...ZERO, from_block: 49_750_576, to_block: 49_793_776 },
+    last_24h: { ...ZERO, from_at: 1_754_749_200_000, from_block: 49_750_576, to_block: 49_793_776 },
     freshness: {
       last_synced_block_number: 49_793_776,
       last_success_at: 1_754_835_600_000,

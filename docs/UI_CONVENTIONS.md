@@ -55,7 +55,7 @@ The tests hold these: `colourContrast.test.ts` computes every ruled pairing in b
 - `--font`: Inter — the one UI font, for text, labels and numbers (tabular digits). `--sans` and `--mono` are both `var(--font)`; `--mono` is a kept name, not a monospace.
 - `--font-id`: IBM Plex Mono — identifiers only: node IDs, pubkeys, txids, addresses, invoices, hashes. The `.ident` class sets it.
 - Both are set in `font.css`, the only file that names a face. There is no font setting. In JSX use these variables, never a face's name.
-- Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`, so the parser guards keep reading real sizes. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, the allowlisted `0.5625rem` gauge labels, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
+- Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`, so the parser guards keep reading real sizes. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
 - No font size under 9px at text 1.0 (UI redesign P5; PR 9) — the hard limit the tests enforce, under the steps' floor. SVG text in a scaled viewBox is judged by its rendered size at 390px and 1440px. `typeFloor.test.ts`, `typeShrink.test.ts` and `LiquidityTopology.test.tsx` hold it.
 - The root is `calc(14px * var(--text-scale))`, pinned by `rootSize.test.ts`. Daybreak inherits it, and six tests model the 14px literally — a change re-values every screen (see that test's list).
 - Text-entry controls are at least 16px on a touch screen, so iOS Safari does not zoom the page when one takes focus. Under `@media (pointer: coarse)` every text-entry `input`, every `select` and every `textarea` is `max(16px, 1rem)` — at least 16px, and never smaller than its own size; checkboxes, radios, sliders and button inputs are untouched. A desktop (a fine pointer) renders at the control's own size. So: **give a text-entry control its size with a class, never an inline `fontSize`** (an inline size beats the floor), and keep that class rule under 1rem and under the floor's specificity, `(0,2,2)`. The viewport is not locked (no `maximum-scale` / `user-scalable=no`) and the root stays 14px. `inputZoom.test.ts` holds it. The Auto-Buy page's selects and textarea (`components/autoBuy/`, no-touch above) take their sizes from classes too, by a style-only exception Ethan approved for this change; no control anywhere carries an inline size. Decision: `decisions/2026-10-16-member-ui-fixes-item-2-ios-input-zoom-coarse-pointer-16px-floor-inline-sizes-removed.md` (member-ui-fixes item 2, ruling S2).
@@ -244,7 +244,7 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 | **Settings (`SettingsPage` in App.tsx)** | v1.9.40-43 made it compact, which packed everything in — now feels dense. Clear winner for polish. |
 | `Contacts.tsx` (638 lines) | Table-heavy; inline editing needs visual separation from display rows. |
 | `Peers.tsx` | Treasury-only; "recommended peers" cards could be more informative. |
-| `Wizard.tsx` | Onboarding; first-run experience, matters for new members. Feels dated. |
+| `Wizard.tsx` | Treasury-only first-run setup; members never see it. Feels dated. |
 | `DepositBitcoin.tsx` | Simple but QR + address layout is cramped. |
 | **Channels page (defined in App.tsx as `ChannelsPage`)** | Lane tables got column-alignment fixes in v1.9.31-32 but still a lot of information density. |
 | **Liquidity page (`LiquidityPage`)** | v1.9.35 reduced it to just the network graph, which is great, but the graph itself could use tooltips/legend polish. |
@@ -254,7 +254,7 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 ## Suggested attack order (highest impact first)
 
 1. **Settings** — operators see it on every install, high frequency, currently dense.
-2. **Wizard / onboarding** — first impression, gates new member adoption.
+2. **Wizard (treasury first-run setup)** — a new treasury operator's first impression; members go straight to their dashboard.
 3. **Dashboard (treasury + member)** — daily-use pages, subtle polish compounds.
 4. **Channels page** — lane tables are the operator's main read of node state.
 5. **Contacts** — frequent for anyone using the address book.

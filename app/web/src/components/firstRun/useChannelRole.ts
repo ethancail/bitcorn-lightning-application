@@ -1,8 +1,8 @@
 // ChannelRolePanel's behaviour — the load effect and the save handler, moved as
 // they are out of App.tsx (member-first-run-ui separation slice, B.3, ruling (b)).
 //
-// Carried as they are, NOT fixed (B): the load error and the save error are
-// both swallowed.
+// A failed save sets saveFailed, which the panel words. The load error is still
+// swallowed, as it was carried (B).
 
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
@@ -11,6 +11,7 @@ export function useChannelRole() {
   const [role, setRole] = useState<"unknown" | "merchant" | "farmer">("unknown");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   useEffect(() => {
     api.getMemberLiquidityStatus()
@@ -24,15 +25,18 @@ export function useChannelRole() {
 
   async function handleSetRole(newRole: "merchant" | "farmer" | "unknown") {
     setSaving(true);
+    setSaveFailed(false);
     try {
       await api.setChannelRole(newRole);
       setRole(newRole);
       // Notify MemberShell so the sidebar refetches and updates labels immediately
       // (rather than waiting up to 15s for the next poll).
       window.dispatchEvent(new CustomEvent("bitcorn:role-changed"));
-    } catch {}
+    } catch {
+      setSaveFailed(true);
+    }
     setSaving(false);
   }
 
-  return { role, loading, saving, handleSetRole };
+  return { role, loading, saving, saveFailed, handleSetRole };
 }

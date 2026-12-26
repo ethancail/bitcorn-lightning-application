@@ -135,8 +135,8 @@ describe("R7 — below the minimum", () => {
     await mount(
       stats(true, 49_619, 350_000),
       limits({ availableNow: 0, alwaysStays: { total_sats: 49_619, reserve_sats: 3_500, fee_headroom_sats: 6_500, swap_buffer_sats: 39_619 } }),
-      // The server's trigger as it sends it today (min + always_stays.total;
-      // it understates the real trigger — filed, not fixed, in this slice).
+      // A figure from the server; whether it is the right one is the API's test
+      // (swapOptions.route.test.ts).
       blockedOptions("nothing_movable", 299_619),
     );
     expect(answer()).toBe("Nothing to withdraw yet");

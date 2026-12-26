@@ -31,7 +31,7 @@ import type { IncomingMessage } from "http";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
 import { capacityOf } from "../lightning/capacity";
-import { getHubChannel, getHubChannelForDisplay } from "../lightning/hubChannel";
+import { getHubChannel, getHubChannelForDisplay, type HubChannelRow } from "../lightning/hubChannel";
 import { getLoopInQuote, getLoopOutQuote } from "../lightning/loop";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { calmReading } from "../transfers/feeSamples";
@@ -60,8 +60,9 @@ export type SwapOptions = {
   room_sats: number | null;
   calm: "calm" | "not_calm" | "unknown";
   min_sats: number;
-  /** Farmer, nothing movable: the minimum plus what always stays — the honest
-   *  line's "once … is waiting". */
+  /** Farmer, nothing movable: the connection balance at which the smallest
+   *  withdrawal can really move, at today's fees (withdrawTriggerSats). null
+   *  when no such figure can be named. */
   trigger_sats: number | null;
   quote_state: "ok" | "unavailable" | "not_needed";
   /** false when there is no BTC/USD rate: the fee limit is a dollar figure,
@@ -128,6 +129,34 @@ export async function quoteBasedMax(
   return null; // did not settle in three quotes: offer no Max rather than a refusable one
 }
 
+/**
+ * The connection balance at which quoteBasedMax first offers `min`: the full
+ * reserve, lnd's fee headroom and the swap buffer (not always_stays, whose
+ * parts are capped at today's balance), plus `min` and its fee. Display only.
+ * null when loopd can't quote, or when moving sats across this connection
+ * never gets there (it is too small, or its room is not known yet).
+ */
+async function withdrawTriggerSats(hub: HubChannelRow, min: number, now: number): Promise<number | null> {
+  // The smallest spendable with spendable − fee(spendable) ≥ min.
+  let spendable = min;
+  let settled = false;
+  for (let i = 0; i < 5 && !settled; i++) {
+    const fee = await quotedFee("loop_out", spendable, now);
+    if (fee == null) return null;
+    settled = spendable - fee >= min;
+    if (!settled) spendable = min + fee;
+  }
+  if (!settled) return null;
+  const needed = spendable + ENV.swapMemberRoutingBufferSat;
+  // What room to send leaves out does not depend on the balance: read it at a full one.
+  const kept = hub.capacity_sat - capacityOf({ ...hub, local_balance_sat: hub.capacity_sat }).room_to_send_sats;
+  const trigger = kept + needed;
+  // The same connection with that balance, the difference come from the other side.
+  const remote = hub.remote_balance_sat - (trigger - hub.local_balance_sat);
+  const then = capacityOf({ ...hub, local_balance_sat: trigger, remote_balance_sat: remote });
+  return remote >= then.remote_reserve_sats && then.room_to_send_sats >= needed ? trigger : null;
+}
+
 /** The member's fee limit in sats: the one dollar figure (R48) at the rate.
  *  null with no rate — then it can't be checked, and a card is not flagged
  *  (R59(2)). */
@@ -168,19 +197,18 @@ export async function getSwapOptions(direction: "loop_out" | "loop_in", nodePubk
   if (direction === "loop_out") {
     const room = cap.room_to_receive_sats;
     const availableNow = limits.loop_out.available_now_sats;
-    const stays = limits.loop_out.always_stays;
     if (availableNow < min) {
       const dailyBinds = limits.loop_out.daily_remaining_sats < min;
       return {
         ...base, state: dailyBinds ? "daily_limit" : "nothing_movable", room_sats: room, quote_state: "not_needed", cards: [], reason: null,
-        trigger_sats: !dailyBinds && stays ? min + stays.total_sats : null,
+        trigger_sats: dailyBinds ? null : await withdrawTriggerSats(hub, min, now),
       };
     }
     const spendable = Math.max(0, cap.room_to_send_sats - ENV.swapMemberRoutingBufferSat);
     const max = await quoteBasedMax(availableNow, spendable, min, now);
     if (max && max.amount < min) {
       // Today's fees leave less than Loop's minimum: nothing to offer.
-      return { ...base, state: "nothing_movable", room_sats: room, quote_state: "ok", cards: [], reason: null, trigger_sats: stays ? min + stays.total_sats : null };
+      return { ...base, state: "nothing_movable", room_sats: room, quote_state: "ok", cards: [], reason: null, trigger_sats: await withdrawTriggerSats(hub, min, now) };
     }
     const now$ = card("now", max?.amount ?? availableNow, max?.fee ?? null);
     const atFloor = floorSats != null && room <= floorSats;

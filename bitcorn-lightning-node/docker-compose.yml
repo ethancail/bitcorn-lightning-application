@@ -79,11 +79,11 @@ services:
       #   BASE_CHAIN_ID=84532 in .env to match.
       #
       # BASE_RPC_URL — CANNOT SHIP. It carries an embedded API key, so there is
-      #   no value that is safe to commit. Its absence is PARTIAL degradation,
-      #   not failure: EOA wallets (MetaMask, WalletConnect) still verify via the
-      #   local fallback in siwe.ts; ERC-1271 smart wallets (Coinbase Smart
-      #   Wallet — the DEFAULT connector) cannot be verified without a chain
-      #   read, and are refused with `smart_wallet_verification_unavailable`.
+      #   no value that is safe to commit. Unset is normal and refuses nobody:
+      #   EOA wallets (MetaMask, WalletConnect) are verified on the node, and
+      #   ERC-1271 smart wallets (Coinbase Smart Wallet) through the chain's
+      #   public RPC (siweRpcUrl in siwe.ts). Only when that read doesn't
+      #   complete is one refused, `smart_wallet_verification_unavailable`.
       #
       # BASE_CONFIRMATION_DEPTH — safe non-chain-specific default, unchanged.
       BASE_CHAIN_ID: "${BASE_CHAIN_ID:-8453}"

@@ -1,5 +1,5 @@
 // guards: money, protocol, trust
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import worker from "../../src/index";
 import {
   FEES_BACKOFF_KV_KEY,
@@ -45,7 +45,7 @@ const LAST_GOOD_BODY = JSON.stringify({
   blocks: [{ medianFee: 7.5, feeRange: [7, 8] }],
 });
 
-let fetchSpy: ReturnType<typeof vi.spyOn>;
+let fetchSpy: MockInstance<typeof fetch>;
 
 function upstreamReturns(body: unknown, status = 200) {
   fetchSpy.mockImplementation(async () => new Response(JSON.stringify(body), { status }));

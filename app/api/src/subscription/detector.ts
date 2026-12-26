@@ -63,14 +63,15 @@ export interface ScanSummary {
   errors: Array<{ context: string; error: string }>;
 }
 
-const ZERO_SUMMARY: Omit<ScanSummary, "skipped_reason"> = {
+/** A new object per scan: a shared one would share its `errors` array. */
+const zeroSummary = (): Omit<ScanSummary, "skipped_reason"> => ({
   new_members_allocated: 0,
   utxos_scanned: 0,
   credits_written: 0,
   pending_attribution_written: 0,
   tier_transitions: 0,
   errors: [],
-};
+});
 
 /**
  * Runs the subscription deposit-scan step. Designed to be called from
@@ -93,10 +94,10 @@ let scanInFlight = false;
 
 export async function scanSubscriptionDeposits(): Promise<ScanSummary> {
   if (!isFirstRunAcknowledged()) {
-    return { ...ZERO_SUMMARY, skipped_reason: "first_run_not_acknowledged" };
+    return { ...zeroSummary(), skipped_reason: "first_run_not_acknowledged" };
   }
   if (scanInFlight) {
-    return { ...ZERO_SUMMARY, skipped_reason: "scan_in_flight" };
+    return { ...zeroSummary(), skipped_reason: "scan_in_flight" };
   }
   scanInFlight = true;
   try {
@@ -150,7 +151,7 @@ function compareForCredit(
 }
 
 async function runScan(): Promise<ScanSummary> {
-  const summary: ScanSummary = { ...ZERO_SUMMARY };
+  const summary: ScanSummary = zeroSummary();
 
   // Step 1: discover new members (peers with channels that don't yet
   // have a subscription row) and allocate them in `prepay` mode.

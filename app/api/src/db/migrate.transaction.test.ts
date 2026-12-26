@@ -302,6 +302,15 @@ describe("T7: structural — transaction control lives only in SELF_TRANSACTING 
   });
 });
 
+// Catches two branches that each took the next number: both files apply without
+// an error, in the order of the rest of their names.
+describe("migration numbers", () => {
+  it("no two files share one", () => {
+    const numbers = REAL_FILES.map((f) => Number.parseInt(f, 10));
+    expect(REAL_FILES.filter((_, i) => numbers.indexOf(numbers[i]) !== i)).toEqual([]);
+  });
+});
+
 describe("T8: an upgrade from every earlier migration set ends where a fresh install does", () => {
   let fresh: string | undefined;
   async function freshDump(): Promise<string> {

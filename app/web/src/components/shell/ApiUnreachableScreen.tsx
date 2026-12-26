@@ -22,7 +22,7 @@ export default function ApiUnreachableScreen({ onRetry }: { onRetry: () => void 
         CAN'T REACH YOUR BITCORN NODE
       </div>
       <div style={{ color: "var(--text-3)", fontSize: "0.8125rem", maxWidth: 420, textAlign: "center", fontFamily: "var(--sans)", lineHeight: 1.5 }}>
-        The app can't reach the Bitcorn API. Your node and funds are unaffected —
+        The app can't reach the BitCorn API. Your node and funds are unaffected —
         this is a connection problem. Retrying automatically every 15 seconds.
       </div>
       <button className="btn btn-outline btn-sm" onClick={onRetry}>

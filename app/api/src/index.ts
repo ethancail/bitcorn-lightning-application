@@ -1,6 +1,6 @@
 import http from "http";
 import net from "net";
-import { PORTS } from "./config/ports";
+import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
@@ -317,13 +317,14 @@ export function bootSideEffects(): void {
 
   (async () => {
     try {
-      await syncLndState();
+      const sync = await syncLndState();
       // Subscription detection runs after LND sync resolves so the
       // address-set / channel-state it joins on is fresh. No-op (with a
       // skipped_reason) when the operator hasn't acknowledged the
       // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
       await scanSubscriptionDeposits();
-      console.log("[lnd] initial sync complete");
+      if (sync.ok) console.log("[lnd] initial sync complete");
+      else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
@@ -3341,17 +3342,15 @@ async function dispatchRequest(
       // that state — its two live reads are swallowed into lnd_live_read_ok
       // above and everything else is SQLite — and the cert itself needs no LND
       // at all (readCertExpiry.ts reads /lnd/tls.cert, a live bind mount). So
-      // the fact and its carrier are both available during the fault. Pinned by
-      // api/memberStatsCertExpiry.http.test.ts, which asserts one body carrying
-      // lnd_live_read_ok:false AND a non-null cert_expiry together.
+      // the fact and its carrier are both available during the fault.
+      // api/memberStatsCertExpiry.http.test.ts holds that cert_expiry is never
+      // null: a file it can't read is level "unknown".
       //
       // ⚠ COMPUTED PER REQUEST, deliberately. maybeCheckCertExpiry() is
       // rate-limited to once a day and retains no outcome, so calling it here
-      // would return nulls on ~95 of every 96 calls. Reading directly also
-      // sidesteps a live defect: certExpiryMessage's nowMs parameter is
-      // accepted but never read (certExpiry.ts:157-180), so a message rendered
-      // from a cached inspection would carry a daysRemaining frozen at check
-      // time. A fresh read makes that unreachable rather than worked around.
+      // would return nulls on ~95 of every 96 calls. The message's day count is
+      // fixed when the cert is inspected (certExpiry.ts), so one rendered from
+      // a cached inspection would go stale; a fresh read cannot.
       // Cost is one readFileSync + one X509 parse — the same order as the two
       // existsSync calls isLndAvailable() already makes on the LND hot path.
       //
@@ -3370,7 +3369,7 @@ async function dispatchRequest(
         const inspection = readLocalCertExpiry(Date.now());
         certExpiry = {
           level: certExpiryLevel(inspection),
-          message: certExpiryMessage(inspection, Date.now()),
+          message: certExpiryMessage(inspection),
           not_after_ms: inspection.ok ? inspection.notAfterMs : null,
         };
       } catch (err) {
@@ -5350,6 +5349,11 @@ function main(): void {
   bootSideEffects();
 
   const server = http.createServer(handleRequest);
+
+  server.on("error", (err) => {
+    console.error(serverErrorLine(err, PORTS.userApi));
+    process.exit(1);
+  });
 
   server.listen(PORTS.userApi, PORTS.listenHost, () => {
     console.log(`[api] listening on port ${PORTS.userApi}`);

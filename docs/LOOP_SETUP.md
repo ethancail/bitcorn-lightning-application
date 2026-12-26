@@ -82,10 +82,9 @@ Dashboard alerts carry the same fact:
 | `LOOP_OUT_AVAILABLE` | info | Critical channels exist and Loop is reachable |
 | `LOOP_NOT_INSTALLED` | warning | Loop credentials or the daemon aren't reachable |
 
-`LOOP_NOT_INSTALLED` is a historical identifier, kept because renaming it would
-break the alert-type API contract. It no longer means "the operator did not
-install something" — nothing is optional any more — it means loopd is not
-answering.
+`LOOP_NOT_INSTALLED` is a historical name, and nothing in the app switches on
+it. It no longer means "the operator did not install something" — nothing is
+optional any more — it means loopd is not answering.
 
 ## API endpoints
 
