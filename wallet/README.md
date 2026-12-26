@@ -108,7 +108,7 @@ The app must:
    a no ends all up to its `upTo`. Say "not sent" only while every request ever made is over, and take it back when another is made: another tab's window may send it. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must
    not say that nothing has left. **An answer is about its own request: a no to a later one never settles an earlier one,
    however alike they are, and is never said as "your money is still there".** A `send` or a `collect` has no `tradeRef`: keep each one that isn't settled, by its `id`, and ask again with that same `id`, counted by `nth`: the wallet
-   then says what became of it, or, with `noMemory`, that it can't: then say so, and never send the member back to ask again. Silence isn't an answer either: whoever went back before approving looks the same as whoever's answer was lost, so ask the member, in words that are right for both. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
+   then says what became of it, or, with `noMemory`, that it can't: then say so, and never send the member back to ask again. Silence isn't an answer either: whoever went back before approving looks the same as whoever's answer was lost, so ask the member, in words that are right for both. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, always as money that may have gone, and the
    window's answer can still follow.
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.
    See "In one tab" below.

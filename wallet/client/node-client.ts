@@ -33,7 +33,7 @@ export interface Options {
    * The member came back, or closed the window, or this page was loaded again, with no answer; or the browser brought this page back from
    * memory, and a page after it has had the answer. `maybeSent`: a payment may have left. Show it as unknown and check; never as "not paid". If the window is still open, its answer can still follow.
    * False: this window was never given the request, or said that nothing had left and then was closed. That speaks for this one request, and for no other for the same payment.
-   * `given`: false when the wallet never got this request at all.
+   * `given`: false when the wallet never got this request at all. Only the page that asked can know that: one loaded again, or a copy of its tab, always says "maybe".
    */
   onSilence(ask: Ask, maybeSent: boolean, id: string, given: boolean): void;
 }
@@ -170,7 +170,8 @@ export function createWalletClient(o: Options) {
     if (mine.way === "window") earlier = mine;
     else if (kept) nextWay = "window";
     // What the window said before this page was put aside ("nothing has left") doesn't count any more: it can have gone since.
-    const given = mine.handed || asked?.handed === true;
+    // Nor does a note that it was never handed over: the page that wrote it can have done that since, and still be open, when this one is a copy of its tab.
+    const given = asked?.id !== mine.id || asked.handed || mine.handed;
     o.onSilence(mine.ask, given && isMoney(mine.ask), mine.id, given);
   }
   addEventListener("pageshow", (e) => { if (e.persisted) resume(); });

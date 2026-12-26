@@ -1,6 +1,7 @@
 // guards: money, consent-text
 // catches: a page that the browser brings back from memory still saying that nothing has left, about a payment whose answer another page has had;
-// the same silence told twice; and "it may have gone" said of a request that the wallet's window was never given (review C, 2).
+// the same silence told twice; "it may have gone" said of a request that the wallet's window was never given (review C, 2); and "nothing was sent"
+// said by a page loaded again, or a copy of its tab, that can't know that (review D, 2).
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createWalletClient, type Ask } from "./client/node-client.ts";
@@ -53,23 +54,26 @@ it("brought back with the wallet's window still open: what the window said befor
   expect(onAnswer.mock.calls).toEqual([[{ type: "sent", txHash: "0x1", userOpHash: "0x2" }, PAY, id]]);
 });
 
-it.each([["closed", (_: object) => {}], ["with the page loaded again meanwhile", (w: { closed: boolean }) => { w.closed = false; }]])("the window %s before it was given the request: nothing can have gone; given it, it can", async (how, then) => {
+it.each(["closed", "brought back", "loaded again, or a copy of its tab"])("before the wallet's window was given the request, the page is %s: only the page that asked knows that nothing can have gone", async (how) => {
   for (const given of [false, true]) {
     vi.useFakeTimers();
     sessionStorage.clear();
     const w = Object.assign(document.createElement("iframe"), { closed: false, postMessage: vi.fn(), focus: vi.fn() });
     vi.spyOn(window, "open").mockReturnValue(w as unknown as Window);
-    const first = page();
-    first.client.ask(PAY, "window");
-    if (given) window.dispatchEvent(Object.assign(new Event("message"), { origin: WALLET, source: w, data: { v: "bitcorn-wallet/1", type: "ready" } }));
+    let { client, onSilence } = page();
+    client.ask(PAY, "window");
+    const ready = () => window.dispatchEvent(Object.assign(new Event("message"), { origin: WALLET, source: w, data: { v: "bitcorn-wallet/1", type: "ready" } }));
+    if (given) ready();
     await vi.advanceTimersByTimeAsync(400);
-    expect(w.postMessage.mock.calls.some(([m]) => (m as { type: string }).type === "pay")).toBe(given);
-    w.closed = true;
-    then(w);
-    let { onSilence } = first;
-    if (how !== "closed") { const again = page(); ({ onSilence } = again); again.client.resume(); }
+    const has = () => w.postMessage.mock.calls.some(([m]) => (m as { type: string }).type === "pay");
+    expect(has()).toBe(given);
+    if (how === "closed") w.closed = true;
+    else if (how === "brought back") broughtBack();
+    else { ({ client, onSilence } = page()); client.resume(); }
     await vi.advanceTimersByTimeAsync(1000);
-    expect(onSilence.mock.calls).toEqual([[PAY, given, expect.any(String), given]]);
+    const maybe = given || how.startsWith("loaded");
+    expect(onSilence.mock.calls).toEqual([[PAY, maybe, expect.any(String), maybe]]);
+    if (how === "brought back" && !given) { ready(); await vi.advanceTimersByTimeAsync(400); expect(has()).toBe(false); } // and it never is given it
     w.closed = true;
     await vi.advanceTimersByTimeAsync(1000);
     vi.useRealTimers();
