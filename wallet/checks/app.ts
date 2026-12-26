@@ -590,6 +590,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const before2 = await unpaidFor.w.locator("main").innerText();
   show("the membership ended meanwhile: that is said before MetaMask is asked for anything", before2.includes("your membership is active") && !(await unpaidFor.w.locator("#metamask").count()), before2);
   await unpaidFor.w.click("#leave");
+  await trip(q, "failed");
   await unpaidFor.w.close().catch(() => {});
   // The membership lapses
   tier.set(m, "worker_lapsed");
@@ -686,7 +687,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.locator("[data-maybe]").waitFor(SOON);
   const after = await text(p);
   await picture(p, "phone-6-unknown");
-  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("don't pay again yet") && !unpaid(silent) && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(silent + after) ?? "");
+  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("Don't pay again yet") && !unpaid(silent) && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(silent + after) ?? "");
   // The next request opens a window, and it is the same payment.
   before = await net.holds(SELLER);
   const keys = await d.keys();
