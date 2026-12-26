@@ -323,11 +323,15 @@ export interface SettlementFeeTotals {
     feeUnits: bigint;
     grossUnits: bigint;
     settlementCount: number;
+    /** The oldest block counted; null when nothing was. */
+    firstBlock: number | null;
 }
 
 /**
  * Sum fees and gross across settlements, optionally restricted to
- * `block_number >= fromBlock`.
+ * `settled_at >= sinceMs`: a time, never a number of blocks, because Base's
+ * pace changes. settled_at is the moment this node indexed the settlement (the
+ * v1 note in base/sync.ts).
  *
  * ⚠ THE SUMMING IS DELIBERATELY IN JS, NOT SQL. Do NOT "optimize" this into
  * `SELECT SUM(fee_units) …`. `fee_units` and `amount_units` are TEXT columns
@@ -342,27 +346,29 @@ export interface SettlementFeeTotals {
  * Returns bigints; formatting happens exactly once, at the handler edge.
  */
 export function sumSettlementFees(
-    fromBlock?: number,
+    sinceMs?: number,
     database: Db = defaultDb,
 ): SettlementFeeTotals {
     const rows = (
-        fromBlock == null
+        sinceMs == null
             ? database
-                  .prepare(`SELECT fee_units, amount_units FROM base_settlement_event`)
+                  .prepare(`SELECT block_number, fee_units, amount_units FROM base_settlement_event`)
                   .all()
             : database
                   .prepare(
-                      `SELECT fee_units, amount_units FROM base_settlement_event
-                       WHERE block_number >= ?`,
+                      `SELECT block_number, fee_units, amount_units FROM base_settlement_event
+                       WHERE settled_at >= ?`,
                   )
-                  .all(fromBlock)
-    ) as Array<{ fee_units: string; amount_units: string }>;
+                  .all(sinceMs)
+    ) as Array<{ block_number: number; fee_units: string; amount_units: string }>;
 
     let feeUnits = 0n;
     let grossUnits = 0n;
+    let firstBlock: number | null = null;
     for (const r of rows) {
+        if (firstBlock == null || r.block_number < firstBlock) firstBlock = r.block_number;
         feeUnits += BigInt(r.fee_units);
         grossUnits += BigInt(r.amount_units);
     }
-    return { feeUnits, grossUnits, settlementCount: rows.length };
+    return { feeUnits, grossUnits, settlementCount: rows.length, firstBlock };
 }

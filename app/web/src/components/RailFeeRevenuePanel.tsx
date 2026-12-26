@@ -120,12 +120,12 @@ function Figures({ data, doubted }: { data: RailFeeRevenueResponse; doubted: boo
 
       <div className="policy-card" style={{ cursor: "default" }}>
         <div>
-          <div className="policy-card-label">Last ~24h</div>
-          {/* "~24h" and the block range, not a bare "24h": the window is
-              43,200 blocks below the cursor at Base's fixed 2s slot. Stating
-              the range means a reader never has to trust the approximation. */}
+          <div className="policy-card-label">Last 24h</div>
+          {/* "seen by this node": the window goes by when the node indexed a
+              settlement, so after an outage it holds what was caught up on. */}
           <div className="policy-card-meta">
-            blocks {last_24h.from_block.toLocaleString()}–{last_24h.to_block.toLocaleString()} ·{" "}
+            seen by this node since{" "}
+            {new Date(last_24h.from_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ·{" "}
             {last_24h.settlement_count} settlement{last_24h.settlement_count === 1 ? "" : "s"}
           </div>
         </div>

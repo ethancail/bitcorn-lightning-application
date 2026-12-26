@@ -996,8 +996,9 @@ export type RailFeeTotals = {
 };
 
 export type RailFeeWindowTotals = RailFeeTotals & {
-  /** Inclusive block range actually counted. Stated so a reader never has to
-   *  trust the word "24h" — see the API handler's note on block-keyed windows. */
+  /** Where the window starts, in ms. It counts what the node indexed since then. */
+  from_at: number;
+  /** The oldest block counted and the last synced one. Information only. */
   from_block: number;
   to_block: number;
 };
