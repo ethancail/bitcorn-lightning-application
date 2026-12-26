@@ -14,6 +14,7 @@ for (const file of [
     "046_base_settlement_event.sql",
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
+    "095_base_sync_second_reading.sql",
 ]) {
     memDb.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
 }
@@ -92,7 +93,7 @@ beforeEach(() => {
     memDb.exec("DELETE FROM base_settlement_event");
     memDb.exec(
         "UPDATE base_sync_cursor SET last_synced_block_number = 0, last_synced_at = 0, " +
-            "last_attempt_at = 0, last_success_at = 0 WHERE id = 1",
+            "last_attempt_at = 0, last_success_at = 0, complete_to_block = 0, chain_id = NULL, router_address = NULL WHERE id = 1",
     );
     __resetTickFlagForTests();
     fetchContractInfo.mockReset();

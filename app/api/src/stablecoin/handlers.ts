@@ -27,6 +27,7 @@ import { readRawBody } from "../utils/request-replay";
 import {
     getContractState,
     getSyncCursor,
+    getSyncPlace,
     getUsdcBalance,
     listActiveBaseWallets,
     upsertMemberBaseWallet,
@@ -465,6 +466,7 @@ export function handleContractState(_req: IncomingMessage, res: ServerResponse):
 // GET /api/stablecoin/sync-cursor
 export function handleSyncCursor(_req: IncomingMessage, res: ServerResponse): void {
     const cursor = getSyncCursor();
+    const { chainId, routerAddress, completeTo } = getSyncPlace();
     const now = Date.now();
     // Staleness derives from lastSuccessAt, never lastAttemptAt — see migration
     // 053. Driving it off the attempt timestamp is what let a node with dead
@@ -474,6 +476,11 @@ export function handleSyncCursor(_req: IncomingMessage, res: ServerResponse): vo
         last_synced_at: cursor.lastSuccessAt,
         last_success_at: cursor.lastSuccessAt,
         last_attempt_at: cursor.lastAttemptAt,
+        // A place kept from another network, until the first run on this one, promises nothing.
+        complete_to:
+            completeTo > 0 && chainId === readChainId() && routerAddress != null
+                ? { chain_id: chainId, settlement_router_address: routerAddress, block_number: completeTo }
+                : null,
         staleness_seconds: railStalenessSeconds(cursor.lastSuccessAt, now),
         staleness_label: classifyRailStaleness(cursor.lastSuccessAt, now),
     };

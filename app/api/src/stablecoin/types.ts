@@ -137,6 +137,17 @@ export interface SyncCursorResponse {
     /** 0 when never synced — there is no meaningful age to report. */
     staleness_seconds: number;
     /**
+     * Every settlement made on `chain_id` through `settlement_router_address`, up to
+     * and including `block_number`, is in this node's list: each of those blocks was
+     * read when it was at least 30 minutes old. Null: nothing is promised yet.
+     *
+     * The one to go by before saying that a payment never went. The blocks after it,
+     * up to last_synced_block_number, were read once, seconds after they were made,
+     * and a payment in them can be missing. A payment through another router isn't
+     * covered at any block.
+     */
+    complete_to: { chain_id: number; settlement_router_address: string; block_number: number } | null;
+    /**
      * The §7 rail-specific label using 3-minute / 15-minute thresholds, plus the
      * distinct `never_synced` state for a cursor that has no successful sync on
      * record. Distinct from base/staleness.ts's general 5min/30min thresholds —

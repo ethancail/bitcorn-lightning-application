@@ -15,6 +15,10 @@ import type {
     BaseSyncCursorRow,
     BaseUsdcBalanceCacheRow,
     MemberBaseWalletRow,
+    MissingSettlement,
+    SettledEvent,
+    SettledSource,
+    SyncPlace,
 } from "./types";
 
 type Db = Database.Database;
@@ -158,6 +162,54 @@ export function recordSyncSuccess(
         .run(blockNumber, beganAt, beganAt);
 }
 
+/** Both readings' places, and whose they are. Apart from getSyncCursor, which older schemas can answer. */
+export function getSyncPlace(database: Db = defaultDb): SyncPlace {
+    const row = database
+        .prepare(
+            `SELECT last_synced_block_number AS readTo, complete_to_block AS completeTo,
+                    chain_id AS chainId, router_address AS routerAddress
+             FROM base_sync_cursor WHERE id = 1`,
+        )
+        .get() as SyncPlace | undefined;
+    return row ?? { chainId: null, routerAddress: null, readTo: 0, completeTo: 0 };
+}
+
+/**
+ * Make the place this network's and this router's. With another of either, both
+ * readings start anew at the router's first block, and the sync counts as never
+ * finished: how far another chain was read says nothing about this one. Returns
+ * whether a place was given up. The rows stay, whatever chain they are from.
+ *
+ * A place from before migration 095 doesn't say its network. It is kept when it
+ * can be this chain's: not past the newest block, and not from before the router.
+ * If it is another network's after all, the second reading closes the gap.
+ */
+export function keepPlaceFor(
+    source: SettledSource,
+    chain: { tip: number; deployBlock: number | null },
+    database: Db = defaultDb,
+): boolean {
+    const router = source.routerAddress.toLowerCase();
+    const place = getSyncPlace(database);
+    if (place.chainId === source.chainId && place.routerAddress === router) return false;
+    const canBeOurs =
+        place.chainId == null &&
+        (place.routerAddress == null || place.routerAddress === router) &&
+        place.readTo <= chain.tip &&
+        place.readTo >= (chain.deployBlock ?? 0) - 1;
+    database
+        .prepare(
+            canBeOurs
+                ? `UPDATE base_sync_cursor SET chain_id = ?, router_address = ? WHERE id = 1`
+                : `UPDATE base_sync_cursor
+                   SET chain_id = ?, router_address = ?, last_synced_block_number = 0,
+                       complete_to_block = 0, last_success_at = 0, last_synced_at = 0
+                   WHERE id = 1`,
+        )
+        .run(source.chainId, router);
+    return !canBeOurs && place.readTo > 0;
+}
+
 // -----------------------------------------------------------------------
 // base_usdc_balance_cache
 // -----------------------------------------------------------------------
@@ -254,11 +306,11 @@ export function upsertContractState(
 /**
  * Insert a Settled event row, deduplicated by the table's UNIQUE(tx_hash,
  * log_index) constraint. Returns true if a new row was written, false if
- * the (tx_hash, log_index) pair was already present.
+ * the (tx_hash, log_index) pair was already present. Addresses are lowercased
+ * on write.
  *
- * Idempotent by design: the sync loop re-reads overlapping block ranges
- * on retries and crash recovery (spec §7.4), and the UNIQUE constraint
- * collapses repeats to no-ops. Addresses are lowercased on write.
+ * Only for a payment that isn't stored yet: the sync goes through
+ * storeSettledRange, which knows one that the chain has moved.
  */
 export function upsertSettlementEvent(
     event: {
@@ -295,6 +347,129 @@ export function upsertSettlementEvent(
             event.discoveredAt,
         );
     return result.changes === 1;
+}
+
+/**
+ * How long the second reading goes on asking for a stored settlement that the
+ * answer leaves out, before it moves on without it. The answer may be the one at
+ * fault: another Base node of the provider's may still have it.
+ */
+const ASK_AGAIN_FOR_MS = 10 * 60_000;
+
+/**
+ * Store what one search for the blocks `from` to `to` answered, and move the
+ * places, all of it or nothing.
+ *
+ * `first`: the first reading's place moves to `to`. `old`: every one of these
+ * blocks was at least 30 minutes old, so this can be their second reading: its
+ * place moves too, unless a stored settlement is missing from the answer. Such a
+ * row is marked and stays. It holds the place for ASK_AGAIN_FOR_MS, so the caller
+ * asks again; then the place moves on without it.
+ */
+export function storeSettledRange(
+    range: { from: number; to: number },
+    events: SettledEvent[],
+    source: SettledSource,
+    reading: { first: boolean; old: boolean },
+    at: number,
+    database: Db = defaultDb,
+): { added: number; complete: boolean; missing: MissingSettlement[] } {
+    return database.transaction(() => {
+        const added = storeSettledEvents(events, source, at, database);
+        if (reading.first) recordSyncProgress(range.to, database);
+        if (!reading.old) return { added, complete: false, missing: [] };
+
+        const missing = markMissing(range, events, source, at, database);
+        const complete = missing.every((m) => at - m.since >= ASK_AGAIN_FOR_MS);
+        if (complete) {
+            database.prepare(`UPDATE base_sync_cursor SET complete_to_block = ? WHERE id = 1`).run(range.to);
+        }
+        return { added, complete, missing };
+    })();
+}
+
+/**
+ * One row per payment, however often it is read and wherever it lands. A
+ * transaction runs once, in one block, so the answer has all of its settlements,
+ * and what was read last replaces what was stored for it: when the chain drops a
+ * block and the transaction comes back in another one, its log index changes too,
+ * and UNIQUE(tx_hash, log_index) would take it for a second payment. When it was
+ * first seen (settled_at, discovered_at) stays. Returns how many were new.
+ */
+function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: number, database: Db): number {
+    const byTx = new Map<string, Map<number, SettledEvent>>();
+    for (const e of events) {
+        const tx = e.txHash.toLowerCase();
+        if (!byTx.has(tx)) byTx.set(tx, new Map());
+        byTx.get(tx)!.set(e.logIndex, e);
+    }
+    const storedOf = database.prepare(`SELECT id, log_index FROM base_settlement_event WHERE tx_hash = ? ORDER BY log_index`);
+    const correct = database.prepare(
+        `UPDATE base_settlement_event
+         SET block_number = ?, log_index = ?, sender_address = ?, recipient_address = ?, amount_units = ?,
+             fee_units = ?, trade_ref = ?, chain_id = ?, router_address = ?, missing_since = NULL
+         WHERE id = ?`,
+    );
+    const own = database.prepare(`UPDATE base_settlement_event SET chain_id = ?, router_address = ? WHERE tx_hash = ? AND log_index = ?`);
+    const router = source.routerAddress.toLowerCase();
+
+    let added = 0;
+    for (const [tx, answer] of byTx) {
+        const stored = storedOf.all(tx) as Array<{ id: number; log_index: number }>;
+        // Those at an index the transaction doesn't have now: they are what moved.
+        const moved = stored.filter((row) => !answer.has(row.log_index));
+        for (const e of answer.values()) {
+            const row = stored.find((r) => r.log_index === e.logIndex) ?? moved.shift();
+            if (row) {
+                correct.run(
+                    e.blockNumber, e.logIndex, e.senderAddress.toLowerCase(), e.recipientAddress.toLowerCase(),
+                    e.amountUnits.toString(), e.feeUnits.toString(), e.tradeRef.toLowerCase(), source.chainId, router, row.id,
+                );
+                continue;
+            }
+            // v1 limitation: /base/events doesn't return block.timestamp, so discovery
+            // time stands in for it. block_number is the definitive ordering anchor.
+            // INSERT OR IGNORE also passes over a row the table's CHECKs refuse: never silently.
+            if (!upsertSettlementEvent({ ...e, settledAt: at, discoveredAt: at }, database)) {
+                throw new Error(`settlement ${tx} (log ${e.logIndex}) could not be stored`);
+            }
+            own.run(source.chainId, router, tx, e.logIndex);
+            added += 1;
+        }
+    }
+    return added;
+}
+
+/**
+ * The stored settlements of these blocks that the answer left out, marked with
+ * when that was first so. A row from another network or router isn't asked for; one
+ * from before migration 095 (NULL) is. Never removes one: that an answer lacks a
+ * payment is no proof that it never happened, and the row may be the only trace.
+ */
+function markMissing(
+    range: { from: number; to: number },
+    events: SettledEvent[],
+    source: SettledSource,
+    at: number,
+    database: Db,
+): MissingSettlement[] {
+    const answered = new Set(events.map((e) => `${e.txHash.toLowerCase()} ${e.logIndex}`));
+    const rows = database
+        .prepare(
+            `SELECT id, tx_hash, log_index, block_number, missing_since FROM base_settlement_event
+             WHERE block_number BETWEEN ? AND ?
+               AND (chain_id IS NULL OR (chain_id = ? AND router_address = ?))`,
+        )
+        .all(range.from, range.to, source.chainId, source.routerAddress.toLowerCase()) as Array<{
+            id: number; tx_hash: string; log_index: number; block_number: number; missing_since: number | null;
+        }>;
+    const mark = database.prepare(`UPDATE base_settlement_event SET missing_since = ? WHERE id = ?`);
+    return rows
+        .filter((row) => !answered.has(`${row.tx_hash} ${row.log_index}`))
+        .map((row) => {
+            if (row.missing_since == null) mark.run(at, row.id);
+            return { txHash: row.tx_hash, blockNumber: row.block_number, since: row.missing_since ?? at };
+        });
 }
 
 /** Count of rows in base_settlement_event. Used by tests + future admin endpoints. */

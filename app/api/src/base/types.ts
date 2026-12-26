@@ -30,6 +30,43 @@ export interface BaseSyncCursorRow {
     lastSuccessAt: number;
 }
 
+/** The network and the router that settlements are read from. */
+export interface SettledSource {
+    chainId: number;
+    routerAddress: string;
+}
+
+/** How far the two readings of the settlements have come, and whose place it is (migration 095). */
+export interface SyncPlace {
+    /** Null: a place from before migration 095 that no run has confirmed yet, or none at all. */
+    chainId: number | null;
+    routerAddress: string | null;
+    /** The first reading: last_synced_block_number. */
+    readTo: number;
+    /** The second: every block up to here was read when it was at least 30 minutes old. 0: none yet. */
+    completeTo: number;
+}
+
+/** One Settled event as it is stored. */
+export interface SettledEvent {
+    blockNumber: number;
+    txHash: string;
+    logIndex: number;
+    senderAddress: string;
+    recipientAddress: string;
+    amountUnits: bigint;
+    feeUnits: bigint;
+    tradeRef: string;
+}
+
+/** A stored settlement that the second reading didn't find. */
+export interface MissingSettlement {
+    txHash: string;
+    blockNumber: number;
+    /** When it first wasn't found, unix ms. */
+    since: number;
+}
+
 export interface BaseUsdcBalanceCacheRow {
     walletAddress: string;
     balanceUnits: bigint;
@@ -131,6 +168,8 @@ export interface SyncTickResult {
     events_processed: number; // count of Settled rows newly written this tick
     events_already_indexed: number; // duplicates skipped by UNIQUE(tx_hash, log_index)
     decode_errors_count: number; // malformed logs surfaced by the Worker
-    event_chunks_attempted: number; // number of /base/events calls in this tick
+    event_chunks_attempted: number; // number of /base/events calls in this tick, both readings
+    /** Settlements the first reading had missed and the second one found. */
+    found_by_second_reading: number;
     errors: Array<{ context: string; error: string }>;
 }

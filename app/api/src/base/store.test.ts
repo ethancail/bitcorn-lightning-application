@@ -28,6 +28,7 @@ const BASE_MIGRATIONS = [
     "046_base_settlement_event.sql",
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
+    "095_base_sync_second_reading.sql",
 ];
 
 function applyMigration(db: Database.Database, file: string): void {
