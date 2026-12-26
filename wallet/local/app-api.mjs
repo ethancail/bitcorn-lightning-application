@@ -26,7 +26,7 @@ const orders = {
     db.prepare("INSERT OR REPLACE INTO subscription_local_token (id, member_pubkey, jwt, scope, issued_at, expires_at, fetched_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)")
       .run(pubkey, jwt, scope, Date.now(), Date.now() + 86_400_000, Date.now(), Date.now());
   },
-  /** What base/sync.ts reads through the Worker, once a minute and 64 blocks behind. */
+  /** What a run of base/sync.ts reads through the Worker. That loop doesn't run here, so nothing asked of this API starts one. */
   sync({ router, feeBps, block, balances, events }) {
     const now = Date.now();
     store.upsertContractState({ settlementRouterAddress: router, currentFeeBps: feeBps, isPaused: false, feeRecipientAddress: router, asOfBlockNumber: block, asOfAt: now });

@@ -97,7 +97,7 @@ export async function serveMember(net: Net, web: string, { pubkey, page, api: po
     api, pubkey, page: `http://umbrel.local:${page}`, apiBase: `http://umbrel.local:${port}`,
     membership: (scope: "full" | "payment") => api.order("token", { pubkey, scope, jwt: net.treasurer.token(pubkey, { scope }) }),
     linked: async (): Promise<{ wallet_address: Address; kind: string } | undefined> => (await api.order("rows", { sql: "SELECT * FROM member_base_wallet WHERE is_active = 1" }))[0],
-    /** What the node's loop does once a minute: balances, the fee, and, when `seen`, the payments it has found. */
+    /** One run of the node's loop: balances, the fee, and, when `seen`, the payments it has found. */
     async sync({ seen = true } = {}) {
       const it = await member.linked();
       const events = seen ? (await net.payments()).map((l) => ({

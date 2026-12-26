@@ -27,7 +27,7 @@ import WalletTripPanel, { type Doubt } from "./WalletTripPanel";
 
 type Task = { kind: "pay"; to: Who | null } | { kind: "out" } | { kind: "add" } | { kind: "getpaid" };
 
-/** The node reads the balance once a minute. Only one older than this is worth a word. */
+/** The node reads the balance once a minute while this page is open. Only one older than this is worth a word. */
 const OLD_S = 180;
 
 /** Of the settled payments, so many can be newer than the balance on screen. */

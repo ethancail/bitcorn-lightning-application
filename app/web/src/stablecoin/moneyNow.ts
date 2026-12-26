@@ -1,7 +1,8 @@
 // How much money the member has, as this page can best say it.
 //
-// The node reads the balance once a minute, and the network's nodes can be a moment
-// behind each other. So a balance is never shown without asking what it includes:
+// The node reads the balance once a minute while the page is open, and one that has just
+// opened can get a figure of ten minutes ago when BitCorn's server is slow. The network's
+// nodes can be a moment behind each other. So a balance is never shown without asking what it includes:
 // what has left and isn't in it yet comes off it. Otherwise a member who has just
 // moved all their money still sees it, thinks that it failed, and does it again.
 //

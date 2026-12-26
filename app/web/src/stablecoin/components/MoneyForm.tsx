@@ -218,7 +218,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
     if (units === null || units === 0n || disabled) return;
     const id = setTimeout(() => latest.current.atCheckScreen({ recipient: to, amount: plain }), TYPING_MS);
     return () => clearTimeout(id);
-    // The fee state too: the node reads it again every minute, and may only just have it.
+    // The fee state too: the node reads it again every minute while this page is open, and may only just have it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out, to, plain, disabled, contractState?.settlement_router_address, contractState?.is_paused]);
 
