@@ -403,6 +403,9 @@ function MissedBuysBlock({
 }
 
 export default function StrategyTab({ status, onRefresh, model = null }: Props) {
+  // Execute Now's runs. The purchase table is keyed on it, so it opens again on
+  // its first page, unfiltered, where the new run is.
+  const [ranNow, setRanNow] = useState(0);
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -415,7 +418,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
 
   return (
     <div>
-      <MasterControl status={status} onRefresh={onRefresh} />
+      <MasterControl status={status} onRefresh={onRefresh} onRan={() => setRanNow((n) => n + 1)} />
 
       {/* Unclaimed passed-over intervals — OR the fact that we could not find
           out. The second disjunct is the whole point: `missed` is null when
@@ -444,7 +447,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
-      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
+      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -574,7 +577,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
   );
 }
 
-function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown> }) {
+function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown>; onRan: () => void }) {
   const cfg = status.config;
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ExecuteNowOutcome | null>(null);
@@ -604,6 +607,7 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
       // a buy it hasn't seen would be taken for this one.
       const before = await api.getAutoBuyStatus().catch(() => null);
       await api.executeAutoBuyNow();
+      onRan();
       setToast(executeNowOutcome(before, await api.getAutoBuyStatus().catch(() => null)));
       await onRefresh();
     }
