@@ -825,6 +825,11 @@ hours after the merge, and with nodes asking through the day, usually within abo
 
 Worker specifics: `docs/COINBASE_INTEGRATION.md`.
 
+### Reserved names are not set by a release
+`blocked_aliases` ships empty, and an empty table blocks nothing. The treasury checks the
+names members send against its own table, so its operator adds the reserved names there with
+SQL. No step or check enforces this. **Never commit the names: the repo is public.**
+
 ### Mainnet stablecoin-rail cutover
 Worker rail configuration, per-node `base_sync_cursor` reset, clearing
 `base_settlement_event`, and the fee-activation Safe transaction are **one-off
