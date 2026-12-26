@@ -40,7 +40,7 @@ vi.mock("./workerClient", () => ({
 
 const { ENV } = await import("../config/env");
 const { runOneTick, __resetTickFlagForTests } = await import("./sync");
-const { getSyncCursor, getSyncPlace, upsertContractState } = await import("./store");
+const { getContractState, getSyncCursor, getSyncPlace, upsertContractState } = await import("./store");
 
 const hash = (n: number) => "0x" + String(n).padStart(64, "0");
 const payment = (n: number, block: number, logIndex: number, amount = "1000000"): Log => ({
@@ -201,9 +201,9 @@ it("while Base's provider has fallen back behind a block, that block isn't promi
 // Catches: the payments of another network, or of a new router, skipped for good
 // because the old one's place was kept.
 it.each([
-    ["network", () => { ENV.baseChainId = chain.id = 8453; }],
-    ["router", () => { chain.router = "0x" + "b2".repeat(20); }],
-])("another %s starts both readings anew; the rows stay and aren't called missing", async (_, move) => {
+    ["network", 1, () => { ENV.baseChainId = chain.id = 8453; }],
+    ["router", 2, () => { chain.router = "0x" + "b2".repeat(20); }],
+])("another %s starts both readings anew, at run %i; the rows stay and aren't called missing", async (_, atRun, move) => {
     updated();
     chain.logs = [payment(1, 1_049_000, 4)];
     await minutes(70);
@@ -216,12 +216,34 @@ it.each([
     move();
     chain.deployBlock = 1_040_000;
     chain.logs = [payment(2, 1_041_000, 1)];
+    await minutes(atRun - 1);
     asked = [];
     await minutes(1);
     expect(asked[0][0]).toBe(1_040_000);
     expect(getSyncPlace()).toMatchObject({ chainId: ENV.baseChainId, routerAddress: chain.router });
     await minutes(70);
     expect(rows()).toMatchObject([{ n: 1, missing: false }, { n: 2, missing: false }]);
+});
+
+// Catches: a full first sync at every run, and the page's sentence with it, while the
+// Worker's servers name the old and the new router in turn.
+it("a router that only every other run names changes nothing, and nothing of it is stored", async () => {
+    updated();
+    chain.logs = [payment(1, 1_049_000, 4)];
+    await minutes(70);
+    const { completeTo } = getSyncPlace();
+    asked = [];
+    for (let i = 0; i < 10; i++) {
+        chain.router = i % 2 ? ROUTER : "0x" + "b2".repeat(20);
+        chain.logs = i % 2 ? [payment(1, 1_049_000, 4)] : [payment(2, chain.tip + 200, 1)];
+        await minutes(1);
+        expect(getSyncPlace()).toMatchObject({ routerAddress: ROUTER });
+        expect(getContractState()!.settlementRouterAddress).toBe(ROUTER);
+        expect(Date.now() - getSyncCursor().lastSuccessAt).toBeLessThan(3 * 60_000);
+    }
+    expect(getSyncPlace().completeTo).toBeGreaterThanOrEqual(completeTo);
+    expect(rows()).toMatchObject([{ n: 1, missing: false }]);
+    expect(asked.length).toBeLessThan(20);
 });
 
 // Catches: rows of another router stored, and its blocks counted as read, when the

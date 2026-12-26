@@ -101,6 +101,28 @@ function forgetWhereWeStood(): void {
     oldTo = 0;
 }
 
+// The router the last answer named, when that isn't the one the place belongs to. In
+// memory: after a restart it takes two runs again.
+let otherRouter: string | null = null;
+
+/**
+ * Whether the Worker names another router than the place's, and the run before didn't
+ * name that one too. While a change of the Worker spreads, its servers name the old and
+ * the new router in turn, and each move is a full first sync. Such a run changes nothing
+ * for the new one. A run that got no answer names none, and doesn't count. Another
+ * network isn't this: that is the node's own setting.
+ */
+function namedOnlyOnce(router: string): boolean {
+    const place = getSyncPlace();
+    const isOther =
+        place.routerAddress != null &&
+        place.routerAddress !== router &&
+        (place.chainId == null || place.chainId === ENV.baseChainId);
+    const namedBefore = otherRouter === router;
+    otherRouter = isOther ? router : null;
+    return isOther && !namedBefore;
+}
+
 // Module-scoped concurrency guard. Single-instance per process.
 let tickInProgress = false;
 let intervalHandle: NodeJS.Timeout | null = null;
@@ -297,7 +319,9 @@ export async function runOneTick(
             }
             // The place kept belongs to one network and one router. Before anything
             // of the new one is cached.
-            if (info.settlement_router_address && info.as_of_block_number != null) {
+            const waiting =
+                info.settlement_router_address != null && namedOnlyOnce(info.settlement_router_address.toLowerCase());
+            if (!waiting && info.settlement_router_address && info.as_of_block_number != null) {
                 const anew = keepPlaceFor(
                     { chainId: ENV.baseChainId, routerAddress: info.settlement_router_address },
                     { tip: info.as_of_block_number, deployBlock: info.settlement_router_deploy_block },
@@ -310,7 +334,17 @@ export async function runOneTick(
                     );
                 }
             }
-            if (
+            if (waiting) {
+                // The old one is read on, as far as the Worker still answers for it
+                // (readSettled). Without the deploy block: that is the new one's.
+                chainTip = info.as_of_block_number;
+                errors.push({
+                    context: "contract_info",
+                    error:
+                        `the Worker names another router, ${info.settlement_router_address}; ` +
+                        `nothing changes until a second run in a row names it`,
+                });
+            } else if (
                 info.settlement_router_address &&
                 info.current_fee_bps != null &&
                 info.is_paused != null &&
@@ -781,5 +815,6 @@ export function stopBaseSyncLoop(): void {
 /** Test helper: what a new process starts with. Production code never calls this. */
 export function __resetTickFlagForTests(): void {
     tickInProgress = false;
+    otherRouter = null;
     forgetWhereWeStood();
 }
