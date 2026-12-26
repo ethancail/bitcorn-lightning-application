@@ -179,7 +179,9 @@ async function world() {
     };
   };
   type Device = Awaited<ReturnType<typeof device>>;
-  const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
+  /** The approve screen has another heading when the same payment is asked for again and hasn't gone. */
+  const AGAIN: Record<string, RegExp> = { "Approve this payment": /Approve this payment|This payment hasn't gone/, "Move this money out?": /Move this money out\?|This money hasn't moved/ };
+  const title = (p: Page, text: string) => p.locator("h1", { hasText: AGAIN[text] ?? text }).waitFor();
   const there = (p: Page, css: string, timeout = 3000) => p.locator(css).first().waitFor({ timeout }).then(() => true, () => false);
   const screen = (p: Page) => p.locator("body").innerText();
   const problem = async (p: Page, text = "") => { const e = p.locator(".problem:not(:empty)", { hasText: text }).first(); await e.waitFor(); return e.innerText(); };
@@ -417,14 +419,13 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     for (const t of [second, third]) { await x.fromNode(t, x.PAY(0, { tradeRef: capitals })); await x.title(t, "Approve this payment"); }
     await p.click("#approve");
     await p.waitForURL(`${x.NODE}/stablecoin`);
-    await second.click("#approve");
     const said = await x.problem(second).catch(() => x.screen(second));
-    x.show("the second tab says it already went, and pays nothing", x.w.moved.length === 1 && said.includes("already sent"), said);
+    x.show("the second tab says by itself that it already went, and offers nothing to approve", x.w.moved.length === 1 && said.includes("already sent") && !(await second.locator("#approve").count()), said);
     // r2: a payment that went from another tab isn't "cancelled".
-    await third.click("#cancel");
+    await third.click("#close");
     await third.waitForURL(`${x.NODE}/stablecoin`);
     await sleep(300);
-    x.show("a third tab cancels the same payment: the node is told it was sent", (await x.nodeLog(third)).endsWith("sent"), await x.nodeLog(third));
+    x.show("a third tab is closed on the same payment: the node is told it was sent", (await x.nodeLog(third)).endsWith("sent"), await x.nodeLog(third));
   },
   "r4 payments-1 one window says no, the other approves": async (x) => {
     const c = await x.visitor();

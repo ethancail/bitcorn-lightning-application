@@ -312,7 +312,7 @@ try {
     await open(bareTab, NODE);
     for (const id of ["#link", "#backup-device", "#make-passkey"]) await bareTab.click(id);
     await bareTab.waitForTimeout(2500);
-    show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Now create your passkey");
+    show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Set up your face, fingerprint or PIN");
 
     // Mainnet, with the switch off
     await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));

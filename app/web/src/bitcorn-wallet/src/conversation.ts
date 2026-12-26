@@ -32,9 +32,10 @@ export type Answer =
   /**
    * For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every request
    * up to `upTo` (its `nth`): none of them sends it any more, one whose window is still loading included. A later request can.
+   * `noMemory`: the page had asked for this before, and this browser doesn't know what came of that. Then it speaks for this request alone: the one before may have gone.
    */
-  | { type: "failed"; code: string; upTo?: number }
-  | { type: "cancelled"; upTo?: number }
+  | { type: "failed"; code: string; upTo?: number; noMemory?: true }
+  | { type: "cancelled"; upTo?: number; noMemory?: true }
   | { type: "busy" };
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {

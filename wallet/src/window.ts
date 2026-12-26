@@ -728,6 +728,8 @@ addEventListener("pageshow", (e) => {
 type Moves = Extract<Request, { type: "pay" | "send" | "collect" }>;
 const moves = (r: Request): r is Moves => r.type === "pay" || r.type === "send" || r.type === "collect";
 async function handle(request: Request, from: Asker): Promise<void> {
+  // Before it takes this one up: did this browser know of it?
+  const asBefore = moves(request) ? askedBefore(localStorage, request) : null;
   const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
   const asker: Asker = {
     ...from,
@@ -737,13 +739,13 @@ async function handle(request: Request, from: Asker): Promise<void> {
       if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
-        return from.answer(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a);
+        const no: Answer = { ...a, ...(asBefore === false ? { noMemory: true as const } : {}) };
+        return from.answer(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...no, upTo: noUpTo(localStorage, request) } : no);
       });
     },
   };
   speak(moves(request) ? sayFor(request) : undefined);
   await attempt(asker, async () => {
-    const asBefore = moves(request) ? askedBefore(localStorage, request) : null;
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = !moves(request) || (await takeUp(localStorage, request));
     if (request.type === "link") payWith(undefined);

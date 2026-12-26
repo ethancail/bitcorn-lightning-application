@@ -212,15 +212,16 @@ export function openElsewhere(store: Storage, asked: Pick<Asked, "id" | "tradeRe
 
 /**
  * This payment or send was asked for before, nobody has ended that, and this browser remembers it: with nothing written down as sent, it hasn't gone from here.
- * `false`: the page says that it asked before, and this browser doesn't know of it: that window never loaded, or its data was cleared since. `null`: this is
- * the first time, or a new try after a certain no. Look before the request takes it up (`takeUp`).
+ * `false`: the page says that it asked before, and this browser doesn't know of the first time: that window never loaded, or its data was cleared since. That
+ * stays so, however often it is asked for from then on. `null`: this is the first time, or a new try after a certain no. Look before the request takes it up (`takeUp`).
  */
 export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">): boolean | null {
   const t = turns(store);
   const b = backOf(t, nameOf(asked));
   const mine = t.at.filter((r) => r.what === b.what);
-  if (mine.length > 0) return mine.some((r) => !isOver(b, r)) || null;
-  return (asked.nth ?? 1) > 1 ? false : null;
+  // The first one this browser knows of wasn't the first there was.
+  if (Math.min(asked.nth ?? 1, ...mine.map((r) => r.nth || 1)) > 1) return false;
+  return mine.some((r) => !isOver(b, r)) || null;
 }
 
 /** Left, and nobody has said how it ended. */

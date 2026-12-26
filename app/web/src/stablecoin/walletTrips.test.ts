@@ -129,6 +129,17 @@ describe("money moved out, or brought in: only the wallet's answer for that very
     expect([b.state(), b.doubts()]).toEqual(["cancelled", []]);
   });
 
+  it("nor does the no of a wallet that doesn't remember the first try", () => {
+    const { trips, start, doubts, state } = page(storage());
+    start(SEND);
+    trips.onSilence(SEND, true);
+    for (const no of [{ type: "cancelled", noMemory: true }, { type: "failed", code: "x", noMemory: true }] as const) {
+      start(SEND);
+      trips.onAnswer(no, SEND);
+      expect([state(), doubts()]).toEqual(["unknown", ["s1"]]);
+    }
+  });
+
   it("a doubt is never dropped to make room", () => {
     const store = storage();
     const { moves, start } = page(store);

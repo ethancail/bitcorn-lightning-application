@@ -302,6 +302,11 @@ test("asked for again, the wallet says that it hasn't gone only when it remember
     assert.equal(askedBefore(memory(), asked("r2", 2)), false);
     await takeBack(store, { recipient: BOB, amount: "5", ...asked("r1", 1) } as Parameters<typeof takeBack>[1]);
     assert.equal(askedBefore(store, asked("r3", 3)), null); // a new try after a certain no
+    // Its data was cleared: a no since then doesn't make it know of the first one.
+    const cleared = memory();
+    await takeUp(cleared, asked("r2", 2));
+    await takeBack(cleared, { recipient: BOB, amount: "5", ...asked("r2", 2) } as Parameters<typeof takeBack>[1]);
+    assert.equal(askedBefore(cleared, asked("r3", 3)), false);
   }
 });
 

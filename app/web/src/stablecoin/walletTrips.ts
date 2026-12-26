@@ -124,8 +124,8 @@ export function createTrips(d: TripDeps) {
       case "sent": return sent(ask, a.txHash);
       case "arrived": return sent(ask);
       case "unsure": return void unclear(ask);
-      case "cancelled": return void notSent({ ask, state: "cancelled" }, a.upTo);
-      case "failed": return void notSent({ ask, state: "failed", code: a.code }, a.upTo);
+      case "cancelled": return void notSent({ ask, state: "cancelled" }, a.upTo, a.noMemory);
+      case "failed": return void notSent({ ask, state: "failed", code: a.code }, a.upTo, a.noMemory);
     }
   }
 
@@ -135,11 +135,15 @@ export function createTrips(d: TripDeps) {
     void notSent({ ask, state: "closed" });
   }
 
-  /** This request sent nothing. `upTo`: nor did any other up to that one. */
-  async function notSent(so: Trip, upTo = 0): Promise<void> {
+  /**
+   * This request sent nothing. `upTo`: nor did any other up to that one. `noMemory`: the wallet doesn't know what came of an earlier try. A payment is then
+   * looked for on the chain, as always; a move can't be, so it stays in doubt.
+   */
+  async function notSent(so: Trip, upTo = 0, noMemory = false): Promise<void> {
     const { ask } = so;
     if (isMove(ask)) {
       // The wallet's own no holds for this request. A window that was closed speaks for itself alone.
+      if (noMemory) return void unclear(ask);
       if (so.state !== "closed") d.moves?.over(ask.id!);
       else if (!d.moves?.closed(ask.id!)) return void unclear(ask);
       return show(so);
