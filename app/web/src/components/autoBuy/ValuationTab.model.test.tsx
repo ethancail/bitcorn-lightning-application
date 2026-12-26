@@ -44,6 +44,7 @@ function status(over: Record<string, unknown> = {}): AutoBuyStatus {
   return {
     config: { base_unit_usd: 100, cap_warning: null, ...over },
     entitlement: { entitled: true, scope: "full", expires_at: 1 },
+    credentials: { key_name: "k", connected_at: 1, last_verified_at: 1 },
   } as unknown as AutoBuyStatus;
 }
 
@@ -201,6 +202,16 @@ describe("item 3: an inactive membership pauses the This-buy card", () => {
     await render(model(50_000));
     expect(byId("model-next-buy")).toBe("$100.00");
     expect(byId("model-next-buy-sub")).toBe("1× your base amount");
+  });
+});
+
+// Catches: an amount promised for a buy that can't happen, because the chosen
+// exchange has no key. The negative control above is the permit case.
+describe("before the chosen exchange has a key", () => {
+  it("Kraken chosen with only a Coinbase key: no amount in the card or the sentence", async () => {
+    await render(model(50_000, { next_buy_usd: 1234 }), status({ provider: "kraken" }));
+    for (const id of ["model-next-buy", "model-sentence"]) expect(byId(id)).not.toContain("1,234");
+    expect(byId("model-next-buy-sub")).toContain("Kraken");
   });
 });
 

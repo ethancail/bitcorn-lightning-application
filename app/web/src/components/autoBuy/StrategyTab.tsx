@@ -11,7 +11,7 @@ import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionCon
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, membershipInactiveBody, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
@@ -411,8 +411,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
     );
   }
   const cfg = status.config;
-  const hasKey = cfg.provider === "kraken" ? !!status.kraken_credentials : !!status.credentials;
-  const nextBuy = nextBuyLine(model, status.entitlement, hasKey ? null : exchangeName(cfg.provider));
+  const nextBuy = nextBuyLine(model, status.entitlement, missingKeyFor(status));
 
   return (
     <div>

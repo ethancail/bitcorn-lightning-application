@@ -16,6 +16,7 @@ import {
   inTier,
   isMembershipInactive,
   largestMultiplier,
+  missingKeyFor,
   pctOfFairValue,
   thisBuyCard,
   tierPriceLabel,
@@ -68,7 +69,8 @@ export default function ValuationTab({ model, status }: Props) {
   const ratio = today.ratio;
   const mult = today.multiplier;
   const base = status?.config?.base_unit_usd ?? null;
-  const thisBuy = thisBuyCard(model, status?.entitlement);
+  const noKeyFor = missingKeyFor(status);
+  const thisBuy = thisBuyCard(model, status?.entitlement, noKeyFor);
 
   // The tier with the largest multiplier, for the 3× warning: its multiplier
   // and its upper bound both come from the served table.
@@ -111,7 +113,7 @@ export default function ValuationTab({ model, status }: Props) {
             ? "Auto-Buy is paused while the membership is inactive."
             : mult === 0
             ? "At this tier Auto-Buy buys nothing."
-            : today.next_buy_usd != null
+            : today.next_buy_usd != null && !noKeyFor
               ? `Each buy is ${fmtMultiplier(mult)} your base amount: ${fmtUsd(today.next_buy_usd)}.`
               : `Each buy is ${fmtMultiplier(mult)} your base amount.`}
         </p>
