@@ -94,9 +94,10 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
     }
     if (last === head.number) return waiting();
     if (over(head)) {
-      const there = await look(chain, sender, last);
+      // Not every node still knows the number as of an old block. Then nobody can say how it stood there, and the search goes on: what went is found all the same.
+      const there = await look(chain, sender, last).catch(() => null);
       // Its time was over by then. The number still free: it never ran. Used, and nothing found that used it: the node has left something out.
-      if (over(there)) return there.nonce <= mine ? never : waiting();
+      if (there && over(there)) return there.nonce <= mine ? never : waiting();
     }
     // Go on from there, but never past blocks so new that a node a little behind may have said "nothing" without having them.
     return waiting(numberToHex(least(last + 1n, head.number - SURE_BLOCKS)));
@@ -121,7 +122,8 @@ export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | "hidd
   const last = least(BigInt(p.from) + SEARCH - 1n, head.number);
   const ran = (await ranBetween(chain, p.wallet, BigInt(p.from), last)).find((r) => r.nonce === BigInt(p.nonce));
   if (ran) return { hash: ran.hash, gwei: ran.gwei };
-  const there = last === head.number ? head : await look(chain, p.wallet, last);
-  if (!over(there)) return { from: Number(last) + 1 };
+  // As in `outcome`: a node that doesn't know that block's state any more doesn't stop the search.
+  const there = last === head.number ? head : await look(chain, p.wallet, last).catch(() => null);
+  if (!there || !over(there)) return { from: Number(last) + 1 };
   return free(there) ? "nothing" : "hidden";
 }

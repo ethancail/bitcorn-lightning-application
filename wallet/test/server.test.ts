@@ -34,10 +34,11 @@ let nonce = 0;
 const nonces = new Map<string, number>();
 /** The block in which everyone's nonce came to be what it is. Before that it was one less. */
 let moved = 0;
-/** The network this node is on. `mute`: it finds nothing, whatever ran, and says so as if that were all. `refuses`: it doesn't search at all. */
+/** The network this node is on. `mute`: it finds nothing, whatever ran, and says so as if that were all. `refuses`: it doesn't search at all. `forgets`: it knows the state of its newest blocks only. */
 let network: number = CHAIN_ID;
 let mute = false;
 let refuses: RpcError | null = null;
+let forgets = false;
 /** How many keys a wallet has ever had, and every question the Base node was asked. */
 let keysEver = 1;
 let chainAsked: string[] = [];
@@ -68,6 +69,7 @@ const FALSE: Hex = "0xbad0bad0";
 const looked = (data: Hex, tag: "latest" | Hex) => {
   const at = tag === "latest" ? head : Number(tag);
   if (at > head) throw new RpcError(-32000, "header not found");
+  if (forgets && at < head - 128) throw new RpcError(-32000, "missing trie node");
   const [calls] = decodeFunctionData({ abi: multicallAbi, data }).args as unknown as [{ callData: Hex }[]];
   const wallet = `0x${calls[2].callData.slice(34, 74)}`;
   return encodeFunctionResult({ abi: multicallAbi, functionName: "aggregate", result: [BigInt(at), [network, began + at - START, nonces.get(wallet) ?? nonce - Number(at < moved)].map((x) => toHex(x, { size: 32 }))] });
@@ -273,6 +275,35 @@ test("a node that finds nothing is never proof that nothing ran", async (t) => {
   network = CHAIN_ID;
   assert.equal((await became(1, { block: toHex(head + 1) })).state, "waiting");
   assert.equal((await became(1)).state, "never");
+});
+
+// catches: a payment that went never being confirmed, to its member or in the book, by a node that doesn't keep old state; or one called "never" for that
+test("a node that has forgotten old state still finds what went, and never makes a 'never' of what it can't say", async (t) => {
+  const at = await start();
+  t.after(async () => { ran.clear(); [head, nonce, moved, mute, forgets, began] = [START, 0, 0, false, false, 1_800_000_000]; await at.stop(); });
+  forgets = true;
+  ran.set(hash(1), { at: START + 500, success: true, cost: 1, nonce: 5, sender: BOB });
+  [nonce, moved, head] = [6, START + 500, START + 86_400];
+  const follow = async (questions: number) => {
+    let said = { state: "waiting", block: toHex(START) };
+    for (let i = 0; i < questions && said.state === "waiting"; i++) said = await became(1, { block: said.block });
+    return said.state;
+  };
+  assert.equal(await follow(3), "done");
+  mute = true;
+  assert.equal(await follow(10), "waiting");
+  mute = false;
+  // The book: a place taken at its highest cost, and the timer still learns what it really cost.
+  began = Math.floor(Date.now() / 1000) - 1000;
+  head = START + 1000;
+  const book = await ledger(at);
+  const share = LIMITS.total.member * LIMITS.perMember.share;
+  const by = { member: newMember() };
+  const place = await book.claim({ wallet: BOB.toLowerCase(), nonce: 5, purpose: "move", by, gwei: share });
+  await book.agreed(place.id, { hash: hash(1), block: toHex(START), until: Math.floor(Date.now() / 1000) - 100 });
+  const fits = async (gwei: number) => "id" in (await book.claim({ wallet: "0xaa", nonce: 0, purpose: "move", by, gwei }));
+  for (let i = 0; i < 40 && !(await fits(share - 1)); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual([await fits(share - 1), await fits(share)], [true, false]); // counted, and not given back
 });
 
 // catches: nobody noticing that the Base node won't search, so that no payment can ever be confirmed; and its address, which can hold a key, in the log
