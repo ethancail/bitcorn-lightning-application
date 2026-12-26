@@ -2,10 +2,11 @@
 //
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §7
 //
-// Runs in the API container at ~60s cadence. Each tick:
+// Runs in the API container: about once a minute while somebody looks at what it
+// keeps, else every 10 minutes (§ How often, below). Each tick:
 //   - Reads /base/contract-info (block number + governance state).
-//   - Resolves feeRecipient() via /base/contract-state and upserts
-//     base_contract_state_cache.
+//   - Resolves feeRecipient() via /base/contract-state, once an hour, and
+//     upserts base_contract_state_cache.
 //   - Polls /base/balance for every active wallet in member_base_wallet
 //     and upserts base_usdc_balance_cache.
 //   - Ingests SettlementRouter Settled events via the Worker's /base/events
@@ -27,9 +28,8 @@
 // *history* (FeeBpsUpdated / Paused / Unpaused) is still NOT captured — only
 // current governance state (fee bps, paused) is cached.
 //
-// Concurrency: the in-progress flag prevents overlapping ticks. A slow
-// RPC round-trip won't cause the next setInterval fire to compound the
-// load — the next tick skips, the one after that runs normally.
+// Concurrency: the in-progress flag prevents overlapping ticks, and the loop
+// starts the next one only when the last has ended.
 //
 // Failure isolation: a failure on one wallet's balance fetch does NOT
 // abort the tick. The other wallets are still polled, the contract
@@ -44,6 +44,7 @@ import {
     BaseWorkerError,
 } from "./workerClient";
 import {
+    getContractState,
     getSyncCursor,
     getSyncPlace,
     keepPlaceFor,
@@ -62,7 +63,34 @@ import { ENV } from "../config/env";
 // Worker round-trips. Spec §7.4.
 const MAX_EVENT_RANGE = 10_000;
 
-const DEFAULT_TICK_INTERVAL_MS = 60_000;
+// ─── How often ────────────────────────────────────────────────────────────
+//
+// Every request counts toward the Worker's daily limit, which all nodes share (100,000 on
+// 2026-12-26). At a run a minute one node took 5,808 of them, with nobody looking.
+//
+// So the loop runs by itself only this often. Three of them are the half hour that the second
+// reading waits (below), so a block's second turn comes as soon as with a run a minute; at 14
+// it came up to 22 minutes later. And it is under the 15 minutes at which the data is called
+// very stale (stablecoin/staleness.ts).
+const ALONE_INTERVAL_MS = 10 * 60_000;
+// And whoever asks for what it keeps gets a run first when the last one is older than this
+// (currentForReader). The page asks every 15 s, so while it is open that is a run a minute,
+// and a payment shows as fast as it ever did.
+const READER_GOOD_MS = 55_000;
+// The same while the Worker's last answer named another router: that one counts at the second
+// run in a row (namedOnlyOnce), and a payment through the old one never shows in the list.
+const READER_GOOD_OTHER_ROUTER_MS = 10_000;
+// How long such an answer waits for the run. A run takes a second or two. One that takes
+// longer goes on, and the answer is what is stored, with its true age.
+const READER_WAITS_MS = 5_000;
+// Until the first run after a start; after one that found no wallet to read for, which asks
+// the Worker nothing; and after one that left something half done (SyncTickResult.soon).
+const SOON_MS = 60_000;
+
+// How long a run goes on starting new searches. A first sync is thousands of them, minutes
+// to hours, and the balance, the fee and the pause are read at the start of a run: so it
+// stops here, and the next run goes on at once from the same place.
+const RUN_LIMIT_MS = 60_000;
 
 // ─── The second reading ───────────────────────────────────────────────────
 //
@@ -123,9 +151,59 @@ function namedOnlyOnce(router: string): boolean {
     return isOther && !namedBefore;
 }
 
+/** What went wrong, for the run's result. */
+function failure(context: string, err: unknown): SyncTickResult["errors"][number] {
+    const refused = err instanceof BaseWorkerError && err.kind === "auth_error";
+    return { context, error: err instanceof Error ? err.message : String(err), ...(refused && { refused }) };
+}
+
+/**
+ * The Worker refused this node in this run: its membership has lapsed, or its token isn't
+ * good. All but contract-info need the same token, so nothing more is asked: a refused
+ * request counts toward the Worker's daily limit like any other.
+ */
+const isRefused = (errors: SyncTickResult["errors"]): boolean => errors.some((e) => e.refused);
+
+// How long a fee recipient that was read is good for. It changes about never, no check
+// before a payment needs it, and one line on the treasury's fee panel shows it.
+const FEE_RECIPIENT_GOOD_MS = 60 * 60_000;
+// By performance.now(), and in memory: after a restart it is read again.
+let feeRecipientReadAt: number | null = null;
+
+/**
+ * This router's fee recipient: the stored one while it is good, and also when it can't be
+ * read again. The fee and the pause are stored in the same row, and the check before a
+ * payment does need those.
+ */
+async function currentFeeRecipient(router: string, errors: SyncTickResult["errors"]): Promise<string> {
+    const state = getContractState();
+    const stored = state?.settlementRouterAddress === router.toLowerCase() ? state.feeRecipientAddress : null;
+    const isGood = feeRecipientReadAt != null && performance.now() - feeRecipientReadAt < FEE_RECIPIENT_GOOD_MS;
+    if (stored != null && isGood) return stored;
+    try {
+        const read = await fetchFeeRecipient(router);
+        feeRecipientReadAt = performance.now();
+        return read;
+    } catch (err) {
+        if (stored == null) throw err;
+        errors.push(failure("fee_recipient", err));
+        return stored;
+    }
+}
+
 // Module-scoped concurrency guard. Single-instance per process.
 let tickInProgress = false;
-let intervalHandle: NodeJS.Timeout | null = null;
+
+interface Loop {
+    getNodeRole: () => string | null;
+    intervalMs: number;
+    /** The run going on now. Times by performance.now(). */
+    run: { began: number; done: Promise<void> } | null;
+    /** When the last run that asked the Worker began. */
+    lastBegan: number | null;
+    timer?: NodeJS.Timeout;
+}
+let loop: Loop | null = null;
 
 /**
  * Execute one sync tick. Safe to call directly (for tests) or via the
@@ -143,6 +221,7 @@ export async function runOneTick(
     getNodeRole: () => string | null,
 ): Promise<SyncTickResult> {
     const started_at = Date.now();
+    const stopAt = performance.now() + RUN_LIMIT_MS;
     const errors: SyncTickResult["errors"] = [];
 
     // Zero defaults for event-sync counters; used by all early-return paths.
@@ -192,10 +271,9 @@ export async function runOneTick(
         // base_settlement_event empty, and every rail surface on the treasury
         // reading as an honest-looking but false zero.
         //
-        // COST, measured rather than estimated: 2 Worker requests per 60s tick
-        // in steady state (contract-info + feeRecipient; /base/events returns
-        // early at fromBlock > toBlock), 3 when the chain has advanced. That is
-        // BELOW what a single member node with one wallet already spends (3-4),
+        // COST, measured rather than estimated: 2 Worker requests per tick
+        // (contract-info and events), and the fee recipient once an hour. That is
+        // BELOW what a single member node with one wallet already spends (3),
         // so letting one treasury through does not move the budget this guard
         // exists to protect. Cold start is bounded too: the cursor anchors on
         // the router deploy block, not 0 (syncSettledEvents), and the chunk
@@ -247,6 +325,7 @@ export async function runOneTick(
         // ─── Step 1+2: contract info + fee recipient → contract state cache ───
         // Also captures the chain tip + router deploy block needed by Step 5.
         let contractStateSynced = false;
+        let waiting = false;
         let chainTip: number | null = null;
         let routerDeployBlock: number | null = null;
         try {
@@ -319,7 +398,7 @@ export async function runOneTick(
             }
             // The place kept belongs to one network and one router. Before anything
             // of the new one is cached.
-            const waiting =
+            waiting =
                 info.settlement_router_address != null && namedOnlyOnce(info.settlement_router_address.toLowerCase());
             if (!waiting && info.settlement_router_address && info.as_of_block_number != null) {
                 const anew = keepPlaceFor(
@@ -350,7 +429,7 @@ export async function runOneTick(
                 info.is_paused != null &&
                 info.as_of_block_number != null
             ) {
-                const feeRecipient = await fetchFeeRecipient(info.settlement_router_address);
+                const feeRecipient = await currentFeeRecipient(info.settlement_router_address, errors);
                 upsertContractState({
                     settlementRouterAddress: info.settlement_router_address,
                     currentFeeBps: info.current_fee_bps,
@@ -371,16 +450,14 @@ export async function runOneTick(
                 });
             }
         } catch (err) {
-            errors.push({
-                context: "contract_info",
-                error: err instanceof Error ? err.message : String(err),
-            });
+            errors.push(failure("contract_info", err));
         }
 
         // ─── Step 3: per-wallet balance fetch + upsert ───
         let walletsSucceeded = 0;
         let walletsFailed = 0;
         for (const wallet of wallets) {
+            if (isRefused(errors)) break;
             try {
                 const balance = await fetchUsdcBalance(wallet.walletAddress);
                 upsertUsdcBalance(
@@ -398,10 +475,7 @@ export async function runOneTick(
                 }
             } catch (err) {
                 walletsFailed += 1;
-                errors.push({
-                    context: `balance:${wallet.walletAddress}`,
-                    error: err instanceof Error ? err.message : String(err),
-                });
+                errors.push(failure(`balance:${wallet.walletAddress}`, err));
             }
         }
 
@@ -410,7 +484,7 @@ export async function runOneTick(
         // whose Settled events are committed to base_settlement_event. Stricter
         // than v1 (which advanced cursor on any observed block); matches §7.4's
         // reorg-safe replay guarantee.
-        const eventResult = await syncSettledEvents(chainTip, routerDeployBlock, errors);
+        const eventResult = await syncSettledEvents(chainTip, routerDeployBlock, stopAt, errors);
 
         // ─── Step 6: cursor maintenance (migration 053 semantics) ───
         //
@@ -435,17 +509,7 @@ export async function runOneTick(
         // looked no further than that tip, however long it took.
         recordSyncAttempt(Date.now());
         const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
-        // A run that read several chunks and took over a minute, such as a first sync,
-        // leaves the minutes since it began unread. The loop runs again at once: that
-        // run has a chunk or two, so this can't go on and on.
-        const runAgain =
-            eventResult.upToDate &&
-            eventResult.chunksAttempted > 1 &&
-            Date.now() - started_at > DEFAULT_TICK_INTERVAL_MS;
-        // And a first sync isn't done before that run. Stamped now, with the time it
-        // began, the page would go from "hasn't read all past settlements" to "reconnecting".
-        const firstSyncNotDone = runAgain && getSyncCursor().lastSuccessAt === 0;
-        if (eventResult.upToDate && !firstSyncNotDone) {
+        if (eventResult.upToDate) {
             // Also when there was nothing to fetch. The block is there already:
             // Step 5 keeps the place of every chunk as it lands.
             recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, started_at);
@@ -472,7 +536,8 @@ export async function runOneTick(
             decode_errors_count: eventResult.decodeErrorsCount,
             event_chunks_attempted: eventResult.chunksAttempted + again.chunksAttempted,
             found_by_second_reading: again.found,
-            run_again: runAgain,
+            run_again: eventResult.cutShort,
+            soon: waiting || again.goesOn || (eventResult.cursorAdvancedTo != null && !eventResult.upToDate),
             errors,
         };
     } finally {
@@ -492,10 +557,12 @@ interface EventSyncResult {
      * at/past that point so there was nothing to fetch.
      *
      * False on every error path — no chain tip, cold-start with no deploy block,
-     * or a chunk that threw. Drives last_success_at (migration 053), so a false
+     * or a chunk that threw — and for a run that was cut short. Drives last_success_at (migration 053), so a false
      * here is what lets the staleness banner correctly report a stuck stream.
      */
     upToDate: boolean;
+    /** Nothing failed, but the run's time was up: the next one goes on at once. */
+    cutShort: boolean;
     processed: number;
     alreadyIndexed: number;
     decodeErrorsCount: number;
@@ -572,17 +639,21 @@ function nextToReadAgain(routerDeployBlock: number | null): number | null {
 async function syncSettledEvents(
     chainTip: number | null,
     routerDeployBlock: number | null,
+    /** By performance.now(): no new chunk after this, but always one, so that every run moves on. */
+    stopAt: number,
     errors: SyncTickResult["errors"],
 ): Promise<EventSyncResult> {
     const out: EventSyncResult = {
         cursorAdvancedTo: null,
         upToDate: false,
+        cutShort: false,
         processed: 0,
         alreadyIndexed: 0,
         decodeErrorsCount: 0,
         chunksAttempted: 0,
     };
 
+    if (isRefused(errors)) return out;
     if (chainTip == null) {
         errors.push({
             context: "event_sync",
@@ -639,6 +710,10 @@ async function syncSettledEvents(
     let lastCommittedTo: number | null = null;
     let errored = false;
     while (chunkFrom <= toBlock) {
+        if (out.chunksAttempted > 0 && performance.now() >= stopAt) {
+            out.cutShort = true;
+            break;
+        }
         const chunkTo = Math.min(chunkFrom + MAX_EVENT_RANGE - 1, toBlock);
         out.chunksAttempted += 1;
         try {
@@ -656,10 +731,7 @@ async function syncSettledEvents(
             lastCommittedTo = chunkTo;
             chunkFrom = chunkTo + 1;
         } catch (err) {
-            errors.push({
-                context: `event_sync:${chunkFrom}-${chunkTo}`,
-                error: err instanceof Error ? err.message : String(err),
-            });
+            errors.push(failure(`event_sync:${chunkFrom}-${chunkTo}`, err));
             // Stop processing further chunks; cursor reflects last successful
             // chunk only. Next tick retries from chunkFrom.
             errored = true;
@@ -671,7 +743,7 @@ async function syncSettledEvents(
         out.cursorAdvancedTo = lastCommittedTo;
     }
     // Provably current only if we drained the whole range without a chunk
-    // failing. A partial drain still advances the cursor (progress is real and
+    // failing or the time running out. A partial drain still advances the cursor (progress is real and
     // kept) but does NOT count as current — the tail is missing, so the
     // staleness banner should keep climbing until it lands.
     out.upToDate = !errored && chunkFrom > toBlock;
@@ -699,11 +771,12 @@ async function readAgain(
     chainTip: number | null,
     routerDeployBlock: number | null,
     errors: SyncTickResult["errors"],
-): Promise<{ found: number; chunksAttempted: number }> {
-    const out = { found: 0, chunksAttempted: 0 };
+): Promise<{ found: number; chunksAttempted: number; goesOn: boolean }> {
+    /** `goesOn`: there is more than one run takes, or a stored settlement is asked for again. */
+    const out = { found: 0, chunksAttempted: 0, goesOn: false };
     const source = placeSource();
     let from = nextToReadAgain(routerDeployBlock);
-    if (chainTip == null || source == null || from == null) return out;
+    if (chainTip == null || source == null || from == null || isRefused(errors)) return out;
 
     // Not past the newest block this run was told about, less the usual depth: a provider
     // that has fallen back leaves out what it doesn't have, however old the block is.
@@ -730,25 +803,92 @@ async function readAgain(
                         (complete ? "the rows stay, marked missing_since" : "asking again"),
                 });
             }
-            if (!complete) return out;
+            if (!complete) return { ...out, goesOn: true };
             from = chunkTo + 1;
         } catch (err) {
-            errors.push({ context, error: err instanceof Error ? err.message : String(err) });
+            errors.push(failure(context, err));
             return out;
         }
     }
-    return out;
+    return { ...out, goesOn: from <= to };
+}
+
+/** Start a run, unless one is going on. When it ends, see to the next one. */
+function startRun(l: Loop): NonNullable<Loop["run"]> {
+    if (l.run) return l.run;
+    clearTimeout(l.timer);
+    const began = performance.now();
+    const done = runOneTick(l.getNodeRole)
+        .then((result) => {
+            logResult(result);
+            return result;
+        })
+        .catch((err) => {
+            // Defensive — runOneTick already catches per-step errors and
+            // returns them in the result. This is reached only on a bug
+            // in runOneTick itself.
+            console.error("[base/sync] unexpected tick error:", err instanceof Error ? err.message : String(err));
+            return null;
+        })
+        .then((result) => {
+            l.run = null;
+            const askedNothing = result?.skipped_reason === "no_wallets";
+            if (!askedNothing) l.lastBegan = began;
+            if (loop !== l) return; // stopped
+            if (result?.run_again) startRun(l);
+            else l.timer = setTimeout(() => startRun(l), askedNothing || result?.soon ? SOON_MS : l.intervalMs);
+        });
+    l.run = { began, done };
+    return l.run;
+}
+
+function logResult(result: SyncTickResult): void {
+    if (result.skipped_reason) {
+        // Quiet log — these are expected steady states.
+        return;
+    }
+    console.log(
+        `[base/sync] tick complete — wallets ${result.wallets_succeeded}/${result.wallets_attempted}, ` +
+            `contract_state=${result.contract_state_synced}, ` +
+            `cursor=${result.cursor_advanced_to ?? "unchanged"}, ` +
+            `errors=${result.errors.length}`,
+    );
+    if (result.found_by_second_reading > 0) {
+        console.warn(`[base/sync] the second reading found ${result.found_by_second_reading} settlement(s) the first had missed`);
+    }
+    for (const e of result.errors) {
+        console.warn(`[base/sync]   ${e.context}: ${e.error}`);
+    }
 }
 
 /**
- * Start the periodic sync loop. Idempotent — calling twice is a no-op.
+ * Before anything this loop keeps is given to somebody who asks for it: a run first, when the
+ * last one isn't recent, and a short wait for it. Every route that serves these figures goes
+ * through here (index.ts), so the slow pace shows nowhere. However many ask, and however
+ * often, that is about a run a minute, and a few more while another router comes into force.
+ */
+export async function currentForReader(): Promise<void> {
+    if (!loop) return;
+    const now = performance.now();
+    const goodFor = otherRouter != null ? READER_GOOD_OTHER_ROUTER_MS : READER_GOOD_MS;
+    if (loop.lastBegan != null && now - loop.lastBegan < goodFor) return;
+    const run = startRun(loop);
+    const wait = run.began + READER_WAITS_MS - now;
+    if (wait <= 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([run.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, wait); })]);
+    clearTimeout(timer);
+}
+
+/**
+ * Start the sync loop. Idempotent — calling twice is a no-op.
  *
  * @param getNodeRole REQUIRED. Reads this node's `node_role` fresh on every
  *   tick — see runOneTick's wallet guard for why it must not be captured as a
  *   value. Deliberately has no default: a default would make this module import
  *   the api/ layer, and the injection point is what keeps the guard testable
  *   without an lnd_node_info table.
- * @param intervalMs Tick interval. Defaults to 60s per spec §7.1.
+ * @param intervalMs How long after a run the next one starts when nobody asks.
  * @param runImmediately If true, runs one tick on startup before the first
  *   interval delay. Matches the LND sync loop's "kick on boot" pattern.
  */
@@ -757,64 +897,31 @@ export function startBaseSyncLoop(opts: {
     intervalMs?: number;
     runImmediately?: boolean;
 }): void {
-    if (intervalHandle != null) {
+    if (loop != null) {
         console.warn("[base/sync] startBaseSyncLoop called twice; ignoring second call");
         return;
     }
-    const intervalMs = opts.intervalMs ?? DEFAULT_TICK_INTERVAL_MS;
+    const intervalMs = opts.intervalMs ?? ALONE_INTERVAL_MS;
     const runImmediately = opts.runImmediately ?? true;
 
     console.log(`[base/sync] starting loop (interval=${intervalMs}ms, run_immediately=${runImmediately})`);
 
-    const tick = () => {
-        runOneTick(opts.getNodeRole)
-            .then((result) => {
-                if (result.skipped_reason) {
-                    // Quiet log — these are expected steady states.
-                    return;
-                }
-                console.log(
-                    `[base/sync] tick complete — wallets ${result.wallets_succeeded}/${result.wallets_attempted}, ` +
-                        `contract_state=${result.contract_state_synced}, ` +
-                        `cursor=${result.cursor_advanced_to ?? "unchanged"}, ` +
-                        `errors=${result.errors.length}`,
-                );
-                if (result.found_by_second_reading > 0) {
-                    console.warn(`[base/sync] the second reading found ${result.found_by_second_reading} settlement(s) the first had missed`);
-                }
-                if (result.errors.length > 0) {
-                    for (const e of result.errors) {
-                        console.warn(`[base/sync]   ${e.context}: ${e.error}`);
-                    }
-                }
-                if (result.run_again) tick();
-            })
-            .catch((err) => {
-                // Defensive — runOneTick already catches per-step errors and
-                // returns them in the result. This is reached only on a bug
-                // in runOneTick itself.
-                console.error(
-                    "[base/sync] unexpected tick error:",
-                    err instanceof Error ? err.message : String(err),
-                );
-            });
-    };
-
-    if (runImmediately) tick();
-    intervalHandle = setInterval(tick, intervalMs);
+    const l: Loop = { getNodeRole: opts.getNodeRole, intervalMs, run: null, lastBegan: null };
+    loop = l;
+    if (runImmediately) startRun(l);
+    else l.timer = setTimeout(() => startRun(l), SOON_MS);
 }
 
 /** Stop the sync loop. Used by tests and clean shutdown handlers. */
 export function stopBaseSyncLoop(): void {
-    if (intervalHandle != null) {
-        clearInterval(intervalHandle);
-        intervalHandle = null;
-    }
+    clearTimeout(loop?.timer);
+    loop = null;
 }
 
 /** Test helper: what a new process starts with. Production code never calls this. */
 export function __resetTickFlagForTests(): void {
     tickInProgress = false;
     otherRouter = null;
+    feeRecipientReadAt = null;
     forgetWhereWeStood();
 }

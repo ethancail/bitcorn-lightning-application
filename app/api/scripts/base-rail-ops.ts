@@ -8,7 +8,8 @@
 //
 //   tsx scripts/base-rail-ops.ts tick
 //     Manually invoke one runOneTick() pass without waiting for the 60s
-//     interval. Prints the structured tick result.
+//     interval, and go on while there is more to read (a first sync stops
+//     after each minute). Prints the structured tick results.
 //
 //   tsx scripts/base-rail-ops.ts inspect
 //     Dump the current state of the rail's SQLite tables: wallets,
@@ -67,9 +68,12 @@ async function cmdRegister(memberPubkey: string, walletAddress: string) {
 async function cmdTick() {
     ensureSchema();
     console.log("[ops] running one sync tick...");
-    const result = await runOneTick(() => getNodeInfo()?.node_role ?? null);
-    console.log("[ops] tick result:");
-    console.log(JSON.stringify(result, null, 2));
+    let result: Awaited<ReturnType<typeof runOneTick>>;
+    do {
+        result = await runOneTick(() => getNodeInfo()?.node_role ?? null);
+        console.log("[ops] tick result:");
+        console.log(JSON.stringify(result, null, 2));
+    } while (result.run_again);
 }
 
 function cmdInspect() {
