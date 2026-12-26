@@ -23,6 +23,8 @@ function nextStep(hold: Hold | null, walletName: string): string {
       );
     case "ask":
       return `${walletName} hasn't told this page how it ended. If it didn't go, say so below. You can then send it again here a few minutes later, if it isn't there by then.`;
+    case "other_wallet":
+      return `It was from wallet ${shortAddress(hold.from)}, which isn't linked now, so it won't show in your history below. Look in that wallet before you send it again.`;
     default:
       return "Check there before you send it again.";
   }
@@ -47,6 +49,7 @@ export default function EarlierTry({
   onSaidNo: () => void;
 }) {
   const live = isLive(tried);
+  const elsewhere = hold?.kind === "other_wallet";
   const [asking, setAsking] = useState(justRefused && hold?.kind === "ask");
   const mayAsk = hold?.kind !== "wait" && canSayNo(tried);
   if (justEnded && (live || !hold)) return null;
@@ -58,8 +61,8 @@ export default function EarlierTry({
         {!justEnded &&
           `An earlier try to send ${formatUsdcExact(BigInt(tried.units))} USDC to ` +
             `${shortAddress(tried.recipient)} (${new Date(tried.asked_at).toLocaleString()}) may have gone. ` +
-            `It can take a few minutes to show in your history below. `}
-        {nextStep(live ? null : hold, walletName)}
+            (elsewhere ? "" : "It can take a few minutes to show in your history below. ")}
+        {nextStep(live && !elsewhere ? null : hold, walletName)}
         {mayAsk && !asking && (
           <div style={{ marginTop: 8 }}>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => setAsking(true)}>
@@ -70,7 +73,7 @@ export default function EarlierTry({
         {mayAsk && asking && (
           <div style={{ marginTop: 8 }}>
             <strong>
-              Open {walletName} and look at its activity. Is this payment there, or still waiting for your answer?
+              Open {elsewhere ? `wallet ${shortAddress(hold.from)}` : walletName} and look at its activity. Is this payment there, or still waiting for your answer?
             </strong>
             <div style={{ marginTop: 4 }}>One marked failed may still have gone.</div>
             <div className="stablecoin-actions" style={{ marginTop: 8 }}>

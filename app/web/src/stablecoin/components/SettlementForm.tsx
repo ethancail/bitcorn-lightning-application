@@ -376,7 +376,7 @@ export default function SettlementForm({
                 amount_units: amountUnits.toString(),
               }),
             checkEarlier: () =>
-              checkEarlier(memberPubkey, payment, keptTries, {
+              checkEarlier(memberPubkey, payment, wallet, keptTries, {
                 cursor: stablecoinApi.getSyncCursor,
                 blockTime: async (n) =>
                   Number((await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) })).timestamp) * 1000,
@@ -485,7 +485,7 @@ export default function SettlementForm({
                 status: "submitted",
               }),
             onPaymentAsked: () => {
-              tryId = tryAsked(memberPubkey, tradeRef, payment);
+              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet);
             },
             onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
             onProgress: (progress) => {
@@ -641,7 +641,7 @@ export default function SettlementForm({
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.
   const sameTries = unclear.filter((t) => t.ref === earlierTry?.ref);
-  const hold = holdOn(sameTries, cursor && lastLook(cursor, cursorReadAt));
+  const hold = holdOn(sameTries, registeredWalletAddress, cursor && lastLook(cursor, cursorReadAt));
   // Held for a try whose entry has gone since: the list has it, or another tab heard a no.
   const heldForNone = step.kind === "held" && !(typed && triesOf(memberPubkey, typed).length > 0);
   // What was said of the payment in the form ends when the form changes.
@@ -823,8 +823,9 @@ export default function SettlementForm({
           justEnded={step.kind === "notice" && step.mayBeSent}
           onSaidNo={() => {
             saidNo(memberPubkey, earlierTry.ref);
-            // The wallet never answered that one: the warning now says from when.
-            if (earlierTry.ended_at === undefined) return setStep({ kind: "idle" });
+            // The wallet never answered that one: the warning now says from when. One from
+            // another wallet won't show in this one's list, as the sentence below says.
+            if (earlierTry.ended_at === undefined || hold?.kind === "other_wallet") return setStep({ kind: "idle" });
             setStep({
               kind: "notice",
               message:

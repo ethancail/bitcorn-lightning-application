@@ -41,7 +41,7 @@ import {
   PENDING_CHANGED_EVENT,
   type PendingEntry,
 } from "../pendingStore";
-import { forgetListed, sentRefs, tryToLookFor, unclearTries } from "../unclearTries";
+import { forgetListed, isFrom, sentRefs, tryToLookFor, unclearTries } from "../unclearTries";
 import { basescanBlockUrl, basescanTxUrl, formatUsdcExact, USDC_ADDRESS_BY_CHAIN } from "../contract";
 import { viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import { classifyRevertOnChain } from "../revertClassifier";
@@ -234,7 +234,8 @@ export default function SettlementHistoryList({
   const refreshError = view.kind === "loaded" ? view.error : view.kind === "error" ? view : undefined;
   const totalRows = sortedPending.length + rows.length;
   // One that may have gone (unclearTries.ts): the empty state would pass over it.
-  const maybeGone = tryToLookFor(unclearTries(memberPubkey), null);
+  // Not one from another wallet: that never shows here, and the form tells of it.
+  const maybeGone = tryToLookFor(unclearTries(memberPubkey).filter((t) => isFrom(t, walletAddress)), null);
   if (totalRows === 0 && !refreshError && !maybeGone) {
     // Truly empty: no confirmed settlements AND no Pending entries.
     // Rendered here (rather than the parent) so a Pending row submitted

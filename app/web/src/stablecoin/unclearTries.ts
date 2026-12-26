@@ -64,6 +64,9 @@ export interface UnclearTry {
   recipient: string;
   units: string;
   note: string;
+  /** The wallet that was asked. The list has only the linked wallet's payments. Missing
+   *  on an entry from before this was kept: then the list proves nothing. */
+  from?: string;
   asked_at: number;
   /** When the wallet answered. Without an answer it can still go at any time. */
   ended_at?: number;
@@ -117,7 +120,7 @@ export function refFor(memberPubkey: string, p: Payment): Hex {
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id. */
-export function tryAsked(memberPubkey: string, ref: Hex, p: Payment): string {
+export function tryAsked(memberPubkey: string, ref: Hex, p: Payment, wallet: string): string {
   const id = newTradeRef();
   waitingOn = id;
   live.add(id);
@@ -129,6 +132,7 @@ export function tryAsked(memberPubkey: string, ref: Hex, p: Payment): string {
       recipient: p.recipient.toLowerCase(),
       units: p.amountUnits.toString(),
       note: p.note.trim(),
+      from: wallet.toLowerCase(),
       asked_at: Date.now(),
     },
   ]);
@@ -211,6 +215,11 @@ export function unclearTries(memberPubkey: string): UnclearTry[] {
   return read(memberPubkey).filter((t) => t.id !== waitingOn);
 }
 
+/** Whether the linked wallet's list can have this try: not one from another wallet. */
+export function isFrom(t: UnclearTry, wallet: string): boolean {
+  return t.from === undefined || t.from === wallet.toLowerCase();
+}
+
 /** The one to tell the member about: this same payment, one with its address and amount, or else
  *  the newest of the last day. */
 export function tryToLookFor(
@@ -238,18 +247,26 @@ export type Hold =
   | { kind: "wait"; until: number }
   /** The node is behind or doesn't answer: the time that passes proves nothing. */
   | { kind: "node_behind" }
-  /** The wallet never answered, so it can still go: only the member can say (saidNo). */
-  | { kind: "ask" };
+  /** The wallet never answered, so it can still go, or the list can't tell: only
+   *  the member can say (saidNo). */
+  | { kind: "ask" }
+  /** It was from a wallet that isn't linked now, so the list hasn't got it: only
+   *  the member can say, or link that wallet again. */
+  | { kind: "other_wallet"; from: string };
 
-/** `tries`: those for one payment. `look`: lastLook(), or null when the node's state isn't known. */
-export function holdOn(tries: UnclearTry[], look: number | null, now = Date.now()): Hold | null {
+/** `tries`: those for one payment. `wallet`: the linked one, whose payments the list has.
+ *  `look`: lastLook(), or null when the node's state isn't known. */
+export function holdOn(tries: UnclearTry[], wallet: string, look: number | null, now = Date.now()): Hold | null {
   const same = tries.filter((t) => !t.put_away_at);
   if (same.length === 0) return null;
+  const elsewhere = same.find((t) => !isFrom(t, wallet));
+  if (elsewhere) return { kind: "other_wallet", from: elsewhere.from! };
   if (same.some((t) => t.ended_at === undefined)) return { kind: "ask" };
   const ended = Math.max(...same.map((t) => t.ended_at!));
   if (look !== null && now - look > NODE_BEHIND_MS) return { kind: "node_behind" };
   if (now < ended + SHOWS_WITHIN_MS) return { kind: "wait", until: ended + SHOWS_WITHIN_MS };
-  return look !== null && look >= ended + LOOK_HAS_IT_MS ? null : { kind: "node_behind" };
+  if (look === null || look < ended + LOOK_HAS_IT_MS) return { kind: "node_behind" };
+  return same.some((t) => t.from === undefined) ? { kind: "ask" } : null;
 }
 
 /** The node and Base, as checkEarlier reads them. */
@@ -302,17 +319,19 @@ async function refsSince(since: number, reads: EarlierReads): Promise<{ refs: st
 
 /**
  * An earlier try for this same payment, read afresh: `went`, it is in the list;
- * a Hold, it can't be ruled out yet; null, nothing stands in the way. `kept`:
+ * a Hold, it can't be ruled out yet; null, nothing stands in the way. `wallet`:
+ * the linked one, which pays. `kept`:
  * triesOf() when this run began, since the list on the page may have found the
  * payment, and dropped its entry, while an approval was confirming.
  */
 export async function checkEarlier(
   memberPubkey: string,
   p: Payment,
+  wallet: string,
   kept: readonly UnclearTry[],
   reads: EarlierReads,
 ): Promise<{ kind: "went" } | Hold | null> {
-  const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), look);
+  const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), wallet, look);
   const tries = [...kept, ...triesOf(memberPubkey, p)];
   if (tries.length === 0) return null;
   try {
