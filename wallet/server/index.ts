@@ -54,6 +54,8 @@ async function chainRead(body: unknown, chain: Services["chain"]): Promise<unkno
   const answer = (result: unknown) => ({ jsonrpc: "2.0", id, result });
   if (method === "eth_chainId") return answer(await chain(method, []));
   if (method === "eth_getCode" && isAddress(p[0], { strict: false })) return answer(await chain(method, [p[0], "latest"]));
+  // For its time.
+  if (method === "eth_getBlockByNumber" && p[0] === "latest") return answer(await chain(method, ["latest", false]));
   const { to, data } = (p[0] ?? {}) as { to?: unknown; data?: unknown };
   if (method === "eth_call" && isAddress(String(to), { strict: false }) && isHex(data) && size(data) <= 100 && READS.has(data.slice(0, 10) as `0x${string}`)) {
     return answer(await chain(method, [{ to, data }, "latest"]));

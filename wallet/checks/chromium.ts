@@ -119,7 +119,7 @@ try {
   await shot(w, "08-pay");
   await w.click("#approve");
   await logged(page, "SENT pay");
-  show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("1.49625") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
+  show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("$1.49 ") === false && figures.endsWith("$1.49") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
   await shot(w, "09-sent");
 
   await w.evaluate(() => localStorage.removeItem("bitcorn-wallet"));
@@ -139,10 +139,8 @@ try {
     await w.click("#approve");
     const changed = await problem(w, "fee changed");
     await shot(w, "10-fee-changed");
-    await w.click("#retry");
-    await title(w, "Approve this payment");
     const now = (await w.locator("dd").allInnerTexts()).join(" | ");
-    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.includes("$1.485") && (await holds(SELLER)) === seller, now);
+    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.endsWith("$1.48") && now.includes("$0.02") && (await w.locator(".whom .address").count()) === 1 && (await holds(SELLER)) === seller, now);
     await app.fork.setFee(25);
     const { credentials: creds } = await sim.cdp.send("WebAuthn.getCredentials", { authenticatorId: sim.id });
     await w.click("#cancel");
@@ -199,7 +197,7 @@ try {
     await third.w.fill("#recovery-words", words);
     await shot(third.w, "15-type-words");
     await third.w.click("#words-open");
-    await title(third.w, "Create a new passkey");
+    await title(third.w, "Set up this device");
     await shot(third.w, "16-replace");
     await third.w.click("#make-passkey");
     await shot(third.w, "16-try-new");
@@ -274,7 +272,7 @@ try {
     await shot(tab, "19-home");
     await tab.click("#recover");
     await tab.click("#recover-device");
-    await title(tab, "Create a new passkey");
+    await title(tab, "Set up this device");
     const fresh = await key(first.cdp, "internal");
     await touch(false);
     await tab.click("#make-passkey");

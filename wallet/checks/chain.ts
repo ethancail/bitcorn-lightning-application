@@ -108,7 +108,7 @@ try {
     throw new Error(method);
   } };
   const wasIn = await usdc(address);
-  const bring = await signOver(metaMask, old.address, address, 7_005_678n);
+  const bring = await signOver(metaMask, old.address, address, 7_005_678n, (await client.getBlock()).timestamp);
   const thiefs = createWalletClient({ account: ((await client.request({ method: "eth_accounts" as never })) as Address[])[3], chain: NETWORK.chain, transport: http(fork.url) });
   const { r, s, v } = { r: `0x${bring.signature.slice(2, 66)}`, s: `0x${bring.signature.slice(66, 130)}`, v: Number(`0x${bring.signature.slice(130)}`) } as const;
   const front = (to: Address) => client.simulateContract({ account: thiefs.account, address: USDC, abi: usdcAbi, functionName: "receiveWithAuthorization", args: [old.address, to, bring.amount, 0n, bring.validBefore, bring.nonce, v, r, s] }).then(() => "accepted", (e) => /reverted[^:]*:\s*(.+)/.exec(String(e))?.[1] ?? "refused");

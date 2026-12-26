@@ -9,7 +9,7 @@ export type FailureCode =
   | "wallet_unfinished" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
   // Money
   | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
-  | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "open_too_long" | "already_sent" | "withdrawn" | "no_reference" | "reference_used"
+  | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "already_sent" | "withdrawn" | "no_reference" | "reference_used"
   // MetaMask, when its USDC is brought over
   | "no_metamask" | "metamask_cancelled" | "metamask_network" | "metamask_empty" | "metamask_signature"
   // Making or recovering a wallet

@@ -55,7 +55,7 @@ async function world() {
   const chain = new Map<string, OnChain>();
   const ran = new Map<string, { success: boolean; txHash: Hex }>();
   /** Set to make something go wrong. `sendSays`: the answer to a send that did go through. `blind`: nobody can say what became of anything. */
-  const w = { moved: [] as { kind: string; amount: bigint; recipient: Address }[], failNext: false, sendSays: null as string | null, blind: false, readsFail: false, noCode: false, nodeTakes: 0 };
+  const w = { moved: [] as { kind: string; amount: bigint; recipient: Address }[], failNext: false, sendSays: null as string | null, blind: false, readsFail: false, noCode: false, nodeTakes: 0, feeOf: 400n, prepared: 0 };
   const on = (a: string) => chain.get(a.toLowerCase());
   const hashOf = (op: any): Hex => getUserOperationHash({ chainId: CHAIN_ID, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: { ...op, ...Object.fromEntries(NUMBERS.map((f) => [f, BigInt(op[f])])) } });
   function apply(op: any): boolean {
@@ -90,7 +90,7 @@ async function world() {
     if (method === "eth_getCode") return answer(on(params[0]) && !w.noCode ? WALLET_CODE : "0x");
     const { to, data } = params[0];
     const d = decodeFunctionData({ abi, data }) as unknown as { functionName: string; args: any[] };
-    const fee = d.functionName === "quoteFee" ? d.args[0] / 400n : 0n;
+    const fee = d.functionName === "quoteFee" ? d.args[0] / w.feeOf : 0n;
     const said: Record<string, () => unknown> = {
       nextOwnerIndex: () => BigInt(on(to)!.next), ownerAtIndex: () => on(to)!.owners.get(Number(d.args[0])) ?? "0x",
       balanceOf: () => 50_000_000n, paused: () => false, quoteFee: () => [fee, d.args[0] - fee], currentWindowVolume: () => 0n,
@@ -101,6 +101,7 @@ async function world() {
     if (route === "/rpc") return w.readsFail && body.method !== "eth_chainId" ? [502, { error: "sponsor_down" }] : [200, rpc(body)];
     if (route === "/sponsor/prepare") {
       const { ticket: _, ...given } = body;
+      w.prepared++;
       const op = { ...given, nonce: toHex(on(body.sender)?.nonce ?? 0), callGasLimit: "0x1", verificationGasLimit: "0x1", preVerificationGas: "0x1", maxFeePerGas: "0x1", maxPriorityFeePerGas: "0x1", paymasterAndData: `0x${"99".repeat(20)}` };
       return [200, { op, block: "0x1", until: 0 }];
     }
@@ -218,7 +219,7 @@ async function world() {
     await p.goto(WALLET);
     await p.click("#recover");
     await p.click("#recover-device");
-    await title(p, "Create a new passkey");
+    await title(p, "Set up this device");
     const told = await screen(p);
     await d.at(by, false);
     await d.at(onto, true);
@@ -298,6 +299,31 @@ async function world() {
 type World = Awaited<ReturnType<typeof world>>;
 
 const attacks: Record<string, (x: World) => Promise<void>> = {
+  // Review B of the simple wallet: "check it with them, by phone", and after 90 seconds the address was gone.
+  "r7 a long call about the address": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    await x.device(p);
+    await x.makeWithWords(p);
+    await p.clock.install();
+    await x.fromNode(p, x.PAY(1));
+    await x.title(p, "Approve this payment");
+    await p.evaluate(() => { (window as any).same = document.querySelector(".whom .address"); });
+    const kept = () => p.evaluate(() => (window as any).same.isConnected && document.querySelector("dl")!.textContent);
+    const before = x.w.prepared;
+    for (let i = 0; i < 8; i++) { await p.clock.runFor(30_000); await sleep(60); }
+    const said = await x.screen(p);
+    x.show("four minutes later the address and the figures are still there, and nothing is said about it", /\$1\.00/.test(String(await kept())) && !(await p.locator(".problem:not(:empty)").count()) && !/fee changed/.test(said), said);
+    x.show("and behind it BitCorn's yes was asked for anew, before it ran out", x.w.prepared - before === 2, x.w.prepared - before);
+    x.w.feeOf = 100n;
+    for (let i = 0; i < 4; i++) { await p.clock.runFor(30_000); await sleep(60); }
+    x.show("once the fee moves it says so, beside the new figures, and the address stays", (await x.problem(p)).includes("BitCorn's fee changed") && /\$0\.01/.test(String(await kept())) && /\$0\.99/.test(String(await kept())), await kept());
+    for (let i = 0; i < 60; i++) { await p.clock.runFor(30_000); await sleep(20); }
+    x.show("half an hour later it has stopped asking, so that the ticket isn't used up", x.w.prepared - before <= 6, x.w.prepared - before);
+    await p.clock.resume();
+    await p.click("#approve");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    x.show("and the member's tap gets a new one, and pays", x.w.moved.length === 1, x.w.moved.length);
+  },
   "r1 the 12 words turn off every passkey": async (x) => {
     const p = await (await x.visitor()).newPage();
     const d = await x.device(p);
@@ -772,7 +798,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await x.fromNode(p, x.PAY(1, { name: NAME }));
     await x.title(p, "Approve this payment");
     const first = await x.screen(p);
-    x.show("the first time, the name is said to be the node's, and the address to be one this browser doesn't know", first.includes(NAME) && first.includes("the name on your node") && first.includes("doesn't remember paying"), first);
+    x.show("the first time, the name is said to be the node's, and the address to be one this browser doesn't know", first.includes(NAME) && first.includes("saved on your node") && first.includes("doesn't remember paying"), first);
     await p.click("#approve");
     await p.waitForURL(`${x.NODE}/stablecoin`);
     await x.fromNode(p, x.PAY(2, { name: NAME }));
@@ -853,7 +879,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await p.goto(x.WALLET);
     await p.click("#recover");
     await p.click("#recover-device");
-    await x.title(p, "Create a new passkey");
+    await x.title(p, "Set up this device");
     await d.at(d.first, false);
     await d.at(usb, true);
     await p.click("#make-passkey");

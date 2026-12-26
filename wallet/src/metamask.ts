@@ -60,10 +60,10 @@ export const message = (from: Address, to: Address, value: bigint, validBefore: 
   message: { from, to, value, validAfter: 0n, validBefore, nonce },
 });
 
-/** One signature: this much of its USDC to `to` and nowhere else, once, within half an hour. */
-export async function signOver(mm: Provider, from: Address, to: Address, amount: bigint): Promise<Extract<Action, { kind: "collect" }>> {
+/** One signature: this much of its USDC to `to` and nowhere else, once, within half an hour of `now`. That is the network's own time, in seconds: this computer's clock can be wrong, and USDC goes by the network's. */
+export async function signOver(mm: Provider, from: Address, to: Address, amount: bigint, now: bigint): Promise<Extract<Action, { kind: "collect" }>> {
   await onOurNetwork(mm);
-  const validBefore = BigInt(Math.floor(Date.now() / 1000) + COLLECT_SECONDS);
+  const validBefore = now + BigInt(COLLECT_SECONDS);
   const nonce = concatHex(Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => numberToHex(b, { size: 1 })));
   const m = message(from, to, amount, validBefore, nonce);
   const EIP712Domain = [{ name: "name", type: "string" }, { name: "version", type: "string" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }];

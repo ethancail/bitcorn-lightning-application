@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { settle, submit, type Prepared, type Server } from "../src/account.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, assertNewRef, figures, findSent, noteArrived, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, recall, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -19,8 +19,25 @@ test("the figures on screen are the ones in the operation", () => {
   const pay: Action = { kind: "pay", recipient: BOB, amount: 1_850_000_000n, tradeRef: `0x${"00".repeat(32)}` };
   const read = describe(build(pay, "0x1111111111111111111111111111111111111111"));
   assert.ok(read.kind === "pay");
-  assert.deepEqual(figures(read, shown), { leaves: "1,850.00", receives: "1,845.375", fee: "4.625", rate: "0.25", to: BOB });
-  assert.equal(figures({ ...read, amount: 1_000_000n }, { fee: 2_500n, net: 997_500n }).fee, "0.0025"); // never "0.00"
+  // In cents: the fee rounded up, what they get rounded down.
+  assert.deepEqual(figures(read, shown), { leaves: "1,850.00", receives: "1,845.37", fee: "4.63", rate: "0.25", to: BOB });
+  assert.equal(figures({ ...read, amount: 1_000_000n }, { fee: 2_500n, net: 997_500n }).fee, "0.01"); // never "0.00"
+  assert.equal(figures(read, { fee: 0n, net: read.amount }).fee, "0.00");
+  // An amount that isn't whole cents: every figure exact.
+  assert.deepEqual(Object.values(figures({ ...read, amount: 1_234_567n }, { fee: 3_086n, net: 1_231_481n })).slice(0, 3), ["1.234567", "1.231481", "0.003086"]);
+});
+
+// catches: figures in cents that don't add up, a fee that looks smaller than it is, or more money shown than they get or than there is
+test("in cents, what they get and the fee make up what leaves, over many amounts and rates", () => {
+  const units = (s: string) => parseAmount(s === "0.00" ? "0.000001" : s) - (s === "0.00" ? 1n : 0n);
+  for (const bps of [0n, 1n, 25n, 30n, 99n, 100n]) for (let c = 1n; c < 3_000_000n; c = c * 3n / 2n + 1n) {
+    const amount = c * 10_000n;
+    const fee = (amount * bps) / 10_000n;
+    const f = figures({ kind: "pay", recipient: BOB, amount, tradeRef: "0x01" }, { fee, net: amount - fee });
+    const [leaves, gets, costs] = [f.leaves, f.receives, f.fee].map(units);
+    assert.ok(leaves === amount && gets + costs === leaves && costs >= fee && gets <= amount - fee && costs - fee < 10_000n, `${c} ${bps}`);
+  }
+  assert.deepEqual([cents(9_999n), cents(12_345_678n), cents(12_345_678n, true)], ["0.00", "12.34", "12.35"]);
 });
 
 const SENT: Sent = { hash: "0x01", sender: BOB, nonce: "0x5", block: "0x1", until: 0 };
@@ -148,7 +165,7 @@ test("a name is held against what left this browser under it, however it is writ
   await leaves("0x01", {}, "Dave's Elevator");
   await noteEnd(store, "0x01", "0x99");
   assert.deepEqual([recall(store, BOB, "Dave's Elevator"), recall(store, BOB)], [{ is: "known", as: "Dave's Elevator" }, { is: "known", as: "Dave's Elevator" }]);
-  for (const name of ["Dave's Elevator", "DAVES ELEVATOR", "Daves E1evator", "Davé's Elevator"]) assert.deepEqual(recall(store, EVE, name), { is: "moved", before: BOB }, name);
+  for (const name of ["Dave's Elevator", "DAVES ELEVATOR", "Daves E1evator", "Davé's Elevator", "Clave's Elevator"]) assert.deepEqual(recall(store, EVE, name), { is: "moved", before: BOB }, name);
   assert.deepEqual([recall(store, EVE, "Dave's Seed"), recall(store, EVE)], [{ is: "new" }, { is: "new" }]);
   await leaves("0x02", { recipient: EVE }, "Dave's Elevator");
   await noteEnd(store, "0x02", "reverted");
@@ -244,15 +261,64 @@ test("after a send, nothing is said to have failed until the network's record sa
   assert.deepEqual(await Promise.all([ran, waiting].map((s) => outcome(new Failure("would_fail"), s))), ["sent", "would_fail"]);
 });
 
+// catches: the same money sent a second time because the first one's answer was lost, and the wallet told of it only once, on a screen before (review A, 1)
+test("a move whose end wasn't known is told of again each time the same one is asked for, until the member has dealt with it", async () => {
+  const send = (over: Partial<MoneyAction> = {}) => ({ kind: "send", recipient: BOB, amount: 5n, ...over }) as MoneyAction;
+  const collect = { kind: "collect", from: BOB, amount: 5n, validBefore: 1n, nonce: "0x0a", signature: "0x" } as const;
+  const like = (over = {}) => ({ sender: SENT.sender, recipient: BOB, amount: "5", into: false, ...over }) as const;
+  for (const [what, into] of [[send(), false], [pay("0xab"), false], [collect, true]] as const) {
+    const store = memory();
+    await writeDown(store, what, SENT, null);
+    // While it is on its way, and once it has simply gone, there is nothing to tell.
+    assert.equal(doubled(store, like({ into })), undefined);
+    await noteDoubt(store, [SENT.hash]);
+    assert.equal(doubled(store, like({ into }))?.hash, SENT.hash);
+    // Finding out how it ended, on the way to something else, is not dealing with it.
+    await noteEnd(store, SENT.hash, "0x99");
+    for (let i = 0; i < 3; i++) assert.equal(doubled(store, like({ into }))?.txHash, "0x99");
+    for (const other of [{ recipient: EVE }, { amount: "6" }, { sender: EVE }, { into: !into }]) assert.equal(doubled(store, like({ into, ...other })), undefined);
+    // Approving another one with it on screen is; so is asking after this very one.
+    const [asked, approved] = [memory(), store];
+    asked.setItem(KEPT, store.getItem(KEPT)!);
+    await noteTold(asked, SENT.hash);
+    await writeDown(approved, what.kind === "pay" ? pay("0xcd") : what, { ...SENT, hash: "0x02" }, null);
+    for (const s of [asked, approved]) assert.equal(doubled(s, like({ into })), undefined);
+  }
+  // One that moved nothing isn't told of.
+  const store = memory();
+  await writeDown(store, send(), SENT, null);
+  await noteDoubt(store, [SENT.hash]);
+  await noteEnd(store, SENT.hash, "reverted");
+  assert.equal(doubled(store, like()), undefined);
+});
+
+// catches: "this hasn't gone" said by a browser that doesn't know, because its data was cleared or that window never loaded
+test("asked for again, the wallet says that it hasn't gone only when it remembers being asked before", async () => {
+  for (const asked of [(id: string, nth: number) => asks("0xab", { id, nth }), (_: string, nth: number) => ({ id: "same", address: BOB, nth }) as const]) {
+    const store = memory();
+    assert.equal(askedBefore(store, asked("r1", 1)), null);
+    await takeUp(store, asked("r1", 1));
+    assert.equal(askedBefore(store, asked("r2", 2)), true);
+    assert.equal(askedBefore(memory(), asked("r2", 2)), false);
+    await takeBack(store, { recipient: BOB, amount: "5", ...asked("r1", 1) } as Parameters<typeof takeBack>[1]);
+    assert.equal(askedBefore(store, asked("r3", 3)), null); // a new try after a certain no
+  }
+});
+
 test("a mistyped address or amount is refused, not guessed at", () => {
   assert.equal(parseRecipient(` ${BOB.toLowerCase()} `), BOB);
   assert.equal(parseAmount("1,850.50"), 1_850_500_000n);
   assert.throws(() => parseRecipient(BOB.replace("9bf6EB", "9bf6Eb")), Failure); // one letter's case
+  // With no capitals nothing can show a wrong letter: the member is told.
+  assert.deepEqual([BOB.toLowerCase(), BOB, BOB.slice(0, -1).toLowerCase(), `0x${"1".repeat(40)}`].map(hasNoCapitals), [true, false, false, true]);
   for (const bad of ["1,5", "1.2345678", "0", "-5", "1e6", ""]) assert.throws(() => parseAmount(bad), Failure, bad);
 });
 
 test("every failure says whether money left, and never says it didn't when it might have", () => {
+  /** The only ones about no money at all: making a wallet, and typing the 12 words. */
+  const aside = ["passkey_same_device", "passkey_wrong_type", "wrong_word", "words_typo", "words_unknown", "setup_failed"];
   for (const code of Object.keys(FAILURES) as (keyof typeof FAILURES)[]) {
+    if (aside.includes(code)) { assert.equal(FAILURES[code].sent, "aside"); continue; }
     assert.match(failureText(code), /Nothing was sent( for this one)?\.|No money left your wallet\.|It moves no money\.|may have been sent\.|It went through once\./, code);
   }
   for (const code of ["unsure", "send_unsure"] as const) assert.match(failureText(code), /may have been sent\..*Don't pay again/, code);

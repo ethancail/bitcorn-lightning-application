@@ -18,10 +18,19 @@ export function formatUsdc(units: bigint): string {
   return `${whole.replace(/\B(?=(\d{3})+$)/g, ",")}.${part.padEnd(2, "0")}`;
 }
 
-/** What the screen says, worked out from the action read back from the operation itself. */
+const CENT = 10_000n;
+/** In whole cents, as money is written: what somebody has or gets is never rounded up, and a fee never down. */
+export const cents = (units: bigint, up = false): string => formatUsdc(((units + (up ? CENT - 1n : 0n)) / CENT) * CENT);
+export const isWholeCents = (units: bigint): boolean => units % CENT === 0n;
+
+/**
+ * What the screen says, worked out from the action read back from the operation itself. In cents, the fee rounded up and what they get rounded down,
+ * so that the three add up. When what leaves isn't whole cents itself, all three are exact: then no cent on screen is one that isn't so.
+ */
 export function figures(action: MoneyAction, quote: Quote) {
+  const whole = isWholeCents(action.amount);
   return {
-    leaves: formatUsdc(action.amount), receives: formatUsdc(quote.net), fee: formatUsdc(quote.fee),
+    leaves: formatUsdc(action.amount), receives: whole ? cents(quote.net) : formatUsdc(quote.net), fee: whole ? cents(quote.fee, true) : formatUsdc(quote.fee),
     rate: formatUnits((quote.fee * 1_000_000n) / action.amount, 4).replace(/(\.\d\d)\d+$/, "$1"),
     to: getAddress(action.recipient),
   };
@@ -34,7 +43,7 @@ export async function readQuote(client: Client, action: MoneyAction): Promise<Qu
     if (fee + net !== action.amount) throw new Error("the fee and the rest don't add up");
     return { fee, net };
   } catch (err) {
-    throw new Failure("fee_unknown", { cause: err });
+    throw asFailure(err).code === "offline" ? asFailure(err) : new Failure("fee_unknown", { cause: err });
   }
 }
 
@@ -95,6 +104,8 @@ export function parseRecipient(typed: string): Address {
   if (typed.trim() !== typed.trim().toLowerCase() && !isAddress(text)) throw new Failure("address_typo");
   return getAddress(text);
 }
+/** Written without its capitals an address is still good, but nothing in it can show a wrong letter. */
+export const hasNoCapitals = (typed: string): boolean => /^0x[0-9a-f]{40}$/i.test(typed.trim()) && (typed.trim() === typed.trim().toLowerCase() || !/[a-f]/.test(typed.trim().slice(2)));
 export function parseAmount(typed: string): bigint {
   const text = typed.trim().replace(/^\$/, "");
   // Commas only where thousands go: "1,5" is not 15.
@@ -117,11 +128,11 @@ export const isEnded = (code: string): code is Ended => code === "reverted" || c
  * `txHash`: the network confirmed it, in this transaction. `ended`: it moved nothing. With neither, nobody has said how it ended.
  * `id`: the page's request it was for, or null when the member asked for it here. A send has no `ref`.
  */
-export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string; /** Money that came in: `recipient` is then where it came from, and this the signature's own number, by which USDC knows whether it was used. */ auth?: Hex; /** USDC said it arrived, and the member has been told. */ arrived?: true }
+export interface SentRecord extends Sent { id: string | null; ref: string | null; recipient: Address; amount: string; txHash: Hex | null; ended?: Ended; /** What the member's node called the recipient, when the member approved it. */ name?: string; /** Money that came in: `recipient` is then where it came from, and this the signature's own number, by which USDC knows whether it was used. */ auth?: Hex; /** USDC said it arrived, and the member has been told. */ arrived?: true; /** When it left, by this browser's clock. */ at?: number; /** Its end wasn't known when this wallet was opened next: nobody had told the member. Until they have dealt with it, the same again is not offered without a word (`doubled`). */ doubt?: true }
 /** A payment or a send as a page asks for it. The `id` is new for every request, so the same one again is a page loaded again. */
 export interface Asked { id: string; address: Address; recipient: Address; amount: string; tradeRef?: Hex; /** For a payment: the how-manieth request for it this is. */ nth?: number; /** What the node calls the recipient. */ name?: string }
 /** Bringing money in: the page says neither from where nor how much, so it is told by the request alone. */
-export interface AskedIn { id: string; address: Address; recipient?: undefined; amount?: undefined; tradeRef?: undefined; nth?: undefined; name?: undefined }
+export interface AskedIn { id: string; address: Address; recipient?: undefined; amount?: undefined; tradeRef?: undefined; nth?: number; name?: undefined }
 
 const sentRecords = (store: Storage): SentRecord[] => {
   try { return JSON.parse(store.getItem(SENT_KEY) ?? "[]") as SentRecord[]; } catch { return []; }
@@ -199,6 +210,19 @@ export function openElsewhere(store: Storage, asked: Pick<Asked, "id" | "tradeRe
   return t.at.some((r) => r.what === b.what && r.id !== asked.id && !isOver(b, r));
 }
 
+/**
+ * This payment or send was asked for before, nobody has ended that, and this browser remembers it: with nothing written down as sent, it hasn't gone from here.
+ * `false`: the page says that it asked before, and this browser doesn't know of it: that window never loaded, or its data was cleared since. `null`: this is
+ * the first time, or a new try after a certain no. Look before the request takes it up (`takeUp`).
+ */
+export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef" | "nth">): boolean | null {
+  const t = turns(store);
+  const b = backOf(t, nameOf(asked));
+  const mine = t.at.filter((r) => r.what === b.what);
+  if (mine.length > 0) return mine.some((r) => !isOver(b, r)) || null;
+  return (asked.nth ?? 1) > 1 ? false : null;
+}
+
 /** Left, and nobody has said how it ended. */
 export const unsettled = (store: Storage): SentRecord[] => sentRecords(store).filter(isOpen);
 /** This very payment or send. Never by the reference, or the request, alone. */
@@ -226,11 +250,28 @@ export async function writeDown(store: Storage, action: MoneyAction | CollectAct
     takenBack = id !== null && (!mineNow || isOver(backOf(t, mineNow.what), mineNow));
     if (takenBack) return all;
     mine = !(tradeRef && withRef(all, tradeRef)) && !(id && match(all, auth ? { id, address: sent.sender } : { id, address: sent.sender, recipient, amount, tradeRef }));
-    return mine ? [...all, { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, ...(name ? { name } : {}), ...(auth ? { auth } : {}) }] : all;
+    // One like it that was in doubt was on screen when the member approved this one: they have dealt with it.
+    return mine ? [...all.map((r) => (isLike(r, { sender: sent.sender, recipient, amount, into: auth !== undefined }) ? settled(r) : r)),
+      { ...sent, id, ref: tradeRef?.toLowerCase() ?? null, recipient, amount, txHash: null, at: Date.now(), ...(name ? { name } : {}), ...(auth ? { auth } : {}) }] : all;
   });
   if (takenBack) throw new Failure("withdrawn");
   return mine;
 }
+/** The same money again: the same wallet, address and amount, the same way. */
+interface Like { sender: Address; recipient: Address; amount: string; /** Coming in: `recipient` is where it comes from. */ into: boolean }
+const isLike = (r: SentRecord, l: Like) => Boolean(r.auth) === l.into && r.amount === l.amount && isAddressEqual(r.sender, l.sender) && isAddressEqual(r.recipient, l.recipient);
+const settled = ({ doubt: _, ...r }: SentRecord): SentRecord => r;
+/** These left, and when the wallet was opened next nobody had said how they ended. */
+export const noteDoubt = (store: Storage, hashes: Hex[]): Promise<void> =>
+  change(store, (all) => all.map((r) => (hashes.includes(r.hash) ? { ...r, doubt: true as const } : r)));
+/** The member asked what became of this very one, and was told that it went. */
+export const noteTold = (store: Storage, hash: Hex): Promise<void> => change(store, (all) => all.map((r) => (r.hash === hash ? settled(r) : r)));
+/**
+ * The newest one like this that was in doubt, and that the member hasn't dealt with: it went, or may have. Being shown it once, on the way to
+ * something else, isn't dealing with it. Approving another one with this on screen is, and so is asking after it.
+ */
+export const doubled = (store: Storage, like: Like): SentRecord | undefined => sentRecords(store).filter((r) => r.doubt && !r.ended && isLike(r, like)).at(-1);
+
 /**
  * What this browser itself remembers of a recipient, whatever the node says. `moved`: the newest payment or send that left under this name went to
  * another address. `known`: this one has had money from here before, under the name `as`, if it had one. `new`: neither. What moved nothing doesn't count.

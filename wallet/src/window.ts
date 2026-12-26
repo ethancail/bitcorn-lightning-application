@@ -4,21 +4,21 @@ import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, priva
 import { toWebAuthnAccount } from "viem/account-abstraction";
 import {
   assertWhole, checked, countKeys, createPasskey, isWhole, keyChanges, openWithPasskey, openWithWords, prepare, prove, readKeys, readOwners, settle, sign, signLink, submit,
-  toRemove, type Client, type Passkey, type Wallet,
+  toRemove, type Client, type Passkey, type Prepared, type Wallet,
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, assertNewRef, assertPossible, figures, findSent, formatUsdc, isEnded, lastSent, noteArrived, noteEnd, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
-  wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Recalled, type SentRecord,
+  afterSending, approve, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
+  wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
 import { sameName } from "./names.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
 import { hasTicket, noTicket, payWith, server } from "./server.ts";
-import { address, amounts, busy, button, dollars, el, hint, input, labelled, mark, p, problem, report, sayAgain, show, speak } from "./ui.ts";
+import { address, amounts, busy, button, dollars, el, exactly, hint, input, labelled, mark, p, problem, report, sayAgain, show, speak } from "./ui.ts";
 import { failureText, saysUnsent, T } from "./words.ts";
 
 const client = createPublicClient({ chain: NETWORK.chain, transport: http(`${location.origin}/rpc`, { retryCount: 1, timeout: 20_000 }) }) as Client;
@@ -44,7 +44,7 @@ async function leave(asker: Asker, answer: Answer, ...said: Node[]): Promise<voi
   if (asker.live) window.close();
 }
 const leaveLabel = (asker: Asker) => (asker.live ? T.close : asker.page ? T.back : T.sentHome);
-const cancel = (asker: Asker) => button("cancel", T.cancel, () => leave(asker, { type: "cancelled" }), { look: "quiet" });
+const cancel = (asker: Asker, label: string = T.cancel) => button("cancel", label, () => leave(asker, { type: "cancelled" }), { look: "quiet" });
 
 /** Do this for the one asking. What goes wrong has its own screen, and is their answer. */
 async function attempt(asker: Asker, what: () => Promise<void> | void): Promise<void> {
@@ -65,8 +65,8 @@ const outcome = (r: SentRecord): Promise<"sent" | Ended | "unsure"> =>
     // For money coming in, USDC knows by itself whether the signature was used. Which transaction it was can wait until the record says.
     return r.auth ? wasCollected(client, r.recipient, r.auth).then((is) => (is ? "sent" as const : "unsure" as const), () => "unsure" as const) : "unsure";
   });
-const answerFor = ({ hash, txHash, ended }: SentRecord): Answer =>
-  (txHash ? { type: "sent", txHash, userOpHash: hash } : ended ? { type: "failed", code: ended } : { type: "unsure", userOpHash: hash });
+const answerFor = ({ hash, txHash, ended, arrived }: SentRecord): Answer =>
+  (txHash ? { type: "sent", txHash, userOpHash: hash } : arrived ? { type: "arrived", userOpHash: hash } : ended ? { type: "failed", code: ended } : { type: "unsure", userOpHash: hash });
 
 /**
  * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
@@ -83,15 +83,22 @@ const sayFor = (asked: Asked | AskedIn) => (code: FailureCode): string => {
 async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: SentRecord, id?: string): Promise<void> {
   const open = unsettled(localStorage);
   if (open.length) busy(T.lookingBack);
+  // Nobody had told the member how these ended. However that turns out now, the same again isn't offered without a word (`doubled`).
+  await noteDoubt(localStorage, open.map((r) => r.hash));
   const ends = asked?.txHash || asked?.ended ? [] : await Promise.all(open.map(outcome));
   const mine = open.findIndex((r) => r.hash === asked?.hash);
   const it = open[mine] ?? asked;
   if (it?.txHash) {
     finish(asker, answerFor(it), it.auth ? T.broughtTitle : T.sentTitle, it.auth ? p(T.brought(dollars(BigInt(it.amount)))) : problem("already_sent"));
-    return noteEnd(localStorage, it.hash, it.txHash);
+    await noteEnd(localStorage, it.hash, it.txHash);
+    return noteTold(localStorage, it.hash);
   }
   // Money that came in, by USDC's own word, though the record doesn't say yet by which transaction.
-  if (it?.auth && (it.arrived || ends[mine] === "sent")) return finish(asker, answerFor(it), T.broughtTitle, p(T.brought(dollars(BigInt(it.amount))))), noteArrived(localStorage, it.hash);
+  if (it?.auth && (it.arrived || ends[mine] === "sent")) {
+    finish(asker, answerFor({ ...it, arrived: true }), T.broughtTitle, p(T.brought(dollars(BigInt(it.amount)))));
+    await noteArrived(localStorage, it.hash);
+    return noteTold(localStorage, it.hash);
+  }
   // This very request, and it moved nothing. Only a new one can ask for it again.
   if (it?.ended && it.id === id) {
     finish(asker, answerFor(it), T.earlierTitle, problem(it.ended));
@@ -187,7 +194,7 @@ function chooser(asker: Asker, wanted: Address | undefined, then: Then): void {
     const w = right(await openWithPasskey(client));
     await openedAgain(asker, w, () => arrive(w), arrive);
   }, { look });
-  const lost = button("recover", T.lostPasskey, () => recover(asker, () => chooser(asker, wanted, then), right, arrive), { look: asker.page && !wanted ? "quiet" : "plain" });
+  const lost = button("recover", T.lostPhone, () => recover(asker, () => chooser(asker, wanted, then), right, arrive), { look: asker.page && !wanted ? "quiet" : "plain" });
   // Only a node can ask for a new wallet, and only when it has none linked.
   if (asker.page && !wanted) {
     // Before anyone writes 12 words down for a wallet that BitCorn won't pay for.
@@ -276,9 +283,12 @@ async function setUp(s: SetUp): Promise<void> {
   } catch (err) {
     const f = asFailure(err);
     report(f);
-    show(T.settingUp, problem(f.code), button("retry", T.again, () => setUp(s)), cancel(s.asker));
+    show(T.settingUp, problem(setUpFailure(f.code)), button("retry", T.again, () => setUp(s)), cancel(s.asker));
   }
 }
+
+/** Nobody typed an amount or an address here. */
+const setUpFailure = (code: FailureCode): FailureCode => (code === "would_fail" ? "setup_failed" : code);
 
 /** One setup or recovery operation, signed and waited for. */
 async function run(wallet: Wallet, action: Action): Promise<void> {
@@ -326,7 +336,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     const { passkeys, other } = countKeys(toRemove(now, by), by.address);
     return [p(T.turnsOff(how, passkeys, other, by.way === "device")), p(T.stays(how, by.way === "words" && countKeys(now, by.address).starter))];
   };
-  show(T.replaceTitle, ...what(told), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
+  show(T.replaceTitle, hint(T.passkeyIs), ...what(told), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
     const passkey = await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []);
     show(T.tryNewTitle, p(T.tryNew), button("try-passkey", T.tryButton, async () => {
       await prove(passkey);
@@ -352,7 +362,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
       const changed = now.on + now.off > 0;
       // The 12 words approve it by themselves, unless what the member was told isn't true any more.
       if (how === "words" && !changed) return await go();
-      show(T.approveOldTitle, changed && el("p", { class: "problem", role: "alert" }, T.changedNow(now.on, now.off)), how === "passkey" && p(T.approveOld), ...what(owners),
+      show(T.approveOldTitle, changed && el("p", { class: "problem", role: "alert" }, T.changedNow(now.on, now.off)), how === "passkey" && p(T.approveOld), ...what(owners), hint(T.passkeyIs),
         button("approve", T.approveOldButton, go, { slow: true, onFailure: (f) => failed(f, passkey) }), cancel(asker));
       told = owners;
     } catch (err) {
@@ -364,7 +374,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     report(f);
     // A key that came on while this was running: start over, and take that one off too.
     const again = f.code === "keys_left" ? () => replacePasskey(asker, by, then) : () => turnOn(passkey);
-    show(T.recovering, problem(f.code), button("retry", T.again, again), cancel(asker));
+    show(T.recovering, problem(setUpFailure(f.code)), button("retry", T.again, again), cancel(asker));
     return true;
   }
   async function done(passkey: Passkey): Promise<void> {
@@ -375,7 +385,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     // The one to go on with is one this device has. The keys aren't noted as seen: the next opening asks the member about them once.
     const wallet: Wallet = passkey.away && how === "passkey" ? by : { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), hint(T.passkeyIs), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
   }
 }
 
@@ -411,55 +421,133 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
 // ── Paying and sending ─────────────────────────────────────────────────────
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
+/** How often that is asked for anew behind the screen while the member is on the phone about the address. A ticket is good for 10 tries. After that it waits for their tap. */
+const MOST_RENEWALS = 6;
+
+/** What is on screen stays there; what is behind it is asked for anew before it gets too old. `changed` hears of each new one. */
+function keepFresh<T>(first: T, get: () => Promise<T>, changed: (now: T) => void) {
+  let now = first;
+  let at = Date.now();
+  let going: Promise<void> | null = null;
+  const renew = (): Promise<void> => {
+    const started = Date.now();
+    return (going ??= get().then((next) => { now = next; at = started; changed(next); }).finally(() => { going = null; }));
+  };
+  let times = 0;
+  let timer: ReturnType<typeof setInterval>;
+  return {
+    renew,
+    /** From when `on` is on screen, for as long as it is. */
+    watch(on: Node) {
+      timer = setInterval(() => {
+        if (!on.isConnected || times >= MOST_RENEWALS) return clearInterval(timer);
+        // One that fails says nothing: what is on screen is still so, and the member's tap asks again.
+        if (!document.hidden) { times++; void renew().catch(() => {}); }
+      }, TOO_LONG_MS);
+    },
+    /** For the member's tap: one that is still good. */
+    async take(): Promise<T> {
+      clearInterval(timer);
+      if (going) await going.catch(() => {});
+      if (Date.now() - at > TOO_LONG_MS) await renew();
+      return now;
+    },
+  };
+}
+
+/** Another window can send what is on this screen, or have it sent. Then this one starts over, and tells. */
+function whileOpen(on: Node, left: () => boolean, restart: () => Promise<void>): void {
+  const hear = () => {
+    if (on.isConnected && !left()) return;
+    removeEventListener("storage", hear);
+    if (on.isConnected) void restart();
+  };
+  addEventListener("storage", hear);
+}
+
+/** One like this left before, and nobody could say at the time how that ended. Said on the approve screen each time (`doubled` in money.ts). */
+function twice(kind: "pay" | "send" | "collect", it: SentRecord | undefined): HTMLElement | false {
+  if (!it) return false;
+  const day = it.at && new Date(it.at);
+  const on = day ? T.on(day.toLocaleDateString("en-US", { month: "short", day: "numeric" }), day.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })) : "";
+  const m = mark(false, T.twice[kind](dollars(BigInt(it.amount)), on, Boolean(it.txHash || it.arrived)));
+  m.id = "twice";
+  return m;
+}
+
+/** What came before this screen. `moved`: the member has seen that the name leads to another address now. `before`: `askedBefore`. */
+interface Before { moved?: boolean; before?: boolean | null }
 
 /** `asked`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
-async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: Asked | null, restart: () => Promise<void>, moveSeen = false): Promise<void> {
+async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: Asked | null, restart: () => Promise<void>, seen: Before = {}): Promise<void> {
   const id = asked?.id ?? null;
   const name = asked?.name;
   const recalled = recall(localStorage, wanted.recipient, name);
-  if (name && recalled.is === "moved" && !moveSeen) {
+  if (name && recalled.is === "moved" && !seen.moved) {
     return show(T.movedTitle(name), p(T.moved), labelled(T.movedBefore, address(recalled.before)), labelled(T.movedNow, address(getAddress(wanted.recipient))),
       button("cancel", T.movedStop, () => leave(asker, { type: "cancelled" })),
-      button("go-on", T.movedGoOn, () => money(asker, wallet, wanted, asked, restart, true), { look: "plain", slow: true }));
+      button("go-on", T.movedGoOn, () => money(asker, wallet, wanted, asked, restart, { ...seen, moved: true }), { look: "plain", slow: true }));
   }
   /** It left from another window, or may have. Then that is what is told, and it isn't offered for approval again. */
   const left = () => { const it = asked && findSent(localStorage, asked); return Boolean(it && !it.ended); };
-  const again = () => (left() ? restart() : money(asker, wallet, wanted, asked, restart, moveSeen));
-  const heading = wanted.kind === "pay" ? T.payTitle : T.sendTitle;
-  const stop = (f: Failure, label: string = T.again) => {
+  const again = () => (left() ? restart() : money(asker, wallet, wanted, asked, restart, seen));
+  const pay = wanted.kind === "pay";
+  const heading = pay ? T.payTitle : T.sendTitle;
+  const stop = (f: Failure) => {
     report(f);
     if (left()) return void restart();
-    show(heading, problem(f.code), button("retry", label, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, asked, restart, moveSeen)),
+    show(heading, problem(f.code), button("retry", T.again, again), f.code === "passkey_cancelled" && another(wallet.address, (w) => money(asker, w, wanted, asked, restart, seen)),
       button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code: f.code }), { look: "quiet" }));
   };
   busy(T.gettingReady);
   try {
-    await (wanted.kind === "pay" ? assertWhole : readKeys)(client, wallet);
+    await (pay ? assertWhole : readKeys)(client, wallet);
     await assertPossible(client, wallet.address, wanted);
-    const prepared = await prepare(client, server, wallet, wanted);
+    const get = async (): Promise<{ prepared: Prepared; quote: Quote }> => {
+      const prepared = await prepare(client, server, wallet, wanted);
+      return { prepared, quote: await readQuote(client, prepared.action as MoneyAction) };
+    };
+    const first = await get();
     // From here on, only what the operation itself says.
-    const action = prepared.action as MoneyAction;
-    const quote = await readQuote(client, action);
-    const f = figures(action, quote);
-    const pay = action.kind === "pay";
+    const table = ({ prepared, quote }: typeof first) => {
+      const f = figures(prepared.action as MoneyAction, quote);
+      return pay ? amounts([T.leaves, `$${f.leaves}`], [T.fee(f.rate), `$${f.fee}`], [T.receives, `$${f.receives}`]) : amounts([T.moves, dollars(wanted.amount)], [T.noFee, T.none]);
+    };
+    /** What the member sees now. Whatever they approve has this fee, or isn't sent. */
+    let shown = first;
+    let figuresOnScreen = table(first);
+    const changed = el("div");
+    const fresh = keepFresh(first, get, (now) => {
+      if (now.quote.fee === shown.quote.fee && now.quote.net === shown.quote.net) return;
+      const next = table(now);
+      figuresOnScreen.replaceWith(next);
+      [shown, figuresOnScreen] = [now, next];
+      changed.replaceChildren(problem("fee_changed"));
+    });
+    const action = first.prepared.action as MoneyAction;
+    const to = getAddress(action.recipient);
+    const like = doubled(localStorage, { sender: wallet.address, recipient: to, amount: String(action.amount), into: false });
 
     let out: Sent | null = null;
-    const yes = button("approve", pay ? T.approve : T.approveSend, async () => {
-      clearTimeout(tooLong);
-      const { txHash, userOpHash } = await approve(quote, prepared, {
+    const yes = button("approve", pay ? (like ? T.payAgain : T.approve) : like ? T.sendAgain : T.approveSend, async () => {
+      const agreed = shown.quote;
+      const { prepared } = await fresh.take();
+      if (shown.quote !== agreed) throw new Failure("fee_changed");
+      const { txHash, userOpHash } = await approve(agreed, prepared, {
         quote: () => readQuote(client, action),
         sign: (x) => sign(client, x),
         async sending(sent) {
           if (!(await writeDown(localStorage, action, sent, id, name))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
-          busy(T.sending, T.sendingText);
+          busy(T.sending, T.sendingText, T.sendingLong);
         },
         submit: (op, sent) => submit(server, op, sent),
       });
       await noteEnd(localStorage, userOpHash, txHash);
+      await noteTold(localStorage, userOpHash);
       const answer: Answer = { type: "sent", txHash, userOpHash };
-      const said = p(T.sent(`$${f.leaves}`, name));
+      const said = p(T.sent(dollars(action.amount), name));
       if (asker.live || !asker.page) finish(asker, answer, T.sentTitle, said);
       else await leave(asker, answer, said);
     }, {
@@ -468,8 +556,10 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
         if (!out) {
           if (raw.code === "already_sent") void restart(); // says what became of the other one
           else if (raw.code === "withdrawn") finish(asker, { type: "failed", code: raw.code }, heading, problem(raw.code));
-          // Not out yet. A cancelled unlock can be tried again right here, but the figures can't go stale unseen.
-          else stop(raw, raw.code === "fee_changed" ? T.newFigures : T.again);
+          // Not out yet, and the member stays where they were, with the new figures and that they are new.
+          else if (raw.code === "fee_changed") { report(raw); void fresh.renew().then(() => fresh.watch(yes), stop); }
+          // A cancelled unlock can be tried again right here.
+          else stop(raw);
           return true;
         }
         const after = afterSending(raw);
@@ -478,9 +568,11 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
         return true;
       },
     });
-    const tooLong = setTimeout(() => { if (yes.isConnected) stop(new Failure("open_too_long"), T.showAgain); }, TOO_LONG_MS);
-    show(heading, pay ? amounts([T.leaves, `$${f.leaves}`], [T.fee(f.rate), `$${f.fee}`], [T.receives, `$${f.receives}`]) : amounts([T.moves, `$${f.leaves}`], [T.noFee, T.none]),
-      whom(f.to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker));
+    const notGone = seen.before === true;
+    show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), seen.before === false && mark(false, T.noMemory), twice(wanted.kind, like), changed,
+      figuresOnScreen, !pay && exactly(action.amount), whom(to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker, notGone ? T.cancelIt : T.cancel));
+    fresh.watch(yes);
+    whileOpen(yes, left, restart);
   } catch (err) {
     stop(asFailure(err));
   }
@@ -488,21 +580,21 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
 
 // ── Bringing money over ────────────────────────────────────────────────────
 /** From the member's MetaMask into this wallet: MetaMask signs once, and this wallet collects it. Nobody but this wallet can use that signature, so until it is sent from here nothing has moved. */
-function bringOver(asker: Asker, wallet: Wallet, asked: AskedIn, restart: () => Promise<void>, failed?: Failure): void {
-  const again = (f: Failure) => { report(f); bringOver(asker, wallet, asked, restart, f); return true; };
-  show(T.bringTitle, failed ? problem(failed.code) : p(T.bring), labelled(T.intoWallet, address(wallet.address)),
+function bringOver(asker: Asker, wallet: Wallet, asked: AskedIn, restart: () => Promise<void>, before?: boolean | null, failed?: Failure): void {
+  const again = (f: Failure) => { report(f); bringOver(asker, wallet, asked, restart, before, f); return true; };
+  show(T.bringTitle, failed ? problem(failed.code) : p(before ? T.collectNotGone : T.bring), before === false && mark(false, T.noMemory), labelled(T.intoWallet, address(wallet.address)),
     button("metamask", T.bringButton, async () => {
       const mm = await findMetaMask();
       if (!mm) throw new Failure("no_metamask");
       const from = await account(mm);
       const has = isAddressEqual(from, wallet.address) ? 0n : await readBalance(client, from);
       if (has === 0n) throw new Failure("metamask_empty");
-      const amount = input("bring-amount", T.bringHow, { inputmode: "decimal", value: formatUsdc(has) });
-      show(T.bringTitle, amount.row, hint(T.inMetaMask(dollars(has))), labelled(T.fromAccount, address(from)), labelled(T.intoWallet, address(wallet.address)),
+      const amount = input("bring-amount", T.bringHow, { inputmode: "decimal", value: cents(has) });
+      show(T.bringTitle, amount.row, hint(T.inMetaMask(dollars(has))), exactly(has), labelled(T.fromAccount, address(from)), labelled(T.intoWallet, address(wallet.address)),
         button("bring-sign", T.bringSign, async () => {
-          const units = parseAmount(amount.field.value);
+          const units = allOr(has, amount.field.value);
           if (units > has) throw new Failure("too_little_usdc");
-          await collect(asker, wallet, await signOver(mm, from, wallet.address, units), asked, restart);
+          await collect(asker, wallet, await signOver(mm, from, wallet.address, units, (await client.getBlock()).timestamp), asked, restart);
         }), hint(T.bringCheck), cancel(asker));
     }, { onFailure: again }), hint(T.bringHint), cancel(asker));
 }
@@ -519,25 +611,28 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
   busy(T.gettingReady);
   try {
     await assertWhole(client, wallet);
-    const prepared = await prepare(client, server, wallet, wanted);
-    const action = prepared.action as CollectAction;
+    const get = () => prepare(client, server, wallet, wanted);
+    const first = await get();
+    const fresh = keepFresh(first, get, () => {});
+    const action = first.action as CollectAction;
+    const like = doubled(localStorage, { sender: wallet.address, recipient: getAddress(action.from), amount: String(action.amount), into: true });
     const amount = dollars(action.amount);
     const free = { fee: 0n, net: action.amount };
     let out: Sent | null = null;
-    const yes = button("approve", T.bringYes, async () => {
-      clearTimeout(tooLong);
-      const { txHash, userOpHash } = await approve(free, prepared, {
+    const yes = button("approve", like ? T.bringMore : T.bringYes, async () => {
+      const { txHash, userOpHash } = await approve(free, await fresh.take(), {
         quote: async () => free,
         sign: (x) => sign(client, x),
         async sending(sent) {
           if (!(await writeDown(localStorage, action, sent, asked.id))) throw new Failure("already_sent");
           out = sent;
           if (asker.live) asker.answer({ type: "sending", userOpHash: sent.hash });
-          busy(T.sending, T.sendingText);
+          busy(T.sending, T.sendingText, T.sendingLong);
         },
         submit: (op, sent) => submit(server, op, sent),
       });
       await noteEnd(localStorage, userOpHash, txHash);
+      await noteTold(localStorage, userOpHash);
       const answer: Answer = { type: "sent", txHash, userOpHash };
       if (asker.live) finish(asker, answer, T.broughtTitle, p(T.brought(amount)));
       else await leave(asker, answer, p(T.brought(amount)));
@@ -553,13 +648,13 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
         }
         // Silence is never "nothing moved". USDC says whether the signature was used.
         void wasCollected(client, action.from, action.nonce).catch(() => false).then((is) =>
-          (is ? finish(asker, { type: "unsure", userOpHash: hash }, T.broughtTitle, p(T.brought(amount))) : finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("unsure"))));
+          (is ? finish(asker, { type: "arrived", userOpHash: hash }, T.broughtTitle, p(T.brought(amount))) : finish(asker, { type: "unsure", userOpHash: hash }, T.unsureTitle, problem("unsure"))));
         return true;
       },
     });
-    const tooLong = setTimeout(() => { if (yes.isConnected) stop(new Failure("open_too_long")); }, TOO_LONG_MS);
-    show(T.bringApprove, amounts([T.comesIn, amount], [T.noFee, T.none]), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
+    show(T.bringApprove, twice("collect", like), amounts([T.comesIn, amount], [T.noFee, T.none]), exactly(action.amount), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
       p(T.bringFinal), yes, hint(T.unlockHint), cancel(asker));
+    fresh.watch(yes);
   } catch (err) {
     stop(asFailure(err));
   }
@@ -573,8 +668,9 @@ function whom(to: Address, name: string | undefined, recalled: Recalled, pay: bo
   const as = recalled.is === "known" ? recalled.as : null;
   const remembered = recalled.is !== "known" ? mark(false, pay ? T.firstPay : T.firstSend)
     : name && as && !sameName(name, as) ? mark(false, T.otherName(as, name))
+    : name && !as ? mark(false, T.noNameThen)
     : mark(true, name && as ? T.sameAsBefore : T.paidBefore(as));
-  return labelled(T.to, el("div", { class: "whom" }, name ? el("div", { class: "name" }, name) : null, name ? hint(T.nameFromNode) : null, address(to), remembered));
+  return labelled(T.to, el("div", { class: "whom" }, name ? el("div", { class: "name" }, `“${name}”`) : null, name ? hint(T.nameFromNode) : null, address(to), remembered));
 }
 
 // ── On its own: the member's way out, with no node ─────────────────────────
@@ -591,24 +687,29 @@ async function balance(wallet: Wallet): Promise<void> {
     const [has, owners] = await Promise.all([readBalance(client, wallet.address), readOwners(client, wallet.address)]);
     const last = lastSent(localStorage, wallet.address);
     const copied = el("p", { class: "hint", role: "status" });
-    show(T.homeTitle, amounts([T.balance, dollars(has)]), hint(T.held), labelled(T.address, address(wallet.address)),
+    show(T.homeTitle, amounts([T.balance, dollars(has)]), exactly(has), hint(T.held), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied,
       last !== undefined && labelled(T.lastSent, T.lastSentText(dollars(BigInt(last.amount)), getAddress(last.recipient))),
-      keysOf(owners ?? [], wallet), hint(T.keysHint), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
+      keysOf(owners ?? [], wallet), hint(`${T.passkeyIs} ${T.keysHint}`), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
       button("send-out", T.sendOut, () => sendForm(wallet, has)),
-      button("recover", T.lostPasskey, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }));
+      button("recover", T.lostPhone, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }));
   } catch (err) {
     show(T.homeTitle, problem(asFailure(err).code), button("retry", T.again, () => balance(wallet)));
   }
 }
 
+/** What was typed, in dollars. Left as it was filled in with everything there is, it is everything, to the last fraction of a cent. */
+const allOr = (all: bigint, typed: string): bigint => (typed === cents(all) ? all : parseAmount(typed));
+
 function sendForm(wallet: Wallet, has: bigint): void {
   const to = input("send-to", T.sendWhere);
   const amount = input("send-amount", T.amount, { inputmode: "decimal" });
-  show(T.sendOut, to.row, hint(T.sendHint), amount.row,
-    button("all", T.all, () => { amount.field.value = formatUsdc(has); }, { look: "plain" }),
+  const written = el("p", { class: "hint", role: "status" });
+  to.field.addEventListener("input", () => { written.textContent = hasNoCapitals(to.field.value) ? T.noCapitals : ""; });
+  show(T.sendOut, to.row, written, hint(T.sendHint), amount.row,
+    button("all", T.all, () => { amount.field.value = cents(has); }, { look: "plain" }),
     button("review", T.review, () => {
-      const wanted: MoneyAction = { kind: "send", recipient: parseRecipient(to.field.value), amount: parseAmount(amount.field.value) };
+      const wanted: MoneyAction = { kind: "send", recipient: parseRecipient(to.field.value), amount: allOr(has, amount.field.value) };
       const go = (): Promise<void> => lookBack(nobody, () => money(nobody, wallet, wanted, null, go));
       return go();
     }),
@@ -642,6 +743,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
   };
   speak(moves(request) ? sayFor(request) : undefined);
   await attempt(asker, async () => {
+    const asBefore = moves(request) ? askedBefore(localStorage, request) : null;
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = !moves(request) || (await takeUp(localStorage, request));
     if (request.type === "link") payWith(undefined);
@@ -662,10 +764,14 @@ async function handle(request: Request, from: Asker): Promise<void> {
           if (asker.live && !request.address) return show(T.almostTitle, el("p", { role: "status" }, T.almost)), asker.answer(answer);
           return asker.live ? finish(asker, answer, T.readyTitle, labelled(T.address, address(w.address))) : leave(asker, answer);
         }
-        if (request.type === "collect") return bringOver(asker, w, request, () => handle(request, from));
+        if (request.type === "collect") {
+          // Before MetaMask is asked to sign anything for a wallet that BitCorn won't pay for.
+          if (!hasTicket()) throw new Failure(noTicket());
+          return bringOver(asker, w, request, () => handle(request, from), asBefore);
+        }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          request, () => handle(request, from));
+          request, () => handle(request, from), { before: asBefore });
       });
     }, asked, request.id);
   });
@@ -688,15 +794,15 @@ try {
   } else if (window.opener) {
     // One request at a time: until it is answered nothing else can take the screen.
     let current: string | null = null;
-    const answered = new Set<string>();
     const channel = createChannel(window.opener, named, (request, page) => {
-      if (answered.has(request.id) || request.id === current) return;
+      // The same one again, once it has been answered, is the page asking what became of it: what this browser wrote down keeps it from going twice.
+      if (request.id === current) return;
       if (current) return channel.answer(request.id, { type: "busy" });
       current = request.id;
       void handle(request, {
         page, live: true,
         answer(a) {
-          if (a.type !== "sending" && a.type !== "unsent") { answered.add(request.id); if (current === request.id) current = null; }
+          if (a.type !== "sending" && a.type !== "unsent" && current === request.id) current = null;
           channel.answer(request.id, a);
         },
       });

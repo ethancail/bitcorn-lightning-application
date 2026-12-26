@@ -8,7 +8,8 @@
 import { decode, encode, VERSION, type Answer, type NoTicket, type Request } from "../src/conversation.ts";
 
 type WithoutId<R> = R extends unknown ? Omit<R, "id" | "ticket" | "noTicket"> : never;
-export type Ask = WithoutId<Request>;
+/** With an `id`: the very request that was asked before, for a send or a collect, which nothing else tells apart. The wallet then says what became of it, and never sends it twice. */
+export type Ask = WithoutId<Request> & { id?: string };
 type Way = "window" | "tab";
 /** `maybe`: it may have left, for all this page knows. */
 interface Pending { ask: Ask; id: string; way: Way; maybe: boolean }
@@ -26,7 +27,7 @@ export interface Options {
    * Not asked for a link, which costs BitCorn nothing.
    */
   ticket?(ask: Exclude<Ask, { type: "link" }>, id: string): Promise<string | undefined | { none: NoTicket }>;
-  /** `id`: this one request's, new for every ask(). The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
+  /** `id`: this one request's, new for every ask() that doesn't bring its own. The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
   onAnswer(answer: Answer, ask: Ask, id: string): void;
   /**
    * The member came back, or closed the window, or this page was loaded again, with no answer; or the browser brought this page back from
@@ -60,7 +61,7 @@ export function createWalletClient(o: Options) {
       return o.onAnswer({ type: "busy" }, what, "");
     }
     nextWay = null;
-    const id = newId();
+    const id = what.id ?? newId();
     const mine: Pending = { ask: what, id, way, maybe: isMoney(what) };
     const withTicket = async (): Promise<object> => {
       if (what.type === "link" || !o.ticket) return what;

@@ -42,9 +42,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 h1:focus-visible { outline: none; } /* it takes the focus for screen readers only */
 input, textarea { font: inherit; width: 100%; min-height: 48px; padding: 12px 14px; color: var(--text); background: var(--bg-2); border: 1px solid var(--control); border-radius: 6px; resize: none; }
 .amounts { display: grid; gap: 8px; padding: 14px 0; border: solid var(--border); border-width: 1px 0; }
-.amounts div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.amounts div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 16px; }
 .amounts dt { color: var(--text-2); font-size: 0.875rem; }
-.amounts dd { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; text-align: right; }
+.amounts dd { font-size: 1.25rem; font-weight: 600; white-space: nowrap; text-align: right; }
 .amounts div:nth-child(2) dd { font-size: 1rem; font-weight: 400; }
 .whom { display: grid; gap: 6px; }
 .whom .name { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }

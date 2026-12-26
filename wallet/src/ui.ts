@@ -1,7 +1,7 @@
 // Screen helpers. Text only: the page's rules (Trusted Types) make it impossible to put
 // markup from a string on screen.
 import { asFailure, Failure, type FailureCode } from "./failure.ts";
-import { formatUsdc } from "./money.ts";
+import { cents, formatUsdc, isWholeCents } from "./money.ts";
 import { failureText, T } from "./words.ts";
 
 export type Child = Node | string | false | null;
@@ -22,7 +22,13 @@ export function show(title: string, ...children: Child[]): void {
 }
 export const p = (text: string) => el("p", {}, text);
 export const hint = (text: string) => el("p", { class: "hint" }, text);
-export const busy = (title: string, text: string = T.working) => show(title, el("p", { role: "status", class: "busy" }, text));
+const LONG_MS = 15_000;
+/** `long`: what it says instead when it goes on for so long that a member wonders. */
+export function busy(title: string, text: string = T.working, long?: string): void {
+  const said = el("p", { role: "status", class: "busy" }, text);
+  show(title, said);
+  if (long) setTimeout(() => { said.textContent = long; }, LONG_MS);
+}
 
 // Every failure is said through here, on a screen of its own or under a button. Many of them say that nothing was sent, and for a payment another
 // window can make that untrue, before or after it is said. So the window sets how a failure is said for what it has open (sayFor in window.ts), and it
@@ -88,6 +94,9 @@ export const labelled = (label: string, value: Node | string) =>
   el("div", { class: "field" }, el("div", { class: "label" }, label), typeof value === "string" ? el("div", { class: "value" }, value) : value);
 export const amounts = (...rows: [string, string][]) =>
   el("dl", { class: "amounts" }, ...rows.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
-export const dollars = (units: bigint) => `$${formatUsdc(units)}`;
+/** In whole cents, and never more than there is. */
+export const dollars = (units: bigint) => `$${cents(units)}`;
+/** Beside `dollars`, when that isn't all of it. */
+export const exactly = (units: bigint) => !isWholeCents(units) && hint(T.exactly(formatUsdc(units)));
 /** What this browser remembers, good or to look out for. The word says it, not the colour. */
 export const mark = (good: boolean, text: string) => el("p", { class: good ? "mark" : "mark warn" }, el("span", { "aria-hidden": "true" }, good ? "✓" : "⚠"), el("span", {}, text));

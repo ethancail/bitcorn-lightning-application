@@ -12,10 +12,10 @@ export type Request =
   | { type: "open"; id: string; address?: Address; ticket?: string; noTicket?: NoTicket }
   | { type: "link"; id: string; address: Address; message: string; linked?: Address }
   | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
-  /** `name`: what the member's node calls the recipient. Only shown, as the node's word, and compared with what this browser remembers. */
-  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; name?: string; ticket?: string; noTicket?: NoTicket }
+  /** A send and a collect are told by their `id`: asked for again with the same one, it is the same money, and `nth` counts that. `name`: what the member's node calls the recipient. Only shown, as the node's word, and compared with what this browser remembers. */
+  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
   /** Bring the member's own USDC over from MetaMask. How much, and from which account, is between the member and this window: MetaMask is asked here, never on the node's page. */
-  | { type: "collect"; id: string; address: Address; ticket?: string; noTicket?: NoTicket };
+  | { type: "collect"; id: string; address: Address; nth?: number; ticket?: string; noTicket?: NoTicket };
 
 export type Answer =
   | { type: "wallet"; address: Address }
@@ -25,6 +25,8 @@ export type Answer =
   /** About to go out, or already gone. If nothing follows, the outcome is unknown: check before paying again. */
   | { type: "sending"; userOpHash: Hex }
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
+  /** For a collect: the money is in the wallet, by USDC's own word. In which transaction isn't known yet. */
+  | { type: "arrived"; userOpHash: Hex }
   /** It may still go through. Never treat this as "not paid". */
   | { type: "unsure"; userOpHash: Hex }
   /**
@@ -39,8 +41,8 @@ const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
   open: { need: ["id"], may: ["address", "ticket", "noTicket"] },
   link: { need: ["id", "address", "message"], may: ["linked"] },
   pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "name", "ticket", "noTicket"] },
-  send: { need: ["id", "address", "recipient", "amount"], may: ["name", "ticket", "noTicket"] },
-  collect: { need: ["id", "address"], may: ["ticket", "noTicket"] },
+  send: { need: ["id", "address", "recipient", "amount"], may: ["nth", "name", "ticket", "noTicket"] },
+  collect: { need: ["id", "address"], may: ["nth", "ticket", "noTicket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
 const VALID: Record<string, (x: unknown) => boolean> = {
