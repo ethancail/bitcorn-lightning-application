@@ -104,11 +104,16 @@ const askedOfNetwork = new Map<string, number>();
 const madeAt = new Map<Member, { block: number; at: number }>();
 /** Two and a half hours later for this member's page, for as long as `meanwhile` takes: their node has read every block up to now twice. `seen` false: and has missed what is in them. */
 async function hoursLater(m: Member, meanwhile: () => Promise<unknown>, { seen = true } = {}): Promise<void> {
+  const LATER = 150 * 60_000;
+  /** The clocks of the pages that are open. A page refuses a block of the future. */
+  const clocks = (by: number) => Promise.all([...browser.contexts(), ...crowded.contexts()].flatMap((c) => c.pages()).filter((p) => p.url().startsWith(m.page))
+    .map((p) => p.evaluate((by) => { const w = window as any; const now = (w.__now ??= Date.now); Date.now = () => now() + by; }, by).catch(() => {})));
   await m.sync({ seen });
   const block = Number(await net.fork.client.getBlockNumber());
-  madeAt.set(m, { block, at: Date.now() + 150 * 60_000 });
+  madeAt.set(m, { block, at: Date.now() + LATER });
+  await clocks(LATER);
   await m.whole(block);
-  try { await meanwhile(); } finally { await m.whole(0); }
+  try { await meanwhile(); } finally { await m.whole(0); await clocks(0); }
 }
 async function visitor(m: Member, options: Parameters<typeof browser.newContext>[0] = {}, by: Browser = browser) {
   const c = await by.newContext({ viewport: { width: 1280, height: 900 }, ...options });

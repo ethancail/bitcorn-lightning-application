@@ -54,7 +54,7 @@ const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < @wholeTo -
 
 /** The newest block up to which the list was whole and whose time we know, in ms. `tried`: the last one whose time was asked for. */
 let known = { chain: 0, block: 0, at: 0, tried: 0 };
-/** One plain read, and the page waits for it. */
+/** Two plain reads at once, and the page waits for them. */
 const BLOCK_TIMEOUT_MS = 4_000;
 /** The page calls a payment missing from the list only by a block that was made more than 85 minutes after it was asked for (tradeRef.ts in the web app). Before that no time is of use to it. */
 const IN_DOUBT_MS = 85 * 60_000;
@@ -62,6 +62,8 @@ const IN_DOUBT_MS = 85 * 60_000;
  * Up to when this node's list of settled payments is whole: when the block was made up to which the indexer has read everything twice (`complete_to`, docs/API.md, "How
  * far the settlement history has been read"). A payment can be missing from what it has read once, seconds after the blocks were made. The Worker gives no block
  * times, so this node asks the network itself, where it also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
+ * It is asked with the block which network it is. The same block number was made 104 days later on the test network than on the main one, so a BASE_RPC_URL left over from
+ * the other network would call every list whole at once. Any other network, or no answer to that, is no answer.
  *
  * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, or a payment is in doubt for so long that the page may call it missing (`madeAt`); and
  * once for each block: about every half hour. No answer: the time known before, or 0. A "sent" is then believed for longer, and nothing can call that payment unsent.
@@ -81,7 +83,11 @@ async function listIsWholeTo(): Promise<number> {
     known.tried = block;
     try {
         const network = createPublicClient({ chain, transport: http(siweRpcUrl(chain, ENV.baseRpcUrl), { retryCount: 0, timeout: BLOCK_TIMEOUT_MS }) });
-        const { timestamp } = await network.getBlock({ blockNumber: BigInt(block) });
+        const [is, { timestamp }] = await Promise.all([network.getChainId(), network.getBlock({ blockNumber: BigInt(block) })]);
+        if (is !== chain.id) {
+            console.warn(`[bitcorn-wallet] BASE_RPC_URL leads to network ${is}, and this node is on ${chain.id}: its block times aren't used`);
+            return known.at;
+        }
         if (known.tried === block) Object.assign(known, { block, at: Number(timestamp) * 1000 });
     } catch {
         // Not its words: they can name the address, which can hold a key.

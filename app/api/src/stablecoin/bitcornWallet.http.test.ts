@@ -51,6 +51,18 @@ storeSanctionsList({ addresses: ["0x" + "de".repeat(20)], publishDate: "12/18/20
 
 /** The node's list is whole up to this block (base/sync.ts, the second reading). */
 const wholeTo = (block: number, chain = 84532) => db.prepare("UPDATE base_sync_cursor SET complete_to_block = ?, chain_id = ?, router_address = ? WHERE id = 1").run(block, chain, FOREIGN);
+/** The network's own node. `made`: when it made the block it is asked for, or null when it doesn't say. `is`: which network it says it is, or null for no answer. */
+const network = (made: number | null) => {
+  const net = { made, is: 84532 as number | null, asked: [] as string[] };
+  vi.stubGlobal("fetch", async (_url: unknown, init: { body: string }) => {
+    const { id, method, params } = JSON.parse(init.body);
+    net.asked.push(method);
+    const result = method === "eth_chainId" ? net.is && `0x${net.is.toString(16)}`
+      : method === "eth_getBlockByNumber" && net.made !== null && { number: params[0], timestamp: `0x${Math.floor(net.made / 1000).toString(16)}`, transactions: [] };
+    return Response.json({ jsonrpc: "2.0", id, ...(result ? { result } : { error: { code: -32000, message: "no" } }) });
+  });
+  return net;
+};
 const iAm = (pubkey: string) => db.prepare(
   `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at) VALUES (1, ?, 'regtest', 'node', 0)`,
 ).run(pubkey);
@@ -180,75 +192,69 @@ it("a 'no' closes only the last request for a payment; and the search starts at 
 });
 
 // Catches: a payment that went called doubtful, and so paid twice, because the node has read its block only once, seconds after it was made, and missed it there; or
-// because the place it goes by is another network's.
+// because the place it goes by, or the time, is another network's.
 it("a wrong 'sent' doesn't last; a right one isn't doubted until the node's list is whole up to ten minutes later, by the network's own time", async () => {
   const start = Date.now();
   vi.useFakeTimers({ now: start, toFake: ["Date"] });
-  /** When the network made the block up to which the list is whole. null: its node doesn't say. */
-  let made: number | null = null;
-  const net = vi.fn(async (_url: unknown, init: { body: string }) => {
-    const { id, method } = JSON.parse(init.body);
-    expect(method).toBe("eth_getBlockByNumber");
-    return Response.json(made === null ? { jsonrpc: "2.0", id, error: { code: -32000, message: "no" } }
-      : { jsonrpc: "2.0", id, result: { number: "0x5", timestamp: `0x${Math.floor(made / 1000).toString(16)}`, transactions: [] } });
-  });
-  vi.stubGlobal("fetch", net);
+  const net = network(null);
   await ask(1, "first");
   await ended(ref(1), "sent", ref(666));
   await ended(ref(1), "sent", ref(77));
   const one = async () => (await call("GET", "/api/stablecoin/payments/asked")).body.payments.map((p: any) => [p.state, p.tx_hash]);
   expect(await one()).toEqual([["sent", ref(77)]]);
-  expect(net).not.toHaveBeenCalled(); // an ordinary payment asks the network nothing
+  expect(net.asked).toEqual([]); // an ordinary payment asks the network nothing
   vi.setSystemTime(start + 3_600_000);
   // All of it read once, a moment ago; and twice, but on another network.
   recordSyncSuccess(9, start + 3_600_000);
-  made = start + 11 * 60_000;
+  net.made = start + 11 * 60_000;
   for (const chain of [84532, 8453]) {
     wholeTo(chain === 84532 ? 0 : 9, chain);
     expect(await one()).toEqual([["sent", ref(77)]]);
   }
-  expect(net).not.toHaveBeenCalled();
-  for (const [block, at] of [[5, null], [6, start - 60_000], [7, start + 9 * 60_000]] as const) {
+  expect(net.asked).toEqual([]);
+  // No answer; too early; and late enough, but from another network, or from one that doesn't say which it is.
+  for (const [block, at, is] of [[4, null, 84532], [5, start - 60_000, 84532], [6, start + 9 * 60_000, 84532], [7, start + 11 * 60_000, 8453], [8, start + 11 * 60_000, null]] as const) {
     wholeTo(block);
-    made = at;
+    Object.assign(net, { made: at, is });
     expect(await one()).toEqual([["sent", ref(77)]]);
     for (const say of [["dismissed"], ["not_sent", undefined, "first"]] as const) await ended(ref(1), say[0], ...say.slice(1) as [undefined, string]);
     expect(await one()).toEqual([["sent", ref(77)]]);
   }
-  expect(net).toHaveBeenCalledTimes(3); // once for each block
-  wholeTo(8);
-  made = start + 11 * 60_000;
+  expect(net.asked.length).toBe(10); // two small reads for each block
+  wholeTo(9);
+  net.is = 84532;
   expect(await one()).toEqual([["maybe", null]]);
   await ended(ref(1), "dismissed");
   expect(await one()).toEqual([]);
 });
 
-// Catches: a payment called missing by the time of another block, or of none; and one that a member's browser never hears the end of, because it can't ask the network itself.
+// Catches: a payment called missing by the time of another block, of another network's (review G, 3), or of none; and one that a member's browser never hears the end of, because it can't ask the network itself.
 it("the page gets the time of the very block up to which the list is whole, once a payment has been in doubt for long enough; and none otherwise", async () => {
   const start = Date.now();
   vi.useFakeTimers({ now: start, toFake: ["Date"] });
-  let made: number | null = start + 90 * 60_000;
-  const net = vi.fn(async (_url: unknown, init: { body: string }) => {
-    const { id, params } = JSON.parse(init.body);
-    return Response.json(made === null ? { jsonrpc: "2.0", id, error: { code: -32000, message: "no" } }
-      : { jsonrpc: "2.0", id, result: { number: params[0], timestamp: `0x${Math.floor(made / 1000).toString(16)}`, transactions: [] } });
-  });
-  vi.stubGlobal("fetch", net);
+  const net = network(start + 90 * 60_000);
   /** Asked twice, as the page does: the first time the node only begins to find out. */
   const says = async () => { await call("GET", "/api/stablecoin/sync-cursor"); await new Promise((r) => setTimeout(r, 30)); return (await call("GET", "/api/stablecoin/sync-cursor")).body.complete_to; };
   const promise = (block: number) => ({ chain_id: 84532, settlement_router_address: FOREIGN, block_number: block });
   await ask(1, "first");
   wholeTo(21);
   expect(await says()).toEqual(promise(21));
-  expect(net).not.toHaveBeenCalled(); // too soon to be of use
+  expect(net.asked).toEqual([]); // too soon to be of use
   vi.setSystemTime(start + 125 * 60_000);
-  const inSeconds = Math.floor(made / 1000) * 1000;
+  const inSeconds = Math.floor(net.made! / 1000) * 1000;
   expect(await says()).toEqual({ ...promise(21), made_at: inSeconds });
   // The list goes on, and nobody can say when that block was made: the time of the one before isn't passed off as its own.
-  [made] = [null];
+  net.made = null;
   wholeTo(22);
   expect(await says()).toEqual(promise(22));
-  expect(net).toHaveBeenCalledTimes(2); // once for each block
+  // Nor is another network's, or one's that doesn't say which it is: BASE_RPC_URL can have been set for the network this node was on before.
+  net.made = start + 90 * 60_000;
+  for (const [block, is] of [[23, 8453], [24, null]] as const) {
+    net.is = is;
+    wholeTo(block);
+    expect(await says()).toEqual(promise(block));
+  }
+  expect(net.asked.length).toBe(8); // two small reads for each block
   ENV.bitcornWalletUrl = null;
   wholeTo(21);
   expect(await says()).toEqual(promise(21));

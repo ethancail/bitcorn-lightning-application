@@ -2,7 +2,7 @@
 // catches: two payments sharing a reference; and a payment that went taken for one that didn't, because the node's list was believed too soon,
 // for another network or router than the payment's, or when nobody could say how far it goes.
 
-import { expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askedHere } from "./askedHere";
 import type { AskedPayment } from "./client";
 import { lookInList, newTradeRef, type Reads } from "./tradeRef";
@@ -12,6 +12,10 @@ const REF = `0x${"11".repeat(32)}` as const;
 const CHAIN = 84532;
 const MINUTE = 60_000;
 const ASKED = 1_900_000_000_000;
+/** Now: the newest block that can have been read twice was made some time ago. */
+const NOW = ASKED + 120 * MINUTE;
+beforeEach(() => { vi.useFakeTimers({ now: NOW, toFake: ["Date"] }); });
+afterEach(() => { vi.useRealTimers(); });
 
 it("every reference is new, and none is the empty one", () => {
   const all = Array.from({ length: 50 }, newTradeRef);
@@ -43,6 +47,14 @@ it("a payment would be in the node's list once that is whole, for its own networ
 
 it("a browser that can't ask the network goes by the time that the node gives for that block, and by the same rule", async () => {
   for (const [minutes, says] of [[86, "over"], [85, "looking"]] as const) expect(await look({ made: null, to: { made_at: ASKED + minutes * MINUTE } }), says).toBe(says);
+});
+
+// catches: a payment asked for a minute ago called missing by the block times of another network, which run months ahead (review G, 3)
+it("a time that lies in the future is nobody's: not the node's, which the page then asks the network about itself, nor the network's", async () => {
+  const later = NOW + 11 * MINUTE;
+  expect(await look({ made: ASKED + 60 * MINUTE, to: { made_at: later } })).toBe("looking");
+  for (const to of [{}, { made_at: later }]) expect(await look({ made: later, to })).toBe("can't");
+  expect(await look({ made: null, to: { made_at: NOW + 9 * MINUTE } })).toBe("over"); // a clock may be so wrong
 });
 
 it("one that the node finds while the page is looking isn't called missing", async () => {
