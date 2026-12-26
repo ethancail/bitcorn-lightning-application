@@ -1,6 +1,6 @@
 // The BitCorn wallet in the app, all of it real but the treasury, Coinbase and the network: the app's own web build and API, this
 // wallet's window and server, and the real contracts on a local copy of the test network. Several members at once: on a computer,
-// where the wallet is a window, and on a phone, in one tab; some use Back and Forward there, and some lose an answer. The node page is plain HTTP at umbrel.local, and comes
+// where the wallet is a window, and on a phone, in one tab; some use Back and Forward there, some lose an answer, and one loses the browser. The node page is plain HTTP at umbrel.local, and comes
 // from the web image's own server, as in real life.
 //   node checks/app.ts [chromium path] [where to put pictures]      (needs Foundry)
 //   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared, dies
@@ -412,18 +412,24 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const right = await popup(tab, () => tab.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
   await title(right.w, NOT_GONE);
   await right.w.click("#cancel");
-  await heardNo(tab);
-  await trip(tab, "unknown");
-  const notYet = await text(tab);
+  await trip(tab, "cancelled");
+  const atOnce = await text(tab);
   await left.w.click("#approve");
   await left.w.getByText("already cancelled or stopped").waitFor();
-  await hoursLater(m, () => trip(tab, "cancelled"));
-  show("cancelled in one window: the other one can't send it any more, and once the node's list is whole for long enough the page says that nothing was sent, not before", !unpaid(notYet) && (await text(tab)).includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await lastIs(m, "not_sent")));
+  show("cancelled in one window: the wallet knows of both, so the page says at once that nothing was sent, and the other window can't send it any more", atOnce.includes("Nothing was sent") && (await net.holds(SELLER)) === before && (await lastIs(m, "not_sent")), atOnce);
   await left.w.close();
+
+  // The most ordinary way to back out: the window's own X.
+  await dismiss(p);
+  await dismiss(tab);
+  const x = await popup(p, async () => (await fillIn(p, SELLER, "7")).click(), keys);
+  await x.w.locator("#approve:not([disabled])").waitFor();
+  await x.w.close();
+  await trip(p, "closed");
+  show("the wallet's window closed with its X: nothing was sent, at once, here and on the node", (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await p.locator("[data-maybe]").count()) === 0 && (await net.holds(SELLER)) === before, await text(p));
 
   // Cancelled in the first tab's window while the second one's is still loading. That one can still send it, and does.
   await dismiss(p);
-  await dismiss(tab);
   before = await net.holds(SELLER);
   send = await fillIn(p, SELLER, "8");
   const early = await popup(p, () => send.click(), keys);
@@ -497,7 +503,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await title(out.w, "Move this money out?");
   await out.w.click("#approve");
   await trip(p, "sent");
-  show("sent out: all of it arrives, and it isn't a payment", (await net.holds(COINBASE)) - before === 5_000_000n && (await m.payments()).length === 9);
+  show("sent out: all of it arrives, and it isn't a payment", (await net.holds(COINBASE)) - before === 5_000_000n && (await m.payments()).length === 10);
   await out.w.close();
   await dismiss(p);
 
@@ -752,11 +758,34 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
   await title(p, NOT_GONE);
   await p.click("#cancel");
+  await trip(p, "cancelled");
+  await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON });
+  await picture(p, "phone-9-cancelled-the-second-time");
+  show("one tab: asked again from the row after a reload, and cancelled: that settles it at once", (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before, await text(p));
+  await dismiss(p);
+
+  // Once more, but the second time that the wallet is asked there is no signal. It knows of the first request and of the third, and can't answer for the one between: the node's list has to.
+  await p.goto(`${m.page}/stablecoin`);
+  await (await fillIn(p, SELLER, "3")).click();
+  await title(p, "Approve this payment");
+  await p.goBack({ waitUntil: "commit" });
+  await trip(p, "unknown");
+  await p.reload();
+  await c.route(`${WALLET}/**`, (r) => r.abort());
+  await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
+  await p.waitForURL((u) => !u.href.startsWith(m.page)).catch(() => {});
+  await sleep(500);
+  await c.unroute(`${WALLET}/**`);
+  await p.goto(`${m.page}/stablecoin`);
+  await trip(p, "unknown");
+  await p.reload();
+  await p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
+  await title(p, NOT_GONE);
+  await p.click("#cancel");
   await trip(p, "unknown");
   const yet = await text(p);
-  await picture(p, "phone-9-cancelled-the-second-time");
   await hoursLater(m, async () => { await trip(p, "cancelled"); await p.locator("[data-maybe]").waitFor({ state: "detached", ...SOON }); });
-  show("one tab: asked again from the row after a reload, and cancelled: that settles it two hours later, when the node's list doesn't have it", !unpaid(yet) && yet.includes("May have been sent") && (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before);
+  show("one tab: a request in between that never reached the wallet: its no settles the payment only once the node's list, whole for long enough, doesn't have it", !unpaid(yet) && yet.includes("May have been sent") && (await text(p)).includes("Nothing was sent") && (await lastIs(m, "not_sent")) && (await net.holds(SELLER)) === before, yet);
   await dismiss(p);
 
   before = await net.holds(COINBASE);

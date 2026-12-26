@@ -268,6 +268,7 @@ try {
     await first.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first.id });
     await touch(true);
     await tab.goto(WALLET);
+    await tab.locator("main button").first().waitFor(); // while it starts it can still put back what it has just read
     await clearData(tab);
     await tab.reload();
     await title(tab, "Your BitCorn wallet");

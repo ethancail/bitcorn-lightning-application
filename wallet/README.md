@@ -20,9 +20,9 @@ These need Foundry or a browser. Run them through `node ../scripts/harness-slot.
 node checks/chain.ts                                 # the real contracts, through the real server
 node checks/chromium.ts [browser] [host] [quick]     # the whole window in Chromium, Chrome or Brave
 node checks/attacks.ts                               # the independent reviews' attacks on the window, replayed
-node checks/firefox.ts                               # the main steps in Firefox
+node checks/firefox.ts                               # the main steps in Firefox, and Firefox dying right after a payment left
 node checks/webkit.ts                                # Safari's engine: opening and talking only (attacks.ts has its reload button)
-node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window, a phone's one tab, and Back and Forward
+node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window, a phone's one tab, Back and Forward, and Chrome dying right after a payment left
 node checks/off.ts <commit>                          # with the setting unset, the app side by side with an earlier one
 ```
 
@@ -34,7 +34,8 @@ Run one of these at a time: each builds `dist/` anew.
 |---|---|
 | `src/policy.ts` | the six things a wallet may do; used by the window **and** the server |
 | `src/account.ts` | passkeys, recovery words, signing |
-| `src/money.ts` | the figures, and the steps from tap to network |
+| `src/money.ts` | the figures, the steps from tap to network, and what this browser remembers of what left |
+| `src/disk.ts` | the same record on the disk before anything leaves, for a browser that dies the moment after |
 | `src/conversation.ts`, `src/origin.ts` | which page may ask, and where the answer goes |
 | `src/metamask.ts` | asking MetaMask, on this page, for the one signature that brings its USDC over |
 | `src/names.ts` | what a saved name may be made of, and when two are the same to the eye |

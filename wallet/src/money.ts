@@ -118,7 +118,7 @@ export function parseAmount(typed: string): bigint {
 
 // ── What already left from here ────────────────────────────────────────────
 // Written down right before it goes, so it can be found again after a reload, a closed tab or a node page that is gone.
-// Every tab of this browser shares the list, so it is only ever changed by one of them at a time.
+// Every tab of this browser shares the list, so it is only ever changed by one of them at a time. The record itself is on the disk too before it goes (disk.ts).
 const SENT_KEY = "bitcorn-wallet-sent";
 /** How many settled ones are remembered, so that one asked for again is answered and not paid again. */
 const REMEMBER = 2000;
