@@ -1018,6 +1018,17 @@ async function nameTakenAway(m: Member, { SELLER, COINBASE: EVE }: Others) {
   const told = await main(asked.w);
   show("paid by the address alone: the wallet isn't given a name that the address got since", !told.includes("BitCorn Support"), told);
   await asked.w.click("#cancel");
+  await p.goto(`${m.page}/stablecoin`);
+  await button(p, "Pay").click(SOON);
+  await p.fill("#sc-who", NEW(9013));
+  for (const [typed, why] of [["Ox90F7 Farm", "reads like an address"], ["Smith @ Co-op", "plain letters and numbers"], ["Ox5 Ranch", null]] as const) {
+    await p.fill("#sc-name", typed);
+    await button(p, "Next").click();
+    await p.locator(".sc-task [role=alert], #sc-amount").first().waitFor();
+    const page = await said(p);
+    show(`a new name, "${typed}": ${why ? "refused, with the reason, and not just left out" : "kept"}`, why ? page.includes(why) && !(await p.locator("#sc-amount").count()) : page.includes(`Pay ${typed}`), page);
+    if (why && (await p.locator("#sc-amount").count())) return;
+  }
 }
 
 /** A phone, in one tab, with a wallet and this much in it. */

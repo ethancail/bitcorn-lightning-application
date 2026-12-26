@@ -108,7 +108,8 @@ export default function MoneyForm(props: Props) {
     }
     if (hasTypo(pasted)) return setProblem(TYPO);
     let as = names.loaded ? known : undefined;
-    if (name.trim() !== "" && cleanName(name) !== known) {
+    // One that can't be a name is refused with the reason, and never just left out.
+    if (name.trim() !== "" && (known === null || cleanName(name) !== known)) {
       setSaving(true);
       const wrong = await names.save(pasted, name, out);
       setSaving(false);

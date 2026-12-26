@@ -17,8 +17,8 @@ export function YourWalletOnScan({ wallet }: { wallet: string }) {
 export function RemoveIt({ onRemove }: { onRemove: () => void }) {
   return (
     <div className="s" data-remove>
-      <button type="button" className="txt" onClick={onRemove}>Remove from list</button>
-      <span>This only clears the line. It may still have gone.</span>
+      <button type="button" className="txt" onClick={onRemove}>Remove from list</button>{" "}
+      <span>This only takes it off the list. It may still have gone.</span>
     </div>
   );
 }
