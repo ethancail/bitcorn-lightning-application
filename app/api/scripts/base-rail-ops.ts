@@ -75,7 +75,10 @@ function cmdInspect() {
     console.log("─── Sync cursor ─────────────────────────────────────");
     const cursor = getSyncCursor();
     console.log(`  lastSyncedBlockNumber: ${cursor.lastSyncedBlockNumber}`);
-    console.log(`  lastSyncedAt:          ${new Date(cursor.lastSyncedAt).toISOString()} (${cursor.lastSyncedAt}ms)`);
+    const at = (ms: number) => (ms > 0 ? `${new Date(ms).toISOString()} (${ms}ms)` : "never");
+    console.log(`  lastSuccessAt:         ${at(cursor.lastSuccessAt)}`);
+    console.log(`  lastAttemptAt:         ${at(cursor.lastAttemptAt)}`);
+    if (cursor.lastSuccessAt <= 0 && cursor.lastSyncedBlockNumber > 0) console.log("  the first sync is part finished; it goes on from that block");
 
     console.log("\n─── Active BASE wallets ─────────────────────────────");
     const wallets = listActiveBaseWallets();

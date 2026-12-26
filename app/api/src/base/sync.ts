@@ -14,8 +14,8 @@
 //     idempotent via UNIQUE(tx_hash, log_index), chunked over large ranges,
 //     with a cold-start backfill from the router deploy block.
 //   - Advances base_sync_cursor to the last block whose Settled events are
-//     committed (the block advances only on event-commit progress; the
-//     freshness timestamp refreshes on every successful tick).
+//     committed, chunk by chunk, so a restart goes on from there. The freshness
+//     timestamp refreshes only when a tick has read the whole range.
 //
 // Settled-event ingestion is LIVE. (It was deferred in the first v1 cut —
 // PR #197 shipped eth_call reads only — but the Worker /base/events endpoint
@@ -343,11 +343,9 @@ export async function runOneTick(
         recordSyncAttempt(cursorNow);
         const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
         if (eventResult.upToDate) {
-            // Also when there was nothing to fetch: our view IS current, so the
-            // timestamp refreshes without moving the block.
-            recordSyncSuccess(cursorAdvancedTo ?? getSyncCursor().lastSyncedBlockNumber, cursorNow);
-        } else if (cursorAdvancedTo != null) {
-            recordSyncProgress(cursorAdvancedTo);
+            // Also when there was nothing to fetch. The block is there already:
+            // Step 5 keeps the place of every chunk as it lands.
+            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, cursorNow);
         }
         // Short of the whole range, last_success_at stays as it is, so staleness
         // grows and the banner tells the truth about the stream being stuck.
@@ -405,8 +403,8 @@ interface EventSyncResult {
  * cold-start can't run — surfaces an error and returns no progress.
  *
  * Failure isolation: a failed chunk stops further processing but does NOT
- * roll back previously-committed chunks. The cursor reflects the last
- * fully-committed chunk so the next tick resumes from there.
+ * roll back previously-committed chunks. The cursor moves with every committed
+ * chunk, so the next tick, or the next start of the API, resumes from there.
  *
  * decode_errors handling: per the T-gate decision, malformed logs (surfaced
  * by the Worker in `response.decode_errors`) are SKIPPED — no row written —
@@ -507,6 +505,9 @@ async function syncSettledEvents(
                 else out.alreadyIndexed += 1;
             }
             out.decodeErrorsCount += response.decode_errors.length;
+            // Kept now, not at the end of the run: a first sync is thousands of
+            // chunks, and a restart in the middle goes on from here.
+            recordSyncProgress(chunkTo);
             lastCommittedTo = chunkTo;
             chunkFrom = chunkTo + 1;
         } catch (err) {

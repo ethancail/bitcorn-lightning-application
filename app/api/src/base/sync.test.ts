@@ -499,6 +499,29 @@ describe("runOneTick — Step 5 chunking", () => {
         expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(LAST_GOOD);
     });
 
+    // Catches: a long first sync starting over from the router's first block
+    // after a restart, or a part-finished one counting as current.
+    it("a first sync stopped in the middle goes on from its last finished chunk", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const bigTip = 41_872_000;
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, as_of_block_number: bigTip });
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance(bigTip));
+        // The second chunk is never answered: the API stops while it waits.
+        fetchSettledEvents.mockResolvedValueOnce(okEventsResponse());
+        fetchSettledEvents.mockReturnValueOnce(new Promise(() => {}));
+        void runOneTick(asMember);
+        await vi.waitFor(() => expect(fetchSettledEvents).toHaveBeenCalledTimes(2));
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(41_861_565);
+        expect(getSyncCursor().lastSuccessAt).toBe(0);
+
+        __resetTickFlagForTests(); // the new process
+        fetchSettledEvents.mockClear();
+        await runOneTick(asMember);
+        expect(fetchSettledEvents.mock.calls[0]).toEqual([41_861_566, 41_871_565]);
+        expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0);
+    });
+
     it("⚠ event sync failing while balances succeed does NOT look fresh", async () => {
         // THE CASE MIGRATION 053 EXISTS FOR, and the one the old `chainTip !=
         // null` condition got wrong.

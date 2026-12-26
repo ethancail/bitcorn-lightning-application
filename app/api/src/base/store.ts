@@ -114,9 +114,11 @@ export function recordSyncAttempt(at: number, database: Db = defaultDb): void {
 }
 
 /**
- * Keep the place of a run that read part of the Settled stream and then failed.
- * Only the block moves. The stream isn't current, and last_success_at is what
- * decides whether a payment missing from the history may be called unsent.
+ * Keep the place after each finished part of the Settled stream. Only the block
+ * moves: the stream isn't current until the whole range is read, and
+ * last_success_at is what decides whether a payment missing from the history may
+ * be called unsent. So a block above 0 with last_success_at still 0 is a first
+ * sync that is part finished.
  */
 export function recordSyncProgress(blockNumber: number, database: Db = defaultDb): void {
     database

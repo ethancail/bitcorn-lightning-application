@@ -113,6 +113,11 @@ export interface ContractStateResponse {
 export type RailStalenessLabel = "never_synced" | "fresh" | "stale" | "very_stale";
 
 export interface SyncCursorResponse {
+    /**
+     * The last block read, kept chunk by chunk. Above 0 while staleness_label is
+     * `never_synced`: a first sync that is part finished, so the settlements
+     * served so far are only a part of the history.
+     */
     last_synced_block_number: number;
     /**
      * Alias of `last_success_at`, kept for wire compatibility with an older web
