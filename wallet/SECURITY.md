@@ -228,6 +228,9 @@ operation on. An owner who points a wallet at another contract after that, or ha
 `server/ledger.ts`). If it wasn't ours, the place is free, whoever asks next or doesn't. It goes by place and not by request, the longest waiting first, and no request can put the timer off, so neither one wallet asked about
 a thousand times, nor a full pot, nor someone who asks without a pause holds up another. When Coinbase never answered, the timer looks 11 minutes after we asked, and if something ran there it is counted. Two kinds of place stay for the whole day, to keep the ceiling true: one whose
 yes has no end we can read, and one whose nonce was used while the record doesn't show by what. That can have been ours, left out by the Base node. The timer goes on looking, and gives the place back or counts it once the record says.
+**It looks for such a place more and more rarely:** a minute later at first, then each time after a quarter of the time since the yes ended, about 20 times in a day. And all such places together get at most 600 questions to the Base node an hour (`again` in `limits.ts`), 14,400 a day, those waiting longest first; one looked at for the first time never waits for them. So the 27 places that one member could
+hold with a ticket at the prices of 2026-12-22 cost about 3,600 questions a day. Until the ninth review each was searched for again every minute: 440,000 questions a day, about $12 on a Coinbase node, for a few cents of the member's. A place that the record explains late is counted within a quarter of the time it was missing, or in the hours after that when there are hundreds (1,000 of them: 20 hours at worst); after a day it
+counts no more anyway. The same goes for a place that the Base node gives no answer about.
 A wallet's owner can make such places on purpose, by moving the nonce by hand, which leaves no trace in the record. What holds them is the share: the wallets of one member hold no more than a tenth of each of the two pots without a ticket at one time, but for the first 2 and 2 places of each wallet.
 Such a place doesn't count for the wallet's own day, because a stranger can have asked for it: until the ninth review it did, and a stranger who asked at each number a member's payments moved on from, while the Base node left those payments out, kept the owner from getting back in without a ticket. It still counts for the share. Five of them and the owner's own no longer fit in it when a
 place costs more than 66,000 gwei (40,320 on 2026-12-22). A member who means harm, with 20 wallets, can still hold about half of one of those pots for a day that way, and we know who they are.
@@ -241,14 +244,15 @@ We are on the free plan (Ethan, December 2026). Its day, for **all** of the acco
 
 | | Requests | Rows written | Rows read |
 |---|---|---|---|
-| A payment, from opening the window to its end | about 32 (6 are the page's own files) | 22, and 8 more each time it is asked for anew | 17 × N |
-| A wallet made | about 25 | 22 | 17 × N |
-| Something asked for and never sent | about 25 | 20 | 17 × N |
+| A payment, from opening the window to its end | about 32 (6 are the page's own files) | 26, and 12 more each time it is asked for anew | 7.5 × N |
+| A wallet made | about 25 | 26 | 7.5 × N |
+| Something asked for and never sent | about 25 | 24 | 7.5 × N |
 | A look at the wallet | 18 | 0 | 0 |
 | A day on which nobody comes | 4 | 4 (the sanctions list) | under 20 |
-| **So many payments fit in a day** | **about 3,100** | **about 4,500** | **about 530** |
+| Places nobody can explain, at the ceiling above | 0 | up to 24,000 | up to 60,000 |
+| **So many payments fit in a day** | **about 3,100** | **about 3,800** | **about 800** |
 
-Rows read run out first, because every place that is taken reads all the others. 530 a day is about 400 members with 40 payments a month each, 53 with 10 a day, or 13 with their whole 40. **The nodes come before that:** each one with a linked wallet asks the app's own Worker four things a minute (`app/api/src/base/sync.ts`), 5,760 requests a day, so if that Worker is on the same account the requests are gone at 17 such members, whatever they pay.
+Rows read run out first, because every place that is taken reads all the others. 800 a day is about 600 members with 40 payments a month each, 80 with 10 a day, or 20 with their whole 40. **The nodes come before that:** each one with a linked wallet asks the app's own Worker four things a minute (`app/api/src/base/sync.ts`), 5,760 requests a day, so if that Worker is on the same account the requests are gone at 17 such members, whatever they pay.
 **And no sum holds against a stranger:** every request to our address counts, also for the page itself, so one computer can use up the day in minutes. That is why the main network takes the paid plan ($5 a month), which has no end of the day.
 
 **What a member sees on such a day.** Requests gone: Cloudflare's own error page (1027) in place of the wallet. Rows gone: objects that aren't running can't start, so the page opens and says "We couldn't reach the network. Nothing was sent.", and there are no tickets. A payment approved just as it runs out is "we don't know yet", also when it never left, until the wallet is opened on the next day. Nothing false is said, and nobody's money is held: it can be moved with the 12 words

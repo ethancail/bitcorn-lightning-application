@@ -106,24 +106,28 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
   }
 }
 
-/** A place in the book whose every yes has ended: one wallet, one nonce. `from`: the first block not searched yet. */
-export interface Place { id: number; wallet: Address; nonce: number; from: number; until: number }
 /**
- * What ran at that nonce: `nothing` we could have paid for, one operation and its cost, or not known yet: `from` is where to go on. `hidden`: the nonce was used, and
+ * A place in the book whose every yes has ended: one wallet, one nonce. `from`: the first block not searched yet. `ends`: the nonce had been used by this block, and all up to it
+ * was searched before without finding by what: it is there or nowhere. 0 when that isn't so.
+ */
+export interface Place { id: number; wallet: Address; nonce: number; from: number; until: number; ends: number }
+/**
+ * What ran at that nonce: `nothing` we could have paid for, one operation and its cost, or not known yet: `from` is where to go on. `hidden`: the nonce was used by that block, and
  * the record doesn't show by what, so it may have been ours. At most 3 calls.
  */
-export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | "hidden" | { hash: Hex; gwei: number } | { from: number }> {
+export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hidden: number } | { hash: Hex; gwei: number } | { from: number }> {
   const over = (at: Look) => at.time > BigInt(p.until) + SURE_SECONDS;
   const free = (at: Look) => at.nonce <= BigInt(p.nonce);
   const head = await look(chain, p.wallet, "latest");
   if (!over(head) || head.number < BigInt(p.from)) throw new Unreachable("a node that is behind");
   // The nonce hasn't moved: nothing ran there, not even through someone else's bundler.
   if (free(head)) return "nothing";
-  const last = least(BigInt(p.from) + SEARCH - 1n, head.number);
+  const last = least(BigInt(p.from) + SEARCH - 1n, p.ends ? BigInt(p.ends) : head.number);
   const ran = (await ranBetween(chain, p.wallet, BigInt(p.from), last)).find((r) => r.nonce === BigInt(p.nonce));
   if (ran) return { hash: ran.hash, gwei: ran.gwei };
+  if (p.ends) return Number(last) < p.ends ? { from: Number(last) + 1 } : { hidden: p.ends };
   // As in `outcome`: a node that doesn't know that block's state any more doesn't stop the search.
   const there = last === head.number ? head : await look(chain, p.wallet, last).catch(() => null);
   if (!there || !over(there)) return { from: Number(last) + 1 };
-  return free(there) ? "nothing" : "hidden";
+  return free(there) ? "nothing" : { hidden: Number(last) };
 }

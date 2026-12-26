@@ -43,6 +43,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const hourOf = (now: number) => now - (now % HOUR_MS);
 /** Places looked at in one go. Each takes at most 3 calls to the Base node: 36, and Cloudflare's free plan allows 50. */
 const AT_ONCE = 12;
+const CALLS_EACH = 3;
 const RETRY_SECONDS = 60;
 /**
  * A question to Coinbase whose answer we haven't heard is kept as a yes with this name and this long an end: five times as long as
@@ -52,13 +53,16 @@ const UNHEARD = "unheard ";
 const UNHEARD_SECONDS = 600;
 const seconds = () => Math.floor(Date.now() / 1000);
 
+/** A place that is due. */
+interface Due extends Place { at: number; again: 0 | 1 }
+
 export class Ledger extends DurableObject {
   private readonly chain: Chain;
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
     this.chain = baseNode(env as { RPC_URL?: string });
     // claim: a place. `look`: when to see what became of it, in seconds, or 0: it is settled. `ran`: something ran at its nonce.
-    // `searched`: the blocks before this one hold nothing.
+    // `searched`: the blocks before this one hold nothing. `again`: a look before didn't settle it. `ends`: as in record.ts.
     // agreed: Coinbase's yeses for a place. The same operation can be agreed for two places, as a member's and without a ticket. `until`: when it ends.
     // `sends`: how often it was handed on. `away`: how many of those may have got through.
     // wallet: every wallet a member's ticket has paid something for, and the first such member. One that a ticket was to make is in it once
@@ -67,9 +71,11 @@ export class Ledger extends DurableObject {
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS claim (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, wallet TEXT NOT NULL, nonce INTEGER NOT NULL,
         purpose TEXT NOT NULL, member TEXT, source0 TEXT, source1 TEXT, source2 TEXT, gwei INTEGER NOT NULL, ran INTEGER NOT NULL DEFAULT 0,
-        look INTEGER NOT NULL DEFAULT 0, searched INTEGER NOT NULL DEFAULT 0, UNIQUE (wallet, nonce, purpose));
+        look INTEGER NOT NULL DEFAULT 0, searched INTEGER NOT NULL DEFAULT 0, again INTEGER NOT NULL DEFAULT 0, ends INTEGER NOT NULL DEFAULT 0, UNIQUE (wallet, nonce, purpose));
+      CREATE INDEX IF NOT EXISTS claim_open ON claim (look) WHERE look > 0;
       CREATE TABLE IF NOT EXISTS agreed (hash TEXT NOT NULL, claim INTEGER NOT NULL, block INTEGER NOT NULL, until INTEGER NOT NULL,
         sends INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hash, claim));
+      CREATE INDEX IF NOT EXISTS agreed_claim ON agreed (claim);
       CREATE TABLE IF NOT EXISTS used (hour INTEGER NOT NULL, what TEXT NOT NULL, who TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (hour, what, who));
       CREATE TABLE IF NOT EXISTS wallet (address TEXT PRIMARY KEY, first_claim INTEGER NOT NULL, member TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ticket (id TEXT PRIMARY KEY, member TEXT NOT NULL, wallet TEXT, making TEXT, until INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0);
@@ -220,7 +226,7 @@ export class Ledger extends DurableObject {
 
     const { id } = sql.exec<{ id: number }>(
       `INSERT INTO claim (at, wallet, nonce, purpose, gwei, member, source0, source1, source2) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-       ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, member = ?6, source0 = ?7, source1 = ?8, source2 = ?9 RETURNING id`,
+       ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, member = ?6, source0 = ?7, source1 = ?8, source2 = ?9, again = 0, ends = 0 RETURNING id`,
       now, c.wallet, c.nonce, c.purpose, gwei, owner, ...(source && !owner ? source : [null, null, null]),
     ).one();
     // The nonce is still free, so what we agreed to there before, and has ended, never ran.
@@ -295,9 +301,10 @@ export class Ledger extends DurableObject {
   }
 
   // ── Giving places back ─────────────────────────────────────────────────
-  /** Look at this place at `when`, but not before the last yes on it has ended. With no yes left there is nothing to look for. */
-  private lookAt(id: number, when: number): void {
-    this.ctx.storage.sql.exec("UPDATE claim SET look = COALESCE((SELECT MAX(?2, MAX(until) + ?3) FROM agreed WHERE claim = ?1), 0) WHERE id = ?1", id, when, MARGIN_SECONDS);
+  /** Look at this place at `when`, but not before the last yes on it has ended. With no yes left there is nothing to look for. `found`: what the look just now says. */
+  private lookAt(id: number, when: number, found: { searched?: number; again?: 1; ends?: number } = {}): void {
+    this.ctx.storage.sql.exec(`UPDATE claim SET look = COALESCE((SELECT MAX(?2, MAX(until) + ?3) FROM agreed WHERE claim = ?1), 0),
+      searched = COALESCE(?4, searched), again = COALESCE(?5, again), ends = COALESCE(?6, ends) WHERE id = ?1`, id, when, MARGIN_SECONDS, found.searched ?? null, found.again ?? null, found.ends ?? null);
   }
   private forgetEnded(id: number, now: number): void {
     this.ctx.storage.sql.exec("DELETE FROM agreed WHERE claim = ? AND until <= ?", id, now - MARGIN_SECONDS);
@@ -305,9 +312,12 @@ export class Ledger extends DurableObject {
   }
   /** When the timer runs next, as far as this process set it. */
   private wakes = 0;
+  /** How many of the places that a look before didn't settle may still be looked at this hour. */
+  private get moreLooks(): number { return Math.floor((LIMITS.again - this.used("again", "all")) / CALLS_EACH); }
   /** Set the timer for the first place due. Never later than it was: or whoever keeps asking would keep it from ever running. */
   private wake(): void {
-    const next = this.number("COALESCE(MIN(look), 0) AS n FROM claim WHERE look > 0");
+    const again = this.moreLooks > 0 ? 0 : (hourOf(Date.now()) + HOUR_MS) / 1000;
+    const next = this.number("COALESCE(MIN(iif(again, MAX(look, ?), look)), 0) AS n FROM claim WHERE look > 0", again);
     if (!next) return;
     const at = Math.max(next * 1000, Date.now() + 1000);
     if (this.wakes <= at && this.wakes > Date.now() - RETRY_SECONDS * 1000) return;
@@ -315,35 +325,40 @@ export class Ledger extends DurableObject {
     void this.ctx.storage.setAlarm(at);
   }
 
-  /** The places due, those waiting longest first: a full pot, or one that is hard to settle, never holds up another. */
-  private due(now: number): Place[] {
-    return this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
-      `SELECT c.id, c.wallet, c.nonce, MAX(c.searched, MIN(a.block)) AS "from", MAX(a.until) AS until FROM claim c JOIN agreed a ON a.claim = c.id
-       WHERE c.look > 0 AND c.look <= ? GROUP BY c.id ORDER BY c.look, c.id LIMIT ?`, now, AT_ONCE,
-    ).toArray() as unknown as Place[];
+  /** The places due, those waiting longest first: a full pot never holds up another. Those that are hard to settle come after all others, and only so many an hour. */
+  private due(now: number): Due[] {
+    const some = (again: 0 | 1, most: number) => this.ctx.storage.sql.exec<Record<string, SqlStorageValue>>(
+      `SELECT c.id, c.at, c.wallet, c.nonce, MAX(c.searched, MIN(a.block)) AS "from", MAX(a.until) AS until, c.again, c.ends FROM claim c JOIN agreed a ON a.claim = c.id
+       WHERE c.look > 0 AND c.look <= ? AND c.again = ? GROUP BY c.id ORDER BY c.look, c.id LIMIT ?`, now, again, most,
+    ).toArray() as unknown as Due[];
+    const first = some(0, AT_ONCE);
+    return [...first, ...some(1, Math.min(AT_ONCE - first.length, this.moreLooks))];
   }
 
   /** See what became of the places whose yes has ended, and give back those nobody used. */
   async alarm(): Promise<void> {
-    const sql = this.ctx.storage.sql;
     const now = seconds();
     this.wakes = 0;
     const places = this.due(now);
-    if (places.length) this.forgetPlaces(Date.now());
-    // No answer: this place later, the others now.
+    // Of more than a day ago: they count no more, whatever became of them.
+    if (places.some((p) => p.at <= Date.now() - DAY_MS)) {
+      this.forgetPlaces(Date.now());
+      return this.wake();
+    }
+    const more = places.filter((p) => p.again).length;
+    if (more) this.use("again", more * CALLS_EACH, [["all", LIMITS.again]]);
     const seen = await Promise.all(places.map((p) => whatRan(p, this.chain).catch(() => null)));
-    for (const [i, { id }] of places.entries()) {
+    for (const [i, { id, until, again }] of places.entries()) {
       const s = seen[i];
-      if (s === null) this.lookAt(id, now + RETRY_SECONDS);
+      // Not settled by this look. Again later, and each time later: by a quarter of the time since its yes ended. Every minute, one member could keep us asking all day.
+      const later = now + Math.max(RETRY_SECONDS, Math.floor((now - until) / 4));
+      if (s === null) this.lookAt(id, later, { again: 1 });
       // It may have been ours, so the place stays, and all of it is searched again. It doesn't count for the wallet's own day: a stranger can have asked for it. What
       // keeps a wallet's owner, who can move its nonce by hand, from holding a whole pot that way is the share (claim).
-      else if (s === "hidden") {
-        sql.exec("UPDATE claim SET searched = 0 WHERE id = ?", id);
-        this.lookAt(id, now + RETRY_SECONDS);
-      } else if (s !== "nothing" && "from" in s) {
-        sql.exec("UPDATE claim SET searched = ? WHERE id = ?", s.from, id);
-        this.lookAt(id, now + 1);
-      } else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei);
+      else if (s !== "nothing" && "hidden" in s) this.lookAt(id, later, { again: 1, searched: 0, ends: s.hidden });
+      // There is more to search. For one looked for again that has time: many at once then take one run of this timer, and not one each.
+      else if (s !== "nothing" && "from" in s) this.lookAt(id, now + (again ? RETRY_SECONDS : 1), { searched: s.from });
+      else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei);
       // Something ran, and there is a question here whose answer we never heard: it may have been a yes to that. Counted.
       else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE claim = ? AND hash LIKE ?", id, `${UNHEARD}%`)) this.settle(id, s.gwei);
       else {

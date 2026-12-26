@@ -43,6 +43,8 @@ let forgets = false;
 /** How many keys a wallet has ever had, and every question the Base node was asked. */
 let keysEver = 1;
 let chainAsked: string[] = [];
+/** Whose operations it was asked to search for. */
+let searchedFor: string[] = [];
 let code: Hex = WALLET_CODE;
 let contract: Address = WALLET_CONTRACT;
 /** The network's newest block, a block a second, and the operations that ran: in which block, and whether it worked. */
@@ -53,6 +55,7 @@ let began = 1_800_000_000;
 const ran = new Map<string, { at: number; success: boolean; cost: number; nonce?: number; sender?: Address }>();
 const block = (n: number) => ({ number: toHex(n), timestamp: toHex(began + n - START), baseFeePerGas: toHex(baseFee) });
 const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
+  searchedFor.push(`0x${topics[2]?.slice(26)}`);
   if (refuses) throw refuses;
   if (mute) return [];
   if (Number(toBlock) - Number(fromBlock) >= 200 || Number(toBlock) > head) throw new RpcError(-32614, "eth_getLogs is limited to a 200 range"); // as Base's public node says
@@ -519,6 +522,54 @@ test("the timer looks at every place: one agreed both ways, and one Coinbase nev
   const share = LIMITS.total.out * LIMITS.withoutTicket.perSource[0].share;
   const fits = async (gwei: number) => { const r = await book.claim({ wallet: "0xaa", nonce: 0, purpose: "out", by: from, gwei }); if ("id" in r) await book.release(r.id); return "id" in r; };
   assert.deepEqual([await fits(share - 600), await fits(share - 599)], [true, false]); // only what ran, at what it cost
+});
+
+// catches: one member moving their wallet's number by hand and so keeping us asking the Base node all day; places nobody can explain holding up the others; and one that the
+// record explains late never getting its real cost
+test("what nobody can explain is looked for more and more rarely, so many times an hour for all together, and is counted once the record shows it", async (t) => {
+  const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+  const AGO = 300;
+  let at = await start({ keep, ahead: -AGO * 1000 }); // this part is played five minutes ago
+  t.after(async () => { ran.clear(); [head, began, mute] = [START, 1_800_000_000, false]; await at.stop(); rmSync(keep, { recursive: true }); });
+  const then = Math.floor(Date.now() / 1000) - AGO;
+  [began, head, mute] = [then - 1000, START + 1000, true];
+  let book = await ledger(at);
+  const [by, share] = [{ member: newMember() }, LIMITS.total.member * LIMITS.perMember.share];
+  /** A place whose number was used, and nothing shows by what. */
+  const place = async (hash: Hex, until: number, who: object, gwei: number) => {
+    const wallet = walletAddress(starter()).toLowerCase() as Address;
+    nonces.set(wallet, 1);
+    await book.agreed((await book.claim({ wallet, nonce: 0, purpose: "move", by: who, gwei })).id, { hash, block: toHex(START + 900), until });
+    return wallet;
+  };
+  const shown = toHex(++next, { size: 32 });
+  const late = await place(shown, then - 100, by, share);
+  const old = await place(toHex(++next, { size: 32 }), then - 6 * 60 * 60, { member: newMember() }, 1);
+  const others: string[] = [];
+  for (let i = 0; i < 38; i++) others.push(await place(toHex(++next, { size: 32 }), then - 99, { member: newMember() }, 1));
+  const allSeen = () => [late, old, ...others].every((w) => searchedFor.includes(w));
+  for (let i = 0; i < 40 && !allSeen(); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.ok(allSeen());
+  await at.stop();
+
+  // Now. The one of six hours ago has time; the others are due. Fifteen looks are left of this hour, with the twelve that the timer may have begun by then.
+  head += AGO;
+  mute = false;
+  ran.set(shown, { at: START + 950, success: true, cost: 1e9, nonce: 0, sender: late });
+  searchedFor = [];
+  at = await start({ keep });
+  book = await ledger(at);
+  assert.equal(await book.use("again", LIMITS.again - 9 - 36, [["all", LIMITS.again]]), true);
+  // One that is looked at for the first time isn't held up by them. Nobody used it.
+  const fresh = { member: newMember() };
+  const free = walletAddress(starter()).toLowerCase();
+  nonces.set(free, 0);
+  await book.agreed((await book.claim({ wallet: free, nonce: 0, purpose: "move", by: fresh, gwei: share })).id, { hash: toHex(++next, { size: 32 }), block: toHex(START + 900), until: then });
+  await new Promise((r) => setTimeout(r, 6000));
+  const room = async (who: object, gwei: number) => { const r = await book.claim({ wallet: walletAddress(starter()).toLowerCase(), nonce: 0, purpose: "move", by: who, gwei }); if ("id" in r) await book.release(r.id); return "id" in r; };
+  assert.deepEqual([await room(by, share - 1), await room(by, share), await room(fresh, share)], [true, false, true]);
+  assert.ok(!searchedFor.includes(old));
+  assert.ok(searchedFor.length <= 15, String(searchedFor.length));
 });
 
 // catches: a place asked for at a number whose payment is settled already, as when the Base node is behind, kept at its highest cost and asked about every second for a day

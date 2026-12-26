@@ -72,6 +72,11 @@ export const LIMITS = {
    * room for six members who each make a whole day's 40 payments in the same hour.
    */
   reads: [5_000, 15_000, 50_000],
+  /**
+   * Questions an hour to the Base node about places in the book that a look before didn't settle, all of them together: 14,400 a day at most. One place takes about 8 each time
+   * it is searched for, and that is about 20 times in a day (ledger.ts, `alarm`). Over it they wait for the next hour, those waiting longest first.
+   */
+  again: 600,
   /** How often one operation we agreed to may be handed to the bundler. Counted for the operation: nobody else can use it up. */
   sendsPerOperation: 3,
   /** Everyone together, in gwei. Separate pots, so that a rush of one thing can't stop another, and nobody without a ticket can fill what members with one are paid from. */
