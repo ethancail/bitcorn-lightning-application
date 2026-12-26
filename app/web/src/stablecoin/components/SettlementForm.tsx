@@ -27,7 +27,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
-import EarlierTry from "./EarlierTry";
+import EarlierTry, { nameOf } from "./EarlierTry";
 import FeeDisplay from "./FeeDisplay";
 import SupportText from "./SupportText";
 import { goToBuy } from "./BuyOnBase";
@@ -74,6 +74,7 @@ import {
   checkEarlier,
   holdOn,
   lastLook,
+  othersHold,
   ownSent,
   refFor,
   saidAnother,
@@ -113,8 +114,8 @@ type FormStep =
   | { kind: "submitted_failed"; txHash: Hex; reason: string }
   | { kind: "error"; message: string; buy?: OnrampAsset }
   /** The page stopped waiting on the wallet (Cancel or the time limit), or the
-   *  wallet's error doesn't say whether the payment went. */
-  | { kind: "notice"; message: string; mayBeSent: boolean }
+   *  wallet's error doesn't say whether the payment went: that of `tryId`. */
+  | { kind: "notice"; message: string; tryId?: string }
   /** The wallet wasn't asked: an earlier try for this payment may have gone. */
   | { kind: "held"; hold: Hold }
   /** The member said whether that try went. */
@@ -123,8 +124,8 @@ type FormStep =
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
 
-const SAID_YES = "Noted: that payment went. If you send it again, you pay a second time.";
 const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
+const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before it sends.";
 
 /** How long a payment waits for the wallet's count, which only a later try needs. */
 const COUNT_LIMIT_MS = 3_000;
@@ -186,7 +187,7 @@ export default function SettlementForm({
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [step, setStep] = useState<FormStep>(() =>
-    stoppedByLeaving ? { kind: "notice", message: STOPPED_BY_LEAVING, mayBeSent: false } : { kind: "idle" },
+    stoppedByLeaving ? { kind: "notice", message: STOPPED_BY_LEAVING } : { kind: "idle" },
   );
   // One send at a time, claimed synchronously (settleFlow.ts rule 0).
   const runnerRef = useRef(createSettleRunner());
@@ -562,7 +563,7 @@ export default function SettlementForm({
             return;
           case "abandoned":
             if (leftRef.current && !outcome.mayBeSent) stoppedByLeaving = true;
-            setStep({ kind: "notice", message: outcome.message, mayBeSent: outcome.mayBeSent });
+            setStep({ kind: "notice", message: outcome.message, tryId });
             return;
           case "held":
             setStep({ kind: "held", hold: outcome.hold });
@@ -694,7 +695,8 @@ export default function SettlementForm({
     : tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.
-  const sameTries = unclear.filter((t) => !t.put_away_at && earlierTry && t.ref === earlierTry.ref);
+  const sameTries = unclear.filter((t) => !t.put_away_at && t.ref === earlierTry?.ref);
+  const others = earlierTry !== undefined && othersHold(unclear, earlierTry, typed);
   // What the check found, unless the wallet has answered that try since.
   const hold =
     held && held.on.ended_at === earlierTry?.ended_at
@@ -709,8 +711,8 @@ export default function SettlementForm({
   /** While one may have gone, no sentence here may say that nothing was sent. */
   const say = (message: string) => (unclear.length > 0 ? aboutThisTry(message) : message);
   const notice = heldForNone
-    ? "This try sent no USDC. Your earlier try for this payment may be in your history below by now. " +
-      "Check there before you send again."
+    ? "This try sent no USDC. Your earlier try for the same amount to the same address may be in your " +
+      "history below by now. Check there before you send again."
     : step.kind === "validation_error" || step.kind === "notice"
     ? say(step.message)
     : step.kind === "answered"
@@ -881,17 +883,20 @@ export default function SettlementForm({
           linkedWallet={registeredWalletAddress}
           walletName={walletName}
           justRefused={held !== null}
-          justEnded={step.kind === "notice" && step.mayBeSent}
-          otherNote={held !== null && typed !== null && !sameTries.some((t) => t.note === typed.note.trim())}
-          noGoesAtOnce={sameTries.every((t) => t.ended_at !== undefined)}
+          justEnded={step.kind === "notice" && step.tryId === earlierTry.id}
+          otherNote={held !== null && earlierTry.note !== reference.trim()}
+          othersHold={others}
           onSaidYes={() => {
             saidYes(memberPubkey, earlierTry.ref);
-            setStep({ kind: "answered", message: SAID_YES });
+            const message = `Noted: the payment of ${nameOf(earlierTry)} went. If you send that payment again, you pay a second time.`;
+            setStep({ kind: "answered", message });
           }}
-          // For one the wallet never answered, the wait starts: the warning says from when.
-          onSaidNo={() =>
-            setStep(saidNo(memberPubkey, earlierTry.ref) ? { kind: "answered", message: SAID_NO } : { kind: "idle" })
-          }
+          onSaidNo={() => {
+            saidNo(memberPubkey, earlierTry.ref);
+            // For one the wallet never answered, the wait starts: the warning says from when.
+            const waits = earlierTry.ended_at === undefined;
+            setStep(waits ? { kind: "idle" } : { kind: "answered", message: others ? SAID_NO_OTHERS : SAID_NO });
+          }}
           onSaidAnother={() => {
             saidAnother(memberPubkey, earlierTry.ref, reference);
             void submit();

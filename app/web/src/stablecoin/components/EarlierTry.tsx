@@ -12,6 +12,15 @@ function clock(at: number): string {
   return new Date(Math.ceil(at / 60_000) * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+/** Which payment it was: with two invoices of the same amount, only this tells them apart. */
+export function nameOf(t: UnclearTry): string {
+  return (
+    `${formatUsdcExact(BigInt(t.units))} USDC to ${shortAddress(t.recipient)} ` +
+    `(${new Date(t.asked_at).toLocaleString()}, ${t.note ? `reference “${t.note}”` : "no reference"})`
+  );
+}
+
+const OTHERS_CHECKED = "this page checks your other earlier tries before it sends.";
 const FEW_MINUTES = "It can take a few minutes to show in your history below. ";
 
 /** What the page does with that payment now. `mayAnswer`: the member can say whether it went.
@@ -61,7 +70,7 @@ export default function EarlierTry({
   justRefused,
   justEnded,
   otherNote,
-  noGoesAtOnce,
+  othersHold,
   onSaidYes,
   onSaidNo,
   onSaidAnother,
@@ -77,8 +86,8 @@ export default function EarlierTry({
   justEnded: boolean;
   /** The form has another reference than that try had. */
   otherNote: boolean;
-  /** After a "no" nothing is checked any more; else the wait starts. */
-  noGoesAtOnce: boolean;
+  /** Another try may hold this payment too: no answer about this one sends it at once. */
+  othersHold: boolean;
   onSaidYes: () => void;
   onSaidNo: () => void;
   onSaidAnother: () => void;
@@ -99,11 +108,8 @@ export default function EarlierTry({
       <span className="sub-alert-icon" aria-hidden>⚠</span>
       <div className="sub-alert-body">
         {justRefused && "This try sent no USDC. "}
-        {!justEnded &&
-          `An earlier try to send ${formatUsdcExact(BigInt(tried.units))} USDC to ` +
-            `${shortAddress(tried.recipient)} (${new Date(tried.asked_at).toLocaleString()}) may have gone. ` +
-            (otherNote ? (tried.note ? `Its reference was “${tried.note}”. ` : "It had no reference. ") : "") +
-            (mayStillShow ? FEW_MINUTES : "")}
+        {(!justEnded || asking) &&
+          `An earlier try to send ${nameOf(tried)} may have gone. ` + (mayStillShow ? FEW_MINUTES : "")}
         {nextStep(tried, hold, walletName, linkedWallet, mayAnswer, asking === "went")}
         {!asking && (mayAnswer || otherNote) && (
           <div className="stablecoin-actions" style={{ marginTop: 8 }}>
@@ -121,7 +127,7 @@ export default function EarlierTry({
         )}
         {asking === "went" && mayAnswer && (
           <Question
-            ask={`Open ${where} and look at its activity. Is this payment there?`}
+            ask={`Open ${where} and look at its activity. Is that earlier payment there?`}
             answers={[
               ["Yes, it's there", onSaidYes],
               ["No, it didn't go", onSaidNo],
@@ -130,20 +136,23 @@ export default function EarlierTry({
           >
             {tried.ended_at === undefined && "If it still waits there for your answer, answer it there first. "}
             One marked failed may still have gone. If you can't tell, ask the person you paid.{" "}
-            {noGoesAtOnce
-              ? "If you say no and send it again, it goes at once. If the first one did go, you pay twice."
-              : "If you say no, you can try again here a few minutes later."}
+            {tried.ended_at === undefined
+              ? "If you say no, you can try again here a few minutes later. This page may then ask you again."
+              : othersHold
+              ? `If you say no and send it again, ${OTHERS_CHECKED} If that one did go, you pay twice.`
+              : "If you say no and send it again, it goes at once. If the first one did go, you pay twice."}
           </Question>
         )}
         {asking === "another" && (
           <Question
             ask="Is this payment for something else than the earlier one?"
             answers={[
-              ["Yes, send it now", onSaidAnother],
+              [othersHold ? "Yes, it's another one" : "Yes, send it now", onSaidAnother],
               ["No, it's the same one", () => setAsking(null)],
             ]}
           >
             If you only changed the reference, it is the same payment, and you could pay twice.
+            {othersHold && ` If you say yes, ${OTHERS_CHECKED}`}
           </Question>
         )}
       </div>

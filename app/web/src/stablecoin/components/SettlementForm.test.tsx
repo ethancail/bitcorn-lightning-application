@@ -1,7 +1,9 @@
 // guards: money, consent-text
 // catches: a payment asked for after the member left the page, one that went then
 // and is recorded nowhere, a payment stopped without a word, the page's own approval
-// held against the member, and a "no" said to wait for a check that never comes.
+// held against the member, a "no" said to wait for a check that never comes, an answer
+// said to send at once when another try still stops it, and a question about one of two
+// equal invoices that reads as one about the other.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -100,15 +102,18 @@ async function press(name: string) {
   await act(async () => button.click());
   await settle();
 }
-async function send() {
+async function type(note = "") {
   const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   const inputs = page.querySelectorAll("input");
-  for (const [i, value] of [TO, "100"].entries()) {
+  for (const [i, value] of [TO, "100", note].entries()) {
     await act(async () => {
       set.call(inputs[i], value);
       inputs[i].dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
+}
+async function send(note?: string) {
+  await type(note);
   await press("Send USDC");
 }
 /** The wallet answers when told to. */
@@ -252,4 +257,50 @@ it("what the page says a no does is what it does", async () => {
   await press("No, it didn't go");
   await press("Send USDC");
   expect(settles()).toBe(2);
+});
+
+it("with three equal invoices, another payment is said to go now only when no other try is in the way", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = unclear;
+  await open();
+  await send("Invoice 7");
+  await send("Invoice 8");
+  await press("This is another payment");
+  await press("Yes, send it now");
+  expect(settles()).toBe(2);
+  await type("Invoice 7"); // under the message about Invoice 8
+  expect(page.textContent).toMatch(/earlier try to send [^)]*reference “Invoice 7”/);
+
+  await send("Invoice 9");
+  await press("This is another payment");
+  expect(page.textContent).not.toMatch(/send it now/);
+  await press("Yes, it's another one");
+  expect(settles()).toBe(2);
+  await press("This is another payment");
+  await press("Yes, send it now");
+  expect(settles()).toBe(3);
+});
+
+it("a no about one of two equal invoices is said to send at once only when the other isn't in the way", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = unclear;
+  await open();
+  await send("Invoice 7");
+  tenMinutesLater();
+  await send("Invoice 8"); // Invoice 7 surely sent nothing by now
+  expect(settles()).toBe(2);
+  tenMinutesLater();
+  w.sent.push("0x03"); // the wallet did something: maybe one of them
+  await send("Invoice 7");
+  expect(page.textContent).toMatch(/earlier try to send [^)]*reference “Invoice 8”/);
+  await press("I've looked in MetaMask");
+  expect(page.textContent).not.toMatch(/at once/);
+  await press("No, it didn't go");
+  expect(page.textContent).not.toMatch(/at once/);
+  await press("Send USDC");
+  expect(settles()).toBe(2);
+  expect(page.textContent).toMatch(/earlier try to send [^)]*reference “Invoice 7”.*at once/);
+  await press("No, it didn't go");
+  await press("Send USDC");
+  expect(settles()).toBe(3);
 });

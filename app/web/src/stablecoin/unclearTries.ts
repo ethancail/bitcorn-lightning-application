@@ -265,15 +265,16 @@ export function canSayNo(t: UnclearTry, now = Date.now()): boolean {
 
 /** The member looked in the wallet and says that this payment didn't go. One the
  *  wallet never answered is over as of now, and waits like any other; else it is
- *  put away. True: nothing holds this payment any more, so the next Send goes. */
-export function saidNo(memberPubkey: string, ref: Hex): boolean {
+ *  put away, and holds nothing any more (others may: othersHold). */
+export function saidNo(memberPubkey: string, ref: Hex): void {
   const now = Date.now();
-  const tries = read(memberPubkey).map((t) => {
-    if (t.ref !== ref || !canSayNo(t, now)) return t;
-    return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
-  });
-  write(memberPubkey, tries);
-  return tries.every((t) => t.ref !== ref || t.put_away_at !== undefined);
+  write(
+    memberPubkey,
+    read(memberPubkey).map((t) => {
+      if (t.ref !== ref || !canSayNo(t, now)) return t;
+      return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
+    }),
+  );
 }
 
 /** The member looked in the wallet and says that this payment went: its tries end. */
@@ -315,6 +316,14 @@ export function tryToLookFor(
         newestFirst.find((t) => isFor(t, payment)))) ??
     newestFirst.find((t) => now - t.asked_at < RECENT_MS)
   );
+}
+
+/** Whether, once the member has answered about `on`, another try still holds the payment:
+ *  the one in the form when `on` holds that, else `on`'s own. */
+export function othersHold(tries: UnclearTry[], on: UnclearTry, form: Payment | null): boolean {
+  const own = { recipient: on.recipient, amountUnits: BigInt(on.units), note: on.note };
+  const p = form && isFor(on, form) ? form : own;
+  return tries.some((t) => !t.put_away_at && t.ref !== on.ref && isFor(t, p));
 }
 
 /** When the node last read Base all right, by this browser's clock. 0: never. */
