@@ -34,8 +34,8 @@ function setup({ linked = null as `0x${string}` | null, asked = 1, here = browse
     linkError: () => "why", end: vi.fn(async () => {}), show: (t: Trip) => { shown.push(t); }, here,
   };
   const trips = createTrips(d);
-  /** What the page says now. `settled`: the node lists the payment. */
-  const says = (settled?: typeof TX) => { const t = shown.at(-1)!; return stillTrue(t, { noneSent: here.saysNoneSent(REF), newest: here.isNewest(REF, (t.ask as PayAsk).nth!), settled }).state; };
+  /** What the page says now. `settled`: the node lists the payment. `read`: its list has been read. */
+  const says = (settled?: typeof TX, read = true) => { const t = shown.at(-1)!; return stillTrue(t, { noneSent: here.saysNoneSent(REF), read, newest: here.isNewest(REF, (t.ask as PayAsk).nth!), settled }).state; };
   /** The node's list is whole for long enough by now, and doesn't have it (tradeRef.ts, "over"). The page then does this. The requests that it settles. */
   const listAnswers = () => { here.notListed(REF); return here.noneSent(REF); };
   return { d, trips, here, pay, ask, says, listAnswers, shown, states: () => shown.map((t) => t.state), settle: () => new Promise((r) => setTimeout(r, 5)) };
@@ -264,6 +264,24 @@ it("the no of a wallet that doesn't remember an earlier try speaks for its own r
     over.trips.onAnswer(no, over.pay);
     expect([over.says(), over.listAnswers(), over.says()]).toEqual(["unknown", ["r1", "r2"], no.type]);
   }
+});
+
+// catches: "Nothing was sent" said of money that went, by a tab that comes back after its browser died and lost the count of its last request (review G, 2)
+it("a tab that comes back after a crash: its own request counts, and no doubt ends before the node's list has been read", () => {
+  /** Cancelled once, and over. Then asked again; what the browser wrote down of that is lost, and the tab still knows of it. */
+  const died = () => { const t = setup(); ends.cancelled(t); return t; };
+  const t = died();
+  t.trips.onSilence({ ...PAY, nth: 2 }, true);
+  expect([t.says(undefined, false), t.says(), t.says(TX)]).toEqual(["unknown", "unknown", "sent"]);
+  expect(t.here.askNext(REF, ROUTER, 2)).toEqual({ nth: 3, firstTry: false });
+  expect(died().here.askNext(REF, ROUTER, 2)).toEqual({ nth: 3, firstTry: false }); // without the panel's word for it
+  // The tab's note is the first request's: only the list can say that there was another.
+  const old = died();
+  old.trips.onSilence(old.pay, true);
+  expect([old.says(undefined, false), old.says()]).toEqual(["unknown", "closed"]);
+  expect(old.here.askNext(REF, ROUTER, 1, null)).toEqual({ nth: 2, firstTry: false });
+  // The wallet's own no needs no list.
+  expect(died().says(undefined, false)).toBe("cancelled");
 });
 
 it("one the wallet never got is unsent at once; but not when one was asked for before", () => {

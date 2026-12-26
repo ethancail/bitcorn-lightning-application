@@ -171,7 +171,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
   const walletAddress = hasRegisteredWallet(walletStatus) ? walletStatus!.wallet_address! : null;
   const fromHere = usePayments({ memberPubkey, walletAddress, contractState });
-  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll(), rows: fromHere.rows });
+  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll(), rows: fromHere.view.kind === "loaded" ? fromHere.rows : null });
   // On their way: from this browser, and those the node keeps for the BitCorn wallet.
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 

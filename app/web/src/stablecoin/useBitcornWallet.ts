@@ -42,12 +42,12 @@ interface Now {
   linked: Address | null; router: Hex | null; onLinked: () => void;
   /** Ask the node again which payments nobody has settled: it knows more than it did, or another tab has asked for one. */
   refresh: () => Promise<void>;
-  /** The node lists it as one that went, or may have. */
-  listed: (tradeRef: string) => boolean;
+  /** The node lists it as one that went, or may have. null: its list hasn't been read yet. */
+  listed: (tradeRef: string) => boolean | null;
 }
 
 function connect(url: string) {
-  const now: Now = { linked: null, router: null, onLinked: () => {}, refresh: async () => {}, listed: () => false };
+  const now: Now = { linked: null, router: null, onLinked: () => {}, refresh: async () => {}, listed: () => null };
   /** The member's words for a payment, until the node has them. They aren't part of what the wallet is asked. */
   const notes = new Map<string, string>();
   /** Payments that the node's list of settled ones has had, since this page was loaded. */
@@ -176,7 +176,7 @@ function connect(url: string) {
         }
       } catch {
         // For one asked for before nothing new is known.
-        const before = isMove(ask) ? ask.id !== undefined : here.of(ask.tradeRef) !== undefined || now.listed(ask.tradeRef);
+        const before = isMove(ask) ? ask.id !== undefined : here.of(ask.tradeRef) !== undefined || now.listed(ask.tradeRef) === true;
         show(before ? { ask, state: "unknown" } : { ask, state: "failed", message: NO_ROOM, notAsked: true });
         return true;
       }
@@ -187,7 +187,6 @@ function connect(url: string) {
 let connection: { url: string; is: ReturnType<typeof connect>; resumed: boolean } | null = null;
 
 const NO_ROOM = "This browser has no room left to note down what you send, so your wallet wasn't asked. Use another browser, or call BitCorn.";
-const NO_ROWS: readonly SettlementRow[] = [];
 
 export interface BitcornWallet {
   url: string;
@@ -221,12 +220,12 @@ export interface BitcornWallet {
   dismiss: (tradeRef: string) => void;
 }
 
-export function useBitcornWallet({ walletStatus, contractState, onLinked, rows = NO_ROWS }: {
+export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }: {
   walletStatus: WalletStatusResponse | null;
   contractState: ContractStateResponse | null;
   onLinked: () => void;
-  /** The payments the node has from the chain. The two lists are read at different times, and what is in this one is settled. */
-  rows?: readonly SettlementRow[];
+  /** The payments the node has from the chain, or null until they have been read. The two lists are read at different times, and what is in this one is settled. */
+  rows: readonly SettlementRow[] | null;
 }): BitcornWallet | null {
   const url = walletStatus?.bitcorn_wallet_url ?? null;
   if (url && connection?.url !== url) connection = { url, is: connect(url), resumed: false };
@@ -237,27 +236,29 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   const nothing = useCallback(() => () => {}, []);
   const shown = useSyncExternalStore(it?.subscribe ?? nothing, it?.getState ?? (() => null))?.trip ?? null;
 
-  const [list, setAsked] = useState<AskedPayment[]>([]);
+  /** null: not read yet. */
+  const [list, setAsked] = useState<AskedPayment[] | null>(null);
   const reads = useRef({ started: 0, shown: 0 });
   const refresh = useCallback(async () => {
-    if (!it) return setAsked((was) => (was.length ? [] : was));
+    if (!it) return setAsked(null);
     const read = ++reads.current.started;
     try {
       const { payments } = await stablecoinApi.getAskedPayments();
       if (read < reads.current.shown) return; // a later one was quicker
       reads.current.shown = read;
-      setAsked((was) => untilCounted(was, payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
+      setAsked((was) => untilCounted(was ?? [], payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
     } catch {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
     }
     // Again when another wallet is linked: those on their way are the linked one's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [it, address]);
-  const settledTx = new Map(rows.filter((r) => r.direction === "sent").map((r) => [r.trade_ref, r.tx_hash as Hex]));
+  const settledTx = new Map((rows ?? []).filter((r) => r.direction === "sent").map((r) => [r.trade_ref, r.tx_hash as Hex]));
   for (const ref of settledTx.keys()) it?.counted.add(ref);
-  const asked = list.filter((p) => !settledTx.has(p.trade_ref));
+  const asked = (list ?? []).filter((p) => !settledTx.has(p.trade_ref));
+  const read = list !== null && rows !== null;
   /** What the node lists, but for what it is just being told the end of. */
-  const listed = (tradeRef: string) => asked.some((p) => p.trade_ref === tradeRef) && !it?.isTelling(tradeRef);
+  const listed = (tradeRef: string) => (asked.some((p) => p.trade_ref === tradeRef) ? !it?.isTelling(tradeRef) : read ? false : null);
   if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, onLinked, refresh, listed } satisfies Now);
   // Every 15 s, and whenever the wallet has said something.
   useEffect(() => {
@@ -271,7 +272,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   // node's "sent" alone doesn't: any device on the member's network can say that to it.
   const heard = inTrip !== null && asked.some((p) => p.trade_ref === inTrip && p.state === "sent") ? (here.of(inTrip)?.txHash as Hex | undefined) : undefined;
   const trip = shown && inTrip
-    ? stillTrue(shown, { noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? heard })
+    ? stillTrue(shown, { noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), read, newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? heard })
     : shown;
   // Whatever this tab's panel says, one the node calls "maybe" stays in the list, with its warning. The one row left out is that of a payment the
   // wallet is open on right here for the first time: nothing of it has left, and the panel says so.

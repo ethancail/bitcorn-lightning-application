@@ -91,7 +91,7 @@ export interface TripDeps {
   /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
-  here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "isNewest" | "forgot" | "went">;
+  here?: Pick<AskedHere, "knowsOf" | "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "isNewest" | "forgot" | "went">;
   /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
   moves?: Pick<MovesHere, "over" | "closed" | "sent" | "went" | "forgot">;
   show(trip: Trip): void;
@@ -118,7 +118,10 @@ export function createTrips(d: TripDeps) {
     return true;
   }
 
+  const counted = (ask: Ask) => { if (ask.type === "pay") d.here?.knowsOf(ask.tradeRef, ask.nth ?? 0); };
+
   function onAnswer(a: Answer, ask: Ask): void {
+    counted(ask);
     switch (a.type) {
       case "unsent": return;
       // Nothing was asked, or the wallet has something else open. It says nothing about this payment.
@@ -135,6 +138,7 @@ export function createTrips(d: TripDeps) {
   }
 
   function onSilence(ask: Ask, maybeSent: boolean): void {
+    counted(ask);
     // The wallet had said "sending", here on this page: then it was approved.
     if (maybeSent) return unclear(ask, !(trip?.state === "sending" && trip.ask === ask));
     notSent({ ask, state: "closed" });
@@ -230,15 +234,16 @@ export function createTrips(d: TripDeps) {
 
 /**
  * What may be said of a trip now. It was true of its own request when it was shown; another tab can have asked for the same payment since.
- * `noneSent`: askedHere.ts's one check, and the node doesn't say otherwise. `newest`: no other request came after it. `settled`: its transaction, once
+ * `noneSent`: askedHere.ts's one check, and the node doesn't say otherwise. `read`: the node's list has been read since this page was loaded. Until then nobody knows whether the
+ * node says otherwise, and a doubt stays one: this browser's own count can be a minute old when it died. `newest`: no other request came after it. `settled`: its transaction, once
  * the node lists it, or as soon as the wallet has told another page of this browser that it went.
  */
-export function stillTrue(trip: Trip, now: { noneSent: boolean; newest: boolean; settled?: Hex }): Trip {
+export function stillTrue(trip: Trip, now: { noneSent: boolean; read: boolean; newest: boolean; settled?: Hex }): Trip {
   const { ask, state } = trip;
   if (ask.type !== "pay" || trip.notAsked) return trip;
   if (state === "waiting") return now.newest && !now.settled ? trip : { ask, state: "asking", mayHaveGone: true };
   if (isLive(trip) || state === "sent") return trip;
   if (now.settled) return { ask, state: "sent", txHash: now.settled };
-  if (state === "unknown") return now.noneSent ? { ask, state: "closed" } : trip;
+  if (state === "unknown") return now.noneSent && now.read ? { ask, state: "closed" } : trip;
   return now.noneSent ? trip : { ask, state: "unknown", ...(trip.forgotten ? { forgotten: true } : {}) };
 }
