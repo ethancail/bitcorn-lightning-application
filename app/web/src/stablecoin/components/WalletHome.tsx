@@ -120,7 +120,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   const empty = units === 0n;
   const list = (address !== null || bitcorn.maybe.length + bitcorn.movesInDoubt.length > 0) && (
     <PaymentsList
-      payments={payments} feeBps={contractState?.current_fee_bps ?? null} offline={offline} names={names}
+      payments={payments} cursor={cursor} feeBps={contractState?.current_fee_bps ?? null} offline={offline} names={names}
       onPayAgain={canPay && address !== null && !offline ? (to, name) => go({ kind: "pay", to: { address: to, name: names.loaded ? name : undefined } }) : undefined}
       bitcorn={bitcorn} onAskWallet={offline ? undefined : askPayment} onAskMove={offline ? undefined : askMove} linkedAddress={address} timeOf={timeOf}
     />

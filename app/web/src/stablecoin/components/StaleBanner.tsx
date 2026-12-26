@@ -21,17 +21,8 @@ export default function StaleBanner({
   // sentence has to be true whether the node is reading now or the Worker has stopped
   // answering, the first time ever or anew for another router or network. Without a
   // linked wallet the node reads nothing, so then the page gives this no cursor.
-  // `stablecoin-unread` keeps the list from calling itself empty (styles.css).
-  if (cursor.staleness_label === "never_synced" && cursor.last_synced_block_number > 0) {
-    return (
-      <div className="sub-alert sub-alert-dashed stablecoin-banner stablecoin-unread" role="status">
-        <span className="sub-alert-icon" aria-hidden>◌</span>
-        <div className="sub-alert-body">
-          Your node hasn't read all past settlements yet. Some may be missing here.
-        </div>
-      </div>
-    );
-  }
+  // PaymentsList.tsx doesn't call itself empty meanwhile.
+  const partlyRead = cursor.staleness_label === "never_synced" && cursor.last_synced_block_number > 0;
 
   // Without a block:
   // never_synced renders NOTHING, and that is the accurate answer.
@@ -51,13 +42,15 @@ export default function StaleBanner({
   // The genuinely degraded never-synced case (wallet registered, Worker
   // unconfigured or refusing) is deliberately quiet here too: the member cannot
   // act on it. It belongs in operator logs, not a member banner.
-  if (cursor.staleness_label === "never_synced") return <span className="stablecoin-unread" hidden />;
+  if (cursor.staleness_label === "never_synced" && !partlyRead) return null;
 
   return (
     <div className="mark warn" role="status">
       <i aria-hidden>⚠</i>
       <span>
-        {cursor.staleness_label === "stale"
+        {partlyRead
+          ? "Your node hasn't read all past payments yet. Some may be missing here."
+          : cursor.staleness_label === "stale"
           ? "What you see may be a few minutes old. BitCorn is reconnecting."
           : "This page is running behind. You can still send, but a new payment may take longer to show."}
       </span>

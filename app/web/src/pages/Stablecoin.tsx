@@ -360,6 +360,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
             walletAddress !== null && (
               <PaymentsList
                 payments={payments}
+                cursor={cursor}
                 feeBps={feeBps}
                 offline={offline}
                 onPayAgain={canAct && !offline ? sendTo : undefined}
@@ -372,7 +373,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
           )}
           {/* No wallet is linked, or a new one: a payment from the one before that may have been sent isn't settled by that. */}
           {startStep !== null && bitcorn && inDoubt > 0 && (
-            <PaymentsList payments={payments} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} />
+            <PaymentsList payments={payments} cursor={cursor} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} />
           )}
           {startStep === "link" && (
             <p className="quiet">This is optional. Lightning payments and your membership work without it.</p>

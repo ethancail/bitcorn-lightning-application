@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { shortAddress, withCapitals } from "../address";
 import { feeOn } from "../amountTyped";
-import type { AskedPayment, SettlementRow } from "../client";
+import type { AskedPayment, SettlementRow, SyncCursorResponse } from "../client";
 import {
   basescanBlockUrl,
   basescanTxUrl,
@@ -40,6 +40,7 @@ import { RemoveIt, YourWalletOnScan } from "./TakeOff";
 
 export default function PaymentsList({
   payments,
+  cursor,
   feeBps,
   offline,
   onPayAgain,
@@ -51,6 +52,8 @@ export default function PaymentsList({
   onAskMove,
 }: {
   payments: Payments;
+  /** How far the node has read; null when it isn't known. */
+  cursor: SyncCursorResponse | null;
   /** For what a payment on its way will deliver; null when not known. */
   feeBps: number | null;
   /** The page already says the node can't be reached. */
@@ -83,6 +86,8 @@ export default function PaymentsList({
   // While there are older payments that aren't here, a move from before the oldest one would stand in the wrong place.
   const oldest = older ? rows.at(-1)?.block_number ?? 0 : 0;
   const moved = names && bitcorn ? bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === linkedAddress && (m.block ?? Infinity) >= oldest) : [];
+  // A list with nothing in it is only empty once the node has read all of the past. Until then nobody knows (StaleBanner.tsx).
+  const pastIsRead = cursor !== null && cursor.staleness_label !== "never_synced";
   const empty = rows.length + pending.length + maybe.length + movesInDoubt.length + moved.length === 0;
 
   const pendingRow = (entry: PendingEntry) => (
@@ -142,7 +147,7 @@ export default function PaymentsList({
           {noOlder && <span className="hint" role="alert">Your node didn't answer. Try again.</span>}
         </div>
       )}
-      {view.kind === "loaded" && empty && !failedRead && <p className="hint">No payments yet.</p>}
+      {view.kind === "loaded" && empty && pastIsRead && !failedRead && <p className="hint">No payments yet.</p>}
       <p className="quiet">
         {names
           ? "Money you buy, or that somebody sends straight to your address, only shows in your balance. So does money you moved in another browser."
