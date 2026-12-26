@@ -225,6 +225,12 @@ export function askedBefore(store: Storage, asked: Pick<Asked, "id" | "tradeRef"
   return mine.some((r) => !isOver(b, r)) || null;
 }
 
+/**
+ * This request took the payment or send up here (`takeUp`), and that is still noted. When it isn't, this browser's data was cleared while its window was open: whatever
+ * another window sent meanwhile is forgotten with it, so from then on this one speaks for itself alone, like one that never knew (`askedBefore`: false).
+ */
+export const stillKnown = (store: Storage, { id }: Pick<Asked, "id">): boolean => turns(store).at.some((r) => r.id === id);
+
 /** Every "no" that the page hears, whatever it is built from: it says so when an earlier try is unknown here, so that nobody takes it for an answer about that one. */
 export const asFarAsKnown = (a: Answer, before: boolean | null): Answer =>
   (before === false && (a.type === "failed" || a.type === "cancelled") ? { ...a, noMemory: true } : a);

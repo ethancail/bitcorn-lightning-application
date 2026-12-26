@@ -7,7 +7,7 @@ import { settle, submit, type Client, type Prepared, type Server } from "../src/
 import { NETWORK } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readQuote, recall, RECENT_MS, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readQuote, recall, RECENT_MS, stillKnown, takeBack, takeUp, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -142,6 +142,21 @@ test("a request that nothing here knows of any more can't send: its data was cle
   assert.equal(await takeBack(store, two), undefined);
   await assert.rejects(writeDown(store, pay("0xab"), SENT, "r1"), { code: "withdrawn" });
   assert.equal(await writeDown(store, pay("0xab"), SENT, null), true); // the member's own, for no page
+});
+
+// catches: "nothing was sent" said for every request there was, by a window whose memory of them was cleared while it was open
+test("a window whose data was cleared while it was open doesn't speak for the others any more", async () => {
+  const [one, two, three] = [1, 2, 3].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
+  const store = memory();
+  await takeUp(store, one);
+  await takeUp(store, two);
+  await takeBack(store, two);
+  assert.deepEqual([one, two].map((r) => stillKnown(store, r)), [true, true]); // its own no doesn't take its memory away
+  // Cleared, and used again since. What came before that is gone, whoever writes there now.
+  const cleared = memory();
+  await takeUp(cleared, three);
+  await takeBack(cleared, two);
+  assert.deepEqual([one, two, three].map((r) => stillKnown(cleared, r)), [false, false, true]);
 });
 
 // catches: "nothing was sent" said in one window of a payment that another one has open, and can still send

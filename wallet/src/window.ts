@@ -10,7 +10,7 @@ import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, lastSent, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -71,13 +71,13 @@ const answerFor = ({ hash, txHash, ended, arrived }: SentRecord): Answer =>
 /**
  * How a failure is said while the window has this payment or send open for a page. "Nothing was sent" only when it is so for all of this browser: what
  * left from another window is told instead, and while another one could still send it, this one speaks for itself alone. So it does when the page
- * had asked before and this browser doesn't know what came of that (`before`: `askedBefore`).
+ * had asked before and this browser doesn't know what came of that (`before`: `askedBefore`, as of now).
  */
-const sayFor = (asked: Asked | AskedIn, before: boolean | null) => (code: FailureCode): string => {
+const sayFor = (asked: Asked | AskedIn, before: () => boolean | null) => (code: FailureCode): string => {
   if (!saysUnsent(code)) return failureText(code);
   const it = findSent(localStorage, asked);
   if (it && !it.ended) return failureText(it.txHash ? "already_sent" : "unsure");
-  return failureText(code, openElsewhere(localStorage, asked) ? "elsewhere" : before === false ? "forgotten" : undefined);
+  return failureText(code, openElsewhere(localStorage, asked) ? "elsewhere" : before() === false ? "forgotten" : undefined);
 };
 
 /** Ask the network about every payment and send nobody has said the end of, and show the member. `asked`: what already left for the request `id`. It isn't asked for again. */
@@ -734,6 +734,9 @@ const moves = (r: Request): r is Moves => r.type === "pay" || r.type === "send" 
 async function handle(request: Request, from: Asker): Promise<void> {
   // Before it takes this one up: did this browser know of it?
   const asBefore = moves(request) ? askedBefore(localStorage, request) : null;
+  // And does it still, whenever a "no" is said? Its data can be cleared while this window is open, with what another window sent.
+  let taken = false;
+  const knewBefore = () => (taken && moves(request) && !stillKnown(localStorage, request) ? false : asBefore);
   const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
   const asker: Asker = {
     ...from,
@@ -743,14 +746,15 @@ async function handle(request: Request, from: Asker): Promise<void> {
       if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
-        return from.answer(asFarAsKnown(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a, asBefore));
+        return from.answer(asFarAsKnown(it ? answerFor(it) : request.type === "pay" && request.nth ? { ...a, upTo: noUpTo(localStorage, request) } : a, knewBefore()));
       });
     },
   };
-  speak(moves(request) ? sayFor(request, asBefore) : undefined);
+  speak(moves(request) ? sayFor(request, knewBefore) : undefined);
   await attempt(asker, async () => {
     // First of all, so that a "no" said anywhere from here on holds for this window too.
     const good = !moves(request) || (await takeUp(localStorage, request));
+    taken = true;
     if (request.type === "link") payWith(undefined);
     else payWith(request.ticket, request.noTicket);
     const asked = before();

@@ -4,11 +4,11 @@
 // or because the network makes blocks faster than it did;
 // a node of the network's that is behind taken at its word that it isn't there; and
 // a search that never ends, or that a phone, which loads the page anew on each trip,
-// starts again each time.
+// starts again each time; and "it isn't there" from a look that began before the payment left.
 
 import { expect, it, vi } from "vitest";
 import { askedHere } from "./askedHere";
-import { findPayment, newTradeRef, type Searched } from "./tradeRef";
+import { findPayment, newTradeRef, oneByOne, type Searched } from "./tradeRef";
 
 const A = `0x${"11".repeat(20)}` as const;
 const TX = `0x${"77".repeat(32)}` as const;
@@ -136,4 +136,26 @@ it("a page loaded anew goes on where the last one stopped, for a payment from an
   const again: Searched = new Map();
   page().searchFrom(A, again);
   expect(again.get(A)!.over).toBe(true);
+});
+
+it("whoever asks while a look is going on isn't told 'not there' by that one: it began before they asked", async () => {
+  let there: typeof TX | null = null;
+  const ends: (() => void)[] = [];
+  // A look says what was so when it began.
+  const { find } = oneByOne((_: { tradeRef: string }) => { const saw = there; return new Promise<typeof TX | null>((done) => ends.push(() => done(saw))); });
+  const soon = () => new Promise((r) => setTimeout(r));
+  const [before, other] = [find({ tradeRef: A }, 1), find({ tradeRef: "another" }, 1)];
+  there = TX; // it leaves
+  const asked = find({ tradeRef: A }, 1);
+  await soon();
+  expect(ends).toHaveLength(2); // one at a time for one payment, and no other waits for it
+  ends.splice(0).forEach((end) => end());
+  expect([await before, await other]).toEqual([null, null]);
+  await soon();
+  // What a look finds is everybody's answer.
+  const third = find({ tradeRef: A }, 1);
+  await soon();
+  expect(ends).toHaveLength(1);
+  ends[0]();
+  expect([await asked, await third]).toEqual([TX, TX]);
 });

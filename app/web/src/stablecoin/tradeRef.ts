@@ -140,3 +140,23 @@ export async function findPayment(
   searched.set(tradeRef, { parts, whole, over: parts.length > 0 && parts.every((p) => p.done) });
   return null;
 }
+
+/**
+ * One look at a time for each payment. "Not there" is only so as of when a look began: the payment can have left since. So nobody who asks while one is going on gets
+ * that for an answer. If it finds the payment, that is their answer too; if not, they get a look of their own after it.
+ */
+export function oneByOne<A extends { tradeRef: string }>(look: (ask: A, most: number) => Promise<Hex | null | undefined>) {
+  const going = new Map<string, Promise<Hex | null | undefined>>();
+  return {
+    isLooking: (tradeRef: string): boolean => going.has(tradeRef),
+    async find(ask: A, most: number): Promise<Hex | null | undefined> {
+      for (let other = going.get(ask.tradeRef); other; other = going.get(ask.tradeRef)) {
+        const found = await other.catch(() => undefined);
+        if (found) return found;
+      }
+      const mine = look(ask, most).finally(() => going.delete(ask.tradeRef));
+      going.set(ask.tradeRef, mine);
+      return mine;
+    },
+  };
+}

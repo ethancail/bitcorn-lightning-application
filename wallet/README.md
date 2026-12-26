@@ -85,7 +85,7 @@ with what this browser itself remembers. **Give the one the member tapped, with 
 same payment later, so it only speaks for its own request.
 `cancelled` and `failed` hold for every request up to `upTo`, by its `nth`: none of them sends the payment after that, one whose window is still loading included (`takeBack` in `src/money.ts`). A later request still can. Without `nth` they hold only for the requests whose window had
 already taken the payment up.
-Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded). Then they speak for this one request, and an earlier one may have gone.
+Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded), or when that data was cleared while this window was open. Then they speak for this one request, and an earlier one may have gone.
 Every answer and every silence comes with the id of the request it is about.
 **The window itself warns of the same money to the same address,** for three days, on its approve screen (`doubled` in `src/money.ts`). It needs nothing from the page for that, and the page can't turn it off.
 Any of them can also answer `cancelled {upTo?}`, `failed {code, upTo?}` or `busy`. Amounts are whole millionths of a USDC, as text.

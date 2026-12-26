@@ -20,7 +20,7 @@ import { untilCounted } from "./payments";
 import type { PendingEntry } from "./pendingStore";
 import { formatUsdc } from "./contract";
 import { IN_THE_BACKGROUND, MOST_AN_HOUR, sparing } from "./sparing";
-import { findPayment, newTradeRef, type Searched } from "./tradeRef";
+import { findPayment, newTradeRef, oneByOne, type Searched } from "./tradeRef";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { hasRegisteredWallet } from "./walletStatusView";
 import { createTrips, isLive, isMove, stillTrue, type Ask, type MoveAsk, type PayAsk, type Trip } from "./walletTrips";
@@ -59,7 +59,6 @@ function connect(url: string) {
   const searched: Searched = new Map();
   /** When each payment was last looked for, and how that went. */
   const looks = new Map<string, { at: number; is: Search; more: boolean }>();
-  const looking = new Map<string, Promise<Hex | null | undefined>>();
   /** Payments whose end the node is being told of right now: until it has answered, its list is behind. */
   const telling = new Map<string, number>();
   /** New whenever something changed, here or in another tab, so that the page looks at all of it again. */
@@ -96,12 +95,7 @@ function connect(url: string) {
       if (is !== was) show(state.trip);
     }
   };
-  /** Two who want to know of the same one at once share one look. */
-  const find = (ask: { address: Address; tradeRef: Hex }, most = MOST_AN_HOUR) => {
-    const going = looking.get(ask.tradeRef) ?? look(ask, most).finally(() => looking.delete(ask.tradeRef));
-    looking.set(ask.tradeRef, going);
-    return going;
-  };
+  const { find, isLooking } = oneByOne(look);
   const lastAsked = (tradeRef: string): number => Math.max(since.get(tradeRef) ?? 0, here.of(tradeRef)?.asks[0]?.to ?? 0);
   /** All the time it can have left in was searched, and it wasn't there. It isn't looked for again unless it is asked for again. */
   const isOver = (tradeRef: string): boolean => {
@@ -112,7 +106,7 @@ function connect(url: string) {
   /** A recent one often, an old one rarely; and one whose search has more to look at goes on with the next turn. */
   const isDue = (tradeRef: string): boolean => {
     const last = looks.get(tradeRef);
-    if (isOver(tradeRef)) return false;
+    if (isOver(tradeRef) || isLooking(tradeRef)) return false;
     return !last || last.more || Date.now() - last.at >= Math.min(RARELY_MS, Math.max(TURN_MS, (Date.now() - lastAsked(tradeRef)) / 10)) - 1000;
   };
   /** Tell the node how a payment ended, and read its list again. */
@@ -147,7 +141,7 @@ function connect(url: string) {
     end,
     here,
     moves,
-    find,
+    find: (ask) => find(ask, MOST_AN_HOUR),
     show,
   });
   const client = createWalletClient({
@@ -314,9 +308,11 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
         // Searched for all of the time already. If every request for it is over, however long ago the wallet said so, that settles it.
         for (const p of newestFirst) if (it.isOver(p.trade_ref)) await notThere(p);
         const p = newestFirst.find((x) => it.isDue(x.trade_ref));
+        // A no that is heard while this look is going on gets one that began after it.
+        const wasOver = p !== undefined && here.allOver(p.trade_ref);
         const txHash = p && !stopped ? await it.find({ address: p.wallet_address, tradeRef: p.trade_ref }, IN_THE_BACKGROUND).catch(() => undefined) : undefined;
         if (!p || stopped || txHash === undefined) return;
-        if (txHash === null) return await notThere(p);
+        if (txHash === null) return wasOver ? await notThere(p) : undefined;
         right.add(p.trade_ref);
         it.found(p.trade_ref, txHash);
         if (txHash !== p.tx_hash) await it.end(p.trade_ref, "sent", txHash).catch(() => {});

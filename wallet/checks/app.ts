@@ -3,7 +3,7 @@
 // where the wallet is a window, and on a phone, in one tab; some use Back and Forward there, and some lose an answer. The node page is plain HTTP at umbrel.local, and comes
 // from the web image's own server, as in real life.
 //   node checks/app.ts [chromium path] [where to put pictures]      (needs Foundry)
-//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old
+//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -61,7 +61,7 @@ const net = await serveNetwork({
   chain: (copy) => async (method, params) => { if (method === "eth_getLogs" && about(params)) throw new Error("no answer"); return copy(method, params); },
 });
 const web = buildWeb();
-const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField] = await Promise.all([
+const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped] = await Promise.all([
   serveMember(net, web, { pubkey: `02${"a1".repeat(32)}`, page: 8760, api: 8761 }),
   serveMember(net, web, { pubkey: `02${"b2".repeat(32)}`, page: 8762, api: 8763 }),
   serveMember(net, web, { pubkey: `02${"c3".repeat(32)}`, page: 8764, api: 8765 }),
@@ -73,8 +73,9 @@ const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inT
   serveMember(net, web, { pubkey: `02${"c9".repeat(32)}`, page: 8786, api: 8787 }),
   serveMember(net, web, { pubkey: `02${"da".repeat(32)}`, page: 8788, api: 8789 }),
   serveMember(net, web, { pubkey: `02${"eb".repeat(32)}`, page: 8790, api: 8791 }),
+  serveMember(net, web, { pubkey: `02${"fc".repeat(32)}`, page: 8792, api: 8793 }),
 ]);
-const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField];
+const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped];
 /** The node by a number, as its members reach it when the name doesn't work. A browser keeps separate memory for it. */
 const BY_NUMBER = "192.168.1.50";
 /** Keeps pages in memory for Back and Forward, as members' browsers do: Playwright turns that off by itself. */
@@ -1257,6 +1258,50 @@ async function leftForADay(m: Member, { SELLER, COINBASE }: Others) {
   }
 }
 
+/**
+ * Review E, 1: two tabs with a window each for one payment. The money goes from the first and its answer is lost, this browser's data for the wallet is cleared, and
+ * then the second window says no. The page's own search of the network comes back empty: only the wallet can say that it doesn't know.
+ */
+async function clearedWhileOpen(m: Member, { SELLER }: Others) {
+  const { c, p, mine, keys } = await withWallet(m, 100_000_000n);
+  let cut = false;
+  await c.route(`${PUBLIC_RPC}/**`, async (r) => {
+    const q = JSON.parse(r.request().postData()!);
+    if (q.method !== "eth_getLogs") return r.fallback();
+    await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }) });
+  });
+  await c.route(`${WALLET}/rpc`, (r) => (cut ? r.abort() : r.fallback()));
+  const before = await net.holds(SELLER);
+  const go = await fillIn(p, SELLER, "3");
+  const one = (await popup(p, () => go.click(), keys)).w;
+  await one.locator("#approve:not([disabled])").waitFor();
+  // The second tab asks the wallet about it. That window's internet stutters, so it has a no to give.
+  const q = await c.newPage();
+  await q.goto(`${m.page}/stablecoin`);
+  const check = q.locator("[data-maybe] button", { hasText: "Check in my wallet" }).first();
+  await check.waitFor(SOON);
+  cut = true;
+  const two = (await popup(q, () => check.click(), keys)).w;
+  await two.locator("#leave").waitFor(SOON);
+  cut = false;
+  lost.add(mine);
+  await one.click("#approve");
+  for (let i = 0; i < 200 && (await net.holds(SELLER)) === before; i++) await sleep(50);
+  await sleep(1000);
+  await one.close();
+  await two.evaluate(() => localStorage.clear());
+  await two.click("#leave");
+  const says = new Set<string>();
+  // Until the page has looked as often as it does.
+  for (let i = 0; i < 160 && !(i > 8 && !(await q.locator("[data-trip=asking], [data-trip=looking]").count())); i++) { says.add((await q.locator("[data-trip]").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 120)); await sleep(250); }
+  says.add((await q.locator("[data-trip]").innerText().catch(() => "")).replace(/\s+/g, " "));
+  const [all, state] = [[...says].join(" | "), (await m.payments()).at(-1)!.state];
+  await picture(q, "cleared-1-second-tab");
+  show("a wallet whose data was cleared while its window was open: the payment that went is never called unsent, on the page or on the node",
+    (await net.holds(SELLER)) - before === 2_992_500n && !unpaid(all) && all.includes("Your wallet doesn't remember it") && state === "maybe" && (await q.locator("[data-maybe]").count()) === 1, `${state}: ${all}`);
+  lost.delete(mine);
+}
+
 const run = async (name: string, flow: (m: Member, others: Others) => Promise<void>, m: Member, others: Others) => {
   try { await flow(m, others); } catch (err) {
     show(`${name}: ran to the end`, false, String(err).split("\n").slice(0, 4).join(" "));
@@ -1276,6 +1321,7 @@ const flows: Record<string, () => Promise<void>> = {
   closed: () => run("closed", pageClosed, shut, { SELLER: NEW(9007), COINBASE: NEW(9008) }),
   never: () => run("never", neverArrived, slow, { SELLER: NEW(9009), COINBASE: NEW(9010) }),
   old: () => run("old", leftForADay, idle, { SELLER: NEW(9011), COINBASE: NEW(9012) }),
+  cleared: () => run("cleared", clearedWhileOpen, wiped, { SELLER: NEW(9013), COINBASE: NEW(9014) }),
 };
 const wanted = process.env.ONLY?.split(",") ?? Object.keys(flows);
 try {
