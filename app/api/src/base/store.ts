@@ -388,13 +388,49 @@ export function storeSettledRange(
     })();
 }
 
+/** A stored settlement, as far as it takes to tell whether an answer names it. */
+interface StoredSettlement {
+    id: number;
+    block_number: number;
+    log_index: number;
+    sender_address: string;
+    recipient_address: string;
+    amount_units: string;
+    trade_ref: string;
+    chain_id: number | null;
+    router_address: string | null;
+}
+
 /**
- * One row per payment, however often it is read and wherever it lands. A
- * transaction runs once, in one block, so the answer has all of its settlements,
- * and what was read last replaces what was stored for it: when the chain drops a
- * block and the transaction comes back in another one, its log index changes too,
- * and UNIQUE(tx_hash, log_index) would take it for a second payment. When it was
- * first seen (settled_at, discovered_at) stays. Returns how many were new.
+ * Whether a stored row is provably the payment `e`, which `source` answered for the
+ * same transaction. A transaction runs once, so with the same router and the same
+ * contents it is, wherever it stood. (Not the fee: that goes by the block.) A row from
+ * before migration 095 doesn't say its router, and one transaction can pay the same
+ * through two: it is `e` only at the very same place on the chain.
+ */
+function isSamePayment(row: StoredSettlement, e: SettledEvent, source: SettledSource): boolean {
+    const sameContents =
+        row.sender_address === e.senderAddress.toLowerCase() &&
+        row.recipient_address === e.recipientAddress.toLowerCase() &&
+        row.amount_units === e.amountUnits.toString() &&
+        row.trade_ref === e.tradeRef.toLowerCase();
+    if (!sameContents) return false;
+    if (row.chain_id == null) return row.block_number === e.blockNumber && row.log_index === e.logIndex;
+    return row.chain_id === source.chainId && row.router_address === source.routerAddress.toLowerCase();
+}
+
+/**
+ * One row per payment, however often it is read and wherever it lands: when the chain
+ * drops a block and the transaction comes back in another one, its log index changes
+ * too, and UNIQUE(tx_hash, log_index) would take it for a second payment. So a row that
+ * is provably the same payment (isSamePayment) gets the new place, and keeps when it was
+ * first seen (settled_at, discovered_at).
+ *
+ * In doubt the row stays as it is and the payment gets one of its own: counting one
+ * twice can be put right, a row overwritten by another payment can't. That makes two of
+ * one payment when a row from before migration 095 had moved. The second reading marks
+ * the old one (missing_since) when it comes to its block, unless the router was moved
+ * before that. Returns how many were new.
  */
 function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: number, database: Db): number {
     const byTx = new Map<string, Map<number, SettledEvent>>();
@@ -403,11 +439,14 @@ function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: n
         if (!byTx.has(tx)) byTx.set(tx, new Map());
         byTx.get(tx)!.set(e.logIndex, e);
     }
-    const storedOf = database.prepare(`SELECT id, log_index FROM base_settlement_event WHERE tx_hash = ? ORDER BY log_index`);
+    const storedOf = database.prepare(
+        `SELECT id, block_number, log_index, sender_address, recipient_address, amount_units, trade_ref, chain_id, router_address
+         FROM base_settlement_event WHERE tx_hash = ? ORDER BY log_index`,
+    );
+    const setLogIndex = database.prepare(`UPDATE base_settlement_event SET log_index = ? WHERE id = ?`);
     const correct = database.prepare(
         `UPDATE base_settlement_event
-         SET block_number = ?, log_index = ?, sender_address = ?, recipient_address = ?, amount_units = ?,
-             fee_units = ?, trade_ref = ?, chain_id = ?, router_address = ?, missing_since = NULL
+         SET block_number = ?, log_index = ?, fee_units = ?, chain_id = ?, router_address = ?, missing_since = NULL
          WHERE id = ?`,
     );
     const own = database.prepare(`UPDATE base_settlement_event SET chain_id = ?, router_address = ? WHERE tx_hash = ? AND log_index = ?`);
@@ -415,16 +454,29 @@ function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: n
 
     let added = 0;
     for (const [tx, answer] of byTx) {
-        const stored = storedOf.all(tx) as Array<{ id: number; log_index: number }>;
-        // Those at an index the transaction doesn't have now: they are what moved.
-        const moved = stored.filter((row) => !answer.has(row.log_index));
+        const stored = storedOf.all(tx) as StoredSettlement[];
+        const rowOf = new Map<SettledEvent, StoredSettlement>();
+        const unmatched = new Set(stored);
+        // Those that didn't move first, so that of two equal payments each keeps its row.
+        for (const moved of [false, true]) {
+            for (const e of answer.values()) {
+                if (rowOf.has(e)) continue;
+                const row = [...unmatched].find((r) => (r.log_index !== e.logIndex) === moved && isSamePayment(r, e, source));
+                if (!row) continue;
+                rowOf.set(e, row);
+                unmatched.delete(row);
+            }
+        }
+        // The table holds a log index once for a transaction. A row that stands at one the
+        // answer has for another payment makes room, below 0, where the chain has none.
+        for (const row of stored) {
+            const e = answer.get(row.log_index);
+            if (e && rowOf.get(e) !== row) setLogIndex.run(-1 - row.id, row.id);
+        }
         for (const e of answer.values()) {
-            const row = stored.find((r) => r.log_index === e.logIndex) ?? moved.shift();
+            const row = rowOf.get(e);
             if (row) {
-                correct.run(
-                    e.blockNumber, e.logIndex, e.senderAddress.toLowerCase(), e.recipientAddress.toLowerCase(),
-                    e.amountUnits.toString(), e.feeUnits.toString(), e.tradeRef.toLowerCase(), source.chainId, router, row.id,
-                );
+                correct.run(e.blockNumber, e.logIndex, e.feeUnits.toString(), source.chainId, router, row.id);
                 continue;
             }
             // v1 limitation: /base/events doesn't return block.timestamp, so discovery

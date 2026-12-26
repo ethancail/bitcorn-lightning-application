@@ -250,7 +250,8 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 
 - **How:** every block is read a second time once it is at least 30 minutes old. A block's turn comes 30 to 62 minutes after it was made. That is one more Worker call every half hour, about 48 a day. After a restart the half hour begins again.
 - **A move** to another network or router starts both readings anew, and `last_success_at` with them. The rows stay. A payment through the old router isn't covered at any block, so compare the router.
-- **A payment that comes back in another block** keeps its one row, with the new block and log index.
+- **A payment that comes back in another block** keeps its one row, with the new block and log index. A row is overwritten only by what is provably the same payment: the same transaction, network, router, sender, recipient, amount and reference. A row from before migration 095 doesn't say its router, so there the block and log index must be the same too.
+- **In doubt there are two rows**, never one payment in another's place. So a payment stored before migration 095 whose block was dropped, and that came back in another one, is there twice. The list and the fee totals count both, until someone removes one; the old one gets `missing_since` when the second reading comes to its block, unless the router was moved before that. A row whose log index now belongs to another payment of its transaction has a `log_index` below 0.
 - **A stored payment that the second reading doesn't find** (its block was dropped, and it never came back) stays in the list and in the fee totals. Its row gets `missing_since`, and the log names it. The node asks for ten minutes before `complete_to` passes it.
 - **What it rests on:** the Worker's Base provider answering for a 30-minute-old block in full. A payment that the node never knew and that is missing from both answers stays unnoticed.
 

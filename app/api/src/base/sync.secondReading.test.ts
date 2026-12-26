@@ -119,6 +119,28 @@ it("a payment that comes back in another block is still one row, at its new bloc
     expect(rows()).toEqual(moved);
 });
 
+// Catches: a true payment overwritten, and gone for good, by another one of the same
+// transaction: one through another router. The other one stands at the stored one's log
+// index here, which the table holds only once, so it also catches a sync stopped by that.
+it.each([
+    ["of the router before", ""],
+    ["from before the update, which doesn't say its router", "UPDATE base_settlement_event SET chain_id = NULL, router_address = NULL"],
+])("a stored payment %s is kept when its transaction has one through the new router", async (_, asStored) => {
+    updated();
+    await minutes(1);
+    const block = chain.tip + 200;
+    chain.logs = [payment(1, block, 4, "9000000")];
+    await minutes(1);
+    memDb.exec(asStored);
+
+    chain.router = "0x" + "b2".repeat(20);
+    chain.deployBlock = block - 50;
+    chain.logs = [payment(1, block + 10, 4)];
+    await minutes(70);
+    expect(rows().map((r) => r.amount)).toEqual(["9000000", "1000000"]);
+    expect(getSyncPlace().completeTo).toBeGreaterThan(block + 10);
+});
+
 // Catches: money history deleted, or a promise resting on an answer that lacks a
 // payment we know of. The answer may be at fault, so it is asked again for ten minutes.
 it("a stored payment that the second reading doesn't find stays, marked, and holds the promise for ten minutes", async () => {
