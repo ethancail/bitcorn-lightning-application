@@ -12,6 +12,8 @@ export interface Read {
   units: bigint;
   /** The newest block that is certainly in it. */
   block: number;
+  /** The newest block that can be in it. Left out: `block` is that. */
+  newest?: number;
   /** When it was read, by this browser's clock. */
   at: number;
 }
@@ -24,14 +26,17 @@ export interface Moved {
   block: number | null;
   /** When this page heard of it. It had gone by then. */
   heard: number;
-  /** The node has it among its payments. It reads the balance before it looks for payments, so its own figure has it too. */
+  /** The node has it among its payments. It reads the balance before it looks for payments, so its own figure has it too, unless this page still holds one from before. */
   onNode?: boolean;
 }
 
-/** A balance read this long after something was confirmed has it, whichever of the network's nodes was asked. */
+/** A balance read this long after something was confirmed has it, as far as anybody can say who doesn't know its block. */
 const SURELY_IN_MS = 60_000;
 
-const isIn = (read: Read, m: Moved): boolean => (m.block !== null && read.block >= m.block) || read.at >= m.heard + SURELY_IN_MS;
+/** By the block, when that is known, and then by nothing else: a node of the network's can be minutes behind. */
+const isIn = (read: Read, m: Moved): boolean => (m.block !== null ? read.block >= m.block : read.at >= m.heard + SURELY_IN_MS);
+/** The node had already counted it when it read this balance. */
+const counted = (read: Read, m: Moved): boolean => m.onNode === true && (m.block === null || (read.newest ?? Infinity) >= m.block);
 
 /**
  * The page's own read counts, because it says which block it is of. The node's takes its place once it surely has newer blocks, or is a good deal newer.
@@ -40,7 +45,7 @@ const isIn = (read: Read, m: Moved): boolean => (m.block !== null && read.block 
 export function moneyNow(network: Read | null, node: Read | null, moved: readonly Moved[]): { units: bigint; missing: boolean } | null {
   const read = network && (!node || (network.block >= node.block && network.at >= node.at - SURELY_IN_MS)) ? network : node;
   if (!read) return null;
-  const not = moved.filter((m) => !isIn(read, m) && !(m.onNode && read === node));
+  const not = moved.filter((m) => !isIn(read, m) && !(read === node && counted(read, m)));
   const left = not.reduce((sum, m) => sum + (m.into ? 0n : m.units ?? 0n), 0n);
   return { units: left > read.units ? 0n : read.units - left, missing: not.some((m) => m.into) };
 }

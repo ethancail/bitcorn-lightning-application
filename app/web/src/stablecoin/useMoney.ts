@@ -48,7 +48,7 @@ export function useMoney({ address, balance, went, wake, onSeen }: {
   const [opening, setOpening] = useState(true);
   const blocks = useRef(new Map<string, number>());
   const heard = useRef(new Map<string, number>());
-  const node = useMemo((): Read | null => balance && { units: BigInt(balance.balance_units_raw), block: balance.as_of_block_number - NODE_BEHIND, at: Date.now() - balance.staleness_seconds * 1000 }, [balance]);
+  const node = useMemo((): Read | null => balance && { units: BigInt(balance.balance_units_raw), block: balance.as_of_block_number - NODE_BEHIND, newest: balance.as_of_block_number, at: Date.now() - balance.staleness_seconds * 1000 }, [balance]);
 
   for (const w of went) if (!heard.current.has(w.key)) heard.current.set(w.key, w.heard ?? Date.now());
   const moved = (): Moved[] => now.current.went.map((w) => ({ units: w.units, into: w.into, block: w.block ?? blocks.current.get(w.key) ?? null, heard: heard.current.get(w.key)!, onNode: w.onNode }));

@@ -36,9 +36,9 @@ export function useBlockTimes(blocks: number[]): (block: number) => number | und
       if (stopped) return;
       const known = got.filter((x) => x !== null);
       if (known.length > 0) {
-        const next = { ...read(), ...Object.fromEntries(known) };
-        write(next);
-        return setTimes(next); // the effect goes on with those still missing
+        const more = Object.fromEntries(known);
+        write({ ...read(), ...more });
+        return setTimes((was) => ({ ...was, ...more })); // the effect goes on with those still missing. Those known here stay, also when they can't be kept
       }
       timer = setTimeout(() => void ask(left), AGAIN_MS);
     };

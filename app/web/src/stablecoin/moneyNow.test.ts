@@ -27,6 +27,14 @@ it("when nobody can say which block it was in, a balance read well after it has 
   expect(moneyNow(null, read(20n, 1, T + 60_000), [paid])!.units).toBe(20n);
 });
 
+// catches: $300 that left shown as still there, by a network's node that is minutes behind, or by a balance this page holds from before (review C, 9)
+it("when the block is known, only the block counts, however late the balance was read", () => {
+  const gone = out(300n, 1000);
+  expect(moneyNow(read(1000n, 900, T + 600_000), null, [gone])!.units).toBe(700n);
+  expect(moneyNow(null, { ...read(1000n, 4850), newest: 5000 }, [{ ...out(300n, 5010), onNode: true }])!.units).toBe(700n);
+  expect(moneyNow(null, { ...read(700n, 4870), newest: 5020 }, [{ ...out(300n, 5010), onNode: true }])!.units).toBe(700n);
+});
+
 it("a payment the node has already counted doesn't come off its figure a second time", () => {
   const settled = { ...out(80n, 105), onNode: true };
   expect(moneyNow(null, read(20n, 100), [settled])!.units).toBe(20n);
