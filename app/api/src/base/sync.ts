@@ -401,7 +401,17 @@ export async function runOneTick(
         // looked no further than that tip, however long it took.
         recordSyncAttempt(Date.now());
         const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
-        if (eventResult.upToDate) {
+        // A run that read several chunks and took over a minute, such as a first sync,
+        // leaves the minutes since it began unread. The loop runs again at once: that
+        // run has a chunk or two, so this can't go on and on.
+        const runAgain =
+            eventResult.upToDate &&
+            eventResult.chunksAttempted > 1 &&
+            Date.now() - started_at > DEFAULT_TICK_INTERVAL_MS;
+        // And a first sync isn't done before that run. Stamped now, with the time it
+        // began, the page would go from "reading for the first time" to "reconnecting".
+        const firstSyncNotDone = runAgain && getSyncCursor().lastSuccessAt === 0;
+        if (eventResult.upToDate && !firstSyncNotDone) {
             // Also when there was nothing to fetch. The block is there already:
             // Step 5 keeps the place of every chunk as it lands.
             recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, started_at);
@@ -428,6 +438,7 @@ export async function runOneTick(
             decode_errors_count: eventResult.decodeErrorsCount,
             event_chunks_attempted: eventResult.chunksAttempted + again.chunksAttempted,
             found_by_second_reading: again.found,
+            run_again: runAgain,
             errors,
         };
     } finally {
@@ -740,6 +751,7 @@ export function startBaseSyncLoop(opts: {
                         console.warn(`[base/sync]   ${e.context}: ${e.error}`);
                     }
                 }
+                if (result.run_again) tick();
             })
             .catch((err) => {
                 // Defensive — runOneTick already catches per-step errors and

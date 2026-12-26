@@ -39,7 +39,7 @@ vi.mock("./workerClient", () => ({
     },
 }));
 
-const { runOneTick, __resetTickFlagForTests } = await import("./sync");
+const { runOneTick, startBaseSyncLoop, stopBaseSyncLoop, __resetTickFlagForTests } = await import("./sync");
 const {
     upsertMemberBaseWallet,
     getContractState,
@@ -544,6 +544,34 @@ describe("runOneTick — Step 5 chunking", () => {
         }
         expect(getSyncCursor().lastSuccessAt).toBe(BEGAN);
         expect(getSyncCursor().lastAttemptAt).toBe(BEGAN + 11 * 60_000);
+    });
+
+    // Catches: a first sync called done while the minutes it took are unread; the
+    // page then says that the node is reconnecting.
+    it("a first sync that took minutes is done only after the run that follows at once", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const BEGAN = 1_700_000_500_000;
+        let tip = 41_872_000; // three chunks
+        vi.useFakeTimers({ toFake: ["Date"], now: BEGAN });
+        try {
+            fetchContractInfo.mockImplementation(async () => ({ ...okContractInfo, as_of_block_number: tip }));
+            fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+            fetchUsdcBalance.mockRejectedValue(new Error("not this test"));
+            const doneAtEachCall: number[] = [];
+            fetchSettledEvents.mockImplementation(async () => {
+                doneAtEachCall.push(getSyncCursor().lastSuccessAt);
+                vi.setSystemTime(Date.now() + 100_000);
+                tip += 500;
+                return okEventsResponse();
+            });
+            startBaseSyncLoop({ getNodeRole: asMember, intervalMs: 3_600_000 });
+            await vi.waitFor(() => expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0));
+            expect(doneAtEachCall).toEqual([0, 0, 0, 0]); // the fourth is the next run's
+            expect(getSyncCursor().lastSuccessAt).toBeGreaterThanOrEqual(BEGAN + 300_000);
+        } finally {
+            stopBaseSyncLoop();
+            vi.useRealTimers();
+        }
     });
 
     it("⚠ event sync failing while balances succeed does NOT look fresh", async () => {
