@@ -215,6 +215,23 @@ describe("runOneTick — failure isolation", () => {
         expect(cursor.lastSuccessAt).toBe(0);
     });
 
+    // Catches: a send let through by an old pause or fee, because the fee recipient, which
+    // no check needs, couldn't be read.
+    it("the fee and the pause are current while the fee recipient can't be read; the one known stays", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        fetchContractInfo.mockResolvedValue(okContractInfo);
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance());
+        await runOneTick(asMember);
+
+        __resetTickFlagForTests(); // a restart, so it asks for the recipient again
+        fetchFeeRecipient.mockRejectedValue(new Error("RPC blip"));
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, is_paused: true, current_fee_bps: 50 });
+        await runOneTick(asMember);
+        expect(fetchFeeRecipient).toHaveBeenCalledTimes(2);
+        expect(getContractState()).toMatchObject({ isPaused: true, currentFeeBps: 50, feeRecipientAddress: FEE_RECIPIENT });
+    });
+
     it("worker unconfigured: skipped cleanly without touching state", async () => {
         upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
         fetchContractInfo.mockResolvedValue({ ...okContractInfo, rpc_status: "unconfigured" });

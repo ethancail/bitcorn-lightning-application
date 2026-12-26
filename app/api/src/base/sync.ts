@@ -4,8 +4,8 @@
 //
 // Runs in the API container at ~60s cadence. Each tick:
 //   - Reads /base/contract-info (block number + governance state).
-//   - Resolves feeRecipient() via /base/contract-state and upserts
-//     base_contract_state_cache.
+//   - Resolves feeRecipient() via /base/contract-state, once an hour, and
+//     upserts base_contract_state_cache.
 //   - Polls /base/balance for every active wallet in member_base_wallet
 //     and upserts base_usdc_balance_cache.
 //   - Ingests SettlementRouter Settled events via the Worker's /base/events
@@ -44,6 +44,7 @@ import {
     BaseWorkerError,
 } from "./workerClient";
 import {
+    getContractState,
     getSyncCursor,
     getSyncPlace,
     keepPlaceFor,
@@ -126,6 +127,33 @@ function namedOnlyOnce(router: string): boolean {
     const namedBefore = otherRouter === router;
     otherRouter = isOther ? router : null;
     return isOther && !namedBefore;
+}
+
+// How long a fee recipient that was read is good for. It changes about never, no check
+// before a payment needs it, and one line on the treasury's fee panel shows it.
+const FEE_RECIPIENT_GOOD_MS = 60 * 60_000;
+// By performance.now(), and in memory: after a restart it is read again.
+let feeRecipientReadAt: number | null = null;
+
+/**
+ * This router's fee recipient: the stored one while it is good, and also when it can't be
+ * read again. The fee and the pause are stored in the same row, and the check before a
+ * payment does need those.
+ */
+async function currentFeeRecipient(router: string, errors: SyncTickResult["errors"]): Promise<string> {
+    const state = getContractState();
+    const stored = state?.settlementRouterAddress === router.toLowerCase() ? state.feeRecipientAddress : null;
+    const isGood = feeRecipientReadAt != null && performance.now() - feeRecipientReadAt < FEE_RECIPIENT_GOOD_MS;
+    if (stored != null && isGood) return stored;
+    try {
+        const read = await fetchFeeRecipient(router);
+        feeRecipientReadAt = performance.now();
+        return read;
+    } catch (err) {
+        if (stored == null) throw err;
+        errors.push({ context: "fee_recipient", error: err instanceof Error ? err.message : String(err) });
+        return stored;
+    }
 }
 
 // Module-scoped concurrency guard. Single-instance per process.
@@ -356,7 +384,7 @@ export async function runOneTick(
                 info.is_paused != null &&
                 info.as_of_block_number != null
             ) {
-                const feeRecipient = await fetchFeeRecipient(info.settlement_router_address);
+                const feeRecipient = await currentFeeRecipient(info.settlement_router_address, errors);
                 upsertContractState({
                     settlementRouterAddress: info.settlement_router_address,
                     currentFeeBps: info.current_fee_bps,
@@ -821,5 +849,6 @@ export function stopBaseSyncLoop(): void {
 export function __resetTickFlagForTests(): void {
     tickInProgress = false;
     otherRouter = null;
+    feeRecipientReadAt = null;
     forgetWhereWeStood();
 }
