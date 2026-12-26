@@ -788,7 +788,7 @@ test("one block of addresses can't empty a pot, however many connections it is c
 });
 
 // catches: a pot kept full by people who only ask, however they stuff the book; a place given back though its money can still be, or was, or may have been, spent;
-// and a stranger's wallet taken for a member's because someone once asked about it
+// a stranger's wallet taken for a member's because someone once asked about it; and a stranger's asks counted for an owner's day while the node leaves their own payments out
 test("a place nobody used comes back by itself once the sponsor's yes has ended, and only then", async (t) => {
   const own = await start(); // a book of its own
   t.after(() => own.stop());
@@ -832,13 +832,14 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   const [once, twice] = [walletAddress(starter()), walletAddress(starter())];
   for (const w of [once, twice]) await yes(w, "move", now() - 61, { gwei: 1 });
   // A member's wallet that used all of these nonces, and the record shows nothing that did. What ran can have been what we agreed to: none of them is free.
+  // Together they are just under the share of one member.
   const hidden = walletAddress(starter());
   const { recover: most } = LIMITS.withoutTicket.perMember.aDay;
   nonces.set(hidden.toLowerCase(), most);
   await yes(hidden, "move", now() + 120, { gwei: 1 });
   const again = (nonce: number, gwei = 1) => book.claim({ wallet: hidden.toLowerCase(), nonce, purpose: "recover", by: someone("recover"), gwei });
-  for (let i = 0; i < most; i++) await book.agreed((await again(i, i ? 1 : LIMITS.perOperation - (most - 1))).id, { hash: toHex(++next, { size: 32 }), block: toHex(START), until: now() - 61 });
-  await yes(twice, "recover", now() + 120, { gwei: 1 });
+  for (let i = 0; i < most; i++) await book.agreed((await again(i, i ? 1 : LIMITS.perOperation - most)).id, { hash: toHex(++next, { size: 32 }), block: toHex(START), until: now() - 61 });
+  await yes(twice, "recover", now() + 120, { gwei: 2 }); // with those, a little over one whole place
 
   // One wallet asked about 60 times, whose nonce then moved, and one in another pot, both there first. The pot is full behind them. Nobody asks again.
   for (const purpose of ["recover", "create"]) {
@@ -861,7 +862,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   const all = LIMITS.total.create / LIMITS.perOperation;
   assert.ok(paidFor === all - 1 || paidFor === all, String(paidFor));
   assert.deepEqual([await room("recover"), await room("create"), await room("move")], [LIMITS.total.recover / LIMITS.perOperation - 2, all - paidFor, 0]);
-  assert.equal((await again(most)).refused, "limit_wallet"); // and they count for that wallet's day, or its owner could hold the whole pot with them
+  assert.ok("id" in await again(most)); // but strangers asked for them, so the wallet's own day isn't used up: its owner still gets back in
   assert.deepEqual([await book.knows(once.toLowerCase()), await book.knows(twice.toLowerCase())], [false, true]);
   [began, head] = [1_800_000_000, START];
 });

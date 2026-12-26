@@ -142,7 +142,7 @@ export class Ledger extends DurableObject {
   /**
    * Without a ticket: is there room for this place in its wallet's own day, or in the one all of its member's wallets share?
    * Counted are operations that ran, and those we handed on that may still run. Only a wallet's own key can sign either. An ask alone never
-   * counts, not even one at a nonce that has been used since: what ran there can be something else, and until the network's record is read nobody knows.
+   * counts, not even one at a nonce that has been used since: what ran there can be something else, and as long as the network's record doesn't show it nobody knows.
    */
   private hasRoom(purpose: "recover" | "out", wallet: string, id: number): boolean {
     const used = (whose: string) => this.number(`COUNT(*) AS n FROM claim c WHERE purpose = ?1 AND gwei > 0 AND id <> ?3 AND ${whose}
@@ -304,10 +304,10 @@ export class Ledger extends DurableObject {
     for (const [i, { id }] of places.entries()) {
       const s = seen[i];
       if (s === null) this.lookAt(id, now + RETRY_SECONDS);
-      // It may have been ours, so the place stays, and counts for the wallet's own day like one that ran: a wallet's owner can move its nonce by hand, and
-      // could hold a whole pot that way. All of it is searched again.
+      // It may have been ours, so the place stays, and all of it is searched again. It doesn't count for the wallet's own day: a stranger can have asked for it. What
+      // keeps a wallet's owner, who can move its nonce by hand, from holding a whole pot that way is the share (claim).
       else if (s === "hidden") {
-        sql.exec("UPDATE claim SET searched = 0, ran = 1 WHERE id = ?", id);
+        sql.exec("UPDATE claim SET searched = 0 WHERE id = ?", id);
         this.lookAt(id, now + RETRY_SECONDS);
       } else if (s !== "nothing" && "from" in s) {
         sql.exec("UPDATE claim SET searched = ? WHERE id = ?", s.from, id);
