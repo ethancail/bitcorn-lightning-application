@@ -522,6 +522,29 @@ describe("runOneTick — Step 5 chunking", () => {
         expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0);
     });
 
+    // Catches: a payment called unsent too early. One made while a long run was
+    // reading isn't in the history yet, so the success time may not pass the
+    // moment the run read its tip.
+    it("a long run is stamped with the time it began, not the time it ended", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const BEGAN = 1_700_000_500_000;
+        vi.useFakeTimers({ toFake: ["Date"], now: BEGAN });
+        try {
+            fetchContractInfo.mockResolvedValue(okContractInfo);
+            fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+            fetchUsdcBalance.mockResolvedValue(okBalance());
+            fetchSettledEvents.mockImplementation(async () => {
+                vi.setSystemTime(BEGAN + 11 * 60_000);
+                return okEventsResponse();
+            });
+            await runOneTick(asMember);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(getSyncCursor().lastSuccessAt).toBe(BEGAN);
+        expect(getSyncCursor().lastAttemptAt).toBe(BEGAN + 11 * 60_000);
+    });
+
     it("⚠ event sync failing while balances succeed does NOT look fresh", async () => {
         // THE CASE MIGRATION 053 EXISTS FOR, and the one the old `chainTip !=
         // null` condition got wrong.

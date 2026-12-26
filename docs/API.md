@@ -244,7 +244,7 @@ The Stablecoin page's surface of the BASE/USDC rail, on member nodes and on the 
 
 ### How far the settlement history has been read
 
-`GET /api/stablecoin/sync-cursor` and `freshness` in `/api/admin/rail/fee-revenue`. `last_synced_block_number` moves with every part read (10,000 blocks), and a restart goes on from there. `last_success_at` moves only when a run read everything up to 64 blocks below the newest block it saw when it began; a run that failed partway leaves it alone. So `never_synced` with a block above 0 is a first sync that is part finished: the settlements served so far are only a part of the history.
+`GET /api/stablecoin/sync-cursor` and `freshness` in `/api/admin/rail/fee-revenue`. `last_synced_block_number` moves with every part read (10,000 blocks), and a restart goes on from there. `last_success_at` moves only when a run read everything up to 64 blocks below the newest block it saw when it began, and it is the time that run **began**: later payments may be missing, however long the run took. A run that failed partway leaves it alone. `last_attempt_at` is when the last run ended, good or not. So `never_synced` with a block above 0 is a first sync that is part finished: the settlements served so far are only a part of the history.
 
 ## Treasury Endpoints
 
@@ -601,7 +601,7 @@ back to the configured Loop servers; on the fallback branch the final hop
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/admin/rail/fee-revenue` | Fees the router charged, in USDC, from this node's own copy of the settlements (`stablecoin/feeRevenue.ts`): `{ all_time, last_24h, freshness, basis: "delivered", fee_recipient_address, currency, decimals }`. Each total is `{ fee_units_raw, fee_human, gross_units_raw, gross_human, settlement_count }`. `last_24h` adds `from_at`: it counts what this node saw in the 24 hours before its last good sync. The totals mean nothing without `freshness`: under `never_synced` they are not zeros (§ How far the settlement history has been read) |
+| GET | `/api/admin/rail/fee-revenue` | Fees the router charged, in USDC, from this node's own copy of the settlements (`stablecoin/feeRevenue.ts`): `{ all_time, last_24h, freshness, basis: "delivered", fee_recipient_address, currency, decimals }`. Each total is `{ fee_units_raw, fee_human, gross_units_raw, gross_human, settlement_count }`. `last_24h` adds `from_at`: it counts what this node saw from 24 hours before its last good sync began. The totals mean nothing without `freshness`: under `never_synced` they are not zeros (§ How far the settlement history has been read) |
 
 **Member liquidity (treasury-side) — removed 2026-10-13**
 

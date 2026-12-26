@@ -339,13 +339,15 @@ export async function runOneTick(
         // member's settlement history was frozen — the failure looked healthier
         // than a misconfiguration. Freshness now means "the settlement stream is
         // current", which is what the banner actually claims.
-        const cursorNow = Date.now();
-        recordSyncAttempt(cursorNow);
+        //
+        // It is the time this tick BEGAN, before the tip was read: the tick has
+        // looked no further than that tip, however long it took.
+        recordSyncAttempt(Date.now());
         const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
         if (eventResult.upToDate) {
             // Also when there was nothing to fetch. The block is there already:
             // Step 5 keeps the place of every chunk as it lands.
-            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, cursorNow);
+            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, started_at);
         }
         // Short of the whole range, last_success_at stays as it is, so staleness
         // grows and the banner tells the truth about the stream being stuck.

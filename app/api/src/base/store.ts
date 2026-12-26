@@ -127,8 +127,14 @@ export function recordSyncProgress(blockNumber: number, database: Db = defaultDb
 }
 
 /**
- * Record that the Settled stream is provably current as of `at`, with the
- * high-water mark at `blockNumber`.
+ * Record that the Settled stream was read whole by a run that BEGAN at `beganAt`,
+ * with the high-water mark at `blockNumber`.
+ *
+ * The start, not the end: the run reads up to a tip it was given at its start, so
+ * it knows nothing of what came later, and a first sync takes minutes. Stamped at
+ * its end, the time vouched for payments the run never looked at, and one of them
+ * could be called unsent and paid again. When the tick ended is last_attempt_at,
+ * which is recordSyncAttempt's alone.
  *
  * Callers must only reach this when the event sync drained the whole range up
  * to (tip − confirmation depth), or was there already, with no chunk errors.
@@ -138,7 +144,7 @@ export function recordSyncProgress(blockNumber: number, database: Db = defaultDb
  */
 export function recordSyncSuccess(
     blockNumber: number,
-    at: number,
+    beganAt: number,
     database: Db = defaultDb,
 ): void {
     database
@@ -146,11 +152,10 @@ export function recordSyncSuccess(
             `UPDATE base_sync_cursor
              SET last_synced_block_number = ?,
                  last_success_at = ?,
-                 last_attempt_at = ?,
                  last_synced_at  = ?
              WHERE id = 1`,
         )
-        .run(blockNumber, at, at, at);
+        .run(blockNumber, beganAt, beganAt);
 }
 
 // -----------------------------------------------------------------------

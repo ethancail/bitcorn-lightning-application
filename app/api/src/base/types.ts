@@ -22,8 +22,9 @@ export interface BaseSyncCursorRow {
     /** Last tick that RAN (migration 053). Diagnostic; drives no UI. */
     lastAttemptAt: number;
     /**
-     * Last tick that proved the Settled stream current (migration 053). This is
-     * the staleness signal. 0 = never — the seeded sentinel, rendered as
+     * When the last tick that read the whole Settled stream BEGAN (migration
+     * 053): it looked no further than the tip it read then. This is the
+     * staleness signal. 0 = never — the seeded sentinel, rendered as
      * `never_synced` rather than as an absurd age.
      */
     lastSuccessAt: number;

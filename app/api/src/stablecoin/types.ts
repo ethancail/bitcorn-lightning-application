@@ -125,7 +125,7 @@ export interface SyncCursorResponse {
      * SUCCESS timestamp, which is what it always claimed to mean.
      */
     last_synced_at: number;
-    /** Last tick that proved the Settled stream current (migration 053). */
+    /** When the last tick that read the whole Settled stream began (migration 053). */
     last_success_at: number;
     /**
      * Last tick that RAN. Diagnostic — deliberately NOT what the staleness
@@ -202,7 +202,7 @@ export interface RailFeeTotals {
 }
 
 export interface RailFeeWindowTotals extends RailFeeTotals {
-    /** Where the window starts, in ms: 24 hours before the last successful sync.
+    /** Where the window starts, in ms: 24 hours before the last successful sync began.
      *  It counts what this node indexed since then. */
     from_at: number;
     /** The oldest block counted (to_block when nothing was) and the last synced
