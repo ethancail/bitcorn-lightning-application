@@ -66,8 +66,8 @@ const USDC_DECIMALS = 6;
  * block in 2 s; Base now makes five a second (its Denim upgrade, 2026), and the
  * "24h" figure covered 2.4 hours. Never turn blocks into time here.
  *
- * What is timed is when THIS NODE INDEXED a settlement: about a minute after it
- * happened while the loop runs. /base/events returns no block time (see the note
+ * What is timed is when THIS NODE INDEXED a settlement: a minute after it
+ * happened while somebody looks, up to 11 while nobody does. /base/events returns no block time (see the note
  * in base/sync.ts on settled_at). So after the node was off, or on a first sync,
  * what it catches up on counts as new for a day: the figure can say too much
  * then, never too little. That is why the panel says "seen by this node since".

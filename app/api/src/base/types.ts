@@ -171,6 +171,12 @@ export interface SyncTickResult {
     event_chunks_attempted: number; // number of /base/events calls in this tick, both readings
     /** The run's time was up before everything was read, and nothing failed: the loop starts the next one at once. */
     run_again?: boolean;
+    /**
+     * Something is half done, so the next run comes in a minute, also while nobody looks: the
+     * Worker named another router for the first time, a stored settlement wasn't found and is
+     * asked for again, or there is more to read. Never for a run that got nowhere.
+     */
+    soon?: boolean;
     /** Settlements the first reading had missed and the second one found. */
     found_by_second_reading: number;
     /** `refused`: the Worker answered 401 or 403. */

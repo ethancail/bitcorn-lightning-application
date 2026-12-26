@@ -55,7 +55,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/stablecoin/nonceStore.ts` | SQLite helpers for `siwe_challenge_nonce` (single-use challenge nonces) |
 | `src/stablecoin/staleness.ts` | Rail-specific staleness thresholds for the UI banner |
 | `src/stablecoin/sanctions.ts` | OFAC's sanctions list: the 6-hourly read, the last good copy, and the check behind `/api/stablecoin/screen` and the wallet challenge |
-| `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, each block read twice (`docs/API.md` § How far the settlement history has been read), balance + governance-state caching (spec §7) |
+| `src/base/sync.ts` | BASE sync loop (every 10 minutes, once a minute while somebody looks): `Settled`-event ingestion via Worker, each block read twice (`docs/API.md` § How far the settlement history has been read), balance + governance-state caching (spec §7) |
 | `src/base/store.ts` | SQLite helpers for the BASE sync subsystem (cursor, events, caches) |
 | `src/base/workerClient.ts` | Typed client for the Worker's `/base/*` endpoints |
 | `src/base/staleness.ts` | Pure staleness-signal derivation from sync-loop timestamps |
