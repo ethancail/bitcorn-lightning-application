@@ -175,13 +175,20 @@ export function getSyncPlace(database: Db = defaultDb): SyncPlace {
 }
 
 /**
+ * How far below a place the newest block may be, for the place to be this chain's all
+ * the same: Base's provider can be behind, by minutes or an hour. 5½ hours at five blocks
+ * a second; Base's two networks were 1.3 million blocks apart on 2026-12-26.
+ */
+const PROVIDER_BEHIND = 100_000;
+
+/**
  * Make the place this network's and this router's. With another of either, both
  * readings start anew at the router's first block, and the sync counts as never
  * finished: how far another chain was read says nothing about this one. Returns
  * whether a place was given up. The rows stay, whatever chain they are from.
  *
  * A place from before migration 095 doesn't say its network. It is kept when it
- * can be this chain's: not past the newest block, and not from before the router.
+ * can be this chain's: not far past the newest block, and not from before the router.
  * If it is another network's after all, the second reading closes the gap.
  */
 export function keepPlaceFor(
@@ -195,7 +202,7 @@ export function keepPlaceFor(
     const canBeOurs =
         place.chainId == null &&
         (place.routerAddress == null || place.routerAddress === router) &&
-        place.readTo <= chain.tip &&
+        place.readTo <= chain.tip + PROVIDER_BEHIND &&
         place.readTo >= (chain.deployBlock ?? 0) - 1;
     database
         .prepare(

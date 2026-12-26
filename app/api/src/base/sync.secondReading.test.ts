@@ -261,6 +261,17 @@ it("the first start after the update: the place is kept, and the history is read
     expect(getSyncPlace().completeTo).toBeGreaterThan(chain.tip - 20_000);
 });
 
+// Catches: a node's whole history read anew after the update, by every node at once,
+// because Base's provider was a few minutes behind at that moment.
+it("the first start after the update keeps the place when Base's provider is a little behind it", async () => {
+    upsertContractState({ settlementRouterAddress: ROUTER, currentFeeBps: 25, isPaused: false, feeRecipientAddress: ROUTER, asOfBlockNumber: chain.tip, asOfAt: Date.now() });
+    memDb.prepare("UPDATE base_sync_cursor SET last_synced_block_number = ?, last_success_at = 77, last_synced_at = 77").run(chain.tip + 600);
+    updated();
+    await minutes(1);
+    expect(getSyncPlace().readTo).toBe(1_050_600);
+    expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0);
+});
+
 it("a place from another network, kept by the version before, is given up when it can't be this chain's", async () => {
     memDb.exec("UPDATE base_sync_cursor SET last_synced_block_number = 9000000, last_success_at = 77, last_synced_at = 77");
     chain.logs = [payment(1, 1_010_000, 4)];
