@@ -101,7 +101,7 @@ export default function AlertsTab() {
               <option key={k} value={k}>{label}</option>
             ))}
           </select>
-          <button onClick={load} disabled={loading} style={{ fontSize: "0.75rem" }}>
+          <button className="btn btn-outline btn-sm" onClick={load} disabled={loading}>
             {loading ? "…" : "Refresh"}
           </button>
         </div>

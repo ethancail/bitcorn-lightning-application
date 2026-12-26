@@ -34,11 +34,8 @@ export const REGISTRY_PREFIX = "https://registry.npmjs.org/";
 // app/web/runtime is serve's manifest for the web image's runtime stage.
 export const PACKAGE_DIRS = [".", "app/api", "app/web", "cloudflare-worker", "app/web/runtime", "wallet"];
 
-// Tracked package.json files that are not packages, each with its reason.
-export const EXCLUDED_MANIFESTS = {
-  "app/web/.vite/deps/package.json":
-    'Vite dependency-cache stub, {"type":"module"}. It declares no dependencies and has no lock.',
-};
+// Tracked package.json files that are not packages, as { path: reason }. None today.
+export const EXCLUDED_MANIFESTS = {};
 
 export const DIRECT_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"];
 const KINDS = new Set(["overrule", "security-fix", "new-dependency"]);
@@ -200,6 +197,11 @@ export async function checkLocks({
       if (key === "") continue;
       perDir[dir].checked++;
       work.push({ dir, lockPath, key, meta: meta || {}, name: nameOfEntry(key, meta), version: meta?.version });
+    }
+    // Without this, a lock read as empty passes with nothing looked at. A package
+    // that names no dependency really has an empty lock.
+    if (perDir[dir].checked === 0 && directNames(manifests[dir]).size > 0) {
+      fail(dir, 4, `${lockPath}: 0 entries checked, but ${manifestPathOf(dir)} names dependencies. Write it with npm run lock:refresh -- ${dir}.`);
     }
   }
 

@@ -37,7 +37,7 @@ const STATUS = {
     provider: "coinbase", cap_warning: null,
   },
   entitlement: { entitled: true, scope: "full", expires_at: 1 },
-  credentials: null, kraken_credentials: null, balance_snapshot: null, funds: null,
+  credentials: { key_name: "k", connected_at: 1, last_verified_at: 1 }, kraken_credentials: null, balance_snapshot: null, funds: null,
   in_flight: [], recent: [], missed: null, missed_error: null,
 } as unknown as AutoBuyStatus;
 
@@ -93,6 +93,15 @@ describe("the next-buy line (copy follow-up item 4)", () => {
 
   it("before the model loads: no line", async () => {
     expect(await render(null)).toBeNull();
+  });
+});
+
+// Catches: an amount promised for a buy that can't happen, because the chosen
+// exchange has no key (4622eaa3f4). The first test above is the permit case.
+describe("the next-buy line before the chosen exchange has a key", () => {
+  it("Kraken chosen with only a Coinbase key: no amount", async () => {
+    const kraken = { ...STATUS, config: { ...STATUS.config, provider: "kraken" } } as unknown as AutoBuyStatus;
+    expect(await render(model({}), kraken)).toBe("Next buy: none until you connect Kraken.");
   });
 });
 

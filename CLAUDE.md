@@ -206,6 +206,7 @@ Things that cost hours to find. Read before debugging in that area.
 
 - **Raw HTTP server, not Express:** `src/index.ts` uses `http.createServer` with an if/else chain. More specific routes (`/api/contacts/sync-peers`) must come before general ones (`/api/contacts`). CORS must list every method used (PATCH/DELETE).
 - **`lnd_node_info` is local-only:** It's a singleton storing the local node. For remote peer aliases, use `getNode` from ln-service (gossip graph).
+- **`sync-peers` never renames a contact:** it adds a contact only for a peer it doesn't have yet, named with the peer's alias at that moment. A later alias change doesn't reach `contacts.name`, by design; the treasury keeps current public aliases in `peer_public_alias`.
 - **Formatting helpers need null guards:** `fmtSats`, `truncPubkey`, `resolveContactName` receive data from API/SQLite that may be undefined. Crashed historically on `pubkey.slice()` without a guard. Always handle falsy inputs. Reuse existing helpers — don't duplicate truncation logic.
 - **Sync loop must DELETE stale rows, not just upsert:** `persistChannels()` and `persistPeers()` previously used `INSERT OR REPLACE` only — closed channels stayed `active=1` forever. Now they `DELETE WHERE channel_id NOT IN (current IDs)` after upserting.
 - **Umbrel DB requires sudo:** `data/db/` is owned by root. All `sqlite3` commands need `sudo`. Without it, `ls` shows an empty directory.

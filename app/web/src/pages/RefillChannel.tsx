@@ -388,8 +388,16 @@ export default function RefillChannel() {
       setError(minR == null ? "Top Up limits are unavailable — try again shortly" : `Minimum top up is ${minR.toLocaleString()} sats`);
       return;
     }
-    if (maxRefill != null && amount > maxRefill) {
-      setError("Amount exceeds available on-chain balance");
+    // available_now_sats is the least of three limits, so the refusal names the
+    // one this amount passes. The room to receive is overCapacity's line, which
+    // disables the button.
+    if (limits && availableNow != null && amount > availableNow) {
+      const { max_sats, daily_remaining_sats } = limits.loop_in;
+      setError(
+        amount > max_sats ? `Maximum top up is ${max_sats.toLocaleString()} sats`
+          : amount > daily_remaining_sats ? `The daily limit allows ${daily_remaining_sats.toLocaleString()} sats more right now. It frees up over the next 24 hours.`
+          : "Amount exceeds available on-chain balance",
+      );
       return;
     }
     setStage("quoting");
@@ -477,7 +485,13 @@ export default function RefillChannel() {
 
   // ─── Insufficient on-chain helper ─────────────────────────────────────
   // The same rule's floor: below it, not even the minimum top-up fits.
-  const insufficientOnchain = availableNow != null && minR != null && availableNow < minR;
+  const nothingFits = availableNow != null && minR != null && availableNow < minR;
+  // available_now_sats is under the daily limit too. When the wallet covers the
+  // floor, only the daily limit is short, and a deposit wouldn't help.
+  const dailyLimitShort =
+    nothingFits && limits != null && limits.loop_in.daily_remaining_sats < minR! &&
+    onchainBalance != null && onchainFloor != null && onchainBalance >= onchainFloor;
+  const insufficientOnchain = nothingFits && !dailyLimitShort;
   // R41(1): the hub channel is down, so the server can't land a top-up in it.
   const connectionDown = hubActive === false;
 
@@ -570,7 +584,7 @@ export default function RefillChannel() {
                     fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6,
                     fontStyle: "italic",
                   }}>
-                    Bitcorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
+                    BitCorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
                   </p>
                 )}
               </div>
@@ -643,10 +657,23 @@ export default function RefillChannel() {
               </div>
             )}
 
+            {dailyLimitShort && (
+              <div className="alert warning" style={{ marginBottom: 0 }}>
+                <span className="alert-icon">!</span>
+                <div className="alert-body">
+                  <div className="alert-msg">
+                    You've topped up as much as the daily limit allows. It frees up over the next 24 hours.
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Drive-mode P3 (R11(6)): Top Up's two option cards. A card only
                 pre-fills the amount below; the quote and its confirmation are
-                unchanged. None while the connection is down (R41(1)). */}
-            {!connectionDown && options && (
+                unchanged. None while the connection is down (R41(1)), nor while
+                only the daily limit is short: the server's cards then ask for a
+                deposit. */}
+            {!connectionDown && !dailyLimitShort && options && (
               <OptionCards
                 options={options}
                 usd={rateInfo?.state === "none" ? null : usdRate}
@@ -661,7 +688,7 @@ export default function RefillChannel() {
                 after-line — only P2's connection-down sentence. */}
             {connectionDown && (
               <div data-testid="topup-connection-down" style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 4 }}>
-                Your connection to Bitcorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
+                Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
             )}
 
@@ -687,7 +714,8 @@ export default function RefillChannel() {
                       : `${(preset / 1_000).toFixed(0)}k`}
                   </button>
                 ))}
-                {maxRefill != null && maxRefill > 0 && (
+                {/* As "Most you can add": under the minimum there is no most. */}
+                {maxRefill != null && minR != null && maxRefill >= minR && (
                   <button
                     className={`btn ${amount === maxRefill ? "btn-primary" : "btn-outline"}`}
                     style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto", fontWeight: 600 }}
@@ -753,7 +781,9 @@ export default function RefillChannel() {
 
             {overCapacity && (
               <div className="alert warning" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
-                That's more than your connection can take right now. Try a smaller amount.
+                {minR != null && channelRemote! < minR
+                  ? `Your connection has room for ${channelRemote!.toLocaleString()} sats right now. The least you can top up is ${minR.toLocaleString()} sats.`
+                  : "That's more than your connection can take right now. Try a smaller amount."}
               </div>
             )}
             </>)}
@@ -774,7 +804,7 @@ export default function RefillChannel() {
               className="btn btn-primary"
               style={{ width: "100%" }}
               onClick={handleGetQuote}
-              disabled={stage === "quoting" || connectionDown || insufficientOnchain || minR == null || amount < minR}
+              disabled={stage === "quoting" || connectionDown || nothingFits || overCapacity || minR == null || amount < minR}
             >
               {stage === "quoting" ? "Getting quote..." : "Get Quote"}
             </button>

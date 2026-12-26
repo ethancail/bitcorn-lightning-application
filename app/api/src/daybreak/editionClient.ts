@@ -7,11 +7,9 @@
 //
 // ─── IT KEEPS THE REASON (ruled 2026-09-24) ─────────────────────────────
 //
-// Discriminated like autoBuy/valuationClient.ts (which is another arc's and is
-// neither imported nor edited here), with the one difference the ruling names:
-// valuationClient folds every non-401/403 failure into `upstream_error`, which
-// drops the Worker's own 503 reason. Here a Worker 503 carrying a reason code is
-// its own outcome, and the code travels to the member. And it is not the
+// Each failure is its own outcome. A Worker 503 carrying a reason code is one of
+// them, and the code travels to the member, not folded into `upstream_error`
+// with every other non-401/403 failure. And it is not the
 // /api/commodity-prices pattern, which collapses every non-OK into one 502.
 //
 //   auth_missing        Worker 401 `missing` — this node holds no token.

@@ -20,7 +20,7 @@
 //
 // SLOT 1 IS TODAY'S HARNESS (D6). Its command lines are byte-identical to the
 // scripts at 523e6ab, except dev:loopserver (D13: the bridge network, bound to
-// 127.0.0.1) and dev:kill (H11: no loopserver port, the loopd REST ports added,
+// 127.0.0.1; and it starts an existing container) and dev:kill (H11: no loopserver port, the loopd REST ports added,
 // a --print mode; H15: listening sockets only) and the API lines, which carry
 // API_LISTEN_HOST=127.0.0.1 (dev-safety R2, superseding D15 for that one
 // value). Slot 1 injects nothing else: today's .env.dev.<role> files stay
@@ -69,7 +69,7 @@
 // H7 to H12, H14 (the lock) and H15 (dev:kill, listeners only). The heavy lock:
 // decisions/2026-11-18-workflow-app-heavy-lock-and-rulings-… (H1–H7) and
 // specs/2026-11-18-heavy-lock-spec.md, as amended by Ethan's A1–A4.
-// Tests: scripts/harness-slot.test.mjs and scripts/harness-slot-heavy.test.mjs,
+// Tests: scripts/harness-slot.test.mjs,
 // run by hand under the Node pinned in .nvmrc (24).
 
 import { spawn, spawnSync } from "node:child_process";
@@ -285,14 +285,18 @@ function loopdCommand(slot, roleIndex, ctx) {
 // CONTAINER's ports. ZMQ: rawblock is 28334 and rawtx 28335 inside the
 // container (28335 and 29336 on the host), so the host numbers must not be
 // carried over. The status port (1100) is not mapped.
+//
+// An existing container is started, never removed: its Postgres holds the swap
+// history. It keeps the settings it was created with, so a change to the
+// `docker run` line below reaches only a container created after it.
 function loopserverCommand(slot, ctx) {
   const network = ctx.network();
   const name = loopserverContainer(slot);
   const port = slotPorts(slot).loopserver;
   const n = `polar-n${network.id}-`;
   return [
-    `docker rm -f ${name} 2>/dev/null;`,
-    `docker run -d --name ${name}`,
+    `if docker container inspect ${name} >/dev/null 2>&1; then docker start ${name};`,
+    `else docker run -d --name ${name}`,
     `--network polar-network-${network.id}_default`,
     `-p 127.0.0.1:${port}:11009`,
     `-v ${lndVolume(ctx.home, network.id, "External-Peer-1")}:/lnd:ro`,
@@ -302,7 +306,7 @@ function loopserverCommand(slot, ctx) {
     `--bitcoin.host=${n}backend1:18443`,
     "--bitcoin.user=polaruser --bitcoin.password=polarpass",
     `--bitcoin.zmqpubrawblock=tcp://${n}backend1:28334`,
-    `--bitcoin.zmqpubrawtx=tcp://${n}backend1:28335`,
+    `--bitcoin.zmqpubrawtx=tcp://${n}backend1:28335; fi`,
     `&& echo 'loopserver started on 127.0.0.1:${port} — check \`docker logs ${name}\` (persists on crash)'`,
   ].join(" ");
 }
@@ -1829,18 +1833,23 @@ export const admission = (ctx) => ({
 });
 
 // F2, the lock order: null, or the refusal when the caller's holder
-// (HARNESS_HOLDER) holds a slot lock whose heavy is not live (slotHeavyLive), or
-// holds setup.lock: a heavy wait from it would wait on heavy while holding a
-// slot, or setup (heavy, then setup, then the slot).
+// (HARNESS_HOLDER) holds a slot lock whose heavy is not live, or holds
+// setup.lock: a heavy wait from it would wait on heavy while holding a slot, or
+// setup (heavy, then setup, then the slot).
 function orderRefusal(slotHome, ctx, env) {
   const holder = env.HARNESS_HOLDER;
+  return setupOrderRefusal(slotHome, holder, "heavy") ??
+    staleSlotOrderRefusal(slotHome, ctx.home, holder, "heavy", "HARNESS_HOLDER ");
+}
+
+// The slot half of that order, for `lock acquire --slot` too: null, or the
+// refusal when `holder` holds a slot lock whose heavy is not live (slotHeavyLive).
+function staleSlotOrderRefusal(slotHome, heavyHomeDir, holder, what, who = "") {
   if (typeof holder !== "string" || holder === "") return null;
-  const setup = setupOrderRefusal(slotHome, holder, "heavy");
-  if (setup) return setup;
   const stale = heldSlots(slotHome).map((slot) => ({ slot, lock: readLock(slotHome, slot) }))
-    .filter(({ lock }) => lock !== null && !lock.unreadable && lock.holder === holder && !slotHeavyLive(ctx.home, lock.heavy));
+    .filter(({ lock }) => lock !== null && !lock.unreadable && lock.holder === holder && !slotHeavyLive(heavyHomeDir, lock.heavy));
   if (stale.length === 0) return null;
-  return `heavy refused: HARNESS_HOLDER ${JSON.stringify(holder)} holds ` +
+  return `${what} refused: ${who}${JSON.stringify(holder)} holds ` +
     `${stale.map(({ slot, lock }) => `${lockName(slot)} (${heavyRecordText(lock.heavy)}, not live)`).join(", ")}, ` +
     "and waiting on heavy while holding a slot breaks the lock order (heavy first, then the slot); release the slot " +
     `(lock release ${lockFlag(stale[0].slot)} --holder ${holder}) and take it again, which takes heavy first`;
@@ -2528,8 +2537,10 @@ async function lockCli(args, env, { home, out, err }) {
     out("heavy: already held by this job (HARNESS_HEAVY_JOB), so not taken again; the slot's release leaves it");
     return 0;
   }
-  // Setup's holder, outside a heavy job, would take heavy after setup: refused at once, before any heavy wait.
-  const order = setupOrderRefusal(home, opts.holder, lockName(target));
+  // Setup's holder, outside a heavy job, would take heavy after setup, and the holder of a slot whose heavy
+  // is gone would take it after that slot: refused at once, before any heavy wait.
+  const order = setupOrderRefusal(home, opts.holder, lockName(target)) ??
+    staleSlotOrderRefusal(home, heavyHome(env), opts.holder, lockName(target));
   if (order) throw new Error(order);
   const ctx = heavyContext(env);
   for (const note of ctx.notes) err(`harness-slot lock: ${note}`);

@@ -6,11 +6,12 @@ import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
 import ProviderChoice from "./ProviderChoice";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
+import { executeNowOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, membershipInactiveBody, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
@@ -402,6 +403,9 @@ function MissedBuysBlock({
 }
 
 export default function StrategyTab({ status, onRefresh, model = null }: Props) {
+  // Execute Now's runs. The purchase table is keyed on it, so it opens again on
+  // its first page, unfiltered, where the new run is.
+  const [ranNow, setRanNow] = useState(0);
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -410,10 +414,11 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
     );
   }
   const cfg = status.config;
+  const nextBuy = nextBuyLine(model, status.entitlement, missingKeyFor(status));
 
   return (
     <div>
-      <MasterControl status={status} onRefresh={onRefresh} />
+      <MasterControl status={status} onRefresh={onRefresh} onRan={() => setRanNow((n) => n + 1)} />
 
       {/* Unclaimed passed-over intervals — OR the fact that we could not find
           out. The second disjunct is the whole point: `missed` is null when
@@ -436,13 +441,13 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
 
       {/* powerlaw-dca: the next-buy line, worded from the served model
           (Ethan's ruling, copy follow-up item 4). DRAFT copy (R25). */}
-      {nextBuyLine(model, status?.entitlement) && (
-        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuyLine(model, status?.entitlement)}</p>
+      {nextBuy && (
+        <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuy}</p>
       )}
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
-      <HistoryTable sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
+      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -566,16 +571,16 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
           Each buy is your base amount times the tier for today's price; the tiers are fixed and listed on the Valuation Chart tab.
         </div>
 
-        <button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Strategy"}</button>
+        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save Strategy"}</button>
       </div>
     </div>
   );
 }
 
-function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown> }) {
+function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown>; onRan: () => void }) {
   const cfg = status.config;
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+  const [toast, setToast] = useState<ExecuteNowOutcome | null>(null);
 
   if (!cfg) return null;
   const enabled = cfg.enabled;
@@ -597,7 +602,15 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
   const doExecuteNow = async () => {
     if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
-    try { await api.executeAutoBuyNow(); setToast({ kind: "success", message: "Tick executed. Check history." }); await onRefresh(); }
+    try {
+      // Read on both sides, not from the page's poll: that can be 30 s old, and
+      // a buy it hasn't seen would be taken for this one.
+      const before = await api.getAutoBuyStatus().catch(() => null);
+      await api.executeAutoBuyNow();
+      onRan();
+      setToast(executeNowOutcome(before, await api.getAutoBuyStatus().catch(() => null)));
+      await onRefresh();
+    }
     catch (err) { setToast({ kind: "error", message: executeNowErrorText(err) }); }
     finally { setBusy(false); }
   };
@@ -633,18 +646,18 @@ function MasterControl({ status, onRefresh }: { status: AutoBuyStatus; onRefresh
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
-                <button onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
+                <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
+                <button className="btn btn-outline" onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : (
-              <button onClick={doEnable} disabled={busy || !canEnable} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
+              <button className="btn btn-primary" onClick={doEnable} disabled={busy || !canEnable} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
                 {busy ? "…" : "Enable"}
               </button>
             )}
           </div>
         </div>
         {toast && (
-          <div className={`alert ${toast.kind === "success" ? "healthy" : "critical"}`} style={{ margin: "0 16px 16px" }}>
+          <div className={`alert ${toast.kind === "success" ? "healthy" : toast.kind === "skipped" ? "warning" : "critical"}`} style={{ margin: "0 16px 16px" }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}

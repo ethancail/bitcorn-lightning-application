@@ -124,6 +124,13 @@ test("T5: anti-vacuity, N old entries are green and the count checked equals N",
   assert.equal(r.perDir.fx.checked, N);
 });
 
+test("T5b: nothing checked is red when the package names a dependency, green when it names none", async () => {
+  const r = await run({ lock: lockOf({}), manifest: { name: "fixture", dependencies: { p: "1.0.0" } } });
+  assert.deepEqual(rules(r), [4]);
+  assert.match(r.failures[0].msg, /0 entries checked/);
+  assert.deepEqual((await run({ lock: lockOf({}) })).failures, []);
+});
+
 test("T6: a package directory with a package.json and no lock is red", async () => {
   const r = await run({ lock: null });
   assert.deepEqual(rules(r), [4]);

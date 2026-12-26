@@ -224,7 +224,7 @@ Three layers:
 
 **A payment from a contract wallet, for the one who is paid:** it is in their list like any other, "Received from" the payer's wallet address, with the same amount and fee, because the `Settled` event names that wallet and not who put the transaction on the network. Only on BaseScan does it look different: the transaction is from Coinbase's sender to the EntryPoint contract, and the payment is under its token transfers. One transaction can hold other people's operations too. A *send* (straight to an address, no fee) is no settlement: the one who is paid sees it in their balance only, as with any USDC transfer.
 
-**Deployment status: pre-mainnet.** The rail currently runs against Base Sepolia (testnet). SettlementRouter v1 is deployed and smoke-tested there; v2 (blast-radius caps) lives on a feature branch of `bitcorn-stablecoin-rail`, rehearsal-deployed on Sepolia — not merged to main and not on mainnet. Mainnet is gated on third-party audit + regulatory memos, plus repointing the testnet-pinned chain configuration (API `readChainId()`, frontend `VITE_BASE_CHAIN_ID`, Worker secrets).
+**Deployment status: live on Base mainnet** (chain 8453), with SettlementRouter v2 (blast-radius caps), deployed 2026-08-07. Every node gets the chain from `bitcorn-lightning-node/docker-compose.yml` (`BASE_CHAIN_ID`), and release builds of the web app need `VITE_BASE_CHAIN_ID` set. A local build of the web app, and an API run without `BASE_CHAIN_ID`, use Base Sepolia (testnet).
 
 ## Configuration
 
@@ -265,7 +265,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Corn-Bitcoin Price (Bushels/Bitcoin) — bushels per BTC, USDA monthly interpolated to daily
 - Corn Moving Averages
 
-**Stablecoin rail (pre-mainnet — Base Sepolia)**
+**Stablecoin rail (live on Base mainnet)**
 - USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, 60s event sync (see § Stablecoin Rail above)
 
 **Other**

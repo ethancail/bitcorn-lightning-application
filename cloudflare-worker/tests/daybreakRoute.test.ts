@@ -83,7 +83,7 @@ async function publish(kv: KVNamespace, date: string, content: Record<string, un
 
 async function get(env: Env, scope: "full" | "payment" | null = "payment"): Promise<Response> {
   const req = new Request(ROUTE);
-  return worker.fetch(scope ? withAuth(req, await signer.token(scope)) : req, env, {} as any);
+  return worker.fetch(scope ? withAuth(req, await signer.token(scope)) : req, env);
 }
 
 // ─── Fixtures ────────────────────────────────────────────────────────────

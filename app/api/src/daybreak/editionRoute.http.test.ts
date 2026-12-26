@@ -60,7 +60,7 @@ vi.mock("../api/read", async (importOriginal) => {
 
 const { handleRequest } = await import("../index");
 
-// ─── Minimal req/res doubles (same shape as memberStatsCertExpiry.http.test.ts) ─
+// ─── Minimal req/res doubles ─────────────────────────────────────────────────────
 
 interface Captured {
   status: number | null;
