@@ -44,6 +44,7 @@ import {
     getSyncCursor,
     listActiveBaseWallets,
     recordSyncAttempt,
+    recordSyncProgress,
     recordSyncSuccess,
     upsertContractState,
     upsertSettlementEvent,
@@ -326,8 +327,9 @@ export async function runOneTick(
         // we got past every early-return guard, so the loop is alive.
         //
         // last_success_at is written ONLY when the Settled stream is provably
-        // current: Step 5 either advanced the high-water mark, or confirmed the
-        // cursor was already at (tip − confirmation depth) with no chunk errors.
+        // current: Step 5 read every chunk up to (tip − confirmation depth), or
+        // the cursor was already there. Moving forward is not enough: a run whose
+        // later chunk failed keeps its place, but the newest part is missing.
         //
         // WHY THIS IS STRICTER THAN IT USED TO BE: the previous condition was
         // `chainTip != null`, i.e. "some chain read worked." That refreshed the
@@ -339,19 +341,16 @@ export async function runOneTick(
         // current", which is what the banner actually claims.
         const cursorNow = Date.now();
         recordSyncAttempt(cursorNow);
-        let cursorAdvancedTo: number | undefined;
-        if (eventResult.cursorAdvancedTo != null) {
-            recordSyncSuccess(eventResult.cursorAdvancedTo, cursorNow);
-            cursorAdvancedTo = eventResult.cursorAdvancedTo;
-        } else if (eventResult.upToDate) {
-            // Nothing to fetch — the chain hasn't advanced past (cursor +
-            // confirmation depth) since the last tick. Normal steady state, and
-            // a genuine success: our view IS current. Refresh the timestamp
-            // without moving the block.
-            recordSyncSuccess(getSyncCursor().lastSyncedBlockNumber, cursorNow);
+        const cursorAdvancedTo = eventResult.cursorAdvancedTo ?? undefined;
+        if (eventResult.upToDate) {
+            // Also when there was nothing to fetch: our view IS current, so the
+            // timestamp refreshes without moving the block.
+            recordSyncSuccess(cursorAdvancedTo ?? getSyncCursor().lastSyncedBlockNumber, cursorNow);
+        } else if (cursorAdvancedTo != null) {
+            recordSyncProgress(cursorAdvancedTo);
         }
-        // Otherwise: leave last_success_at alone so staleness grows and the
-        // banner tells the truth about the stream being stuck.
+        // Short of the whole range, last_success_at stays as it is, so staleness
+        // grows and the banner tells the truth about the stream being stuck.
 
         return {
             started_at,

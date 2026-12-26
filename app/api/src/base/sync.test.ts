@@ -471,29 +471,32 @@ describe("runOneTick — Step 5 chunking", () => {
         expect(calls[2]).toEqual([41_871_566, 41_871_936]);
     });
 
-    it("partial chunk failure: cursor advances only to last successful chunk", async () => {
+    // Catches: a run whose later part failed being marked current, so a payment
+    // in the missing part reads as one that never went.
+    it("partial chunk failure: the place is kept, last_success_at isn't touched; the run that finishes stamps it", async () => {
         upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
         const bigTip = 41_872_000;
+        const LAST_GOOD = 1_700_000_500_000;
+        memDb.exec(
+            `UPDATE base_sync_cursor SET last_synced_block_number = ${41_851_565}, last_success_at = ${LAST_GOOD} WHERE id = 1`,
+        );
         fetchContractInfo.mockResolvedValue({ ...okContractInfo, as_of_block_number: bigTip });
         fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
         fetchUsdcBalance.mockResolvedValue(okBalance(bigTip));
         // First chunk succeeds, second fails, third never attempted.
-        let callCount = 0;
-        fetchSettledEvents.mockImplementation(async () => {
-            callCount += 1;
-            if (callCount === 2) throw new Error("RPC blip mid-backfill");
-            return okEventsResponse();
-        });
+        fetchSettledEvents.mockResolvedValueOnce(okEventsResponse());
+        fetchSettledEvents.mockRejectedValueOnce(new Error("RPC blip mid-backfill"));
 
         const result = await runOneTick(asMember);
         expect(result.event_chunks_attempted).toBe(2); // tried chunk 2, broke out before 3
         expect(result.cursor_advanced_to).toBe(41_861_565); // last successful chunk's toBlock
         expect(result.errors.some((e) => e.context.startsWith("event_sync:"))).toBe(true);
-        // Partial progress advances the block AND stamps success — real events
-        // did commit. But the tail is still missing, so the next tick must keep
-        // going; success here reflects "we committed through 41_861_565", which
-        // is true.
-        expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0);
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(41_861_565);
+        expect(getSyncCursor().lastSuccessAt).toBe(LAST_GOOD);
+
+        await runOneTick(asMember);
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(bigTip - 64);
+        expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(LAST_GOOD);
     });
 
     it("⚠ event sync failing while balances succeed does NOT look fresh", async () => {

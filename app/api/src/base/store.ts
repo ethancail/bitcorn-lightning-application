@@ -114,11 +114,23 @@ export function recordSyncAttempt(at: number, database: Db = defaultDb): void {
 }
 
 /**
+ * Keep the place of a run that read part of the Settled stream and then failed.
+ * Only the block moves. The stream isn't current, and last_success_at is what
+ * decides whether a payment missing from the history may be called unsent.
+ */
+export function recordSyncProgress(blockNumber: number, database: Db = defaultDb): void {
+    database
+        .prepare(`UPDATE base_sync_cursor SET last_synced_block_number = ? WHERE id = 1`)
+        .run(blockNumber);
+}
+
+/**
  * Record that the Settled stream is provably current as of `at`, with the
  * high-water mark at `blockNumber`.
  *
- * Callers must only reach this when the event sync either advanced or confirmed
- * it was already caught up to (tip − confirmation depth) with no chunk errors.
+ * Callers must only reach this when the event sync drained the whole range up
+ * to (tip − confirmation depth), or was there already, with no chunk errors.
+ * A run that got only part of the way is recordSyncProgress.
  * `last_synced_at` is written in lockstep as the deprecated alias (migration
  * 053) so raw-SQL and base-rail-ops.ts readers stay correct.
  */
