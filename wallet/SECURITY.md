@@ -235,6 +235,27 @@ place costs more than 66,000 gwei (40,320 on 2026-12-22). A member who means har
 **Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one, 3 to say what became of one, 1 for a plain read, none for a ticket, and 36 each time the timer runs (12 places, 3 each). Cloudflare's
 free plan allows 50.
 
+### Cloudflare's plan: what a day may take
+We are on the free plan (Ethan, December 2026). Its day, for **all** of the account's Workers together, ends at midnight UTC ([Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/), changed 2026-12-23, and [Workers](https://developers.cloudflare.com/workers/platform/limits/), changed 2026-12-22; both read 2026-12-26):
+100,000 requests to Workers, 100,000 to objects like our book, 100,000 rows written and 5 million rows read. The rows are counted with the real server in Cloudflare's own runtime, the requests added up from the code. N is the number of places in the book from the last 24 hours:
+
+| | Requests | Rows written | Rows read |
+|---|---|---|---|
+| A payment, from opening the window to its end | about 32 (6 are the page's own files) | 22, and 8 more each time it is asked for anew | 17 × N |
+| A wallet made | about 25 | 22 | 17 × N |
+| Something asked for and never sent | about 25 | 20 | 17 × N |
+| A look at the wallet | 18 | 0 | 0 |
+| A day on which nobody comes | 4 | 4 (the sanctions list) | under 20 |
+| **So many payments fit in a day** | **about 3,100** | **about 4,500** | **about 530** |
+
+Rows read run out first, because every place that is taken reads all the others. 530 a day is about 400 members with 40 payments a month each, 53 with 10 a day, or 13 with their whole 40. **The nodes come before that:** each one with a linked wallet asks the app's own Worker four things a minute (`app/api/src/base/sync.ts`), 5,760 requests a day, so if that Worker is on the same account the requests are gone at 17 such members, whatever they pay.
+**And no sum holds against a stranger:** every request to our address counts, also for the page itself, so one computer can use up the day in minutes. That is why the main network takes the paid plan ($5 a month), which has no end of the day.
+
+**What a member sees on such a day.** Requests gone: Cloudflare's own error page (1027) in place of the wallet. Rows gone: objects that aren't running can't start, so the page opens and says "We couldn't reach the network. Nothing was sent.", and there are no tickets. A payment approved just as it runs out is "we don't know yet", also when it never left, until the wallet is opened on the next day. Nothing false is said, and nobody's money is held: it can be moved with the 12 words
+and other software, and with a passkey again after midnight UTC.
+**What anybody can ask, plain reads and what became of an operation, writes next to nothing** (`count` in `server/ledger.ts`). Until the ninth review each wrote three rows into the allowance that payments need, and one connection within its limit could use up the day in under seven hours. The count is kept in memory and written down at every fiftieth part of the limit. Cloudflare puts an object away after ten seconds in which nobody asks it anything, and that much is then forgotten:
+somebody who knows this, and stops each time, gets about six times the limit.
+
 ### The membership token and the ticket: where they go, and what a stolen one does
 The **membership token** goes from the treasury to the member's node, and from the node to our own servers, always over HTTPS. The node page never has it: that page is plain HTTP and the node's API has no login, so whatever the page
 could read, any device on the farm's network could. The wallet's page never has it either. Our server reads it for one request and doesn't keep it.
@@ -327,7 +348,7 @@ With two passkeys and no words, the member **does** depend on our address stayin
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
 4. **Our Base node's allowance can still be used up from many connections at once.** In an hour one connection has 5,000 plain reads (`/rpc`), and 1,000 questions to `/sponsor/status` of up to 3 calls; the blocks around it 3 and 10 times that; everybody together has no limit. A payment takes about 20 plain reads and a look at the wallet about 12, so six members behind one line can
    each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. A Cloudflare rule should cap all of it, and the node's own account a day's cost.
-5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared at the next request after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
+5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared when the next such thing is counted after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
 6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
 8. **Very many keys.** One recovery can take off about 80 keys by the size our server accepts, but when a passkey approves it, the gas limit comes first, at about 45 to 50 (the review's measurement; we tried 13). A thief who first added more

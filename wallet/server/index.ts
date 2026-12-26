@@ -101,18 +101,18 @@ async function ticket(request: Request, env: Env): Promise<Response> {
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
   const chain = baseNode(env);
   const source = sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown");
+  // What anybody can ask is counted in a book of its own, and hardly written: whoever asks without end is in the way of nobody's payment there.
+  const reads = env.LEDGER.get(env.LEDGER.idFromName("reads"));
   if (path === "/rpc") {
-    // Counted in a book of its own: whoever asks without end is in the way of nobody's payment.
-    const reads = env.LEDGER.get(env.LEDGER.idFromName("reads"));
     return chainRead(body, async (method, params) => {
-      if (!(await reads.use("reads", 1, source.map((x, i) => [x, LIMITS.reads[i]])))) throw new No(429, "limit_source");
+      if (!(await reads.count("reads", 1, source.map((x, i) => [x, LIMITS.reads[i]])))) throw new No(429, "limit_source");
       return chain(method, params);
     });
   }
   const sponsorUrl = env.SPONSOR_URL && isSponsorFor(env.SPONSOR_URL) ? env.SPONSOR_URL : null;
   const services: Services = {
     chain, sponsorUrl: sponsorUrl ?? "",
-    ledger: env.LEDGER.get(env.LEDGER.idFromName("everyone")), sanctions: env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")),
+    ledger: env.LEDGER.get(env.LEDGER.idFromName("everyone")), reads, sanctions: env.SANCTIONS.get(env.SANCTIONS.idFromName("ofac")),
     source,
   };
   // What became of a payment is on the chain, whether or not BitCorn is paying for new ones.

@@ -2,9 +2,10 @@
 // catches: BitCorn paying for something it shouldn't, more than its limits, or the sponsor's address getting out
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
@@ -520,6 +521,25 @@ test("the timer looks at every place: one agreed both ways, and one Coinbase nev
   assert.deepEqual([await fits(share - 600), await fits(share - 599)], [true, false]); // only what ran, at what it cost
 });
 
+// catches: a place asked for at a number whose payment is settled already, as when the Base node is behind, kept at its highest cost and asked about every second for a day
+test("a place at a number that a settled payment has used is settled with it", async (t) => {
+  const at = await start();
+  t.after(async () => { ran.clear(); [head, began, nonce, moved] = [START, 1_800_000_000, 0, 0]; await at.stop(); });
+  const now = Math.floor(Date.now() / 1000);
+  [began, head, nonce, moved] = [now - 1000, START + 1000, 1, START + 850];
+  const book = await ledger(at);
+  const [by, share, wallet] = [{ member: newMember() }, LIMITS.total.member * LIMITS.perMember.share, walletAddress(starter())];
+  const [paidOne, other] = [toHex(++next, { size: 32 }), toHex(++next, { size: 32 })];
+  ran.set(paidOne, { at: START + 850, success: true, cost: 1e9, nonce: 0, sender: wallet });
+  const place = async (purpose: string, hash: Hex, gwei: number) => book.agreed((await book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, by, gwei })).id, { hash, block: toHex(START + 800), until: now - 100 });
+  await place("move", paidOne, 5);
+  await book.cost(paidOne, 1);
+  await place("recover", other, share - 1);
+  const fits = async (gwei: number) => "id" in (await book.claim({ wallet: "0xaa", nonce: 0, purpose: "move", by, gwei }));
+  for (let i = 0; i < 24 && !(await fits(share - 1)); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual([await fits(share - 1), await fits(share)], [true, false]); // only what ran, at what it cost
+});
+
 // catches: one member registering wallet after wallet, each with room of its own without a ticket
 test("BitCorn remembers only so many wallets of one member, and makes no more than it remembers", async (t) => {
   const at = await start();
@@ -728,20 +748,38 @@ test("the way to the chain only reads", async () => {
   }
 });
 
-// catches: one stranger using up our Base node's allowance with plain reads; and a member behind another connection, or an ordinary visit, held up by that
-test("one connection can't read the chain without end, and its neighbours still can", async (t) => {
-  const at = await start();
-  t.after(() => at.stop());
+// catches: one stranger using up our Base node's allowance with plain reads; a member behind another connection, or an ordinary visit, held up by that; and a row written
+// for every such question, until Cloudflare's day of rows is used up and no payment can be written
+test("one connection can't read the chain without end, its neighbours still can, and what anybody can ask writes next to nothing", async (t) => {
+  const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+  let at = await start({ keep });
+  t.after(async () => { await at.stop(); rmSync(keep, { recursive: true }); });
+  /** Every count on the disk, in whichever book. */
+  const written = () => readdirSync(keep, { recursive: true }).map(String).filter((f) => f.endsWith(".sqlite")).flatMap((f) => {
+    const db = new DatabaseSync(path.join(keep, f), { readOnly: true });
+    try { return db.prepare("SELECT name FROM sqlite_master WHERE name = 'used'").get() ? db.prepare("SELECT what, n FROM used").all() : []; } finally { db.close(); }
+  });
   const read = (ip: string) => post("/rpc", { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }, { ip, at });
+  // What a payment asks, and more.
+  for (let i = 0; i < 25; i++) assert.equal((await read("70.1.1.1")).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await became(1, {}, at)).state, "waiting");
+  await at.stop();
+  assert.deepEqual(written(), []);
+  at = await start({ keep });
   assert.equal((await read("70.1.1.1")).status, 200);
   // All but one of what is left of the hour.
-  const all = await at.mf.getDurableObjectNamespace("LEDGER");
-  assert.equal(await all.get(all.idFromName("reads")).use("reads", LIMITS.reads[0] - 2, [["70.1.1.1", LIMITS.reads[0]]]), true);
+  const count = async (n: number) => { const all = await at.mf.getDurableObjectNamespace("LEDGER"); return all.get(all.idFromName("reads")).count("reads", n, [["70.1.1.1", LIMITS.reads[0]]]); };
+  assert.equal(await count(LIMITS.reads[0] - 2), true);
   assert.equal((await read("70.1.1.1")).status, 200);
   chainAsked = [];
   const no = await read("70.1.1.1");
   assert.deepEqual([no.status, no.body, chainAsked], [429, { error: "limit_source" }, []]);
   assert.equal((await read("70.1.1.2")).status, 200);
+  // Put away and back, as Cloudflare does after ten quiet seconds: hardly any of it is forgotten.
+  await at.stop();
+  assert.equal(written().length, 1);
+  at = await start({ keep });
+  assert.equal(await count(LIMITS.reads[0] / 50), false);
 });
 
 test("with the mainnet switch off, a mainnet sponsor is refused", () => {

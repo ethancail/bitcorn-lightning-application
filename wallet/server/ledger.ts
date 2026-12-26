@@ -40,6 +40,7 @@ const COLUMNS = ["source0", "source1", "source2"] as const;
 /** Clocks differ a little, and a node can be a little behind. */
 const MARGIN_SECONDS = 60;
 const HOUR_MS = 60 * 60 * 1000;
+const hourOf = (now: number) => now - (now % HOUR_MS);
 /** Places looked at in one go. Each takes at most 3 calls to the Base node: 36, and Cloudflare's free plan allows 50. */
 const AT_ONCE = 12;
 const RETRY_SECONDS = 60;
@@ -79,21 +80,51 @@ export class Ledger extends DurableObject {
     return Number(this.ctx.storage.sql.exec<{ n: number }>(`SELECT ${query}`, ...args).one().n);
   }
 
-  /** Forget what no longer counts: places after a day, internet addresses after an hour, unless a place still has them. */
-  private forget(now: number): void {
-    const sql = this.ctx.storage.sql;
-    sql.exec("DELETE FROM claim WHERE at <= ?", now - DAY_MS);
-    sql.exec("DELETE FROM agreed WHERE claim NOT IN (SELECT id FROM claim)");
-    sql.exec("DELETE FROM used WHERE hour <> ?", now - (now % HOUR_MS));
-    sql.exec("DELETE FROM ticket WHERE until <= ?", seconds());
+  /** Forget what no longer counts: what was used in another hour, internet addresses among it. */
+  private forgetHours(now: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM used WHERE hour < ?", hourOf(now));
+  }
+  /** And places after a day. This reads the whole book, and Cloudflare counts what is read (SECURITY.md, "Cloudflare's plan"): only where places are counted or looked at. */
+  private forgetPlaces(now: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM claim WHERE at <= ?", now - DAY_MS);
+    this.ctx.storage.sql.exec("DELETE FROM agreed WHERE claim NOT IN (SELECT id FROM claim)");
+  }
+
+  /** What `who` has used this hour. With the hour named it is one row that is read, and not all of them. */
+  private used(what: string, who: string): number {
+    return this.number("COALESCE(SUM(n), 0) AS n FROM used WHERE hour = ? AND what = ? AND who = ?", hourOf(Date.now()), what, who);
   }
 
   /** Count `n` of something this hour for everyone in `whom`, before it is done. False: that would be too many for one of them, so it may not be, and nothing is counted. */
   use(what: string, n: number, whom: [who: string, most: number][]): boolean {
     const now = Date.now();
-    this.forget(now);
-    if (whom.some(([who, most]) => this.number("COALESCE(SUM(n), 0) AS n FROM used WHERE what = ? AND who = ?", what, who) + n > most)) return false;
-    for (const [who] of whom) this.ctx.storage.sql.exec("INSERT INTO used (hour, what, who, n) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n", now - (now % HOUR_MS), what, who, n);
+    this.forgetHours(now);
+    if (whom.some(([who, most]) => this.used(what, who) + n > most)) return false;
+    for (const [who] of whom) this.ctx.storage.sql.exec("INSERT INTO used (hour, what, who, n) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = n + excluded.n", hourOf(now), what, who, n);
+    return true;
+  }
+
+  private counted = { hour: 0, n: new Map<string, number>() };
+  /**
+   * The same for questions that cost BitCorn next to nothing, and that anybody can ask: counted in memory, because on Cloudflare's free plan a row for each of them uses up the
+   * rows that payments are written with. Only every fiftieth part of the limit is written down. This object is put away after ten seconds in which nobody asks it anything, and then
+   * no more than that part is forgotten.
+   */
+  count(what: string, n: number, whom: [who: string, most: number][]): boolean {
+    const now = Date.now();
+    if (this.counted.hour !== hourOf(now)) {
+      this.forgetHours(now);
+      this.counted = { hour: hourOf(now), n: new Map() };
+    }
+    const all = whom.map(([who, most]) => { const key = `${what} ${who}`; return { who, most, key, was: this.counted.n.get(key) ?? this.used(what, who) }; });
+    if (all.some(({ most, was }) => was + n > most)) return false;
+    for (const { who, most, key, was } of all) {
+      this.counted.n.set(key, was + n);
+      const part = Math.ceil(most / 50);
+      if (Math.floor((was + n) / part) > Math.floor(was / part)) {
+        this.ctx.storage.sql.exec("INSERT INTO used (hour, what, who, n) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET n = excluded.n", this.counted.hour, what, who, was + n);
+      }
+    }
     return true;
   }
 
@@ -103,6 +134,7 @@ export class Ledger extends DurableObject {
     if (!this.use("tickets", 1, [[member, LIMITS.perMember.tickets]])) return null;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
     const until = seconds() + LIMITS.ticket.minutes * 60;
+    this.ctx.storage.sql.exec("DELETE FROM ticket WHERE until <= ?", seconds());
     this.ctx.storage.sql.exec("INSERT INTO ticket (id, member, wallet, until) VALUES (?, ?, ?, ?)", id, member, wallet, until);
     return { ticket: id, until };
   }
@@ -113,9 +145,8 @@ export class Ledger extends DurableObject {
    * it can be there already, somebody else's. Never any other wallet.
    */
   redeem(id: string, wallet: string, wants: Purpose): { member: string; purpose: Purpose } | null {
-    this.forget(Date.now());
     const sql = this.ctx.storage.sql;
-    const t = sql.exec<{ member: string; wallet: string | null; making: string | null }>("SELECT member, wallet, making FROM ticket WHERE id = ? AND uses < ?", id, LIMITS.ticket.uses).toArray()[0];
+    const t = sql.exec<{ member: string; wallet: string | null; making: string | null }>("SELECT member, wallet, making FROM ticket WHERE id = ? AND uses < ? AND until > ?", id, LIMITS.ticket.uses, seconds()).toArray()[0];
     if (!t) return null;
     let purpose = wants;
     let { making } = t;
@@ -164,7 +195,7 @@ export class Ledger extends DurableObject {
   claim(c: Claim): Claimed {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
-    this.forget(now);
+    this.forgetPlaces(now);
     const member = "member" in c.by ? c.by.member : null;
     const source = "source" in c.by ? c.by.source : null;
 
@@ -297,8 +328,8 @@ export class Ledger extends DurableObject {
     const sql = this.ctx.storage.sql;
     const now = seconds();
     this.wakes = 0;
-    this.forget(Date.now());
     const places = this.due(now);
+    if (places.length) this.forgetPlaces(Date.now());
     // No answer: this place later, the others now.
     const seen = await Promise.all(places.map((p) => whatRan(p, this.chain).catch(() => null)));
     for (const [i, { id }] of places.entries()) {
@@ -324,10 +355,13 @@ export class Ledger extends DurableObject {
     this.wake();
   }
 
-  /** It ran, and this is what it really cost, by the network's own record. As a member's when it was agreed both ways. If it was to make a wallet, it has. */
+  /**
+   * It ran, and this is what it really cost, by the network's own record. As a member's when it was agreed both ways. If it was to make a wallet, it has. Told again, with
+   * every place at that nonce settled, nothing is written: anybody can ask about it.
+   */
   cost(hash: string, gwei: number): void {
     const ran = this.ctx.storage.sql.exec<{ id: number; wallet: string; purpose: Purpose; member: string | null }>(
-      "SELECT c.id, c.wallet, c.purpose, c.member FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ? ORDER BY c.member IS NULL, c.id", hash).toArray()[0];
+      "SELECT c.id, c.wallet, c.purpose, c.member FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ? AND EXISTS (SELECT 1 FROM claim o WHERE o.wallet = c.wallet AND o.nonce = c.nonce AND o.look > 0) ORDER BY c.member IS NULL, c.id", hash).toArray()[0];
     if (!ran) return;
     if (ran.purpose === "create" && ran.member) this.remember(ran.wallet, ran.id, ran.member);
     this.settle(ran.id, gwei);

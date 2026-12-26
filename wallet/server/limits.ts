@@ -64,7 +64,7 @@ export const LIMITS = {
       /* the /16, or the IPv6 /32         */ { calls: 600, share: 0.5 },
     ],
   },
-  /** Questions an hour about what became of an operation, for a connection and the blocks around it. They go to the Base node, at most 3 calls each. A payment asks a few times, a slow one about 30. */
+  /** This one and `reads` are counted in memory, and written down now and then (`count` in ledger.ts). Questions an hour about what became of an operation, for a connection and the blocks around it. They go to the Base node, at most 3 calls each. A payment asks a few times, a slow one about 30. */
   looks: [1_000, 3_000, 10_000],
   /**
    * Plain reads of the chain an hour (`/rpc`), for a connection and the blocks around it. Each is one call to the Base node. Counted on 2026-12-26 for a wallet with 3 keys: a payment

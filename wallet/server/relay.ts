@@ -22,6 +22,8 @@ export interface Services {
   chain: Chain;
   sponsorUrl: string;
   ledger: DurableObjectStub<Ledger>;
+  /** The same kind of book, for counting questions that anybody can ask. */
+  reads: DurableObjectStub<Ledger>;
   sanctions: DurableObjectStub<Sanctions>;
   /** Where the request came from: one internet connection, and the blocks around it. */
   source: Source;
@@ -243,7 +245,7 @@ export async function status(body: unknown, s: Services): Promise<Status> {
   const small = (x: unknown): x is Hex => isHex(x) && size(x) >= 1 && size(x) <= 8;
   if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
     || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
-  if (!(await s.ledger.use("looks", 1, s.source.map((x, i) => [x, LIMITS.looks[i]])))) throw new No(429, "limit_source");
+  if (!(await s.reads.count("looks", 1, s.source.map((x, i) => [x, LIMITS.looks[i]])))) throw new No(429, "limit_source");
   const { status: said, gwei } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
   if (gwei !== undefined) await s.ledger.cost(hash, gwei);
   return said;
