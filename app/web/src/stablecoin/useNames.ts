@@ -5,7 +5,7 @@
 // remembers (wallet/SECURITY.md, "A saved name").
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cleanName } from "../bitcorn-wallet/src/names.ts";
+import { cleanName, likeAddress } from "../bitcorn-wallet/src/names.ts";
 import { stablecoinApi, type SavedName } from "./client";
 
 const REFRESH_MS = 30_000;
@@ -47,6 +47,7 @@ export function useNames(on: boolean): Names {
     of: (address) => list.find((n) => n.address === address.toLowerCase())?.name ?? null,
     async save(address, typed, place) {
       const name = cleanName(typed);
+      if (likeAddress(typed)) return "Part of that name reads like an address. Leave that part out.";
       if (name === null) return "Use plain letters and numbers for the name, 40 at most.";
       try {
         const saved = await stablecoinApi.saveName({ address: address.toLowerCase(), name, place });
@@ -56,7 +57,7 @@ export function useNames(on: boolean): Names {
         return null;
       } catch (err) {
         const { code } = err as { code?: string };
-        if (code === "name_taken") return "You already use that name, or one that looks like it, for another address. Pick another name, or remove the old one under Manage.";
+        if (code === "name_taken") return "You already use that name, or one that looks like it, for another address. Add a word, like the town, or remove the old one under Manage.";
         if (code === "too_many_names") return "Your node can't keep any more names. Remove one under Manage first.";
         return "Your node couldn't save the name. Try again.";
       }
