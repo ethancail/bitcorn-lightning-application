@@ -29,8 +29,8 @@ const SENDER = "0x4842925cf6b6671e8e1a25892bdea0807b4814fd";
 const RECIPIENT = "0xed503244e4e9bfd30315c9a022150c8302af817b";
 
 let seq = 0;
-/** Insert one Settled row. amount/fee are USDC base-unit strings. */
-function settlement(blockNumber: number, amountUnits: string, feeUnits: string) {
+/** Insert one Settled row, indexed at `at`. amount/fee are USDC base-unit strings. */
+function settlement(blockNumber: number, amountUnits: string, feeUnits: string, at = NOW) {
     seq += 1;
     memDb
         .prepare(
@@ -48,8 +48,8 @@ function settlement(blockNumber: number, amountUnits: string, feeUnits: string) 
             amountUnits,
             feeUnits,
             "0x" + seq.toString(16).padStart(64, "1"),
-            NOW,
-            NOW,
+            at,
+            at,
         );
 }
 
@@ -107,11 +107,11 @@ describe("sumSettlementFees — exact in base units", () => {
         expect(totals.feeUnits.toString()).not.toBe(String(Number(totals.feeUnits)));
     });
 
-    it("windows by block_number, inclusive of the from-block", () => {
-        settlement(1_000, "1000000", "2500");
-        settlement(50_000, "1000000", "2500");
-        expect(sumSettlementFees(50_000).settlementCount).toBe(1);
-        expect(sumSettlementFees(1_000).settlementCount).toBe(2);
+    it("windows by the time a settlement was indexed, inclusive of the first moment", () => {
+        settlement(1_000, "1000000", "2500", NOW - 2);
+        settlement(50_000, "1000000", "2500", NOW - 1);
+        expect(sumSettlementFees(NOW - 1)).toMatchObject({ settlementCount: 1, firstBlock: 50_000 });
+        expect(sumSettlementFees(NOW - 2)).toMatchObject({ settlementCount: 2, firstBlock: 1_000 });
     });
 });
 
@@ -156,19 +156,19 @@ describe("buildRailFeeRevenue — the number never travels without its confidenc
         expect(typeof payload.freshness.last_synced_block_number).toBe("number");
     });
 
-    it("the 24h window is block-keyed at 43,200 blocks below the cursor", () => {
-        setCursor(49_793_776, NOW - 1_000);
-        const payload = buildRailFeeRevenue(NOW);
-        expect(payload.last_24h.to_block).toBe(49_793_776);
-        expect(payload.last_24h.from_block).toBe(49_793_776 - 43_200);
-    });
-
-    it("the window EXCLUDES settlements older than the block range", () => {
-        setCursor(49_793_776, NOW - 1_000);
-        settlement(49_793_000, "1000000", "2500");           // inside
-        settlement(49_793_776 - 43_201, "1000000", "9999");  // one block too old
+    it("the 24h window goes by time: it holds a full day whatever the pace of blocks", () => {
+        // Base went from one block in 2 s to five a second in 2026, and a window
+        // of 43,200 blocks shrank from 24 hours to 2.4 without a word.
+        const cursorAt = NOW - 1_000;
+        setCursor(75_403_531, cursorAt);
+        const hoursAgo = (h: number) => cursorAt - h * 3_600_000;
+        settlement(75_403_531 - 23 * 18_000, "1000000", "2500", hoursAgo(23)); // 414,000 blocks back
+        settlement(75_403_531 - 25 * 18_000, "1000000", "9999", hoursAgo(25)); // too old
         const payload = buildRailFeeRevenue(NOW);
         expect(payload.last_24h.fee_units_raw).toBe("2500");
+        expect(payload.last_24h.from_at).toBe(hoursAgo(24));
+        expect(payload.last_24h.from_block).toBe(75_403_531 - 23 * 18_000);
+        expect(payload.last_24h.to_block).toBe(75_403_531);
         expect(payload.all_time.fee_units_raw).toBe("12499"); // both counted
     });
 
@@ -177,7 +177,7 @@ describe("buildRailFeeRevenue — the number never travels without its confidenc
         // than an empty window — and the freshness label is what tells the
         // reader that 24h is itself 3 days old.
         setCursor(40_000_000, NOW - 3 * 24 * 3600 * 1000);
-        settlement(39_999_000, "1000000", "2500");
+        settlement(39_999_000, "1000000", "2500", NOW - 3 * 24 * 3600 * 1000 - 60_000);
         const payload = buildRailFeeRevenue(NOW);
         expect(payload.last_24h.to_block).toBe(40_000_000);
         expect(payload.last_24h.fee_units_raw).toBe("2500");

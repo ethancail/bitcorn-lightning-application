@@ -142,7 +142,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
     if (wResult.status === "fulfilled") setWalletStatus(wResult.value);
     setWalletReadFailed(wResult.status === "rejected");
     if (cResult.status === "fulfilled") setContractState(cResult.value);
-    if (cursorResult.status === "fulfilled") setCursor(cursorResult.value);
+    if (cursorResult.status === "fulfilled") setCursor((was) => ((wResult.status === "fulfilled" ? hasRegisteredWallet(wResult.value) : was) ? cursorResult.value : null)); // none without a wallet: StaleBanner.tsx
 
     // Balance only meaningful if we have a registered wallet.
     if (wResult.status === "fulfilled" && wResult.value.wallet_address && wResult.value.is_active) {

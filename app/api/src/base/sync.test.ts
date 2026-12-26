@@ -14,6 +14,7 @@ for (const file of [
     "046_base_settlement_event.sql",
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
+    "095_base_sync_second_reading.sql",
 ]) {
     memDb.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
 }
@@ -38,7 +39,7 @@ vi.mock("./workerClient", () => ({
     },
 }));
 
-const { runOneTick, __resetTickFlagForTests } = await import("./sync");
+const { runOneTick, startBaseSyncLoop, stopBaseSyncLoop, __resetTickFlagForTests } = await import("./sync");
 const {
     upsertMemberBaseWallet,
     getContractState,
@@ -92,7 +93,7 @@ beforeEach(() => {
     memDb.exec("DELETE FROM base_settlement_event");
     memDb.exec(
         "UPDATE base_sync_cursor SET last_synced_block_number = 0, last_synced_at = 0, " +
-            "last_attempt_at = 0, last_success_at = 0 WHERE id = 1",
+            "last_attempt_at = 0, last_success_at = 0, complete_to_block = 0, chain_id = NULL, router_address = NULL WHERE id = 1",
     );
     __resetTickFlagForTests();
     fetchContractInfo.mockReset();
@@ -471,29 +472,106 @@ describe("runOneTick — Step 5 chunking", () => {
         expect(calls[2]).toEqual([41_871_566, 41_871_936]);
     });
 
-    it("partial chunk failure: cursor advances only to last successful chunk", async () => {
+    // Catches: a run whose later part failed being marked current, so a payment
+    // in the missing part reads as one that never went.
+    it("partial chunk failure: the place is kept, last_success_at isn't touched; the run that finishes stamps it", async () => {
         upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
         const bigTip = 41_872_000;
+        const LAST_GOOD = 1_700_000_500_000;
+        memDb.exec(
+            `UPDATE base_sync_cursor SET last_synced_block_number = ${41_851_565}, last_success_at = ${LAST_GOOD} WHERE id = 1`,
+        );
         fetchContractInfo.mockResolvedValue({ ...okContractInfo, as_of_block_number: bigTip });
         fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
         fetchUsdcBalance.mockResolvedValue(okBalance(bigTip));
         // First chunk succeeds, second fails, third never attempted.
-        let callCount = 0;
-        fetchSettledEvents.mockImplementation(async () => {
-            callCount += 1;
-            if (callCount === 2) throw new Error("RPC blip mid-backfill");
-            return okEventsResponse();
-        });
+        fetchSettledEvents.mockResolvedValueOnce(okEventsResponse());
+        fetchSettledEvents.mockRejectedValueOnce(new Error("RPC blip mid-backfill"));
 
         const result = await runOneTick(asMember);
         expect(result.event_chunks_attempted).toBe(2); // tried chunk 2, broke out before 3
         expect(result.cursor_advanced_to).toBe(41_861_565); // last successful chunk's toBlock
         expect(result.errors.some((e) => e.context.startsWith("event_sync:"))).toBe(true);
-        // Partial progress advances the block AND stamps success — real events
-        // did commit. But the tail is still missing, so the next tick must keep
-        // going; success here reflects "we committed through 41_861_565", which
-        // is true.
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(41_861_565);
+        expect(getSyncCursor().lastSuccessAt).toBe(LAST_GOOD);
+
+        await runOneTick(asMember);
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(bigTip - 64);
+        expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(LAST_GOOD);
+    });
+
+    // Catches: a long first sync starting over from the router's first block
+    // after a restart, or a part-finished one counting as current.
+    it("a first sync stopped in the middle goes on from its last finished chunk", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const bigTip = 41_872_000;
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, as_of_block_number: bigTip });
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance(bigTip));
+        // The second chunk is never answered: the API stops while it waits.
+        fetchSettledEvents.mockResolvedValueOnce(okEventsResponse());
+        fetchSettledEvents.mockReturnValueOnce(new Promise(() => {}));
+        void runOneTick(asMember);
+        await vi.waitFor(() => expect(fetchSettledEvents).toHaveBeenCalledTimes(2));
+        expect(getSyncCursor().lastSyncedBlockNumber).toBe(41_861_565);
+        expect(getSyncCursor().lastSuccessAt).toBe(0);
+
+        __resetTickFlagForTests(); // the new process
+        fetchSettledEvents.mockClear();
+        await runOneTick(asMember);
+        expect(fetchSettledEvents.mock.calls[0]).toEqual([41_861_566, 41_871_565]);
         expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0);
+    });
+
+    // Catches: a payment called unsent too early. One made while a long run was
+    // reading isn't in the history yet, so the success time may not pass the
+    // moment the run read its tip.
+    it("a long run is stamped with the time it began, not the time it ended", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const BEGAN = 1_700_000_500_000;
+        vi.useFakeTimers({ toFake: ["Date"], now: BEGAN });
+        try {
+            fetchContractInfo.mockResolvedValue(okContractInfo);
+            fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+            fetchUsdcBalance.mockResolvedValue(okBalance());
+            fetchSettledEvents.mockImplementation(async () => {
+                vi.setSystemTime(BEGAN + 11 * 60_000);
+                return okEventsResponse();
+            });
+            await runOneTick(asMember);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(getSyncCursor().lastSuccessAt).toBe(BEGAN);
+        expect(getSyncCursor().lastAttemptAt).toBe(BEGAN + 11 * 60_000);
+    });
+
+    // Catches: a first sync called done while the minutes it took are unread; the
+    // page then says that the node is reconnecting.
+    it("a first sync that took minutes is done only after the run that follows at once", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        const BEGAN = 1_700_000_500_000;
+        let tip = 41_872_000; // three chunks
+        vi.useFakeTimers({ toFake: ["Date"], now: BEGAN });
+        try {
+            fetchContractInfo.mockImplementation(async () => ({ ...okContractInfo, as_of_block_number: tip }));
+            fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+            fetchUsdcBalance.mockRejectedValue(new Error("not this test"));
+            const doneAtEachCall: number[] = [];
+            fetchSettledEvents.mockImplementation(async () => {
+                doneAtEachCall.push(getSyncCursor().lastSuccessAt);
+                vi.setSystemTime(Date.now() + 100_000);
+                tip += 500;
+                return okEventsResponse();
+            });
+            startBaseSyncLoop({ getNodeRole: asMember, intervalMs: 3_600_000 });
+            await vi.waitFor(() => expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0));
+            expect(doneAtEachCall).toEqual([0, 0, 0, 0]); // the fourth is the next run's
+            expect(getSyncCursor().lastSuccessAt).toBeGreaterThanOrEqual(BEGAN + 300_000);
+        } finally {
+            stopBaseSyncLoop();
+            vi.useRealTimers();
+        }
     });
 
     it("⚠ event sync failing while balances succeed does NOT look fresh", async () => {

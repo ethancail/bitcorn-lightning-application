@@ -249,6 +249,22 @@ test("T5: a helper's declared reads cover the literals its importer passes it", 
   }
 });
 
+test("T5b: a __fixtures__ helper that reads is a reader: undeclared it is a problem, declared it speaks for its importers", () => {
+  const t = tree({
+    "app/api/src/db/migrations/039.sql": "",
+    "app/api/src/x/__fixtures__/gates.ts": 'const MIG = (f) => fs.readFileSync(path.join(__dirname, "../../db/migrations", f), "utf8");\nMIG("039.sql");\n',
+    "app/api/src/x/a.test.ts": 'import { gates } from "./__fixtures__/gates";\n',
+  });
+  try {
+    const probs = staticCheck({ root: t.root, pkg: "app/api", files: t.files, reads: {}, textOf: t.textOf });
+    assert.deepEqual(probs.map((p) => p.file), ["app/api/src/x/__fixtures__/gates.ts"]);
+    const reads = { "app/api/src/x/__fixtures__/gates.ts": ["app/api/src/db/migrations/039.sql"] };
+    assert.deepEqual(staticCheck({ root: t.root, pkg: "app/api", files: t.files, reads, textOf: t.textOf }), []);
+  } finally {
+    t.done();
+  }
+});
+
 test("T6: subprocess and copy calls count as reads; imports, comments and non-readers do not", () => {
   const t = tree({
     "app/api/src/fixture.test.ts": "",

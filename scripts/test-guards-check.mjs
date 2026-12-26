@@ -8,7 +8,8 @@
 // --subject  the tree the whole-tree checks read (CI: HEAD, the synthetic merge commit); default --head
 //
 // What the PR "adds or modifies" is diffed from merge-base(base, head) to head: the PR's own changes,
-// never the base branch's newer commits. Everything is read from git objects, never the working tree.
+// never the base branch's newer commits. A test file it touches is checked whole, old lines included
+// (ruled 2026-12-09): otherwise adding a header alone let an old snapshot pass. Everything is read from git objects, never the working tree.
 //
 // Exit codes: 0 pass (or violations under the tests-unguarded-ok label, printed as warnings);
 // 1 violations; 2 COULD NOT RUN (a git call or a required file failed). Could-not-run is never a pass
@@ -80,8 +81,8 @@ export function parseFrozen(text) {
 // or (for .css) inside the arguments of an fs read call or a helper read (cssReader); a snapshot matcher
 // counts wherever it is named in code. The same string sitting in an array, an object, a fixture text or
 // any other call is data.
-// Fail-closed: a file the tokenizer cannot parse falls back to FALLBACK_PATTERNS, where every match on
-// an added line counts as a read.
+// Fail-closed: a file the tokenizer cannot parse falls back to FALLBACK_PATTERNS, where every match
+// counts as a read.
 const SNAPSHOT_MATCHERS = new Set([
   "toMatchSnapshot",
   "toMatchInlineSnapshot",
@@ -302,7 +303,7 @@ export function readSites(toks) {
 }
 
 /**
- * The forbidden reads on a file's added lines: [{ kind, line, unparsed? }], `line` the source text.
+ * The forbidden reads on the given lines of a file: [{ kind, line, unparsed? }], `line` the source text.
  * A file that cannot be tokenized is scanned line by line instead, where every match counts.
  */
 export function forbiddenReads(text, added) {
@@ -433,7 +434,8 @@ export function check({ cwd, base, head, subject = head }) {
   const mb = git(cwd, ["merge-base", base, head]).trim();
   notes.push(`keys: ${keys.join(", ")}`, `diff: ${mb.slice(0, 12)}..${head}  subject: ${subject}`);
 
-  // 1-2. Every test file the PR adds or modifies: a valid header; no forbidden additions unless consent-text.
+  // 1-2. Every test file the PR adds or modifies: a valid header; no forbidden read anywhere in it unless
+  // consent-text. The message says whether the read is this PR's ("new") or was there before ("old").
   const changed = git(cwd, ["diff", "--name-only", "-z", "-M", "--diff-filter=d", mb, head])
     .split("\0")
     .filter((p) => p && TEST_FILE.test(p));
@@ -445,9 +447,12 @@ export function check({ cwd, base, head, subject = head }) {
     else if (header.problem) violations.push({ file, reason: header.problem });
     if (header.keys?.includes(CONSENT_KEY)) continue;
     const diff = git(cwd, ["diff", "-U0", "-M", "--no-color", "--no-ext-diff", mb, head, "--", file]);
-    for (const hit of forbiddenReads(changedTexts.get(file), addedLineNumbers(diff))) {
+    const text = changedTexts.get(file);
+    const isNew = new Set(forbiddenReads(text, addedLineNumbers(diff)).map((h) => `${h.kind}\0${h.line}`));
+    for (const hit of forbiddenReads(text, new Set(text.split("\n").map((_, i) => i + 1)))) {
+      const age = isNew.has(`${hit.kind}\0${hit.line}`) ? "new" : "old";
       const why = hit.unparsed ? ` (could not parse the file — ${hit.unparsed} — so every match counts)` : "";
-      violations.push({ file, reason: `new ${hit.kind} in a file not tagged ${CONSENT_KEY}: ${hit.line}${why}` });
+      violations.push({ file, reason: `${age} ${hit.kind} in a file not tagged ${CONSENT_KEY}: ${hit.line}${why}` });
     }
   }
 

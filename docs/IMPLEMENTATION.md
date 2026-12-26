@@ -57,7 +57,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/stablecoin/payeeNames.ts`, `names.ts` | The member's own names for addresses, where the BitCorn wallet is on. `names.ts` is a copy of `wallet/src/names.ts` |
 | `src/stablecoin/staleness.ts` | Rail-specific staleness thresholds for the UI banner |
 | `src/stablecoin/sanctions.ts` | OFAC's sanctions list: the 6-hourly read, the last good copy, and the check behind `/api/stablecoin/screen` and the wallet challenge |
-| `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, balance + governance-state caching (spec §7) |
+| `src/base/sync.ts` | BASE sync loop (60s): `Settled`-event ingestion via Worker, each block read twice (`docs/API.md` § How far the settlement history has been read), balance + governance-state caching (spec §7) |
 | `src/base/store.ts` | SQLite helpers for the BASE sync subsystem (cursor, events, caches) |
 | `src/base/workerClient.ts` | Typed client for the Worker's `/base/*` endpoints |
 | `src/base/staleness.ts` | Pure staleness-signal derivation from sync-loop timestamps |
