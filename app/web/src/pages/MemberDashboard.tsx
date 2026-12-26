@@ -589,8 +589,10 @@ export default function MemberDashboard() {
           // Merchant: room to send / capacity — depletes as they spend
           // Farmer: room to receive / capacity — empties as earnings arrive
           // Unknown: raw local/remote split
-          const gaugeLabel = isMerchant ? "Room to send" : isFarmer ? "Room to receive" : "Channel balance";
-          const gaugePct = isMerchant
+          // While the connection is down a merchant can't send, so the gauge is
+          // what is in the connection, as the headline is.
+          const gaugeLabel = canSend ? "Room to send" : isMerchant ? "In your connection" : isFarmer ? "Room to receive" : "Channel balance";
+          const gaugePct = canSend
             ? pctOf(ch!.room_to_send_sats)
             : isFarmer
               ? pctOf(ch!.room_to_receive_sats)
@@ -601,7 +603,7 @@ export default function MemberDashboard() {
           // V11: the colour comes from the advisor's state, never red; an unknown
           // role or no classification is neutral (components/capacityTone.ts).
           const gaugeColor = CAPACITY_BAR_COLOR[tone];
-          const gaugeWord = capacityWord(role, tone);
+          const gaugeWord = isMerchant && !canSend ? null : capacityWord(role, tone);
 
           // Panel title
           const panelTitle = isMerchant ? "Merchant Channel" : isFarmer ? "Your Earnings" : "Your Channel";
