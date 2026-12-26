@@ -39,6 +39,7 @@ vi.mock("./workerClient", () => ({
     },
 }));
 
+const { BaseWorkerError } = await import("./workerClient");
 const { runOneTick, startBaseSyncLoop, stopBaseSyncLoop, __resetTickFlagForTests } = await import("./sync");
 const {
     upsertMemberBaseWallet,
@@ -213,6 +214,42 @@ describe("runOneTick — failure isolation", () => {
         expect(cursor.lastSyncedBlockNumber).toBe(0);
         expect(cursor.lastAttemptAt).toBeGreaterThan(0);
         expect(cursor.lastSuccessAt).toBe(0);
+    });
+
+    // Catches: a send let through by an old pause or fee, because the fee recipient, which
+    // no check needs, couldn't be read.
+    it("the fee and the pause are current while the fee recipient can't be read; the one known stays", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        fetchContractInfo.mockResolvedValue(okContractInfo);
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance());
+        await runOneTick(asMember);
+
+        __resetTickFlagForTests(); // a restart, so it asks for the recipient again
+        fetchFeeRecipient.mockRejectedValue(new Error("RPC blip"));
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, is_paused: true, current_fee_bps: 50 });
+        await runOneTick(asMember);
+        expect(fetchFeeRecipient).toHaveBeenCalledTimes(2);
+        expect(getContractState()).toMatchObject({ isPaused: true, currentFeeBps: 50, feeRecipientAddress: FEE_RECIPIENT });
+    });
+
+    // Catches: a lapsed member's node that spends the Worker's daily requests on answers
+    // it is refused anyway; and one whose fee and pause then stand still.
+    it("a node that the Worker refuses stops asking in that run, and still has the fee and the pause", async () => {
+        upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
+        fetchContractInfo.mockResolvedValue(okContractInfo);
+        fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
+        fetchUsdcBalance.mockResolvedValue(okBalance());
+        await runOneTick(asMember);
+        const { lastSuccessAt } = getSyncCursor();
+        fetchSettledEvents.mockClear();
+
+        fetchContractInfo.mockResolvedValue({ ...okContractInfo, is_paused: true, as_of_block_number: 41_853_000 });
+        fetchUsdcBalance.mockRejectedValue(new BaseWorkerError("HTTP 403: scope_insufficient", "auth_error"));
+        await runOneTick(asMember);
+        expect(fetchSettledEvents).not.toHaveBeenCalled();
+        expect(getContractState()!.isPaused).toBe(true);
+        expect(getSyncCursor().lastSuccessAt).toBe(lastSuccessAt);
     });
 
     it("worker unconfigured: skipped cleanly without touching state", async () => {
@@ -546,28 +583,37 @@ describe("runOneTick — Step 5 chunking", () => {
         expect(getSyncCursor().lastAttemptAt).toBe(BEGAN + 11 * 60_000);
     });
 
-    // Catches: a first sync called done while the minutes it took are unread; the
-    // page then says that the node is reconnecting.
-    it("a first sync that took minutes is done only after the run that follows at once", async () => {
+    // Catches: a fee, a pause or a balance that stands still for as long as a first sync
+    // reads, minutes to hours; a first sync called done before all of it is read; and one
+    // that waits for its next turn instead of going on.
+    it("a first sync of minutes reads the pause and the balance every minute, and is done when all is read", async () => {
         upsertMemberBaseWallet(PUBKEY, WALLET, 1_700_000_000);
-        const BEGAN = 1_700_000_500_000;
-        let tip = 41_872_000; // three chunks
-        vi.useFakeTimers({ toFake: ["Date"], now: BEGAN });
+        const deployBlock = okContractInfo.settlement_router_deploy_block;
+        let tip = deployBlock + 90_000; // under 100,000: no second reading yet
+        let paused = false;
+        vi.useFakeTimers({ toFake: ["Date", "performance"], now: 1_700_000_500_000 });
         try {
-            fetchContractInfo.mockImplementation(async () => ({ ...okContractInfo, as_of_block_number: tip }));
+            fetchContractInfo.mockImplementation(async () => ({ ...okContractInfo, as_of_block_number: tip, is_paused: paused }));
             fetchFeeRecipient.mockResolvedValue(FEE_RECIPIENT);
-            fetchUsdcBalance.mockRejectedValue(new Error("not this test"));
-            const doneAtEachCall: number[] = [];
+            fetchUsdcBalance.mockImplementation(async () => okBalance(tip, paused ? "7000000" : "19000000"));
+            const seen: Array<{ done: number; paused?: boolean; balance?: bigint }> = [];
             fetchSettledEvents.mockImplementation(async () => {
-                doneAtEachCall.push(getSyncCursor().lastSuccessAt);
-                vi.setSystemTime(Date.now() + 100_000);
-                tip += 500;
+                seen.push({ done: getSyncCursor().lastSuccessAt, paused: getContractState()?.isPaused, balance: getUsdcBalance(WALLET)?.balanceUnits });
+                vi.advanceTimersByTime(25_000);
+                tip += 125;
+                if (seen.length === 5) paused = true;
                 return okEventsResponse();
             });
             startBaseSyncLoop({ getNodeRole: asMember, intervalMs: 3_600_000 });
             await vi.waitFor(() => expect(getSyncCursor().lastSuccessAt).toBeGreaterThan(0));
-            expect(doneAtEachCall).toEqual([0, 0, 0, 0]); // the fourth is the next run's
-            expect(getSyncCursor().lastSuccessAt).toBeGreaterThanOrEqual(BEGAN + 300_000);
+
+            expect(seen.every((s) => s.done === 0)).toBe(true);
+            expect(seen[4]).toMatchObject({ paused: false, balance: 19_000_000n });
+            expect(seen[8]).toMatchObject({ paused: true, balance: 7_000_000n }); // 100 s later at most
+            const parts = fetchSettledEvents.mock.calls as Array<[number, number]>;
+            expect(parts[0][0]).toBe(deployBlock);
+            parts.slice(1).forEach(([from], i) => expect(from).toBe(parts[i][1] + 1)); // each block once
+            expect(Date.now() - getSyncCursor().lastSuccessAt).toBeLessThan(90_000);
         } finally {
             stopBaseSyncLoop();
             vi.useRealTimers();

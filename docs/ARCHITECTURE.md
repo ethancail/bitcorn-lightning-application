@@ -218,7 +218,7 @@ Three layers:
 
 - **Browser ↔ BASE**: the wallet transacts with the chain directly. The Stablecoin page drives registration + settlement, in both shells: members, and the treasury since 2026-12-21, so its operator can pay a member in USDC. A node links one wallet, so the treasury's page shows its operator's. The member's page is gated on their membership; the treasury has none, so its page never reads the subscription status and is never gated. wagmi connections live in `RailScope`, which wraps each shell; only the rail uses them.
 - **Worker = authenticated read-only RPC proxy**: public `/base/contract-info` plus allowlisted full-scope reads (`/base/contract-state`, `/base/balance`, `/base/events`). RPC URL and contract addresses are Worker secrets; no write methods are proxied.
-- **API = sync + identity**: a 60s sync loop ingests `Settled` events through the Worker (64-block confirmation depth, and every block once more when it is 30 minutes old; one row per payment, however often it is read), caches wallet balances + router governance state, and derives the staleness signals behind the UI banners. Wallet↔member binding uses SIWE (EIP-4361; single-use nonce; EOA and ERC-1271 smart-wallet verification). Trust model matches the subscription endpoints: local-node-pubkey identity + CORS, not bearer roles.
+- **API = sync + identity**: a sync loop (every 10 minutes, and once a minute while somebody looks) ingests `Settled` events through the Worker (64-block confirmation depth, and every block once more when it is 30 minutes old; one row per payment, however often it is read), caches wallet balances + router governance state, and derives the staleness signals behind the UI banners. Wallet↔member binding uses SIWE (EIP-4361; single-use nonce; EOA and ERC-1271 smart-wallet verification). Trust model matches the subscription endpoints: local-node-pubkey identity + CORS, not bearer roles.
 
 **Deployment status: live on Base mainnet** (chain 8453), with SettlementRouter v2 (blast-radius caps), deployed 2026-08-07. Every node gets the chain from `bitcorn-lightning-node/docker-compose.yml` (`BASE_CHAIN_ID`), and release builds of the web app need `VITE_BASE_CHAIN_ID` set. A local build of the web app, and an API run without `BASE_CHAIN_ID`, use Base Sepolia (testnet).
 
@@ -262,7 +262,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Corn Moving Averages
 
 **Stablecoin rail (live on Base mainnet)**
-- USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, 60s event sync (see § Stablecoin Rail above)
+- USDC settlements between members, or between the treasury and a member, via non-custodial SettlementRouter: wallet-signed, SIWE-bound registration, event sync (see § Stablecoin Rail above)
 
 **Other**
 - Coinbase Onramp via Cloudflare Worker session token (see `docs/COINBASE_INTEGRATION.md`)
