@@ -234,16 +234,10 @@ export async function submit(server: Server, op: WireOperation, sent: Sent, wait
 const CATCH_UP_MS = 5000;
 export async function settle(server: Server, sent: Sent, waitMs = SETTLE_MS): Promise<Hex> {
   let { block } = sent;
-  let twice = false;
   for (let pause = 1500, end = Date.now() + waitMs; ; ) {
     const s = await server.status({ ...sent, block }).catch(() => null);
-    if (s?.state === "never") {
-      if (twice || block === sent.block) throw new Failure("never_ran");
-      // The search was done in steps, some of them on blocks that were new then. All of it once more, now that none is.
-      twice = true;
-      block = sent.block;
-      continue;
-    }
+    // The server says it only when it is proven, and never because a search found nothing (record.ts).
+    if (s?.state === "never") throw new Failure("never_ran");
     if (s?.state === "done") {
       if (!s.success) throw new Failure("reverted");
       return s.txHash;
