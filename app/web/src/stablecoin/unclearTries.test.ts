@@ -6,7 +6,8 @@
 // behind taken for one that has caught up, or the other way round; a payment
 // from a wallet that isn't linked now, or one the node's list lacks for good, taken
 // for one that didn't go; the member asked when only a read failed, or when only the
-// page's own approval was sent since; and a corrected note paid a second time.
+// page's own approval was sent since; a corrected note paid a second time; and one of
+// two equal invoices taken for the other.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
@@ -77,7 +78,7 @@ it("a payment that may have gone keeps its reference until the list has it; anot
   const first = attempt();
   expect(refFor(ME, { ...PAY, recipient: PAY.recipient.toLowerCase() })).toBe(first);
   for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
-    expect(refFor(ME, other).slice(-32)).not.toBe(first.slice(-32));
+    expect(refFor(ME, other)).not.toBe(first);
   }
   forgetListed(ME, [first]);
   expect(unclearTries(ME)).toEqual([]);
@@ -319,18 +320,26 @@ it("the same amount to the same address is held whatever the note, unless the me
   expect(await check(eight)).toMatchObject({ on: { note: "Invoice 8" } });
 });
 
-// Catches a warning left over from the first try, or next month's payment held, after it went with a corrected note.
-it("a payment tried again with another note has that note's code, and still counts as the same one", async () => {
-  const wrong = { ...PAY, note: "Invoise 7" };
-  const right = { ...PAY, note: "Invoice 7" };
-  const first = attempt(wrong, "unclear");
-  const code = attempt({ ...right, amountUnits: 1n }, "sent").slice(0, 34);
+// Catches one of two equal invoices paid twice, or said to be paid, because of what is known of the other.
+it("what is known of one invoice says nothing of another of the same amount to the same address", async () => {
+  const [seven, eight, nine] = ["Invoice 7", "Invoice 8", "Invoice 9"].map((note) => ({ ...PAY, note }));
+  const seventh = attempt(seven, "unclear");
   later(30 * MIN);
-  const second = attempt(right, "unclear");
-  expect(second.slice(0, 34)).toBe(code);
-  expect(second).not.toBe(first);
-  forgetListed(ME, [second]);
-  expect(unclearTries(ME)).toEqual([]);
+  const eighth = attempt(eight, "unclear");
+  later(30 * MIN);
+  const [key] = Object.keys(localStorage);
+  const both = localStorage.getItem(key)!;
+  for (const about of [() => forgetListed(ME, [eighth]), () => saidYes(ME, eighth), () => saidNo(ME, eighth)]) {
+    localStorage.setItem(key, both);
+    about();
+    expect(unclearTries(ME).filter((t) => !t.put_away_at).map((t) => t.ref)).toEqual([seventh]);
+  }
+  // Invoice 8 didn't go, and is put away. Invoice 9 is another payment. Then Invoice 8 again, and that one may have gone.
+  const ninth = attempt(nine, "unclear");
+  saidAnother(ME, ninth, "Invoice 8");
+  attempt(eight, "unclear");
+  later(MIN);
+  expect(await checkEarlier(ME, eight, WALLET, triesOf(ME, eight), node([]))).toMatchObject({ kind: "wait", on: { note: "Invoice 8" } });
 });
 
 // Catches a payment held for good because the only way out was a "no" that wasn't true.
@@ -356,7 +365,7 @@ it("a request the wallet didn't take leaves no entry, and an earlier one may be 
   attempt(PAY, "not_taken");
   expect(unclearTries(ME)).toEqual([]);
   attempt(PAY, "unclear");
-  attempt(PAY, "not_taken");
+  attempt({ ...PAY, note: "Invoice 1024" }, "not_taken"); // the note corrected since
   expect(unclearTries(ME)).toHaveLength(1);
   expect(holdOn(triesOf(ME, PAY), WALLET, Date.now())).toMatchObject({ kind: "ask" });
 });

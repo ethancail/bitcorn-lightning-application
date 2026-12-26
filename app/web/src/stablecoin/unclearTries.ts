@@ -133,25 +133,17 @@ function isFor(t: UnclearTry, p: Payment): boolean {
   );
 }
 
-/** Tries for the same payment share the second half of their reference. The first is the
- *  note's code (tradeRef.ts), which is another one when the member corrects the note. */
-export function samePayment(a: string, b: string): boolean {
-  return a.slice(-32) === b.slice(-32);
-}
-
 /** The tries under which this same payment may have gone. */
 export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
   return read(memberPubkey).filter((t) => isFor(t, p));
 }
 
 /** This payment's reference: the one it was tried with when that try may have gone, else a new
- *  one. With another note than that try had, its code is the new note's. */
+ *  one. Never one of a try with another note: that may be another invoice, and what is known of
+ *  the one would then be taken for the other. */
 export function refFor(memberPubkey: string, p: Payment): Hex {
-  const tries = triesOf(memberPubkey, p);
-  const same = tries.find((t) => t.note === p.note.trim());
-  if (same) return same.ref;
-  const ref = newTradeRef(p.note);
-  return tries.length > 0 ? `0x${ref.slice(2, 34)}${tries[0].ref.slice(-32)}` : ref;
+  const same = triesOf(memberPubkey, p).find((t) => t.note === p.note.trim());
+  return same ? same.ref : newTradeRef(p.note);
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id.
@@ -193,14 +185,14 @@ export function tryAsked(
 }
 
 /** This page sent something from that wallet: an approval, or with `ref` a payment,
- *  which says nothing about the other tries, but settles those for the same one. */
+ *  which says nothing about the other tries, but settles those with that reference. */
 export function ownSent(memberPubkey: string, wallet: string, hash: Hex, ref?: Hex): void {
   const tries = read(memberPubkey);
   if (tries.length === 0) return;
   write(
     memberPubkey,
     tries.map((t) =>
-      t.from !== wallet.toLowerCase() || (ref && samePayment(t.ref, ref))
+      t.from !== wallet.toLowerCase() || t.ref === ref
         ? t
         : { ...t, own: [...(t.own ?? []), hash].slice(-MOST) },
     ),
@@ -221,15 +213,16 @@ export function tryEnded(memberPubkey: string, id: string, end: TryEnd): void {
   if (waitingOn === id) waitingOn = null;
   live.delete(id);
   const tries = read(memberPubkey);
-  const ref = tries.find((t) => t.id === id)?.ref ?? "";
+  const asked = tries.find((t) => t.id === id);
   write(
     memberPubkey,
     tries.flatMap((t): UnclearTry[] => {
       if (t.id === id) return end === "unclear" ? [{ ...t, ended_at: Date.now(), put_away_at: undefined }] : [];
-      if (!samePayment(t.ref, ref)) return [t];
       // The payment went, and this try was ruled out before the wallet was asked again.
-      if (end === "sent" && t.ended_at !== undefined) return [];
-      return [end === "not_taken" ? { ...t, ended_at: undefined, put_away_at: undefined } : t];
+      if (end === "sent" && t.ref === asked?.ref && t.ended_at !== undefined) return [];
+      // Whatever its note: the note may have been corrected since.
+      const maybeWaiting = end === "not_taken" && t.recipient === asked?.recipient && t.units === asked.units;
+      return [maybeWaiting ? { ...t, ended_at: undefined, put_away_at: undefined } : t];
     }),
   );
 }
@@ -252,14 +245,10 @@ export function refsIn(rows: readonly SettlementRow[]): string[] {
   return rows.map((r) => r.trade_ref);
 }
 
-function isListed(t: UnclearTry, listed: readonly string[]): boolean {
-  return listed.some((ref) => samePayment(ref, t.ref));
-}
-
 /** The member's list has these payments (refsIn): they went. */
 export function forgetListed(memberPubkey: string, listed: readonly string[]): void {
   const tries = read(memberPubkey);
-  const next = tries.filter((t) => !isListed(t, listed));
+  const next = tries.filter((t) => !listed.includes(t.ref));
   if (next.length < tries.length) write(memberPubkey, next);
 }
 
@@ -280,16 +269,16 @@ export function canSayNo(t: UnclearTry, now = Date.now()): boolean {
 export function saidNo(memberPubkey: string, ref: Hex): boolean {
   const now = Date.now();
   const tries = read(memberPubkey).map((t) => {
-    if (!samePayment(t.ref, ref) || !canSayNo(t, now)) return t;
+    if (t.ref !== ref || !canSayNo(t, now)) return t;
     return t.ended_at === undefined ? { ...t, ended_at: now } : { ...t, put_away_at: now };
   });
   write(memberPubkey, tries);
-  return tries.every((t) => !samePayment(t.ref, ref) || t.put_away_at !== undefined);
+  return tries.every((t) => t.ref !== ref || t.put_away_at !== undefined);
 }
 
 /** The member looked in the wallet and says that this payment went: its tries end. */
 export function saidYes(memberPubkey: string, ref: Hex): void {
-  write(memberPubkey, read(memberPubkey).filter((t) => !samePayment(t.ref, ref)));
+  write(memberPubkey, read(memberPubkey).filter((t) => t.ref !== ref));
 }
 
 /** The member says that a payment with this note is another one than that try. */
@@ -297,7 +286,7 @@ export function saidAnother(memberPubkey: string, ref: Hex, note: string): void 
   write(
     memberPubkey,
     read(memberPubkey).map((t) =>
-      samePayment(t.ref, ref) ? { ...t, others: [...(t.others ?? []), note.trim()] } : t,
+      t.ref === ref ? { ...t, others: [...(t.others ?? []), note.trim()] } : t,
     ),
   );
 }
@@ -503,7 +492,7 @@ export async function checkEarlier(
     const seen = await lookOf(reads);
     const { refs, all } = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
     forgetListed(memberPubkey, refs);
-    const went = tries.filter((t) => isListed(t, refs));
+    const went = tries.filter((t) => refs.includes(t.ref));
     if (went.length > 0) return { kind: "went", otherNote: went.every((t) => t.note !== p.note.trim()) };
     const look = seen !== null && all ? seen.look : null;
     const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at).reverse(); // newest first

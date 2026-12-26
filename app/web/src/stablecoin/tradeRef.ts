@@ -1,7 +1,7 @@
 // One payment, one reference: new for each payment a member means to make, and
-// used again only when the wallet is asked again for that same one
-// (unclearTries.ts; its second half, when the note has changed). Two payments with
-// the same note, or none, used to share it, and couldn't be told apart on the chain.
+// used again only when the wallet is asked again for that same one, with the same
+// note (unclearTries.ts). Two payments with the same note, or none, used to share it,
+// and couldn't be told apart on the chain.
 //
 // With a note, the first half is still the note's own code (the start of its
 // keccak256), so whoever knows the words can check them against the payment. The

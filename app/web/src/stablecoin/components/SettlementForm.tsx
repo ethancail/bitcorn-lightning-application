@@ -79,7 +79,6 @@ import {
   saidAnother,
   saidNo,
   saidYes,
-  samePayment,
   stoppedWaiting,
   triesOf,
   tryAsked,
@@ -695,7 +694,7 @@ export default function SettlementForm({
     : tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.
-  const sameTries = unclear.filter((t) => !t.put_away_at && earlierTry && samePayment(t.ref, earlierTry.ref));
+  const sameTries = unclear.filter((t) => !t.put_away_at && earlierTry && t.ref === earlierTry.ref);
   // What the check found, unless the wallet has answered that try since.
   const hold =
     held && held.on.ended_at === earlierTry?.ended_at
