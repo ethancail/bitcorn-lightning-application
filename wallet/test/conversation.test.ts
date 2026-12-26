@@ -55,9 +55,9 @@ test("ignores public pages, other windows, and anything not exactly a request", 
 test("a payment's name is plain letters, numbers and a few signs, or it is no request", () => {
   const { heard, opener, channel } = setup();
   const pay = (name: string, id: string) => channel.receive({ source: opener, origin: NODE, data: { v: VERSION, type: "pay", id, address: ONE, recipient: TWO, amount: "5", tradeRef: `0x${"01".repeat(32)}`, name } });
-  ["Dave's Elevator", "Müller & Sons #2"].forEach((name, i) => pay(name, `ok${i}`));
-  ["", " Dave", "D\u0430ve", "Da\u200bve", "D\u0336ave", "\u202eevaD", "0x90F7 9bf6", "a".repeat(41), "Dave\nPaid", "$5"].forEach((name, i) => pay(name, `no${i}`));
-  assert.deepEqual(heard.map((r) => r.id), ["ok0", "ok1"]);
+  ["Dave's Elevator", "Müller & Sons #2", "Oxford Seed", "Fox Farm", "10x20 Storage"].forEach((name, i) => pay(name, `ok${i}`));
+  ["", " Dave", "D\u0430ve", "Da\u200bve", "D\u0336ave", "\u202eevaD", "0x90F7 9bf6", "a".repeat(41), "Dave\nPaid", "$5", "Cedar Creek Seed 0x90F7...b906", "Ox90F7...b906"].forEach((name, i) => pay(name, `no${i}`));
+  assert.deepEqual(heard.map((r) => r.id), ["ok0", "ok1", "ok2", "ok3", "ok4"]);
 });
 
 test("same tab: goes by the browser's word for who posted, and answers only there", () => {
