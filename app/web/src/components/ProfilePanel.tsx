@@ -233,7 +233,12 @@ function btnStyle(active: boolean, border: string, color = "var(--amber)"): Reac
   };
 }
 
+// The fallback is the thrown message, which starts with the code; the sentence
+// the API sends with node_not_ready is shown without it.
+const NODE_NOT_READY = "Your node isn't ready yet. Try again in a minute.";
+
 function saveErrorCopy(code: string | undefined, fallback: string | undefined): string {
+  if (code === "node_not_ready") return NODE_NOT_READY;
   if (code === "alias_not_available") return "This alias is not available, please choose another.";
   if (code === "alias_lnd_failed")
     return "Could not update the alias on your Lightning node — please try again.";
@@ -241,6 +246,7 @@ function saveErrorCopy(code: string | undefined, fallback: string | undefined): 
 }
 
 function clearErrorCopy(code: string | undefined, fallback: string | undefined): string {
+  if (code === "node_not_ready") return NODE_NOT_READY;
   if (code === "alias_lnd_failed")
     return "Local alias cleared, but updating your Lightning node failed — the network announcement may lag.";
   return fallback ?? "Could not clear your alias — please try again.";

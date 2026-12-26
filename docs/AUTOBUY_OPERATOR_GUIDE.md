@@ -6,7 +6,7 @@ A checklist for wiring up Auto-Buy on a BitCorn Lightning node: on Coinbase (Ste
 
 ## Prerequisites
 
-- Verified **coinbase.com** account (KYC complete) with a USD balance ≥ $10
+- Verified **coinbase.com** account (KYC complete) with a USD or USDC balance ≥ $10
 - Operator access to the BitCorn Lightning dashboard with the **Treasury** role
 - Phone or hardware key registered for Coinbase 2FA
 - BitCorn Lightning app installed and running on Umbrel
@@ -22,7 +22,7 @@ A checklist for wiring up Auto-Buy on a BitCorn Lightning node: on Coinbase (Ste
    - **Trade** (place buy orders)
    - **Transfer** (withdraw BTC)
 
-   A key missing **Transfer** passes save-time verification but fails silently 72h later at the sweep step. Auto-Buy uses Transfer only to send your bitcoin to your node's own address; [Step 3](#step-3--whitelist-the-deposit-address-on-coinbase) adds that address to Coinbase's withdrawal allowlist.
+   A key missing **Transfer** passes save-time verification but fails at the sweep step, 72h or more after the buy (the sweep runs only on its weekday). Auto-Buy shows an alert when it does, and the bitcoin stays on Coinbase. Auto-Buy uses Transfer only to send your bitcoin to your node's own address; [Step 3](#step-3--whitelist-the-deposit-address-on-coinbase) adds that address to Coinbase's withdrawal allowlist.
 6. **IP allowlist** — optional. If you have a static home IP, add it (`curl ifconfig.me` from your Umbrel host). Most residential ISPs rotate; leave blank for unattended operation. JWT signing is the real auth boundary.
 7. Click **Create**. Coinbase downloads a JSON file. Keep it — you can't re-download it.
 
