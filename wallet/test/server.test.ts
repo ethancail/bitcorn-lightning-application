@@ -593,6 +593,23 @@ test("without a ticket, a connection is held to its share of the pot, and all of
   assert.equal(await paid(recovering(others[4]), { at }), "paid");
 });
 
+// catches: the owner of one wallet moving its nonce by hand and holding a place at each, from many connections, until nobody else can get back in
+test("without a ticket, one member's wallets can't hold a pot, however fast their nonces move, and none of them is without its first places for it", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const book = await ledger(at);
+  const [who, gwei] = [newMember(), 100_000];
+  for (const [wallet, member] of [["0xa0", who], ["0xa1", who], ["0xb0", newMember()]]) await book.claim({ wallet, nonce: 0, purpose: "move", by: { member }, gwei: 1 });
+  const places = async (wallet: string) => {
+    for (let nonce = 0; ; nonce++) {
+      const r = await book.claim({ wallet, nonce, purpose: "recover", by: { source: [`a${++next}`, `b${next}`, `c${next}`] }, gwei });
+      if ("refused" in r) return [nonce, r.refused];
+    }
+  };
+  const [share, own] = [(LIMITS.total.recover * LIMITS.withoutTicket.perMember.share) / gwei, LIMITS.withoutTicket.perWallet.aDay.recover];
+  assert.deepEqual([await places("0xa0"), await places("0xa1"), await places("0xb0")], [[share, "limit_member"], [own, "limit_member"], [share, "limit_member"]]);
+});
+
 test("everyone together can't go past the day's total, and one pot can't empty another", async () => {
   // Each at nearly the most one operation may be counted at. 0.014 gwei: the price the server works out from the mock chain.
   gas = Math.floor((LIMITS.gasPerOperation / 5) * 0.99);
@@ -789,7 +806,7 @@ test("a place nobody used comes back by itself once the sponsor's yes has ended,
   nonces.set(hidden.toLowerCase(), most);
   await yes(hidden, "move", now() + 120, { gwei: 1 });
   const again = (nonce: number, gwei = 1) => book.claim({ wallet: hidden.toLowerCase(), nonce, purpose: "recover", by: someone("recover"), gwei });
-  for (let i = 0; i < most; i++) await book.agreed((await again(i, i ? 1 : LIMITS.perOperation)).id, { hash: toHex(++next, { size: 32 }), block: toHex(START), until: now() - 61 });
+  for (let i = 0; i < most; i++) await book.agreed((await again(i, i ? 1 : LIMITS.perOperation - (most - 1))).id, { hash: toHex(++next, { size: 32 }), block: toHex(START), until: now() - 61 });
   await yes(twice, "recover", now() + 120, { gwei: 1 });
 
   // One wallet asked about 60 times, whose nonce then moved, and one in another pot, both there first. The pot is full behind them. Nobody asks again.

@@ -40,7 +40,14 @@ export const LIMITS = {
   },
   withoutTicket: {
     /** In 24 hours, for all the wallets of one member together, or having many would be a way round their day. Only what ran counts, or was handed on to be sent, and only the wallets' own keys can sign that. */
-    perMember: { aDay: { recover: 5, out: 10 } },
+    perMember: {
+      aDay: { recover: 5, out: 10 },
+      /**
+       * The part of each of those two pots that the wallets of one member can hold at one time, but for the first places of each wallet (`perWallet.aDay`). The day alone doesn't
+       * hold them to that: what ran at a nonce is only counted once the record has been read, minutes later, and until then one place after another can be asked for.
+       */
+      share: 0.1,
+    },
     /**
      * `aDay`: of those, what each wallet always has, however much the member's other wallets have used. Not every wallet counted to a
      * member has to be theirs, and nobody may keep them from their money. So 20 wallets make at most 43 recoveries and 48 sends a day.

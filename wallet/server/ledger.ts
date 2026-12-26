@@ -181,6 +181,10 @@ export class Ledger extends DurableObject {
     const held = (where = "", ...args: string[]) => this.number(`COALESCE(SUM(gwei), 0) AS n FROM claim WHERE ${POTS[pot]} AND id <> ?${where}`, mine?.id ?? 0, ...args);
     if (member && held(" AND member = ?", member) + gwei > most * LIMITS.perMember.share) return { refused: "limit_member" };
     if (source && !owner && LIMITS.withoutTicket.perSource.some(({ share }, i) => held(` AND ${COLUMNS[i]} = ?`, source[i]) + gwei > most * share)) return { refused: "limit_source" };
+    // An owner can move their wallet's nonce by hand, and have a place at each. A stranger can only ask for one at each nonce that the owner's own key moves on from.
+    const { perMember, perWallet } = LIMITS.withoutTicket;
+    if (!owner && held(` AND wallet IN (${THEIRS})`, c.wallet) + gwei > most * perMember.share
+      && this.number(`COUNT(*) AS n FROM claim WHERE ${POTS[pot]} AND gwei > 0 AND id <> ? AND wallet = ?`, mine?.id ?? 0, c.wallet) >= perWallet.aDay[pot as "recover" | "out"]) return { refused: "limit_member" };
     if (held() + gwei > most) return { refused: "limit_total" };
 
     const { id } = sql.exec<{ id: number }>(
