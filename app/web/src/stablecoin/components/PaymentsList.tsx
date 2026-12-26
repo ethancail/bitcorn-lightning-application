@@ -29,7 +29,8 @@ import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import type { Move } from "../moves";
 import { byPlace } from "../payments";
-import type { BitcornWallet, Search } from "../useBitcornWallet";
+import type { Search } from "../tradeRef";
+import type { BitcornWallet } from "../useBitcornWallet";
 import { dayAndTime, dayOf } from "../useBlockTimes";
 import type { Names } from "../useNames";
 import type { Payments } from "../usePayments";
@@ -163,7 +164,7 @@ const whoIn = (address: string, names: Names | null): string => names?.of(addres
 /** After this long, a payment nobody has seen may be taken off the list by hand. */
 const DISMISS_AFTER_MS = 60 * 60_000;
 
-/** A search that has ended, or can't be made, is said to be so: the row would otherwise promise an answer that never comes. */
+/** Our node does the looking: it reads the network block by block (tradeRef.ts). When it has read far enough, or nobody can say how far it is, that is said: the row would otherwise promise an answer that never comes. */
 const SEARCH: Record<Search, string> = {
   looking: "We're looking for it on the network.",
   over: "We looked for it on the network and didn't find it. That doesn't prove it wasn't sent.",

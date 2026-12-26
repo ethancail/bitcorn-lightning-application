@@ -282,8 +282,8 @@ export const stablecoinApi = {
   getContractState: () =>
     railFetch<ContractStateResponse>("/api/stablecoin/contract-state"),
 
-  getSyncCursor: () =>
-    railFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor"),
+  getSyncCursor: (signal?: AbortSignal) =>
+    railFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor", { signal }),
 
   getSettlements: (params?: { beforeBlock?: number; limit?: number }) => {
     const qs = new URLSearchParams();

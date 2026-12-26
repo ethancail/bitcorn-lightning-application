@@ -55,7 +55,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
     <section className="panel ops">
       <div className="panel-body" role="status" data-trip={state}>
         <div className={said.good ? "mark big" : "mark warn big"}>
-          {!said.plain && <i aria-hidden>{said.good ? "✓" : isLive(trip) || state === "looking" ? "…" : "⚠"}</i>}
+          {!said.plain && <i aria-hidden>{said.good ? "✓" : isLive(trip) ? "…" : "⚠"}</i>}
           <span>{said.title}</span>
         </div>
         {said.text && <p>{said.text}</p>}
@@ -88,7 +88,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
             See it on BaseScan&nbsp;↗
           </a>
         )}
-        {!isLive(trip) && state !== "looking" && (
+        {!isLive(trip) && (
           <div className="acts">
             {/* The very same request again: a payment by its reference, a move by its id. So the wallet can say what became of it, and never sends it twice. */}
             {state === "unknown" && !trip.forgotten && (isMoney(ask) || ask.type === "collect") && (
@@ -155,8 +155,6 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
       return { title: "Waiting for it to go through", text: `You approved ${amount}${whom}. It takes a few seconds.` };
     case "linking":
       return { title: "Linking your wallet…" };
-    case "looking":
-      return { title: "Looking for your payment on the network…", text: `Your ${amount} may have been sent, so don't pay again yet.` };
     case "sent": {
       if (ask.type !== "pay") return { good: true, title: `You moved ${amount}${whom}.`, text: "The network has confirmed it." };
       // What they got isn't said here: the fee can have changed since this page read it. The list has it from the network's record.

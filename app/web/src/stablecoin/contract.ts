@@ -53,7 +53,6 @@ export const SETTLEMENT_ROUTER_ABI = parseAbi([
   "function dailyVolumeCap() view returns (uint256)",
   "function currentWindowVolume() view returns (uint256)",
   "function paused() view returns (bool)",
-  "event Settled(address indexed sender, address indexed recipient, uint256 amount, uint256 fee, bytes32 indexed tradeRef)",
 ]);
 
 /**
