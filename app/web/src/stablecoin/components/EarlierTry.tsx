@@ -60,9 +60,11 @@ export default function EarlierTry({
   walletName,
   justRefused,
   justEnded,
+  otherNote,
   noGoesAtOnce,
   onSaidYes,
   onSaidNo,
+  onSaidAnother,
 }: {
   tried: UnclearTry;
   /** Why this payment isn't sent again yet. */
@@ -73,17 +75,22 @@ export default function EarlierTry({
   justRefused: boolean;
   /** The message above is about this very try and says where to look. */
   justEnded: boolean;
+  /** The form has another reference than that try had. */
+  otherNote: boolean;
   /** After a "no" nothing is checked any more; else the wait starts. */
   noGoesAtOnce: boolean;
   onSaidYes: () => void;
   onSaidNo: () => void;
+  onSaidAnother: () => void;
 }) {
   const live = isLive(tried);
   const elsewhere = found?.kind === "other_wallet";
   const hold = live && !elsewhere ? null : found;
   // Without a hold a Send checks by itself, which is better than the member's word.
   const mayAnswer = hold !== null && hold.kind !== "wait" && canSayNo(tried);
-  const [asking, setAsking] = useState(justRefused && mayAnswer && (elsewhere || hold.kind === "ask"));
+  const [asking, setAsking] = useState<"went" | "another" | null>(
+    justRefused && !otherNote && mayAnswer && (elsewhere || hold.kind === "ask") ? "went" : null,
+  );
   if (justEnded && (live || !hold)) return null;
   const where = elsewhere ? `wallet ${shortAddress(tried.from!)}` : walletName;
   const mayStillShow = hold === null || hold.kind === "wait";
@@ -95,22 +102,30 @@ export default function EarlierTry({
         {!justEnded &&
           `An earlier try to send ${formatUsdcExact(BigInt(tried.units))} USDC to ` +
             `${shortAddress(tried.recipient)} (${new Date(tried.asked_at).toLocaleString()}) may have gone. ` +
+            (otherNote ? (tried.note ? `Its reference was “${tried.note}”. ` : "It had no reference. ") : "") +
             (mayStillShow ? FEW_MINUTES : "")}
-        {nextStep(tried, hold, walletName, linkedWallet, mayAnswer, asking)}
-        {mayAnswer && !asking && (
+        {nextStep(tried, hold, walletName, linkedWallet, mayAnswer, asking === "went")}
+        {!asking && (mayAnswer || otherNote) && (
           <div className="stablecoin-actions" style={{ marginTop: 8 }}>
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => setAsking(true)}>
-              I've looked in {elsewhere ? "that wallet" : walletName}
-            </button>
+            {mayAnswer && (
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setAsking("went")}>
+                I've looked in {elsewhere ? "that wallet" : walletName}
+              </button>
+            )}
+            {otherNote && (
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setAsking("another")}>
+                This is another payment
+              </button>
+            )}
           </div>
         )}
-        {asking && mayAnswer && (
+        {asking === "went" && mayAnswer && (
           <Question
             ask={`Open ${where} and look at its activity. Is this payment there?`}
             answers={[
               ["Yes, it's there", onSaidYes],
               ["No, it didn't go", onSaidNo],
-              ["I'm not sure", () => setAsking(false)],
+              ["I'm not sure", () => setAsking(null)],
             ]}
           >
             {tried.ended_at === undefined && "If it still waits there for your answer, answer it there first. "}
@@ -118,6 +133,17 @@ export default function EarlierTry({
             {noGoesAtOnce
               ? "If you say no and send it again, it goes at once. If the first one did go, you pay twice."
               : "If you say no, you can try again here a few minutes later."}
+          </Question>
+        )}
+        {asking === "another" && (
+          <Question
+            ask="Is this payment for something else than the earlier one?"
+            answers={[
+              ["Yes, send it now", onSaidAnother],
+              ["No, it's the same one", () => setAsking(null)],
+            ]}
+          >
+            If you only changed the reference, it is the same payment, and you could pay twice.
           </Question>
         )}
       </div>

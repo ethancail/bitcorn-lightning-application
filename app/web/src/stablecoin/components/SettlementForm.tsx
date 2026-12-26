@@ -76,6 +76,7 @@ import {
   lastLook,
   ownSent,
   refFor,
+  saidAnother,
   saidNo,
   saidYes,
   samePayment,
@@ -882,6 +883,7 @@ export default function SettlementForm({
           walletName={walletName}
           justRefused={held !== null}
           justEnded={step.kind === "notice" && step.mayBeSent}
+          otherNote={held !== null && typed !== null && !sameTries.some((t) => t.note === typed.note.trim())}
           noGoesAtOnce={sameTries.every((t) => t.ended_at !== undefined)}
           onSaidYes={() => {
             saidYes(memberPubkey, earlierTry.ref);
@@ -891,6 +893,10 @@ export default function SettlementForm({
           onSaidNo={() =>
             setStep(saidNo(memberPubkey, earlierTry.ref) ? { kind: "answered", message: SAID_NO } : { kind: "idle" })
           }
+          onSaidAnother={() => {
+            saidAnother(memberPubkey, earlierTry.ref, reference);
+            void submit();
+          }}
         />
       )}
       {step.kind === "wrong_chain" && (

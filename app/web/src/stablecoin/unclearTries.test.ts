@@ -6,12 +6,12 @@
 // behind taken for one that has caught up, or the other way round; a payment
 // from a wallet that isn't linked now, or one the node's list lacks for good, taken
 // for one that didn't go; the member asked when only a read failed, or when only the
-// page's own approval was sent since.
+// page's own approval was sent since; and a corrected note paid a second time.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
 import {
-  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, ownSent, refFor, saidNo, saidYes,
+  canSayNo, checkEarlier, type EarlierReads, forgetListed, holdOn, lastLook, ownSent, refFor, saidAnother, saidNo, saidYes,
   stoppedWaiting, triesOf, tryAsked, tryEnded, tryToLookFor, unclearTries, type TryEnd,
 } from "./unclearTries";
 
@@ -76,8 +76,8 @@ it("every new payment has a reference of its own, with the same note or none", (
 it("a payment that may have gone keeps its reference until the list has it; another payment never gets it", () => {
   const first = attempt();
   expect(refFor(ME, { ...PAY, recipient: PAY.recipient.toLowerCase() })).toBe(first);
-  for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, note: "Invoice 1043" }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
-    expect(refFor(ME, other)).not.toBe(first);
+  for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
+    expect(refFor(ME, other).slice(-32)).not.toBe(first.slice(-32));
   }
   forgetListed(ME, [first]);
   expect(unclearTries(ME)).toEqual([]);
@@ -126,7 +126,7 @@ it("the same payment waits until a good look at Base must have found the first; 
   later(4 * MIN); // the node's worst good case is under 3.5 minutes
   expect(hold(Date.now())).toMatchObject({ kind: "wait" });
   expect(hold(Date.now() - 4 * MIN)).toMatchObject({ kind: "node_behind" }); // no time is promised
-  for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, note: "another" }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
+  for (const other of [{ ...PAY, amountUnits: 1n }, { ...PAY, recipient: "0x" + "c".repeat(40) }]) {
     expect(hold(Date.now(), other)).toBeNull();
   }
   later(60 * MIN);
@@ -300,6 +300,37 @@ it("what this page itself sent since is known not to be the payment; anything el
   later(30 * MIN);
   expect(await check(6, { [approval]: 5 }, next)).toBeNull();
   expect(await check(7, { [approval]: 5 }, next)).toMatchObject({ kind: "ask" });
+});
+
+// Catches a second payment by somebody who only corrects a letter in the note.
+it("the same amount to the same address is held whatever the note, unless the member says it is another payment", async () => {
+  const seven = { ...PAY, note: "Invoice 7" };
+  const eight = { ...PAY, note: "Invoice 8" };
+  const ref = attempt(seven, "unclear");
+  const check = (p: typeof PAY, n = node([])) => checkEarlier(ME, p, WALLET, triesOf(ME, p), n);
+  for (const p of [eight, { ...PAY, note: "" }]) expect(await check(p)).toMatchObject({ kind: "wait" });
+  saidAnother(ME, ref, " Invoice 8");
+  expect(await check(eight)).toBeNull();
+  expect(await check(seven)).toMatchObject({ kind: "wait" });
+  // The other one ends unclear too: neither holds the other, each holds itself.
+  attempt(eight, "unclear");
+  later(MIN);
+  expect(await check(seven)).toMatchObject({ on: { note: "Invoice 7" } });
+  expect(await check(eight)).toMatchObject({ on: { note: "Invoice 8" } });
+});
+
+// Catches a warning left over from the first try, or next month's payment held, after it went with a corrected note.
+it("a payment tried again with another note has that note's code, and still counts as the same one", async () => {
+  const wrong = { ...PAY, note: "Invoise 7" };
+  const right = { ...PAY, note: "Invoice 7" };
+  const first = attempt(wrong, "unclear");
+  const code = attempt({ ...right, amountUnits: 1n }, "sent").slice(0, 34);
+  later(30 * MIN);
+  const second = attempt(right, "unclear");
+  expect(second.slice(0, 34)).toBe(code);
+  expect(second).not.toBe(first);
+  forgetListed(ME, [second]);
+  expect(unclearTries(ME)).toEqual([]);
 });
 
 // Catches a payment held for good because the only way out was a "no" that wasn't true.

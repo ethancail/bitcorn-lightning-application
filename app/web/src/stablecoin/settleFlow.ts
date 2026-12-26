@@ -120,7 +120,7 @@ export interface SettleCalls {
   /** An earlier try for this same payment, read afresh: it is in the member's
    *  list, or it may have gone and can't be ruled out yet. Null: neither.
    *  `last`: the wallet is asked for the payment right after this. */
-  checkEarlier: (last: boolean) => Promise<{ kind: "went" } | Hold | null>;
+  checkEarlier: (last: boolean) => Promise<{ kind: "went"; otherNote?: boolean } | Hold | null>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
   /** Put the wallet on the settlement chain; call `onSwitching` just before
@@ -371,8 +371,11 @@ async function runOnce(
     return {
       kind: "refused",
       message:
-        "Your earlier try for this payment went through, so it wasn't sent again. If it isn't in your " +
-        `history below yet, it will be in a few seconds.${note}`,
+        (earlier.otherNote
+          ? "Your earlier try for the same amount to the same address went through, so this one wasn't " +
+            "sent. If this is another payment, press Send again."
+          : "Your earlier try for this payment went through, so it wasn't sent again. If it isn't in your " +
+            "history below yet, it will be in a few seconds.") + note,
     };
   }
   const stopped = await stopForEarlier(false);

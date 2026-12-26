@@ -14,6 +14,10 @@
 // the member said that it didn't go (holdOn, saidNo). So one row in the list
 // settles every try with its reference.
 //
+// The same amount to the same address is the same payment, whatever the note: a
+// note with a letter corrected must not pay twice. For two real invoices of the
+// same amount the member says that this is another payment (saidAnother).
+//
 // In the browser's storage, one key per member, like pendingStore.ts, and it
 // tells the page of a change with the same event.
 
@@ -52,7 +56,7 @@ const SHOWS_WITHIN_MS = LOOK_HAS_IT_MS + 2 * MINUTE;
 /** Without a good look for this long the node is behind (RAIL_STALE_THRESHOLD_MS). */
 const NODE_BEHIND_MS = 3 * MINUTE;
 
-/** What makes two tries the same payment. */
+/** The address and the amount make two tries the same payment. */
 export interface Payment {
   recipient: string;
   amountUnits: bigint;
@@ -73,6 +77,8 @@ export interface UnclearTry {
   /** This page's other transactions from that wallet since then: approvals, and other
    *  payments. They count too, and aren't this payment. */
   own?: Hex[];
+  /** The notes under which the member said that it is another payment than this. */
+  others?: string[];
   asked_at: number;
   /** When the wallet answered. Without an answer it can still go at any time. */
   ended_at?: number;
@@ -111,13 +117,14 @@ function isFor(t: UnclearTry, p: Payment): boolean {
   return (
     t.recipient === p.recipient.trim().toLowerCase() &&
     t.units === p.amountUnits.toString() &&
-    t.note === p.note.trim()
+    !t.others?.includes(p.note.trim())
   );
 }
 
-/** Tries for the same payment share their reference. */
+/** Tries for the same payment share the second half of their reference. The first is the
+ *  note's code (tradeRef.ts), which is another one when the member corrects the note. */
 export function samePayment(a: string, b: string): boolean {
-  return a === b;
+  return a.slice(-32) === b.slice(-32);
 }
 
 /** The tries under which this same payment may have gone. */
@@ -125,9 +132,14 @@ export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
   return read(memberPubkey).filter((t) => isFor(t, p));
 }
 
-/** This payment's reference: the one it was tried with when that try may have gone, else a new one. */
+/** This payment's reference: the one it was tried with when that try may have gone, else a new
+ *  one. With another note than that try had, its code is the new note's. */
 export function refFor(memberPubkey: string, p: Payment): Hex {
-  return triesOf(memberPubkey, p)[0]?.ref ?? newTradeRef(p.note);
+  const tries = triesOf(memberPubkey, p);
+  const same = tries.find((t) => t.note === p.note.trim());
+  if (same) return same.ref;
+  const ref = newTradeRef(p.note);
+  return tries.length > 0 ? `0x${ref.slice(2, 34)}${tries[0].ref.slice(-32)}` : ref;
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id.
@@ -141,19 +153,27 @@ export function tryAsked(
   approval?: Hex,
 ): string {
   const id = newTradeRef();
+  const recipient = p.recipient.toLowerCase();
+  const units = p.amountUnits.toString();
+  const note = p.note.trim();
+  const tries = read(memberPubkey);
   waitingOn = id;
   live.add(id);
   write(memberPubkey, [
-    ...read(memberPubkey),
+    ...tries,
     {
       id,
       ref,
-      recipient: p.recipient.toLowerCase(),
-      units: p.amountUnits.toString(),
-      note: p.note.trim(),
+      recipient,
+      units,
+      note,
       from: wallet.toLowerCase(),
       count,
       own: approval && [approval],
+      // Another payment than those, so those are another than this.
+      others: tries
+        .filter((t) => t.recipient === recipient && t.units === units && t.others?.includes(note))
+        .map((t) => t.note),
       asked_at: Date.now(),
     },
   ]);
@@ -260,6 +280,16 @@ export function saidYes(memberPubkey: string, ref: Hex): void {
   write(memberPubkey, read(memberPubkey).filter((t) => !samePayment(t.ref, ref)));
 }
 
+/** The member says that a payment with this note is another one than that try. */
+export function saidAnother(memberPubkey: string, ref: Hex, note: string): void {
+  write(
+    memberPubkey,
+    read(memberPubkey).map((t) =>
+      samePayment(t.ref, ref) ? { ...t, others: [...(t.others ?? []), note.trim()] } : t,
+    ),
+  );
+}
+
 /** Every payment that may have gone, those the member put away for a day after. */
 export function unclearTries(memberPubkey: string): UnclearTry[] {
   return read(memberPubkey).filter((t) => t.id !== waitingOn);
@@ -270,8 +300,8 @@ export function isFrom(t: UnclearTry, wallet: string): boolean {
   return t.from === undefined || t.from === wallet.toLowerCase();
 }
 
-/** The one to tell the member about: this same payment, one with its address and amount, or else
- *  the newest of the last day. */
+/** The one to tell the member about: this same payment, first one with its note, or else the
+ *  newest of the last day. */
 export function tryToLookFor(
   tries: UnclearTry[],
   payment: Payment | null,
@@ -280,8 +310,8 @@ export function tryToLookFor(
   const newestFirst = tries.filter((t) => !t.put_away_at).reverse();
   return (
     (payment &&
-      (newestFirst.find((t) => isFor(t, payment)) ??
-        newestFirst.find((t) => isFor(t, { ...payment, note: t.note })))) ??
+      (newestFirst.find((t) => isFor(t, payment) && t.note === payment.note.trim()) ??
+        newestFirst.find((t) => isFor(t, payment)))) ??
     newestFirst.find((t) => now - t.asked_at < RECENT_MS)
   );
 }
@@ -451,7 +481,7 @@ export async function checkEarlier(
   kept: readonly UnclearTry[],
   reads: EarlierReads,
   onReading?: () => void,
-): Promise<{ kind: "went" } | Hold | null> {
+): Promise<{ kind: "went"; otherNote?: boolean } | Hold | null> {
   const held = (look: number | null) => holdOn(triesOf(memberPubkey, p), wallet, look);
   const tries = [...kept, ...triesOf(memberPubkey, p)];
   if (tries.length === 0) return null;
@@ -461,7 +491,8 @@ export async function checkEarlier(
     const seen = await lookOf(reads);
     const { refs, all } = await refsSince(Math.min(...tries.map((t) => t.asked_at), Date.now()), reads);
     forgetListed(memberPubkey, refs);
-    if (tries.some((t) => isListed(t, refs))) return { kind: "went" };
+    const went = tries.filter((t) => isListed(t, refs));
+    if (went.length > 0) return { kind: "went", otherNote: went.every((t) => t.note !== p.note.trim()) };
     const look = seen !== null && all ? seen.look : null;
     const open = triesOf(memberPubkey, p).filter((t) => !t.put_away_at).reverse(); // newest first
     const hold = held(look);
