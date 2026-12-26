@@ -1,8 +1,9 @@
 // guards: money, integrity, consent-text
 // catches: the wallet opened again for a payment that went but isn't in the list
 // yet, also on the member's word; a warning left over from a try after its retry
-// went; two payments sharing a reference, or a second try getting a new one; and a
-// try that surely didn't go wiping out an earlier one that may have.
+// went; two payments sharing a reference, or a second try getting a new one; a try
+// that surely didn't go wiping out an earlier one that may have; and a node that is
+// behind taken for one that has caught up, or the other way round.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
@@ -23,13 +24,20 @@ function attempt(p = PAY, end?: TryEnd) {
   stoppedWaiting();
   return ref;
 }
-const cursor = (over: Partial<SyncCursorResponse> = {}): SyncCursorResponse => ({
-  last_synced_block_number: 1, last_synced_at: 1, staleness_seconds: 20, staleness_label: "fresh", ...over,
+const cursor = (over: Partial<SyncCursorResponse> = {}): SyncCursorResponse => {
+  const age = over.staleness_seconds ?? 20;
+  return {
+    last_synced_block_number: 1, last_synced_at: Date.now() - age * 1000, staleness_seconds: age, staleness_label: "fresh", ...over,
+  };
+};
+/** Base, by the ages of the node's last block and of the newest one. */
+const blocks = (nodes: number, newest = 0) => ({
+  blockTime: async (block?: number) => Date.now() - (block === undefined ? newest : nodes),
 });
 /** A node whose list has `listed`, newest first, `size` rows to a page. */
 const node = (listed: string[], over: Partial<SyncCursorResponse> = {}, size = 50): EarlierReads => ({
   cursor: async () => cursor(over),
-  tip: async () => 100n,
+  ...blocks(33_000),
   page: async (before = Infinity) => {
     const rows = listed.map((trade_ref, i) => ({
       trade_ref, tx_hash: `0x${i}`, log_index: 0, block_number: 1000 - i, direction: "sent", discovered_at: Date.now(),
@@ -167,14 +175,31 @@ it("an earlier try found in the list during a run stops it, also when its entry 
   expect(await checkEarlier(ME, PAY, triesOf(ME, PAY), node([first]))).toBeNull(); // the next payment
 });
 
-// Catches a payment that is past the first page, or in blocks the node hasn't read, taken for one that didn't go.
-it("a payment further down the list is found, and a node that read only part of what it missed proves nothing", async () => {
+// Catches a node that has caught up called behind for most of each minute, and a payment in
+// blocks the node hasn't read taken for one that didn't go.
+it("how far the node has read goes by the time of its last block, not by its word or by a count of blocks", async () => {
+  attempt(PAY, "unclear");
+  later(30 * MIN);
+  const check = (reads: Partial<EarlierReads>, over = {}) => checkEarlier(ME, PAY, triesOf(ME, PAY), { ...node([], over), ...reads });
+  // Permits: just before the next look, at five blocks a second and at one in two.
+  for (const depth of [13_000, 128_000]) expect(await check(blocks(depth + 60_000), { staleness_seconds: 60 })).toBeNull();
+  for (const [why, reads, over] of [
+    ["it says it is current, and read only a part", blocks(40 * MIN)],
+    ["the page's Base node stands still too", blocks(40 * MIN, 40 * MIN)],
+    ["the node's clock is slow", blocks(40 * MIN), { last_synced_at: Date.now() - 39 * MIN }],
+    ["the block's time can't be read", { blockTime: (b) => (b === undefined ? blocks(0).blockTime() : Promise.reject(new Error("down"))) }],
+    ["the block is from the future", blocks(-10 * MIN)],
+  ] as [string, Partial<EarlierReads>, object?][]) {
+    expect(await check(reads, over), why).toEqual({ kind: "node_behind" });
+  }
+});
+
+// Catches a payment that is past the first page taken for one that didn't go.
+it("a payment further down the list is found, and a list that can't be read whole proves nothing", async () => {
   const first = attempt(PAY, "unclear");
   later(30 * MIN);
   const others = Array.from({ length: 7 }, (_, i) => `0x${i}`);
   const check = (n: EarlierReads) => checkEarlier(ME, PAY, triesOf(ME, PAY), n);
-  expect(await check({ ...node([]), tip: async () => 5_000n })).toEqual({ kind: "node_behind" });
-  expect(await check({ ...node([]), tip: () => Promise.reject(new Error("down")) })).toEqual({ kind: "node_behind" });
   expect(await check(node(others, {}, 3))).toBeNull();
   expect(await check(node(Array(40).fill("0x"), {}, 2))).toEqual({ kind: "node_behind" }); // too long to read
   expect(await check(node(others, {}, 1))).toEqual({ kind: "node_behind" }); // one block fills a page

@@ -23,7 +23,7 @@ vi.mock("wagmi", () => {
     readContract: async (a: { functionName: string }) => (a.functionName === "balanceOf" ? 10n ** 12n : w.allowance),
     getBalance: async () => 1n,
     estimateContractGas: async () => 90_000n,
-    getBlockNumber: async () => 100n,
+    getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }),
     waitForTransactionReceipt: async () => ({ status: "success" }),
   };
   return {
@@ -43,7 +43,7 @@ vi.mock("../client", () => ({
     screen: async () => ({ result: "clear", listed: null }),
     getSyncCursor: async () => {
       if (w.nodeDown) throw new Error("down");
-      return { last_synced_block_number: 99, staleness_seconds: 5, staleness_label: "fresh" };
+      return { last_synced_block_number: 99, last_synced_at: Date.now() - 5_000, staleness_seconds: 5, staleness_label: "fresh" };
     },
     getSettlements: async () => ({ settlements: w.rows, next_before_block: null }),
   },

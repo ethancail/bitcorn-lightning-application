@@ -378,7 +378,8 @@ export default function SettlementForm({
             checkEarlier: () =>
               checkEarlier(memberPubkey, payment, keptTries, {
                 cursor: stablecoinApi.getSyncCursor,
-                tip: () => client.getBlockNumber({ cacheTime: 0 }),
+                blockTime: async (n) =>
+                  Number((await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) })).timestamp) * 1000,
                 page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
               }),
             readUsdcBalance: async () =>

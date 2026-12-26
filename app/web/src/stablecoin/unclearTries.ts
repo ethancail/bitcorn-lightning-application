@@ -32,16 +32,20 @@ const RECENT_MS = 24 * 60 * 60 * 1000;
 
 // ─── How long a payment can be missing from the list ──────────────────────
 //
-// The node reads only blocks 64 below the newest (env.ts BASE_CONFIRMATION_DEPTH;
-// 128 s at Base's 2 s a block), looks once a minute (base/sync.ts), and the list
-// is read every 15 s: up to 3 min 23 s when all goes well.
+// The node reads only blocks 64 below the newest (env.ts BASE_CONFIRMATION_DEPTH),
+// looks once a minute (base/sync.ts), and the list is read every 15 s: about a
+// minute and a half when all goes well. How long 64 blocks take is Base's to
+// change (128 s until 2026-11-05, 13 s since), so nothing here works a time out
+// from a number of blocks: the last block the node read says when it was made.
 
-const DEPTH_BLOCKS = 64;
-const BLOCK_MS = 2_000;
 const MINUTE = 60_000;
-/** A look at Base this long after a payment has read its block: the 128 s, and
- *  room for a payment that takes a while to get into a block. */
-const LOOK_HAS_IT_MS = 4 * MINUTE;
+/** How old the last block of a good look may be. One older than this makes the
+ *  look count as that much earlier. */
+const BLOCK_AGE_MS = 2 * MINUTE;
+/** A look at Base this long after a payment has read its block: the 2 minutes
+ *  above, and 2 more for a payment that takes a while to get into a block. So
+ *  the node has read all blocks made up to 2 minutes after the wallet's answer. */
+const LOOK_HAS_IT_MS = 2 * MINUTE + BLOCK_AGE_MS;
 /** When such a look is to be expected: one look later, with room for a missed one. */
 const SHOWS_WITHIN_MS = LOOK_HAS_IT_MS + 2 * MINUTE;
 /** Without a good look for this long the node is behind (RAIL_STALE_THRESHOLD_MS). */
@@ -251,22 +255,29 @@ export function holdOn(tries: UnclearTry[], look: number | null, now = Date.now(
 /** The node and Base, as checkEarlier reads them. */
 export interface EarlierReads {
   cursor: () => Promise<SyncCursorResponse>;
-  /** The newest block on Base. */
-  tip: () => Promise<bigint>;
+  /** When this block on Base was made, in ms; without a number, the newest one. */
+  blockTime: (block?: number) => Promise<number>;
   /** The member's list, newest first. */
   page: (beforeBlock?: number) => Promise<SettlementsResponse>;
 }
 
-/** lastLook(), or earlier when the node's last block says so: after a long stop
- *  the node counts a look as good that read only part of what it missed. Null
- *  when Base doesn't answer: that can't be told then. */
+/** lastLook(), or earlier when the last block the node read is old: its look may
+ *  have read only a part, have taken long, or asked a Base node that stands still.
+ *  The block's age is counted from the node's clock or from the newest block,
+ *  whichever is later, so neither a slow clock nor a page's Base node that stands
+ *  still makes it look newer. This browser's clock isn't used for it. Two reads of
+ *  Base. Null when one fails or the times make no sense: it can't be told then. */
 async function lookOf(reads: EarlierReads): Promise<number | null> {
   const readAt = Date.now();
   const cursor = await reads.cursor();
-  const tip = await reads.tip().catch(() => null);
-  if (tip === null) return null;
-  const missed = Number(tip) - cursor.last_synced_block_number - DEPTH_BLOCKS;
-  return Math.min(lastLook(cursor, readAt), readAt - Math.max(0, missed) * BLOCK_MS);
+  const [made, newest] = await Promise.all([
+    reads.blockTime(cursor.last_synced_block_number),
+    reads.blockTime(),
+  ]).catch(() => [NaN, NaN]);
+  const nodeNow = cursor.last_synced_at + cursor.staleness_seconds * 1000;
+  const age = Math.max(nodeNow, newest) - made;
+  if (!(age >= 0)) return null; // also when a time is missing (NaN)
+  return Math.min(lastLook(cursor, readAt), readAt - Math.max(0, age - BLOCK_AGE_MS));
 }
 
 /** The references sent since a day before `since` (the node has another clock).
