@@ -12,8 +12,10 @@
 //   - A payment wasn't sent only when every request ever made for it has ended so,
 //     in any tab, and the node's list of payments, whole for long enough by then
 //     (tradeRef.ts), doesn't have it. That takes about two hours. The list isn't
-//     waited for after the wallet's own no to the only request there ever was, or to
-//     one after others that are known to have sent nothing. Nor is it when the wallet
+//     waited for when the only request there ever was has ended so, or one after others
+//     that are known to have sent nothing. The wallet says "sending" before a payment
+//     leaves, and this page hears that before it sees the window closed (node-client.ts),
+//     so a window closed without it sent nothing. Nor is the list waited for when the wallet
 //     itself knows of every request there was, up to the newest this page knows of,
 //     and has nothing on record that left by any (`all`; knowsAll in wallet/src/money.ts).
 //     askedHere.ts keeps count, and is asked again each time it is said (`stillTrue`),
@@ -132,18 +134,17 @@ export function createTrips(d: TripDeps) {
     }
   }
 
-  function onSilence(ask: Ask, maybeSent: boolean, _id?: string, given = true): void {
+  function onSilence(ask: Ask, maybeSent: boolean): void {
     // The wallet had said "sending", here on this page: then it was approved.
     if (maybeSent) return unclear(ask, !(trip?.state === "sending" && trip.ask === ask));
-    notSent({ ask, state: "closed" }, { given });
+    notSent({ ask, state: "closed" });
   }
 
   /**
    * This request sent nothing. `upTo`: nor did any other up to that one. `all`: and the wallet knows that of each of them by itself. `noMemory`: the wallet doesn't know what came of
-   * an earlier try, so its no is about this request alone. The node's list can settle a payment then; a move is in no list, so it stays in doubt. `given`: false when the wallet never
-   * got the request, so there is nothing to wait for unless one was made before it.
+   * an earlier try, so its no is about this request alone. The node's list can settle a payment then; a move is in no list, so it stays in doubt.
    */
-  function notSent(is: Trip, { upTo = 0, all = false, noMemory = false, given = true }: { upTo?: number; all?: boolean; noMemory?: boolean; given?: boolean }): void {
+  function notSent(is: Trip, { upTo = 0, all = false, noMemory = false }: { upTo?: number; all?: boolean; noMemory?: boolean } = {}): void {
     const so: Trip = noMemory ? { ...is, forgotten: true } : is;
     const { ask } = so;
     if (isMove(ask)) {
@@ -164,9 +165,8 @@ export function createTrips(d: TripDeps) {
     if (so.state === "closed" || noMemory) d.here?.wasClosed(ask.tradeRef, nth);
     else d.here?.isOver(ask.tradeRef, Math.max(nth, upTo));
     if (!d.here?.allOver(ask.tradeRef)) return unclear(ask, false, noMemory);
-    // A window that was closed gave no word of its own. So the node's list has to answer for that request too, and not only for those before it.
-    const listAnswersFor = so.state === "closed" && given ? nth : nth - 1;
-    const answered = d.here.clearTo(ask.tradeRef) >= listAnswersFor && d.here.isNewest(ask.tradeRef, nth);
+    // This request sent nothing, and it is the newest. Of those before it that is known already.
+    const answered = d.here.clearTo(ask.tradeRef) >= nth - 1 && d.here.isNewest(ask.tradeRef, nth);
     // Or the wallet answers for all of them, up to the newest there is.
     const walletKnows = all && !noMemory && d.here.isNewest(ask.tradeRef, upTo);
     if (nth > 0 && (answered || walletKnows)) end(ask, "not_sent", undefined, d.here.noneSent(ask.tradeRef));

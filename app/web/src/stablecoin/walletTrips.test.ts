@@ -151,19 +151,21 @@ const ends = {
   failed: (t: ReturnType<typeof setup>, ask = t.pay) => t.trips.onAnswer({ type: "failed", code: "reverted" }, ask),
   closed: (t: ReturnType<typeof setup>, ask = t.pay) => t.trips.onSilence(ask, false),
 };
-it.each(["cancelled", "failed"] as const)("%s, in the only window it was ever asked in: unsent at once", (state) => {
+it.each(["cancelled", "failed", "closed"] as const)("%s, in the only window it was ever asked in: unsent at once", (state) => {
   const t = setup();
   ends[state](t);
   expect([t.says(), t.d.end.mock.calls]).toEqual([state, [[REF, "not_sent", undefined, ["r1"]]]]);
 });
 
-// catches: "Nothing was sent" said on the word of a window that was closed, or of a wallet asked again, before the node's list has answered; and said never, or hours late, when it has
+// catches: "Nothing was sent" said on the word of a window or of the wallet about one request, while nobody has answered for another one; and said never, or hours late, when somebody has
 describe("what the node's list has to answer for", () => {
-  it("a window that was closed gave no word of its own: unsent only once the list doesn't have it", () => {
-    const t = setup();
-    ends.closed(t);
-    expect([t.says(), t.d.end.mock.calls.length]).toEqual(["unknown", 0]);
-    expect([t.listAnswers(), t.says()]).toEqual([["r1"], "closed"]);
+  it("a window that was closed speaks for its own request, and never for another one that may have sent it, before or after", () => {
+    const [before, after] = [setup(), setup()];
+    before.trips.onSilence(before.pay, true); // its answer was lost
+    ends.closed(before, before.ask());
+    ends.cancelled(after, after.ask()); // that no doesn't say what the wallet knows of the first
+    ends.closed(after);
+    for (const t of [before, after]) expect([t.says(), t.d.end.mock.calls.length]).toEqual(["unknown", 0]);
   });
 
   it("the wallet's no to a later request: for those before it, when nothing is known of them", () => {
@@ -187,16 +189,16 @@ describe("what the node's list has to answer for", () => {
     }
   });
 
-  it("cancelled, tried again and cancelled: nothing is left for it to answer, so it is unsent at once; closed the second time, there is", () => {
-    for (const [second, says] of [["cancelled", "cancelled"], ["closed", "unknown"]] as const) {
+  it("cancelled or closed, tried again, and the same again: nothing is left for it to answer, so it is unsent at once", () => {
+    for (const first of ["cancelled", "closed"] as const) for (const second of ["cancelled", "closed"] as const) {
       const t = setup();
-      ends.cancelled(t);
+      ends[first](t);
       ends[second](t, t.ask());
-      expect(t.says(), second).toBe(says);
+      expect(t.says(), `${first}, ${second}`).toBe(second);
     }
   });
 
-  it("it has answered for a payment of yesterday, and the wallet is asked now: its no settles that at once, and a closed window doesn't", () => {
+  it("it has answered for a payment of yesterday, and the wallet is asked now: its no settles that at once, and a closed window waits for the wallet's no to the first", () => {
     for (const [now, says] of [["cancelled", "cancelled"], ["closed", "unknown"]] as const) {
       const t = setup();
       t.trips.onSilence(t.pay, true);
@@ -264,7 +266,7 @@ it("the no of a wallet that doesn't remember an earlier try speaks for its own r
 });
 
 it("one the wallet never got is unsent at once; but not when one was asked for before", () => {
-  const says = (asked: number) => { const t = setup({ asked }); t.trips.onSilence(t.pay, false, "", false); return t.says(); };
+  const says = (asked: number) => { const t = setup({ asked }); t.trips.onSilence(t.pay, false); return t.says(); };
   expect([says(1), says(2)]).toEqual(["closed", "unknown"]);
 });
 
