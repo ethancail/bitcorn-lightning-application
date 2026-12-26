@@ -4,7 +4,7 @@
 // with the request, and the wallet's own window holds it against what that browser
 // remembers (wallet/SECURITY.md, "A saved name").
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cleanName } from "../bitcorn-wallet/src/names.ts";
 import { stablecoinApi, type SavedName } from "./client";
 
@@ -12,6 +12,8 @@ const REFRESH_MS = 30_000;
 
 export interface Names {
   list: SavedName[];
+  /** Read from the node at least once. Before that nobody can say that an address has no name. */
+  loaded: boolean;
   of: (address: string) => string | null;
   /** What went wrong, for the member, or null. */
   save: (address: string, typed: string, place: boolean) => Promise<string | null>;
@@ -20,10 +22,16 @@ export interface Names {
 
 export function useNames(on: boolean): Names {
   const [list, setList] = useState<SavedName[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const newest = useRef(0);
   const refresh = useCallback(async () => {
     if (!on) return setList((was) => (was.length ? [] : was));
+    const mine = ++newest.current;
     try {
-      setList((await stablecoinApi.getNames()).names);
+      const { names } = await stablecoinApi.getNames();
+      if (mine !== newest.current) return; // asked before something was saved here
+      setList(names);
+      setLoaded(true);
     } catch {
       // Keep those shown. Without any, addresses show instead.
     }
@@ -35,13 +43,15 @@ export function useNames(on: boolean): Names {
   }, [refresh]);
 
   return useMemo(() => ({
-    list,
+    list, loaded,
     of: (address) => list.find((n) => n.address === address.toLowerCase())?.name ?? null,
     async save(address, typed, place) {
       const name = cleanName(typed);
       if (name === null) return "Use plain letters and numbers for the name, 40 at most.";
       try {
-        await stablecoinApi.saveName({ address: address.toLowerCase(), name, place });
+        const saved = await stablecoinApi.saveName({ address: address.toLowerCase(), name, place });
+        // At once, also when the list can't be read again right now: whoever pays next goes by it.
+        setList((was) => [...was.filter((n) => n.address !== saved.address), saved]);
         await refresh();
         return null;
       } catch (err) {
@@ -60,5 +70,5 @@ export function useNames(on: boolean): Names {
         return "Your node couldn't remove the name. Try again.";
       }
     },
-  }), [list, refresh]);
+  }), [list, loaded, refresh]);
 }

@@ -1,7 +1,7 @@
 // The names the member has given to addresses, under Manage.
 
 import { useState } from "react";
-import { shortAddress } from "../address";
+import { shortAddress, withCapitals } from "../address";
 import type { Names } from "../useNames";
 import NameIt from "./NameIt";
 
@@ -16,7 +16,7 @@ export default function SavedNames({ names }: { names: Names }) {
           <li key={n.address}>
             <div>
               <div className="t">{n.name}</div>
-              <div className="s"><span className="ident">{shortAddress(n.address)}</span>{n.place && <span>Where you move money</span>}</div>
+              <div className="s"><span className="ident">{shortAddress(withCapitals(n.address))}</span>{n.place && <span>Where you move money</span>}</div>
               <div className="s">
                 <NameIt address={n.address} names={names} place={n.place} />
                 <button type="button" className="txt" aria-label={`Remove ${n.name}`} onClick={() => void names.remove(n.address).then(setProblem)}>Remove</button>

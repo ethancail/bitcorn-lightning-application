@@ -9,24 +9,30 @@
 // The checks before a payment (useBitcornSettle.ts: sanctions first, failing
 // closed) run while the member types the amount, because the wallet has to be
 // opened by the tap itself: browsers block a window opened later.
+//
+// A NAME GOES WITH ITS ADDRESS FROM THE TAP ON. The names are on the node, where any
+// device on the farm's network can change them. The wallet compares the name it is
+// given with what this browser paid under it before, so it has to be given the one
+// the member tapped, not the one the node has by the time they are done typing.
 
 import { useEffect, useRef, useState } from "react";
 import { getAddress } from "viem";
-import { usePublicClient } from "wagmi";
 import type { SubscriptionStatus } from "../../api/client";
 import { cleanName, nameKey } from "../../bitcorn-wallet/src/names.ts";
-import { hasTypo, shortAddress, TYPO } from "../address";
+import { hasNoCapitals, hasTypo, shortAddress, TYPO, withCapitals } from "../address";
+import { AMOUNT_TYPED, billFor, toDeliver } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
-import { dollars, ERC20_ABI, formatFeeRatePct, formatUsdcExact, parseUsdcAmount, USDC_ADDRESS_BY_CHAIN, withoutThousandsCommas } from "../contract";
-import { feePreviewSplit } from "../feePreview";
-import { timesPaid, whoToOffer, type PaidPerson } from "../payments";
+import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
+import { whoToOffer, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isAddressLike } from "../submitGuard";
 import { newTradeRef } from "../tradeRef";
-import { useBitcornSettle } from "../useBitcornSettle";
+import { BUSY, useBitcornSettle } from "../useBitcornSettle";
+import { dayOf } from "../useBlockTimes";
 import type { BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
 import { DEFAULT_CHAIN } from "../wagmi";
+import { isLive } from "../walletTrips";
 import AddressInFours from "./AddressInFours";
 import SupportText from "./SupportText";
 
@@ -34,7 +40,12 @@ import SupportText from "./SupportText";
 const TYPING_MS = 400;
 /** Where USDC has to be sent on. */
 export const BASE = DEFAULT_CHAIN.id === 8453 ? "the Base network" : "the Base Sepolia test network";
-const BUSY = "Your wallet is still open on something else. Finish that or close it first. Nothing was sent.";
+/** Nor is an amount called wrong that is still being typed: "1,8" on the way to "1,850". */
+const DONE_TYPING_MS = 900;
+const NOT_AN_AMOUNT = "That isn't an amount. Use numbers, like 1850 or 1850.50.";
+
+/** Whom, as the member picked them. `name`: what they saw there; null for an address alone; undefined while the names haven't been read. */
+export interface Who { address: string; name: string | null | undefined }
 
 interface Props {
   /** Money out to the member's own place: no fee, and not a payment through BitCorn. */
@@ -44,13 +55,19 @@ interface Props {
   memberPubkey: string;
   walletAddress: string;
   subscriptionStatus: SubscriptionStatus | null;
-  /** As the node last saw it, or null. */
+  /** What they have, with what has just left taken off, or null. */
   balanceUnits: bigint | null;
+  /** The same as the network says right now, or null when it can't be asked. */
+  readBalance: () => Promise<bigint | null>;
+  /** When a block was made, or undefined. */
+  timeOf: (block: number) => number | undefined;
+  /** Moves out to these addresses, in small letters, that may have gone. */
+  movesInDoubt: { address: string | null; units: string | null }[];
   people: PaidPerson[];
   pending: PendingEntry[];
   names: Names;
   /** Whom to pay, when a payment's "Pay again" was tapped. */
-  to: string | null;
+  to: Who | null;
   disabled: boolean;
   bitcorn: BitcornWallet;
   onClose: () => void;
@@ -58,7 +75,7 @@ interface Props {
 }
 
 export default function MoneyForm(props: Props) {
-  const { out, names, people, bitcorn, onClose } = props;
+  const { out, names, people, bitcorn, timeOf, onClose } = props;
   const [to, setTo] = useState(props.to);
   const [typed, setTyped] = useState("");
   const [name, setName] = useState("");
@@ -79,22 +96,26 @@ export default function MoneyForm(props: Props) {
   const isAddress = isAddressLike(pasted);
   const looksLikeOne = /^0x/i.test(pasted);
   const known = isAddress ? names.of(pasted) : null;
-  const choices = whoToOffer(out, names.list, people).filter((c) => looksLikeOne || typed.trim() === "" || (c.name !== null && nameKey(c.name).includes(nameKey(typed))));
+  const everyone = whoToOffer(out, names.list, people);
+  const choices = everyone.filter((c) => looksLikeOne || typed.trim() === "" || (c.name !== null && nameKey(c.name).includes(nameKey(typed))));
 
   async function next(e: React.FormEvent) {
     e.preventDefault();
     if (!isAddress) {
-      if (!looksLikeOne && choices.length === 1) return setTo(choices[0].address);
+      if (!looksLikeOne && choices.length === 1) return setTo({ address: choices[0].address, name: choices[0].name });
+      if (!looksLikeOne && choices.length > 1) return setProblem("More than one name matches. Tap the one you want.");
       return setProblem(looksLikeOne ? "That isn't a full address. It starts with 0x and has 42 characters." : out ? "Paste the address of the place. It starts with 0x." : "Nobody has that name here yet. Paste their address: it starts with 0x.");
     }
     if (hasTypo(pasted)) return setProblem(TYPO);
+    let as = names.loaded ? known : undefined;
     if (name.trim() !== "" && cleanName(name) !== known) {
       setSaving(true);
       const wrong = await names.save(pasted, name, out);
       setSaving(false);
       if (wrong) return setProblem(wrong);
+      as = cleanName(name);
     }
-    setTo(pasted);
+    setTo({ address: pasted, name: as });
   }
 
   return (
@@ -104,31 +125,24 @@ export default function MoneyForm(props: Props) {
           <h2 tabIndex={-1} data-task-title>{out ? "Where to?" : "Who are you paying?"}</h2>
           <button type="button" className="txt" onClick={onClose}>Close</button>
         </div>
-        {choices.length > 0 && (
-          <ul className="who">
-            {choices.map((c) => (
-              <li key={c.address}>
-                <button type="button" onClick={() => setTo(c.address)}>
-                  <span className={c.name ? "t" : "t ident"}>{c.name ?? shortAddress(c.address)}</span>
-                  <span className="s">{c.name && <span className="ident">{shortAddress(c.address)}</span>}{c.paid && <span>Paid {timesPaid(c.paid.times)}, last {dollars(c.paid.lastUnits)}</span>}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
         <div className="f">
-          <label htmlFor="sc-who">{choices.length > 0 ? (out ? "Or somewhere new" : "Or someone new") : out ? "The address to move it to" : "Their address"}</label>
+          <label htmlFor="sc-who">{everyone.length > 0 ? "Type a name or paste an address" : out ? "The address to move it to" : "Their address"}</label>
           <input
             id="sc-who" className="in-box" spellCheck={false} autoComplete="off" autoCapitalize="off" value={typed}
-            placeholder={!out && names.list.length > 0 ? "Type a name, or paste an address" : "Paste it here. It starts with 0x"}
+            placeholder={everyone.length > 0 ? "" : "Paste it here. It starts with 0x"}
             onChange={(e) => { setTyped(e.target.value); setProblem(null); }}
           />
           {!isAddress && (out ? (
             <div className="hint">For Coinbase: open your Coinbase account, choose to receive USDC on {BASE}, and copy the address it shows.</div>
           ) : (
-            choices.length === 0 && typed === "" && <div className="hint">They find it in BitCorn under “Get paid”, and can send it to you.</div>
+            everyone.length === 0 && typed === "" && <div className="hint">They find it in BitCorn under “Get paid”, and can send it to you.</div>
           ))}
         </div>
+        {isAddress && hasNoCapitals(pasted) && (
+          <div className="hint" data-no-capitals>
+            This address came without capital letters, so we can't spot a wrong letter in it. {out ? "Check it against the one that place gives you." : "Call them and have them read it to you."}
+          </div>
+        )}
         {isAddress && (known !== null ? (
           <div className="mark"><i aria-hidden>✓</i><span>That's {known}.</span></div>
         ) : (
@@ -142,19 +156,53 @@ export default function MoneyForm(props: Props) {
         {typed.trim() !== "" && (
           <div className="acts"><button type="submit" className="btn btn-primary btn-lg wide-ph" disabled={saving}>Next</button></div>
         )}
+        {choices.length > 0 && !isAddress && (
+          <ul className="who">
+            {choices.map((c) => {
+              const at = c.paid && timeOf(c.paid.lastBlock);
+              return (
+                <li key={c.address}>
+                  <button type="button" onClick={() => setTo({ address: c.address, name: c.name })}>
+                    <span className={c.name ? "t" : "t ident"}>{c.name ?? shortAddress(withCapitals(c.address))}</span>
+                    <span className="s">{c.name && <span className="ident">{shortAddress(withCapitals(c.address))}</span>}{c.paid && <span>Last paid {dollars(c.paid.lastUnits)}{at !== undefined && ` on ${dayOf(at)}`}</span>}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </form>
     </div>
   );
 }
 
-function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: string; onBack: () => void }) {
+function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, movesInDoubt, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
+  const to = who.address;
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const name = names.of(to);
-  const plain = withoutThousandsCommas(amount.replace(/^\s*\$/, ""));
-  const units = parseUsdcAmount(plain);
-  const split = feePreviewSplit(contractState, plain);
+  // The name they picked, and none that this address has got since. Opened before the names were read, the first one they see.
+  const now = names.loaded ? names.of(to) : undefined;
+  const picked = useRef(who.name);
+  if (picked.current === undefined) picked.current = now;
+  const name = picked.current ?? null;
+  const changed = now !== undefined && now !== name;
+
+  const feeBps = contractState?.current_fee_bps ?? null;
+  const typed = parseUsdcAmount(withoutThousandsCommas(amount.replace(/^\s*\$/, "")));
+  /** Everything there is, when they asked for that and haven't changed it: the box shows it in cents. */
+  const [all, setAll] = useState<bigint | null>(null);
+  // A payment is in whole cents: then every figure they agree to is one.
+  const bill = !out && typed !== null && typed > 0n && isWholeCents(typed) && feeBps !== null ? billFor(typed, feeBps) : null;
+  const units = out ? (all !== null && amount === formatUsdc(all) ? all : typed) : bill?.pays ?? null;
+  const plain = units === null ? "" : formatUsdcExact(units);
+  const [stopped, setStopped] = useState(false);
+  useEffect(() => {
+    setStopped(false);
+    const id = setTimeout(() => setStopped(true), DONE_TYPING_MS);
+    return () => clearTimeout(id);
+  }, [amount]);
+  const notAnAmount = stopped && amount.trim() !== "" && (typed === null || (!out && !isWholeCents(typed)));
 
   const settle = useBitcornSettle({
     bitcorn, onAsked: onClose, memberPubkey, registeredWalletAddress: walletAddress, subscriptionStatus,
@@ -173,29 +221,26 @@ function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out, to, plain, disabled, contractState?.settlement_router_address, contractState?.is_paused]);
 
-  // All of it, to the last digit: as the network says now, and only when it can't be asked as the node last saw it.
-  const client = usePublicClient({ chainId: DEFAULT_CHAIN.id });
-  const [holds, setHolds] = useState(balanceUnits);
+  // All of it, to the last digit: as the network says now, and only when it can't be asked as this page knows it.
   const [asLastSeen, setAsLastSeen] = useState(false);
   async function allOfIt() {
     setProblem(null);
-    const now = await client
-      ?.readContract({ address: USDC_ADDRESS_BY_CHAIN[DEFAULT_CHAIN.id], abi: ERC20_ABI, functionName: "balanceOf", args: [walletAddress as `0x${string}`] })
-      .catch(() => null);
-    const all = now ?? balanceUnits ?? 0n;
-    setHolds(all);
-    setAsLastSeen(now == null);
-    setAmount(formatUsdcExact(all));
+    const says = await readBalance();
+    const has = says ?? balanceUnits ?? 0n;
+    setAll(has);
+    setAsLastSeen(says === null);
+    setAmount(formatUsdc(has));
   }
 
   // One payment, one reference: the same for as long as it is the same payment.
   const refFor = useRef<{ payment: string; tradeRef: `0x${string}` } | null>(null);
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (disabled) return;
-    if (units === null || units === 0n) return setProblem("That isn't an amount. Use numbers, like 1850 or 1850.50.");
+    if (disabled || changed) return;
+    if (units === null || units === 0n) return setProblem(NOT_AN_AMOUNT);
     if (out) {
-      if (holds !== null && units > holds) return setProblem(`You have ${dollars(holds)}. Nothing was sent.`);
+      const has = all !== null && (balanceUnits === null || all > balanceUnits) ? all : balanceUnits;
+      if (has !== null && units > has) return setProblem(`You have ${dollars(has)}. Nothing was sent.`);
       const asked = bitcorn.start({ type: "send", address: walletAddress as `0x${string}`, recipient: to.trim() as `0x${string}`, amount: units.toString(), ...(name ? { name } : {}) });
       return asked ? onClose() : setProblem(BUSY);
     }
@@ -205,10 +250,13 @@ function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, 
     void settle.submit({ recipient: to, amount: plain, reference: note ?? "", walletFeeShown: false, tradeRef: refFor.current.tradeRef });
   }
 
-  const refused = settle.step.kind === "error" ? settle.step : null;
+  // It was open on something else when they tapped, and isn't any more.
+  const free = !isLive(bitcorn.trip);
+  const refused = settle.step.kind === "error" && !(free && settle.step.message === BUSY) ? settle.step : null;
   const same = (address: string) => address.toLowerCase() === to.trim().toLowerCase();
   const maybeSent = bitcorn.inDoubt.find((p) => same(p.recipient_address));
-  const onItsWay = pending.find((p) => p.status === "submitted" && same(p.recipient_address));
+  const maybeMoved = movesInDoubt.find((m) => m.address !== null && same(m.address));
+  const onItsWay = pending.find((p) => p.status === "submitted" && !p.onNode && same(p.recipient_address));
   // Why paying is off, in the order that matters to the member.
   const off = disabled
     ? "This page can't reach your node, so sending is off. What you typed is kept."
@@ -218,8 +266,10 @@ function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, 
     : !contractState
     ? "We can't read BitCorn's fee right now. Try again in a minute."
     : null;
-  const ready = off === null && units !== null && units > 0n && (out || (settle.ready && split !== null));
-  const checking = !out && off === null && units !== null && units > 0n && !settle.ready && !refused;
+  const ready = off === null && !changed && units !== null && units > 0n && (out || (settle.ready && bill !== null));
+  const checking = !out && off === null && !changed && units !== null && units > 0n && !settle.ready && settle.step.kind !== "error";
+  /** What to type so that they get as much as is typed now. */
+  const inFull = bill && AMOUNT_TYPED === "what_you_pay" && bill.fee > 0n && feeBps !== null ? toDeliver(bill.pays, feeBps) : null;
 
   return (
     <form className="stablecoin-form sc-task" onSubmit={submit}>
@@ -235,27 +285,43 @@ function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, 
           <AddressInFours address={getAddress(to)} label={out ? "Moving to" : "Paying"} />
         </div>
       </div>
+      {changed && (
+        <div className="alert-in amber" role="alert" data-name-changed>
+          <i aria-hidden>⚠</i>
+          <div>
+            <strong>{name ? `“${name}” changed on your node while this was open` : `This address was named “${now}” on your node while this was open`}</strong>
+            Nothing was sent. Something on your network may have changed it. Go back and pick again, and check the address {out ? "against the one that place gives you" : "with them, by phone or in person"}.
+            <br />
+            <button type="button" className="btn btn-outline" onClick={onBack}>Go back</button>
+          </div>
+        </div>
+      )}
+      {maybeMoved && <Problem>{maybeMoved.units === null ? "Money" : dollars(BigInt(maybeMoved.units))} moved to this address may have gone already. Check that one in your list of payments before you move it again.</Problem>}
       {maybeSent && <Problem>A payment of {dollars(BigInt(maybeSent.amount_units_raw))} to this address may already have been sent. Look for it in your payments before you pay again.</Problem>}
       {onItsWay && <Problem>A payment of {dollars(BigInt(onItsWay.amount_units_raw))} to this address is still on its way.</Problem>}
       <div className="f">
         <label htmlFor="sc-amount">
-          <span>How much?</span>
-          {balanceUnits !== null && (out
-            ? <button type="button" className="txt" onClick={() => void allOfIt()}>All of it</button>
-            : <span className="quiet">You have {dollars(balanceUnits)}</span>)}
+          <span>{!out && AMOUNT_TYPED === "what_they_get" ? "How much should they get?" : "How much?"}</span>
+          {balanceUnits !== null && <span className="quiet">You have {dollars(balanceUnits)}</span>}
         </label>
         <div className="amt-in">
           <span aria-hidden className="cur">$</span>
           <input id="sc-amount" className="in-box" inputMode="decimal" autoComplete="off" placeholder="0.00" value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); setAsLastSeen(false); }} />
         </div>
+        {out && balanceUnits !== null && <div><button type="button" className="txt" onClick={() => void allOfIt()}>All of it</button></div>}
+        {out && units !== null && units === all && !isWholeCents(units) && <div className="hint">That is exactly {formatUsdcExact(units)} USDC.</div>}
+        {notAnAmount && !problem && <Problem>{NOT_AN_AMOUNT}</Problem>}
         {asLastSeen && <div className="hint">We can't reach the network, so this is what your node last saw. Anything that came in since stays in your wallet.</div>}
       </div>
-      {!out && split && contractState && split.senderPays > 0n && (
+      {bill && feeBps !== null && (
         <div className="two">
-          <Row label="You pay">{dollars(split.senderPays)}</Row>
-          <Row label={`BitCorn's fee (${formatFeeRatePct(contractState.current_fee_bps)}%)`} small>{dollars(split.fee)}</Row>
-          <Row label="They get">{dollars(split.recipientGets)}</Row>
+          <Row label="You pay">{dollars(bill.pays)}</Row>
+          <Row label={`BitCorn's fee (${formatFeeRatePct(feeBps)}%)`} small>{feeInDollars(bill.fee)}</Row>
+          <Row label="They get">{dollars(bill.gets)}</Row>
         </div>
+      )}
+      {bill && inFull !== null && (
+        <p className="hint" data-in-full>They get {feeInDollars(bill.fee)} less than you pay. To pay a bill of {dollars(bill.pays)} in full, enter {dollars(inFull)}.</p>
       )}
       {!out && (note === null ? (
         <div><button type="button" className="txt" onClick={() => setNote("")}>Add a note</button></div>
@@ -267,7 +333,7 @@ function HowMuch({ out, to, contractState, cursor, memberPubkey, walletAddress, 
         </div>
       ))}
       {off && <Problem>{off}</Problem>}
-      {problem && <Problem>{problem}</Problem>}
+      {problem && !(free && problem === BUSY) && <Problem>{problem}</Problem>}
       {refused && (
         <div className="alert-in red" role="alert">
           <i aria-hidden>✕</i>

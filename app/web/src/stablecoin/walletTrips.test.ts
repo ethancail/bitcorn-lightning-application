@@ -7,20 +7,22 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { askedHere } from "./askedHere";
-import { createTrips, stillTrue, type Ask, type PayAsk, type Trip } from "./walletTrips";
+import { movesHere } from "./moves";
+import { createTrips, stillTrue, type Ask, type MoveAsk, type PayAsk, type Trip } from "./walletTrips";
 
 const ME = `0x${"a1".repeat(20)}` as const;
 const NEW = `0x${"b2".repeat(20)}` as const;
 const TX = `0x${"77".repeat(32)}` as const;
 const REF = `0x${"01".repeat(32)}` as const;
 const PAY: PayAsk = { type: "pay", address: ME, recipient: NEW, amount: "5", tradeRef: REF, nth: 1 };
-const SEND: Ask = { type: "send", address: ME, recipient: NEW, amount: "5" };
+const SEND: MoveAsk = { type: "send", id: "s1", address: ME, recipient: NEW, amount: "5" };
 
 /** What a browser remembers, in all its tabs. */
-const browser = () => {
+const storage = () => {
   const kept = new Map<string, string>();
-  return askedHere(() => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }) as unknown as Storage);
+  return () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }) as unknown as Storage;
 };
+const browser = () => askedHere(storage());
 /** One tab. `asked`: how often this browser had asked for the payment, this tab's request included. */
 function setup({ onChain = null as `0x${string}` | null, linked = null as `0x${string}` | null, asked = 1, here = browser() } = {}) {
   const shown: Trip[] = [];
@@ -39,7 +41,6 @@ function setup({ onChain = null as `0x${string}` | null, linked = null as `0x${s
 describe("a payment nobody has said the end of", () => {
   it.each([
     ["unsure", (t: ReturnType<typeof setup>["trips"]) => t.onAnswer({ type: "unsure", userOpHash: TX }, PAY)],
-    ["silence", (t: ReturnType<typeof setup>["trips"]) => t.onSilence(PAY, true)],
     ["a busy wallet", (t: ReturnType<typeof setup>["trips"]) => t.onAnswer({ type: "busy" }, PAY)],
   ])("%s: looked for on the chain first, and found it is sent; not found it is unknown, never unsent", async (_, happens) => {
     const found = setup({ onChain: TX });
@@ -56,6 +57,13 @@ describe("a payment nobody has said the end of", () => {
     expect(not.d.end).not.toHaveBeenCalled();
   });
 
+  it("silence: the member is asked at once whether they approved it, and it is looked for meanwhile", async () => {
+    const [found, not] = [setup({ onChain: TX }), setup()];
+    for (const t of [found, not]) { t.trips.onSilence(PAY, true); await t.settle(); }
+    expect([found.states(), not.states()]).toEqual([["unknown", "sent"], ["unknown"]]);
+    expect([not.d.find.mock.calls.length, not.d.end.mock.calls.length]).toEqual([5, 0]);
+  });
+
   it("a chain that can't be read says nothing either", async () => {
     const { d, trips, states, settle } = setup();
     d.find.mockRejectedValue(new Error("down"));
@@ -69,7 +77,7 @@ describe("a payment nobody has said the end of", () => {
     trips.onSilence(PAY, true);
     trips.onAnswer({ type: "sent", txHash: TX, userOpHash: TX }, PAY);
     await settle();
-    expect(states()).toEqual(["looking", "sent"]);
+    expect(states()).toEqual(["unknown", "sent"]);
     expect(d.end.mock.calls).toEqual([[REF, "sent", TX, undefined]]);
   });
 
@@ -77,6 +85,56 @@ describe("a payment nobody has said the end of", () => {
     const { d, trips, states } = setup();
     trips.onSilence(SEND, true);
     expect([states(), d.find.mock.calls.length]).toEqual([["unknown"], 0]);
+  });
+});
+
+// catches: a later "no" taken for an answer about an earlier move, so that its money is sent a second time (review A, 1 and 6)
+describe("money moved out, or brought in: only the wallet's answer for that very request ends it", () => {
+  const COLLECT: MoveAsk = { type: "collect", id: "c1", address: ME };
+  const page = (store: () => Storage, onChain: `0x${string}` | null = null) => {
+    const moves = movesHere(store);
+    const t = setup({ onChain });
+    const trips = createTrips({ ...t.d, moves });
+    const start = (ask: MoveAsk) => { const nth = moves.asked(ask as Parameters<typeof moves.asked>[0]); trips.start({ ...ask, nth }, nth === 1); };
+    return { t, trips, moves, start, doubts: () => moves.all().filter((m) => m.state === "maybe").map((m) => m.id), state: () => t.states().at(-1) };
+  };
+
+  it.each([SEND, COLLECT])("one in doubt stays so, whatever is said of the next one like it", (ask) => {
+    const { trips, start, doubts, moves, state } = page(storage());
+    start(ask);
+    trips.onAnswer({ type: "sending", userOpHash: TX }, ask);
+    trips.onSilence(ask, true);
+    for (const [i, end] of (["cancelled", "failed", "sent", "closed"] as const).entries()) {
+      const next = { ...ask, id: `next${i}` };
+      start(next);
+      if (end === "closed") trips.onSilence(next, false);
+      else trips.onAnswer(end === "sent" ? { type: end, txHash: TX, userOpHash: TX } : { type: end, code: "x" }, next);
+      expect([state(), doubts()]).toEqual([end, [ask.id]]);
+    }
+    // Asked for with its own id, the wallet says what became of it.
+    start(ask);
+    expect(state()).toBe("asking");
+    trips.onAnswer({ type: "sent", txHash: TX, userOpHash: TX }, ask);
+    expect([doubts(), moves.all().find((m) => m.id === ask.id)!.txHash]).toEqual([[], TX]);
+  });
+
+  it("a closed window ends one that was asked for once; asked for again, in another tab too, only the wallet's no does", () => {
+    const store = storage();
+    const [a, b] = [page(store), page(store)];
+    a.start(SEND);
+    b.start(SEND);
+    a.trips.onSilence(SEND, false);
+    expect([a.state(), a.doubts()]).toEqual(["unknown", ["s1"]]);
+    b.trips.onAnswer({ type: "cancelled" }, SEND);
+    expect([b.state(), b.doubts()]).toEqual(["cancelled", []]);
+  });
+
+  it("a doubt is never dropped to make room", () => {
+    const store = storage();
+    const { moves, start } = page(store);
+    start(SEND);
+    for (let i = 0; i < 700; i++) { moves.asked({ ...SEND, type: "send", id: `m${i}` } as never); moves.sent(`m${i}`, TX); }
+    expect([moves.all().length, moves.all()[0].id]).toEqual([501, "s1"]);
   });
 });
 

@@ -4,26 +4,38 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SubscriptionStatus } from "../../api/client";
+import type { Address } from "viem";
+import { withCapitals } from "../address";
 import type { AskedPayment, BalanceResponse, ContractStateResponse, SyncCursorResponse, WalletStatusResponse } from "../client";
-import { dollars, formatFeeRatePct, groupThousands } from "../contract";
-import { onItsWayUnits, paidPeople } from "../payments";
+import { dollars, formatFeeRatePct } from "../contract";
+import type { Move } from "../moves";
+import { paidPeople } from "../payments";
 import type { BitcornWallet } from "../useBitcornWallet";
-import { askAgain } from "../useBitcornWallet";
+import { askAgain, moveAgain } from "../useBitcornWallet";
+import { useBlockTimes } from "../useBlockTimes";
+import { useMoney, type Went } from "../useMoney";
 import { useNames } from "../useNames";
 import type { Payments } from "../usePayments";
-import type { Trip } from "../walletTrips";
+import { isMove, type Trip } from "../walletTrips";
 import BitcornWalletStep from "./BitcornWalletStep";
 import BuyOnBase from "./BuyOnBase";
 import GetPaid from "./GetPaid";
-import MoneyForm from "./MoneyForm";
+import MoneyForm, { type Who } from "./MoneyForm";
 import PaymentsList from "./PaymentsList";
 import WalletLines from "./WalletLines";
-import WalletTripPanel from "./WalletTripPanel";
+import WalletTripPanel, { type Doubt } from "./WalletTripPanel";
 
-type Task = { kind: "pay"; to: string | null } | { kind: "out" } | { kind: "add" } | { kind: "getpaid" };
+type Task = { kind: "pay"; to: Who | null } | { kind: "out" } | { kind: "add" } | { kind: "getpaid" };
 
 /** The node reads the balance once a minute. Only one older than this is worth a word. */
 const OLD_S = 180;
+
+/** Of the settled payments, so many can be newer than the balance on screen. */
+const NEWEST = 20;
+/** The member has just taken their wallet off this page. Kept, so that they still find it after a while. */
+const UNLINKED = "bitcorn:stablecoin:unlinked";
+/** MetaMask isn't in a phone's browser. Before anyone taps for nothing. */
+const noMetaMaskHere = () => matchMedia("(hover: none) and (pointer: coarse)").matches && !(window as { ethereum?: unknown }).ethereum;
 
 /** What it says is certain, so another task may take its place. One that may have gone stays until the member closes it. */
 const isSettled = ({ ask, state }: Trip): boolean => state === "sent" || state === "linked" || state === "opened" || state === "cancelled" || state === "failed" || (state === "closed" && (ask.type === "pay" || ask.type === "send"));
@@ -49,7 +61,32 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   const [task, setTask] = useState<Task | null>(null);
   const address = bitcorn.linked ? wallet.wallet_address! : null;
   const { trip } = bitcorn;
-  const units = balance ? BigInt(balance.balance_units_raw) : null;
+  const timeOf = useBlockTimes(address === null ? [] : payments.rows.map((r) => r.block_number));
+
+  // What has gone, and what came in: from the node's list, settled ones too (another browser may have paid since this page read the balance), from
+  // what this browser moved, and the one the wallet has just told of. So the figure never says other than the list under it.
+  const went: Went[] = [
+    ...(address === null ? [] : payments.rows.slice(0, NEWEST)).map((r) => ({ key: `${r.tx_hash}-${r.log_index}`, txHash: null, units: BigInt(r.amount_units_raw), into: r.direction === "received", block: r.block_number })),
+    ...payments.pending.filter((p) => p.status === "submitted").map((p) => ({ key: p.tx_hash, txHash: p.tx_hash, units: BigInt(p.amount_units_raw), into: false })),
+    ...bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === address).map((m) => ({ key: m.id, txHash: m.txHash ?? null, units: m.units === null ? null : BigInt(m.units), into: m.kind === "collect", heard: m.sentAt ?? m.at, block: m.block ?? null })),
+  ];
+  const told = trip?.state === "sent" && trip.ask.type === "pay" && trip.txHash ? trip : null;
+  if (told && !went.some((w) => w.key === told.txHash) && !payments.rows.some((r) => r.tx_hash === told.txHash)) {
+    went.push({ key: told.txHash!, txHash: told.txHash!, units: BigInt((told.ask as { amount: string }).amount), into: false });
+  }
+  const { money, checking, fromNetwork, read } = useMoney({
+    address: address as Address | null, balance, went,
+    wake: `${task?.kind} ${trip?.state} ${trip?.txHash}`,
+    onSeen: (key, block, units) => { if (bitcorn.moves.some((m) => m.id === key)) bitcorn.sawMove(key, block, units); },
+  });
+  const units = money?.units ?? null;
+
+  const [unlinked, setUnlinked] = useState(() => localStorage.getItem(UNLINKED) !== null);
+  useEffect(() => {
+    if (address === null) return;
+    localStorage.removeItem(UNLINKED);
+    setUnlinked(false);
+  }, [address]);
   const feePct = contractState && formatFeeRatePct(contractState.current_fee_bps);
   const canPay = member && memberPubkey !== null;
   // A lapse closes whatever was open but the way out: that needs no membership.
@@ -71,13 +108,20 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
     scrollTo(0, 0);
   };
   const close = () => setTask(null);
-  const onAsk = offline ? undefined : (p: AskedPayment) => { const name = names.of(p.recipient_address); bitcorn.start({ ...askAgain(p), ...(name ? { name } : {}) }); };
+  // Asked again it is the same payment, to whom it was then: by the name it was picked by, not by what the node calls that address now.
+  const askPayment = (p: AskedPayment) => { const name = bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address); bitcorn.start({ ...askAgain(p), ...(name ? { name } : {}) }); };
+  const askMove = (m: Move) => { bitcorn.start(moveAgain(m)); };
+  const inTrip = trip && (isMove(trip.ask) ? trip.ask.id : trip.ask.type === "pay" ? trip.ask.tradeRef : null);
+  const doubts: Doubt[] = [
+    ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) ? () => askPayment(p) : undefined })),
+    ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: () => askMove(m) })),
+  ].filter((d) => d.key !== inTrip).sort((a, b) => b.at - a.at);
   const empty = units === 0n;
   const list = (address !== null || bitcorn.maybe.length > 0) && (
     <PaymentsList
       payments={payments} feeBps={contractState?.current_fee_bps ?? null} offline={offline} names={names}
-      onPayAgain={canPay && address !== null && !offline ? (to) => go({ kind: "pay", to }) : undefined}
-      bitcorn={bitcorn} onAskWallet={onAsk} linkedAddress={address}
+      onPayAgain={canPay && address !== null && !offline ? (to, name) => go({ kind: "pay", to: { address: to, name: names.loaded ? name : undefined } }) : undefined}
+      bitcorn={bitcorn} onAskWallet={offline ? undefined : askPayment} onAskMove={offline ? undefined : askMove} linkedAddress={address} timeOf={timeOf}
     />
   );
 
@@ -85,12 +129,12 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
     <div className="page stablecoin-page sc simple" ref={rootRef}>
       <header><h1 tabIndex={-1}>{address === null ? "Get your wallet" : "Your wallet"}</h1></header>
       {notices}
-      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} contractState={contractState} linkedAddress={address} names={names} />}
+      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} contractState={contractState} linkedAddress={address} names={names} doubts={offline ? doubts.map((d) => ({ ...d, check: undefined })) : doubts} />}
 
       {address === null && (
         <section className="panel ops">
           <div className="panel-body">
-            <BitcornWalletStep wallet={bitcorn} member={member} disabled={offline} feePct={feePct} onLinked={onChanged} />
+            <BitcornWalletStep wallet={bitcorn} member={member} disabled={offline} feePct={feePct} unlinked={unlinked} onLinked={onChanged} />
             <p className="quiet">Your dollars are held as USDC, a digital dollar. This is optional: Lightning payments and your membership work without it.</p>
           </div>
         </section>
@@ -100,13 +144,14 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
         <section className="home" aria-label="Your money">
           <div className="hl hl-1">
             <div className="hl-label">Your money</div>
-            <div className="hl-value"><span className="hl-num">{balance ? `$${groupThousands(balance.balance_human)}` : "—"}</span></div>
-            {onItsWayUnits(payments.pending) > 0n
-              ? <div className="hl-sub">{dollars(onItsWayUnits(payments.pending))} is on its way out</div>
-              : (!balance || balance.staleness_seconds > OLD_S) && <div className="hl-sub">{balanceNote}</div>}
+            <div className="hl-value"><span className="hl-num">{units !== null ? dollars(units) : "—"}</span></div>
+            {units === null
+              ? <div className="hl-sub">{checking ? "Checking your balance…" : balanceNote}</div>
+              : money!.missing
+              ? <div className="hl-sub">Money that just came in isn't in this figure yet.</div>
+              : !fromNetwork && balance && balance.staleness_seconds > OLD_S && <div className="hl-sub">{balanceNote}</div>}
             <div className="hl-sub">Held as USDC, a digital dollar.</div>
           </div>
-          {!member && <p>You can still move your money out. BitCorn covers the network fee for that too.</p>}
           <div className="does">
             {canPay && empty && <button type="button" className="btn btn-primary btn-lg" onClick={() => go({ kind: "add" })} disabled={offline}>Add money</button>}
             {canPay && <button type="button" className={empty ? "btn btn-outline btn-lg" : "btn btn-primary btn-lg"} onClick={() => go({ kind: "pay", to: null })} disabled={offline}>Pay</button>}
@@ -126,29 +171,31 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
               <MoneyForm
                 key={open.kind} out={open.kind === "out"} to={open.kind === "pay" ? open.to : null}
                 contractState={contractState} cursor={cursor} memberPubkey={memberPubkey!} walletAddress={address} subscriptionStatus={subscriptionStatus}
-                balanceUnits={units} people={paidPeople(payments.rows)} pending={payments.pending} names={names} disabled={offline} bitcorn={bitcorn}
+                balanceUnits={units} readBalance={async () => (await read())?.units ?? null} timeOf={timeOf}
+                movesInDoubt={bitcorn.movesInDoubt.map((m) => ({ address: m.to, units: m.units }))} people={paidPeople(payments.rows)} pending={payments.pending} names={names} disabled={offline} bitcorn={bitcorn}
                 onClose={close} onAddMoney={() => go({ kind: "add" })}
               />
             )}
             {open.kind === "add" && (
               <>
-                <BuyOnBase walletAddress={address} disabled={offline} startNow walletName="your BitCorn wallet" title="Add money" onClose={close} />
+                <BuyOnBase walletAddress={address} disabled={offline} startNow walletName="your BitCorn wallet" title="Add money" capitals onClose={close} />
                 <div className="f">
                   <div className="lab">Already have USDC?</div>
-                  <div><button type="button" className="txt" disabled={offline} onClick={() => { if (bitcorn.start({ type: "collect", address: address as `0x${string}` })) close(); }}>Bring it over from MetaMask</button></div>
+                  {noMetaMaskHere()
+                    ? <div>If it's in MetaMask, open this page on the computer where you use MetaMask, and bring it over from there.</div>
+                    : <div><button type="button" className="txt" disabled={offline} onClick={() => { if (bitcorn.start({ type: "collect", address: address as `0x${string}` })) close(); }}>Bring it over from MetaMask</button></div>}
                   <div><button type="button" className="txt" onClick={() => go({ kind: "getpaid" })}>Send it here from somewhere else</button></div>
-                  <div className="hint">In another BitCorn wallet of yours? Open that one at {new URL(bitcorn.url).host} and move the money to this wallet's address. If you only lost a device, get back into this wallet instead: your money is still in it.</div>
                 </div>
               </>
             )}
-            {open.kind === "getpaid" && <GetPaid walletAddress={address} feeBps={contractState?.current_fee_bps ?? null} testNetwork={wallet.test_network} onClose={close} />}
+            {open.kind === "getpaid" && <GetPaid walletAddress={withCapitals(address)} feeBps={contractState?.current_fee_bps ?? null} testNetwork={wallet.test_network} onClose={close} />}
           </div>
         </section>
       )}
 
       {open === null && list}
       {address !== null && open === null && (
-        <WalletLines wallet={wallet} contractState={contractState} title="Your wallet" bitcorn={bitcorn} member={member} names={names} onChanged={onChanged} />
+        <WalletLines wallet={wallet} contractState={contractState} title="Your wallet" bitcorn={bitcorn} member={member} names={names} money={units === null ? null : dollars(units)} onUnlinked={() => localStorage.setItem(UNLINKED, "1")} onChanged={onChanged} />
       )}
     </div>
   );

@@ -88,19 +88,31 @@ export interface RailGateNotice {
  * funds: the rail is non-custodial. The honest framing is that Bitcorn's view
  * lapsed, not the member's money — so the copy points at what's actually gone
  * (history and balance display) and what isn't (the USDC itself).
+ *
+ * `wallet`: on a node that offers the BitCorn wallet, whether one is linked. That one can move money out without a membership,
+ * and only making a new one waits for it.
  */
-export function railGateNoticeFor(status: SubscriptionStatus | null): RailGateNotice {
+export function railGateNoticeFor(status: SubscriptionStatus | null, wallet: "linked" | "offered" | null = null): RailGateNotice {
   const access = railAccessFor(status);
   if (access.kind !== "gated") return { render: false };
 
   if (access.tier === "prepay") {
     // Never paid: nothing was ever running, so "paused" would be a lie.
+    if (wallet === "offered") return { render: true, body: "You can make your wallet once your membership is active.", action: "Activate membership" };
     return {
       render: true,
       body:
         "Activate your membership to send and to buy. You can link your wallet now, while your " +
         "payment confirms.",
       action: "Activate membership",
+    };
+  }
+  if (wallet === "linked") {
+    return {
+      render: true,
+      headline: "Your membership has lapsed, so you can't pay people from here",
+      body: "Your money is still yours, and you can move it out any time.",
+      action: "Renew membership",
     };
   }
   return {

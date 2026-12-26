@@ -14,17 +14,21 @@ import { usePublicClient } from "wagmi";
 import type { Address, Hex } from "viem";
 import { createWalletClient } from "../bitcorn-wallet/client/node-client.ts";
 import { askedHere } from "./askedHere";
+import { movesHere, type Move } from "./moves";
 import { stablecoinApi, type AskedPayment, type ContractStateResponse, type SettlementRow, type TicketRequest, type WalletStatusResponse } from "./client";
 import { bitcornLinkError } from "./linkErrors";
 import type { PendingEntry } from "./pendingStore";
 import { formatUsdc } from "./contract";
-import { findPayment, type Searched } from "./tradeRef";
+import { findPayment, newTradeRef, type Searched } from "./tradeRef";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { hasRegisteredWallet } from "./walletStatusView";
-import { createTrips, isLive, stillTrue, type Ask, type PayAsk, type Trip } from "./walletTrips";
+import { createTrips, isLive, isMove, stillTrue, type Ask, type MoveAsk, type PayAsk, type Trip } from "./walletTrips";
 
 const REFRESH_MS = 15_000;
 const here = askedHere(() => localStorage);
+const moves = movesHere(() => localStorage);
+/** Money moved out or brought in is known by its request, so that has its name before the wallet is asked. */
+const newId = (): string => newTradeRef().slice(2, 26);
 
 type Reader = Parameters<typeof findPayment>[0];
 /** What the client needs of the page as it is now. */
@@ -54,7 +58,7 @@ function connect(url: string) {
     show(state.trip);
     void now.refresh();
   };
-  addEventListener("storage", (e) => { if (e.key === here.KEY) lookAgain(); });
+  addEventListener("storage", (e) => { if (e.key === here.KEY || e.key === moves.KEY) lookAgain(); });
   // A page the browser had put aside, for its Back button, heard of nothing meanwhile.
   addEventListener("pageshow", (e) => { if (e.persisted) lookAgain(); });
 
@@ -98,6 +102,7 @@ function connect(url: string) {
     linkError: bitcornLinkError,
     end,
     here,
+    moves,
     find,
     show,
   });
@@ -106,6 +111,8 @@ function connect(url: string) {
     back: "/stablecoin",
     ticket: async (ask, id) => {
       if (ask.type === "pay") here.named(ask.tradeRef, id);
+      // Asked again of a wallet that was linked before: it can still say what became of it.
+      if (isMove(ask) && now.linked && ask.address.toLowerCase() !== now.linked.toLowerCase()) return { none: "other_wallet" };
       const got = await stablecoinApi.getTicket(ticketFor(ask, id));
       if (got.ticket !== null) return got.ticket;
       return got.why === "not_a_member" ? undefined : { none: got.why === "other_wallet" ? "other_wallet" : "unchecked" };
@@ -120,10 +127,18 @@ function connect(url: string) {
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
     clearTrip: () => { trips.clear(); show(null); },
     resume: () => client.resume(),
+    dismissMove: (id: string) => { moves.dismiss(id); show(state.trip); },
+    seen: (id: string, block: number, units?: bigint) => { moves.seen(id, block, units); show(state.trip); },
     start(ask: Ask, note = ""): boolean {
+      if (isMove(ask) && !isLive(state.trip)) {
+        const what = { ...ask, id: ask.id ?? newId() };
+        const nth = moves.asked(what);
+        return trips.start({ ...what, nth }, nth === 1);
+      }
       if (ask.type !== "pay" || isLive(state.trip)) return trips.start(ask);
       if (note.trim()) notes.set(ask.tradeRef, note.trim());
       const { nth, firstTry } = here.askNext(ask.tradeRef, ask.nth, now.listed(ask.tradeRef));
+      here.picked(ask.tradeRef, ask.name ?? null);
       return trips.start({ ...ask, nth }, firstTry);
     },
   };
@@ -144,6 +159,15 @@ export interface BitcornWallet {
   maybe: AskedPayment[];
   /** The same, with one the wallet is open on right now for the first time, which the panel tells of: for whoever is about to pay the same person again. */
   inDoubt: AskedPayment[];
+  /** Money moved out and brought in, asked for in this browser. */
+  moves: Move[];
+  /** Those nobody has said the end of, but for one the wallet is open on right here for the first time. */
+  movesInDoubt: Move[];
+  dismissMove: (id: string) => void;
+  /** What the network's record says of one that went. */
+  sawMove: (id: string, block: number, units?: bigint) => void;
+  /** What a payment asked for here was picked by, or null for an address alone. undefined: this browser doesn't know. */
+  pickedAs: (tradeRef: string) => string | null | undefined;
   /** Payments that went and that the node hasn't indexed yet, whichever browser they are from. */
   onTheirWay: PendingEntry[];
   /** Whether this browser asked for it: only then can its wallet say what became of it. */
@@ -251,6 +275,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
   }, [it]);
 
   if (!it || !url) return null;
+  const allMoves = moves.all();
   return {
     url, linked, trip, maybe, inDoubt,
     clearTrip: it.clearTrip,
@@ -259,10 +284,19 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows =
       tx_hash: p.tx_hash!, submitted_at: p.asked_at, recipient_address: p.recipient_address, amount_human: formatUsdc(BigInt(p.amount_units_raw)),
       amount_units_raw: p.amount_units_raw, rpc_url: null, status: "submitted", onNode: true,
     })),
+    moves: allMoves, movesInDoubt: allMoves.filter((m) => m.state === "maybe" && !(firstTime && isMove(trip!.ask) && trip!.ask.id === m.id)),
+    dismissMove: it.dismissMove, sawMove: it.seen, pickedAs: (tradeRef) => here.of(tradeRef)?.name,
     askedHere: (tradeRef) => here.of(tradeRef) !== undefined,
     dismiss: (tradeRef) => void stablecoinApi.endPayment(tradeRef, "dismissed").then(refresh, () => {}),
   };
 }
+
+/** The very same move again, by its id: its wallet then says what became of it, and never sends it a second time. */
+export const moveAgain = (m: Move): MoveAsk =>
+  (m.kind === "collect" ? { type: "collect", id: m.id, address: m.wallet as Address }
+    : { type: "send", id: m.id, address: m.wallet as Address, recipient: m.to as Address, amount: m.units!, ...(m.name ? { name: m.name } : {}) });
+/** One like it, but a new one: the last is over. */
+export const anew = (ask: Ask): Ask => { if (!isMove(ask)) return ask; const { id: _, nth: __, ...rest } = ask; return rest; };
 
 /** The same payment again, with the same reference, of the wallet it was asked of: that one then says what became of it. */
 export const askAgain = (p: AskedPayment): PayAsk =>

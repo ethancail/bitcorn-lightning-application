@@ -24,7 +24,7 @@ function row(direction: "sent" | "received", other: string, block: number, units
 describe("people this wallet has paid", () => {
   it("permits: someone paid twice, with the latest amount, whatever the rows' order", () => {
     const rows = [row("sent", SELLER, 5, "100"), row("sent", SELLER.toUpperCase().replace("0X", "0x"), 9, "250")];
-    expect(paidPeople(rows)).toEqual([{ address: SELLER, times: 2, lastUnits: 250n }]);
+    expect(paidPeople(rows)).toEqual([{ address: SELLER, times: 2, lastUnits: 250n, lastBlock: 9 }]);
   });
 
   it("refuses: someone who only paid the member", () => {

@@ -191,7 +191,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   // with the rail being non-custodial — their wallet talks to BASE directly and
   // Bitcorn was never in the path. What lapses is Bitcorn's view, not their
   // ability to move their own money.
-  const gateNotice = railGateNoticeFor(subStatus);
+  const gateNotice = railGateNoticeFor(subStatus, bitcorn === null ? null : bitcorn.linked ? "linked" : walletAddress === null ? "offered" : null);
 
   const feeBps = contractState?.current_fee_bps ?? null;
   const balanceHuman = balance ? groupThousands(balance.balance_human) : null;

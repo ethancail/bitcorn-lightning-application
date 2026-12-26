@@ -17,6 +17,8 @@ import { validateSettlementSubmit } from "./submitGuard";
 import type { SettleInput, SettleStep, Sender, SenderOptions } from "./useSettle";
 import { DEFAULT_CHAIN } from "./wagmi";
 
+export const BUSY = "Your wallet is still open on something else. Finish that or close it first. Nothing was sent.";
+
 export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, routerAddress, isPaused, railLoopHasRun, bitcorn, onAsked, recipientName }: SenderOptions): Sender {
   const client = usePublicClient({ chainId: DEFAULT_CHAIN.id });
   const usdcAddress = USDC_ADDRESS_BY_CHAIN[DEFAULT_CHAIN.id];
@@ -66,7 +68,7 @@ export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, 
       ...(recipientName ? { name: recipientName } : {}),
     }, input.reference);
     if (asked) onAsked?.();
-    else setStep({ kind: "error", message: "Your wallet is still open on something else. Finish that or close it first. Nothing was sent.", notSent: true });
+    else setStep({ kind: "error", message: BUSY, notSent: true });
   }, [bitcorn, guard, onAsked, ready, recipientName]);
 
   return {

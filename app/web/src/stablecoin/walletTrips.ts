@@ -20,16 +20,25 @@
 //     still in the wallet until it answers. It may have, unless all that was asked
 //     before is known to have sent nothing.
 //   - A send has no reference, and nor has money brought over from MetaMask. Only
-//     the wallet knows what became of it, so the member is sent there.
+//     the wallet knows what became of it. It is asked with the same request again,
+//     by its id, and until it has answered for that one the doubt stays (moves.ts).
+//   - An answer is about its own request and no other. "Nothing was sent" is said of
+//     that one, never of the member's money: one before it may have gone.
+//   - Silence isn't an answer. A member who went back before approving, and one whose
+//     answer was lost, look the same from here, so the page asks which it was.
 //   - One at a time. A second request never takes the first one's place.
 
 import type { Address, Hex } from "viem";
 import type { Ask } from "../bitcorn-wallet/client/node-client.ts";
 import type { Answer } from "../bitcorn-wallet/src/conversation.ts";
 import type { AskedHere } from "./askedHere";
+import type { MovesHere } from "./moves";
 
 export type { Ask };
 export type PayAsk = Extract<Ask, { type: "pay" }>;
+/** Money that isn't a payment through BitCorn: out to another place, or in from MetaMask. Asked with an id of its own. */
+export type MoveAsk = Extract<Ask, { type: "send" | "collect" }>;
+export const isMove = (ask: Ask): ask is MoveAsk => ask.type === "send" || ask.type === "collect";
 
 export interface Trip {
   ask: Ask;
@@ -52,6 +61,8 @@ export interface Trip {
   txHash?: Hex;
   /** Asked, or on its way, for a payment that was already in doubt before. */
   mayHaveGone?: true;
+  /** `unknown`, and the wallet has never said that it was approved: the member may have gone back before that. */
+  unheard?: true;
   /** Why it failed: the wallet's own code, or our words. */
   code?: string;
   message?: string;
@@ -70,6 +81,8 @@ export interface TripDeps {
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
   here?: Pick<AskedHere, "isOver" | "wasClosed" | "allOver" | "noneSent">;
+  /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
+  moves?: Pick<MovesHere, "over" | "closed" | "sent">;
   /** The payment on the chain; null when it isn't there; undefined when there is more to search: ask again. It throws when the chain can't be read. */
   find(ask: PayAsk): Promise<Hex | null | undefined>;
   show(trip: Trip): void;
@@ -109,6 +122,7 @@ export function createTrips(d: TripDeps) {
       case "linked": return void linked(ask, a.message, a.signature);
       case "sending": return show({ ask, state: "sending", ...(trip && (trip.mayHaveGone || trip.state === "looking" || trip.state === "unknown") ? { mayHaveGone: true } : {}) });
       case "sent": return sent(ask, a.txHash);
+      case "arrived": return sent(ask);
       case "unsure": return void unclear(ask);
       case "cancelled": return void notSent({ ask, state: "cancelled" }, a.upTo);
       case "failed": return void notSent({ ask, state: "failed", code: a.code }, a.upTo);
@@ -116,13 +130,20 @@ export function createTrips(d: TripDeps) {
   }
 
   function onSilence(ask: Ask, maybeSent: boolean): void {
-    if (maybeSent) return void unclear(ask);
+    // The wallet had said "sending", here on this page: then it was approved.
+    if (maybeSent) return void unclear(ask, !(trip?.state === "sending" && trip.ask === ask));
     void notSent({ ask, state: "closed" });
   }
 
   /** This request sent nothing. `upTo`: nor did any other up to that one. */
   async function notSent(so: Trip, upTo = 0): Promise<void> {
     const { ask } = so;
+    if (isMove(ask)) {
+      // The wallet's own no holds for this request. A window that was closed speaks for itself alone.
+      if (so.state !== "closed") d.moves?.over(ask.id!);
+      else if (!d.moves?.closed(ask.id!)) return void unclear(ask);
+      return show(so);
+    }
     if (ask.type !== "pay") return show(so);
     const nth = ask.nth ?? 0;
     if (so.state === "closed") d.here?.wasClosed(ask.tradeRef, nth);
@@ -141,26 +162,27 @@ export function createTrips(d: TripDeps) {
     show(so);
   }
 
-  function sent(ask: Ask, txHash: Hex): void {
+  function sent(ask: Ask, txHash?: Hex): void {
+    if (isMove(ask)) d.moves?.sent(ask.id!, txHash);
     end(ask, "sent", txHash);
-    show({ ask, state: "sent", txHash });
+    show({ ask, state: "sent", ...(txHash ? { txHash } : {}) });
   }
 
-  /** It may have gone. Look before saying anything; and what is then said is never "not paid". */
-  async function unclear(ask: Ask): Promise<void> {
-    if (ask.type !== "pay") return show({ ask, state: ask.type === "send" || ask.type === "collect" ? "unknown" : "closed" });
-    const found = await look(ask, true);
+  /** It may have gone. Look before saying anything; and what is then said is never "not paid". `unheard`: then the page asks the member at once, and looks meanwhile. */
+  async function unclear(ask: Ask, unheard = false): Promise<void> {
+    const unknown: Trip = { ask, state: "unknown", ...(unheard ? { unheard } : {}) };
+    if (ask.type !== "pay") return show(isMove(ask) ? unknown : { ask, state: "closed" });
+    const found = await look(ask, true, unheard ? unknown : undefined);
     if (found === "answered") return;
     if (found) return sent(ask, found);
-    show({ ask, state: "unknown" });
+    if (!unheard) show(unknown);
   }
 
   /**
    * Look on the chain, a few times. null: it isn't there. undefined: nobody could say. "answered": the wallet has answered after all, or something
-   * else was asked. `mayCome`: it may be on its way, so "not there" isn't the end of it.
+   * else was asked. `mayCome`: it may be on its way, so "not there" isn't the end of it. `looking`: what the page says meanwhile.
    */
-  async function look(ask: PayAsk, mayCome = false): Promise<Hex | null | undefined | "answered"> {
-    const looking: Trip = { ask, state: "looking" };
+  async function look(ask: PayAsk, mayCome = false, looking: Trip = { ask, state: "looking" }): Promise<Hex | null | undefined | "answered"> {
     show(looking);
     let found: Hex | null | undefined;
     for (let i = 0; i < LOOKS; i++) {

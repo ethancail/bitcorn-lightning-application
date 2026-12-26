@@ -5,23 +5,31 @@
 // they were debited: the recipient bears the fee (settlementAmounts.ts). Details
 // has the exact figures, which add up.
 //
-// NO DATE on a payment: the node stores when it SAW it, not when it happened.
+// On the MetaMask page a payment has NO DATE: the node stores when it SAW it, not
+// when it happened. With the BitCorn wallet each has the day of its block, read from
+// the network (useBlockTimes.ts), money moved out and brought in stands among the
+// payments (moves.ts), and the older ones can be had.
 // "Pay again" only on payments the member SENT: anyone can send them a tiny
 // payment from an address made to look like a seller's.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { shortAddress } from "../address";
+import { shortAddress, withCapitals } from "../address";
+import { feeOn } from "../amountTyped";
 import type { AskedPayment, SettlementRow } from "../client";
 import {
   basescanBlockUrl,
   basescanTxUrl,
   dollars,
+  dollarsExact,
+  feeInDollars,
   formatUsdcGrouped,
   groupThousands,
 } from "../contract";
 import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
+import type { Move } from "../moves";
 import type { BitcornWallet } from "../useBitcornWallet";
+import { dayAndTime, dayOf } from "../useBlockTimes";
 import type { Names } from "../useNames";
 import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -36,6 +44,8 @@ export default function PaymentsList({
   onAskWallet,
   linkedAddress = null,
   names = null,
+  timeOf,
+  onAskMove,
 }: {
   payments: Payments;
   /** For what a payment on its way will deliver; null when not known. */
@@ -43,7 +53,7 @@ export default function PaymentsList({
   /** The page already says the node can't be reached. */
   offline: boolean;
   /** Absent when this member cannot send. */
-  onPayAgain?: (address: string) => void;
+  onPayAgain?: (address: string, name: string | null) => void;
   /** null on a node that doesn't offer the BitCorn wallet. */
   bitcorn?: BitcornWallet | null;
   /** Ask the BitCorn wallet what became of a payment. */
@@ -52,13 +62,45 @@ export default function PaymentsList({
   linkedAddress?: string | null;
   /** The member's names for addresses, with the BitCorn wallet. The amounts are then in dollars. */
   names?: Names | null;
+  /** When a block was made, or undefined. With the BitCorn wallet. */
+  timeOf?: (block: number) => number | undefined;
+  /** Ask the BitCorn wallet what became of money moved out or brought in. */
+  onAskMove?: (move: Move) => void;
 }) {
   const { view, rows, pending } = payments;
   const maybe = bitcorn?.maybe ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const toggle = (key: string) => setOpen((was) => (was === key ? null : key));
   const failedRead = view.kind === "error" || (view.kind === "loaded" && view.error !== undefined);
-  const empty = rows.length + pending.length + maybe.length === 0;
+  const [gettingOlder, setGettingOlder] = useState(false);
+  const [noOlder, setNoOlder] = useState(false);
+  const { older } = payments;
+  const movesInDoubt = names && bitcorn ? bitcorn.movesInDoubt : [];
+  // While there are older payments that aren't here, a move from before the oldest one would stand in the wrong place.
+  const oldest = older ? rows.at(-1)?.block_number ?? 0 : 0;
+  const moved = names && bitcorn ? bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === linkedAddress && (m.block ?? Infinity) >= oldest) : [];
+  const empty = rows.length + pending.length + maybe.length + movesInDoubt.length + moved.length === 0;
+
+  const pendingRow = (entry: PendingEntry) => (
+    <PendingRow
+      key={entry.tx_hash}
+      entry={entry}
+      names={names}
+      feeBps={feeBps}
+      open={open === entry.tx_hash}
+      onToggle={() => toggle(entry.tx_hash)}
+      onDismiss={() => payments.dismiss(entry.tx_hash)}
+    />
+  );
+  const settledRow = (row: SettlementRow) => {
+    const key = `${row.tx_hash}-${row.log_index}`;
+    return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} randomRefs={bitcorn !== null} names={names} at={timeOf?.(row.block_number)} />;
+  };
+  /** By their place on the network, the newest first. What hasn't one yet has only just gone. */
+  const inOrder = (): ReactNode[] => [
+    ...rows.map((r) => ({ block: r.block_number, at: 0, row: settledRow(r) })),
+    ...moved.map((m) => ({ block: m.block ?? Infinity, at: m.sentAt ?? m.at, row: <MoveRow key={m.id} move={m} names={names} open={open === m.id} onToggle={() => toggle(m.id)} /> })),
+  ].sort((a, b) => (a.block === b.block ? b.at - a.at : b.block > a.block ? 1 : -1)).map((x) => x.row);
 
   return (
     <section>
@@ -78,27 +120,28 @@ export default function PaymentsList({
           {maybe.map((p) => (
             <MaybeRow key={p.trade_ref} payment={p} names={names} otherWallet={p.wallet_address !== linkedAddress} here={bitcorn!.askedHere(p.trade_ref)} onAsk={onAskWallet && (() => onAskWallet(p))} onDismiss={() => bitcorn!.dismiss(p.trade_ref)} />
           ))}
-          {pending.map((entry) => (
-            <PendingRow
-              key={entry.tx_hash}
-              entry={entry}
-              names={names}
-              feeBps={feeBps}
-              open={open === entry.tx_hash}
-              onToggle={() => toggle(entry.tx_hash)}
-              onDismiss={() => payments.dismiss(entry.tx_hash)}
-            />
+          {movesInDoubt.map((m) => (
+            <MaybeMove key={m.id} move={m} names={names} otherWallet={m.wallet !== linkedAddress} onAsk={onAskMove && (() => onAskMove(m))} onDismiss={() => bitcorn!.dismissMove(m.id)} />
           ))}
-          {rows.map((row) => {
-            const key = `${row.tx_hash}-${row.log_index}`;
-            return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} randomRefs={bitcorn !== null} names={names} />;
-          })}
+          {pending.map(pendingRow)}
+          {names ? inOrder() : rows.map(settledRow)}
         </ul>
+      )}
+      {names && older && (
+        <div className="acts">
+          <button
+            type="button" className="btn btn-outline" disabled={gettingOlder || offline}
+            onClick={() => { setGettingOlder(true); setNoOlder(false); void older().catch(() => setNoOlder(true)).finally(() => setGettingOlder(false)); }}
+          >
+            {gettingOlder ? "Getting them…" : "Show older payments"}
+          </button>
+          {noOlder && <span className="hint" role="alert">Your node didn't answer. Try again.</span>}
+        </div>
       )}
       {view.kind === "loaded" && empty && !failedRead && <p className="hint">No payments yet.</p>}
       <p className="quiet">
         {names
-          ? "Only payments through BitCorn show here. Money you add or move out only shows in your balance."
+          ? "Money you buy, or that somebody sends straight to your address, only shows in your balance. So does money you moved in another browser."
           : <>This list shows payments made through BitCorn. USDC you buy, or that reaches your wallet another way, only
         shows in your balance.</>}
       </p>
@@ -109,8 +152,10 @@ export default function PaymentsList({
 /** The other side of a payment: by the member's name for them, or their address. */
 function Who({ address, names }: { address: string; names: Names | null }) {
   const name = names?.of(address);
-  return name ? <>{name}</> : <span className="ident">{shortAddress(address)}</span>;
+  return name ? <>{name}</> : <span className="ident">{shortAddress(names ? withCapitals(address) : address)}</span>;
 }
+/** The same in words, for a screen reader. */
+const whoIn = (address: string, names: Names | null): string => names?.of(address) ?? shortAddress(address);
 
 /** After this long, a payment nobody has seen may be taken off the list by hand. */
 const DISMISS_AFTER_MS = 60 * 60_000;
@@ -124,7 +169,7 @@ function MaybeRow({ payment, names, otherWallet, here, onAsk, onDismiss }: { pay
         <div className="t">To <Who address={payment.recipient_address} names={names} /></div>
         <div className="s wait">
           <span>May have been sent</span>
-          {here && onAsk && <button type="button" className="txt" onClick={onAsk}>Ask my wallet</button>}
+          {here && onAsk && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
           {old && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
         </div>
         <div className="s">
@@ -135,7 +180,59 @@ function MaybeRow({ payment, names, otherWallet, here, onAsk, onDismiss }: { pay
         {otherWallet && <div className="s">From the wallet you had linked before <span className="ident">{shortAddress(payment.wallet_address)}</span></div>}
         {payment.note && <div className="s">Note: {payment.note}</div>}
       </div>
-      <div><div className="a">{names && "$"}{formatUsdcGrouped(BigInt(payment.amount_units_raw))}</div></div>
+      <div><div className="a">{names ? dollars(BigInt(payment.amount_units_raw)) : formatUsdcGrouped(BigInt(payment.amount_units_raw))}</div></div>
+    </li>
+  );
+}
+
+/** Money moved out, or brought in, that nobody has said the end of. Only its own request settles it, however many like it follow. */
+function MaybeMove({ move, names, otherWallet, onAsk, onDismiss }: { move: Move; names: Names | null; otherWallet: boolean; onAsk?: () => void; onDismiss: () => void }) {
+  const old = Date.now() - move.at > DISMISS_AFTER_MS;
+  return (
+    <li data-maybe={move.id}>
+      <div>
+        <div className="t">{move.to ? <>To {move.name ?? <Who address={move.to} names={names} />}</> : "From MetaMask"}</div>
+        <div className="s wait">
+          <span>{move.to ? "May have gone" : "May have come over"}</span>
+          {onAsk && <button type="button" className="txt" onClick={onAsk}>Check in my wallet</button>}
+          {old && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
+        </div>
+        <div className="s">{dayAndTime(move.at)}. Don't {move.to ? "move it" : "bring it over"} again until your wallet says what became of it.</div>
+        {otherWallet && <div className="s">From the wallet you had linked before <span className="ident">{shortAddress(withCapitals(move.wallet))}</span></div>}
+      </div>
+      <div>{move.units !== null && <div className="a">{dollars(BigInt(move.units))}</div>}</div>
+    </li>
+  );
+}
+
+/** Money moved out, or brought in. */
+function MoveRow({ move, names, open, onToggle }: { move: Move; names: Names | null; open: boolean; onToggle: () => void }) {
+  const units = move.units === null ? null : BigInt(move.units);
+  const where = move.to ? move.name ?? whoIn(move.to, names) : "MetaMask";
+  const at = move.sentAt ?? move.at;
+  return (
+    <li data-move={move.id}>
+      <div>
+        <div className="t">{move.to ? <>Moved to {move.name ?? <Who address={move.to} names={names} />}</> : "Brought in from MetaMask"}</div>
+        <div className="s">
+          <span>{dayOf(at)}</span>
+          <DetailsButton open={open} onToggle={onToggle} of={`the ${dollars(units ?? 0n)} ${move.to ? "to" : "from"} ${where}`} />
+        </div>
+      </div>
+      <div>{units !== null && <div className="a">{move.to ? "−" : "+"}{dollars(units)}</div>}</div>
+      {open && (
+        <dl className="det">
+          <Detail label="When">{dayAndTime(at)}</Detail>
+          {move.to && <Detail label="To"><span className="ident">{withCapitals(move.to)}</span></Detail>}
+          {units !== null && <Detail label={move.to ? "Left your wallet" : "Came in"}>{dollarsExact(units)}</Detail>}
+          <Detail label="BitCorn's fee">None</Detail>
+          {move.txHash && (
+            <Detail label="Transaction">
+              <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, move.txHash)}>{move.txHash}</ScanLink>
+            </Detail>
+          )}
+        </dl>
+      )}
     </li>
   );
 }
@@ -171,6 +268,8 @@ function PendingRow({
   }, [failed]);
 
   const units = BigInt(entry.amount_units_raw);
+  // The BitCorn wallet says that a payment went only once the network has confirmed it. So it is paid, whatever the node has seen by now.
+  const paid = names !== null && entry.onNode === true && !failed;
   return (
     <li className={justFailed ? "just-failed" : undefined}>
       <div>
@@ -178,23 +277,23 @@ function PendingRow({
           {failed ? "Not sent to " : names ? "Paid " : "Sent to "}
           <Who address={entry.recipient_address} names={names} />
         </div>
-        <div className="s wait">
-          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : "On its way"}</span>
-          <DetailsButton open={open} onToggle={onToggle} />
+        <div className={paid ? "s" : "s wait"}>
+          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : paid ? dayOf(entry.submitted_at) : "On its way"}</span>
+          <DetailsButton open={open} onToggle={onToggle} of={names ? `the ${dollars(units)} to ${whoIn(entry.recipient_address, names)}` : undefined} />
           {(failed || open) && !entry.onNode && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
         </div>
       </div>
       <div>
-        <div className="a">{failed ? "" : "−"}{names && "$"}{formatUsdcGrouped(units)}</div>
+        <div className="a">{failed ? "" : "−"}{names ? dollars(units) : formatUsdcGrouped(units)}</div>
         <div className="s2">
           {failed
             ? "still in your wallet"
-            : feeBps !== null && `they'll get ${names ? "$" : ""}${formatUsdcGrouped(units - (units * BigInt(feeBps)) / 10_000n)}`}
+            : feeBps !== null && (names ? `they ${paid ? "got" : "will get"} ${dollars(units - feeOn(units, feeBps))}` : `they'll get ${formatUsdcGrouped(units - feeOn(units, feeBps))}`)}
         </div>
       </div>
       {open && (
         <dl className="det">
-          <Detail label="To"><span className="ident">{entry.recipient_address}</span></Detail>
+          <Detail label="To"><span className="ident">{names ? withCapitals(entry.recipient_address) : entry.recipient_address}</span></Detail>
           {failed && <Detail label="Why">{entry.revert_reason ?? "Transaction reverted on-chain."}</Detail>}
           <Detail label="You sent it">{new Date(entry.submitted_at).toLocaleString()}</Detail>
           <Detail label="Transaction">
@@ -213,20 +312,24 @@ function SettledRow({
   onPayAgain,
   randomRefs,
   names,
+  at,
 }: {
   row: SettlementRow;
   open: boolean;
   onToggle: () => void;
-  onPayAgain?: (address: string) => void;
+  onPayAgain?: (address: string, name: string | null) => void;
   /** Payments have a reference of their own here; before, it was made from the note. */
   randomRefs: boolean;
   names: Names | null;
+  /** When its block was made. undefined: not known, or not shown on this page. */
+  at?: number;
 }) {
-  const money = (full: string, units: bigint) => (names ? dollars(units) : `${groupThousands(full)} USDC`);
+  const money = (full: string, units: bigint) => (names ? dollarsExact(units) : `${groupThousands(full)} USDC`);
   const sent = row.direction === "sent";
   const other = sent ? row.recipient_address : row.sender_address;
   const fee = BigInt(row.fee_units_raw);
   const exact = viewerDetailAmounts(row);
+  const of = names ? `the ${dollars(sent ? BigInt(row.amount_units_raw) : netUnits(row))} ${sent ? "to" : "from"} ${whoIn(other, names)}` : undefined;
   return (
     <li>
       <div>
@@ -236,21 +339,25 @@ function SettledRow({
             : <>{sent ? "Sent to " : "Received from "}<span className="ident">{shortAddress(other)}</span></>}
         </div>
         <div className="s">
+          {at !== undefined && <span>{dayOf(at)}</span>}
           {sent && onPayAgain && (
-            <button type="button" className="txt" onClick={() => onPayAgain(other)}>Pay again</button>
+            <button type="button" className="txt" aria-label={names ? `Pay ${whoIn(other, names)} again` : undefined} onClick={() => onPayAgain(other, names?.of(other) ?? null)}>Pay again</button>
           )}
-          <DetailsButton open={open} onToggle={onToggle} />
+          <DetailsButton open={open} onToggle={onToggle} of={of} />
         </div>
       </div>
       <div>
         <div className="a">{sent ? "−" : "+"}{names && "$"}{groupThousands(viewerHeadlineAmount(row))}</div>
         <div className="s2">
-          {sent ? `they got ${names ? "$" : ""}${formatUsdcGrouped(netUnits(row))}` : fee > 0n && `after a ${names ? "$" : ""}${formatUsdcGrouped(fee)} fee`}
+          {names
+            ? sent ? `they got ${dollars(netUnits(row))}` : fee > 0n && `after a ${feeInDollars(fee)} fee`
+            : sent ? `they got ${formatUsdcGrouped(netUnits(row))}` : fee > 0n && `after a ${formatUsdcGrouped(fee)} fee`}
         </div>
       </div>
       {open && (
         <dl className="det">
-          <Detail label={sent ? "To" : "From"}><span className="ident">{other}</span></Detail>
+          {at !== undefined && <Detail label="When">{dayAndTime(at)}</Detail>}
+          <Detail label={sent ? "To" : "From"}><span className="ident">{names ? withCapitals(other) : other}</span></Detail>
           <Detail label={sent ? "Left your wallet" : "They sent"}>{money(exact.gross, BigInt(row.amount_units_raw))}</Detail>
           <Detail label="BitCorn's fee">{money(exact.fee, fee)}</Detail>
           <Detail label={sent ? "They received" : "You received"}>{money(exact.net, netUnits(row))}</Detail>
@@ -269,9 +376,9 @@ function SettledRow({
   );
 }
 
-function DetailsButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+function DetailsButton({ open, onToggle, of }: { open: boolean; onToggle: () => void; /** Of which payment, for a screen reader: a list is full of these. */ of?: string }) {
   return (
-    <button type="button" className="txt" aria-expanded={open} onClick={onToggle}>
+    <button type="button" className="txt" aria-expanded={open} aria-label={of && `${open ? "Hide details" : "Details"} of ${of}`} onClick={onToggle}>
       {open ? "Hide details" : "Details"}
     </button>
   );

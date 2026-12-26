@@ -9,6 +9,8 @@ export interface PaidPerson {
   address: string;
   times: number;
   lastUnits: bigint;
+  /** The block of the last one: useBlockTimes.ts knows its day. */
+  lastBlock: number;
 }
 
 /**
@@ -24,7 +26,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
     const address = row.recipient_address.toLowerCase();
     const seen = people.get(address);
     if (seen) seen.times += 1;
-    else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw) });
+    else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw), lastBlock: row.block_number });
   }
   return [...people.values()];
 }

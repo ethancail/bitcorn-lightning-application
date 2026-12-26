@@ -30,6 +30,8 @@ export interface Here {
   none: number;
   /** The last requests' names, as the node knows them. */
   ids: string[];
+  /** What the member picked it by when they first asked for it, or null for an address alone. The names on the node can have changed since. */
+  name?: string | null;
   /** How far the chain has been searched for it, so that a page loaded again goes on from there. */
   searched?: { since: number; next: string };
 }
@@ -67,6 +69,8 @@ export function askedHere(store: () => Storage) {
       const firstTry = before === 0 || (!listed && this.saysNoneSent(ref));
       return { nth: this.askAnew(ref, before), firstTry };
     },
+    /** Only the first time: asked for again, it is the same payment, to whom it was then. */
+    picked: (ref: string, name: string | null) => change(ref, (was) => (was.name === undefined ? { name } : {})),
     /** What that request is called. */
     named: (ref: string, id: string) => change(ref, (was) => ({ ids: [...was.ids, id].slice(-IDS) })),
     /** The wallet's own no, for every request up to this one. */

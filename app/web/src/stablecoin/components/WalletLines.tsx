@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { useAccount } from "wagmi";
-import { shortAddress } from "../address";
+import { shortAddress, withCapitals } from "../address";
 import { stablecoinApi, type ContractStateResponse, type WalletStatusResponse } from "../client";
 import { basescanAddressUrl, formatFeeRatePct } from "../contract";
 import { useLinkedConnected } from "../useConnectLinked";
@@ -24,6 +24,8 @@ export default function WalletLines({
   bitcorn = null,
   member = true,
   names = null,
+  money = null,
+  onUnlinked,
   onChanged,
 }: {
   wallet: WalletStatusResponse;
@@ -36,15 +38,19 @@ export default function WalletLines({
   member?: boolean;
   /** The member's names for addresses, with the BitCorn wallet. */
   names?: Names | null;
+  /** What is in it, in words, to say that it stays there. */
+  money?: string | null;
+  onUnlinked?: () => void;
   /** The linked wallet changed or was unlinked. */
   onChanged: () => void;
 }) {
-  const address = wallet.wallet_address!;
   const { connector } = useAccount();
   const isBitcorn = bitcorn?.linked ?? false;
+  const address = isBitcorn ? withCapitals(wallet.wallet_address!) : wallet.wallet_address!;
   const connected = useLinkedConnected(address) || isBitcorn;
   const [replacing, setReplacing] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function unlink() {
@@ -52,6 +58,7 @@ export default function WalletLines({
     setError(null);
     try {
       await stablecoinApi.unregisterWallet();
+      onUnlinked?.();
       onChanged();
     } catch (err) {
       const e = err as { detail?: string; message?: string };
@@ -103,7 +110,10 @@ export default function WalletLines({
           </p>
           {replacing ? (
             <>
-              <p>Payments from this wallet no longer show here once you link another.</p>
+              <p>
+                Payments from this wallet no longer show here once you link another.
+                {bitcorn && !isBitcorn && <> Your USDC stays in {connector?.name ?? "MetaMask"} until you bring it over.</>}
+              </p>
               {bitcorn
                 ? <BitcornWalletStep wallet={bitcorn} member={member} disabled={false} feePct={contractState && formatFeeRatePct(contractState.current_fee_bps)} onLinked={() => { setReplacing(false); onChanged(); }} />
                 : <LinkWalletStep onLinked={() => { setReplacing(false); onChanged(); }} />}
@@ -122,6 +132,7 @@ export default function WalletLines({
                     Lost a device? Your wallet has its own page, with your money and the way back in. It works without your node:{" "}
                     <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>
                   </p>
+                  <p>Another BitCorn wallet of yours? Open it at that same address and move the money to this wallet's address.</p>
                   {names && <SavedNames names={names} />}
                 </>
               )}
@@ -130,10 +141,25 @@ export default function WalletLines({
                 <button type="button" className="btn btn-outline" onClick={() => setReplacing(true)} disabled={unlinking}>
                   Use a different wallet
                 </button>
-                <button type="button" className="btn btn-danger" onClick={() => void unlink()} disabled={unlinking}>
-                  {unlinking ? "Unlinking…" : "Unlink wallet"}
-                </button>
+                {!asking && (
+                  <button type="button" className="btn btn-danger" onClick={() => (isBitcorn ? setAsking(true) : void unlink())} disabled={unlinking}>
+                    {unlinking ? "Unlinking…" : "Unlink wallet"}
+                  </button>
+                )}
               </div>
+              {asking && (
+                <div className="alert-in amber" role="alert">
+                  <i aria-hidden>⚠</i>
+                  <div>
+                    <strong>Take this wallet off this page?</strong>
+                    Your {money ?? "money"} stays in it. You can link it again.
+                    <div className="acts">
+                      <button type="button" className="btn btn-outline" onClick={() => setAsking(false)}>Keep it here</button>
+                      <button type="button" className="btn btn-danger" onClick={() => void unlink()} disabled={unlinking}>{unlinking ? "Unlinking…" : "Yes, unlink it"}</button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {error && <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{error}</span></div>}
               <p className="quiet">
                 Unlinking only removes the wallet from BitCorn. Your USDC stays in it. If you use a different wallet,
