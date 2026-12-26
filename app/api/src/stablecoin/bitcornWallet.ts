@@ -18,7 +18,7 @@ import { createPublicClient, http, size, type Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
-import { getSyncCursor, listActiveBaseWallets } from "../base/store";
+import { getSyncPlace, listActiveBaseWallets } from "../base/store";
 import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
 import { resolveSiweChain, siweRpcUrl } from "./siwe";
 import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse } from "./types";
@@ -41,31 +41,33 @@ type Asked = Pick<Row, "trade_ref" | "recipient_address" | "amount_units"> & { /
 /** The node waits this long for a ticket; the member is watching the wallet open. */
 const TICKET_TIMEOUT_MS = 8_000;
 const NOTE_MAX = 120;
-/** "Sent" is somebody's word. When the indexer is this far past it and has seen nothing, it isn't believed any more: a payment is indexed about two minutes after it went. */
+/** "Sent" is somebody's word, and it comes after the payment went. When this node's list is whole this far past it and doesn't have the payment, it isn't believed any more. The ten minutes are for a wrong clock. */
 const BELIEVED_MS = 10 * 60_000;
 
 /** The indexer has this payment: that settles it, whoever says what. */
 const SETTLED = "EXISTS (SELECT 1 FROM base_settlement_event e WHERE e.trade_ref = p.trade_ref AND e.sender_address = p.wallet_address)";
 /**
- * Nobody knows how it ended: nobody has said, or somebody said "sent" and the chain doesn't have it. The second takes both of these being ten minutes past the
- * "sent": the indexer's last good run, by this node's clock, and @readTo (readUpTo, below), by the network's.
+ * Nobody knows how it ended: nobody has said, or somebody said "sent" and the chain doesn't have it. The second takes the list being whole up to ten minutes past the
+ * "sent": @wholeTo (listIsWholeTo, below), by the network's clock.
  */
-const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < MIN((SELECT last_success_at FROM base_sync_cursor WHERE id = 1), @readTo) - ${BELIEVED_MS}))`;
+const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < @wholeTo - ${BELIEVED_MS}))`;
 
-/** The newest block that the indexer has read and whose time we know, in ms. `tried`: the last one whose time was asked for. */
+/** The newest block up to which the list was whole and whose time we know, in ms. `tried`: the last one whose time was asked for. */
 let known = { chain: 0, block: 0, at: 0, tried: 0 };
 /** One plain read, and the page waits for it. */
 const BLOCK_TIMEOUT_MS = 4_000;
 /**
- * Up to when the indexer has read the chain, by the time of the block it stands at. Its last run having been good doesn't say so: a run can stop partway or
- * take many minutes, and the network's node that it asks can stand still. The Worker gives no block times, so this node asks the network itself, where it
- * also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
+ * Up to when this node's list of settled payments is whole: when the block was made up to which the indexer has read everything twice (`complete_to`, docs/API.md, "How
+ * far the settlement history has been read"). A payment can be missing from what it has read once, seconds after the blocks were made. The Worker gives no block
+ * times, so this node asks the network itself, where it also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
  *
- * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, and once for each block the indexer stands at: about once a minute. No answer:
+ * Only asked while a "sent" is old enough to be doubted and this doesn't settle it yet, and once for each block: about every half hour. No answer:
  * the time known before, or 0. A "sent" is then believed for longer, and nothing can call that payment unsent.
  */
-async function readUpTo(): Promise<number> {
-    const block = getSyncCursor().lastSyncedBlockNumber;
+async function listIsWholeTo(): Promise<number> {
+    const place = getSyncPlace();
+    // A place kept from another network, until the first run on this one, says nothing.
+    const block = place.chainId === ENV.baseChainId ? place.completeTo : 0;
     // Another network, or the indexer was put back.
     if (known.chain !== ENV.baseChainId || known.block > block) known = { chain: ENV.baseChainId, block: 0, at: 0, tried: 0 };
     const chain = resolveSiweChain(ENV.baseChainId);
@@ -253,9 +255,9 @@ export async function handlePaymentEnded(body: Partial<Record<"trade_ref" | "sta
         not_sent: `p.attempt = @attempt AND ${OPEN}`,
         dismissed: OPEN,
     }[state as PaymentEnded["state"]];
-    const readTo = state === "sent" ? {} : { readTo: await readUpTo() };
+    const wholeTo = state === "sent" ? {} : { wholeTo: await listIsWholeTo() };
     db.prepare(`UPDATE stablecoin_payment AS p SET state = @state, tx_hash = @tx, told_at = @now WHERE p.trade_ref = @trade_ref AND ${may}`)
-        .run({ trade_ref, state, tx: state === "sent" ? tx_hash : null, now: Date.now(), ...readTo, ...(state === "not_sent" ? { attempt } : {}) });
+        .run({ trade_ref, state, tx: state === "sent" ? tx_hash : null, now: Date.now(), ...wholeTo, ...(state === "not_sent" ? { attempt } : {}) });
     res.writeHead(204);
     res.end();
 }
@@ -269,7 +271,7 @@ export async function handleAskedPayments(_req: IncomingMessage, res: ServerResp
         `SELECT p.*, ${OPEN} AS open FROM stablecoin_payment p
          WHERE p.state IN ('maybe', 'sent') AND p.chain_id = @chain AND (p.wallet_address = @wallet OR ${OPEN}) AND NOT ${SETTLED}
          ORDER BY p.asked_at DESC LIMIT 100`,
-    ).all({ chain: ENV.baseChainId, wallet: linkedWallet() ?? "", readTo: await readUpTo() }) as (Row & { open: 0 | 1 })[];
+    ).all({ chain: ENV.baseChainId, wallet: linkedWallet() ?? "", wholeTo: await listIsWholeTo() }) as (Row & { open: 0 | 1 })[];
     const payments = rows.map((r): AskedPayment => ({
         trade_ref: r.trade_ref, wallet_address: r.wallet_address, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,
         asked_at: r.asked_at, state: r.open ? "maybe" : "sent", tx_hash: r.open ? null : r.tx_hash,

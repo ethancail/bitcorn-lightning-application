@@ -49,6 +49,8 @@ const { linkedKind, setLinkedKind } = await import("./bitcornWallet");
 const { storeSanctionsList } = await import("./sanctions");
 storeSanctionsList({ addresses: ["0x" + "de".repeat(20)], publishDate: "12/18/2026" }, Date.now());
 
+/** The node's list is whole up to this block (base/sync.ts, the second reading). */
+const wholeTo = (block: number, chain = 84532) => db.prepare("UPDATE base_sync_cursor SET complete_to_block = ?, chain_id = ?, router_address = ? WHERE id = 1").run(block, chain, FOREIGN);
 const iAm = (pubkey: string) => db.prepare(
   `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at) VALUES (1, ?, 'regtest', 'node', 0)`,
 ).run(pubkey);
@@ -59,6 +61,7 @@ beforeEach(() => {
   iAm(MEMBER);
   ENV.baseChainId = 84532;
   recordSyncSuccess(0, 0);
+  wholeTo(0);
   ENV.bitcornWalletUrl = "https://wallet.test";
   for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event", "stablecoin_name"]) db.prepare(`DELETE FROM ${t}`).run();
   upsertMemberBaseWallet(MEMBER, LINKED, 1);
@@ -176,12 +179,12 @@ it("a 'no' closes only the last request for a payment; and the search starts at 
   expect(await asked()).toEqual([]);
 });
 
-// Catches: a payment that went called doubtful, and so paid twice, because the node's own list is behind while its last run counts as good: it stopped partway,
-// took longer than ten minutes, or was told of no new block by a network's node that stands still.
-it("a wrong 'sent' doesn't last; a right one isn't doubted until the node has read the blocks of ten minutes later, by their own time", async () => {
+// Catches: a payment that went called doubtful, and so paid twice, because the node has read its block only once, seconds after it was made, and missed it there; or
+// because the place it goes by is another network's.
+it("a wrong 'sent' doesn't last; a right one isn't doubted until the node's list is whole up to ten minutes later, by the network's own time", async () => {
   const start = Date.now();
   vi.useFakeTimers({ now: start, toFake: ["Date"] });
-  /** When the network made the block the indexer stands at. null: its node doesn't say. */
+  /** When the network made the block up to which the list is whole. null: its node doesn't say. */
   let made: number | null = null;
   const net = vi.fn(async (_url: unknown, init: { body: string }) => {
     const { id, method } = JSON.parse(init.body);
@@ -197,15 +200,23 @@ it("a wrong 'sent' doesn't last; a right one isn't doubted until the node has re
   expect(await one()).toEqual([["sent", ref(77)]]);
   expect(net).not.toHaveBeenCalled(); // an ordinary payment asks the network nothing
   vi.setSystemTime(start + 3_600_000);
+  // All of it read once, a moment ago; and twice, but on another network.
+  recordSyncSuccess(9, start + 3_600_000);
+  made = start + 11 * 60_000;
+  for (const chain of [84532, 8453]) {
+    wholeTo(chain === 84532 ? 0 : 9, chain);
+    expect(await one()).toEqual([["sent", ref(77)]]);
+  }
+  expect(net).not.toHaveBeenCalled();
   for (const [block, at] of [[5, null], [6, start - 60_000], [7, start + 9 * 60_000]] as const) {
-    recordSyncSuccess(block, start + 3_600_000);
+    wholeTo(block);
     made = at;
     expect(await one()).toEqual([["sent", ref(77)]]);
     for (const say of [["dismissed"], ["not_sent", undefined, "first"]] as const) await ended(ref(1), say[0], ...say.slice(1) as [undefined, string]);
     expect(await one()).toEqual([["sent", ref(77)]]);
   }
-  expect(net).toHaveBeenCalledTimes(3); // once for each place the indexer stood at
-  recordSyncSuccess(8, start + 3_600_000);
+  expect(net).toHaveBeenCalledTimes(3); // once for each block
+  wholeTo(8);
   made = start + 11 * 60_000;
   expect(await one()).toEqual([["maybe", null]]);
   await ended(ref(1), "dismissed");
