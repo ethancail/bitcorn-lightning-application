@@ -295,13 +295,15 @@ export async function handlePaymentEnded(body: Partial<Record<"trade_ref" | "sta
 
 // GET /api/stablecoin/payments/asked: payments that left, or may have, and that the
 // indexer hasn't seen yet. Every browser gets the same list. One that may have left is
-// in it whichever wallet it was asked of: linking another doesn't settle it.
+// in it whichever wallet it was asked of: linking another doesn't settle it. The other
+// wallets' come first: they hold a bill, and payments made up for the linked one, which
+// any device on the member's network can post, can't push them off the list.
 export async function handleAskedPayments(_req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!bitcornWalletUrl()) return refuse(res, 404, "wallet_off", "the BitCorn wallet is not turned on for this node");
     const rows = db.prepare(
         `SELECT p.*, ${OPEN} AS open FROM stablecoin_payment p
          WHERE p.state IN ('maybe', 'sent') AND p.chain_id = @chain AND (p.wallet_address = @wallet OR ${OPEN}) AND NOT ${SETTLED}
-         ORDER BY p.asked_at DESC LIMIT 100`,
+         ORDER BY p.wallet_address = @wallet, p.asked_at DESC LIMIT 100`,
     ).all({ chain: ENV.baseChainId, wallet: linkedWallet() ?? "", wholeTo: await listIsWholeTo() }) as (Row & { open: 0 | 1 })[];
     const payments = rows.map((r): AskedPayment => ({
         trade_ref: r.trade_ref, wallet_address: r.wallet_address, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,

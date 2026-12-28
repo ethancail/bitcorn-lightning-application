@@ -29,7 +29,7 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { elsewhere, fromKnownWallets, heldElsewhere, LOOKED } from "../twoWallets";
+import { elsewhere, fromKnownWallets, heldElsewhere, lastAt, LOOKED } from "../twoWallets";
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
@@ -346,7 +346,8 @@ export default function SettlementForm({
   );
   const same = (address: string) => address.toLowerCase() === recipient.trim().toLowerCase();
   const maybeSent = bitcorn?.inDoubt.find((p) => same(p.recipient_address));
-  // By another wallet of the member's: the list here doesn't have it. Only one that is certain: this takes the warning about a new address away.
+  // By another wallet that was linked here: the list doesn't have it. It is told of, and takes the warning about a new address away no more than a
+  // word to the node does: a device on the member's network can link a wallet of its own for a moment, and pay its own address a cent.
   const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
   const paidBefore = (
     <>
@@ -359,25 +360,21 @@ export default function SettlementForm({
           </span>
         </div>
       )}
-      {paidByAnother && (
-        <div className="mark">
-          <i aria-hidden>✓</i>
-          <span>
-            You've {paidByAnother.moved ? "moved money to" : "paid"} this address with {paidByAnother.by === "bitcorn" ? "your BitCorn wallet" : "the wallet you had linked before"}: {formatUsdcGrouped(paidByAnother.units)}
-            {paidByAnother.at !== null && <> on {dayOf(paidByAnother.at)}</>}.
-          </span>
-        </div>
-      )}
       {person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
           <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time: {formatUsdcGrouped(person.lastUnits)}.</span>
         </div>
       ) : (
-        !onItsWay && !paidByAnother && (
+        !onItsWay && (
           <div className="mark warn">
             <i aria-hidden>⚠</i>
-            <span>None of your confirmed payments here went to this address. Check it with them, by phone or in person.</span>
+            <span>
+              {paidByAnother
+                ? <>None of this wallet's confirmed payments went to this address. Another wallet that was linked here {paidByAnother.moved ? "moved" : "paid it"} {formatUsdcGrouped(paidByAnother.units)}{paidByAnother.moved && " there"}{lastAt(paidByAnother) !== null && <> on {dayOf(lastAt(paidByAnother)!)}</>}.</>
+                : "None of your confirmed payments here went to this address."}{" "}
+              Check it with them, by phone or in person.
+            </span>
           </div>
         )
       )}

@@ -8,7 +8,7 @@
 // or one that another MetaMask account has just paid;
 // the member's "another payment" about one bill taken for the next one; a list
 // that was never read taken for an empty one; and the warning about an address nobody has paid taken away by a device on the farm's
-// network, which can tell the node that a payment went.
+// network, which can tell the node that a payment went, or link a wallet of its own for a moment.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -408,12 +408,12 @@ it("a list of the BitCorn wallet's payments that was never read isn't an empty o
   expect(settles()).toBe(2);
 });
 
-it("only a payment that the node has read from the network takes away the warning about a new address", async () => {
+it("no payment of another wallet takes away the warning about a new address, whether the node has read it or was only told of it", async () => {
   const told = (indexed: boolean) => ({ ...BITCORN, went: [{ trade_ref: "0x" + "e".repeat(64), wallet_address: "0x" + "9".repeat(40), recipient_address: TO, amount_units_raw: "5000000", note: null, asked_at: Date.now(), tx_hash: HASH, by: "bitcorn", indexed }] });
   for (const indexed of [false, true]) {
     await open(told(indexed));
     await type();
-    expect(/Check it with them, by phone or in person/.test(page.textContent!)).toBe(!indexed);
+    expect(/Check it with them, by phone or in person/.test(page.textContent!)).toBe(true);
     if (!indexed) await leave();
   }
 });
