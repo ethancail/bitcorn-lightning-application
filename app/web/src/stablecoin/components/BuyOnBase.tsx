@@ -20,6 +20,8 @@ interface Props {
   startNow?: boolean;
   /** Where the member can see this address again before they pay: "your MetaMask" when not said. */
   walletName?: string;
+  /** The BitCorn wallet's own page, where the member can see the address without leaving this one. */
+  walletUrl?: string;
   /** The BitCorn wallet's page says "Add money". */
   title?: string;
   /** Write the address with its capitals, as the BitCorn wallet does. */
@@ -35,7 +37,7 @@ export default function BuyOnBase(props: Props) {
   return <BuyPanel key={props.walletAddress.toLowerCase()} {...props} />;
 }
 
-function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", title = "Add USDC", capitals = false, onClose }: Props) {
+function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", walletUrl, title = "Add USDC", capitals = false, onClose }: Props) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   // In a timer, so React's development double mount starts one request, not two.
   useEffect(() => {
@@ -58,7 +60,16 @@ function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", ti
         <>
           <p>You buy from Coinbase, with your own Coinbase account. It sends the USDC to your wallet:</p>
           <AddressInFours address={capitals ? withCapitals(state.session.wallet_address) : state.session.wallet_address} label="Your wallet address" boxed />
-          <p id="sc-buy-check">Check that this is the address in {walletName} before you go on.</p>
+          {walletUrl ? (
+            // All of it: a look-alike address has the same first and last characters.
+            <p id="sc-buy-check">
+              Before you go on, open your wallet's own page,{" "}
+              <a href={walletUrl} target="_blank" rel="noopener noreferrer">{new URL(walletUrl).host}&nbsp;↗</a>, and check that all
+              of this address is the same there. If it isn't, stop and call BitCorn.
+            </p>
+          ) : (
+            <p id="sc-buy-check">Check that this is the address in {walletName} before you go on.</p>
+          )}
         </>
       ) : (
         state.kind !== "opened" && (

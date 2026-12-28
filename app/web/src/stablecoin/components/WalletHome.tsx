@@ -179,7 +179,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
             )}
             {open.kind === "add" && (
               <>
-                <BuyOnBase walletAddress={address} disabled={offline} startNow walletName="your BitCorn wallet" title="Add money" capitals onClose={close} />
+                <BuyOnBase walletAddress={address} disabled={offline} startNow walletUrl={bitcorn.url} title="Add money" capitals onClose={close} />
                 <div className="f">
                   <div className="lab">Already have USDC?</div>
                   {noMetaMaskHere()
