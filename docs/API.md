@@ -190,12 +190,20 @@ Guard `assertNonEmpty(node_role)`: the treasury and members alike. None needs `x
 
 ## Member Profile Endpoints (member-node local)
 
-Member-only: `assertMember` rejects the treasury role (403 `member_required`). It authenticates no caller — the same posture as the other `/api/profile/*` routes. ⚠ Those other profile routes (alias, auto-pay, price acknowledgment) are not yet listed in this file; only the two below are.
+Member-only: `assertMember` rejects the treasury role (403 `member_required`). It authenticates no caller. Until this node has read its identity from LND for the first time, every route here, and every `/api/subscription/pay-from-node` route, answers 503 `node_not_ready` with a sentence for the member in `detail`.
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/profile/name` | The member's Bitcorn-level name: `{ bitcorn_name, bitcorn_name_set_at, treasury_name_status }` (the first two null until set). **Not** the LND alias. Stored on this node and sent to the treasury with every token refresh under its own signature (see `POST /api/subscription/token` below). `treasury_name_status` is what the treasury last said about **the current name** — `"accepted"` / `"rejected"` / `null` (nothing said about it, e.g. an older treasury, or a status that was about an earlier name). |
-| POST | `/api/profile/name` | Set/overwrite the name (`{ name }`). Normalized (trim, collapse whitespace), then validated: non-empty, `[A-Za-z0-9 .-_'!?]` only (no `:` — permanent: the name signature's format depends on it), ≤ 64 characters. 400 `invalid_name` carries a **specific** `detail`. No DELETE — overwrite only. A 200 save then fires **one** token refresh (fire-and-forget) so the treasury learns the name in seconds; a failed refresh never fails or changes the save. Exempt from per-action confirmation (`local profile field`). |
+| POST | `/api/profile/name` | Set/overwrite the name (`{ name }`). Normalized (trim, collapse whitespace), then validated: non-empty, `[A-Za-z0-9 .\-_'!?]` only (no `:` — permanent: the name signature's format depends on it), ≤ 64 characters. 400 `invalid_name` carries a **specific** `detail`. No DELETE — overwrite only. A 200 save then fires **one** token refresh (fire-and-forget) so the treasury learns the name in seconds; a failed refresh never fails or changes the save. Exempt from per-action confirmation (`local profile field`). |
+| GET | `/api/profile/alias` | The member's public Lightning alias: `{ alias, alias_set_at, alias_applied_at, pubkey, default_alias }`. `alias` is null when none is set; `default_alias` is the one LND derives from the pubkey. It is applied when `alias_applied_at` is at or after `alias_set_at` |
+| POST | `/api/profile/alias` | Set it (`{ alias }`, at most 32 bytes) and announce it from this node's LND. 200 `{ ok, alias, applied_at }`; 400 `alias_not_available`, which never says why; 503 `alias_lnd_failed` when LND refused: the alias is kept and applied again at the next start |
+| DELETE | `/api/profile/alias` | Clear it and go back to the default. 200 `{ ok }`; 503 `alias_lnd_failed` when only the local copy was cleared |
+| GET | `/api/profile/auto-pay` | The subscription's automatic renewal: `enabled`, `enabled_at`, `last_acknowledged_price`, `last_acknowledged_price_at`, `current_price` (null unless the treasury's status is verified and payable), `price_change_pending`, `status_verification`, `status_verification_reason`, `price_refusal`, `active_alerts` and `badge` |
+| POST | `/api/profile/auto-pay` | Turn it on or off (`{ enabled }`, a boolean). 200 `{ enabled, enabled_at }`. Turning it on accepts today's price only when that price is verified and payable; otherwise nothing is paid until the member accepts one |
+| GET | `/api/profile/auto-pay/history` | `{ alerts }`: the last 30 days, newest first, whatever their status |
+| POST | `/api/profile/auto-pay/alerts/:id/dismiss` | Dismiss one alert: 200 `{ ok, alert }`, 400 `invalid_alert_id`, 404 `alert_not_found` |
+| POST | `/api/profile/acknowledge-price-change` | Accept the price the member was shown (`{ price_sats }`, a whole number). 200 `{ acknowledged_price, acknowledged_at }`, and never lowers a higher one already accepted. Records nothing on a refusal: 409 `acknowledged_price_mismatch` / `price_above_cap` / `price_not_integer`, 503 `status_unavailable` / `status_unverified` |
 
 ## Subscription Token Endpoint (served by the treasury)
 
@@ -867,7 +875,7 @@ Reads (`GET`/`HEAD`), `OPTIONS` preflight, and `/health` are untouched by confir
 - **415:** `unsupported_content_type` — a write without `Content-Type: application/json`; see Write Requests above
 - **421:** `host_not_served` — a request by a public name for anything but the three member routes; see Requests by a public name above
 - **429:** Rate limit or capital policy violation
-- **500:** Server or LND error
+- **500:** Server or LND error. `internal_error` alone is also the answer when a route throws and nothing in it caught that; the cause is in the server log only (`utils/request-failure.ts`)
 - **502:** Upstream (Cloudflare Worker or Loop) down
 - **503:** Required env var unset (e.g. `COINBASE_WORKER_URL`)
 
