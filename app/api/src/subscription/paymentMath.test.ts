@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   attributePayment,
   computeNewPaidThrough,
+  pricesForPayment,
   type SubscriptionPolicySnapshot,
 } from "./paymentMath";
 
@@ -71,6 +72,63 @@ describe("attributePayment — amount → credit vs pending (audit §3)", () => 
   it("tolerance scales with policy (a 0% tolerance credits any positive amount)", () => {
     const lenient: SubscriptionPolicySnapshot = { ...POLICY, underpay_tolerance_pct: 0 };
     expect(attributePayment(1, lenient).kind).toBe("credit");
+  });
+});
+
+// Catches: a payment at the old price set aside after a raise, or one let in at a
+// price nobody can show was in force.
+describe("pricesForPayment — which prices count, and what the amount buys", () => {
+  const H = 60 * 60 * 1000;
+  const START = 1_800_000_000_000; // the record begins
+  const R = START + 100 * H; // the first raise
+  /** Days bought by `sats` confirmed at `at`, or "set aside". The price now is the last one on record unless given. */
+  const buys = (sats: number, at: number, history: Array<[number, number]>, now = history[history.length - 1]?.[0] ?? 60_000) => {
+    const out = attributePayment(
+      sats,
+      { ...POLICY, price_sats: now },
+      pricesForPayment(at, now, history.map(([price_sats, changed_at]) => ({ price_sats, changed_at }))),
+    );
+    return out.kind === "credit" ? out.period_extension_days : "set aside";
+  };
+  const RAISED: Array<[number, number]> = [[50_000, START], [60_000, R]];
+  const TWICE: Array<[number, number]> = [...RAISED, [70_000, R + 24 * H]];
+
+  it("raised once: the old price counts for 48 hours, by the block's time; the new price buys no extra days", () => {
+    expect(buys(50_000, R - H, RAISED)).toBe(30); // confirmed before, noticed after
+    expect(buys(50_000, R + 47 * H, RAISED)).toBe(30);
+    expect(buys(50_000, R + 49 * H, RAISED)).toBe("set aside");
+    expect(buys(60_000, R + H, RAISED)).toBe(30);
+    expect(buys(40_000, R + H, RAISED)).toBe("set aside");
+  });
+
+  it("raised twice: each old price has its own 48 hours", () => {
+    expect(buys(50_000, R + 36 * H, TWICE)).toBe(30);
+    expect(buys(50_000, R + 60 * H, TWICE)).toBe("set aside");
+    expect(buys(60_000, R + 60 * H, TWICE)).toBe(30);
+  });
+
+  it("lowered: either amount counts, as before", () => {
+    const LOWERED: Array<[number, number]> = [[60_000, START], [50_000, R]];
+    expect(buys(50_000, R + H, LOWERED)).toBe(30);
+    expect(buys(60_000, R + H, LOWERED)).toBe(36);
+  });
+
+  it("a slip corrected within the hour never counts, and doesn't end the old price's 48 hours", () => {
+    const SLIP: Array<[number, number]> = [[50_000, START], [1, R], [60_000, R + H / 2]];
+    expect(buys(1_000, R + H / 4, SLIP)).toBe("set aside");
+    expect(buys(1_000, R + H, SLIP)).toBe("set aside");
+    expect(buys(50_000, R + H / 4, SLIP)).toBe(30);
+  });
+
+  it("nothing on record means today's price alone: before the record, no record, or one that doesn't end in today's price", () => {
+    expect(buys(50_000, START - H, RAISED)).toBe("set aside");
+    expect(buys(50_000, R + H, [])).toBe("set aside");
+    expect(buys(50_000, R + H, [[50_000, START]], 60_000)).toBe("set aside");
+    expect(buys(60_000, R + H, [[50_000, START]], 60_000)).toBe(30);
+  });
+
+  it("a raise within an hour of the update still leaves the old price its 48 hours", () => {
+    expect(buys(50_000, START + 2 * H, [[50_000, START], [60_000, START + H / 2]])).toBe(30);
   });
 });
 

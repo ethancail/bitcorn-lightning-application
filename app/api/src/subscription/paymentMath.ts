@@ -15,12 +15,60 @@ export type CreditOutcome =
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+/** How long after a price change a payment at the old price still counts. */
+export const OLD_PRICE_COUNTS_MS = 48 * 60 * 60 * 1000;
+/** A replaced price that stood for less than this was a slip, and never counts. */
+export const MIN_PRICE_STOOD_MS = 60 * 60 * 1000;
+
+/** One row of subscription_price_change (migration 096), oldest first. */
+export interface PriceChange {
+  price_sats: number;
+  changed_at: number;
+}
+
+/**
+ * The prices a payment confirmed at `confirmedAtMs` may be measured against, in
+ * the order to try them:
+ *
+ *   1. the price in force when it confirmed;
+ *   2. the price now;
+ *   3. any price in force in the 48 hours before it confirmed, highest first.
+ *
+ * The block's time decides, not when the treasury noticed the payment, so a
+ * treasury that was off during a raise, or that replays an older database copy,
+ * comes to the same answer.
+ *
+ * ⚠ Only what is on record counts. A history that doesn't end in today's price
+ * can't be trusted, and before its first row no price is known: both leave today's
+ * price alone, and a payment below that is set aside for the operator.
+ */
+export function pricesForPayment(
+  confirmedAtMs: number,
+  priceNowSats: number,
+  history: readonly PriceChange[],
+): number[] {
+  if (history.length === 0 || history[history.length - 1].price_sats !== priceNowSats) return [priceNowSats];
+  const spans = history
+    .map((c, i) => ({ price: c.price_sats, from: c.changed_at, until: history[i + 1]?.changed_at ?? Infinity, first: i === 0 }))
+    // The first row's price was in force before the record began, for how long
+    // nobody wrote down; a raise soon after this update must not void it.
+    .filter((s) => (s.first ? s.until >= s.from : s.until - s.from >= MIN_PRICE_STOOD_MS));
+  const atConfirmation = spans.filter((s) => s.from <= confirmedAtMs && confirmedAtMs < s.until);
+  const shortlyBefore = spans
+    .filter((s) => s.from <= confirmedAtMs && s.until > confirmedAtMs - OLD_PRICE_COUNTS_MS)
+    .sort((a, b) => b.price - a.price);
+  return [...new Set([...atConfirmation.map((s) => s.price), priceNowSats, ...shortlyBefore.map((s) => s.price)])];
+}
+
 /**
  * Decides whether an incoming receipt is a creditable payment or
  * lands in the pending-attribution bucket per spec §4 / §4.1.
  *
  * Below `underpay_tolerance_pct` of `price_sats` → pending bucket.
  * At or above tolerance → credit pro-rata, floor on whole days.
+ *
+ * `pricesToTry` (pricesForPayment) are taken in order, and the first the amount
+ * meets decides the days. Without it, today's price alone.
  *
  * Worked examples from the spec:
  * - amount = 100,000 sats, price = 50,000, period = 30 → 60 days
@@ -30,20 +78,23 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export function attributePayment(
   amountSats: number,
   policy: SubscriptionPolicySnapshot,
+  pricesToTry: readonly number[] = [policy.price_sats],
 ): CreditOutcome {
   if (!Number.isFinite(amountSats) || amountSats <= 0) {
     return { kind: "pending_attribution", reason: "non-positive or non-finite amount" };
   }
-  const tolerance = (policy.price_sats * policy.underpay_tolerance_pct) / 100;
-  if (amountSats < tolerance) {
+  const toleranceAt = (price: number) => (price * policy.underpay_tolerance_pct) / 100;
+  // A price of 0 or less would buy endless time.
+  const price = pricesToTry.find((p) => p > 0 && amountSats >= toleranceAt(p));
+  if (price === undefined) {
     return {
       kind: "pending_attribution",
-      reason: `below ${policy.underpay_tolerance_pct}% tolerance (${amountSats} < ${Math.ceil(tolerance)} sats)`,
+      reason: `below ${policy.underpay_tolerance_pct}% tolerance (${amountSats} < ${Math.ceil(toleranceAt(policy.price_sats))} sats)`,
     };
   }
   // Pro-rata: full periods + floor of partial period.
   // periodExtensionDays = floor((amountSats / priceSats) * periodDays)
-  const exactDays = (amountSats / policy.price_sats) * policy.period_days;
+  const exactDays = (amountSats / price) * policy.period_days;
   return { kind: "credit", period_extension_days: Math.floor(exactDays) };
 }
 
