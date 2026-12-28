@@ -36,11 +36,13 @@ import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
 import { Choice } from "./components/Choice";
 import { FeeCost } from "./components/amount/FeeCost";
+import { usableUsd } from "./components/amount/Amount";
 import { NoRateNote } from "./components/amount/NoRateNote";
 import {
   DEFAULT_FEE_OPTION,
   FEE_COPY,
   FEE_OPTION_LABEL,
+  closePayer,
   feeOptions,
   isAboveCeiling,
   shownDataAgeMinutes,
@@ -1354,6 +1356,7 @@ function ChannelsPage() {
       local_balance_sat: number;
       remote_balance_sat: number;
       active: number;
+      is_initiator?: number | null;
     }>
   >([]);
   const [loading, setLoading] = useState(true);
@@ -1363,7 +1366,9 @@ function ChannelsPage() {
   const [nodeRole, setNodeRole] = useState<string | null>(null);
   const [closingChannel, setClosingChannel] = useState<string | null>(null);
   // openedAtMs: when the dialog opened, so only an answer fetched since is frozen.
-  const [closeConfirm, setCloseConfirm] = useState<{ channelId: string; peerName: string; capacity: number; openedAtMs: number } | null>(null);
+  const [closeConfirm, setCloseConfirm] = useState<{ channelId: string; peerName: string; capacity: number; openedAtMs: number; opener: number | null } | null>(null);
+  // The operator's word that the other side agreed to pay the closing fee.
+  const [closeAgreed, setCloseAgreed] = useState(false);
   // Typed challenge for the close. The existing dialog already carries the peer,
   // capacity and fee-rate picker, so only this gate was missing — and the
   // challenge logic is shared with the generic modal rather than re-derived.
@@ -1402,6 +1407,7 @@ function ChannelsPage() {
     setCloseFeeKey(DEFAULT_FEE_OPTION); // F3: the reset is to Economy, the key
     setCloseTyped("");
     setCloseNotice(null);
+    setCloseAgreed(false);
   }
   const [closeError, setCloseError] = useState<string | null>(null);
   const [closeResult, setCloseResult] = useState<{ channelId: string; txid: string | null } | null>(null);
@@ -1416,6 +1422,13 @@ function ChannelsPage() {
   // ruling "fix the five" item 5, 2026-11-16). undefined while it loads; null
   // when the read failed — both show sats alone. Display only.
   const [feeRateInfo, setFeeRateInfo] = useState<ExchangeRate | null | undefined>(undefined);
+  const closePays = closeConfirm && closePayer({
+    opener: closeConfirm.opener,
+    name: closeConfirm.peerName,
+    sats: closeSelected?.cost_sats.close ?? null,
+    usdPerBtc: usableUsd(feeRateInfo),
+  });
+  const closeMayGo = closePays?.payer === "us" || (closePays?.payer === "them" && closeAgreed);
   useEffect(() => {
     if (nodeRole !== "treasury") return;
     api.getExchangeRate().then(setFeeRateInfo).catch(() => setFeeRateInfo(null));
@@ -1461,7 +1474,7 @@ function ChannelsPage() {
   }
 
   async function handleCloseChannel() {
-    if (!closeConfirm || !closeSelected || closeFeeBlocked) return;
+    if (!closeConfirm || !closeSelected || closeFeeBlocked || !closeMayGo) return;
     // O6 / P18: the shown estimate is over 10 min old (since the dialog fetched
     // it). Refresh, re-show, ask again: clear the typed word, send nothing.
     if (isStaleAtConfirm(closeShown!.fetchedAtMs, Date.now())) {
@@ -1475,9 +1488,10 @@ function ChannelsPage() {
     setCloseError(null);
     const channelId = closeConfirm.channelId;
     const feeRate = closeSelected.rate; // the rate shown, proposed to the peer
+    const agreed = closePays?.payer === "them";
     resetCloseDialog();
     try {
-      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate });
+      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate, ...(agreed ? { member_agreed: true as const } : {}) });
       setCloseResult({ channelId, txid: res.closing_txid });
       setTimeout(refreshChannels, 3000);
     } catch (e: any) {
@@ -1487,6 +1501,7 @@ function ChannelsPage() {
       // LND refused the proposed rate as below this node's relay floor (D6
       // ruling, extended to the close by Ethan, 2026-11-18).
       if (!cf && e?.code === "fee_rate_below_network_minimum") { setCloseError(FEE_COPY.tooLowForNetwork); return; }
+      if (e?.code === "member_agreement_required") { setCloseError(e.detail); return; }
       setCloseError(cf ? cf.title + " \u2014 " + cf.detail : (e.message ?? "Failed to close channel"));
     } finally {
       setClosingChannel(null);
@@ -1547,7 +1562,13 @@ function ChannelsPage() {
                     .map((r) => <span key={r.label}>{r.label}: {r.value}</span>)}
                 </div>
               )}
-              <div className="close-fee-payer" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 4 }}>{FEE_COPY.closePayer}</div>
+              {closePays && <div className="close-fee-payer" style={{ fontSize: "0.8125rem", marginTop: 8 }}>{closePays.text}</div>}
+              {closePays?.payer === "them" && (
+                <label className="close-fee-agreed" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.8125rem", marginTop: 8 }}>
+                  <input type="checkbox" checked={closeAgreed} onChange={(e) => setCloseAgreed(e.target.checked)} />
+                  <span>{FEE_COPY.closeAgreed(closeConfirm.peerName)}</span>
+                </label>
+              )}
               {closeFeeBlocked && closeFeeBlocked !== FEE_COPY.unavailable && (
                 <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 6 }}>{closeFeeBlocked}</div>
               )}
@@ -1573,7 +1594,7 @@ function ChannelsPage() {
                 className="btn btn-danger"
                 disabled={
                   !challengeSatisfied(summarizeCloseChannel({ channelId: closeConfirm.channelId }).challenge, closeTyped) ||
-                  closeStatus === "loading" || closeFeeBlocked != null
+                  closeStatus === "loading" || closeFeeBlocked != null || !closeMayGo
                 }
                 onClick={() => { void handleCloseChannel(); }}
               >
@@ -1727,7 +1748,7 @@ function ChannelsPage() {
             {c.active === 1 && closingChannel !== c.channel_id && closeResult?.channelId !== c.channel_id && (
               <button
                 className="btn btn-outline btn-sm"
-                onClick={() => setCloseConfirm({ channelId: c.channel_id, peerName: c.peerName, capacity: c.capacity_sat, openedAtMs: Date.now() })}
+                onClick={() => setCloseConfirm({ channelId: c.channel_id, peerName: c.peerName, capacity: c.capacity_sat, openedAtMs: Date.now(), opener: c.is_initiator ?? null })}
               >
                 {label ?? "Close"}
               </button>

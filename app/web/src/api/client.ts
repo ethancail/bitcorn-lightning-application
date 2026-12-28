@@ -264,7 +264,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  treasuryCloseChannel: (body: { channel_id: string; is_force_close?: boolean; fee_rate?: number }) =>
+  treasuryCloseChannel: (body: { channel_id: string; is_force_close?: boolean; fee_rate?: number; member_agreed?: true }) =>
     apiFetch<{ ok: boolean; closing_txid: string | null }>("/api/treasury/rotation/execute", {
       method: "POST",
       body: JSON.stringify(body),
@@ -1233,6 +1233,8 @@ export interface Channel {
   local_balance_sat: number;
   remote_balance_sat: number;
   active: number;
+  /** 1: this node opened it, 0: the other side did, null: not read from LND yet. */
+  is_initiator?: number | null;
 }
 
 export type PendingChannel = {

@@ -52,9 +52,38 @@ export const FEE_COPY = {
    *  review, 2026-11-18; it replaced "about $X, if accepted"). With no price,
    *  FeeCost's sats fallback: "~N sats proposed — the final fee is often higher". */
   closeCostQualifier: "proposed — the final fee is often higher",
-  /** R3: interim payer wording until Q8's config half is read. */
-  closePayer: "The fee is paid by whoever opened the channel.",
+  /** The box to tick when the other side pays. */
+  closeAgreed: (name: string) => `${name} has agreed to this close and to paying the fee.`,
 };
+
+/**
+ * Who pays a close, and about how much (Ethan, 2026-12-28). Whoever opened the
+ * channel pays: LND's rule for the closes our nodes make. `opener` is the
+ * channel's is_initiator: 1 this node, 0 the other side, null not read yet, when
+ * the close stays blocked. The server asks LND again before it closes.
+ */
+export function closePayer(p: {
+  opener: number | null | undefined;
+  name: string;
+  sats: number | null;
+  usdPerBtc: number | null;
+}): { payer: "us" | "them" | "unknown"; text: string } {
+  if (p.opener !== 0 && p.opener !== 1) {
+    return {
+      payer: "unknown",
+      text: "It isn't known yet who opened this channel, so who pays the fee can't be shown. Try again in a minute.",
+    };
+  }
+  const who = p.opener === 1 ? "BitCorn" : p.name;
+  const amount =
+    p.sats == null
+      ? "."
+      : `: about ${p.usdPerBtc != null ? `${formatUsd(p.sats, p.usdPerBtc).text} (${formatSats(p.sats)})` : formatSats(p.sats)} at this speed, often more.`;
+  const text = `${who} opened this channel, so ${who} pays the closing fee${amount}`;
+  return p.opener === 1
+    ? { payer: "us", text }
+    : { payer: "them", text: `${text} It comes out of ${p.name}'s balance.` };
+}
 
 /** P12: rounded ranges, arithmetic on block intervals; "estimate" under the LND fallback (O1). */
 export function timeText(o: Pick<FeeEstimateOption, "time_minutes" | "estimate">): string {

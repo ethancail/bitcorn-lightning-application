@@ -68,7 +68,7 @@ vi.mock("./stablecoin/RailScope", () => ({
 const pk = (c: string) => "02" + c.repeat(64);
 const MERCHANT = pk("b");
 const CHANNELS = [
-  { channel_id: "1", peer_pubkey: MERCHANT, capacity_sat: 2_000_000, local_balance_sat: 1_000_000, remote_balance_sat: 1_000_000, active: 1 },
+  { channel_id: "1", peer_pubkey: MERCHANT, capacity_sat: 2_000_000, local_balance_sat: 1_000_000, remote_balance_sat: 1_000_000, active: 1, is_initiator: 1 as number | null },
 ];
 const CONTACTS = [{ pubkey: MERCHANT, name: "Merchant1", tags: ["merchant"] }];
 
@@ -98,6 +98,7 @@ let root: Root | null = null;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  CHANNELS[0].is_initiator = 1;
   localStorage.removeItem("bitcorn_setup_done");
   stub.getBitcornName.mockResolvedValue({ bitcorn_name: null, bitcorn_name_set_at: null });
   stub.getProfileAlias.mockImplementation(never);
@@ -228,9 +229,38 @@ describe("ChannelsPage close dialog: live labels, keys, default and proposed rat
     });
   });
 
-  it("states who pays (R3, interim): \"paid by whoever opened the channel\"", async () => {
+  // Ethan, 2026-12-28: who pays, how much, and whether they agreed.
+  const agreeBox = () => dialog().querySelector<HTMLInputElement>(".close-fee-agreed input");
+  const payerText = () => dialog().querySelector(".close-fee-payer")!.textContent!;
+
+  it("we opened it: BitCorn pays the shown fee, no box, and the request claims no agreement", async () => {
     await openCloseDialog();
-    expect(dialog().textContent).toContain(FEE_COPY.closePayer);
+    expect(payerText()).toMatch(/^BitCorn opened this channel, so BitCorn pays/);
+    expect(payerText()).toContain(formatSats(STUB.options!.economy.cost_sats.close));
+    expect(agreeBox()).toBeNull();
+    expect(await confirmClose()).not.toHaveProperty("member_agreed");
+  });
+
+  it("the member opened it: named as the payer of the shown fee, and Close waits for the box", async () => {
+    CHANNELS[0].is_initiator = 0;
+    await openCloseDialog();
+    await choose(closeOptions, "Priority");
+    expect(payerText()).toMatch(/^Merchant1 opened this channel, so Merchant1 pays/);
+    expect(payerText()).toContain(formatSats(STUB.options!.priority.cost_sats.close));
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    expect(closeButton().disabled).toBe(true);
+    await click(agreeBox()!);
+    expect(closeButton().disabled).toBe(false);
+    await click(closeButton());
+    expect(stub.treasuryCloseChannel.mock.calls[0][0]).toMatchObject({ channel_id: "1", member_agreed: true });
+  });
+
+  it("who opened it isn't known yet: no payer is named and Close stays off", async () => {
+    CHANNELS[0].is_initiator = null;
+    await openCloseDialog();
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    expect(payerText()).not.toMatch(/pays the closing fee/);
+    expect(closeButton().disabled).toBe(true);
   });
 });
 
