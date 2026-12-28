@@ -21,7 +21,7 @@ import { ERC20_ABI, SETTLEMENT_ROUTER_ABI, USDC_ADDRESS_BY_CHAIN, formatUsdc } f
 import { isMetaMask } from "./metaMask";
 import { addPendingEntry } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
-import { createSettleRunner, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
+import { createSettleRunner, ethPays, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
 import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
 import { elsewhere, heldElsewhere, type ElsewhereHold } from "./twoWallets";
 import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
@@ -177,14 +177,16 @@ export function useSettle({
     };
   }, [stopRun]);
 
-  // Whether the linked wallet holds no ETH, so the form can show the wallet's
-  // own fee before the member sends. `null`: not known. Only what the page
-  // SAYS rests on this; the send reads it again (settleFlow.ts rule 1a).
+  // Whether the linked wallet has no ETH, or less than a payment costs, so the form can show
+  // the wallet's own fee before the member sends. `null`: not known. Only what the page
+  // SAYS rests on this; the send reads it again and goes by the same rule (settleFlow.ts rule 1a).
   const [noEth, setNoEth] = useState<boolean | null>(null);
   const readNoEth = useCallback(() => {
-    publicClient
-      ?.getBalance({ address: registeredWalletAddress as `0x${string}` })
-      .then((wei) => setNoEth(wei === 0n), () => {});
+    if (!publicClient) return;
+    void Promise.all([
+      publicClient.getBalance({ address: registeredWalletAddress as `0x${string}` }),
+      publicClient.getGasPrice().catch(() => null),
+    ]).then(([wei, price]) => setNoEth(ethPays(wei, price) === false), () => {});
   }, [publicClient, registeredWalletAddress]);
   useEffect(() => {
     setNoEth(null);
@@ -355,6 +357,7 @@ export function useSettle({
                 args: [wallet],
               })) as bigint,
             readEthBalance: () => client.getBalance({ address: wallet }),
+            readGasPrice: () => client.getGasPrice(),
             // Read from the contract, like the balances: no API carries them.
             readPaymentLimit: async () =>
               (await client.readContract({

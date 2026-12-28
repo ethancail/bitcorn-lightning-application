@@ -31,7 +31,8 @@ const w = vi.hoisted(() => ({
 vi.mock("wagmi", () => {
   const client = {
     readContract: async (a: { functionName: string }) => (a.functionName === "allowance" ? w.allowance : a.functionName === "currentWindowVolume" ? 0n : 10n ** 12n),
-    getBalance: async () => 1n,
+    getBalance: async () => 10n ** 15n,
+    getGasPrice: async () => 10n ** 7n,
     estimateContractGas: async () => 90_000n,
     getTransactionCount: async () => w.sent.length,
     getTransaction: async ({ hash }: { hash: string }) => ({ from: WALLET, blockNumber: 1n, nonce: w.sent.indexOf(hash) }),

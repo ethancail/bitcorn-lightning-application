@@ -16,6 +16,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BaseError, ContractFunctionRevertedError, parseAbi } from "viem";
 import {
+  GAS_TO_PAY_FOR,
   SETTLE_GAS_FLOOR,
   WALLET_FEE_RESERVE_UNITS,
   checkForBitcornWallet,
@@ -56,6 +57,7 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
     checkEarlier: vi.fn().mockResolvedValue(null),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
+    readGasPrice: vi.fn().mockResolvedValue(10n ** 7n),
     readPaymentLimit: vi.fn().mockResolvedValue(500_000_000_000n),
     readLeftToday: vi.fn().mockResolvedValue(2_000_000_000_000n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
@@ -215,6 +217,17 @@ describe("a wallet with no ETH", () => {
     const out = await run(c, req);
     expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
     expectNoPrompt(c);
+  });
+
+  // Catches: a crumb of ETH taken for enough, so that MetaMask's fee in USDC comes as a surprise, or is charged twice.
+  it("less ETH than a payment costs counts as none; just enough counts, and is asked nothing of", async () => {
+    const enough = GAS_TO_PAY_FOR * 10n ** 7n;
+    const less = noEth({ readEthBalance: vi.fn().mockResolvedValue(enough - 1n) });
+    expect(await run(less, { walletFeeShown: false })).toMatchObject({ kind: "refused", fix: "see_wallet_fee" });
+    expect(await run(less)).toMatchObject({ kind: "submitted" });
+    expect([less.sendBatch, less.approve, less.settle].map((f) => vi.mocked(f).mock.calls.length)).toEqual([1, 0, 0]);
+    const just = calls({ readEthBalance: vi.fn().mockResolvedValue(enough), readUsdcBalance: vi.fn().mockResolvedValue(REQ.amountUnits) });
+    expect(await run(just, { walletFeeShown: false })).toMatchObject({ kind: "submitted" });
   });
 
   // The permit cases for the two-step path, with some ETH, are in "one request for both".

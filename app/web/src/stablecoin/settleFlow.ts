@@ -27,8 +27,8 @@
 //      read that fails lets the send through (fail open): an RPC hiccup must
 //      never block a funded member, and the wallet and the chain still refuse
 //      an unfunded send.
-//   1a. A wallet with exactly 0 ETH can still pay, if it is one that takes its
-//      own fee in USDC (MetaMask). It charges that fee for each confirmation,
+//   1a. A wallet without ETH, or with less than a payment costs (`ethPays`), can
+//      still pay, if it is one that takes its own fee in USDC (MetaMask). It charges that fee for each confirmation,
 //      out of what is left after the payment. So such a send needs: the fee
 //      shown on the page first; USDC for the amount plus
 //      WALLET_FEE_RESERVE_UNITS (here an unreadable balance refuses); and the
@@ -100,6 +100,18 @@ import {
 
 /** settle() is bounded (two transferFroms + an event, ~80–100k gas). */
 export const SETTLE_GAS_FLOOR = 250_000n;
+/**
+ * The gas a wallet's ETH has to be enough for. A wallet asks for the whole limit at the most it may cost, and not for what is used in the end: about
+ * 60,000 for the approval and SETTLE_GAS_FLOOR for the payment. Twice that, because a wallet's own highest price is up to twice the network's price now,
+ * and Base adds a little for writing to Ethereum. So with a little more ETH than MetaMask needs, the page may still show its fee in USDC, and never the
+ * other way round: ETH that counts here is enough there. At the price of 2026-12-22 it is about 0.000009 ETH, a cent or two.
+ */
+export const GAS_TO_PAY_FOR = 2n * (60_000n + SETTLE_GAS_FLOOR);
+/** Whether this much ETH pays for a payment at this price. null: something couldn't be read. None at all never does. */
+export function ethPays(eth: bigint | null, gasPrice: bigint | null): boolean | null {
+  if (eth === 0n) return false;
+  return eth === null || gasPrice === null ? null : eth >= GAS_TO_PAY_FOR * gasPrice;
+}
 /** The USDC a wallet with no ETH must hold beyond the amount, for the wallet's own
  *  fee: about 0.10 USDC when measured (2026-12-22), with room for it to move. */
 export const WALLET_FEE_RESERVE_UNITS = 250_000n;
@@ -137,6 +149,8 @@ export interface SettleCalls {
   checkEarlier: (last: boolean) => Promise<{ kind: "went"; otherNote?: boolean } | Hold | ElsewhereHold | null>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
+  /** What the network asks for a unit of gas now, in wei. */
+  readGasPrice: () => Promise<bigint>;
   /** The most the contract takes in one payment. */
   readPaymentLimit: () => Promise<bigint>;
   /** What is left of the contract's rolling 24-hour limit, for everyone. */
@@ -478,9 +492,9 @@ async function runOnce(
   const short = fundsRefusal(usdc, amountUnits);
   if (short) return short;
 
-  // 1a. No ETH: the wallet's own fee comes out of the USDC.
-  const eth = await wait(readOrNull(calls.readEthBalance), "check", false);
-  const noEth = eth === 0n;
+  // 1a. No ETH, or too little of it: the wallet's own fee comes out of the USDC.
+  const [eth, gasPrice] = await wait(Promise.all([readOrNull(calls.readEthBalance), readOrNull(calls.readGasPrice)]), "check", false);
+  const noEth = ethPays(eth, gasPrice) === false;
   if (noEth) {
     if (!req.walletTakesFeeInUsdc) {
       return {
