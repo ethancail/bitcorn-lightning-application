@@ -92,7 +92,8 @@ const FAILED_WITH_PAYMENTS_ENDED = "FAILURE_REASON_OFFCHAIN";
 /**
  * Settle the charge of each treasury Loop Out that loopd reports over, once. The
  * charge is taken back only when the swap failed at no cost. Otherwise it stays,
- * or rises to loopd's cost when that is higher.
+ * or rises to loopd's cost when that is final and higher: after a success that is
+ * the Lightning routing, which the quoted charge leaves out.
  */
 export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
   for (const cost of openLoopOutCosts()) {
@@ -104,7 +105,7 @@ export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
     if (ended && reported === 0 && !(await prepayWasPaid(cost))) {
       deleteRebalanceCost(cost.id);
     } else {
-      closeLoopOutCost(cost.id, ended ? Math.max(cost.fee_paid_sats, reported) : cost.fee_paid_sats);
+      closeLoopOutCost(cost.id, ended || swap.state === "SUCCESS" ? Math.max(cost.fee_paid_sats, reported) : cost.fee_paid_sats);
     }
   }
 }
