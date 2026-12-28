@@ -18,6 +18,7 @@ import { BaseError, ContractFunctionRevertedError, parseAbi } from "viem";
 import {
   SETTLE_GAS_FLOOR,
   WALLET_FEE_RESERVE_UNITS,
+  checkForBitcornWallet,
   createSettleRunner,
   type SettlePromptState,
   type SettleCalls,
@@ -114,6 +115,17 @@ describe("one run at a time", () => {
     expect(c.settle).toHaveBeenCalledTimes(2);
     expect(c.onSettleSent).toHaveBeenCalledWith(SETTLE_HASH);
   });
+});
+
+// catches: a listed address, or one nobody could check, let through to the BitCorn wallet; and a listed one offered "Try again"
+it("before the BitCorn wallet opens: only a clear answer goes on, and only an unanswered check is offered again", async () => {
+  const after = (screen: () => Promise<any>) => checkForBitcornWallet(100n, { screen, readUsdcBalance: async () => 100n, readPaymentLimit: async () => 100n, readLeftToday: async () => 100n });
+  expect(await after(async () => ({ result: "clear", listed: null }))).toBeNull();
+  const refused = await Promise.all([
+    after(async () => { throw new Error("no answer"); }), after(async () => ({ result: "unavailable", listed: null })),
+    after(async () => ({ result: "listed", listed: "recipient" })), after(async () => ({ result: "listed", listed: "own_wallet" })),
+  ]);
+  expect(refused.map((r) => r && [r.kind, r.fix])).toEqual([["refused", "try_again"], ["refused", "try_again"], ["refused", "change_address"], ["refused", undefined]]);
 });
 
 // The permit case is every "submitted" above and below: their calls() is clear.
