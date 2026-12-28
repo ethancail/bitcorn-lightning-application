@@ -183,6 +183,13 @@ function byAnother(p: Elsewhere, on: On): string {
   return `${did}${when && ` (${when})`}`;
 }
 
+/** With several, the member has to see each: of two equal bills the first one told of can be the other one, and the one being paid now further down. */
+const SHOWN = 6;
+function inShort(p: Elsewhere, on: On): string {
+  const at = lastAt(p);
+  return [on === "bitcorn" ? dollars(p.units) : `${formatUsdcGrouped(p.units)} USDC`, at === null ? "" : dayOf(at), p.moved ? "money you moved" : p.note ? `note “${p.note}”` : "no note", p.state === "went" ? "" : p.state === "sent" ? "not confirmed yet" : "may have gone"].filter(Boolean).join(", ");
+}
+
 /** This same bill was paid by another wallet of the member's, or may have been (twoWallets.ts). Held alike: what is known of the first one only changes the words. One question for all of them. */
 export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHold, onLook, onSaidAnother }: {
   /** The surest first. */
@@ -205,7 +212,12 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
       {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
-      {more.length > 0 && `There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 && state !== "maybe" ? `Of those, ${inDoubt} may have gone: look at the top of your payments. ` : ""}`}
+      {more.length > 0 && <>{`There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 && state !== "maybe" ? `Of those, ${inDoubt} may have gone: look at the top of your payments. ` : ""}`}
+        <ul className="hint">
+          {more.slice(0, SHOWN).map((p) => <li key={p.key}>{inShort(p, on)}</li>)}
+          {more.length > SHOWN && <li>and {more.length - SHOWN} more</li>}
+        </ul>
+      </>}
       {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
