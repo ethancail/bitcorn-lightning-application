@@ -16,6 +16,7 @@ import { classifyNodeLookup } from "../profile/publicAliasOutcome";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
+import { getSafeCopyState, safeCopyAlert } from "../db/safeCopy";
 
 export type AlertSeverity = "info" | "warning" | "critical";
 
@@ -24,8 +25,8 @@ export type TreasuryAlert = {
   /**
    * The plain-language heading the dashboard prints. SET WHERE EACH ALERT IS
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
-   * lightning/channelAcceptor.ts, in lightning/lndVersion.ts and in
-   * subscription/creditWaitAlert.ts — never
+   * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
+   * db/safeCopy.ts and in subscription/creditWaitAlert.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -178,6 +179,13 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // acknowledged, because no scan writes the snapshot before then.
   const uncredited = subscriptionCreditWaitAlert(getUncreditedSnapshot(), now);
   if (uncredited) alerts.push(uncredited);
+
+  // --- The database's safe copy ---
+  // The last good copy is over 3 hours old, or there is none. Reads file names
+  // in /data/db-copy only. Silent until the scheduler has found this node to be
+  // the treasury, and for the first minutes after a start.
+  const safeCopy = safeCopyAlert(getSafeCopyState(), now);
+  if (safeCopy) alerts.push(safeCopy);
 
   // --- Rotation candidates ---
   const candidates = getRotationCandidates();

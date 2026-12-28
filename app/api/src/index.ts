@@ -175,6 +175,7 @@ import { backfillExistingMembers } from "./subscription/backfill";
 import { getSubscriptionPolicy } from "./subscription/policy";
 import { scanSubscriptionDeposits } from "./subscription/detector";
 import { mayTellMember, NOT_READY_BODY } from "./subscription/firstLook";
+import { startSafeCopies } from "./db/safeCopy";
 import { startTier3Scheduler } from "./subscription/tier3Scheduler";
 import { startAutoPayScheduler } from "./subscription/autoPayScheduler";
 import {
@@ -5425,6 +5426,9 @@ function main(): void {
     // stream ends or the LND client is rebuilt. Its state feeds the
     // "Channel gate offline" alert (T5).
     startChannelAcceptor(() => getNodeInfo()?.pubkey ?? null);
+    // Treasury-side: an hourly, checked copy of the database in /data/db-copy
+    // (db/safeCopy.ts). Its state feeds the "No recent safe copy" alert.
+    startSafeCopies(() => getNodeInfo()?.pubkey ?? null);
     // BASE sync loop — polls the Worker /base/* endpoints, every 10 minutes and
     // about once a minute while somebody looks (base/sync.ts § How often), to
     // refresh per-wallet USDC balances and the SettlementRouter governance
