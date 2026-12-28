@@ -92,6 +92,18 @@ export interface DecodedInvoice {
   max_fee_sats: number | null;
 }
 
+/** Refuse a request LND would refuse as well, in words a member can act on.
+ *  BitCorn has no way to choose an amount, so a request must name one. */
+function assertPayable(decoded: { tokens: number; mtokens: string; expires_at?: string }): void {
+  const reason =
+    !decoded.tokens && !Number(decoded.mtokens)
+      ? "This payment request doesn't say how much to pay. Ask for one with an amount."
+      : decoded.expires_at && Date.parse(decoded.expires_at) <= Date.now()
+        ? "This payment request has expired. Ask for a new one."
+        : null;
+  if (reason) throw Object.assign(new Error(reason), { name: "SendRefused" });
+}
+
 export async function decodeInvoice(paymentRequest: string): Promise<DecodedInvoice> {
   const { lnd } = getLndClient();
   const decoded = await withDeadline(
@@ -99,6 +111,7 @@ export async function decodeInvoice(paymentRequest: string): Promise<DecodedInvo
     () => decodePaymentRequest({ lnd, request: paymentRequest }),
     LND_GOSSIP_CALL_TIMEOUT_MS,
   );
+  assertPayable(decoded);
   return {
     id: decoded.id,
     destination: decoded.destination,
@@ -348,6 +361,8 @@ export async function payNetworkInvoice(
     );
   }
 
+  // After the check above, so a paid request says that it is paid.
+  assertPayable(decoded);
   assertRateLimit(tokens);
 
   // Pre-flight: check if we have enough channel capacity to send this payment.
