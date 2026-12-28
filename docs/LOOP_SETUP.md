@@ -236,6 +236,8 @@ keeps its retries.
   double-issued. loopd says which swaps are running and which channels they may
   pay from, so a row left open in the database never blocks a channel. A failure
   loopd calls temporary still counts: it resumes that swap when it restarts.
+  A member's second withdrawal or top-up waits the same way, for a day at most
+  (`src/swaps/running.ts`).
 - **Auto mode skips a channel that fails a limit** and gives the reason in
   `skipped`. It swaps a channel down to half full in one go, so one that needs
   more than the daily amount limit is skipped every time.
@@ -253,7 +255,8 @@ Lightning payment the server takes up front (~30,000 sats on mainnet), and
 together with the swap invoice it pays for the on-chain HTLC: swap invoice +
 prepay − on-chain HTLC = the swap fee. So it is counted toward the amount
 withdrawn — neither an extra cost nor a hold returned later. If the swap fails
-after it starts, the prepay may not be refunded.
+after it starts, the prepay may not be refunded. The poller then asks LND whether
+it was paid and counts it as part of what the swap cost.
 
 Measured by Polar gate 1's L3 on loopserver v0.9.221-beta (regtest, not
 production): swap invoice 248,688 + prepay 1,337 − HTLC 250,000 = 25, the
