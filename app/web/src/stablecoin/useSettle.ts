@@ -471,8 +471,8 @@ export function useSettle({
               });
               ownSent(memberPubkey, wallet, settleHash, tradeRef);
             },
-            onPaymentAsked: () => {
-              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count, approval);
+            onPaymentAsked: (alone) => {
+              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count, approval, alone);
               // The node keeps when it was asked for, and the note: another wallet's form tells of this payment by them. Without them the payment still goes.
               if (bitcornRef.current) {
                 void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipientAddress, amount_units: amountUnits.toString(), note: input.reference.trim() || null }).catch(() => {});

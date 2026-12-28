@@ -174,8 +174,8 @@ export interface SettleCalls {
   settle: (gas: bigint) => Promise<Hex>;
   /** Record the broadcast settle (the Pending store). Called once, first. */
   onSettleSent: (hash: Hex) => void;
-  /** Just before the wallet is asked for the payment itself. */
-  onPaymentAsked: () => void;
+  /** Just before the wallet is asked for the payment itself. `alone`: it can only send this itself (unclearTries.ts, sentNothing). */
+  onPaymentAsked: (alone: boolean) => void;
   /** The wallet's answer to that request, however late. */
   onPaymentEnd: (end: TryEnd) => void;
   onProgress: (progress: SettleProgress) => void;
@@ -579,7 +579,7 @@ async function runOnce(
     const stopped = await stopForEarlier(true);
     if (stopped) return stopped;
     calls.onProgress({ kind: "paying", sent: false });
-    calls.onPaymentAsked();
+    calls.onPaymentAsked(false);
     const request = calls.sendBatch();
     settlePrompt.open = true;
     // As for the settle below, this runs to its end even if the page stops
@@ -698,7 +698,7 @@ async function runOnce(
   );
   if (stoppedLate) return stoppedLate;
   calls.onProgress({ kind: "settling" });
-  calls.onPaymentAsked();
+  calls.onPaymentAsked(ethPays(eth, gasPrice) === true);
   const settleRequest = calls.settle(gas);
   settlePrompt.open = true;
   void settleRequest.then(
