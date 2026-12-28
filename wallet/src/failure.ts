@@ -19,9 +19,13 @@ export type FailureCode =
   // The rest
   | "link_refused" | "link_expired" | "offline" | "wrong_network" | "bug";
 
+/** What is wrong with 12 words as they were typed: how many there are, or which aren't recovery words, by their place. For the screen alone: it goes in no log, store or answer. */
+export type WordsFound = { count: number } | { wrong: { place: number; word: string }[] };
+
 export class Failure extends Error {
   readonly code: FailureCode;
-  constructor(code: FailureCode, options?: ErrorOptions) { super(code, options); this.code = code; }
+  readonly found?: WordsFound;
+  constructor(code: FailureCode, options?: ErrorOptions & { found?: WordsFound }) { super(code, options); this.code = code; this.found = options?.found; }
 }
 
 /** Answers to a send that mean it was turned away before it could run. Any other answer, or none, says nothing about whether it went. */

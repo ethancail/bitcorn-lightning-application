@@ -9,7 +9,7 @@ import {
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
 import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
-import { asFailure, Failure, unanswered, type FailureCode } from "./failure.ts";
+import { asFailure, Failure, unanswered, type FailureCode, type WordsFound } from "./failure.ts";
 import {
   afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, isSureOf, knowsAll, lastSent, missesOne, noteArrived, noteDoubt, noteEnd, noteTold, notSureOf, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
@@ -93,8 +93,8 @@ const answerFor = ({ hash, txHash, ended, arrived }: SentRecord): Answer =>
  * left from another window is told instead, and while another one could still send it, this one speaks for itself alone. So it does when the page
  * had asked before and this browser doesn't know what came of that (`before`: `seenBefore` in `handle`).
  */
-const sayFor = (asked: Asked | AskedIn, before: () => boolean | null) => (code: FailureCode): string => {
-  if (!saysUnsent(code)) return failureText(code);
+const sayFor = (asked: Asked | AskedIn, before: () => boolean | null) => (code: FailureCode, found?: WordsFound): string => {
+  if (!saysUnsent(code)) return failureText(code, undefined, found);
   const it = findSent(localStorage, asked);
   if (it && !it.ended) return failureText(it.txHash ? "already_sent" : "unsure");
   return failureText(code, openElsewhere(localStorage, asked) ? "elsewhere" : before() === false ? "forgotten" : undefined);

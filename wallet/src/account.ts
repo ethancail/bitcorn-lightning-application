@@ -97,10 +97,12 @@ export async function openWithPasskey(client: Client): Promise<Wallet> {
 
 // ── Recovery words ─────────────────────────────────────────────────────────
 
-/** The key the 12 words make. Says which kind of mistake was made in typing them. */
+/** The key the 12 words make. Says which mistake was made in typing them. */
 export function keyFromWords(typed: string): LocalAccount {
   const words = typed.trim().toLowerCase().split(/[\s,.\d]+/).filter(Boolean);
-  if (words.length !== 12 || words.some((w) => !english.includes(w))) throw new Failure("words_typo");
+  if (words.length !== 12) throw new Failure("words_typo", { found: { count: words.length } });
+  const wrong = words.flatMap((word, i) => (english.includes(word) ? [] : [{ place: i + 1, word }]));
+  if (wrong.length) throw new Failure("words_typo", { found: { wrong } });
   return mnemonicToAccount(words.join(" "));
 }
 

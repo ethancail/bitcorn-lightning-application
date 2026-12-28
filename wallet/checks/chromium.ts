@@ -195,7 +195,7 @@ try {
     await third.w.click("#recover-words");
     await third.w.fill("#recovery-words", words.replace(/^\w+/, "zebraa"));
     await third.w.click("#words-open");
-    const typo = await problem(third.w, "recovery words");
+    const typo = await problem(third.w, "recovery word");
     await third.w.fill("#recovery-words", words);
     await shot(third.w, "15-type-words");
     await third.w.click("#words-open");
@@ -212,7 +212,7 @@ try {
     await page.click("#pay");
     await third.w.click("#approve");
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
-    show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("aren't 12 recovery words"), typo);
+    show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
     await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
 
     // A page on a public address

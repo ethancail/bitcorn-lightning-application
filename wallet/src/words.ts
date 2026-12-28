@@ -1,7 +1,7 @@
 // Every sentence a member reads in the wallet window. Ethan approves these; nothing is
 // worded anywhere else.
 import { MAINNET_ON } from "./config.ts";
-import type { FailureCode } from "./failure.ts";
+import type { FailureCode, WordsFound } from "./failure.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 /** Where USDC has to be sent on. */
@@ -228,7 +228,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),
   words_typo: aside("Those aren't 12 recovery words. One may be misspelled or missing.", "Check each word against your paper."),
-  words_unknown: aside("These words don't open a BitCorn wallet.", "Check the spelling and the order."),
+  words_unknown: aside("These words don't open a BitCorn wallet.", "Check the spelling and the order. Or this paper is for another wallet."),
   keys_left: no("This device opens your wallet now, but a key you didn't just make was added to this wallet at the same time, and it still opens it.", "Tap Try again now to turn that one off too."),
   setup_failed: aside("We couldn't finish setting up your wallet.", "Try again. If it keeps happening, call BitCorn."),
   setup_unsure: { what: "The network hasn't answered yet, so the setup may still be on its way.", sent: "none", next: "Wait a minute, then try again. It picks up where it left off." },
@@ -281,7 +281,17 @@ const SENT: Record<Said["sent"], string> = {
 const NOT_FROM_HERE = "It wasn't sent from this window, but it was open in another one too.";
 /** The page had asked for it before, and this browser doesn't know of that. */
 const FIRST_UNKNOWN = "Nothing was sent this time. This browser doesn't remember the time before, so that one may have gone.";
-export const failureText = (code: FailureCode, but?: "elsewhere" | "forgotten"): string => {
+/** `words_typo`, when what is wrong is known: then there is one word to look at and not twelve. */
+function typoText(found: WordsFound): string {
+  if ("count" in found) return `That's ${count(found.count, "word")}, and there should be 12. Check them against your paper.`;
+  const { wrong } = found;
+  const [first, ...rest] = wrong.map(({ place, word }) => `word ${place}, “${word}”`);
+  if (wrong.length === 1) return `W${first.slice(1)}, isn't a recovery word. Check it against your paper.`;
+  if (wrong.length > 3) return `${wrong.length} of these aren't recovery words. Check each word against your paper.`;
+  return `W${[first, ...rest.slice(0, -1)].join(", ").slice(1)}, and ${rest.at(-1)}, aren't recovery words. Check them against your paper.`;
+}
+export const failureText = (code: FailureCode, but?: "elsewhere" | "forgotten", found?: WordsFound): string => {
+  if (code === "words_typo" && found) return typoText(found);
   const { what, sent, next } = FAILURES[code];
   return [what, but && saysUnsent(code) ? (but === "elsewhere" ? NOT_FROM_HERE : FIRST_UNKNOWN) : SENT[sent], next].filter(Boolean).join(" ");
 };

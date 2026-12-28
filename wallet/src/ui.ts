@@ -1,6 +1,6 @@
 // Screen helpers. Text only: the page's rules (Trusted Types) make it impossible to put
 // markup from a string on screen.
-import { asFailure, Failure, type FailureCode } from "./failure.ts";
+import { asFailure, Failure, type FailureCode, type WordsFound } from "./failure.ts";
 import { cents, formatUsdc, isWholeCents } from "./money.ts";
 import { failureText, T } from "./words.ts";
 
@@ -33,11 +33,16 @@ export function busy(title: string, text: string = T.working, long?: string): vo
 // Every failure is said through here, on a screen of its own or under a button. Many of them say that nothing was sent, and for a payment another
 // window can make that untrue, before or after it is said. So the window sets how a failure is said for what it has open (sayFor in window.ts), and it
 // is said anew whenever another window has changed what this browser knows.
-let say: (code: FailureCode) => string = (code) => failureText(code);
-export function speak(how?: (code: FailureCode) => string): void { say = how ?? ((code) => failureText(code)); sayAgain(); }
-function write(e: HTMLElement, code: FailureCode): HTMLElement {
+type Say = (code: FailureCode, found?: WordsFound) => string;
+const plainly: Say = (code, found) => failureText(code, undefined, found);
+let say = plainly;
+export function speak(how: Say = plainly): void { say = how; sayAgain(); }
+/** Which of the 12 words was wrong goes with the element that says it, and nowhere else. */
+const foundIn = new WeakMap<HTMLElement, WordsFound>();
+function write(e: HTMLElement, code: FailureCode, found = foundIn.get(e)): HTMLElement {
   e.dataset.code = code;
-  const text = say(code);
+  if (found) foundIn.set(e, found);
+  const text = say(code, found);
   if (e.textContent !== text) e.textContent = text;
   return e;
 }
@@ -65,12 +70,13 @@ export function button(id: string, label: string, onTap: () => Promise<void> | v
     working = b.disabled = true;
     note.textContent = "";
     delete note.dataset.code;
+    foundIn.delete(note);
     try {
       await onTap();
     } catch (err) {
       const f = asFailure(err);
       report(f);
-      if (!onFailure?.(f)) write(note, f.code);
+      if (!onFailure?.(f)) write(note, f.code, f.found);
     } finally {
       working = b.disabled = false;
     }
