@@ -10,6 +10,7 @@ import {
 } from "../api/treasury-rebalance-costs";
 import { getLndPaymentsSince } from "../lightning/lnd";
 import { loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
+import { loopdRefused } from "../swaps/loopCallError";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -78,15 +79,10 @@ export function chargeDailyLoss(
   return insertRebalanceCost(type, tokens, feeSats, channelId);
 }
 
-/** gRPC UNKNOWN: loopd answered, and its answer was an error (its handlers
- *  return plain errors). A deadline (4), a lost connection (14) or an error
- *  with no status says nothing about whether loopd started the swap. */
-const LOOPD_ANSWERED_WITH_AN_ERROR = 2;
-
 /** After a failed start: take the charge back only when loopd itself refused.
  *  Otherwise the swap may be running, so its fees stay counted. */
 export function refundIfNotStarted(costId: number, err: unknown): void {
-  if ((err as { code?: unknown } | null)?.code === LOOPD_ANSWERED_WITH_AN_ERROR) deleteRebalanceCost(costId);
+  if (loopdRefused(err)) deleteRebalanceCost(costId);
 }
 
 /** The one failure loopd reports only after both off-chain payments have ended

@@ -23,7 +23,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { CONFIRMATION_HEADER, deriveConfirmation, findConfirmedRoute } from "../utils/action-confirmation";
 import { loopAlertFor } from "../memberAdvisor/loopAlert";
 // Which site's sentence a body carries, not its wording (checked at capture).
-import { LOOP_FAILED_SENTENCE } from "./loopCallError";
+import { LOOP_FAILED_SENTENCE, LOOP_UNCONFIRMED_SENTENCE } from "./loopCallError";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-member-loop-out-errors-test-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -111,6 +111,8 @@ beforeEach(() => {
 });
 
 const loopError = () => new Error(`Loop RPC LoopOut failed: ${SENTINEL} (code 14)`);
+/** loopd itself refused (gRPC status 2): the only failure whose text is stored. */
+const refusal = () => Object.assign(new Error(`Loop RPC LoopOut failed: ${SENTINEL} (code 2)`), { code: 2 });
 
 /** Every console.error line, joined: where R5 sends the daemon text. */
 const logged = () => errorLog.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
@@ -256,9 +258,20 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     expect(s.loop.executeLoopOutSwap).not.toHaveBeenCalled();
   });
 
-  it("the LoopOut call throws: 502 loop_failed with the execute sentence; the raw text stays in the database", async () => {
+  it("no answer from Loop: 502 loop_failed saying it is being checked, and never a stored failure", async () => {
     const q = await quoted();
     s.loop.executeLoopOutSwap.mockRejectedValue(loopError());
+    const r = await execute(q);
+    expect(r.raw).not.toContain(SENTINEL);
+    expect(r).toMatchObject({ status: 502, body: { error: "loop_failed", detail: LOOP_UNCONFIRMED_SENTENCE.loop_out } });
+    expect(logged()).toContain(SENTINEL);
+    const row = db.prepare("SELECT failure_reason FROM swap_requests WHERE id = ?").get(q.id);
+    expect(row).toEqual({ failure_reason: "outcome_unknown" });
+  });
+
+  it("Loop refuses: 502 loop_failed with the execute sentence; the raw text stays in the database", async () => {
+    const q = await quoted();
+    s.loop.executeLoopOutSwap.mockRejectedValue(refusal());
     const r = await execute(q);
     expect(r.raw).not.toContain(SENTINEL);
     expect(r.status).toBe(502);
@@ -268,7 +281,7 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     });
     expect(logged()).toContain(SENTINEL);
     const row = db.prepare("SELECT status, failure_reason FROM swap_requests WHERE id = ?").get(q.id) as any;
-    expect(row).toEqual({ status: "failed", failure_reason: loopError().message });
+    expect(row).toEqual({ status: "failed", failure_reason: refusal().message });
   });
 });
 
@@ -276,7 +289,7 @@ describe("swap history and detail (R8, R20–R22): known failure values pass, an
   /** A loop-out row the real LoopOut catch failed with daemon text. */
   async function failedByDaemon(): Promise<string> {
     const q = await quoted();
-    s.loop.executeLoopOutSwap.mockRejectedValueOnce(loopError());
+    s.loop.executeLoopOutSwap.mockRejectedValueOnce(refusal());
     await execute(q);
     const row = db.prepare("SELECT status FROM swap_requests WHERE id = ?").get(q.id) as any;
     expect(row.status).toBe("failed");

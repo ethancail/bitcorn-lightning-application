@@ -361,6 +361,8 @@ export async function executeLoopOutSwap(params: {
   max_miner_fee: number;
   max_prepay_amt: number;
   sweep_conf_target: number;
+  /** Kept by loopd and listed with the swap; not sent to Loop's server. */
+  label?: string;
 }): Promise<LoopOutSwapResult> {
   // Convert short channel IDs (e.g. "939318x1492x1") to uint64 strings for loopd proto
   const chanSet = params.outgoing_chan_set.map(shortChannelIdToUint64);
@@ -376,6 +378,7 @@ export async function executeLoopOutSwap(params: {
     // max_swap_fee (which used to be reused for both).
     max_prepay_routing_fee: routingFeeCeilingSat(params.max_prepay_amt),
     max_swap_routing_fee: routingFeeCeilingSat(params.amt),
+    label: params.label,
   };
   // Ruling r (D25): the ceilings sent, from the request itself, amounts only.
   console.log("[loop] LoopOut initiation, ceilings sent (sats):", {
@@ -433,6 +436,8 @@ export type SwapInfo = {
   failure_reason: string | null;
   /** The channels a Loop Out may pay from. Empty: any channel. */
   outgoing_channels: string[];
+  /** What the swap was started with; "" when it had none. */
+  label: string;
 };
 
 /** loopd reports these as FAILED but still holds the swap as pending: it
@@ -472,6 +477,7 @@ export async function listLoopSwaps(): Promise<SwapInfo[]> {
         ? s.failure_reason
         : null,
     outgoing_channels: (s.outgoing_chan_set || []).map((id: unknown) => uint64ToShortChannelId(String(id))),
+    label: typeof s.label === "string" ? s.label : "",
   }));
 }
 

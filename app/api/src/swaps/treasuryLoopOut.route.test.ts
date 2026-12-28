@@ -251,6 +251,17 @@ describe("the daily loss cap", () => {
     await execute(await quote(250_000, BIG));
     expect(losses()).toEqual([{ tokens: 250_000, fee_paid_sats: FEES, related_channel: BIG }]);
   });
+
+  it("once loopd lists that swap, its loss is tied to it, so it can be settled", async () => {
+    s.loopOut.mockRejectedValue(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 4 }));
+    await execute(await quote(250_000, BIG));
+    inLoopd("INITIATED", [BIG]);
+    Object.assign(s.loopdSwaps[0], { id: "beef", type: "LOOP_OUT", amount: 250_000, label: s.loopOut.mock.calls[0][0].label });
+    await pollSwapStatuses();
+    expect(db.prepare("SELECT swap_id, prepay_sat FROM treasury_rebalance_costs").all()).toEqual([
+      { swap_id: "beef", prepay_sat: PREPAY },
+    ]);
+  });
 });
 
 describe("the channel's own limits", () => {

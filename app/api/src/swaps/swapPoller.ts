@@ -7,6 +7,11 @@ import { normalizeLoopState, recordSwapEvent } from "./loopProvider";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { openLoopOutCosts } from "../api/treasury-rebalance-costs";
 import { settleLoopOutLosses } from "../utils/loss-cap";
+import { INTERRUPTED, correctFromLoop, unconfirmedToAskAbout } from "./unconfirmed";
+
+/** When this process began to poll: an 'initiating' row older than this was
+ *  left by an earlier one. */
+let processStartMs = Date.now();
 
 /**
  * Mark expired quotes as expired. Called alongside status polling.
@@ -27,15 +32,9 @@ function cleanupExpiredQuotes(): void {
   }
 }
 
-/**
- * Poll Loop for status updates on in-flight swaps.
- * Called every 15s from index.ts alongside the LND sync loop.
- */
-export async function pollSwapStatuses(): Promise<void> {
-  cleanupExpiredQuotes();
-
-  // Find non-terminal executions
-  const inflight = db.prepare(`
+/** Executions that have not ended. */
+function inflightExecutions() {
+  return db.prepare(`
     SELECT se.*, sr.status AS request_status, sr.id AS req_id
     FROM swap_executions se
     JOIN swap_requests sr ON se.swap_request_id = sr.id
@@ -49,10 +48,20 @@ export async function pollSwapStatuses(): Promise<void> {
     req_id: string;
     request_status: string;
   }>;
+}
+
+/**
+ * Poll Loop for status updates on in-flight swaps.
+ * Called every 15s from index.ts alongside the LND sync loop.
+ */
+export async function pollSwapStatuses(): Promise<void> {
+  cleanupExpiredQuotes();
+  sweepInterruptedInitiations();
 
   // The treasury's loss record, for swaps from either path (a member has none).
   const openCosts = openLoopOutCosts().length > 0;
-  if (inflight.length === 0 && !openCosts) return;
+  const unconfirmed = unconfirmedToAskAbout(Date.now(), processStartMs);
+  if (inflightExecutions().length === 0 && !openCosts && unconfirmed.length === 0) return;
 
   let swaps: SwapInfo[];
   try {
@@ -62,6 +71,9 @@ export async function pollSwapStatuses(): Promise<void> {
     return;
   }
 
+  // First, so a corrected request is followed from this tick on.
+  if (unconfirmed.length > 0) correctFromLoop(unconfirmed, swaps, Date.now());
+  const inflight = inflightExecutions();
   if (openCosts) {
     // LND unreachable: nothing is settled, and the next tick asks again.
     await settleLoopOutLosses(swaps).catch((err) =>
@@ -137,27 +149,26 @@ export async function pollSwapStatuses(): Promise<void> {
 const INTERRUPTED_AFTER_MS = 10 * 60_000;
 
 /**
- * Ruling e: mark rows left 'initiating' for more than 10 minutes as TERMINAL —
- * failed, failure_reason 'interrupted'. 'initiating' is set only by
- * initiateSwap's atomic claim and always left again by a running process, so a
- * row still there after 10 minutes was orphaned by a crash or restart
- * mid-initiation.
+ * Ruling e: mark rows left 'initiating' for more than 10 minutes as failed,
+ * failure_reason 'interrupted'. 'initiating' is set only by initiateSwap's
+ * atomic claim and always left again by a running process, so a row an earlier
+ * process left there was orphaned by a crash or restart mid-initiation.
  *
  * ⚠ NEVER RELEASED back to an executable state: loopd may already have started
  * the swap before the process died, and releasing would let the same quote be
- * executed again. ⚠ A swap loopd started in that window is NOT TRACKED by
- * Bitcorn: no swap_executions row was written, so the poller cannot match it.
- * It still runs in loopd and is visible there (`loop listswaps`).
+ * executed again. If loopd did start it, the poller finds it by its label and
+ * corrects the record (unconfirmed.ts).
  *
- * Runs once at startup, from startSwapPoller.
+ * Runs at every tick, so a row a quick restart left behind is not stuck on
+ * "Starting…" until the next restart.
  */
 export function sweepInterruptedInitiations(now = Date.now()): void {
   const rows = db.prepare(`
     SELECT id FROM swap_requests WHERE status = 'initiating' AND updated_at < ?
-  `).all(now - INTERRUPTED_AFTER_MS) as Array<{ id: string }>;
+  `).all(Math.min(now - INTERRUPTED_AFTER_MS, processStartMs)) as Array<{ id: string }>;
   for (const { id } of rows) {
     const r = db.prepare(`
-      UPDATE swap_requests SET status = 'failed', failure_reason = 'interrupted', updated_at = ?
+      UPDATE swap_requests SET status = 'failed', failure_reason = '${INTERRUPTED}', updated_at = ?
       WHERE id = ? AND status = 'initiating'
     `).run(now, id);
     if (r.changes === 1) {
@@ -167,12 +178,13 @@ export function sweepInterruptedInitiations(now = Date.now()): void {
   if (rows.length > 0) {
     console.warn(
       `[swap-poller] marked ${rows.length} interrupted initiation(s) failed; ` +
-        "a swap loopd started in that window is not tracked by Bitcorn"
+        "a swap loopd started in that window is looked up by its label"
     );
   }
 }
 
 export function startSwapPoller(): void {
+  processStartMs = Date.now();
   sweepInterruptedInitiations();
   setInterval(() => {
     pollSwapStatuses().catch((err) =>

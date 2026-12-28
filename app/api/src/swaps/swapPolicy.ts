@@ -6,6 +6,7 @@
 
 import { db } from "../db";
 import { ENV } from "../config/env";
+import { COUNTS_TOWARD_DAILY_LIMIT } from "./unconfirmed";
 import { getLndChainBalance } from "../lightning/lnd";
 import { getLoopOutTerms, getLoopInTerms } from "../lightning/loop";
 import { getHubChannel } from "../lightning/hubChannel";
@@ -160,7 +161,7 @@ export async function checkMemberLoopOutPolicy(params: {
     SELECT COALESCE(SUM(amount_sat), 0) AS total
     FROM swap_requests
     WHERE node_pubkey = ? AND role = 'member' AND swap_type = 'loop_out'
-      AND status NOT IN ('failed', 'expired', 'blocked_policy')
+      AND ${COUNTS_TOWARD_DAILY_LIMIT}
       AND created_at > ?
       AND id != ?
   `).get(nodePubkey, dayAgo, params.excludeSwapRequestId ?? "") as { total: number };
@@ -329,7 +330,7 @@ export async function checkMemberLoopInPolicy(params: {
       SELECT COALESCE(SUM(amount_sat), 0) AS total
       FROM swap_requests
       WHERE node_pubkey = ? AND role = 'member' AND swap_type = 'loop_in'
-        AND status NOT IN ('failed', 'expired', 'blocked_policy')
+        AND ${COUNTS_TOWARD_DAILY_LIMIT}
         AND created_at > ?
     `).get(nodePubkey, dayAgo) as { total: number };
 

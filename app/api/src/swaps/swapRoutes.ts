@@ -16,7 +16,7 @@ import {
   type SwapRequest,
 } from "./swapService";
 import { SwapRefusalError } from "./swapRefusal";
-import { LoopCallError, LOOP_FAILED_SENTENCE } from "./loopCallError";
+import { LoopCallError, LOOP_FAILED_SENTENCE, LOOP_UNCONFIRMED_SENTENCE, loopdRefused } from "./loopCallError";
 import { loopOutUnavailableSentence } from "./loopOutUnavailable";
 import { memberSwapEvents, memberSwapRequest } from "./memberFailureReason";
 import { ceilingsFor } from "./swapCeilings";
@@ -60,11 +60,15 @@ async function initiateOrRefuse(
   }
 }
 
-/** A member Loop Out route's answer to a failed Loop call (loop-out-errors
- *  R9, R10): a code and a sentence; the daemon text to the log only (R5). */
+/** A member route's answer to a failed Loop call (loop-out-errors R9, R10): a
+ *  code and a sentence; the daemon text to the log only (R5). */
 function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
-  console.error(`[swaps] member Loop Out ${route}: Loop call failed (${e.site}):`, e.message);
-  json(res, 502, { error: "loop_failed", detail: LOOP_FAILED_SENTENCE[e.site] });
+  console.error(`[swaps] member ${e.site === "loop_in" ? "Loop In" : "Loop Out"} ${route}: Loop call failed (${e.site}):`, e.message);
+  const unconfirmed = e.site !== "quote" && !loopdRefused(e);
+  json(res, 502, {
+    error: "loop_failed",
+    detail: unconfirmed ? LOOP_UNCONFIRMED_SENTENCE[e.site as "loop_out" | "loop_in"] : LOOP_FAILED_SENTENCE[e.site],
+  });
 }
 
 function parseBody(req: IncomingMessage): Promise<string> {
@@ -290,7 +294,14 @@ export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promis
   });
   if (!policy.ok) return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
 
-  const result = await initiateOrRefuse(res, swapRequestId, undefined, body);
+  let result: SwapRequest | null;
+  try {
+    result = await initiateOrRefuse(res, swapRequestId, undefined, body);
+  } catch (e) {
+    // A refusal by loopd keeps its own words here, as before (R4).
+    if (e instanceof LoopCallError && !loopdRefused(e)) return answerLoopFailed(res, "execute", e);
+    throw e;
+  }
   if (!result) return;
   json(res, 200, { swap_request: result, execution: getSwapExecution(swapRequestId) });
 }
