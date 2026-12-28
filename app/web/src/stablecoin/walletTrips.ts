@@ -94,7 +94,7 @@ export interface TripDeps {
   /** Tell the node how a payment ended. `requests`: all those that sent nothing. */
   end(tradeRef: Hex, state: "not_sent" | "sent", txHash?: Hex, requests?: string[]): Promise<unknown>;
   /** What this browser asked for, in all its tabs. Without it nothing is ever called unsent. */
-  here?: Pick<AskedHere, "knowsOf" | "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "isNewest" | "forgot" | "went">;
+  here?: Pick<AskedHere, "of" | "knowsOf" | "isOver" | "wasClosed" | "allOver" | "clearTo" | "noneSent" | "isNewest" | "forgot" | "went">;
   /** The same for money moved out or brought in. Without it a window that was closed never ends one. */
   moves?: Pick<MovesHere, "over" | "closed" | "sent" | "went" | "forgot">;
   show(trip: Trip): void;
@@ -127,7 +127,8 @@ export function createTrips(d: TripDeps) {
   function heard(went: readonly Went[]): void {
     for (const { ref, txHash } of went) {
       if (!/^0x[0-9a-f]{64}$/.test(ref)) d.moves?.sent(ref, txHash);
-      else if (txHash) {
+      // One that the node believed and doubts since: its list is whole, and says more than what the wallet remembers.
+      else if (txHash && !d.here?.of(ref)?.believed) {
         d.here?.went(ref, txHash);
         void d.end(ref as Hex, "sent", txHash).catch(() => {});
       }

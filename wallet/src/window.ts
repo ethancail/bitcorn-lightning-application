@@ -812,8 +812,15 @@ function noFor(asked: Extract<Request, { type: "pay" }>, known: boolean | null):
   const upTo = noUpTo(localStorage, asked);
   return { upTo, ...(known !== false && disk.read && knowsAll(localStorage, asked, upTo) ? { all: true } : {}) };
 }
-/** So many earlier ones the page is told of at a time: in one tab they travel in an address. */
+/** Earlier ones that the member was told here went, for as long as this window is open: a request can start over in it. */
+const toldWent = new Map<string, SentRecord>();
+/** So many of them the page is told of at a time: in one tab they travel in an address. */
 const MOST_NEWS = 20;
+/** For a page that asks about one wallet: it hears of no other. */
+const newsOf = (them: Iterable<SentRecord>, wallet: Address): { went?: Went[] } => {
+  const went = [...them].filter((r) => (r.ref ?? r.id) && isAddressEqual(r.sender, wallet)).slice(-MOST_NEWS).map((r) => ({ ref: (r.ref ?? r.id)!, ...(r.txHash ? { txHash: r.txHash } : {}) }));
+  return went.length ? { went } : {};
+};
 async function handle(request: Request, from: Asker): Promise<void> {
   if (moves(request)) {
     busy(T.homeTitle);
@@ -833,24 +840,19 @@ async function handle(request: Request, from: Asker): Promise<void> {
   const missed = moves(request) && missesOne(localStorage, request);
   const seenBefore = () => (missed ? false : knewBefore());
   const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
-  /** Earlier ones from this very wallet that the member was told here went. A page that asks about one wallet hears of no other. */
-  const went = new Map<string, Went>();
-  const news = () => (went.size ? { went: [...went.values()].slice(-MOST_NEWS) } : {});
   const asker: Asker = {
     ...from,
     told(them) {
       if (!moves(request)) return;
-      for (const r of them) {
-        const ref = r.ref ?? r.id;
-        if (ref && isAddressEqual(r.sender, request.address)) went.set(ref, { ref, ...(r.txHash ? { txHash: r.txHash } : {}) });
-      }
-      if (from.live && went.size) void from.answer({ type: "went", ...news() });
+      for (const r of them) toldWent.set(r.hash, r);
+      const news = newsOf(them, request.address);
+      if (from.live && news.went) void from.answer({ type: "went", ...news });
     },
     // Another tab can send this very payment or send while it is open here. Then it is neither cancelled nor failed, whatever
     // happened here. And if none has, none may any more once the page has heard that nothing was sent.
     answer(a) {
       // In one tab nothing goes back before the end, so it goes with that.
-      const reply = (is: Answer) => from.answer(from.live ? is : { ...is, ...news() });
+      const reply = (is: Answer) => from.answer(from.live || !moves(request) ? is : { ...is, ...newsOf(toldWent.values(), request.address) });
       if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return reply(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
