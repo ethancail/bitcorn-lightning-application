@@ -178,8 +178,9 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
       // It was asked, and doesn't know. Asking it once more gives no other answer.
       if (forgotten) return { title: `We can't tell if your ${amount} went.`, text: `Your wallet doesn't remember it, so it can't tell you. ${ask.type === "send" ? "Look in the account it was for before you move it again." : "Ask them if it came before you pay again."}` };
       return unheard
-        // Whoever went back before approving and whoever's answer was lost look the same from here. The words have to be right for both, and can't be read as "it didn't go".
-        ? { title: `Did you approve the ${amount}${whom}?`, text: `If you approved it in your wallet, it may have gone. Don't ${yet}: check there first.` }
+        // Whoever went back before approving and whoever's answer was lost look the same from here. So there is a sentence for each, and the member knows which one is theirs.
+        // "This time": one asked for before may have gone.
+        ? { title: `Did you approve the ${amount}${whom}?`, text: `Don't ${yet}: if you approved it in your wallet, it may have gone. If you went back before you approved it, nothing was sent this time. Not sure? Check in your wallet.` }
         : { title: `We can't tell yet if your ${amount} went.`, text: `It may have gone, so don't ${yet}. Check in your wallet first. It stays in your list.` };
     }
   }

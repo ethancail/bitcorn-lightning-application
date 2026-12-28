@@ -210,7 +210,9 @@ async function moveOut(p: Page, to: Address | { named: string }, amount: string 
 const NOT_GONE = "This payment hasn't gone";
 /** Words that belong to MetaMask, or to a wallet that needs ETH, on a page that pays with a BitCorn wallet. */
 const foreign = (said: string) => /metamask|\bETH\b|\bgas\b|payment contract, not/i.exec(said)?.[0] ?? null;
-const unpaid = (said: string) => /not (been )?(paid|sent)\b|nothing was sent|didn't go/i.exec(said)?.[0] ?? null;
+/** Beside "if you approved it, it may have gone": it claims nothing, it asks the member which of the two they did. */
+const IF_THEY_DID_NOT = "If you went back before you approved it, nothing was sent this time.";
+const unpaid = (said: string) => /not (been )?(paid|sent)\b|nothing was sent|didn't go/i.exec(said.replaceAll(/\s+/g, " ").replaceAll(IF_THEY_DID_NOT, ""))?.[0] ?? null;
 const SOON = { timeout: 25_000 };
 /** A phone goes to the wallet in the same tab. */
 const ONE_TAB = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
