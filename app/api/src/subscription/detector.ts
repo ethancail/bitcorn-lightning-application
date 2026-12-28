@@ -38,20 +38,21 @@
 
 import { db } from "../db";
 import { ENV } from "../config/env";
-import { getLndUtxos } from "../lightning/lnd";
+import { getLndInfo, getLndUtxos } from "../lightning/lnd";
 import { isFirstRunAcknowledged } from "./firstRunGate";
 import { getSubscriptionPolicy } from "./policy";
 import { allocateSubscriptionForMember } from "./addressAllocator";
 import { attributePayment, computeNewPaidThrough } from "./paymentMath";
 import { fetchBtcUsdSpotCents, satsToUsdCents } from "./btcUsdSpot";
 import { isInSubscriptionScope } from "./lanePurpose";
-import { recomputeAllTiers } from "./tierDispatch";
+import { recomputeAllTiers, type RecomputeSummary } from "./tierDispatch";
 import { resolveConfirmationTimes, type ConfirmationTime } from "./confirmationTime";
 import {
   setUncreditedSnapshot,
   type UncreditedCause,
   type UncreditedEntry,
 } from "./creditWaitAlert";
+import { hasLookedForPayments, recordScanFinished } from "./firstLook";
 
 export interface ScanSummary {
   skipped_reason?: "first_run_not_acknowledged" | "lnd_unavailable" | "scan_in_flight";
@@ -164,6 +165,10 @@ async function runScan(): Promise<ScanSummary> {
     });
   }
 
+  // Members are not answered until a scan has seen the whole chain
+  // (firstLook.ts). Read before the coins, so "synced" covers what they show.
+  const lndSynced = hasLookedForPayments() || (await isLndSynced());
+
   // Step 2: pull current UTXO set from LND. Confirmation filter
   // applied client-side because we want to count even unconfirmed
   // UTXOs in `utxos_scanned` for observability.
@@ -262,7 +267,7 @@ async function runScan(): Promise<ScanSummary> {
     for (let i = 0; i < ordered.length; i++) {
       const { u, timeMs } = ordered[i];
       try {
-        const result = await processConfirmedUtxo(u, memberPubkey, policy, timeMs);
+        const result = await processConfirmedUtxo(u, memberPubkey, policy, timeMs, summary);
         if (result === "credited") summary.credits_written++;
         else if (result === "pending") summary.pending_attribution_written++;
       } catch (err: any) {
@@ -301,18 +306,16 @@ async function runScan(): Promise<ScanSummary> {
     if (!why || why.cause === "held_behind") uncreditedWarnLog.delete(outpoint);
   }
 
-  // Step 5: recompute current_tier for every subscription row per §5.
-  // Cheap (single SELECT + per-row UPDATE-on-change) and runs every
-  // tick so the API surfaces fresh tier values immediately after any
-  // credit + paid_through advance.
+  // Step 5: recompute current_tier for every subscription row per §5, for the
+  // members whose time ran out: a credit already moved its member's tier
+  // (writeCredit). Cheap (single SELECT + per-row UPDATE-on-change).
   try {
     const tiers = recomputeAllTiers(policy);
-    summary.tier_transitions = tiers.transitions.length;
-    for (const t of tiers.transitions) {
-      console.log(
-        `[subscription] tier transition ${t.from} → ${t.to} for ${t.member_pubkey.slice(0, 16)}…`,
-      );
+    noteTransitions(summary, tiers);
+    if (lndSynced && !hasLookedForPayments()) {
+      console.log("[subscription] first look for payments done; members are answered from now on");
     }
+    recordScanFinished(lndSynced);
   } catch (err: any) {
     summary.errors.push({
       context: "recomputeAllTiers",
@@ -321,6 +324,23 @@ async function runScan(): Promise<ScanSummary> {
   }
 
   return summary;
+}
+
+function noteTransitions(summary: ScanSummary, tiers: RecomputeSummary): void {
+  summary.tier_transitions += tiers.transitions.length;
+  for (const t of tiers.transitions) {
+    console.log(
+      `[subscription] tier transition ${t.from} → ${t.to} for ${t.member_pubkey.slice(0, 16)}…`,
+    );
+  }
+}
+
+async function isLndSynced(): Promise<boolean> {
+  try {
+    return (await getLndInfo()).synced_to_chain === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -379,7 +399,8 @@ function alreadyRecorded(txid: string, vout: number): boolean {
 }
 
 /**
- * Writes one output's ledger row (or pending row) and advances paid_through.
+ * Writes one output's ledger row (or pending row) and advances paid_through and
+ * the tier with it.
  *
  * `confirmedAtMs` is the output's confirmation time (T_conf). It is the time
  * basis of the credit (computeNewPaidThrough's creditTimeMs) and is stored in
@@ -393,6 +414,7 @@ async function processConfirmedUtxo(
   memberPubkey: string,
   policy: ReturnType<typeof getSubscriptionPolicy>,
   confirmedAtMs: number,
+  summary: ScanSummary,
 ): Promise<"credited" | "pending"> {
   const outcome = attributePayment(utxo.tokens, policy);
   const detectedAt = Date.now();
@@ -483,7 +505,11 @@ async function processConfirmedUtxo(
       newPaidThrough,
       memberPubkey,
     );
+    // ⚠ In the same transaction: the scan awaits between credits, and a
+    // member's auto-pay that reads the new date beside the old, lapsed tier
+    // takes its own payment as credited and pays again.
+    return recomputeAllTiers(policy);
   });
-  writeCredit();
+  noteTransitions(summary, writeCredit());
   return "credited";
 }

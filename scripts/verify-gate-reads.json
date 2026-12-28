@@ -145,6 +145,10 @@
     "app/api/src/db/migrate.ts": [
       "app/api/src/db/migrations/**"
     ],
+    "app/api/src/db/safeCopy.test.ts": [
+      "app/api/src/db/migrations/**",
+      "app/api/src/db/safeCopyChild.ts"
+    ],
     "app/api/src/fees/feeEstimates.test.ts": [
       "cloudflare-worker/tests/fixtures/mempool-blocks-20261117T182010Z.json"
     ],
