@@ -16,6 +16,7 @@ import { ENV } from "../config/env";
 import { getLoopInTerms, getLoopOutTerms } from "../lightning/loop";
 import { getHubChannel } from "../lightning/hubChannel";
 import { capacityOf } from "../lightning/capacity";
+import { COUNTS_TOWARD_DAILY_LIMIT } from "./unconfirmed";
 import { getLndChainBalance, getLndChainFeeRate } from "../lightning/lnd";
 
 import { effectiveLimits, envLimits, type SwapDirection, type LoopTermsLike } from "./effectiveLimits";
@@ -25,7 +26,7 @@ function dailyUsed(nodePubkey: string, direction: SwapDirection): number {
     SELECT COALESCE(SUM(amount_sat), 0) AS total
     FROM swap_requests
     WHERE node_pubkey = ? AND role = 'member' AND swap_type = ?
-      AND status NOT IN ('failed', 'expired', 'blocked_policy')
+      AND ${COUNTS_TOWARD_DAILY_LIMIT}
       AND created_at > ?
   `).get(nodePubkey, direction, Date.now() - 86_400_000) as { total: number };
   return row.total;

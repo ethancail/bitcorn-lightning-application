@@ -10,7 +10,7 @@ import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityWord, capacityRoomWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
-import { statusBadge, memberSwapBadge } from "../components/swapStatus";
+import { askingLoop, statusBadge, memberSwapBadge } from "../components/swapStatus";
 import { loopFailureSentence } from "../components/loopFailureCopy";
 import ActionConfirmModal, {
   useActionConfirm,
@@ -38,13 +38,19 @@ function isTerminal(status: string): boolean {
   return status === "completed" || status === "failed" || status === "expired";
 }
 
+/** Ended, and nothing left to follow: a failed swap Loop is still asked about isn't. */
+function isOver(swap: SwapRequest): boolean {
+  return isTerminal(swap.status) && !askingLoop(swap);
+}
+
 // Plain-language status per the 2026-07-09 vocabulary record (U1/U2; Knot 2
 // updated: this operation is "Top Up"). Protocol-register originals live in
 // statusTechnical — demoted into the Technical details expander, not deleted.
 // Neither returns a raw status: anything they don't name reads as its badge
 // label from the shared map (humanized if unknown).
 // Exported for the 'initiating' mapping test (swapStatus.initiating.test.ts).
-export function statusText(status: string, amount: number, failureReason: string | null): string {
+export function statusText(status: string, amount: number, failureReason: string | null, asking = false): string {
+  if (asking) return loopFailureSentence(failureReason, "loop_in", true);
   switch (status) {
     case "quote_created":
       return "Quote received. The top-up hasn't started yet.";
@@ -62,6 +68,7 @@ export function statusText(status: string, amount: number, failureReason: string
       // drive-mode P2 item 7: the member-facing sentence, never loopd's raw
       // code (which stays in Technical details).
       // R33 finding 9: a temporary failure is not final, so it says so.
+      if (failureReason === "outcome_unknown") return loopFailureSentence(failureReason, "loop_in");
       return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Top up not finished." : "Top up failed."} ${loopFailureSentence(failureReason, "loop_in")}`;
     default:
       return statusBadge(status).label;
@@ -341,7 +348,7 @@ export default function RefillChannel() {
             setPollFresh((s) => recordSuccess(s, Date.now()));
             setTrackingSwap(detail.swap_request);
             setTrackingReceipt(detail.receipt ?? null);
-            if (isTerminal(detail.swap_request.status)) {
+            if (isOver(detail.swap_request)) {
               if (pollRef.current) clearInterval(pollRef.current);
               loadHistory();
             }
@@ -453,6 +460,16 @@ export default function RefillChannel() {
       setTrackingSwap(resp.swap_request);
       setStage("tracking");
     } catch (e: any) {
+      // Loop gave no answer: the swap may be running, so follow the request.
+      if (e?.code === "loop_failed") {
+        const started = await api.getSwap(quoteResp.swap_request.id).catch(() => null);
+        if (started && askingLoop(started.swap_request)) {
+          setTrackingId(started.swap_request.id);
+          setTrackingSwap(started.swap_request);
+          setStage("tracking");
+          return;
+        }
+      }
       setStage("quoted");
       if (classifyConfirmError(e)) throw e;
       setError(memberSwapErrorText(e, "Failed to start the top up"));
@@ -925,8 +942,8 @@ export default function RefillChannel() {
             <span className="panel-title">
               <span className="icon">◎</span>Top Up Status
             </span>
-            <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason).cls}`}>
-              {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason).label}
+            <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).cls}`}>
+              {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).label}
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -954,11 +971,11 @@ export default function RefillChannel() {
                 border: "1px solid var(--border)",
                 borderRadius: 8,
                 fontSize: "0.875rem",
-                color: trackingSwap.status === "failed" ? "var(--red)" : "var(--text-2)",
+                color: trackingSwap.status === "failed" && !askingLoop(trackingSwap) ? "var(--red)" : "var(--text-2)",
               }}
             >
-              {statusText(trackingSwap.status, trackingSwap.amount_sat, trackingSwap.failure_reason)}
-              {!isTerminal(trackingSwap.status) && (
+              {statusText(trackingSwap.status, trackingSwap.amount_sat, trackingSwap.failure_reason, askingLoop(trackingSwap))}
+              {!isOver(trackingSwap) && (
                 <span
                   className="loading-shimmer"
                   style={{ display: "inline-block", width: 12, height: 12, borderRadius: "50%", marginLeft: 8, verticalAlign: "middle" }}
@@ -980,7 +997,7 @@ export default function RefillChannel() {
             )}
 
             {/* U24 H5: status polls failing — say so instead of spinning silently. */}
-            {!isTerminal(trackingSwap.status) && freshnessStatus(pollFresh, true) === "stale" && (
+            {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
                 <span className="alert-icon">⚠</span>
                 <div className="alert-body">
@@ -1005,7 +1022,7 @@ export default function RefillChannel() {
               </div>
             )}
 
-            {isTerminal(trackingSwap.status) && (
+            {isOver(trackingSwap) && (
               <button className="btn btn-outline" onClick={handleReset} style={{ alignSelf: "flex-start" }}>
                 {trackingSwap.status === "failed" ? "Start New Top Up" : "New Top Up"}
               </button>
@@ -1053,7 +1070,7 @@ export default function RefillChannel() {
                 </thead>
                 <tbody>
                   {history.map((s) => {
-                    const badge = memberSwapBadge(s.status, s.failure_reason);
+                    const badge = memberSwapBadge(s.status, s.failure_reason, askingLoop(s));
                     const isExpanded = expandedSwapId === s.id;
                     return (
                       <React.Fragment key={s.id}>
@@ -1094,8 +1111,8 @@ export default function RefillChannel() {
                                       </div>
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Status:</span>{" "}
-                                        <span className={`badge ${memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason).cls}`}>
-                                          {memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason).label}
+                                        <span className={`badge ${memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason, askingLoop(expandedDetail.swap_request)).cls}`}>
+                                          {memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason, askingLoop(expandedDetail.swap_request)).label}
                                         </span>
                                       </div>
                                       <div>
@@ -1128,7 +1145,7 @@ export default function RefillChannel() {
                                     {expandedDetail.swap_request.failure_reason && (
                                       <>
                                         <div style={{ color: "var(--red)", fontSize: "0.75rem" }}>
-                                          {loopFailureSentence(expandedDetail.swap_request.failure_reason, "loop_in")}
+                                          {loopFailureSentence(expandedDetail.swap_request.failure_reason, "loop_in", askingLoop(expandedDetail.swap_request))}
                                         </div>
                                         <TechnicalDetails>
                                           <TechRow label="Failure code">{expandedDetail.swap_request.failure_reason}</TechRow>
@@ -1145,7 +1162,7 @@ export default function RefillChannel() {
                                         On-chain TX: {expandedDetail.execution.onchain_txid}
                                       </div>
                                     )}
-                                    {!isTerminal(expandedDetail.swap_request.status) && (
+                                    {!isOver(expandedDetail.swap_request) && (
                                       <button
                                         className="btn btn-outline"
                                         style={{ alignSelf: "flex-start", fontSize: "0.7rem", padding: "4px 12px" }}

@@ -185,7 +185,7 @@ Guard `assertNonEmpty(node_role)`: the treasury and members alike. None needs `x
 | GET | `/api/swaps/:id` | One of this node's swaps: `{ swap_request, execution, events, receipt }` (403 `not_your_swap` for another node's; the treasury sees all). On a **member** node, a loop-out row's `failure_reason` — here and in `GET /api/swaps/history` — and the event fields that can carry daemon text (`initiation_failed.error`, `status_changed.failure_reason`) carry a known value unchanged and anything else as `loop_failed`; `swap_initiated.server_message` (the Loop server's text, on a swap that started) is omitted (`swaps/memberFailureReason.ts`, an enumerated set; loop-out-errors R8, R20–R22). The raw text stays in the database and the server log; the treasury node and Loop In rows get the stored values. `receipt` (`swaps/swapReceipt.ts`): for a completed swap, `{ total_sat, swap_fee_sat, network_fee_sat, routing_fee_sat }` — loopd's `cost_server`, `cost_onchain` and `cost_offchain` from the completed `provider_update` event, summing to the total, which is the stored `actual_fee_sat`; null when not completed or no costs were stored. No migration. Since drive-mode P3 every `swap_request` also carries `actual_fee_usd_cents` (migration 082): the fee in cents as of completion, stored only with a fresh rate; null → the page shows sats, never today's price |
 | GET | `/api/swaps/history?limit=N[&type=loop_out\|loop_in][&started=true][&running=true]` | `{ swaps }`, newest first, 20 by default: this node's own (the treasury sees all). `type` keeps one direction; `started=true` leaves out quotes that were never started (`quote_created`, `expired`); `running=true` leaves out those and the finished ones too (`completed`, `failed`, `blocked_policy`). All filter before the limit. Cash Out and Top Up each find their own running swap with `type` and `running`; their recent lists use `type` and `started` |
 | POST | `/api/swaps/loop-out/quote` | Member Loop Out quote. The pre-quote policy runs **first**: a refused amount answers 429 `policy_violation` before any `swap_requests` row or loopd quote exists. The fee phase after the quote stays advisory (`policy_check`). Loop down, or its Loop Out terms failing: 503 `{ error: "loop_unavailable", detail }`, the sentence Withdraw's Loop banner shows (`memberAdvisor/loopAlert.ts`, via `swaps/loopOutUnavailable.ts`). The quote call failing: 502 `{ error: "loop_failed", detail }`. No daemon text in either body; it goes to the server log (`[swaps]`) (loop-out-errors R1, R5, R9) |
-| POST | `/api/swaps/loop-out` | Member Loop Out execute. Policy refusals: 429 `policy_violation`, except Loop down or its terms failing: 503 `loop_unavailable` as on the quote (one Loop check, on that branch only; R3, R11). The fresh quote or the LoopOut call failing: 502 `{ error: "loop_failed", detail }`; after a LoopOut failure the row is `failed`, though loopd may have started the swap. The admin Loop Out routes still answer a Loop failure with its raw text (R12); the admin quote with Loop down is 503 `{ error: "loop_unavailable", detail }` and stores nothing, any other failure a 500 |
+| POST | `/api/swaps/loop-out` | Member Loop Out execute. Policy refusals: 429 `policy_violation`, except Loop down or its terms failing: 503 `loop_unavailable` as on the quote (one Loop check, on that branch only; R3, R11). The fresh quote or the LoopOut call failing: 502 `{ error: "loop_failed", detail }`; after a LoopOut call without loopd's answer the row is `failed` / `outcome_unknown` until loopd is found to have the swap (§ A start Loop didn't confirm). Loop In answers that case the same way. The admin Loop Out routes still answer a Loop failure with its raw text (R12); the admin quote with Loop down is 503 `{ error: "loop_unavailable", detail }` and stores nothing, any other failure a 500 |
 | POST | `/api/swaps/loop-in/quote`, `/api/swaps/loop-in` | Member Loop In (Top Up): quote, then execute. A member node that is not an active member is refused with **403** `{ error: "Node is not authorized to participate in Bitcorn network" }`, before the body is read, as on the Loop Out routes |
 
 ## Member Profile Endpoints (member-node local)
@@ -615,17 +615,21 @@ LND shows no prepay paid (loopd leaves a lost prepay out of its cost). A higher
 cost loopd reports for such a failure replaces them. In every other case, a start
 loopd did not answer included, they stay.
 
-**Interrupted initiations.** A quote left `initiating` by a crash or restart
-mid-initiation is marked `failed` with `failure_reason: "interrupted"` by a
-sweep at startup, once it is more than 10 minutes old. **The sweep runs once,
-at startup only** — not on a timer. A quote orphaned while the API keeps
-running (which nothing in a running process should cause) stays `initiating`
-until the next restart; one less than 10 minutes old at a restart waits for
-the restart after that. It is never released,
-because loopd may already have started the swap. ⚠ **A swap loopd started in
-that window is not tracked by Bitcorn**: no execution row was written, so the
-swap poller cannot match it, and its `swap_request` reads `failed`. The swap
-itself still runs in loopd and is visible there (`loop listswaps`).
+**A start Loop didn't confirm.** loopd stores a swap before it answers, so a
+late or lost answer says nothing about whether it runs. Each swap carries its
+request's id as loopd's label (`bitcorn-<id>`). The request is then `failed` with
+`failure_reason`:
+- `outcome_unknown`: the call ended without loopd's answer. (An answer that is an
+  error, gRPC status 2, is a refusal, and its text is stored as before.)
+- `interrupted`: the API stopped mid-initiation. A sweep at every poller tick
+  marks a row an earlier process left `initiating`, once it is 10 minutes old.
+
+The poller asks loopd for the label: every 15 seconds for ten minutes, then every
+ten minutes, for 30 days. When loopd lists it with the same type and amount, the
+request gets its execution row and loopd's state, and an event
+`corrected_from_loop` keeps the old status and reason. Not finding it changes
+nothing. Such a request counts toward the daily limit, and is never released to
+be executed again (`src/swaps/unconfirmed.ts`).
 
 The Loop Out route probe tries the quote's `swap_payment_dest` first and falls
 back to the configured Loop servers; on the fallback branch the final hop

@@ -17,7 +17,8 @@ import {
   type PricedLoopInQuote,
 } from "./loopProvider";
 import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
-import { loopCall } from "./loopCallError";
+import { loopCall, loopdRefused } from "./loopCallError";
+import { OUTCOME_UNKNOWN, swapLabel } from "./unconfirmed";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
@@ -318,6 +319,7 @@ async function startSwap(
         maxPrepay: updatedReq.quoted_prepay_sat!,
         confTarget: ENV.loopConfTarget,
         channelIds,
+        label: swapLabel(swapRequestId),
       }));
 
       if (lossId !== null) linkCostToSwap(lossId, result.swapHash, updatedReq.quoted_prepay_sat!);
@@ -331,7 +333,7 @@ async function startSwap(
       recordSwapEvent(swapRequestId, "swap_initiated", { provider_swap_id: result.swapHash, server_message: result.serverMessage }, execId);
 
     } else if (updatedReq.swap_type === "loop_in") {
-      const result = await initiateLoopIn({
+      const result = await loopCall("loop_in", () => initiateLoopIn({
         amountSat: updatedReq.amount_sat,
         // The quoted swap fee alone, without the HTLC fee (ruling 10, D16), and
         // the quoted HTLC fee as the miner ceiling (F3). Non-null: rows
@@ -340,7 +342,8 @@ async function startSwap(
         maxMinerFee: updatedReq.quoted_miner_fee_sat!,
         confTarget: ENV.loopConfTarget,
         lastHop: loopInLastHop(), // the same last hop both quotes asked with (ruling l)
-      });
+        label: swapLabel(swapRequestId),
+      }));
 
       db.prepare(`
         INSERT INTO swap_executions
@@ -360,8 +363,13 @@ async function startSwap(
     }
   } catch (err: any) {
     if (lossId !== null) refundIfNotStarted(lossId, err);
-    updateSwapStatus(swapRequestId, "failed", err.message);
-    recordSwapEvent(swapRequestId, "initiation_failed", { error: err.message });
+    // Refused by loopd: failed, with its words. Anything else may have started,
+    // and the poller asks loopd (unconfirmed.ts).
+    updateSwapStatus(swapRequestId, "failed", loopdRefused(err) ? err.message : OUTCOME_UNKNOWN);
+    recordSwapEvent(swapRequestId, "initiation_failed", {
+      error: err.message,
+      ...(lossId !== null && !loopdRefused(err) ? { loss_id: lossId } : {}),
+    });
     throw err;
   }
 

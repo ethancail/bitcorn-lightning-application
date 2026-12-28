@@ -3,7 +3,7 @@ import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from 
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
-import { statusBadge } from "../components/swapStatus";
+import { askingLoop, statusBadge } from "../components/swapStatus";
 // The pure challenge helpers, not the generic modal: this page has its own
 // dialog, and the typed-amount logic stays in one place.
 import {
@@ -47,7 +47,11 @@ function isTerminal(status: string): boolean {
   return status === "completed" || status === "failed" || status === "expired";
 }
 
-export function statusText(status: string, failureReason: string | null): string {
+export function statusText(status: string, failureReason: string | null, asking = false): string {
+  if (asking) return "Not confirmed: BitCorn is checking with Loop whether this swap started.";
+  if (status === "failed" && failureReason === "outcome_unknown") {
+    return "Not confirmed with Loop. If this swap did start, its record corrects itself.";
+  }
   switch (status) {
     case "initiating": return "Starting…";
     case "initiated": return "Swap initiated, processing...";
@@ -460,7 +464,7 @@ function LoopOutTab({
           </div>
           <div style={{ padding: "10px 14px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 8, fontSize: "0.875rem",
             color: trackingSwap.status === "failed" ? "var(--red)" : "var(--text-2)" }}>
-            {statusText(trackingSwap.status, trackingSwap.failure_reason)}
+            {statusText(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap))}
             {!isTerminal(trackingSwap.status) && (
               <span className="loading-shimmer" style={{ display: "inline-block", width: 12, height: 12, borderRadius: "50%", marginLeft: 8, verticalAlign: "middle" }} />
             )}

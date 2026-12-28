@@ -59,6 +59,8 @@
 //     such as the error text around the loopd call itself
 //     (swapService.ts:327-330): no money claim; loopd may have started the
 //     swap (loop-out-errors R2).
+//   "outcome_unknown" — the call that starts the swap ended without loopd's
+//     answer, and loopd stores a swap before it answers: no money claim.
 
 export type SwapDirection = "loop_out" | "loop_in";
 
@@ -125,14 +127,25 @@ function bitcorn(reason: string, noun: string): string | null {
       return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
     case "loop_failed":
       return `BitCorn couldn't confirm this ${noun}.`;
+    case "outcome_unknown":
+      return (
+        `BitCorn couldn't confirm this ${noun} with Loop. Check your balances before you try again. ` +
+        "If it did start, this record corrects itself."
+      );
   }
   return null;
 }
 
 /** The sentence for a failure_reason. An unknown or missing value gets a
- *  generic sentence that makes no claim about where the money is. */
-export function loopFailureSentence(reason: string | null, direction: SwapDirection): string {
+ *  generic sentence that makes no claim about where the money is. `asking`:
+ *  askingLoop(swap), BitCorn is still asking Loop whether the swap started. */
+export function loopFailureSentence(reason: string | null, direction: SwapDirection, asking = false): string {
   const noun = NOUN[direction];
+  if (asking) {
+    return reason === "interrupted"
+      ? `BitCorn restarted while the ${noun} was starting. It's checking with Loop whether it began. Don't start another one until this changes.`
+      : `BitCorn is checking with Loop whether this ${noun} started. Don't start another one until this changes.`;
+  }
   if (reason) {
     const fromLoopd = LOOPD[direction][reason];
     if (fromLoopd) return fromLoopd;
