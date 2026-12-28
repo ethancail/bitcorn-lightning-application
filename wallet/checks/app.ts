@@ -269,11 +269,11 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await pay.w.click("#approve");
   await trip(p, "sent");
   await picture(p, "desktop-5-paid");
-  show("paid: the seller got it less the fee, from a wallet that never had any ETH", (await net.holds(SELLER)) - before === 19_950_000n && (await net.fork.client.getBalance({ address: mine.wallet_address })) === 0n);
+  show("paid: the seller got it less the fee, from a wallet that never had any ETH", (await net.holds(SELLER)) - before === 20_009_850n && (await net.fork.client.getBalance({ address: mine.wallet_address })) === 0n);
   show("no word of MetaMask's, of ETH or of its fee on the way", !foreign(check + asked) && asked.includes("BitCorn covers the network fee"), foreign(check + asked) ?? "");
-  show("one fee, with the contract's own rate: what they pay, the fee, what they get, the same on both pages", [check, asked].every((x) => /You pay\s+\$20\.00\s+BitCorn's fee \(0\.25%\)\s+\$0\.05\s+They get\s+\$19\.95/.test(x)), asked);
+  show("one fee, with the contract's own rate: what they pay, the fee, what they get, the same on both pages", [check, asked].every((x) => /You pay\s+\$20\.06\s+BitCorn's fee \(0\.25%\)\s+\$0\.06\s+They get\s+\$20\.00/.test(x)), asked);
   show("the wallet's window shows the name as the node's word, the whole address, and that it doesn't know it yet", asked.includes(DAVE) && asked.includes("saved on your node") && asked.includes("doesn't remember paying") && (await pay.w.locator(".address").count()) >= 0);
-  show("the page says whom they paid", (await text(p)).includes(`You paid ${DAVE} $20.00`), await text(p));
+  show("the page says whom they paid", (await text(p)).includes(`You paid ${DAVE} $20.06`), await text(p));
   await p.locator(".pays li", { hasText: "Paid" }).first().waitFor(SOON);
   await pay.w.close();
   await dismiss(p);
@@ -291,7 +291,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "sent");
   await m.sync();
   const all = await m.payments();
-  show("the same note twice is two payments, each with a reference of its own", (await net.holds(SELLER)) - before === 19_950_000n && all.length === 2 && all[0].trade_ref !== all[1].trade_ref && all.every((x) => x.state === "sent" && x.note === "corn"));
+  show("the same note twice is two payments, each with a reference of its own", (await net.holds(SELLER)) - before === 20_009_850n && all.length === 2 && all[0].trade_ref !== all[1].trade_ref && all.every((x) => x.state === "sent" && x.note === "corn"));
   await again.w.close();
   await p.reload();
   await p.locator(".pays button", { hasText: "Details" }).first().click(SOON);
@@ -331,7 +331,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const waiting = await text(p);
   await m.sync();
   await trip(p, "sent");
-  show("the wallet never answers: nobody can tell, until the node lists the payment, and then it was paid", !unpaid(waiting) && (await net.holds(SELLER)) - before === 997_500n && (await inTheAir(m)) === 0 && (await text(p)).includes("$1.00"), unpaid(waiting) ?? "");
+  show("the wallet never answers: nobody can tell, until the node lists the payment, and then it was paid", !unpaid(waiting) && (await net.holds(SELLER)) - before === 1_007_475n && (await inTheAir(m)) === 0 && (await text(p)).includes("$1.01"), unpaid(waiting) ?? "");
   await dismiss(p);
 
   // The same, and the node hasn't read that far
@@ -384,7 +384,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   show("this browser's wallet has its own record of it", kept.includes("bitcorn-wallet-sent"));
   await trip(p, "sent");
   blind.delete(c); blind.delete(other);
-  show("asked again: it went once, and both sides say so", (await net.holds(SELLER)) - before === 1_995_000n && (await lastIs(m, "sent")), await ask.w.locator("main").innerText().catch(() => ""));
+  show("asked again: it went once, and both sides say so", (await net.holds(SELLER)) - before === 2_004_975n && (await lastIs(m, "sent")), await ask.w.locator("main").innerText().catch(() => ""));
   await ask.w.close();
   await m.sync();
   await p.reload();
@@ -403,7 +403,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await later.w.close();
   await trip(tab, "sent");
   const both2 = await text(tab);
-  show("another tab's window, closed without a word, doesn't make a payment unsent that went from the first", !unpaid(both2) && (await net.holds(SELLER)) - before === 5_985_000n && (await lastIs(m, "sent")), unpaid(both2) ?? "");
+  show("another tab's window, closed without a word, doesn't make a payment unsent that went from the first", !unpaid(both2) && (await net.holds(SELLER)) - before === 6_004_950n && (await lastIs(m, "sent")), unpaid(both2) ?? "");
   // The other way round: a no in one window holds for the other.
   before = await net.holds(SELLER);
   await dismiss(tab);
@@ -458,11 +458,11 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await late.w.click("#approve");
   await trip(tab, "sent");
   await trip(p, "sent");
-  show("the other window sends it, and both tabs say so", (await net.holds(SELLER)) - before === 7_980_000n && !unpaid(await text(p)) && (await lastIs(m, "sent")), unpaid(await text(p)) ?? "");
+  show("the other window sends it, and both tabs say so", (await net.holds(SELLER)) - before === 8_009_925n && !unpaid(await text(p)) && (await lastIs(m, "sent")), unpaid(await text(p)) ?? "");
   await dismiss(p);
   await m.sync();
   const seen: number[] = [];
-  for (let i = 0; i < 100; i++) { seen.push(await p.locator(".pays li", { hasText: "8.00" }).count()); await sleep(180); }
+  for (let i = 0; i < 100; i++) { seen.push(await p.locator(".pays li", { hasText: "$8.03" }).count()); await sleep(180); }
   show("while its row goes from on its way to settled, it is there once, and never twice or not at all", seen.every((n) => n === 1) && !(await text(p)).includes("On its way"), [...new Set(seen)].join());
   show("a page left open in another browser, whose list has these payments too, shows the same money", (await figure(q)) === (await figure(p)), `${await figure(q)}, ${await figure(p)}`);
   await late.w.close();
@@ -713,7 +713,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "sent");
   await picture(p, "phone-5-paid");
   counted("the first payment, to a pasted address with a name", 4);
-  show("one tab: paid, and nothing of it was ever in the address bar", (await net.holds(SELLER)) - before === 9_975_000n && address === `${WALLET}/` && (await m.payments())[0].state === "sent", address);
+  show("one tab: paid, and nothing of it was ever in the address bar", (await net.holds(SELLER)) - before === 10_004_925n && address === `${WALLET}/` && (await m.payments())[0].state === "sent", address);
   await dismiss(p);
 
   // Again, by name
@@ -727,7 +727,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.click("#approve");
   await trip(p, "sent");
   counted("a repeat payment, by name", 4);
-  show("one tab: picked by name, and the wallet knows the address", known.includes("Same address as last time") && (await net.holds(SELLER)) - before === 9_975_000n, known);
+  show("one tab: picked by name, and the wallet knows the address", known.includes("Same address as last time") && (await net.holds(SELLER)) - before === 10_004_925n, known);
   await dismiss(p);
 
   // The member taps the browser's Back button instead of answering
@@ -739,7 +739,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await p.locator("[data-maybe]").waitFor(SOON);
   const after = await text(p);
   await picture(p, "phone-6-unknown");
-  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.00") && after.includes("Don't pay again yet") && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(after) ?? "");
+  show("one tab: back without an answer, the page asks whether they approved it: right for whoever did and whoever didn't, and never 'not paid'", after.includes("Did you approve the $4.02") && after.includes("Don't pay again yet") && !unpaid(after) && (await m.payments())[2].state === "maybe", unpaid(after) ?? "");
   // The next request opens a window, and it is the same payment.
   before = await net.holds(SELLER);
   const keys = await d.keys();
@@ -747,7 +747,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await title(ask.w, NOT_GONE);
   await ask.w.click("#approve");
   await trip(p, "sent");
-  show("asked again it is the same payment, with the same reference, and goes once", (await net.holds(SELLER)) - before === 3_990_000n && (await m.payments()).length === 3);
+  show("asked again it is the same payment, with the same reference, and goes once", (await net.holds(SELLER)) - before === 4_009_950n && (await m.payments()).length === 3);
   await ask.w.close();
   await dismiss(p);
 
@@ -848,12 +848,12 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   show(`${how}: that is what it is`, (await copy()) === (by === crowded ? "without" : "with its copy"), await copy());
   await trip(p, "sent");
   let all = await said();
-  show(`${how}: back after paying, the page from before says it was paid, and never that nothing has left`, kept && !wrong(all) && all.at(-1)!.includes("You paid $20.00"), `kept ${kept}: ${all.join(" => ")}`);
+  show(`${how}: back after paying, the page from before says it was paid, and never that nothing has left`, kept && !wrong(all) && all.at(-1)!.includes("You paid $20.06"), `kept ${kept}: ${all.join(" => ")}`);
   const told = ended;
   kept = (await go("goForward")) && (await go("goBack"));
   await sleep(1500);
   all = await said();
-  show(`${how}: brought back once more, it neither looks nor tells the node again`, kept && all.length === 1 && all[0].includes("You paid $20.00") && ended === told, `kept ${kept}: ${all.join(" => ")}; ${ended - told} more`);
+  show(`${how}: brought back once more, it neither looks nor tells the node again`, kept && all.length === 1 && all[0].includes("You paid $20.06") && ended === told, `kept ${kept}: ${all.join(" => ")}; ${ended - told} more`);
 
   // From that same page, which was never loaded again. It asks in a window here, because the simulator forgets that it is a phone.
   await dismiss(p);
@@ -881,7 +881,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   kept = (await go("goBack")) && kept;
   await trip(p, "sent");
   all.push(...await said());
-  show(`${how}: cancelled, tried again and paid, both pages from before say it was paid`, kept && !wrong(all) && (await net.holds(SELLER)) - before === 22_942_500n && (await lastIs(m, "sent")), `kept ${kept}: ${all.join(" => ")}`);
+  show(`${how}: cancelled, tried again and paid, both pages from before say it was paid`, kept && !wrong(all) && (await net.holds(SELLER)) - before === 23_012_325n && (await lastIs(m, "sent")), `kept ${kept}: ${all.join(" => ")}`);
 
   // Out of the wallet: the page from before didn't hear the answer, and finds it in this browser's own list.
   await p.goto(`${m.page}/stablecoin`);
@@ -911,7 +911,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
     kept = await go("goForward");
     await sleep(1500);
     const wallet = await p.locator("main").innerText();
-    show(`${how}: forward to the wallet, a payment that is over (${end}) isn't offered there, nor called unsent`, p.url().startsWith(WALLET) && !(await p.locator("#approve").count()) && !unpaid(wallet) && (await net.holds(SELLER)) - before === (end === "cancel" ? 0n : 3_990_000n), `kept ${kept}: ${wallet}`);
+    show(`${how}: forward to the wallet, a payment that is over (${end}) isn't offered there, nor called unsent`, p.url().startsWith(WALLET) && !(await p.locator("#approve").count()) && !unpaid(wallet) && (await net.holds(SELLER)) - before === (end === "cancel" ? 0n : 4_009_950n), `kept ${kept}: ${wallet}`);
   }
 }
 
@@ -1022,7 +1022,7 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   w = (await popup(p, () => go.click(), keys)).w;
   await w.click("#earlier-next");
   await title(w, "Approve this payment");
-  show("a payment whose answer was lost: the wallet tells of it on the next one's approve screen", /already paid \$7\.00 to this address.*went through/i.test(await main(w)), await main(w));
+  show("a payment whose answer was lost: the wallet tells of it on the next one's approve screen", /already paid \$7\.02 to this address.*went through/i.test(await main(w)), await main(w));
   await w.click("#cancel");
   await trip(p, "cancelled");
 }
@@ -1173,7 +1173,7 @@ async function pageClosed(m: Member, { SELLER, COINBASE }: Others) {
       return w;
     },
   };
-  for (const [what, line] of [["moved", /already moved \$5\.00 to this address.*went through/i], ["paid", /already paid \$7\.00 to this address.*went through/i], ["brought", /already brought \$3\.00 over from this account.*it arrived/i]] as const) {
+  for (const [what, line] of [["moved", /already moved \$5\.00 to this address.*went through/i], ["paid", /already paid \$7\.02 to this address.*went through/i], ["brought", /already brought \$3\.00 over from this account.*it arrived/i]] as const) {
     const w = await start[what]();
     await w.locator("#approve:not([disabled])").waitFor();
     show(`${what}, the first time: the wallet has nothing to tell`, !(await w.locator("#twice").count()));
@@ -1373,7 +1373,7 @@ async function clearedWhileOpen(m: Member, { SELLER }: Others) {
   const [all, state] = [[...says].join(" | "), (await m.payments()).at(-1)!.state];
   await picture(q, "cleared-1-second-tab");
   show("a wallet whose data was cleared while its window was open: the payment that went is never called unsent, on the page or on the node",
-    (await net.holds(SELLER)) - before === 2_992_500n && !unpaid(all) && all.includes("Your wallet doesn't remember it") && state === "maybe" && (await q.locator("[data-maybe]").count()) === 1, `${state}: ${all}`);
+    (await net.holds(SELLER)) - before === 3_002_475n && !unpaid(all) && all.includes("Your wallet doesn't remember it") && state === "maybe" && (await q.locator("[data-maybe]").count()) === 1, `${state}: ${all}`);
   lost.delete(mine);
 }
 
@@ -1414,7 +1414,7 @@ async function browserDies(m: Member, { SELLER }: Others) {
       const wallet = await main(w);
       await trip(q, "sent");
       show("the browser dies right after the money went: started again, neither page calls it unsent, and the wallet knows that it went",
-        (await net.holds(SELLER)) - before === 3_990_000n && !unpaid(lists) && wallet.includes("already sent this payment") && !(await w.locator("#approve").count()) && (await lastIs(m, "sent")), `${lists} => ${wallet}`);
+        (await net.holds(SELLER)) - before === 4_009_950n && !unpaid(lists) && wallet.includes("already sent this payment") && !(await w.locator("#approve").count()) && (await lastIs(m, "sent")), `${lists} => ${wallet}`);
     } finally { await again.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
