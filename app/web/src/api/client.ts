@@ -622,6 +622,11 @@ export type NodeBalances = {
    *  which stays active-only for the treasury dashboard; member pages add it. */
   lightning_inactive_sats?: number;
   total_sats: number;
+  /** On a member's node: all of the member's bitcoin, with what is on its way
+   *  (the API's api/onTheWay.ts). Null when the node couldn't read it. */
+  member_total_sats?: number | null;
+  /** The part of member_total_sats in no confirmed balance and no open connection. */
+  on_the_way_sats?: number | null;
 };
 
 export type OnChainDeposit = {
