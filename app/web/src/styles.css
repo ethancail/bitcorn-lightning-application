@@ -3500,8 +3500,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sc .alert-in .btn { margin-top: 10px; }
 .sc .qr { width: 148px; height: 148px; background: #ffffff; padding: 8px; border-radius: var(--radius); display: block; }
 
-/* With the BitCorn wallet (WalletHome.tsx): one narrow column, big targets. */
-.sc.simple { max-width: 560px; }
+/* With the BitCorn wallet (WalletHome.tsx): one narrow column, big targets, and text as large as in the wallet's own window. */
+.sc.simple { max-width: 560px; font-size: 1.125rem; }
 .sc.simple .home { display: flex; flex-direction: column; gap: 20px; }
 .sc.simple .does { display: flex; flex-direction: column; gap: 10px; }
 .sc.simple .does .btn { width: 100%; min-height: 56px; font-size: 1.125rem; }
@@ -3509,13 +3509,15 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sc.simple .mark.big { font-size: 1.25rem; font-weight: 600; }
 .sc.simple .does .two-lines { flex-direction: column; gap: 2px; padding-top: 10px; padding-bottom: 10px; }
 .sc.simple .does small { font-size: 0.8125rem; font-weight: 400; color: var(--text-2); }
-.sc.simple .does .add { align-self: center; min-height: 44px; font-size: 1rem; }
-/* Nothing under 14 pixels, and it grows with the text size in Settings. */
+.sc.simple .does .add { align-self: center; min-height: 44px; font-size: 1.125rem; }
+/* All of it one size (15.75 pixels), and it grows with the text size in Settings. */
 .sc.simple :is(.hint, .quiet, .hl-sub, .hl-label, .lab, .f > label, .mark, .s, .s2, .s .txt, .txt, .det, .ident, .r > span, .in, summary),
-.sc.simple .does small { font-size: 1rem; }
+.sc.simple .does small { font-size: 1.125rem; }
+.sc.simple :is(.alert-in, .pays .t, .pays .a, .addr, .in-box:not(.amt-in > .in-box), .two .r strong.small) { font-size: 1.125rem; }
 .sc.simple :is(.hl-sub, .s, .s2, .quiet, .hint) { line-height: 1.45; }
 .sc.simple .mark.big { font-size: 1.25rem; }
-.sc.simple .btn:not(.btn-lg) { font-size: 1rem; }
+.sc.simple .btn { font-size: 1.125rem; }
+.sc.simple p > a:not(.txt) { color: inherit; text-underline-offset: 3px; }
 /* What is tapped is big enough to hit. */
 .sc.simple :is(.f, .panel-body) .txt { display: inline-flex; align-items: center; min-height: 44px; }
 .sc.simple .pays .t { overflow-wrap: anywhere; }
