@@ -52,7 +52,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | GET | `/api/treasury-info` | How to reach the treasury (proxied from Worker). 503 `worker_not_configured`; 502 or 503 `treasury_info_unavailable` |
 | GET | `/api/network/recommended-peers` | The Worker's list of outside peers, each with this node's own state: `connected`, `has_channel`, `channels`. 503 `lnd_unavailable` when LND can't be read, never an empty state; 503 `worker_not_configured`, 502 `recommended_peers_unavailable`. Reads only: nothing opens a channel from it |
 | POST | `/api/network/invoice` | Create BOLT11 invoice (Request Payment) |
-| POST | `/api/network/decode` | Decode BOLT11 for preview. Adds `max_fee_sats`: the most the payment can cost in fees — the member limit, 10 sats + 1%, rounded up; null on the treasury |
+| POST | `/api/network/decode` | Decode BOLT11 for preview. Adds `max_fee_sats`: the most the payment can cost in fees — the member limit, 10 sats + 1%, rounded up; null on the treasury. A request without an amount, or one that has expired, is refused with a sentence: **400** `{ error: <sentence> }`; `/api/network/pay` refuses both too, with **409**, before LND and with no row written |
 | GET | `/api/network/payments` | Payment history. Each row carries `fee_state`, derived from status: `paid`, `zero`, `pending`, `failed` (failed or expired) or `none` (a receive) |
 | DELETE | `/api/network/payments/:id` | Delete a payment record. Refuses a succeeded row (400) and a pending send (409 `payment_in_flight`: it may still settle, and the sync loop resolves it). A pending receive's invoice is cancelled in LND first; if LND refuses (already settled) the row is kept (409 `invoice_not_cancelled`) |
 | POST | `/api/network/sync-settlements` | Match pending receives against `payments_inbound` |
@@ -321,7 +321,7 @@ Off unless `BITCORN_WALLET_URL` is set to the wallet page's address: `https://`,
 | GET | `/api/treasury/fee-policy` | Current routing fee policy |
 | POST | `/api/treasury/fee-policy` | Set policy and apply to LND |
 | GET | `/api/treasury/fees/dynamic-preview` | The fee rate each channel would get from its liquidity health: `[{ channel_id, peer_pubkey, health_classification, imbalance_ratio, base_fee_rate_ppm, target_fee_rate_ppm, adjustment_factor }]`. Changes nothing |
-| POST | `/api/treasury/fees/apply-dynamic` | Work those rates out again and set them in LND (no body; exempt from confirmation): `{ ok, applied, total, results }` |
+| POST | `/api/treasury/fees/apply-dynamic` | Work those rates out again and set them in LND (no body; exempt from confirmation): `{ ok, applied, total, results }`. Only the rate changes: each update also sends the policy's fixed fee and the channel's present time lock, since ln-service puts 1 sat and 144 blocks where they are missing. A channel whose time lock can't be read is left alone (`time_lock_unknown`) |
 | GET | `/api/treasury/liquidity-health` | Per-channel health + recommendations |
 | GET | `/api/treasury/capital-policy` | Current capital guardrails |
 | POST | `/api/treasury/capital-policy` | Update guardrails (partial body) |

@@ -74,6 +74,12 @@ declare module "ln-service" {
     lnd: any;
   }): Promise<{ channels: Channel[] }>;
 
+  /** One channel as the graph has it: each side's own policy. */
+  export function getChannel(options: {
+    lnd: any;
+    id: string;
+  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number }> }>;
+
   export function payViaPaymentRequest(options: {
     lnd: any;
     request: string;
@@ -158,6 +164,7 @@ declare module "ln-service" {
     lnd: any;
     base_fee_mtokens?: string;
     fee_rate?: number;
+    cltv_delta?: number;
     transaction_id?: string;
     transaction_vout?: number;
   }): Promise<{ failures?: Array<{ failure: string }> }>;
