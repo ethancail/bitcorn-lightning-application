@@ -114,6 +114,8 @@ export const T = {
   on: (day: string, time: string) => ` on ${day} at ${time}`,
   payAgain: "Pay it again", sendAgain: "Move it again", bringMore: "Bring in more",
   sentTitle: "Sent", sent: (amount: string, name?: string) => `You sent ${amount}${name ? ` to ${name}` : ""}. The network has confirmed it.`,
+  /** For a payment. What they got isn't said: the fee can have moved in the last seconds. */
+  paid: (amount: string, name?: string) => `You paid ${name ? `${name} ` : ""}${amount}, BitCorn's fee included. The network has confirmed it.`,
 
   // Bringing money over from MetaMask
   bringTitle: "Bring your money over from MetaMask",

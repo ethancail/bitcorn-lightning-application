@@ -158,7 +158,7 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
     case "sent": {
       if (ask.type !== "pay") return { good: true, title: `You moved ${amount}${whom}.`, text: "The network has confirmed it." };
       // What they got isn't said here: the fee can have changed since this page read it. The list has it from the network's record.
-      return { good: true, title: name ? `You paid ${name} ${amount}.` : `You paid ${amount}.`, text: "The network has confirmed it." };
+      return { good: true, title: `You paid ${name ? `${name} ` : ""}${amount}, BitCorn's fee included.`, text: "The network has confirmed it." };
     }
     case "linked":
       return { good: true, title: "Your wallet is ready and linked." };

@@ -571,7 +571,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
       await noteEnd(localStorage, userOpHash, txHash);
       await noteTold(localStorage, userOpHash);
       const answer: Answer = { type: "sent", txHash, userOpHash };
-      const said = p(T.sent(dollars(action.amount), name));
+      const said = p((pay ? T.paid : T.sent)(dollars(action.amount), name));
       if (asker.live || !asker.page) finish(asker, answer, T.sentTitle, said);
       else await leave(asker, answer, said);
     }, {
