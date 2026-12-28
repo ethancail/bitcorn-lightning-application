@@ -392,6 +392,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   }
 
   // Need credentials to proceed — also do a balance check
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) {
     pauseWithReason(db, "no_credentials");
@@ -507,7 +508,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       insertHeldRow(db, {
         slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
         errorCode: funded.kind === "partial" ? partialReasonCode(orderUsd) : null,
-        currenciesChecked, currency,
+        currenciesChecked, currency, keyReadAt,
       });
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
@@ -691,8 +692,18 @@ function insertFailedBuyRow(
  */
 export const STATUS_OUTCOME_UNKNOWN = "buy_outcome_unknown";
 
+/**
+ * A held buy closed without an answer (Ethan, 2026-12-28): the key was changed
+ * after the order was sent, and the new one doesn't find it. The order may be in
+ * the account the old key was for, so it is never placed again; the member is told
+ * to look there. Terminal, a wire value like the others, and never counted by the
+ * caps: nothing is known to have been spent.
+ */
+const STATUS_NOT_KNOWN = "buy_not_known";
+
 type HeldRow = {
   id: number;
+  created_at: number;
   scheduled_for: number;
   multiplier: number | null;
   intended_buy_usd: number;
@@ -711,9 +722,12 @@ function insertHeldRow(
     errorCode: string | null;
     currenciesChecked: string;
     currency: string;
+    /** When the key the order was sent with was read. It becomes created_at, which
+     *  resolveHeldBuy compares with the key's own connected_at: a key saved while
+     *  the order was on its way is a newer one. */
+    keyReadAt: number;
   },
 ): number {
-  const now = nowSec();
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
@@ -721,7 +735,7 @@ function insertHeldRow(
      VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     h.slot, h.multiplier, h.baseUnitUsd, h.intendedUsd, STATUS_OUTCOME_UNKNOWN, h.errorCode,
-    h.currenciesChecked, h.currency, now, now, providerOf(db), ...decisionValues(h.d),
+    h.currenciesChecked, h.currency, h.keyReadAt, nowSec(), providerOf(db), ...decisionValues(h.d),
   );
   return Number(info.lastInsertRowid);
 }
@@ -756,19 +770,25 @@ function heldOrderedUsd(row: HeldRow): number {
  *                    (decision 2: never re-sized, no price, tier, minimum or
  *                    funds gate). A gate that refuses settles the row as that
  *                    skip; the exchange's answer settles it as for any buy.
+ *   not found, and the key was connected after the order was sent
+ *                  → never placed again: closed as buy_not_known, with an alert.
+ *                    The order may be in the account the old key was for. A new
+ *                    key of the SAME account finds the order, which is recorded
+ *                    as above
  *   lookup failed  → stays held: a failure counts, no failed_buy row, and the
- *                    next tick asks again (G3)
+ *                    next tick asks again (G3), whichever key it is
  *
  * Only a provider whose policy has reconcileBuys holds buys (both do).
  */
 async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   if (!exchange.activePolicy(db).reconcileBuys) return false;
   const held = db.prepare(
-    `SELECT id, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
+    `SELECT id, created_at, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
        FROM autobuy_runs WHERE status = ? AND provider = ? ORDER BY id`,
   ).all(STATUS_OUTCOME_UNKNOWN, providerOf(db)) as HeldRow[];
   if (held.length === 0) return false;
 
+  const keySince = exchange.keyConnectedAt(db); // read with the session: the same key
   const session = openExchange(db);
   if (!session) {
     pauseWithReason(db, "no_credentials");
@@ -776,13 +796,13 @@ async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   }
   let unresolved = false;
   for (const row of held) {
-    if (!(await resolveHeldBuy(db, session, row))) unresolved = true;
+    if (!(await resolveHeldBuy(db, session, row, keySince))) unresolved = true;
   }
   return unresolved;
 }
 
 /** One held buy. True when it is resolved, false when it stays held. */
-async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow): Promise<boolean> {
+async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow, keySince: number | null): Promise<boolean> {
   const catchUpSlot = heldCatchUpSlot(db, row.id);
   const catchUp = catchUpSlot !== null;
   const clientOrderId = catchUp ? clientOrderIdFor("catchup", catchUpSlot) : clientOrderIdFor("scheduled", row.scheduled_for);
@@ -803,6 +823,13 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   if (found.orderId) {
     recordHeldAsPlaced(db, row, found.orderId, catchUp);
     console.log(`[autobuy-scheduler] held buy ${clientOrderId} found: order=${found.orderId}`);
+    return true;
+  }
+
+  // Not found with a key newer than the order. In doubt (the same second) too.
+  if (keySince === null || keySince >= row.created_at) {
+    closeNotKnown(db, row, catchUp);
+    console.warn(`[autobuy-scheduler] held buy ${clientOrderId} not found with the key connected since; closed as not known, not placed again`);
     return true;
   }
 
@@ -867,6 +894,22 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, row.id, null);
   caps.recordFailure(db);
   return true;
+}
+
+/**
+ * Close a held buy that can't be known any more. A scheduled slot advances. A
+ * catch-up KEEPS its claimed intervals, unlike settleHeld: released, they would be
+ * offered again, and the order that covered them may have bought.
+ */
+function closeNotKnown(db: Database.Database, row: HeldRow, catchUp: boolean): void {
+  db.prepare(`UPDATE autobuy_runs SET status = ?, updated_at = ? WHERE id = ?`).run(STATUS_NOT_KNOWN, nowSec(), row.id);
+  if (!catchUp) scheduleNext(db, readConfig(db));
+  clearAlerts(db, "unknown_closed");
+  raiseAlert(db, {
+    type: "AUTOBUY_BUY_NOT_KNOWN",
+    latestRunId: row.id,
+    context: { ordered_usd: heldOrderedUsd(row), sent_at: row.created_at },
+  });
 }
 
 /** The run that already carries this order, or null. */
@@ -1399,6 +1442,7 @@ async function placeCatchUp(
     };
   }
 
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) return { ok: false, code: "no_credentials", reason: "no_credentials" };
 
@@ -1461,7 +1505,7 @@ async function placeCatchUp(
     // it. It still counts as a failure (amendment A).
     const heldId = insertHeldRow(db, {
       slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
-      errorCode: null, currenciesChecked, currency,
+      errorCode: null, currenciesChecked, currency, keyReadAt,
     });
     const claimHeld = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
     for (const row of missed.slice(0, k)) claimHeld.run(heldId, nowSec(), row.id);

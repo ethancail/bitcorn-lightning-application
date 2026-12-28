@@ -48,6 +48,13 @@ export function openSession(db: Database.Database): OpenSessionResult {
   return activeProvider(db) === "kraken" ? kraken.openSession(db) : coinbase.openSession(db);
 }
 
+/** When the active provider's key was connected (epoch seconds), or null without one. */
+export function keyConnectedAt(db: Database.Database): number | null {
+  const table = activeProvider(db) === "kraken" ? "kraken_credentials" : "coinbase_credentials";
+  const row = db.prepare(`SELECT connected_at FROM ${table} WHERE id = 1`).get() as { connected_at: number } | undefined;
+  return row?.connected_at ?? null;
+}
+
 export async function getBalances(s: ExchangeSession): Promise<ExchangeResult<{ balances: Balances }>> {
   return s.provider === "kraken" ? kraken.getBalances(s) : coinbase.getBalances(s);
 }

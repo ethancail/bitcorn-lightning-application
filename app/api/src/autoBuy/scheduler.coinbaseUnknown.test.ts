@@ -201,18 +201,19 @@ describe("after a restart, or beside another process", () => {
   });
 });
 
+const missedIntervals = () => {
+  const add = db.prepare("INSERT INTO autobuy_runs (scheduled_for, status, created_at, updated_at, provider) VALUES (?, 'skipped_missed_interval', 1, 1, 'coinbase')");
+  for (const daysAgo of [60, 30]) add.run(T0 - daysAgo * 86400);
+  db.prepare("UPDATE autobuy_config SET next_run_at = ?").run(T0 + 86400);
+  vi.setSystemTime(T0 * 1000);
+};
+
 describe("Buy missed intervals, pressed twice at once", () => {
-  const missed = () => {
-    const add = db.prepare("INSERT INTO autobuy_runs (scheduled_for, status, created_at, updated_at, provider) VALUES (?, 'skipped_missed_interval', 1, 1, 'coinbase')");
-    for (const daysAgo of [60, 30]) add.run(T0 - daysAgo * 86400);
-    db.prepare("UPDATE autobuy_config SET next_run_at = ?").run(T0 + 86400);
-    vi.setSystemTime(T0 * 1000);
-  };
   const twice = () => Promise.all([1, 2].map(() => runCatchUp(db, { intervals: 2, usd: 200 })));
   const buys = () => runs().filter((r) => r.status !== "skipped_missed_interval");
 
   it("one order, one row", async () => {
-    missed();
+    missedIntervals();
     const results = await twice();
     expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
     expect(book).toHaveLength(1);
@@ -220,7 +221,7 @@ describe("Buy missed intervals, pressed twice at once", () => {
   });
 
   it("the answer lost: one held row, and the next tick records the one order", async () => {
-    missed();
+    missedIntervals();
     next = { taken: true, answer: "lost" };
     await twice();
     next = { taken: true, answer: "normal" };
@@ -231,13 +232,80 @@ describe("Buy missed intervals, pressed twice at once", () => {
   });
 
   it("stopped after the row was written and before the intervals were claimed: the same row again, not a second", async () => {
-    missed();
+    missedIntervals();
     await runCatchUp(db, { intervals: 2, usd: 200 });
     db.prepare("UPDATE autobuy_runs SET claimed_by_run_id = NULL").run();
     vi.setSystemTime((T0 + 120) * 1000);
     expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: true, order_id: "o-1" });
     expect(buys()).toHaveLength(1);
     expect(db.prepare("SELECT COUNT(*) AS n FROM autobuy_runs WHERE claimed_by_run_id IS NOT NULL").get()).toEqual({ n: 2 });
+  });
+});
+
+// Ethan, 2026-12-28: changing the key is never refused, and never buys twice.
+describe("the key is changed while a buy is held", () => {
+  const newKey = (sec: number) => db.prepare("UPDATE coinbase_credentials SET connected_at = ?").run(sec);
+  const heldThen = async (sec: number) => {
+    next = { taken: true, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    newKey(sec);
+  };
+
+  it("to another account, which doesn't have the order: not bought again; closed, the member told, and the next slot buys as usual", async () => {
+    await heldThen(T0 + 60);
+    book = []; // the new account's orders
+    await tickAt(T0 + TICK);
+    await tickAt(T0 + 2 * TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "buy_not_known", coinbase_order_id: null }]);
+    expect(activeAlerts()).toEqual([{ type: "AUTOBUY_BUY_NOT_KNOWN", code: null }]);
+
+    await tickAt(nextRunAt() + 1);
+    expect(posts()).toBe(2);
+    expect(runs()).toMatchObject([{ status: "buy_not_known" }, { coinbase_order_id: "o-1" }]);
+    expect(activeAlerts()).toContainEqual({ type: "AUTOBUY_BUY_NOT_KNOWN", code: null });
+  });
+
+  it("while the order was on its way: counts as changed after it", async () => {
+    vi.stubGlobal("fetch", ((real: typeof fetch) => async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") { vi.setSystemTime((T0 + 30) * 1000); newKey(T0 + 30); }
+      return real(url, init);
+    })(fetch));
+    await heldThen(T0 + 30);
+    book = [];
+    await tickAt(T0 + TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "buy_not_known" }]);
+  });
+
+  it("to a new key of the same account: the order is found and recorded", async () => {
+    await heldThen(T0 + 60);
+    await tickAt(T0 + TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+    expect(activeAlerts()).toEqual([]);
+  });
+
+  it("and the lookup fails: still held, nothing bought or closed", async () => {
+    await heldThen(T0 + 60);
+    listBroken = true;
+    await tickAt(T0 + TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+  });
+
+  it("a held catch-up keeps its missed intervals: they aren't offered again", async () => {
+    missedIntervals();
+    next = { taken: true, answer: "lost" };
+    await runCatchUp(db, { intervals: 2, usd: 200 });
+    next = { taken: true, answer: "normal" };
+    newKey(T0 + 60);
+    book = [];
+    await tickAt(T0 + TICK);
+    expect(runs().filter((r) => r.status === "buy_not_known")).toHaveLength(1);
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: false });
+    expect(posts()).toBe(1);
   });
 });
 

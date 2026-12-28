@@ -382,6 +382,31 @@ describe("F47: a rejected limit pauses Auto-Buy without stranding a held buy", (
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+describe("the key is changed while a buy is held (Ethan, 2026-12-28)", () => {
+  const heldThenNewKey = async () => {
+    addOrderMode = "fill_then_hang";
+    await tickAt(T0);
+    addOrderMode = "fill";
+    db.prepare("UPDATE kraken_credentials SET connected_at = ?").run(T0 + 60);
+  };
+
+  it("another account, without the order: not bought again, and the member is told to look at the old one", async () => {
+    await heldThenNewKey();
+    book = [];
+    await tickAt(T0 + 900);
+    expect(addOrderIds()).toEqual([SLOT_ID]);
+    expect(buys()).toMatchObject([{ status: "buy_not_known", coinbase_order_id: null }]);
+    expect(active("AUTOBUY_BUY_NOT_KNOWN")).toMatchObject([{ context: { provider: "kraken" } }]);
+  });
+
+  it("a new key of the same account: the order is found and recorded", async () => {
+    await heldThenNewKey();
+    await tickAt(T0 + 900);
+    expect(addOrderIds()).toEqual([SLOT_ID]);
+    expect(RECORDED).toContain(buys()[0].status);
+  });
+});
+
 describe("controls", () => {
   it("N1 the order never reached Kraken: the next tick re-places it under the SAME id at the original amount, once", async () => {
     addOrderMode = "hang";

@@ -26,6 +26,7 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_BUY_BELOW_MINIMUM: "Buy below minimum",
   AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL: "Withdrawal needs approval",
   AUTOBUY_LOW_FUNDS: "Low funds",
+  AUTOBUY_BUY_NOT_KNOWN: "Buy not known",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {

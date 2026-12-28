@@ -31,7 +31,10 @@ export type AlertType =
   /** A due buy placed for less than base × tier because the funds were short (powerlaw-dca R32, R38, R45). */
   | "AUTOBUY_PARTIAL_BUY"
   /** The sweep found no BTC withdrawal method on the account (Kraken): nothing sent, Auto-Buy paused. */
-  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE";
+  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
+  /** An unknown buy closed because the key changed and the new one can't find it. No success
+   *  clears it: only the member, who has to look at the old account, can. */
+  | "AUTOBUY_BUY_NOT_KNOWN";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -57,6 +60,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_CAP_HIT: "warning",
   AUTOBUY_PARTIAL_BUY: "warning",
   AUTOBUY_WITHDRAWALS_UNAVAILABLE: "critical",
+  AUTOBUY_BUY_NOT_KNOWN: "warning",
 };
 
 /**
@@ -125,7 +129,9 @@ export type SuccessKind =
    * partial is a "buy" for the clears R48 names, but only a full buy ends the
    * partial-buy alert, so it has its own kind.
    */
-  | "full_buy";
+  | "full_buy"
+  /** An unknown buy closed: "it checks on its next run" is no longer so. */
+  | "unknown_closed";
 
 // ───────────────────────────────────────────────────────────────────────
 // classifyCoinbaseError
@@ -228,6 +234,7 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   // clear (R48), and the fill poll calls it again, so listing it there would
   // resolve a partial's own alert the moment it was raised.
   full_buy: ["AUTOBUY_PARTIAL_BUY"],
+  unknown_closed: ["AUTOBUY_ORDER_FAILED"],
 };
 
 /**

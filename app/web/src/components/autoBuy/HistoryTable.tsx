@@ -130,6 +130,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
             <option value="scheduled">Scheduled</option>
             {/* kraken-unknown-outcome: a buy whose outcome is unknown, being looked up. */}
             <option value="buy_outcome_unknown">Checking</option>
+            <option value="buy_not_known">Not known</option>
             <option value="buy_placed">Buy placed</option>
             <option value="buy_filled">Filled</option>
             <option value="awaiting_withdraw_hold">Awaiting hold</option>
@@ -247,6 +248,7 @@ function StatusBadge({ status }: { status: string }) {
   const STYLES: Record<string, { label: string; cls: string }> = {
     scheduled:               { label: "NEXT",              cls: "badge-blue" },
     buy_outcome_unknown:     { label: "CHECKING",          cls: "badge-amber" },
+    buy_not_known:           { label: "NOT KNOWN",         cls: "badge-amber" },
     buy_placed:              { label: "PLACED",            cls: "badge-blue" },
     buy_filled:              { label: "FILLED",            cls: "badge-green" },
     awaiting_withdraw_hold:  { label: "AWAITING-WITHDRAW", cls: "badge-amber" },
