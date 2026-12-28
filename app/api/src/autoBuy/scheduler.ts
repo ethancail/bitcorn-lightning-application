@@ -527,7 +527,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
 
   // The same order twice, from two processes on one slot (an update's old
   // container still stopping): one row, or its bitcoin would be swept twice.
-  if (orderIsRecorded(db, session.provider, placed.orderId)) {
+  if (recordedRunId(db, session.provider, placed.orderId) !== null) {
     console.warn(`[autobuy-scheduler] order=${placed.orderId} is already recorded; no second row`);
     advanceIfStillAt(db, cfg.next_run_at);
     return;
@@ -794,7 +794,7 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
     console.warn(`[autobuy-scheduler] held buy ${clientOrderId}: lookup failed, still held: ${found.detail}`);
     return false;
   }
-  if (found.orderId && orderIsRecorded(db, session.provider, found.orderId)) {
+  if (found.orderId && recordedRunId(db, session.provider, found.orderId) !== null) {
     // Another process recorded it: this row must not count it a second time.
     db.prepare(`UPDATE autobuy_runs SET status = 'failed_buy', error_code = 'order_already_recorded', updated_at = ? WHERE id = ?`).run(nowSec(), row.id);
     if (!catchUp) advanceIfStillAt(db, row.scheduled_for);
@@ -869,9 +869,10 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   return true;
 }
 
-/** Does a run already carry this order? */
-function orderIsRecorded(db: Database.Database, provider: string, orderId: string): boolean {
-  return db.prepare(`SELECT 1 FROM autobuy_runs WHERE provider = ? AND coinbase_order_id = ? LIMIT 1`).get(provider, orderId) !== undefined;
+/** The run that already carries this order, or null. */
+function recordedRunId(db: Database.Database, provider: string, orderId: string): number | null {
+  const row = db.prepare(`SELECT id FROM autobuy_runs WHERE provider = ? AND coinbase_order_id = ? LIMIT 1`).get(provider, orderId) as { id: number } | undefined;
+  return row?.id ?? null;
 }
 
 /** Move the schedule past `slot`, unless whoever recorded the slot's order did. */
@@ -1310,6 +1311,23 @@ export async function runCatchUp(
   db: Database.Database,
   expected: { intervals: number; usd: number },
 ): Promise<CatchUpResult> {
+  // Two at once (a double click) would weigh the same intervals and ask for the
+  // same order. The second is refused as while any buy's outcome is open.
+  if (catchUpInFlight) return { ok: false, code: "buy_outcome_unknown", reason: "a_catch_up_is_running" };
+  catchUpInFlight = true;
+  try {
+    return await placeCatchUp(db, expected);
+  } finally {
+    catchUpInFlight = false;
+  }
+}
+
+let catchUpInFlight = false;
+
+async function placeCatchUp(
+  db: Database.Database,
+  expected: { intervals: number; usd: number },
+): Promise<CatchUpResult> {
   const gate = caps.canSchedule(db);
   if (!gate.ok) return { ok: false, code: "not_schedulable", reason: gate.reason };
   // A catch-up placed now would be a second order beside one whose outcome is
@@ -1465,8 +1483,10 @@ export async function runCatchUp(
   // ONE buy_placed row, entering the normal hold → sweep state machine exactly
   // as a scheduled buy does. scheduled_for is NOW, not a missed slot: this
   // order was placed now, and the missed slots keep their own rows.
+  // An order already in the history (the app stopped before it claimed the
+  // intervals) keeps its row; only the claim is made up for.
   const now = nowSec();
-  const info = db.prepare(
+  const runId = recordedRunId(db, session.provider, placed.orderId) ?? Number(db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
         status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
@@ -1476,8 +1496,7 @@ export async function runCatchUp(
     now, mult, cfg.base_unit_usd, total,
     placed.orderId, currenciesChecked, currency, now, now, session.provider,
     ...decisionValues(d),
-  );
-  const runId = Number(info.lastInsertRowid);
+  ).lastInsertRowid);
 
   // Claim exactly k rows, OLDEST FIRST. The remainder stays unclaimed and keeps
   // rendering in the block — partial-and-drop is the rejected alternative

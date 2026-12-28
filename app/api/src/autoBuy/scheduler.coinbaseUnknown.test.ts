@@ -27,7 +27,7 @@ vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: price.get }));
 vi.mock("./credentials", () => ({ decrypt: () => h.pem }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn() }));
 
-import { clientOrderIdFor, runTick } from "./scheduler";
+import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
 
 const MIGRATIONS = path.join(__dirname, "../db/migrations");
@@ -198,6 +198,46 @@ describe("after a restart, or beside another process", () => {
     await tickAt(T0);
     expect(runs().filter((r) => r.coinbase_order_id === "o-1")).toHaveLength(1);
     expect(nextRunAt()).toBe(T0 + 30 * 86400);
+  });
+});
+
+describe("Buy missed intervals, pressed twice at once", () => {
+  const missed = () => {
+    const add = db.prepare("INSERT INTO autobuy_runs (scheduled_for, status, created_at, updated_at, provider) VALUES (?, 'skipped_missed_interval', 1, 1, 'coinbase')");
+    for (const daysAgo of [60, 30]) add.run(T0 - daysAgo * 86400);
+    db.prepare("UPDATE autobuy_config SET next_run_at = ?").run(T0 + 86400);
+    vi.setSystemTime(T0 * 1000);
+  };
+  const twice = () => Promise.all([1, 2].map(() => runCatchUp(db, { intervals: 2, usd: 200 })));
+  const buys = () => runs().filter((r) => r.status !== "skipped_missed_interval");
+
+  it("one order, one row", async () => {
+    missed();
+    const results = await twice();
+    expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
+    expect(book).toHaveLength(1);
+    expect(buys()).toMatchObject([{ status: "buy_placed", coinbase_order_id: "o-1" }]);
+  });
+
+  it("the answer lost: one held row, and the next tick records the one order", async () => {
+    missed();
+    next = { taken: true, answer: "lost" };
+    await twice();
+    next = { taken: true, answer: "normal" };
+    expect(buys()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+    await tickAt(T0 + TICK);
+    expect(book).toHaveLength(1);
+    expect(buys()).toMatchObject([{ coinbase_order_id: "o-1", intended_buy_usd: 200 }]);
+  });
+
+  it("stopped after the row was written and before the intervals were claimed: the same row again, not a second", async () => {
+    missed();
+    await runCatchUp(db, { intervals: 2, usd: 200 });
+    db.prepare("UPDATE autobuy_runs SET claimed_by_run_id = NULL").run();
+    vi.setSystemTime((T0 + 120) * 1000);
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: true, order_id: "o-1" });
+    expect(buys()).toHaveLength(1);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM autobuy_runs WHERE claimed_by_run_id IS NOT NULL").get()).toEqual({ n: 2 });
   });
 });
 
