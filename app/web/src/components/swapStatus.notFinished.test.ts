@@ -6,7 +6,7 @@
 // "Not finished", matching its sentence. Display only.
 
 import { describe, it, expect } from "vitest";
-import { askingLoop, memberSwapBadge, statusBadge } from "./swapStatus";
+import { askingLoop, isOver, mayStartAnother, memberSwapBadge, statusBadge } from "./swapStatus";
 
 describe("memberSwapBadge", () => {
   it("failed + FAILURE_REASON_TEMPORARY → \"Not finished\", not \"Failed\"", () => {
@@ -24,6 +24,18 @@ describe("memberSwapBadge", () => {
     }
     expect(askingLoop(swap("FAILURE_REASON_OFFCHAIN"), 1)).toBe(false);
     expect(memberSwapBadge("failed", "outcome_unknown")).not.toEqual(statusBadge("failed"));
+  });
+
+  // Catches: a page that stops following a swap Loop still works on, and one that locks for good.
+  it("a swap Loop still works on is followed, and after a day unchanged another may start", () => {
+    const DAY = 86_400_000;
+    const at = (status: string, failure_reason: string | null, updated_at = 0) => ({ status, failure_reason, updated_at });
+    for (const s of [at("failed", "FAILURE_REASON_TEMPORARY"), at("failed", "FAILURE_REASON_INCORRECT_AMOUNT"), at("executing", null)]) {
+      expect(isOver(s)).toBe(false);
+      expect(mayStartAnother(s, DAY - 1)).toBe(false);
+      expect(mayStartAnother(s, DAY)).toBe(true);
+    }
+    for (const s of [at("failed", "FAILURE_REASON_OFFCHAIN"), at("completed", null)]) expect(isOver(s)).toBe(true);
   });
 
   it("any other failure stays \"Failed\"", () => {

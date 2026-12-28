@@ -1395,6 +1395,9 @@ export type SwapDetailResponse = {
    *  parts, from loopd's costs; null otherwise. The member route sends it;
    *  the admin route does not. */
   receipt?: SwapReceipt | null;
+  /** What a failed withdrawal lost of its prepay; 0 when it wasn't paid; null
+   *  or absent when that isn't known. */
+  lost_prepay_sat?: number | null;
 };
 
 export type SwapReceipt = {

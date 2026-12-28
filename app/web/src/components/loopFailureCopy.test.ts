@@ -55,6 +55,13 @@ describe("the money claims, as loopd's source supports them", () => {
     expect(s).not.toMatch(/nothing left/i);
   });
 
+  it("once LND has said whether the prepay was paid, the sentence says that instead", () => {
+    const s = (lost: number) => loopFailureSentence("FAILURE_REASON_TIMEOUT", "loop_out", false, lost);
+    expect(s(30_000)).toContain("The amount stayed in your connection, but the prepay of 30,000 sats is lost.");
+    expect(s(0)).toContain("The amount stayed in your connection. ");
+    expect(s(0)).not.toContain("prepay");
+  });
+
   it("Withdraw SWEEP_TIMEOUT is the one that may have lost the amount (loopout.go:623-629)", () => {
     expect(loopFailureSentence("FAILURE_REASON_SWEEP_TIMEOUT", "loop_out")).toContain(
       "The amount may have left your connection without reaching your wallet",
