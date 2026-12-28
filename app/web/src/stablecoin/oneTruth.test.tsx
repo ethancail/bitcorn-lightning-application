@@ -1,5 +1,5 @@
 // guards: money
-// catches: one payment told two ways on one page: "you paid" on the panel and "may have been sent, check before you pay it again" in the list, while the node is down; and "we still
+// catches: one payment told two ways on one page: "you paid" on the panel and "may have been sent, check before you pay it again", or nothing, in the list, while the node is down; and "we still
 // can't tell" about an earlier one that the wallet's window has just said went. And the other way round: "you paid" kept up once the node's whole list doesn't have the payment.
 
 import { act } from "react-dom/test-utils";
@@ -44,11 +44,16 @@ const inList = () => ({ doubts: page.maybe.map((p) => p.trade_ref), paid: page.o
 
 it("the panel and the list say the same of a payment: with the node down, after the wallet has told of an earlier one, and once the node's own list speaks against it", async () => {
   await act(async () => { page.start(pay(FIRST)); });
-  node.list = [row(FIRST)];
-  await readAgain();
   node.down = true;
   await says({ type: "sent", txHash: TX, userOpHash: TX }, pay(FIRST));
-  expect([page.trip!.state, inList()]).toEqual(["sent", { doubts: [], paid: [FIRST] }]);
+  expect([page.trip!.state, inList()]).toEqual(["sent", { doubts: [], paid: [FIRST] }]); // the node was never read since
+  node.down = false;
+  node.list = [row(FIRST)];
+  await readAgain();
+  expect(inList()).toEqual({ doubts: [], paid: [FIRST] }); // it wrote the payment down, and hasn't heard the end
+  node.down = true;
+  await readAgain();
+  expect(inList()).toEqual({ doubts: [], paid: [FIRST] });
   // Up again: it hears so, lists it as sent, and finds later that no block has it.
   node.down = false;
   node.list = [row(FIRST, "sent")];

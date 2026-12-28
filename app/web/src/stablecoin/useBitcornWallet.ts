@@ -160,6 +160,7 @@ function connect(url: string) {
     now, counted, look,
     searchOf: (tradeRef: string): Search => search.get(tradeRef) ?? "looking",
     isTelling: (tradeRef: string) => telling.has(tradeRef),
+    noteOf: (tradeRef: string) => notes.get(tradeRef) ?? null,
     getState: () => state,
     subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
     clearTrip: () => { trips.clear(); show(null); },
@@ -287,10 +288,17 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   const settledTx = new Map((rows ?? []).filter((r) => r.direction === "sent").map((r) => [r.trade_ref, r.tx_hash as Hex]));
   for (const ref of settledTx.keys()) it?.counted.add(ref);
   const nodeSays = (list ?? []).filter((p) => !settledTx.has(p.trade_ref));
-  const asked = nodeSays.map(asHeard);
+  // The panel says that it went, and the node has never been read since it was asked for, or was down by then: it is in the list all the same.
+  const only = shown?.state === "sent" && shown.ask.type === "pay" && shown.txHash && !it?.counted.has(shown.ask.tradeRef) && !nodeSays.some((p) => p.trade_ref === (shown.ask as PayAsk).tradeRef)
+    ? { ask: shown.ask, tx_hash: shown.txHash } : null;
+  const asked: AskedPayment[] = [
+    ...(only ? [{ trade_ref: only.ask.tradeRef, wallet_address: only.ask.address.toLowerCase() as Hex, recipient_address: only.ask.recipient.toLowerCase() as Hex, amount_units_raw: only.ask.amount, note: it!.noteOf(only.ask.tradeRef),
+      asked_at: here.of(only.ask.tradeRef)?.last ?? Date.now(), state: "sent" as const, tx_hash: only.tx_hash }] : []),
+    ...nodeSays.map(asHeard),
+  ];
   const read = list !== null && rows !== null;
   /** What the node lists, but for what it is just being told the end of. */
-  const listed = (tradeRef: string) => (asked.some((p) => p.trade_ref === tradeRef) ? !it?.isTelling(tradeRef) : read ? false : null);
+  const listed = (tradeRef: string) => (nodeSays.some((p) => p.trade_ref === tradeRef) ? !it?.isTelling(tradeRef) : read ? false : null);
   if (it) Object.assign(it.now, { linked: address, router: (contractState?.settlement_router_address as Hex | undefined) ?? null, onLinked, refresh, listed } satisfies Now);
   // Every 15 s, and whenever the wallet has said something.
   useEffect(() => {
