@@ -439,6 +439,47 @@ Why: a web page on any site could otherwise make your browser send a `text/plain
 
 ---
 
+## Counting a payment by hand
+
+**Applies from:** the first release with migration 096. **Where:** the treasury's Umbrel, in an SSH shell.
+
+The treasury alert **"Membership payment not counted"** means bitcoin arrived at a member's address, but less than the price. The member got no time for it and hasn't been told. A payment at the old price counts by itself for 48 hours after a raise, so what is left is a late one, a wrong amount, or one from before this version.
+
+**1. See what is waiting.** This changes nothing.
+
+```bash
+C="sudo docker exec bitcorn-lightning-node_api_1 node dist/cli/count-payment.js"
+$C
+```
+
+Each payment has a number, `<txid>:<vout>`, then the amount, the member and the date.
+
+**2. Look at one.** Check the name and the amount: a counted payment can't be taken back. This changes nothing either, and says how many days the amount buys at today's price.
+
+```bash
+$C <txid>:<vout>
+```
+
+**3. Decide.** Count it, with the number of days you want to give (1 to 366):
+
+```bash
+$C <txid>:<vout> --days 30
+```
+
+The days run from when the payment confirmed, or from the end of what the member has already paid for. It answers with the new date. If that date has passed too, the member is still lapsed.
+
+Or leave it uncounted, if you settled it another way:
+
+```bash
+$C <txid>:<vout> --leave
+```
+
+Either way the alert ends. A payment you left can still be counted later. Running a command twice, or while the treasury is scanning, does no harm: a payment counts once.
+
+**Then tell the member.** Nothing in the app does.
+
+---
+
 ## Sync Timing Lines in the API Log
 
 **Applies from:** v1.18.8 onward.

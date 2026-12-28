@@ -314,7 +314,7 @@ Computed on read — nothing is persisted. Each entry is
 
 `heading` is the plain-language title the Dashboard prints (e.g. "Daily loss limit
 reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
-`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`,
+`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`, `subscription/setAside.ts`,
 `lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts` — and the Dashboard falls back to
 "Treasury alert" without it; it never derives a heading from `type`.
 
@@ -324,6 +324,7 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
+`SUBSCRIPTION_PAYMENT_SET_ASIDE` ·
 `LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED`
 
 **`SAFE_COPY_OLD`** ("No recent safe copy of the member records") — `warning` when the
@@ -362,7 +363,14 @@ first scan after an API start, and silent until the subscription first-run gate 
 acknowledged (member nodes never are). The wait is in confirmations, so a restart
 does not reset it. recredit-check, spec §4.4 (G3).
 
-The last two are emitted when the on-chain reserve check cannot complete. Before they
+**`SUBSCRIPTION_PAYMENT_SET_ASIDE`** ("Membership payment not counted") — `warning` while a
+confirmed payment at a member's address stands set aside because it is below every price that
+counts for it (`docs/DATABASE.md`, `subscription_price_change`). It gave no membership time.
+`data.payments[]`: `{ outpoint, member, amount_sats, confirmed_at, price_sats }`. Read from the
+database, so a restart keeps it. It ends when the operator counts the payment or leaves it:
+operator-runbook.md § Counting a payment by hand. That is a command, not a route.
+
+`LND_FAULT` and `ONCHAIN_RESERVE_CHECK_SKIPPED` are emitted when the on-chain reserve check cannot complete. Before they
 existed, an LND fault made `ONCHAIN_RESERVE_BREACHED` / `_NEAR` silently vanish,
 leaving this array **byte-identical to a comfortably-funded treasury** — a capital
 guardrail that read healthy because it was silent, not because it passed.

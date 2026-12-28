@@ -40,9 +40,10 @@ import { db } from "../db";
 import { ENV } from "../config/env";
 import { getLndInfo, getLndUtxos } from "../lightning/lnd";
 import { isFirstRunAcknowledged } from "./firstRunGate";
-import { getSubscriptionPolicy } from "./policy";
+import { getPolicyAndPrices, type SubscriptionPolicy } from "./policy";
 import { allocateSubscriptionForMember } from "./addressAllocator";
-import { attributePayment, computeNewPaidThrough } from "./paymentMath";
+import { creditOnchainPayment } from "./creditPayment";
+import { attributePayment, pricesForPayment, type PriceChange } from "./paymentMath";
 import { fetchBtcUsdSpotCents, satsToUsdCents } from "./btcUsdSpot";
 import { isInSubscriptionScope } from "./lanePurpose";
 import { recomputeAllTiers, type RecomputeSummary } from "./tierDispatch";
@@ -89,7 +90,8 @@ const zeroSummary = (): Omit<ScanSummary, "skipped_reason"> => ({
  * ⚠ IN-FLIGHT GUARD. The 15 s tick can outlast its period (callDeadline.ts
  * header), so a tick that finds the previous scan still running is skipped.
  * Within a scan, every confirmation-time lookup completes before any write,
- * and each member's paid_through is read and written with no await between.
+ * and each member's paid_through is read and written in one locked transaction
+ * (creditPayment.ts), because the operator's command writes it from another process.
  */
 let scanInFlight = false;
 
@@ -195,7 +197,7 @@ async function runScan(): Promise<ScanSummary> {
 
   // Step 4: the candidates — confirmed, at a deposit address, in neither
   // table. getUtxos order is never relied on.
-  const policy = getSubscriptionPolicy();
+  const { policy, prices } = getPolicyAndPrices();
   const deposits = utxos.filter(
     (u) => (u.confirmation_count ?? 0) >= 1 && addressToMember.has(u.address),
   );
@@ -267,7 +269,7 @@ async function runScan(): Promise<ScanSummary> {
     for (let i = 0; i < ordered.length; i++) {
       const { u, timeMs } = ordered[i];
       try {
-        const result = await processConfirmedUtxo(u, memberPubkey, policy, timeMs, summary);
+        const result = await processConfirmedUtxo(u, memberPubkey, policy, prices, timeMs, summary);
         if (result === "credited") summary.credits_written++;
         else if (result === "pending") summary.pending_attribution_written++;
       } catch (err: any) {
@@ -308,7 +310,7 @@ async function runScan(): Promise<ScanSummary> {
 
   // Step 5: recompute current_tier for every subscription row per §5, for the
   // members whose time ran out: a credit already moved its member's tier
-  // (writeCredit). Cheap (single SELECT + per-row UPDATE-on-change).
+  // (creditPayment.ts). Cheap (single SELECT + per-row UPDATE-on-change).
   try {
     const tiers = recomputeAllTiers(policy);
     noteTransitions(summary, tiers);
@@ -400,7 +402,7 @@ function alreadyRecorded(txid: string, vout: number): boolean {
 
 /**
  * Writes one output's ledger row (or pending row) and advances paid_through and
- * the tier with it.
+ * the tier with it (creditPayment.ts).
  *
  * `confirmedAtMs` is the output's confirmation time (T_conf). It is the time
  * basis of the credit (computeNewPaidThrough's creditTimeMs) and is stored in
@@ -412,19 +414,20 @@ function alreadyRecorded(txid: string, vout: number): boolean {
 async function processConfirmedUtxo(
   utxo: { transaction_id: string; transaction_vout: number; tokens: number },
   memberPubkey: string,
-  policy: ReturnType<typeof getSubscriptionPolicy>,
+  policy: SubscriptionPolicy,
+  prices: readonly PriceChange[],
   confirmedAtMs: number,
   summary: ScanSummary,
 ): Promise<"credited" | "pending"> {
-  const outcome = attributePayment(utxo.tokens, policy);
+  const outcome = attributePayment(utxo.tokens, policy, pricesForPayment(confirmedAtMs, policy.price_sats, prices));
   const detectedAt = Date.now();
 
   if (outcome.kind === "pending_attribution") {
     db.prepare(
       `INSERT INTO subscription_pending_attribution (
           txid, vout, amount_sats, member_pubkey,
-          received_at, confirmed_at, reason
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          received_at, confirmed_at, reason, price_sats
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       utxo.transaction_id,
       utxo.transaction_vout,
@@ -433,6 +436,7 @@ async function processConfirmedUtxo(
       detectedAt,
       confirmedAtMs,
       outcome.reason,
+      policy.price_sats,
     );
     return "pending";
   }
@@ -449,67 +453,19 @@ async function processConfirmedUtxo(
     );
   }
 
-  // ⚠ NO AWAIT BETWEEN HERE AND writeCredit() BELOW. The paid_through read,
-  // the computation and the write must be one synchronous run, so nothing
-  // can interleave a credit for the same member between them.
-  const member = db
-    .prepare(
-      "SELECT paid_through FROM subscription WHERE member_pubkey = ?",
-    )
-    .get(memberPubkey) as { paid_through: number } | undefined;
-  if (!member) {
-    throw new Error(
-      `Member row vanished mid-scan: ${memberPubkey}`,
-    );
-  }
-
-  const newPaidThrough = computeNewPaidThrough(
-    member.paid_through,
-    outcome.period_extension_days,
-    confirmedAtMs,
+  const { tiers } = creditOnchainPayment(
+    {
+      member_pubkey: memberPubkey,
+      txid: utxo.transaction_id,
+      vout: utxo.transaction_vout,
+      amount_sats: utxo.tokens,
+      amount_usd_cents: usdCentsOfPayment,
+      detected_at_ms: detectedAt,
+      confirmed_at_ms: confirmedAtMs,
+      days: outcome.period_extension_days,
+    },
+    policy,
   );
-
-  const writeCredit = db.transaction(() => {
-    db.prepare(
-      `INSERT INTO subscription_payment (
-          member_pubkey, txid, vout, amount_sats,
-          amount_usd_cents_at_receipt,
-          received_at, confirmed_at,
-          period_extension_days, kind
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'onchain')`,
-    ).run(
-      memberPubkey,
-      utxo.transaction_id,
-      utxo.transaction_vout,
-      utxo.tokens,
-      usdCentsOfPayment,
-      detectedAt,
-      confirmedAtMs,
-      outcome.period_extension_days,
-    );
-    // last_payment_at keeps the later of the stored value and this T_conf, so
-    // the rescan residual (spec §5 (1)) cannot move it backwards; the txid
-    // moves only with it, so the pair stays coherent. SQLite evaluates every
-    // SET expression against the row as it was before this UPDATE.
-    db.prepare(
-      `UPDATE subscription
-       SET last_payment_txid = CASE WHEN last_payment_at IS NULL OR last_payment_at <= ? THEN ? ELSE last_payment_txid END,
-           last_payment_at   = CASE WHEN last_payment_at IS NULL OR last_payment_at <= ? THEN ? ELSE last_payment_at END,
-           paid_through = ?
-       WHERE member_pubkey = ?`,
-    ).run(
-      confirmedAtMs,
-      utxo.transaction_id,
-      confirmedAtMs,
-      confirmedAtMs,
-      newPaidThrough,
-      memberPubkey,
-    );
-    // ⚠ In the same transaction: the scan awaits between credits, and a
-    // member's auto-pay that reads the new date beside the old, lapsed tier
-    // takes its own payment as credited and pays again.
-    return recomputeAllTiers(policy);
-  });
-  noteTransitions(summary, writeCredit());
+  noteTransitions(summary, tiers);
   return "credited";
 }
