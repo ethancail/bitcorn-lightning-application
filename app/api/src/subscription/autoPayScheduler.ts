@@ -53,6 +53,7 @@ import {
   resolveStaleSucceeded,
   type AutoPayAlertView,
 } from "./autoPayAlertStore";
+import { releaseOldRefusedMarkers } from "./oldRefusedMarkers";
 import { clearMarkersOnCredit, listActiveMarkers } from "./sendMarker";
 
 // AUTOPAY_SUCCEEDED auto-resolves after this window (Gate-1 rec C: 24h or next
@@ -169,6 +170,7 @@ export async function runOnce(): Promise<void> {
     // trigger decides (spec §3.6, §4.3): clear send markers the status shows
     // credited, then resolve each guard alert whose cause no longer holds.
     clearMarkersOnCredit(db, memberPubkey, parseCreditState(status), nowSec());
+    releaseOldRefusedMarkers(db, memberPubkey, nowSec());
     resolveClearedCauseAlerts(
       db,
       memberPubkey,

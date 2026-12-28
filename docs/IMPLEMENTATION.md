@@ -37,6 +37,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/subscription/confirmationTime.ts` | recredit-check: a deposit output's confirmation time (confirming block's header nTime) via tip → windowed `getChainTransactions` → header by hash (`getBlock` fallback), cached by hash; the detector credits from it, never the wall clock |
 | `src/subscription/creditWaitAlert.ts` | recredit-check: the detector's uncredited-output snapshot and the pure `SUBSCRIPTION_PAYMENT_UNCREDITED` producer `getTreasuryAlerts()` calls |
 | `src/subscription/pendingPayment.ts` | Drive-mode R45: `GET /api/subscription/pay-from-node/pending` — the newest active pay-from-node send marker (migration 073) or null; reads this node's database only, never fetches the treasury, never clears a marker |
+| `src/subscription/oldRefusedMarkers.ts` | Releases a "payment sent" marker that 1.18.35 to 1.18.54 kept although LND had refused the send, from LND's exact answer in the active auto-pay alert; each auto-pay tick |
 | `src/api/treasury.ts` | Aggregate treasury metrics |
 | `src/api/treasury-liquidity-health.ts` | Per-channel liquidity assessment |
 | `src/api/treasury-channel-metrics.ts` | Per-channel profitability and payback |
