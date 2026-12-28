@@ -45,7 +45,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
   names: Names;
   /** All of them but the one this is about, the newest first. */
   doubts?: Doubt[];
-  /** Another wallet has paid this very bill. */
+  /** Another wallet has paid this very bill, or has sent it. */
   paidByAnother?: Elsewhere;
 }) {
   const { ask, state } = trip;
@@ -70,8 +70,8 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
           <div className="alert-in amber" data-paid-by-another>
             <i aria-hidden>⚠</i>
             <div>
-              <strong>You paid {dollars(paidByAnother.units)} to the same address with {paidByAnother.by === "bitcorn" ? "the BitCorn wallet you had linked before" : "MetaMask"}, and it went.</strong>
-              With BitCorn's fee, that can be this same bill. If it is, don't pay it again.
+              <strong>{paidByAnother.told ? "Your node was told that you" : "You"} {paidByAnother.state === "went" ? "paid" : "sent"} {dollars(paidByAnother.units)} to the same address with {paidByAnother.by === "bitcorn" ? "the BitCorn wallet you had linked before" : "MetaMask"}{paidByAnother.state === "went" ? ", and it went." : ". It isn't confirmed yet."}</strong>{" "}
+              With BitCorn's fee, that can be this same bill. If it is, don't pay it again{paidByAnother.state === "went" ? "" : " unless you know that it failed or was cancelled"}.
             </div>
           </div>
         )}

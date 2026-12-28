@@ -176,7 +176,8 @@ function byAnother(p: Elsewhere, on: On): string {
   const wallet = p.wallet === null ? "" : ` (${shortAddress(on === "bitcorn" ? withCapitals(p.wallet) : p.wallet)})`;
   const which = p.by === "bitcorn" ? (on === "bitcorn" ? `the BitCorn wallet you had linked before${wallet}` : "your BitCorn wallet") : on === "bitcorn" ? `MetaMask${wallet}` : `the wallet you had linked before${wallet}`;
   const when = [p.at === null ? "" : new Date(p.at).toLocaleString(), p.moved ? "" : p.note ? `note “${p.note}”` : p.at === null ? "" : "no note"].filter(Boolean).join(", ");
-  const did = p.moved ? (p.state === "went" ? `You moved ${amount} to ${to}, out of ${which}` : `You asked ${which} to move ${amount} to ${to}`) : p.state === "went" ? `You paid ${amount} to ${to}, from ${which}` : `You asked ${which} to pay ${amount} to ${to}`;
+  // Your node was only told of it: that isn't the member's own knowledge, nor the network's.
+  const did = p.state === "sent" ? `${p.told ? "Your node was told that you" : "You"} sent ${amount} to ${to}, from ${which}` : p.moved ? (p.state === "went" ? `You moved ${amount} to ${to}, out of ${which}` : `You asked ${which} to move ${amount} to ${to}`) : p.state === "went" ? `You paid ${amount} to ${to}, from ${which}` : `You asked ${which} to pay ${amount} to ${to}`;
   return `${did}${when && ` (${when})`}`;
 }
 
@@ -193,22 +194,22 @@ export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHol
   onSaidAnother: () => void;
 }) {
   const [asking, setAsking] = useState(false);
-  const went = payment.state === "went";
+  const { state } = payment;
   return (
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
-      {byAnother(payment, on)}, and it {!went ? "may have gone" : payment.sure ? "went" : "went, by what your node was told"}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
-      {went ? `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again.` : "Settle that one first: it is at the top of your payments."}
+      {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
+      {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
         <div className="acts">
-          {!went && <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>}
+          {state === "maybe" && <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>}
           <button type="button" className="btn btn-outline" onClick={() => setAsking(true)}>This is another payment</button>
         </div>
       )}
       {asking && (
         <AnotherPayment goesNow={!othersHold && on !== "bitcorn"} onYes={onSaidAnother} onNo={() => setAsking(false)}>
-          {went ? "If it is for the same thing, you pay twice." : "If it is for the same thing, you could pay twice."}
+          {state === "went" ? "If it is for the same thing, you pay twice." : "If it is for the same thing, you could pay twice."}
         </AnotherPayment>
       )}
     </Warning>

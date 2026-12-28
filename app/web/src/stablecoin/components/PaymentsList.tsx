@@ -157,9 +157,10 @@ export default function PaymentsList({
           {others.map((p) => (
             <li key={p.key} data-elsewhere={p.key}>
               <div>
-                <div className="t">{names ? "Paid" : "Sent to"} <Who address={p.recipient} names={names} /></div>
+                <div className="t">{names && p.state === "went" ? "Paid" : "Sent to"} <Who address={p.recipient} names={names} /></div>
                 <div className="s">
                   {p.at !== null && <span>{dayOf(p.at)}</span>}
+                  {p.state === "sent" && <span>Not confirmed yet</span>}
                   <span>{p.by === "other" && names ? "With MetaMask" : `From the ${p.by === "bitcorn" ? "BitCorn " : ""}wallet you had linked before`} <span className="ident">{shortAddress(names ? withCapitals(p.wallet!) : p.wallet!)}</span></span>
                   {p.txHash && <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, p.txHash)}>BaseScan</ScanLink>}
                 </div>
