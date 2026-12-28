@@ -310,7 +310,7 @@ export async function handleAskedPayments(_req: IncomingMessage, res: ServerResp
     answer(res, 200, { payments, went: wentElsewhere() } satisfies AskedPaymentsResponse);
 }
 
-/** Payments that went from a wallet of this member's that isn't the linked one: those the indexer has, whatever was said of them, and those the wallet said went and that aren't doubted (`OPEN` ones are in the other list). */
+/** Payments on this node's network that went from a wallet of this member's that isn't the linked one: those the indexer has, whatever was said of them, and those the wallet said went and that aren't doubted (`OPEN` ones are in the other list). */
 function wentElsewhere(): WentPayment[] {
     const at = { chain: ENV.baseChainId, wallet: linkedWallet() ?? "", since: Date.now() - TOLD_FOR_MS, wholeTo: known.at };
     return db.prepare(
@@ -318,6 +318,7 @@ function wentElsewhere(): WentPayment[] {
                 CASE WHEN p.state IS NULL OR p.state = 'noted' THEN 'other' ELSE 'bitcorn' END AS by, 1 AS indexed, e.block_number AS place
          FROM base_settlement_event e LEFT JOIN stablecoin_payment p ON p.trade_ref = e.trade_ref AND p.wallet_address = e.sender_address AND p.chain_id = @chain
          WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND MAX(COALESCE(p.asked_at, 0), e.discovered_at) > @since
+             AND (e.chain_id IS NULL OR e.chain_id = @chain)
          UNION ALL
          SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, NULL, p.tx_hash, 'bitcorn', 0, -1
          FROM stablecoin_payment p
