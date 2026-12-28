@@ -110,7 +110,7 @@ curl -sS https://wallet.bitcornlightning.com/operator/wallets -H "Authorization:
 ```
 
 It moves no money, and the wallet stays its owner's. **What it does change:** for a wallet taken off, BitCorn pays nothing without a ticket any more. So its owner gets back in, or sends out, only with a ticket of a member's node, or with the 12 words and other software. **Take off only one that the
-member says isn't theirs, or is empty.** One made in the last 24 hours keeps its place until they are over.
+member says isn't theirs, or one that is empty and isn't the one linked to their node.** The list doesn't show which one that is, so ask the member: their page shows it under Manage. An empty wallet can be the one they use every day. One made in the last 24 hours keeps its place until they are over.
 
 The app must:
 
