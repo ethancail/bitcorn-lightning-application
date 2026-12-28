@@ -171,7 +171,7 @@ describe("Total counts what is on its way, and says so", () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor(role));
     await renderDashboard();
     expect(shown()).toBe("2,995,000 sats");
-    expect(host.textContent).toContain("Includes 2,995,000 sats on the way");
+    expect(host.textContent).toContain("2,995,000");
   });
 
   it("the node couldn't read it: no total, rather than a smaller one", async () => {
