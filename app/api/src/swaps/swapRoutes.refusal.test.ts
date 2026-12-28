@@ -39,6 +39,7 @@ vi.mock("./treasuryLoopOutGuards", () => ({
   checkTreasuryLoopOutGuards: vi.fn(async () => ({ ok: true, channelIds: ["1x1x1"] })),
 }));
 vi.mock("./loopProvider", () => ({ isLoopAvailable: vi.fn() }));
+vi.mock("./running", () => ({ assertNoneRunning: vi.fn() }));
 vi.mock("../api/read", () => ({ getNodeInfo: stubs.getNodeInfo }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
 vi.mock("../utils/role", () => ({ assertTreasury: vi.fn() }));
