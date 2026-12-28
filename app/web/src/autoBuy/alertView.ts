@@ -215,6 +215,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         };
       }
       const amt = btc != null ? `${btc} BTC` : "BTC";
+      if (ctxStr(ctx, "error_code") === "withdraw_outcome_unknown") {
+        // The BTC may already be on its way, so never "it wasn't sent".
+        return {
+          title: "Withdrawal outcome unknown",
+          message:
+            `Coinbase didn't confirm whether ${amt} was sent to your node, and Auto-Buy won't send it again. ` +
+            `Check your Bitcoin transactions in Coinbase. If it's listed, it's on its way. ` +
+            `If not, the bitcoin is still at Coinbase; send it to your node's address yourself.`,
+          icon,
+        };
+      }
       return {
         title: "Sweep failed — BTC held on Coinbase",
         message:
