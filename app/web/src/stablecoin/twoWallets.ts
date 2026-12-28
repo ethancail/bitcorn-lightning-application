@@ -71,7 +71,7 @@ export interface Elsewhere {
 }
 export interface Known { asked: readonly AskedPayment[]; went: readonly WentPayment[]; moves: readonly Move[]; /** This browser's own of MetaMask's, by whichever account. */ pending?: readonly PendingEntry[] }
 
-/** Everything known of the other wallets' payments, those that went first. `paying`: the wallet about to pay. */
+/** Everything known of the other wallets' payments, the surest and the latest first. `paying`: the wallet about to pay. */
 export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: string, now = Date.now()): Elsewhere[] {
   const me = paying.toLowerCase();
   const all: Elsewhere[] = [
@@ -82,15 +82,24 @@ export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: s
     ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.indexed && (w.tx_hash === p.tx_hash || w.trade_ref === p.trade_ref)))
       .map((p): Elsewhere => ({ key: p.trade_ref ?? p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "sent", by: "other", wallet: p.wallet ?? null, at: p.submitted_at, note: null, txHash: p.tx_hash })),
   ];
-  return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => Number(a.state === "maybe") - Number(b.state === "maybe") || (b.at ?? 0) - (a.at ?? 0));
+  return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => SURE.indexOf(a.state) - SURE.indexOf(b.state) || (lastAt(b) ?? 0) - (lastAt(a) ?? 0));
 }
+/** The surest first: with several for one bill, the first is the one told of. */
+const SURE: Elsewhere["state"][] = ["went", "sent", "maybe"];
+const DAY = 86_400_000;
+/** When the node read it, where that says more than when it was first asked for: a payment tried again keeps the time of its first try. */
+export const readLater = (p: Elsewhere): number | null => (p.seenAt && (p.at === null || p.seenAt - p.at > DAY) ? p.seenAt : null);
+export const lastAt = (p: Elsewhere): number | null => readLater(p) ?? p.at;
 
 /** On MetaMask's form one that doesn't say which account sent it counts as the linked one's own, which is in the list there. */
 export const fromKnownWallets = (pending: readonly PendingEntry[]): PendingEntry[] => pending.filter((p) => p.wallet);
 
-/** Another wallet paid this bill, or may have. */
-export interface ElsewhereHold { kind: "elsewhere"; on: Elsewhere }
+/**
+ * Another wallet paid this bill, or may have. All of them at once, the surest first, never none: one question about each would be tapped away
+ * without a look, and any device on the member's network can make up a hundred. The answer counts for these, so a new one asks again.
+ */
+export interface ElsewhereHold { kind: "elsewhere"; on: Elsewhere[] }
 export function heldElsewhere(all: readonly Elsewhere[], bill: Bill, others: ReadonlySet<string>): ElsewhereHold | null {
-  const on = all.find((p) => !others.has(p.key) && sameBill(p, bill));
-  return on ? { kind: "elsewhere", on } : null;
+  const on = all.filter((p) => !others.has(p.key) && sameBill(p, bill));
+  return on.length > 0 ? { kind: "elsewhere", on } : null;
 }

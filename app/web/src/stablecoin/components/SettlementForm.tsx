@@ -174,11 +174,12 @@ export default function SettlementForm({
     send();
   }
 
-  /** `other`: a payment by another wallet that the member has just said is for something else. */
-  function send(other?: string) {
-    if (other) setOthers((was) => new Set([...was, other]));
+  /** `these`: payments by other wallets that the member has just said are for something else. */
+  function send(these: readonly string[] = []) {
+    const now = new Set([...others, ...these]);
+    setOthers(now);
     setAnswered(null);
-    void settle.submit({ recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee, others: other ? new Set([...others, other]) : others });
+    void settle.submit({ recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee, others: now });
   }
 
   // Payments that may have gone, and what stands in the way of this one.
@@ -229,8 +230,8 @@ export default function SettlementForm({
       )}
       {byAnother && typed && (
         <PaidElsewhere
-          key={byAnother.key} payment={byAnother} justRefused onLook={onClose} onSaidAnother={() => send(byAnother.key)}
-          othersHold={heldElsewhere(known, { recipient, units: typed.amountUnits }, new Set([...others, byAnother.key])) !== null}
+          key={byAnother.map((p) => p.key).join()} payments={byAnother} justRefused onLook={onClose} onSaidAnother={() => send(byAnother.map((p) => p.key))}
+          othersHold={heldElsewhere(known, { recipient, units: typed.amountUnits }, new Set([...others, ...byAnother.map((p) => p.key)])) !== null}
         />
       )}
       {earlierTry && !heldForNone && !byAnother && (

@@ -250,7 +250,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
   /** What the member has said is for something else, since this was opened and for this bill alone: on this form a note is rare, so nothing would tell the next bill from this one. */
   const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => { setAnswered(null); setOthers(new Set()); }, [amount, note]);
-  const isAnother = (key: string) => { setAnswered(null); setOthers((was) => new Set([...was, key])); };
+  const isAnother = (...these: string[]) => { setAnswered(null); setOthers((was) => new Set([...was, ...these])); };
   const thisBill = { recipient: to, units: units ?? 0n };
   const isBill = !out && units !== null && units > 0n;
   const byMetaMask = isBill ? heldByMetaMask(tries, thisBill, others) : [];
@@ -374,7 +374,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
         </div>
       ))}
       {answered && <Problem>{answered}</Problem>}
-      {byAnother && <PaidElsewhere key={byAnother.key} on="bitcorn" payment={byAnother} justRefused={false} othersHold={false} onLook={onClose} onSaidAnother={() => isAnother(byAnother.key)} />}
+      {byAnother && <PaidElsewhere key={byAnother.map((p) => p.key).join()} on="bitcorn" payments={byAnother} justRefused={false} othersHold={false} onLook={onClose} onSaidAnother={() => isAnother(...byAnother.map((p) => p.key))} />}
       {held && (
         <EarlierTry
           key={`${held.id} ${answered}`} on="bitcorn" tried={held} hold={{ kind: "other_wallet", on: held }} linkedWallet={walletAddress} walletName="MetaMask"

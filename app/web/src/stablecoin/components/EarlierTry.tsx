@@ -10,8 +10,9 @@
 import { useState, type ReactNode } from "react";
 import { shortAddress, withCapitals } from "../address";
 import { basescanTxUrl, dollars, formatUsdcGrouped } from "../contract";
-import type { Elsewhere } from "../twoWallets";
+import { lastAt, readLater, type Elsewhere } from "../twoWallets";
 import { canSayNo, isLive, noCountsFrom, type Hold, type UnclearTry } from "../unclearTries";
+import { dayOf } from "../useBlockTimes";
 import { DEFAULT_CHAIN } from "../wagmi";
 
 /** On the BitCorn wallet's page amounts are in dollars, and its payments aren't MetaMask's. */
@@ -175,15 +176,17 @@ function byAnother(p: Elsewhere, on: On): string {
   // On the BitCorn wallet's page another BitCorn wallet is meant, and on MetaMask's another MetaMask account.
   const wallet = p.wallet === null ? "" : ` (${shortAddress(on === "bitcorn" ? withCapitals(p.wallet) : p.wallet)})`;
   const which = p.by === "bitcorn" ? (on === "bitcorn" ? `the BitCorn wallet you had linked before${wallet}` : "your BitCorn wallet") : on === "bitcorn" ? `MetaMask${wallet}` : `the wallet you had linked before${wallet}`;
-  const when = [p.at === null ? "" : new Date(p.at).toLocaleString(), p.moved ? "" : p.note ? `note “${p.note}”` : p.at === null ? "" : "no note"].filter(Boolean).join(", ");
+  const read = readLater(p);
+  const when = [p.at === null ? "" : new Date(p.at).toLocaleString(), read === null ? "" : `on the network by ${new Date(read).toLocaleString()}`, p.moved ? "" : p.note ? `note “${p.note}”` : p.at === null ? "" : "no note"].filter(Boolean).join(", ");
   // Your node was only told of it: that isn't the member's own knowledge, nor the network's.
   const did = p.state === "sent" ? `${p.told ? "Your node was told that you" : "You"} sent ${amount} to ${to}, from ${which}` : p.moved ? (p.state === "went" ? `You moved ${amount} to ${to}, out of ${which}` : `You asked ${which} to move ${amount} to ${to}`) : p.state === "went" ? `You paid ${amount} to ${to}, from ${which}` : `You asked ${which} to pay ${amount} to ${to}`;
   return `${did}${when && ` (${when})`}`;
 }
 
-/** This same bill was paid by another wallet of the member's, or may have been (twoWallets.ts). Held alike: what is known of the first one only changes the words. */
-export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHold, onLook, onSaidAnother }: {
-  payment: Elsewhere;
+/** This same bill was paid by another wallet of the member's, or may have been (twoWallets.ts). Held alike: what is known of the first one only changes the words. One question for all of them. */
+export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHold, onLook, onSaidAnother }: {
+  /** The surest first. */
+  payments: readonly Elsewhere[];
   on?: On;
   /** The member pressed Send, and the wallet wasn't asked. */
   justRefused: boolean;
@@ -194,11 +197,15 @@ export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHol
   onSaidAnother: () => void;
 }) {
   const [asking, setAsking] = useState(false);
+  const [payment, ...more] = payments;
   const { state } = payment;
+  const latest = Math.max(...more.map((p) => lastAt(p) ?? 0));
+  const inDoubt = state === "maybe" ? 0 : more.filter((p) => p.state === "maybe").length;
   return (
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
       {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
+      {more.length > 0 && `There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 ? `Of those, ${inDoubt} may have gone. ` : ""}`}
       {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
@@ -208,7 +215,7 @@ export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHol
         </div>
       )}
       {asking && (
-        <AnotherPayment goesNow={!othersHold && on !== "bitcorn"} onYes={onSaidAnother} onNo={() => setAsking(false)}>
+        <AnotherPayment many={more.length > 0} goesNow={!othersHold && on !== "bitcorn"} onYes={onSaidAnother} onNo={() => setAsking(false)}>
           {state === "went" ? "If it is for the same thing, you pay twice." : "If it is for the same thing, you could pay twice."}
         </AnotherPayment>
       )}
@@ -225,13 +232,13 @@ function Warning({ about, children }: { /** Of which payment, for the checks. */
   );
 }
 
-function AnotherPayment({ goesNow, onYes, onNo, children }: { goesNow: boolean; onYes: () => void; onNo: () => void; children: ReactNode }) {
+function AnotherPayment({ many = false, goesNow, onYes, onNo, children }: { many?: boolean; goesNow: boolean; onYes: () => void; onNo: () => void; children: ReactNode }) {
   return (
     <Question
-      ask="Is this payment for something else than the earlier one?"
+      ask={`Is this payment for something else than the earlier one${many ? "s" : ""}?`}
       answers={[
         [goesNow ? "Yes, send it now" : "Yes, it's another one", onYes],
-        ["No, it's the same one", onNo],
+        [many ? "No, it's one of them" : "No, it's the same one", onNo],
       ]}
     >
       {children}

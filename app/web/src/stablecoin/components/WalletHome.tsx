@@ -123,7 +123,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   const inTrip = trip && (isMove(trip.ask) ? trip.ask.id : trip.ask.type === "pay" ? trip.ask.tradeRef : null);
   // The payment on the panel, when another wallet has paid that same bill: known, and not in doubt.
   const paidByAnother = trip?.ask.type === "pay" && address !== null
-    ? heldElsewhere(elsewhere({ asked: [], went: bitcorn.went, moves: [], pending: payments.pending }, address), { recipient: trip.ask.recipient, units: BigInt(trip.ask.amount) }, new Set())?.on : undefined;
+    ? heldElsewhere(elsewhere({ asked: [], went: bitcorn.went, moves: [], pending: payments.pending }, address), { recipient: trip.ask.recipient, units: BigInt(trip.ask.amount) }, new Set())?.on[0] : undefined;
   const doubts: Doubt[] = [
     ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) && !bitcorn.forgotten(p.trade_ref) ? () => askPayment(p) : undefined })),
     ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: m.forgotten ? undefined : () => askMove(m) })),
