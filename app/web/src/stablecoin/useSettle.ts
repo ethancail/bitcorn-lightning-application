@@ -463,6 +463,7 @@ export function useSettle({
             onSettleSent: (settleHash) => {
               addPendingEntry(memberPubkey, {
                 tx_hash: settleHash,
+                trade_ref: tradeRef,
                 submitted_at: Date.now(),
                 recipient_address: recipientAddress,
                 amount_human: formatUsdc(amountUnits),

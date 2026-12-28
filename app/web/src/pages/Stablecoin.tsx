@@ -191,7 +191,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   useEffect(() => {
     if (memberPubkey === null || wentNow.current.length === 0) return;
     forgetListed(memberPubkey, wentNow.current.map((p) => p.trade_ref));
-    const { removed } = reconcileAgainstSettled(memberPubkey, new Set(wentNow.current.flatMap((p) => (p.tx_hash ? [p.tx_hash.toLowerCase()] : []))));
+    const { removed } = reconcileAgainstSettled(memberPubkey, new Set(wentNow.current.flatMap((p) => (p.tx_hash ? [p.tx_hash.toLowerCase()] : []))), new Set(wentNow.current.map((p) => p.trade_ref)));
     if (removed > 0) window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
   }, [memberPubkey, wentKey]);
 

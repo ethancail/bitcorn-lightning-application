@@ -121,7 +121,7 @@ export function usePayments({
       const settledSet = new Set(
         resp.settlements.map((r) => r.tx_hash.toLowerCase()),
       );
-      const { removed } = reconcileAgainstSettled(memberPubkey, settledSet);
+      const { removed } = reconcileAgainstSettled(memberPubkey, settledSet, new Set(refsIn(resp.settlements)));
       if (removed > 0) refreshPending();
     } catch (err) {
       if (walletRef.current !== walletAddress) return;

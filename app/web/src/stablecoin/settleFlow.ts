@@ -596,7 +596,7 @@ async function runOnce(
         const r = await calls.waitForBatch(id);
         settlePrompt.open = settlePrompt.sent = false;
         if (r.status === "success" && r.txHash) calls.onSettleSent(r.txHash);
-        calls.onPaymentEnd(r.status === "failed" ? "not_sent" : r.txHash ? "sent" : "unclear");
+        calls.onPaymentEnd(r.status === "failed" ? "not_sent" : r.status === "success" && r.txHash ? "sent" : "unclear");
         return r;
       },
       (err) => {
@@ -624,6 +624,7 @@ async function runOnce(
       if (err instanceof StageAbandoned) throw err;
       return { kind: "abandoned", message: batchUnresolvedMessage(req.walletName), mayBeSent: true };
     }
+    if (settled.status === "unclear") return maybeSent(null, req.walletName);
     if (settled.status === "failed") {
       return { kind: "refused", message: "The payment didn't go through. No USDC was sent." };
     }
