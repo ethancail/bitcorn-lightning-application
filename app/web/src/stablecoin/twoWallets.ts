@@ -86,10 +86,13 @@ export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: s
     ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.indexed && (w.tx_hash === p.tx_hash || w.trade_ref === p.trade_ref)))
       .map((p): Elsewhere => ({ key: p.trade_ref ?? p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "sent", by: "other", wallet: p.wallet ?? null, at: p.submitted_at, note: null, txHash: p.tx_hash })),
   ];
-  return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => SURE.indexOf(a.state) - SURE.indexOf(b.state) || (lastAt(b) ?? 0) - (lastAt(a) ?? 0));
+  return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => rank(a) - rank(b) || (lastAt(b) ?? 0) - (lastAt(a) ?? 0));
 }
-/** The surest first: with several for one bill, the first is the one told of. */
-const SURE: Elsewhere["state"][] = ["went", "sent", "maybe"];
+/**
+ * With several for one bill the first is the one told of. So what the node was only told comes last, after a doubt: any device on the member's network can make
+ * that up, and it would stand before a payment that is real.
+ */
+const rank = (p: Elsewhere): number => (p.told ? 3 : ["went", "sent", "maybe"].indexOf(p.state));
 const DAY = 86_400_000;
 /** When the node read it, where that says more than when it was first asked for: a payment tried again keeps the time of its first try. */
 export const readLater = (p: Elsewhere): number | null => (p.seenAt && (p.at === null || p.seenAt - p.at > DAY) ? p.seenAt : null);

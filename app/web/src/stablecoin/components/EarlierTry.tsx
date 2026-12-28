@@ -200,17 +200,17 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
   const [payment, ...more] = payments;
   const { state } = payment;
   const latest = Math.max(...more.map((p) => lastAt(p) ?? 0));
-  const inDoubt = state === "maybe" ? 0 : more.filter((p) => p.state === "maybe").length;
+  const inDoubt = more.filter((p) => p.state === "maybe").length;
   return (
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
       {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
-      {more.length > 0 && `There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 ? `Of those, ${inDoubt} may have gone. ` : ""}`}
+      {more.length > 0 && `There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 && state !== "maybe" ? `Of those, ${inDoubt} may have gone: look at the top of your payments. ` : ""}`}
       {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
         <div className="acts">
-          {state === "maybe" && <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>}
+          {(state === "maybe" || inDoubt > 0) && <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>}
           <button type="button" className="btn btn-outline" onClick={() => setAsking(true)}>This is another payment</button>
         </div>
       )}
