@@ -25,7 +25,7 @@ export default function CoinbaseCard({ status, onRefresh }: Props) {
 // ───────────────────────────────────────────────────────────────────────
 
 function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; onRefresh: () => Promise<unknown> }) {
-  const later = holdDuration(holdSeconds) ? `${holdDuration(holdSeconds)} later` : "later";
+  const later = holdDuration(holdSeconds) ? `${holdDuration(holdSeconds)} or more later` : "later";
   const [blob, setBlob] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
@@ -71,7 +71,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           <strong>View</strong> (read balances),{" "}
           <strong>Trade</strong> (place buy orders), and{" "}
           <strong>Transfer</strong> (withdraw BTC to your node).
-          A key missing Transfer will pass verification but fail silently {later} at the sweep step.
+          A key missing Transfer will pass verification but fail {later}, at the sweep step. Auto-Buy shows an alert when it does.
           {/* powerlaw-dca R31/R43. ⚠ R25: DRAFT copy. */}
           {" "}Auto-Buy uses Transfer only to send your bitcoin to your node's own address, and after you connect, Auto-Buy walks you through adding that address to Coinbase's withdrawal allowlist.
         </p>

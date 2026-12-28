@@ -44,6 +44,7 @@ import {
 import { Pill, stateToPill } from "../components/Pill";
 import ErrorState from "../components/ErrorState";
 import { buildRevenueLookup, fmtUsdCents } from "../components/subscriptionRevenueView";
+import { paidThroughNote } from "../components/paidThroughNote";
 
 /** Map a pubkey to its contact name, if any. Returns undefined when
  *  there is no contact entry for the pubkey. Distinct from
@@ -932,7 +933,7 @@ function MemberRow({
         <Pill kind={pill.kind} label={pill.label} />
       </td>
       <td>{row.current_tier ?? <span className="sub-muted">—</span>}</td>
-      <td>{formatPaidThrough(row.paid_through)}</td>
+      <td>{formatPaidThrough(row.paid_through, row.last_payment_at)}</td>
       <td>{formatLastPayment(row.last_payment_at, row.last_payment_amount_sats)}</td>
       <td>{formatRevenue(revenue)}</td>
       <td>{revenue ? revenue.payment_count : <span className="sub-muted">—</span>}</td>
@@ -1114,20 +1115,14 @@ function formatLane(lane: LanePurpose): string {
   return lane.replace(/_/g, " ");
 }
 
-function formatPaidThrough(ms: number | null): React.ReactNode {
+function formatPaidThrough(ms: number | null, lastPaymentAt: number | null): React.ReactNode {
   if (ms === null) return <span className="sub-muted">—</span>;
   const date = new Date(ms).toLocaleDateString(undefined, {
     year: "numeric", month: "short", day: "numeric",
   });
-  const days = Math.ceil((ms - Date.now()) / 86_400_000);
-  const annotation =
-    days < 0 ? `(lapsed ${-days}d ago)`
-    : days === 0 ? "(today)"
-    : days === 1 ? "(tomorrow)"
-    : `(in ${days}d)`;
   return (
     <span>
-      <span>{date}</span> <span className="sub-muted">{annotation}</span>
+      <span>{date}</span> <span className="sub-muted">{paidThroughNote(ms, lastPaymentAt, Date.now())}</span>
     </span>
   );
 }

@@ -100,7 +100,12 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `091_sanctions_screening.sql` | Stablecoin rail (§8.5): `sanctions_list` singleton — the last good copy of the `0x` addresses in OFAC's SDN file, its `publish_date`, `checked_at` (the last good read, a 304 included, which the 7-day limit counts from) and the file's `etag` / `last_modified` for the next conditional read; and `sanctions_hit` — one row per listed address a check found: time, address, `role` (`recipient` / `own_wallet`), `context` (`send` / `link`), `amount_units` (NULL when linking) and the list's publish date. Local to this node; passes are not recorded (`stablecoin/sanctions.ts`) |
 | `092_rebalance_cost_swap.sql` | `treasury_rebalance_costs.swap_id` (loopd's swap hash, NULL once settled) and `prepay_sat`: a Loop Out that failed at no cost gives its charge back (`utils/loss-cap.ts`) |
 
-`001` through `070` are contiguous. `071`–`073` are held by unmerged arcs (membership-gating `071`, `072`; pay-from-node `073`), so drive-mode P3 starts at `074`; until those merge the set has that gap (as with `093` and `094`, held by the wallet arc), which the runner tolerates (it applies any unapplied filename in sorted order, `migrate.ts`). Always check the other arcs' branches, then allocate the next free number at or above the highest.
+The set is whatever `ls app/api/src/db/migrations/` prints. The runner tolerates a gap in the numbers: it applies any unapplied filename in sorted order (`migrate.ts`). `093` and `094` are such a gap: the wallet arc holds them, on branches that haven't merged. Before you add a file, list the numbers other branches already use, then take the next free one above the highest:
+
+```bash
+git fetch origin
+for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin); do git ls-tree --name-only "$b" app/api/src/db/migrations/; done | grep '\.sql$' | sort -u | tail -5
+```
 
 **Each file is all or nothing (code-audit-2 F03).** `db/migrate.ts` runs each file and its `migrations` row in one transaction (`db.transaction(…).immediate()`): any error rolls back every statement in the file, so a boot killed or failing part-way leaves no partial schema, and the next boot re-runs the whole file. `db/migrate.transaction.test.ts` (T1–T9) drives it, including a real SIGKILL inside a `040`-shaped file.
 
