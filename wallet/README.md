@@ -146,7 +146,7 @@ Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's pag
 
 **To move it out,** on the device and in the browser where the member uses the wallet:
 
-1. Open `https://wallet.bitcornlightning.com` itself, typed in and not through the node. "Open your wallet", with the face, finger or PIN as ever.
+1. Open `https://wallet.bitcornlightning.com` itself, typed in and not through the node. Tap "Open my wallet", with the face, finger or PIN as ever.
 2. It shows the money. Tap "Move money out", paste the address (for Coinbase its USDC address **on Base**), then "All of it".
 3. Check the address, and approve. No fee: BitCorn still covers the network's, also without a membership (`withoutTicket` in `server/limits.ts`: 10 a day for a member, and 2 for each wallet whatever the others used).
 
