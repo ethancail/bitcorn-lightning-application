@@ -58,6 +58,8 @@ export interface PendingEntry {
   /** Populated when status flips to "failed" — surfaced in the row's
    *  "Failed: <reason>" copy. */
   revert_reason?: string;
+  /** The account that sent it, in small letters: another one can be linked since. Missing on an entry from before this was kept. */
+  wallet?: string;
   /** The payment's own, whichever transaction it settles in. Missing on an entry from before this was kept. */
   trade_ref?: `0x${string}`;
   /** From the node's list and not this browser's (useBitcornWallet.ts): it goes when the node has indexed it. */

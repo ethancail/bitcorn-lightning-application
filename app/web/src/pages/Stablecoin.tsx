@@ -315,7 +315,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
           <div className="hl hl-1">
             <div className="hl-label">Your balance</div>
             <div className="hl-value"><span className="hl-num">{balanceHuman ?? "—"}</span><span className="unit">USDC</span></div>
-            <div className="hl-sub">{balanceNote(balance, onItsWayUnits(payments.pending), isAwaitingFirstSync(walletStatus))}</div>
+            <div className="hl-sub">{balanceNote(balance, onItsWayUnits(payments.pending.filter((p) => !p.wallet || p.wallet === walletAddress.toLowerCase())), isAwaitingFirstSync(walletStatus))}</div>
           </div>
           {canAct && openTask === null && startStep === null && (
             <div className="acts three">

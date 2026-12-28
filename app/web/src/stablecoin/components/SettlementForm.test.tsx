@@ -4,7 +4,8 @@
 // held against the member, a "no" said to wait for a check that never comes, an answer
 // said to send at once when another try still stops it, a question about one of two
 // equal invoices that reads as one about the other, and a bill that the BitCorn wallet
-// may have paid, or did, paid again with MetaMask, whose amount for it is another one;
+// may have paid, or did, paid again with MetaMask, whose amount for it is another one,
+// or one that another MetaMask account has just paid;
 // the member's "another payment" about one bill taken for the next one; and the
 // warning about an address nobody has paid taken away by a device on the farm's
 // network, which can tell the node that a payment went.
@@ -76,7 +77,7 @@ vi.mock("../client", () => ({
   },
 }));
 
-import { getPendingEntries } from "../pendingStore";
+import { addPendingEntry, getPendingEntries } from "../pendingStore";
 import { sharedSettlePrompt } from "../settleFlow";
 import { forgetListed } from "../unclearTries";
 import SettlementForm from "./SettlementForm";
@@ -373,6 +374,19 @@ it("nor once the node knows that it went; and 'another payment' is said of one b
   await press("Yes, send it now"); // and turned down in MetaMask
   expect(settles()).toBe(1);
   await send("corn");
+  expect(settles()).toBe(1);
+});
+
+it("one on its way from another MetaMask account holds the same bill, and this account's own doesn't", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), HASH);
+  const onItsWay = (wallet: string) => addPendingEntry(ME, { tx_hash: `0x${"7".repeat(64)}`, trade_ref: `0x${"8".repeat(64)}`, wallet, submitted_at: Date.now(), recipient_address: TO as `0x${string}`, amount_human: "100.00", amount_units_raw: "100000000", rpc_url: null, status: "submitted" });
+  onItsWay("0x" + "9".repeat(40));
+  await open(BITCORN);
+  await send();
+  expect(settles()).toBe(0);
+  onItsWay(WALLET);
+  await sendIt();
   expect(settles()).toBe(1);
 });
 

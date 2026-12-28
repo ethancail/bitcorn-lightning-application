@@ -63,7 +63,7 @@ export interface Elsewhere {
   /** Known by more than a word to the node, which any device on the member's network can give: it is on the network, or in this browser's own notes. Only that may take a warning away. */
   sure: boolean;
 }
-export interface Known { asked: readonly AskedPayment[]; went: readonly WentPayment[]; moves: readonly Move[]; /** This browser's own of MetaMask's. Only for the BitCorn wallet's form: on MetaMask's they are in its list. */ pending?: readonly PendingEntry[] }
+export interface Known { asked: readonly AskedPayment[]; went: readonly WentPayment[]; moves: readonly Move[]; /** This browser's own of MetaMask's, by whichever account. */ pending?: readonly PendingEntry[] }
 
 /** Everything known of the other wallets' payments, those that went first. `paying`: the wallet about to pay. */
 export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: string, now = Date.now()): Elsewhere[] {
@@ -73,11 +73,14 @@ export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: s
     ...asked.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: p.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash, sure: false })),
     ...moves.filter((m) => m.to !== null && m.units !== null && now - (m.sentAt ?? m.at) < TOLD_FOR_MS)
       .map((m): Elsewhere => ({ key: m.id, recipient: m.to!, units: BigInt(m.units!), state: m.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: m.wallet, at: m.at, note: null, txHash: m.txHash ?? null, moved: true, sure: true })),
-    ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.indexed && w.tx_hash === p.tx_hash))
-      .map((p): Elsewhere => ({ key: p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: "other", wallet: null, at: p.submitted_at, note: null, txHash: p.tx_hash, sure: true })),
+    ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.indexed && (w.tx_hash === p.tx_hash || w.trade_ref === p.trade_ref)))
+      .map((p): Elsewhere => ({ key: p.trade_ref ?? p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: "other", wallet: p.wallet ?? null, at: p.submitted_at, note: null, txHash: p.tx_hash, sure: true })),
   ];
   return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => Number(a.state === "maybe") - Number(b.state === "maybe") || (b.at ?? 0) - (a.at ?? 0));
 }
+
+/** On MetaMask's form one that doesn't say which account sent it counts as the linked one's own, which is in the list there. */
+export const fromKnownWallets = (pending: readonly PendingEntry[]): PendingEntry[] => pending.filter((p) => p.wallet);
 
 /** Another wallet paid this bill, or may have. */
 export interface ElsewhereHold { kind: "elsewhere"; on: Elsewhere }

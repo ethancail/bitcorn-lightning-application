@@ -29,7 +29,7 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { elsewhere, heldElsewhere } from "../twoWallets";
+import { elsewhere, fromKnownWallets, heldElsewhere } from "../twoWallets";
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
@@ -190,7 +190,7 @@ export default function SettlementForm({
   const held = step.kind === "held" && step.hold.kind !== "elsewhere" ? step.hold : null;
   const byAnother = step.kind === "held" && step.hold.kind === "elsewhere" ? step.hold.on : null;
   // What this page knows by itself of other wallets' payments. The check before the payment reads it afresh.
-  const known = bitcorn ? elsewhere({ asked: bitcorn.inDoubt, went: bitcorn.went, moves: bitcorn.moves }, registeredWalletAddress) : [];
+  const known = bitcorn ? elsewhere({ asked: bitcorn.inDoubt, went: bitcorn.went, moves: bitcorn.moves, pending: fromKnownWallets(pending) }, registeredWalletAddress) : [];
   const earlierTry = held ? unclear.find((t) => t.id === held.on.id && !t.put_away_at) : tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.

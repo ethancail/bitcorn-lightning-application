@@ -19,11 +19,11 @@ import type { SubscriptionStatus } from "../api/client";
 import { stablecoinApi } from "./client";
 import { ERC20_ABI, SETTLEMENT_ROUTER_ABI, USDC_ADDRESS_BY_CHAIN, formatUsdc } from "./contract";
 import { isMetaMask } from "./metaMask";
-import { addPendingEntry } from "./pendingStore";
+import { addPendingEntry, getPendingEntries } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
 import { createSettleRunner, ethPays, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
 import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
-import { elsewhere, heldElsewhere, type ElsewhereHold } from "./twoWallets";
+import { elsewhere, fromKnownWallets, heldElsewhere, type ElsewhereHold } from "./twoWallets";
 import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
 import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
@@ -348,7 +348,7 @@ export function useSettle({
               if (earlier !== null || !other) return earlier;
               // Nor by another wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look.
               const { payments, went } = await stablecoinApi.getAskedPayments().catch(() => ({ payments: other.inDoubt, went: other.went }));
-              return heldElsewhere(elsewhere({ asked: payments, went, moves: other.moves }, wallet), { recipient: recipientAddress, units: amountUnits }, input.others ?? new Set());
+              return heldElsewhere(elsewhere({ asked: payments, went, moves: other.moves, pending: fromKnownWallets(getPendingEntries(memberPubkey)) }, wallet), { recipient: recipientAddress, units: amountUnits }, input.others ?? new Set());
             },
             readUsdcBalance: async () =>
               (await client.readContract({
@@ -464,6 +464,7 @@ export function useSettle({
               addPendingEntry(memberPubkey, {
                 tx_hash: settleHash,
                 trade_ref: tradeRef,
+                wallet: wallet.toLowerCase(),
                 submitted_at: Date.now(),
                 recipient_address: recipientAddress,
                 amount_human: formatUsdc(amountUnits),
