@@ -1,9 +1,10 @@
 // guards: money, consent-text
 // catches: a bill left short by the fee, a cent more asked than it takes, or a fee
-// worked out otherwise than the contract does (SettlementRouter.sol: rounded down).
+// worked out otherwise than the contract does (SettlementRouter.sol: rounded down);
+// "the most they can get" that is then refused too, or is less than would go.
 
 import { expect, it } from "vitest";
-import { billFor, feeOn, toDeliver } from "./amountTyped";
+import { billFor, feeOn, mostTheyCanGet, toDeliver } from "./amountTyped";
 
 const CENT = 10_000n;
 /** What the contract gives them. */
@@ -27,6 +28,14 @@ it("for amounts that aren't whole cents too", () => {
     const pays = toDeliver(g, bps);
     if (!(net(pays, bps) >= g && (pays === CENT || net(pays - CENT, bps) < g))) throw new Error(`${g} at ${bps}`);
   }
+});
+
+it("the most they can get fits in what there is, and a cent more doesn't", () => {
+  for (const bps of RATES) for (let has = 0n; has < 10n ** 12n; has = (has * 21n) / 20n + 3_333n) {
+    const most = mostTheyCanGet(has, bps);
+    if (!(most % CENT === 0n && toDeliver(most, bps) <= has && toDeliver(most + CENT, bps) > has)) throw new Error(`${has} at ${bps}: ${most}`);
+  }
+  expect(mostTheyCanGet(1_850_000_000n, 25)).toBe(1_845_370_000n);
 });
 
 it("what you pay: that leaves, and the fee comes out of what they get", () => {

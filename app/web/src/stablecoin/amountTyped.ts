@@ -28,6 +28,12 @@ export function toDeliver(gets: bigint, feeBps: number): bigint {
   return upToCents(((gets - 1n) * ALL) / (ALL - BigInt(feeBps)) + 1n);
 }
 
+/** The most somebody can get out of this much, in whole cents: typed as "what they get", it still fits, and a cent more doesn't. */
+export function mostTheyCanGet(has: bigint, feeBps: number): bigint {
+  const pays = (has / CENT) * CENT;
+  return ((pays - feeOn(pays, feeBps)) / CENT) * CENT;
+}
+
 export interface Bill { pays: bigint; fee: bigint; gets: bigint }
 export function billFor(typed: bigint, feeBps: number, means: AmountTyped = AMOUNT_TYPED): Bill {
   const pays = means === "what_they_get" ? toDeliver(typed, feeBps) : typed;

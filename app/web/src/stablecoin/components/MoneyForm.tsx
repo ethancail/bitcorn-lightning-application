@@ -20,7 +20,7 @@ import { getAddress } from "viem";
 import type { SubscriptionStatus } from "../../api/client";
 import { cleanName, nameKey } from "../../bitcorn-wallet/src/names.ts";
 import { hasNoCapitals, hasTypo, shortAddress, TYPO, withCapitals } from "../address";
-import { AMOUNT_TYPED, billFor, toDeliver } from "../amountTyped";
+import { AMOUNT_TYPED, billFor, mostTheyCanGet, toDeliver } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
 import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, formatUsdcGrouped, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
 import { whoToOffer, type PaidPerson } from "../payments";
@@ -273,6 +273,9 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
     : null;
   const ready = off === null && !changed && units !== null && units > 0n && (out || (settle.ready && bill !== null));
   const checking = !out && off === null && !changed && units !== null && units > 0n && !settle.ready && settle.step.kind !== "error";
+  /** Only the fee is missing: what they typed fits in what they have, and the total doesn't. */
+  const feeShort = bill && feeBps !== null && typed !== null && balanceUnits !== null && typed <= balanceUnits && bill.pays > balanceUnits
+    ? { pays: bill.pays, has: balanceUnits, most: mostTheyCanGet(balanceUnits, feeBps) } : null;
   /** What to type so that they get as much as is typed now. */
   const inFull = bill && AMOUNT_TYPED === "what_you_pay" && bill.fee > 0n && feeBps !== null ? toDeliver(bill.pays, feeBps) : null;
 
@@ -343,7 +346,9 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       {refused && (
         <div className="alert-in red" role="alert">
           <i aria-hidden>✕</i>
-          <div><SupportText message={refused.fix === "add_usdc" ? "You don't have that much. Nothing was sent. Pay less, or add money first." : refused.message} /></div>
+          <div><SupportText message={refused.fix !== "add_usdc" ? refused.message
+            : feeShort ? `With BitCorn's fee this comes to ${dollars(feeShort.pays)}, and you have ${dollars(feeShort.has)}. Nothing was sent.${feeShort.most > 0n ? ` The most they can get is ${dollars(feeShort.most)}.` : ""}`
+            : "You don't have that much. Nothing was sent. Pay less, or add money first."} /></div>
         </div>
       )}
       <div className="acts">
