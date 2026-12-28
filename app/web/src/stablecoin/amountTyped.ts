@@ -6,12 +6,12 @@
 //   "what_you_pay"   $1,850.10 leaves the wallet, and they get $1,845.47.
 //   "what_they_get"  they get $1,850.10, and $1,854.74 leaves the wallet.
 //
-// ETHAN DECIDES, HERE AND NOWHERE ELSE. The words on the page follow this. The
+// ETHAN DECIDES, HERE AND NOWHERE ELSE. He chose "what_they_get" on 2026-12-28. The words on the page follow this. The
 // wallet's own window doesn't change: it shows what leaves, the fee and what they
 // get, whichever way it was asked.
 
 export type AmountTyped = "what_you_pay" | "what_they_get";
-export const AMOUNT_TYPED: AmountTyped = "what_you_pay";
+export const AMOUNT_TYPED: AmountTyped = "what_they_get";
 
 const CENT = 10_000n;
 const ALL = 10_000n;
