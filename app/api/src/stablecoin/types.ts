@@ -143,6 +143,8 @@ export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
     /** null: it was never written down here. */
     asked_at: number | null;
     by: WalletKind;
+    /** The indexer has read it from the network. False: somebody told this node so, and any device on the member's network can. */
+    indexed: boolean;
 }
 
 export interface AskedPaymentsResponse {

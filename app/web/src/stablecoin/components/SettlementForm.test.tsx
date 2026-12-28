@@ -5,7 +5,9 @@
 // said to send at once when another try still stops it, a question about one of two
 // equal invoices that reads as one about the other, and a bill that the BitCorn wallet
 // may have paid, or did, paid again with MetaMask, whose amount for it is another one;
-// and the member's "another payment" about one bill taken for the next one.
+// the member's "another payment" about one bill taken for the next one; and the
+// warning about an address nobody has paid taken away by a device on the farm's
+// network, which can tell the node that a payment went.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -358,7 +360,7 @@ it("a bill that the BitCorn wallet may have paid isn't paid with MetaMask until 
 it("nor once the node knows that it went; and 'another payment' is said of one bill, not of the next", async () => {
   w.allowance = 10n ** 12n;
   w.write = (a) => (asked.push(a), Promise.reject(Object.assign(new Error("no"), { code: 4001 })));
-  w.wentElsewhere = [{ trade_ref: "0x" + "e".repeat(64), wallet_address: "0x" + "9".repeat(40), recipient_address: TO, amount_units_raw: "100260000", note: "corn", asked_at: Date.now(), tx_hash: HASH, by: "bitcorn" }];
+  w.wentElsewhere = [{ trade_ref: "0x" + "e".repeat(64), wallet_address: "0x" + "9".repeat(40), recipient_address: TO, amount_units_raw: "100260000", note: "corn", asked_at: Date.now(), tx_hash: HASH, by: "bitcorn", indexed: true }];
   await open(BITCORN);
   await send("seed");
   expect(settles()).toBe(0);
@@ -368,4 +370,14 @@ it("nor once the node knows that it went; and 'another payment' is said of one b
   expect(settles()).toBe(1);
   await send("corn");
   expect(settles()).toBe(1);
+});
+
+it("only a payment that the node has read from the network takes away the warning about a new address", async () => {
+  const told = (indexed: boolean) => ({ ...BITCORN, went: [{ trade_ref: "0x" + "e".repeat(64), wallet_address: "0x" + "9".repeat(40), recipient_address: TO, amount_units_raw: "5000000", note: null, asked_at: Date.now(), tx_hash: HASH, by: "bitcorn", indexed }] });
+  for (const indexed of [false, true]) {
+    await open(told(indexed));
+    await type();
+    expect(/Check it with them, by phone or in person/.test(page.textContent!)).toBe(!indexed);
+    if (!indexed) await leave();
+  }
 });

@@ -60,6 +60,8 @@ export interface Elsewhere {
   txHash: Hex | null;
   /** Money moved out, which isn't a payment through BitCorn. */
   moved?: true;
+  /** Known by more than a word to the node, which any device on the member's network can give: it is on the network, or in this browser's own notes. Only that may take a warning away. */
+  sure: boolean;
 }
 export interface Known { asked: readonly AskedPayment[]; went: readonly WentPayment[]; moves: readonly Move[]; /** This browser's own of MetaMask's. Only for the BitCorn wallet's form: on MetaMask's they are in its list. */ pending?: readonly PendingEntry[] }
 
@@ -67,12 +69,12 @@ export interface Known { asked: readonly AskedPayment[]; went: readonly WentPaym
 export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: string, now = Date.now()): Elsewhere[] {
   const me = paying.toLowerCase();
   const all: Elsewhere[] = [
-    ...went.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: p.by, wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash })),
-    ...asked.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: p.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash })),
+    ...went.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: p.by, wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash, sure: p.indexed })),
+    ...asked.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: p.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash, sure: false })),
     ...moves.filter((m) => m.to !== null && m.units !== null && now - m.at < TOLD_FOR_MS)
-      .map((m): Elsewhere => ({ key: m.id, recipient: m.to!, units: BigInt(m.units!), state: m.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: m.wallet, at: m.at, note: null, txHash: m.txHash ?? null, moved: true })),
-    ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.tx_hash === p.tx_hash))
-      .map((p): Elsewhere => ({ key: p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: "other", wallet: null, at: p.submitted_at, note: null, txHash: p.tx_hash })),
+      .map((m): Elsewhere => ({ key: m.id, recipient: m.to!, units: BigInt(m.units!), state: m.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: m.wallet, at: m.at, note: null, txHash: m.txHash ?? null, moved: true, sure: true })),
+    ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.indexed && w.tx_hash === p.tx_hash))
+      .map((p): Elsewhere => ({ key: p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: "other", wallet: null, at: p.submitted_at, note: null, txHash: p.tx_hash, sure: true })),
   ];
   return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => Number(a.state === "maybe") - Number(b.state === "maybe") || (b.at ?? 0) - (a.at ?? 0));
 }

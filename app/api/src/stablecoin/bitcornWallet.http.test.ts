@@ -274,11 +274,12 @@ it("linking another wallet hides no payment that may have been sent, and that on
   expect(await asked()).toEqual([]);
 });
 
-// catches: a bill paid a second time with the wallet that was linked since, because the node stopped speaking of the first payment once it knew that it went; and another member's payment, which this node has too, told of as this member's
+// catches: a bill paid a second time with the wallet that was linked since, because the node stopped speaking of the first payment once it knew that it went; and another member's payment, which this node has too, told of as this member's;
+// or a payment that somebody on the network only says went passed off as one the node has read
 it("a payment that went from a wallet that isn't linked any more is still told of, for four weeks; nobody else's is, and the linked wallet's own isn't twice", async () => {
   const start = Date.now(), DAY = 86_400_000, NEXT = "0x" + "b2".repeat(20), METAMASK = "0x" + "c3".repeat(20);
   vi.useFakeTimers({ now: start, toFake: ["Date"] });
-  const went = async () => ((await call("GET", "/api/stablecoin/payments/asked")).body.went as any[]).map((p) => [p.trade_ref, p.by, p.asked_at, p.tx_hash]);
+  const went = async () => ((await call("GET", "/api/stablecoin/payments/asked")).body.went as any[]).map((p) => [p.trade_ref, p.by, p.asked_at, p.tx_hash, p.indexed]);
   await ask(1);
   await ask(2);
   await ended(ref(2), "sent", ref(77)); // the wallet's word; the node hasn't read it yet
@@ -289,7 +290,7 @@ it("a payment that went from a wallet that isn't linked any more is still told o
   upsertUsdcBalance(METAMASK, 1n, 1, 1);
   upsertSettlementEvent({ blockNumber: 2, txHash: ref(901), logIndex: 0, senderAddress: METAMASK, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 1n, tradeRef: ref(9), settledAt: start, discoveredAt: start });
   upsertMemberBaseWallet(MEMBER, NEXT, 2);
-  expect(await went()).toEqual([[ref(9), "other", null, ref(901)], [ref(1), "bitcorn", start, ref(900)], [ref(2), "bitcorn", start, ref(77)]]);
+  expect(await went()).toEqual([[ref(9), "other", null, ref(901), true], [ref(1), "bitcorn", start, ref(900), true], [ref(2), "bitcorn", start, ref(77), false]]);
   expect(await asked()).toEqual([]);
   vi.setSystemTime(start + 27 * DAY);
   expect((await went()).length).toBe(3);

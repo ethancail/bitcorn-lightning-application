@@ -72,7 +72,7 @@ it("held until the member says that it didn't go; another amount isn't held", as
 });
 
 it("known to have gone, it holds the same bill just as well, and only a word that this is another one lets it go, for this opening alone", async () => {
-  const went = [{ trade_ref: "0x" + "d".repeat(64), wallet_address: METAMASK, recipient_address: DAVE, amount_units_raw: "100000000", note: "corn", asked_at: Date.now(), tx_hash: "0x" + "f".repeat(64), by: "other" }];
+  const went = [{ trade_ref: "0x" + "d".repeat(64), wallet_address: METAMASK, recipient_address: DAVE, amount_units_raw: "100000000", note: "corn", asked_at: Date.now(), tx_hash: "0x" + "f".repeat(64), by: "other", indexed: true }];
   await openAgain(went);
   await type("100");
   expect(button("Pay $100.26").disabled).toBe(true);

@@ -97,6 +97,8 @@ export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
   /** null: it was never written down on the node. */
   asked_at: number | null;
   by: "bitcorn" | "other";
+  /** The node has read it from the network. False: it was only told so, and any device on the member's network can tell it that. It holds a bill then, and nothing more. */
+  indexed: boolean;
 }
 
 /** The member's own name for an address, from the node. Anything on their network can change one: the wallet's window checks it. */

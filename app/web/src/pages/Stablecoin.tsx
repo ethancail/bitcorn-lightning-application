@@ -183,7 +183,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
   // One that MetaMask may have sent, and that the node has: it went. It isn't in doubt any more, and still holds the same bill (twoWallets.ts).
   // Nor is it "on its way" any more: the list has a line of its own for it.
-  const went = bitcorn?.went ?? [];
+  // Only what the node has read from the network: these notes stop a second payment, and no word from the member's network may take one away.
+  const went = (bitcorn?.went ?? []).filter((p) => p.indexed);
   const wentNow = useRef(went);
   wentNow.current = went;
   const wentKey = went.map((p) => `${p.trade_ref} ${p.tx_hash}`).join();

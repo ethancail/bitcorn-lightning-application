@@ -343,8 +343,8 @@ export default function SettlementForm({
   );
   const same = (address: string) => address.toLowerCase() === recipient.trim().toLowerCase();
   const maybeSent = bitcorn?.inDoubt.find((p) => same(p.recipient_address));
-  // By another wallet of the member's: the list here doesn't have it.
-  const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
+  // By another wallet of the member's: the list here doesn't have it. Only one that is certain: this takes the warning about a new address away.
+  const paidByAnother = known.find((p) => p.state === "went" && p.sure && same(p.recipient));
   const paidBefore = (
     <>
       {maybeSent && (
@@ -371,10 +371,10 @@ export default function SettlementForm({
           <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time: {formatUsdcGrouped(person.lastUnits)}.</span>
         </div>
       ) : (
-        !onItsWay && !paidByAnother && !maybeSent && (
+        !onItsWay && !paidByAnother && (
           <div className="mark warn">
             <i aria-hidden>⚠</i>
-            <span>Your payments here have none to this address. Check it with them, by phone or in person.</span>
+            <span>None of your confirmed payments here went to this address. Check it with them, by phone or in person.</span>
           </div>
         )
       )}

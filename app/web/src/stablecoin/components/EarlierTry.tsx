@@ -197,7 +197,7 @@ export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHol
   return (
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
-      {byAnother(payment, on)}, and it {went ? "went" : "may have gone"}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
+      {byAnother(payment, on)}, and it {!went ? "may have gone" : payment.sure ? "went" : "went, by what your node was told"}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
       {went ? `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again.` : "Settle that one first: it is at the top of your payments."}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
