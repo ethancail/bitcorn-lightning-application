@@ -51,6 +51,16 @@ addEventListener("storage", sayAgain);
 addEventListener("pageshow", sayAgain); // a page the browser had put aside heard nothing meanwhile
 
 let working = false;
+/** After this long a tap that nothing came of yet looks lost. */
+const SLOW_MS = 500;
+let doing: string = T.working;
+let tapped: HTMLElement | null = null;
+const sayDoing = (text: string) => { doing = text; if (tapped?.textContent) tapped.textContent = text; };
+/** While this is waited for, the hint under the tapped button says `text`, and not only that it takes a moment. */
+export async function whileWaiting<R>(text: string, what: Promise<R>): Promise<R> {
+  sayDoing(text);
+  try { return await what; } finally { sayDoing(T.working); }
+}
 interface ButtonOptions {
   look?: "main" | "plain" | "quiet";
   /** Wakes after a moment, so a tap meant for whatever was on screen before can't land on it. */
@@ -61,6 +71,7 @@ interface ButtonOptions {
 export function button(id: string, label: string, onTap: () => Promise<void> | void, { look = "main", slow = false, onFailure }: ButtonOptions = {}): HTMLElement {
   const b = el("button", { id, type: "button", class: look }, label);
   const note = el("p", { class: "problem", role: "alert" });
+  const wait = el("p", { class: "hint", role: "status" });
   if (slow) {
     b.disabled = true;
     setTimeout(() => { b.disabled = false; }, 800);
@@ -68,6 +79,10 @@ export function button(id: string, label: string, onTap: () => Promise<void> | v
   b.addEventListener("click", async () => {
     if (working) return;
     working = b.disabled = true;
+    // One at a time: a tap on any other button does nothing now, Cancel's too. So none of them looks as if it would. Not `disabled`: a slow one wakes by a timer of its own.
+    main.classList.add("working");
+    tapped = wait;
+    const late = setTimeout(() => { wait.textContent = doing; }, SLOW_MS);
     note.textContent = "";
     delete note.dataset.code;
     foundIn.delete(note);
@@ -78,10 +93,14 @@ export function button(id: string, label: string, onTap: () => Promise<void> | v
       report(f);
       if (!onFailure?.(f)) write(note, f.code, f.found);
     } finally {
+      clearTimeout(late);
+      wait.textContent = "";
+      tapped = null;
+      main.classList.remove("working");
       working = b.disabled = false;
     }
   });
-  return el("div", { class: "do" }, b, note);
+  return el("div", { class: "do" }, b, wait, note);
 }
 
 export const problem = (code: FailureCode) => write(el("p", { class: "problem", role: "alert" }), code);

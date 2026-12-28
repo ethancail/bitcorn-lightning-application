@@ -135,6 +135,7 @@ export const T = {
   bring: "Your USDC in MetaMask moves into this wallet. You sign once in MetaMask, then approve it here. It costs nothing.",
   bringButton: "Open MetaMask", bringHint: "MetaMask asks which account to use.",
   bringHow: "How much?", inMetaMask: (amount: string) => `MetaMask has ${amount}. All of it is filled in.`, fromAccount: "From your MetaMask account", intoWallet: "Into this wallet",
+  metaMaskWaits: "MetaMask is waiting for you. Look for its window.",
   bringSign: "Sign in MetaMask", bringCheck: "In MetaMask, check that “to” is this wallet's address. The signature is good for half an hour, for this amount and this wallet only.",
   bringApprove: "Bring this money in?", comesIn: "Comes in", bringFinal: "It comes in as USDC. BitCorn covers the network fee.", bringYes: "Bring it in",
   broughtTitle: "It's in your wallet", brought: (amount: string) => `${amount} came over from MetaMask. The network has confirmed it.`,

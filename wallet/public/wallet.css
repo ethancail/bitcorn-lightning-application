@@ -29,10 +29,10 @@ button { font: inherit; font-weight: 600; width: 100%; min-height: 48px; padding
 button.main { background: var(--text); color: var(--bg); border-bottom: 2px solid var(--amber); }
 button.plain { background: none; color: var(--text); border-color: var(--border-hi); }
 button.quiet { background: none; color: var(--text-2); }
-button:disabled { opacity: 0.45; cursor: default; }
+button:disabled, main.working button { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .problem { overflow-wrap: anywhere; color: var(--red); background: var(--red-glow); border-radius: 4px; padding: 12px 14px; }
-.do .problem { margin-top: 10px; }
+.do .problem, .do .hint { margin-top: 10px; }
 .field { display: grid; gap: 6px; }
 .field label, .field .label { font-size: 0.875rem; font-weight: 500; }
 .value, .id, .address { overflow-wrap: anywhere; }

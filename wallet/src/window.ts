@@ -19,7 +19,7 @@ import { sameName } from "./names.ts";
 import { describeLink, Refused, walletAddress, type Action, type KeyOnWallet } from "./policy.ts";
 import type { Sent, WireOperation } from "./protocol.ts";
 import { hasTicket, noTicket, payWith, server } from "./server.ts";
-import { address, amounts, busy, button, dollars, el, exactly, hint, input, labelled, mark, p, problem, report, sayAgain, show, speak } from "./ui.ts";
+import { address, amounts, busy, button, dollars, el, exactly, hint, input, labelled, mark, p, problem, report, sayAgain, show, speak, whileWaiting } from "./ui.ts";
 import { failureText, saysUnsent, T } from "./words.ts";
 
 const client = createPublicClient({ chain: NETWORK.chain, transport: http(`${location.origin}/rpc`, { retryCount: 1, timeout: 20_000 }) }) as Client;
@@ -637,7 +637,7 @@ function bringOver(asker: Asker, wallet: Wallet, asked: AskedIn, restart: () => 
     button("metamask", T.bringButton, async () => {
       const mm = await findMetaMask();
       if (!mm) throw new Failure("no_metamask");
-      const from = await account(mm);
+      const from = await whileWaiting(T.metaMaskWaits, account(mm));
       const has = isAddressEqual(from, wallet.address) ? 0n : await readBalance(client, from);
       if (has === 0n) throw new Failure("metamask_empty");
       const amount = input("bring-amount", T.bringHow, { inputmode: "decimal", value: cents(has) });
@@ -645,7 +645,8 @@ function bringOver(asker: Asker, wallet: Wallet, asked: AskedIn, restart: () => 
         button("bring-sign", T.bringSign, async () => {
           const units = allOr(has, amount.field.value);
           if (units > has) throw new Failure("too_little_usdc");
-          await collect(asker, wallet, await signOver(mm, from, wallet.address, units, (await client.getBlock()).timestamp), asked, restart, before);
+          const { timestamp } = await client.getBlock();
+          await collect(asker, wallet, await whileWaiting(T.metaMaskWaits, signOver(mm, from, wallet.address, units, timestamp)), asked, restart, before);
         }), hint(T.bringCheck), cancel(asker));
     }, { onFailure: again }), hint(T.bringHint), cancel(asker));
 }
