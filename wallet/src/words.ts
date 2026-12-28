@@ -103,7 +103,7 @@ export const T = {
   payTitle: "Approve this payment", sendTitle: "Move this money out?",
   leaves: "You pay", receives: "They get", fee: (rate: string) => `BitCorn's fee (${rate}%)`, to: "To",
   moves: "You move", noFee: "BitCorn's fee", none: "None",
-  payFinal: "It's paid in USDC, a digital dollar. BitCorn covers the network fee. Payments can't be undone.",
+  payFinal: "Payments can't be undone. It's paid in USDC, a digital dollar.",
   sendFinal: `It goes as USDC on ${BASE}. If the address is wrong, or that place doesn't take USDC there, nobody can get the money back. BitCorn covers the network fee.`,
   approve: "Approve", approveSend: "Move it", exactly: (amount: string) => `Exactly ${amount} USDC`, unlockHint: `Then unlock with ${UNLOCK}.`,
   sending: "Sending…", sendingText: "Keep this open. It takes a few seconds.",

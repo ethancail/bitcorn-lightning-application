@@ -272,7 +272,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await trip(p, "sent");
   await picture(p, "desktop-5-paid");
   show("paid: the seller got it less the fee, from a wallet that never had any ETH", (await net.holds(SELLER)) - before === 20_009_850n && (await net.fork.client.getBalance({ address: mine.wallet_address })) === 0n);
-  show("no word of MetaMask's, of ETH or of its fee on the way", !foreign(check + asked) && asked.includes("BitCorn covers the network fee"), foreign(check + asked) ?? "");
+  show("no word of MetaMask's, of ETH or of its fee on the way", !foreign(check + asked) && !/network fee/i.test(check + asked), foreign(check + asked) ?? "");
   show("one fee, with the contract's own rate: what they pay, the fee, what they get, the same on both pages", [check, asked].every((x) => /You pay\s+\$20\.06\s+BitCorn's fee \(0\.25%\)\s+\$0\.06\s+They get\s+\$20\.00/.test(x)), asked);
   show("the wallet's window shows the name as the node's word, the whole address, and that it doesn't know it yet", asked.includes(DAVE) && asked.includes("saved on your node") && asked.includes("doesn't remember paying") && (await pay.w.locator(".address").count()) >= 0);
   show("the page says whom they paid", (await text(p)).includes(`You paid ${DAVE} $20.06`), await text(p));
