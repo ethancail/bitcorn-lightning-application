@@ -155,6 +155,7 @@ export function createWalletClient(o: Options) {
     const { v: _, id: __, ...answer } = e.data;
     mine.handed = true;
     if (answer.type === "unsent") return void (mine.maybe = false);
+    if (answer.type === "went") return o.onAnswer(answer as Answer, mine.ask, mine.id); // about others: this one goes on
     if (answer.type === "sending") mine.maybe = true;
     else if (mine === pending) end();
     else earlier = null;

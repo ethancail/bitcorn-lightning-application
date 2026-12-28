@@ -7,7 +7,7 @@ import {
   toRemove, type Client, type Passkey, type Prepared, type Wallet,
 } from "./account.ts";
 import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
-import { createChannel, fromTab, type Answer, type Request } from "./conversation.ts";
+import { createChannel, fromTab, type Alike, type Answer, type Request, type Went } from "./conversation.ts";
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode, type WordsFound } from "./failure.ts";
 import {
@@ -30,6 +30,8 @@ interface Asker {
   page: string | null;
   /** Tell the node page. In the same tab this also takes the member back to it. */
   answer(a: Answer): void | Promise<void>;
+  /** The member has just been told that these went. The page hears it too, or it would go on saying that it can't tell. */
+  told?(them: SentRecord[]): void;
   /** In a window, news can go back while the member reads. In the same tab it can't. */
   live: boolean;
 }
@@ -134,6 +136,7 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
   show(T.earlierTitle, ...open.flatMap((r, i) => [p((r.auth ? T.earlierIn : T.earlier)[ends[i]](dollars(BigInt(r.amount)))), address(getAddress(r.recipient))]),
     button("earlier-next", T.next, next), asker.page !== null && cancel(asker));
   // Only now that the member can see it.
+  asker.told?.(open.flatMap((r, i) => (r.txHash ? [r] : ends[i] === "sent" ? [{ ...r, arrived: true as const }] : [])));
   for (const [i, r] of open.entries()) {
     if (r.txHash || r.ended) await noteEnd(localStorage, r.hash, r.txHash ?? r.ended!);
     else if (r.auth && ends[i] === "sent") await noteArrived(localStorage, r.hash);
@@ -504,18 +507,28 @@ function whileOpen(on: Node, left: () => boolean, restart: () => Promise<void>):
   addEventListener("storage", hear);
 }
 
+function onDay(at: number): string {
+  const day = new Date(at);
+  return T.on(day.toLocaleDateString("en-US", { month: "short", day: "numeric" }), day.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+}
 /** One like this left before, lately or with nobody to say how that ended. Said on the approve screen each time (`doubled` in money.ts). */
 function twice(kind: "pay" | "send" | "collect", it: SentRecord | undefined): HTMLElement | false {
   if (!it) return false;
-  const day = it.at && new Date(it.at);
-  const on = day ? T.on(day.toLocaleDateString("en-US", { month: "short", day: "numeric" }), day.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })) : "";
-  const m = mark(false, T.twice[kind](dollars(BigInt(it.amount)), on, Boolean(it.txHash || it.arrived)));
+  const m = mark(false, T.twice[kind](dollars(BigInt(it.amount)), it.at ? onDay(it.at) : "", Boolean(it.txHash || it.arrived)));
   m.id = "twice";
   return m;
 }
 
+/** The same by the node's word: only where this browser remembers none itself, and it changes nothing but this line. */
+function nodeSaysTwice(it: Alike | undefined): HTMLElement | false {
+  if (!it) return false;
+  const m = mark(false, T.nodeTwice(dollars(BigInt(it.amount)), onDay(it.at), it.read));
+  m.id = "node-twice";
+  return m;
+}
+
 /** What came before this screen. `moved`: the member has seen that the name leads to another address now. `before`: `seenBefore` in `handle`. */
-interface Before { moved?: boolean; before?: () => boolean | null }
+interface Before { moved?: boolean; before?: () => boolean | null; /** The node's word of one like it. */ alike?: Alike }
 
 /** `asked`: the page's request, when a page asked. `restart`: from the top, when another tab turns out to have sent this very payment. */
 async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: Asked | null, restart: () => Promise<void>, seen: Before = {}): Promise<void> {
@@ -620,8 +633,9 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
     });
     const before = seen.before?.();
     const notGone = before === true;
-    show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), before === false && mark(false, T.noMemory), unsafe, twice(wanted.kind, like), changed,
+    show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), before === false && mark(false, T.noMemory), unsafe, twice(wanted.kind, like) || nodeSaysTwice(seen.alike), changed,
       figuresOnScreen, !pay && exactly(action.amount), whom(to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker, notGone ? T.cancelIt : T.cancel));
+    if (like?.txHash) asker.told?.([like]);
     fresh.watch(yes);
     whileOpen(yes, () => left() || alike()?.hash !== like?.hash, restart);
   } catch (err) {
@@ -711,6 +725,7 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
     });
     show(T.bringApprove, before() === false && mark(false, T.noMemory), unsafe, twice("collect", like), amounts([T.comesIn, amount], [T.noFee, T.none]), exactly(action.amount), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
       p(T.bringFinal), yes, hint(T.unlockHint), cancel(asker));
+    if (like?.txHash || like?.arrived) asker.told?.([like]);
     fresh.watch(yes);
   } catch (err) {
     stop(asFailure(err));
@@ -797,6 +812,8 @@ function noFor(asked: Extract<Request, { type: "pay" }>, known: boolean | null):
   const upTo = noUpTo(localStorage, asked);
   return { upTo, ...(known !== false && disk.read && knowsAll(localStorage, asked, upTo) ? { all: true } : {}) };
 }
+/** So many earlier ones the page is told of at a time: in one tab they travel in an address. */
+const MOST_NEWS = 20;
 async function handle(request: Request, from: Asker): Promise<void> {
   if (moves(request)) {
     busy(T.homeTitle);
@@ -816,19 +833,32 @@ async function handle(request: Request, from: Asker): Promise<void> {
   const missed = moves(request) && missesOne(localStorage, request);
   const seenBefore = () => (missed ? false : knewBefore());
   const before = () => (moves(request) ? findSent(localStorage, request satisfies Asked | AskedIn) : undefined);
+  /** Earlier ones from this very wallet that the member was told here went. A page that asks about one wallet hears of no other. */
+  const went = new Map<string, Went>();
+  const news = () => (went.size ? { went: [...went.values()].slice(-MOST_NEWS) } : {});
   const asker: Asker = {
     ...from,
+    told(them) {
+      if (!moves(request)) return;
+      for (const r of them) {
+        const ref = r.ref ?? r.id;
+        if (ref && isAddressEqual(r.sender, request.address)) went.set(ref, { ref, ...(r.txHash ? { txHash: r.txHash } : {}) });
+      }
+      if (from.live && went.size) void from.answer({ type: "went", ...news() });
+    },
     // Another tab can send this very payment or send while it is open here. Then it is neither cancelled nor failed, whatever
     // happened here. And if none has, none may any more once the page has heard that nothing was sent.
     answer(a) {
-      if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return from.answer(a);
+      // In one tab nothing goes back before the end, so it goes with that.
+      const reply = (is: Answer) => from.answer(from.live ? is : { ...is, ...news() });
+      if ((a.type !== "cancelled" && a.type !== "failed") || !moves(request)) return reply(a);
       return takeBack(localStorage, request satisfies Asked | AskedIn).then((it) => {
         sayAgain(); // no other window sends it any more
         const known = knewBefore();
         const says = it ? answerFor(it) : a;
         const isNo = says.type === "cancelled" || says.type === "failed";
-        if (isNo && lost) return from.answer({ type: "unsure", noMemory: true });
-        return from.answer(asFarAsKnown(isNo && request.type === "pay" ? { ...says, ...noFor(request, known) } : says, known));
+        if (isNo && lost) return reply({ type: "unsure", noMemory: true });
+        return reply(asFarAsKnown(isNo && request.type === "pay" ? { ...says, ...noFor(request, known) } : says, known));
       });
     },
   };
@@ -867,7 +897,7 @@ async function handle(request: Request, from: Asker): Promise<void> {
         }
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
-          request, () => handle(request, from), { before: seenBefore });
+          request, () => handle(request, from), { before: seenBefore, ...(request.type === "pay" ? { alike: request.alike } : {}) });
       });
     }, asked, request.id);
   });
@@ -898,7 +928,7 @@ try {
       void handle(request, {
         page, live: true,
         answer(a) {
-          if (a.type !== "sending" && a.type !== "unsent" && current === request.id) current = null;
+          if (a.type !== "sending" && a.type !== "unsent" && a.type !== "went" && current === request.id) current = null;
           channel.answer(request.id, a);
         },
       });
