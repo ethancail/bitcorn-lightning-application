@@ -18,6 +18,7 @@ import { sameBill, type Elsewhere } from "../twoWallets";
 import { isLive, type Ask, type Trip } from "../walletTrips";
 import { DEFAULT_CHAIN } from "../wagmi";
 import AddressInFours from "./AddressInFours";
+import { PaidBefore } from "./EarlierTry";
 import NameIt from "./NameIt";
 import { RemoveIt, YourWalletOnScan } from "./TakeOff";
 
@@ -38,7 +39,7 @@ export interface Doubt {
   metaMask?: true;
 }
 
-export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [], paidByAnother }: {
+export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [], paidByAnother, paidAlready = [] }: {
   wallet: BitcornWallet;
   trip: Trip;
   linkedAddress: string | null;
@@ -47,11 +48,13 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
   doubts?: Doubt[];
   /** Another wallet has paid this very bill, or has sent it. */
   paidByAnother?: Elsewhere;
+  /** This very wallet has, lately. */
+  paidAlready?: Elsewhere[];
 }) {
   const { ask, state } = trip;
   // The name the wallet was given. One given since, on this very panel, only counts once the money has gone.
   const name = isMoney(ask) ? ask.name ?? (state === "sent" ? names.of(ask.recipient) : null) : null;
-  const said = words(trip, name, doubts.length > 0);
+  const said = words(trip, name, doubts.length + paidAlready.length > 0);
   const over = state === "cancelled" || state === "closed" || state === "failed";
   const to = isMoney(ask) ? ask.recipient.toLowerCase() : null;
   const alike = doubts.find((d) => isMoney(ask)
@@ -75,6 +78,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
             </div>
           </div>
         )}
+        {over && isMoney(ask) && paidAlready.length > 0 && <PaidBefore payments={paidAlready} />}
         {doubt && (
           <div className="alert-in amber" data-doubt>
             <i aria-hidden>⚠</i>

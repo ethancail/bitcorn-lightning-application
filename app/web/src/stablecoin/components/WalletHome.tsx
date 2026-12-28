@@ -15,7 +15,7 @@ import { askAgain, moveAgain } from "../useBitcornWallet";
 import { useBlockTimes } from "../useBlockTimes";
 import { useMoney, type Went } from "../useMoney";
 import { useNames } from "../useNames";
-import { elsewhere, heldElsewhere } from "../twoWallets";
+import { elsewhere, heldElsewhere, paidBefore, AGAIN_MS } from "../twoWallets";
 import { tryToLookFor } from "../unclearTries";
 import { useUnclearTries } from "../useUnclearTries";
 import type { Payments } from "../usePayments";
@@ -98,6 +98,17 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   // A lapse closes whatever was open but the way out: that needs no membership.
   const open = address === null || memberPubkey === null || (!canPay && task?.kind !== "out") ? null : task;
 
+  // The form goes by the last days' payments (`paidBefore`), and the node gives the newest 50: a busy elevator can have more in that time, those that came in among them.
+  const oldest = payments.rows.at(-1);
+  const oldestAt = oldest && timeOf(oldest.block_number);
+  const needsOlder = open?.kind === "pay" && payments.older !== null && oldestAt !== undefined && Date.now() - oldestAt < AGAIN_MS;
+  const { older } = payments;
+  useEffect(() => {
+    if (needsOlder) void older?.().catch(() => {});
+    // Once for each page that came, and not whenever the list is read again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsOlder, payments.rows.length]);
+
   const rootRef = useRef<HTMLDivElement>(null);
   const kind = open?.kind ?? null;
   const last = useRef(kind);
@@ -124,6 +135,9 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   // The payment on the panel, when another wallet has paid that same bill: known, and not in doubt.
   const paidByAnother = trip?.ask.type === "pay" && address !== null
     ? heldElsewhere(elsewhere({ asked: [], went: bitcorn.went, moves: [], pending: payments.pending }, address), { recipient: trip.ask.recipient, units: BigInt(trip.ask.amount) }, new Set())?.on[0] : undefined;
+  // And when this very wallet has: what its window has just told them, the page says too.
+  const paidAlready = trip && (trip.ask.type === "pay" || trip.ask.type === "send") && address !== null
+    ? paidBefore({ rows: payments.rows, pending: payments.pending, moves: bitcorn.moves, timeOf }, { recipient: trip.ask.recipient, units: BigInt(trip.ask.amount) }, address).filter((p) => p.key !== inTrip) : [];
   const doubts: Doubt[] = [
     ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) && !bitcorn.forgotten(p.trade_ref) ? () => askPayment(p) : undefined })),
     ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: m.forgotten ? undefined : () => askMove(m) })),
@@ -142,7 +156,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
     <div className="page stablecoin-page sc simple" ref={rootRef}>
       <header><h1 tabIndex={-1}>{address === null ? "Get your wallet" : "Your wallet"}</h1></header>
       {notices}
-      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} linkedAddress={address} names={names} paidByAnother={paidByAnother} doubts={offline ? doubts.map((d) => ({ ...d, check: undefined })) : doubts} />}
+      {trip && open === null && <WalletTripPanel wallet={bitcorn} trip={trip} linkedAddress={address} names={names} paidByAnother={paidByAnother} paidAlready={paidAlready} doubts={offline ? doubts.map((d) => ({ ...d, check: undefined })) : doubts} />}
 
       {address === null && (
         <section className="panel ops">
@@ -185,7 +199,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
                 key={open.kind} out={open.kind === "out"} to={open.kind === "pay" ? open.to : null}
                 contractState={contractState} cursor={cursor} memberPubkey={memberPubkey!} walletAddress={address} subscriptionStatus={subscriptionStatus}
                 balanceUnits={units} readBalance={async () => (await read())?.units ?? null} timeOf={timeOf}
-                movesInDoubt={bitcorn.movesInDoubt.map((m) => ({ address: m.to, units: m.units }))} people={paidPeople(payments.rows)} pending={payments.pending} names={names} disabled={offline} bitcorn={bitcorn}
+                movesInDoubt={bitcorn.movesInDoubt.map((m) => ({ address: m.to, units: m.units }))} people={paidPeople(payments.rows)} rows={payments.view.kind === "error" ? null : payments.rows} pending={payments.pending} names={names} disabled={offline} bitcorn={bitcorn}
                 onClose={close} onAddMoney={() => go({ kind: "add" })}
               />
             )}
