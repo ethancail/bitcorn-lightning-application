@@ -96,7 +96,10 @@ function connect(url: string) {
    */
   const look = async () => {
     const found = await lookInList({
-      completeTo: async () => (await stablecoinApi.getSyncCursor(AbortSignal.timeout(12_000))).complete_to,
+      completeTo: async () => {
+        const { complete_to, staleness_label } = await stablecoinApi.getSyncCursor(AbortSignal.timeout(12_000));
+        return complete_to ?? (complete_to === null && staleness_label === "fresh" ? "reading" : null);
+      },
       timeOf,
       notListed: async () => (await stablecoinApi.getAskedPayments()).payments,
     }, DEFAULT_CHAIN.id, (p) => {
