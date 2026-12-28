@@ -498,8 +498,8 @@ async function runOnce(
   if (short) return short;
 
   // 1a. No ETH, or too little of it: the wallet's own fee comes out of the USDC.
-  const [eth, gasPrice] = await wait(Promise.all([readOrNull(calls.readEthBalance), readOrNull(calls.readGasPrice)]), "check", false);
-  const noEth = ethPays(eth, gasPrice) === false;
+  const readEthPays = async () => ethPays(...(await wait(Promise.all([readOrNull(calls.readEthBalance), readOrNull(calls.readGasPrice)]), "check", false)));
+  const noEth = (await readEthPays()) === false;
   if (noEth) {
     if (!req.walletTakesFeeInUsdc) {
       return {
@@ -697,13 +697,15 @@ async function runOnce(
   // 5. Settle, and record it before anything else can go wrong.
   // The wallet's answer is recorded however it arrives: in time, or after the
   // page stopped waiting. Until it arrives, the prompt counts as open.
+  // ETH once more: an approval has cost some, and can have taken minutes. Not known counts as not enough.
+  const alone = (await readEthPays()) === true;
   const stoppedLate = await stopForEarlier(
     true,
     approvedNow ? " Your approval stays in place for the next payment." : "",
   );
   if (stoppedLate) return stoppedLate;
   calls.onProgress({ kind: "settling" });
-  calls.onPaymentAsked(ethPays(eth, gasPrice) === true);
+  calls.onPaymentAsked(alone);
   const settleRequest = calls.settle(gas);
   settlePrompt.open = true;
   void settleRequest.then(

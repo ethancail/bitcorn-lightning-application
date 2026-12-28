@@ -458,6 +458,16 @@ describe("after the wallet was asked for the payment", () => {
     }
   });
 
+  // Catches: a payment that MetaMask's relayer may have cleared by the wallet's own count of transactions (unclearTries.ts), and so paid twice.
+  it("only a payment by itself, from a wallet with ETH for it right then, is one the wallet can only have sent itself", async () => {
+    const eth = (...reads: bigint[]) => reads.reduce((f, x) => f.mockResolvedValueOnce(x), vi.fn());
+    const alone = async (over: Partial<SettleCalls>) => { const c = calls(over); await createSettleRunner({ open: false }).run(REQ, c); return vi.mocked(c.onPaymentAsked).mock.calls; };
+    expect(await alone({})).toEqual([[true]]);
+    expect(await alone({ readAllowance: vi.fn().mockResolvedValue(0n), readBatchSupport: vi.fn().mockResolvedValue("supported") })).toEqual([[false]]);
+    expect(await alone({ readAllowance: vi.fn().mockResolvedValue(0n), readEthBalance: eth(10n ** 15n, 1n) })).toEqual([[false]]); // the approval took it
+    expect(await alone({ readGasPrice: vi.fn().mockRejectedValue(new Error("down")) })).toEqual([[false]]);
+  });
+
   it.each(ways)("permits: the member's own no is certain (%s)", async (_way, make) => {
     const c = make(fails(4001));
     await expect(createSettleRunner({ open: false }).run(REQ, c)).rejects.toMatchObject({ code: 4001 });
