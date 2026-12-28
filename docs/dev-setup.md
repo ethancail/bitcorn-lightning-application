@@ -616,6 +616,8 @@ wc -l < "$B/manifest.sha256"
 
 `tar` puts files back but removes none. A higher count means a file the gate made is still there, and a leftover `-wal` beside a restored `bitcorn.sqlite` can change what the DB holds. Delete each extra file by its exact name, then run the last three commands again, before anything opens the DB.
 
+**`treasury/db-copy` isn't in the backup, and the restore doesn't touch it.** Within the hour the treasury's API puts a copy of its database there, beside `db` (`docs/DATABASE.md`, the safe copy; slot N: `~/.bitcorn-dev/slot-N/treasury/db-copy`). List the folder before the gate (`ls ~/.bitcorn-dev/treasury/db-copy`), and in the teardown delete by name the files that the gate added.
+
 ### Reading a backup
 
 Never open a slot's SQLite backup in place, with any tool, `sqlite3 -readonly` included: an open of a WAL-mode DB writes its `-shm`, and the restore verifies the backup by sha256. This was seen on 2026-12-07 with sqlite3 3.45.1, on a scratch backup taken with its `-wal` and `-shm`: one `-readonly` `SELECT` changed the `-shm`'s sha256 and left the other two files alone. Copy the main file and its `-wal` if present (not the `-shm`, which SQLite rebuilds) into a fresh temp directory, and read the copy. Re-verify the backup's hashes after any inspection:
@@ -1099,6 +1101,34 @@ npm run dev:all
 **The BASE loop.** A Worker URL is also the API's switch for the BASE sync loop (`app/api/src/index.ts`, `startBaseSyncLoop`). With the stub on, the loop runs, gets 404 for `/base/*` every 10 minutes (every minute while the Stablecoin page or the treasury's dashboard is open), and records each failed attempt in the slot's own DB; that is accepted (ruling 4). **A rail gate runs with the stub off.**
 
 **What it never does**, each guarded by `scripts/worker-stub.test.mjs` (run in CI's API job): proxy anything (its only imports are `node:fs`, `node:http`, `node:path`, `node:url`), listen anywhere but `127.0.0.1` (the host is a constant; no argument changes it), answer a write, or log a header (each request logs its method, path and status only; the `Authorization` header carries the slot's JWT). It cannot reach a member node: it lives in `scripts/`, outside the API image's build context (`./app/api`), and both composes pin the production Worker URL.
+
+### The BitCorn wallet with real nodes
+
+Everything real but the chain (a local copy of Base's test network), the sponsor, the passkey and MetaMask. First run on 2026-12-28. `wallet/checks/app.ts` needs none of this: use this setup for what only real nodes show, the membership and the node's own reading of the chain.
+
+It runs as a gate: slot 1 with its phases ([Polar regtest gate](#polar-regtest-gate): lock, install check, pre-flight, backup). Also `npm ci` in the root, `app/api`, `app/web`, `app/web/runtime`, `wallet` and `cloudflare-worker`, Foundry, and Chrome. **The Worker stub stays off** ([The Worker stub](#the-worker-stub)): it answers 404 to every `/base/*`. Everything listens on 127.0.0.1.
+
+1. **The chain copy, first and in a process of its own,** so that it outlives the servers. From `wallet/local`: `startFork(8755)`, its `setFee(25)`, then `startSponsor(<its url>)`. Note its block number. Then `evm_setIntervalMining [1]`: the node only reads blocks 64 deep, and without this none are made. Serve the sponsor over HTTP too, for step 4.
+2. **The treasury's API:** `npm run dev:treasury`. Read its key, `public_key_b64url` in `GET http://127.0.0.1:3101/api/admin/subscription/public-key`.
+3. **The app's Worker,** in `cloudflare-worker`: `npx --no-install wrangler dev --local --ip 127.0.0.1 --port 8787`, with a `--var NAME:value` for each of `SUBSCRIPTION_PUBLIC_KEY` (step 2), `BASE_RPC_URL` (the copy), `BASE_CHAIN_ID` (84532), `SETTLEMENT_ROUTER_ADDRESS` and `USDC_TOKEN_ADDRESS` (`ROUTER` and `USDC` in `wallet/src/config.ts`), and `SETTLEMENT_ROUTER_DEPLOY_BLOCK` (the number from step 1, or it searches the public node's whole history).
+4. **The wallet's server.** `wallet/local/serve.ts` can't be used as it is: it makes a treasury key of its own, and real nodes then get no ticket. A launcher does it, run in `wallet/`:
+   ```ts
+   // node launcher.mts <file with the treasury's public key> <folder for the book>
+   import { readFileSync } from "node:fs";
+   const { certificate, chainAt, PORTS } = await import(`${process.cwd()}/local/serve.ts`);
+   const { startWorker } = await import(`${process.cwd()}/local/worker.ts`);
+   const worker = await startWorker(
+     { chain: chainAt("<the copy>"), sponsor: chainAt("<the sponsor from step 1>") },
+     { bindings: { SUBSCRIPTION_PUBLIC_KEY: readFileSync(process.argv[2], "utf8").trim() }, keep: process.argv[3], https: { ...certificate(), port: PORTS.wallet } });
+   setInterval(() => { const l = worker.logs.splice(0).join(""); if (l) console.log(l); }, 500);
+   ```
+5. **The member's API:** `npm run dev:memberA` with `BITCORN_WALLET_URL=https://localhost:8752`, `COINBASE_WORKER_URL=http://127.0.0.1:8787`, `BASE_RPC_URL` (the copy), `BASE_CHAIN_ID=84532` and `NODE_EXTRA_CA_CERTS=<checkout>/wallet/.run/ca.crt` (step 4 makes that file). Give the treasury the same settings to show that the wallet stays off there. Wait until `treasury_signature` in `/api/subscription/status` is `verified`.
+6. **The page:** `buildWeb` and `serveWeb` from `wallet/local/app.ts`, on 5174: the built app, served as the image does. In the browser map `umbrel.local` to 127.0.0.1, set `window.__API_BASE__` to the member's API before the page loads, trust the wallet's certificate, and send `https://sepolia.base.org` to the copy.
+7. **A member who isn't one yet:** pay by the page's own button and mine one block. (Farmer1's time on slot 1 had run out by December 2026.)
+8. **The node's second reading** ("complete_to", `docs/API.md`) comes 30 minutes after the API's start and covers only the blocks read by then. Restart the API after the payments that it should cover, and then leave it alone.
+9. **Teardown** as in every gate. Also remove what the treasury's API left in `treasury/db-copy` ([DB backup and restore](#db-backup-and-restore)).
+
+A phone, a real passkey, the real MetaMask and Coinbase's sponsor are for a person to try.
 
 ## When to use this vs the real test nodes
 
