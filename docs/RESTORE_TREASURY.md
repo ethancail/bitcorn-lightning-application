@@ -1,8 +1,10 @@
 # Restore the treasury's member records
 
-Use this when the treasury's records are lost or damaged: members missing, the Members page failing, or the BitCorn app not starting. It puts back the last good copy the treasury made of itself. It takes about 20 minutes, and members wait meanwhile: nobody is charged and nobody is cut off.
+Use this when the treasury's records are lost or damaged: members missing, the Members page failing, or the BitCorn app not starting. The treasury may also warn "The member records may be damaged" or "Member records may be missing": if that warning is still there after an hour, ask for help before you start. It puts back the last good copy the treasury made of itself. It takes about 20 minutes, and members wait meanwhile: nobody is charged and nobody is cut off.
 
 The bitcoin and the channels are not in these records. Nothing here touches them.
+
+**The copies are on the treasury's own disk.** They help against damage and mistakes, not when the machine or its disk is lost.
 
 > **Nobody has run these steps on an Umbrel yet.** Every step marked ⚠ is untried there. The commands for steps 4, 5 and 7 were run on a development machine. If a step does not show what it should, stop there and ask for help. Waiting is safe.
 
@@ -24,7 +26,7 @@ A=/home/umbrel/umbrel/app-data/bitcorn-lightning-node; T=$(date +%Y%m%d-%H%M)
 sudo ls -l $A/data/db-copy
 ```
 
-Shows one or two files like `bitcorn-000123-2027-01-05T10-00-00Z.sqlite`. The time is UTC; the higher number is newer. *None there?* ⚠ Open Settings > Backups on the Umbrel, look inside a backup for `bitcorn-lightning-node/data/db-copy`, and put its files in that folder. *None there either?* Stop and ask for help.
+Shows one or two files like `bitcorn-000123-2027-01-05T10-00-00Z.sqlite`. The time is UTC; the higher number is newer. *None there?* ⚠ Umbrel's own backup has them only if somebody set it up. Look at Settings > Backups on the Umbrel. If a backup is listed, look inside it for `bitcorn-lightning-node/data/db-copy` and put its files in that folder. *No backup, or none in it?* Stop and ask for help.
 
 **2. ⚠ Stop BitCorn.**
 
