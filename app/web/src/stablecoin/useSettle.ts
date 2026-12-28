@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
+import type { Alike } from "../bitcorn-wallet/src/conversation.ts";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import type { SubscriptionStatus } from "../api/client";
@@ -70,6 +71,8 @@ export interface SettleInput {
   walletFeeShown: boolean;
   /** This payment's own reference, for the BitCorn wallet (useBitcornSettle.ts). MetaMask's comes from its record of earlier tries (unclearTries.ts). */
   tradeRef?: Hex;
+  /** For the BitCorn wallet: one like it that the node has in its list, so that its window can warn of it too. */
+  alike?: Alike;
   /** MetaMask's: payments by other wallets that the member has said are for something else (twoWallets.ts). */
   others?: ReadonlySet<string>;
 }

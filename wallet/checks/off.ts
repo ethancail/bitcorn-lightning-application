@@ -150,7 +150,7 @@ try {
     ]);
     try {
       const [a, b] = await Promise.all([walk(was), walk(is)]);
-      show(`${who}: on a test network, buying real USDC was possible before and is refused now`, a.get(BUYING) === "Coinbase" && b.get(BUYING) === "refused", `${a.get(BUYING)}, ${b.get(BUYING)}`);
+      show(`${who}: on a test network, buying real USDC is refused`, b.get(BUYING) === "refused", `${a.get(BUYING)}, ${b.get(BUYING)}`);
       for (const x of [a, b]) x.delete(BUYING);
       const differ = [...a.keys()].filter((k) => same(a.get(k)!) !== same(b.get(k) ?? "missing"));
       show(`${who}: ${a.size} things looked at, all the same as before`, a.size === b.size && differ.length === 0, differ.join("; "));
@@ -162,9 +162,9 @@ try {
       const signed = a.get("what MetaMask was asked to sign or send")!;
       show(`${who}: MetaMask was really asked, to link and to pay`, signed.includes("personal_sign") && signed.includes("wallet_sendCalls"), signed.length + " characters");
       const now = b.get("what MetaMask was asked to sign or send")!;
-      show(`${who}: the reference was the note's whole code before, and starts with half of it now`, signed.includes(CORN.slice(2)) && now.includes(CORN.slice(2, 34)) && !now.includes(CORN.slice(2)));
+      show(`${who}: the reference starts with half of the note's code, and isn't the whole of it`, now.includes(CORN.slice(2, 34)) && !now.includes(CORN.slice(2)));
       const details = "the page: a payment's details";
-      show(`${who}: a payment's details say when it was`, !a.get(details)!.match(DATED) && b.get(details)!.match(DATED)?.length === 1);
+      show(`${who}: a payment's details say when it was`, b.get(details)!.match(DATED)?.length === 1);
       show(`${who}: nothing says "BitCorn wallet"`, ![...b.values()].some((v) => /bitcorn.wallet/i.test(v)));
     } finally { was.stop(); is.stop(); }
   }

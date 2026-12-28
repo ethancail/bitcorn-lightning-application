@@ -65,7 +65,7 @@ export function useBitcornSettle({ registeredWalletAddress, subscriptionStatus, 
     if (!ready || !bitcorn || !input.tradeRef) return;
     const asked = bitcorn.start({
       type: "pay", address: checked.walletAddress, recipient: checked.recipientAddress, amount: checked.amountUnits.toString(), tradeRef: input.tradeRef,
-      ...(recipientName ? { name: recipientName } : {}),
+      ...(recipientName ? { name: recipientName } : {}), ...(input.alike ? { alike: input.alike } : {}),
     }, input.reference);
     if (asked) onAsked?.();
     else setStep({ kind: "error", message: BUSY, notSent: true });

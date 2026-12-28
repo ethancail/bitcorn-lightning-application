@@ -48,7 +48,13 @@ test("ignores public pages, other windows, and anything not exactly a request", 
   for (const origin of PUBLIC) channel.receive({ source: opener, origin, data: open });
   channel.receive({ source: {}, origin: NODE, data: open });
   for (const extra of [{ label: "Pay Bob $5" }, { noTicket: "a sentence of the page's own" }]) channel.receive({ source: opener, origin: NODE, data: { ...open, ...extra } });
+  // The node's hint that it was paid before: figures, and no words of its own.
+  const pay = { v: VERSION, type: "pay", id: "p", address: ONE, recipient: TWO, amount: "5", tradeRef: `0x${"01".repeat(32)}` };
+  const alike = { amount: "5", at: 1, read: true };
+  for (const bad of ["paid", { ...alike, note: "Call 555-0100" }, { ...alike, amount: "$5" }, { ...alike, at: "today" }, { ...alike, read: "yes" }]) channel.receive({ source: opener, origin: NODE, data: { ...pay, alike: bad } });
   assert.deepEqual([heard, sent], [[], []]);
+  channel.receive({ source: opener, origin: NODE, data: { ...pay, alike } });
+  assert.deepEqual(heard.map((r) => r.id), ["p"]);
 });
 
 // catches: a name that reads like another one, or like an address, reaching the approve screen
