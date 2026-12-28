@@ -109,8 +109,8 @@ export function parseRecipient(typed: string): Address {
 export const hasNoCapitals = (typed: string): boolean => /^0x[0-9a-f]{40}$/.test(typedAddress(typed));
 /** All in capitals: the same. */
 export const isAllCapitals = (typed: string): boolean => /^0x[0-9A-F]{40}$/.test(typedAddress(typed)) && !hasNoCapitals(typed);
-/** "0X" is how some places write it. */
-const typedAddress = (typed: string): string => typed.trim().replace(/^0X/, "0x");
+/** As the app's forms take it (app/web/src/stablecoin/address.ts): without the gaps, and the comma or full stop before or after it, that came along when it was copied. "0X" is how some places write it. */
+const typedAddress = (typed: string): string => typed.replace(/\s+/g, "").replace(/^[,.]+|[,.]+$/g, "").replace(/^0X/, "0x");
 export function parseAmount(typed: string): bigint {
   const text = typed.trim().replace(/^\$/, "");
   // Commas only where thousands go: "1,5" is not 15.

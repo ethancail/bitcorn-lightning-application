@@ -2,8 +2,12 @@
 
 import { getAddress, isAddress, type Address } from "viem";
 
-/** As the member gave it, but for the gaps of one copied in groups, and "0X", which some places write. */
-export const typedAddress = (typed: string): string => typed.replace(/\s+/g, "").replace(/^0X/, "0x");
+/**
+ * As the member gave it, but for what comes along when it is copied: the gaps of one written in groups, a line break, and
+ * a comma or a full stop before or after it. And "0X", which some places write. Nothing inside it is guessed at. Both forms
+ * show what is left in full before a wallet opens.
+ */
+export const typedAddress = (typed: string): string => typed.replace(/\s+/g, "").replace(/^[,.]+|[,.]+$/g, "").replace(/^0X/, "0x");
 
 /** Written without capitals. It may be right, but nothing in it can say so. */
 export const hasNoCapitals = (address: string): boolean => address.slice(2) === address.slice(2).toLowerCase();

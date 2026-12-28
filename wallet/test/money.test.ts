@@ -448,6 +448,8 @@ test("the wallet answers for every request only when it has a note of each, all 
 test("a mistyped address or amount is refused, not guessed at", () => {
   assert.equal(parseRecipient(` ${BOB.toLowerCase()} `), BOB);
   assert.equal(parseAmount("1,850.50"), 1_850_500_000n);
+  assert.deepEqual([parseRecipient(`${BOB},\n`), parseRecipient(` .${BOB}`)], [BOB, BOB]); // what came along when it was copied
+  assert.throws(() => parseRecipient(BOB.replace("F7", "F,7")), Failure);
   assert.throws(() => parseRecipient(BOB.replace("9bf6EB", "9bf6Eb")), Failure); // one letter's case
   // With no capitals nothing can show a wrong letter, nor all in capitals: it is taken, and the member is told.
   const capitals = `0x${BOB.slice(2).toUpperCase()}`;
