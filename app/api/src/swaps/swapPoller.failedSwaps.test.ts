@@ -1,0 +1,149 @@
+// guards: money, integrity
+// What a member's record says after Loop calls a swap failed: a swap Loop still
+// works on is followed to its real end, and what a failed one cost is kept.
+// Real poller, database and cost sums; Loop's list and LND's payments are stand-ins.
+
+import fs from "fs";
+import os from "os";
+import path from "path";
+import crypto from "crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-failed-"));
+process.env.DB_DIR = TMP_DB;
+afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
+
+const live = vi.hoisted(() => ({ swaps: [] as any[], payments: [] as any[], lndDown: false }));
+vi.mock("../lightning/loop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/loop")>()),
+  listLoopSwaps: async () => live.swaps,
+}));
+vi.mock("../lightning/lnd", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/lnd")>()),
+  getLndPaymentsSince: async () => {
+    if (live.lndDown) throw new Error("LND unreachable");
+    return { payments: live.payments };
+  },
+}));
+
+const NODE = "02aa";
+const AMOUNT = 500_000;
+const PREPAY = 30_000;
+const DAY = 86_400_000;
+let db: typeof import("../db").db;
+let poll: () => Promise<void>;
+let costs: typeof import("../api/member-costs").getMemberCosts;
+let limits: typeof import("./swapLimits").getMemberSwapLimits;
+
+beforeAll(async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  (await import("../db/migrate")).runMigrations();
+  ({ db } = await import("../db"));
+  ({ pollSwapStatuses: poll } = await import("./swapPoller"));
+  ({ getMemberCosts: costs } = await import("../api/member-costs"));
+  ({ getMemberSwapLimits: limits } = await import("./swapLimits"));
+});
+
+beforeEach(() => {
+  for (const t of ["swap_events", "swap_executions", "swap_requests", "network_payments"]) db.prepare(`DELETE FROM ${t}`).run();
+  Object.assign(live, { swaps: [], payments: [], lndDown: false });
+});
+
+function started(type: "loop_out" | "loop_in", o: { status?: string; reason?: string; at?: number } = {}) {
+  const id = crypto.randomUUID();
+  const at = o.at ?? Date.now();
+  const status = o.status ?? "initiated";
+  db.prepare(`
+    INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, quoted_prepay_sat, failure_reason)
+    VALUES (?, ?, ?, ?, 'member', ?, ?, ?, ?, ?, ?)
+  `).run(id, at, at, NODE, type, type === "loop_out" ? "lightning_to_chain" : "chain_to_lightning", status, AMOUNT, type === "loop_out" ? PREPAY : null, o.reason ?? null);
+  db.prepare(`
+    INSERT INTO swap_executions (id, swap_request_id, provider, provider_swap_id, status, started_at) VALUES (?, ?, 'loop', ?, ?, ?)
+  `).run(crypto.randomUUID(), id, id, status, at);
+  return id;
+}
+const says = (id: string, state: string, failure_reason: string | null, cost: Partial<Record<"server" | "onchain" | "offchain", number>> = {}, endedMs = Date.now()) => {
+  live.swaps = [{
+    id, type: "", state, failure_reason, amount: AMOUNT, cost_server: cost.server ?? 0, cost_onchain: cost.onchain ?? 0,
+    cost_offchain: cost.offchain ?? 0, initiation_time: 0, last_update_time: endedMs * 1e6, outgoing_channels: [], label: "",
+  }];
+  return poll();
+};
+const row = (id: string) => db.prepare("SELECT status, failure_reason, actual_fee_sat FROM swap_requests WHERE id = ?").get(id);
+const TEMPORARY = "FAILURE_REASON_TEMPORARY";
+
+describe("a swap Loop calls failed but still works on", () => {
+  it.each([
+    ["loop_out", TEMPORARY],
+    ["loop_in", TEMPORARY],
+    ["loop_in", "FAILURE_REASON_INCORRECT_AMOUNT"],
+  ] as const)("%s, %s: counts toward the daily limit, and the record becomes Loop's when it ends", async (type, reason) => {
+    const left = async () => (await limits(NODE))[type].daily_remaining_sats;
+    const before = await left();
+    const id = started(type);
+    await says(id, "FAILED", reason);
+    expect(row(id)).toEqual({ status: "failed", failure_reason: reason, actual_fee_sat: null });
+    expect(await left()).toBe(before - AMOUNT);
+    await says(id, "SUCCESS", null, { server: 2_500, onchain: 1_500 });
+    expect(row(id)).toEqual({ status: "completed", failure_reason: null, actual_fee_sat: 4_000 });
+  });
+
+  it("nothing new from Loop is not a change: the day until another may start keeps running", async () => {
+    const id = started("loop_out");
+    await says(id, "FAILED", TEMPORARY);
+    db.prepare("UPDATE swap_requests SET updated_at = 1000").run();
+    await poll();
+    expect(db.prepare("SELECT updated_at FROM swap_requests WHERE id = ?").get(id)).toEqual({ updated_at: 1_000 });
+  });
+
+  it("an old record is put right too, dated when Loop finished it", async () => {
+    const id = started("loop_out", { status: "failed", reason: TEMPORARY, at: Date.now() - 90 * DAY });
+    await says(id, "SUCCESS", null, { server: 2_500 }, Date.now() - 80 * DAY);
+    expect(row(id)).toEqual({ status: "completed", failure_reason: null, actual_fee_sat: 2_500 });
+    expect(costs(NODE).withdraw_fees_sat).toBe(0);
+  });
+});
+
+describe("what a failed swap cost", () => {
+  it("a top-up that timed out keeps both network fees, and the 30 days count them", async () => {
+    const id = started("loop_in");
+    await says(id, "FAILED", "FAILURE_REASON_TIMEOUT", { onchain: 5_400 });
+    expect(row(id)).toMatchObject({ status: "failed", actual_fee_sat: 5_400 });
+    expect(costs(NODE)).toMatchObject({ topup_fees_sat: 5_400, total_sat: 5_400 });
+  });
+
+  const lostPrepay = (id: string) => {
+    const e = db.prepare("SELECT event_json FROM swap_events WHERE swap_request_id = ? ORDER BY rowid DESC LIMIT 1").get(id) as { event_json: string };
+    return JSON.parse(e.event_json).lost_prepay_sat;
+  };
+  const failOut = (id: string) => says(id, "FAILED", "FAILURE_REASON_OFFCHAIN", { offchain: 12 });
+
+  it("a withdrawal whose prepay LND paid: the prepay is part of the cost", async () => {
+    live.payments = [{ id: "aa", tokens: PREPAY, is_confirmed: true }];
+    const id = started("loop_out");
+    await failOut(id);
+    expect(row(id)).toMatchObject({ actual_fee_sat: PREPAY + 12 });
+    expect(lostPrepay(id)).toBe(PREPAY);
+  });
+
+  it("the member's own payment of the same amount is not the prepay", async () => {
+    live.payments = [{ id: "aa", tokens: PREPAY, is_confirmed: true }];
+    db.prepare("INSERT INTO network_payments (payment_hash, direction, status, amount_sats, created_at) VALUES ('aa', 'send', 'succeeded', ?, 1)").run(PREPAY);
+    const id = started("loop_out");
+    await failOut(id);
+    expect(row(id)).toMatchObject({ actual_fee_sat: 12 });
+    expect(lostPrepay(id)).toBe(0);
+  });
+
+  it("LND can't say yet: the failure shows, no cost is claimed, and the next tick asks again", async () => {
+    live.lndDown = true;
+    live.payments = [{ id: "aa", tokens: PREPAY, is_confirmed: true }];
+    const id = started("loop_out");
+    await failOut(id);
+    expect(row(id)).toEqual({ status: "failed", failure_reason: "FAILURE_REASON_OFFCHAIN", actual_fee_sat: null });
+    live.lndDown = false;
+    await poll();
+    expect(row(id)).toMatchObject({ actual_fee_sat: PREPAY + 12 });
+  });
+});

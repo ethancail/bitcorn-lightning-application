@@ -6,6 +6,7 @@ import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import fs from "fs";
 import path from "path";
+import { FAILED_BUT_PENDING } from "./loopPending";
 import { ENV } from "../config/env";
 
 // ─── Proto loading ───────────────────────────────────────────────────────────
@@ -439,10 +440,6 @@ export type SwapInfo = {
   /** What the swap was started with; "" when it had none. */
   label: string;
 };
-
-/** loopd reports these as FAILED but still holds the swap as pending: it
- *  resumes it (loopdb/swapstate.go, SwapState.IsPending, at v0.33). */
-const FAILED_BUT_PENDING = ["FAILURE_REASON_TEMPORARY", "FAILURE_REASON_INCORRECT_AMOUNT"];
 
 /** Whether loopd may still move sats for this swap. */
 export function loopSwapMayBeRunning(swap: Pick<SwapInfo, "state" | "failure_reason">): boolean {

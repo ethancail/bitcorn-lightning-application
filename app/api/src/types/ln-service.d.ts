@@ -122,7 +122,8 @@ declare module "ln-service" {
   export function getPayments(options: {
     lnd: any;
     created_after?: string;
-  }): Promise<{ payments: Array<{ is_confirmed: boolean; tokens: number }>; next?: string }>;
+    created_before?: string;
+  }): Promise<{ payments: Array<{ id: string; is_confirmed: boolean; tokens: number }>; next?: string }>;
 
   export interface Forward {
     created_at: string;

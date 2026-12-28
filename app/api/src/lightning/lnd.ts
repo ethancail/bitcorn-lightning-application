@@ -347,12 +347,13 @@ export async function getLndInvoice(paymentHash: string) {
   );
 }
 
-/** The payments LND has completed since a time, newest first; `next` when there are more. */
-export async function getLndPaymentsSince(createdAfter: string) {
+/** The payments LND has completed since a time (and before another, when given),
+ *  newest first; `next` when there are more. */
+export async function getLndPaymentsSince(createdAfter: string, createdBefore?: string) {
   const { lnd } = getLndClient();
   return withDeadline(
     "getLndPaymentsSince",
-    () => getPayments({ lnd, created_after: createdAfter }),
+    () => getPayments({ lnd, created_after: createdAfter, created_before: createdBefore }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
