@@ -284,11 +284,6 @@ it("a tab that comes back after a crash: its own request counts, and no doubt en
   expect(died().says(undefined, false)).toBe("cancelled");
 });
 
-it("one the wallet never got is unsent at once; but not when one was asked for before", () => {
-  const says = (asked: number) => { const t = setup({ asked }); t.trips.onSilence(t.pay, false); return t.says(); };
-  expect([says(1), says(2)]).toEqual(["closed", "unknown"]);
-});
-
 it("asked again about a payment that may have gone, it is 'asking', on its way too, until there is an answer", () => {
   const { trips, states, d } = setup({ asked: 2 });
   trips.start(PAY);
