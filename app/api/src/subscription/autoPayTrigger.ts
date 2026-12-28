@@ -30,7 +30,7 @@ export type AutoPayTier =
 
 /** The recoverable-lapsed set auto-pay fires on (Gate-1 recommendation A,
  *  operator-confirmed): all three are recoverable by one single-cycle pay. */
-const RECOVERABLE_LAPSED = new Set<string>([
+export const RECOVERABLE_LAPSED: ReadonlySet<string> = new Set<string>([
   "worker_lapsed",
   "routing_lapsed",
   "close_due",

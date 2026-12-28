@@ -475,20 +475,46 @@ describe("C18 — a status without a numeric paid_through is refused before any 
 });
 
 describe("clearing on credit (§6 Q1(a)) — runs before the marker check", () => {
-  it("a marker whose txid the status now shows as last_payment_txid clears, and auto-pay proceeds", async () => {
+  it("a marker whose txid the status now shows as last_payment_txid clears; auto-pay stops there, and decides afresh at its next try", async () => {
     insertMarker(60, "txpaid");
     h.status = applicable({ last_payment_txid: "txpaid" });
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
+    expect(active()).toHaveLength(0);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     expect(await auto()).toMatchObject({ ok: true });
   });
 
   it("a txid-less marker clears once paid_through moves past the one it recorded", async () => {
     insertMarker(60, null);
     h.status = applicable({ paid_through: 2_000_000 });
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
     expect(await auto()).toMatchObject({ ok: true });
   });
 
   it("no credit → the marker holds", async () => {
     insertMarker(60, "txpending");
     expect(await auto()).toMatchObject({ ok: false, code: "settlement_pending" });
+  });
+});
+
+describe("an automatic payment needs a status that still says it is due", () => {
+  const DAY = 86_400_000;
+
+  it.each([
+    ["paid up", { current_tier: "current", paid_through: Date.now() + 30 * DAY }],
+    ["the date has moved but the tier not yet, as in the middle of a treasury scan", { paid_through: Date.now() + 30 * DAY }],
+    ["never paid", { current_tier: "prepay" }],
+    ["no tier", { current_tier: undefined }],
+  ])("%s → nothing sent, no marker", async (_name, over) => {
+    h.status = applicable(over);
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(active()).toHaveLength(0);
+  });
+
+  it("a member paying by hand, early and on purpose, still can", async () => {
+    h.status = applicable({ current_tier: "current", paid_through: Date.now() + 5 * DAY });
+    expect(await manual()).toMatchObject({ ok: true });
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
   });
 });

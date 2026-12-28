@@ -148,6 +148,8 @@ export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType 
     case "status_incomplete":
     case "payment_in_flight":
     case "settlement_pending":
+    // Paid up between auto-pay's two looks at the status: nothing to tell.
+    case "nothing_due":
     case "pay_target_changed":
     case "repeat_unacknowledged":
       return null;

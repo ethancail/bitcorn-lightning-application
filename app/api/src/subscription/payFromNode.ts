@@ -48,6 +48,7 @@
 
 import { SUBSCRIPTION_PRICE_CAP_SATS, checkSubscriptionPrice } from "./priceCap";
 import { LndFilesMissingError } from "../lightning/lndPaths";
+import { RECOVERABLE_LAPSED } from "./autoPayTrigger";
 import type { NothingSentProof } from "./sendMarker";
 
 // ─── Error contract ──────────────────────────────────────────────────────
@@ -78,6 +79,9 @@ export type PayFromNodeError =
   | "price_above_acknowledged"
   // Auto only: no price has ever been acknowledged (a manual send fills it).
   | "price_unacknowledged"
+  // Auto only: the status this send was derived from shows nothing to pay, or
+  // has just shown an earlier payment credited (a silent deferral).
+  | "nothing_due"
   // treasury-price-trust (spec §4, §5, §6.3). The status response is not
   // signed, or its signature fails, or it cannot be checked: no actor reads
   // it, so nothing is sent (D5).
@@ -105,6 +109,7 @@ export function errorHttpStatus(code: PayFromNodeError): number {
     case "settlement_overdue":
     case "price_above_acknowledged":
     case "price_unacknowledged":
+    case "nothing_due":
     case "price_not_integer":
     case "price_above_cap":
     case "deposit_address_changed":
@@ -403,6 +408,7 @@ export type DeriveStatusResult =
       ok: true;
       target: PaymentTarget;
       credit: { paid_through: number | null; last_payment_txid: string | null };
+      current_tier: string | null;
     }
   | DeriveStatusFailure;
 
@@ -442,7 +448,13 @@ export async function deriveLocalMemberStatus(memberPubkey?: string): Promise<De
     : null;
   const refusal = payTargetRefusal(target, pinned, SUBSCRIPTION_PRICE_CAP_SATS);
   if (refusal) return { ok: false, ...refusal };
-  return { ok: true, target, credit: parseCreditState(result.status) };
+  const tier = (result.status as { current_tier?: unknown }).current_tier;
+  return {
+    ok: true,
+    target,
+    credit: parseCreditState(result.status),
+    current_tier: typeof tier === "string" ? tier : null,
+  };
 }
 
 // ─── Shared execution entry point ────────────────────────────────────────────
@@ -566,7 +578,7 @@ export async function readWalletForPayment(): Promise<WalletReading> {
  * before it is checked, and the manual echo comes before the marker check):
  *
  *   manual: derive → clear-on-credit → echo → marker check → price ceiling
- *   auto:   derive → clear-on-credit →        marker check → price ceiling
+ *   auto:   derive → clear-on-credit → still due? → marker check → price ceiling
  *   then:   fee estimate → balance pre-check → WRITE THE MARKER (and, where
  *           ruled, the acknowledged price) in one committed transaction →
  *           broadcast → txid.
@@ -625,7 +637,31 @@ export async function executePayFromNode(
     const { memberPubkey } = args;
 
     // Clear on credit first, from the same status this send derives from.
-    clearMarkersOnCredit(db, memberPubkey, status.credit, nowSec());
+    const credited = clearMarkersOnCredit(db, memberPubkey, status.credit, nowSec());
+
+    // Auto-pay decided on an EARLIER status, and a payment made by hand can be
+    // credited between the two. So this one must still show a lapse, and if it
+    // has just shown a remembered payment credited, the next tick decides again.
+    // The date is read beside the tier: in the middle of a scan a treasury moves the date
+    // first and the tier only at the end. A manual payment is the
+    // member's own decision and may be early.
+    if (args.origin === "auto") {
+      const lapsed =
+        status.current_tier !== null &&
+        RECOVERABLE_LAPSED.has(status.current_tier) &&
+        status.credit.paid_through < Date.now();
+      if (credited > 0 || !lapsed) {
+        return {
+          ok: false,
+          code: "nothing_due",
+          detail:
+            credited > 0
+              ? "an earlier payment has just been credited"
+              : `the membership is not due (tier ${status.current_tier}, paid through ${status.credit.paid_through})`,
+          price_sats,
+        };
+      }
+    }
 
     // The echo (D1, manual only): what the member was shown is what is sent.
     // Compared against the SAME target this call sends with, under the lock,

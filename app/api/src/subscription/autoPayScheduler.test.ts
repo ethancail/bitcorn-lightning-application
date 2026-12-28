@@ -17,6 +17,8 @@ process.env.SECRETS_DIR = path.join(TMP, "secrets");
 
 const h = vi.hoisted(() => ({
   status: null as unknown,
+  /** When set, what every look at the status after the first one gets. */
+  secondLook: null as unknown,
   nextTxid: 1,
   confirmed: 1_000_000,
   reserve: 0,
@@ -24,7 +26,11 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("./memberStatusClient", () => ({
-  fetchLocalSubscriptionStatus: async () => ({ ok: true, status: h.status }),
+  fetchLocalSubscriptionStatus: async () => {
+    const status = h.status;
+    if (h.secondLook) h.status = h.secondLook;
+    return { ok: true, status };
+  },
 }));
 
 // The cap is not under test here (treasury-price-trust's controls test it);
@@ -91,6 +97,7 @@ beforeEach(() => {
   db.prepare("DELETE FROM member_profile").run();
   db.prepare("DELETE FROM subscription_deposit_address_pin").run();
   h.status = status();
+  h.secondLook = null;
   h.nextTxid = 1;
   h.confirmed = 1_000_000;
   h.reserve = 0;
@@ -321,5 +328,20 @@ describe("after a failed try (Ethan, 2026-12-28)", () => {
     await tick();
     expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.status).toBe("resolved");
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe("a payment by hand is credited between auto-pay's two looks at the status", () => {
+  const paidUp = () => status({ current_tier: "current", paid_through: Date.now() + 30 * 24 * HOUR * 1000, last_payment_txid: "txhand" });
+
+  // An old marker, past the hold time, or none (paid from another wallet).
+  it.each([["from this node", "txhand"], ["from another wallet", null]])("paid %s: auto-pay sends nothing, then or later", async (_name, txid) => {
+    if (txid) insertMarker(HOUR, txid);
+    h.secondLook = paidUp();
+    await tick();
+    await tick();
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(markers.listActiveMarkers(db, PUB)).toHaveLength(0);
+    expect(rows()).toHaveLength(0);
   });
 });
