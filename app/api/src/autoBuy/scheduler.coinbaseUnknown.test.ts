@@ -269,7 +269,10 @@ describe("the key is changed while a buy is held", () => {
 
   it("while the order was on its way: counts as changed after it", async () => {
     vi.stubGlobal("fetch", ((real: typeof fetch) => async (url: string, init: RequestInit = {}) => {
-      if (init.method === "POST") { vi.setSystemTime((T0 + 30) * 1000); newKey(T0 + 30); }
+      if (init.method === "POST") {
+        newKey(T0 + 30);
+        vi.setSystemTime((T0 + 50) * 1000); // the lost answer is noticed, and the row written, after that
+      }
       return real(url, init);
     })(fetch));
     await heldThen(T0 + 30);
