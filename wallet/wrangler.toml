@@ -54,6 +54,8 @@ class_name = "Sanctions"
 #   RPC_URL      a Base node address. Unset: Base's public one, which is enough on the test network only.
 #                THE MAIN NETWORK NEEDS IT: a node that answers searches (eth_getLogs), because the public one there
 #                refuses them, and then no payment is ever confirmed. SECURITY.md, "The mainnet switch".
+#   OPERATOR_KEY a long random word of Ethan's own (32 characters at least: `openssl rand -hex 32`). Takes a wallet off a
+#                member's list of 20 (README.md, "A member's 20 wallets"). Unset: nobody can. Set it when it is needed, and take it away again.
 #
 # Not a secret, but set the same way, and the same value as on the rail's own Worker (cloudflare-worker/):
 #   SUBSCRIPTION_PUBLIC_KEY   the treasury's public key. Unset: nobody gets a ticket, so BitCorn pays for no new wallet and no payment.

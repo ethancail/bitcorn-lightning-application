@@ -23,6 +23,8 @@ export interface Env {
   RPC_URL?: string;
   /** The treasury's public key, the same value as on the rail's Worker. Unset: no member can be told from a stranger, so nobody gets a ticket. */
   SUBSCRIPTION_PUBLIC_KEY?: string;
+  /** Secret, and only for whoever runs this server: takes a wallet off a member's list. 32 characters at least. Unset, or shorter: there is no such way in. */
+  OPERATOR_KEY?: string;
 }
 
 const HEADERS: Record<string, string> = {
@@ -98,6 +100,22 @@ async function ticket(request: Request, env: Env): Promise<Response> {
   return given ? json(200, given) : json(429, { error: "limit_member" });
 }
 
+/**
+ * For whoever runs this server, by hand: which wallets a member has among their 20, and one of them taken off. It moves no money and changes no wallet.
+ * It answers nobody else, no page ever, and without the secret it isn't there.
+ */
+async function operator(request: Request, env: Env): Promise<Response> {
+  const key = env.OPERATOR_KEY ?? "";
+  if (key.length < 32) return json(404, { error: "not_found" });
+  if (request.method !== "POST" || request.headers.has("origin")) return json(403, { error: "operator_only" });
+  const digest = (text: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const [given, wanted] = await Promise.all([digest(/^bearer (\S{1,500})$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? ""), digest(key)]);
+  if (!crypto.subtle.timingSafeEqual(given, wanted)) return json(403, { error: "operator_only" });
+  const { member, off } = ((await request.json().catch(() => null)) ?? {}) as { member?: unknown; off?: unknown };
+  if (typeof member !== "string" || !/^[0-9a-f]{66}$/i.test(member) || (off !== undefined && !(typeof off === "string" && isAddress(off, { strict: false })))) return json(400, { error: "bad_request" });
+  return json(200, await env.LEDGER.get(env.LEDGER.idFromName("everyone")).walletsOf(member.toLowerCase(), off?.toLowerCase()));
+}
+
 async function api(path: string, body: unknown, request: Request, env: Env): Promise<unknown> {
   const chain = baseNode(env);
   const source = sourceOf(request.headers.get("cf-connecting-ip") ?? "unknown");
@@ -132,6 +150,7 @@ export default {
       return new Response(null, { status: 308, headers: { location: url.href } });
     }
     if (url.pathname === "/ticket") return ticket(request, env);
+    if (url.pathname === "/operator/wallets") return operator(request, env);
     if (!API.has(url.pathname)) {
       // A node page asking in the same tab (fromTab in conversation.ts). The page gets what was posted, and whom the browser names as posting it.
       const posted = url.pathname === "/" && request.method === "POST" ? await request.text() : null;

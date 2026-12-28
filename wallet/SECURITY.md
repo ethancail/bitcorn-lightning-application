@@ -49,6 +49,7 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
 | `POST /ticket` | A member's node, with a membership token the treasury signed, that hasn't ended and has full scope. A browser is refused: it puts a page's name on every post. The answer is a ticket | `server/index.ts`, `server/membership.ts` |
 | Two timers | One reads the US sanctions list. The other gives back places nobody used | `server/sanctions.ts`, `server/ledger.ts` |
+| `POST /operator/wallets` | Only with `OPERATOR_KEY`, a secret of at least 32 characters, and never from a page. It lists one member's wallets and can take one off that list. Unset, the answer is 404. **Whoever steals it** can see which wallets are whose, and take BitCorn's payment without a ticket away from any of them: then a member who has lost their node gets back in only with the 12 words and other software. It moves no money, and changes no limit and no wallet | `server/index.ts`, `server/ledger.ts` |
 
 There is no login, no cookie, no admin page, and no route that changes a limit.
 
@@ -222,7 +223,7 @@ A wallet has 9 more calls an hour of its own, for when its neighbours have used 
 present nonce, which is the member's own place too: it is never in the member's way. They can't use up a member's day by asking: it is counted in what ran, and in what was handed to us to be sent and not turned away. Only a wallet's own key can sign
 either, and before anything handed to us counts, we ask the wallet's own contract whether its key signed it (`assertSigned` in `server/relay.ts`). An ask at a nonce the wallet has used since doesn't count either. They can't learn the sponsor's address (never in an answer, and kept out of the log even when Coinbase repeats it).
 **Someone who once held a new-wallet ticket of a member's** has made one wallet with it, which counts as that member's for good. With it they can use up the 5 and 10 that the member's wallets share, day after day. They can't touch the first 2 and 2 of any other
-wallet, so the member can still get back in and send everything out. It takes one of that member's 20 places for wallets. Nothing here can take a wallet off a member again yet.
+wallet, so the member can still get back in and send everything out. It takes one of that member's 20 places for wallets, until the operator takes it off (`POST /operator/wallets`).
 **A member who means harm** can have BitCorn pay for up to about 145 operations a day, with 20 wallets: 40 payments, 9 tries at new wallets, 48 recoveries and 48 sends out. That is some 70 cents at the price of 2026-12-22, and we know who they are. If they hand operations to another
 bundler instead of to us, those count only once the network's record has been read, about three minutes later, for the wallet's own 2 and 2 as well, and until then more can slip through. Each still takes three of the calls an hour that a connection has (60) and a place in the pots,
 and those hold it. A contract that isn't a genuine wallet gets nothing: we look when we agree, and again just before we pass the
@@ -277,7 +278,7 @@ The **ticket** goes from our server to the node, to its page, and to this window
 also pays for getting back into wallets known as that member's, whose keys the thief doesn't have, and for no other wallet. Asking to make a wallet that is there already, or having it agreed to and never sent, makes it nobody's. After an hour the ticket is nothing, but the wallet it made stays counted to the member: "someone who once held a ticket", above, says what that does and doesn't do. It never touches another
 member's room.
 
-**What this doesn't stop: a device on the member's own network** can ask the node for tickets itself. It can use up that member's 60 an hour, and the 3 new wallets a day, for as long as it likes, and so keep that member from paying through BitCorn, or fill their 20 wallets, after which they can't make another one: nothing here can take one off yet. If it links a wallet of
+**What this doesn't stop: a device on the member's own network** can ask the node for tickets itself. It can use up that member's 60 an hour, and the 3 new wallets a day, for as long as it likes, and so keep that member from paying through BitCorn, or fill their 20 wallets, after which they can't make another one until the operator has taken some off. If it links a wallet of
 its own to the node, BitCorn pays the network fee for that one, within that member's day. No other member notices. Getting back in and sending out still work for the wallets BitCorn already knows, from the wallet's own page: that needs no ticket, and each has room of its own.
 
 **When our own key is missing or wrong** (`SUBSCRIPTION_PUBLIC_KEY`), nobody gets a ticket. The server says so in its log, and answers 503 when it isn't a key at all. A key that is one, but not the treasury's, it can't tell from a forged token: then the log says that too, and the node, which has just had the token from the

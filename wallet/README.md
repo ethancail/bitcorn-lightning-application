@@ -99,6 +99,19 @@ option, which is asked right after the tap while the window opens. It is good fo
 that member's. A wallet that a ticket was to make is known once the network's record shows that our operation made it. Without a ticket the server pays for two things, on a wallet that a member's ticket once paid for: getting back in, and sending out.
 `noTicket` says why there is none when that isn't about the membership: `unchecked`, nobody could be asked or something is wrong on BitCorn's side; or `other_wallet`, it isn't the linked one any more. It only picks the words.
 
+### A member's 20 wallets
+
+BitCorn remembers at most 20 wallets as one member's, for good (`LIMITS.perMember.wallets`), and pays for no new one after that. The operator can see them and take one off, from a computer of their own. `OPERATOR_KEY` is a secret of this server's (`wrangler.toml`); without it there is no such way in, and no page can use it.
+
+```bash
+read -rs KEY   # paste it: it stays out of the shell's history
+curl -sS https://wallet.bitcornlightning.com/operator/wallets -H "Authorization: Bearer $KEY" -d '{"member":"02…"}'                  # the list
+curl -sS https://wallet.bitcornlightning.com/operator/wallets -H "Authorization: Bearer $KEY" -d '{"member":"02…","off":"0x…"}'      # without this one; "took" says whether it was there
+```
+
+It moves no money, and the wallet stays its owner's. **What it does change:** for a wallet taken off, BitCorn pays nothing without a ticket any more. So its owner gets back in, or sends out, only with a ticket of a member's node, or with the 12 words and other software. **Take off only one that the
+member says isn't theirs, or is empty.** One made in the last 24 hours keeps its place until they are over.
+
 The app must:
 
 1. **Keep the wallet's address, which kind of wallet it is and on which network, and nothing else.** No list of the wallet's keys: the chain has it. One linked on another network counts as not linked: the same address may be out of reach for good there.

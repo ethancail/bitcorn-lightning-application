@@ -137,6 +137,23 @@ async function ask(op: { sender: string; initCode: string }, { who = newMember()
 }
 const paid = async (...args: Parameters<typeof ask>) => { const { body } = await ask(...args); return body.error ?? "paid"; };
 
+// catches: a stranger, a page, or anybody at all where no secret is set, taking a wallet off a member, who then can't get back in at BitCorn's cost; and one member's list changed through another's
+test("only the operator's secret takes a wallet off a member's list, and only off that member's", async () => {
+  const secret = "k".repeat(32), at = await start({ bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey, OPERATOR_KEY: secret } }), short = await start({ bindings: { OPERATOR_KEY: "short" } });
+  try {
+    const [who, other, mine] = [newMember(), newMember(), walletAddress(starter()).toLowerCase()];
+    assert.equal(await paid(sending(mine as Address), { who, at }), "paid");
+    const say = async (body: object, headers: Record<string, string> = { authorization: `Bearer ${secret}` }, on = at) => { const r = await reach(on)(`${ORIGIN}/operator/wallets`, { method: "POST", headers, body: JSON.stringify(body) }); return [r.status, await r.json()]; };
+    const off = { member: who, off: mine };
+    const no = [403, { error: "operator_only" }];
+    assert.deepEqual([await say(off, {}), await say(off, { authorization: `Bearer ${secret}x` }), await say(off, { authorization: `Bearer ${secret}`, origin: ORIGIN })], [no, no, no]);
+    for (const [key, on] of [["short", short], ["", worker]] as const) assert.equal((await say(off, { authorization: `Bearer ${key}` }, on))[0], 404);
+    assert.deepEqual(await say({ member: other, off: mine }), [200, { wallets: [], took: false }]);
+    assert.deepEqual(await say({ member: who }), [200, { wallets: [mine], took: false }]);
+    assert.deepEqual(await say(off), [200, { wallets: [], took: true }]);
+  } finally { await at.stop(); await short.stop(); }
+});
+
 // catches: BitCorn paying to bring money in for somebody without a membership, outside a member's day, on a signature that has ended or is good for long, or from a listed address
 test("bringing money in takes a ticket and a place in the member's day, a signature good for half an hour at most, and an address that isn't listed", async () => {
   const collecting = (self: Address, { ends = 1500, from = BOB as Address } = {}) => operation({

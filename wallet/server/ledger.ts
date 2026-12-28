@@ -183,6 +183,16 @@ export class Ledger extends DurableObject {
     return this.number("COUNT(*) AS n FROM wallet WHERE address = ?", wallet) > 0;
   }
 
+  /**
+   * For the operator: the wallets we remember as this member's, without `off`, which is taken off first. `took`: it was there. One that we agreed to make in the last day keeps its
+   * place among the 20 until that day is over. One taken off is remembered again as soon as a ticket of the member's pays for something on it. Until then BitCorn pays nothing for it without a ticket.
+   */
+  walletsOf(member: string, off?: string): { wallets: string[]; took: boolean } {
+    const sql = this.ctx.storage.sql;
+    const took = off !== undefined && sql.exec("DELETE FROM wallet WHERE address = ? AND member = ? RETURNING address", off, member).toArray().length > 0;
+    return { wallets: sql.exec<{ address: string }>("SELECT address FROM wallet WHERE member = ? ORDER BY first_claim", member).toArray().map((w) => w.address), took };
+  }
+
   /** The wallets of this member's that we remember, and those we have agreed to make, but for this one. */
   private walletsBut(member: string, wallet: string): number {
     return this.number("COUNT(*) AS n FROM (SELECT address FROM wallet WHERE member = ?1 UNION SELECT wallet FROM claim WHERE member = ?1 AND purpose = 'create') WHERE address <> ?2", member, wallet);
