@@ -96,6 +96,8 @@ export interface AskedPayment {
 export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
   /** null: it was never written down on the node. */
   asked_at: number | null;
+  /** When the node read it from the network; null while it hasn't. */
+  seen_at: number | null;
   by: "bitcorn" | "other";
   /** The node has read it from the network. False: it was only told so, and any device on the member's network can tell it that. It holds a bill then, and nothing more. */
   indexed: boolean;

@@ -322,7 +322,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
     // The list can be from before another wallet was linked: what that one sent isn't on its way out of this one. It went, all the same.
     went: [
       ...wentThen.filter((p) => p.wallet_address !== address?.toLowerCase()),
-      ...asked.filter((p) => p.state === "sent" && p.wallet_address !== address?.toLowerCase() && !wentThen.some((w) => w.trade_ref === p.trade_ref)).map((p): WentPayment => ({ ...p, by: "bitcorn", indexed: false })),
+      ...asked.filter((p) => p.state === "sent" && p.wallet_address !== address?.toLowerCase() && !wentThen.some((w) => w.trade_ref === p.trade_ref)).map((p): WentPayment => ({ ...p, seen_at: null, by: "bitcorn", indexed: false })),
     ],
     onTheirWay: asked.filter((p) => p.state === "sent" && p.tx_hash !== null && p.wallet_address === address?.toLowerCase()).map((p) => ({
       tx_hash: p.tx_hash!, submitted_at: p.asked_at, recipient_address: p.recipient_address, amount_human: formatUsdc(BigInt(p.amount_units_raw)),

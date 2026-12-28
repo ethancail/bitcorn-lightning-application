@@ -298,6 +298,25 @@ it("a payment that went from a wallet that isn't linked any more is still told o
   expect(await went()).toEqual([]);
 });
 
+// catches: a bill paid a second time because its first payment was in doubt for more than four weeks before it went
+it("the four weeks count from when it went, and not from the first time it was asked for", async () => {
+  const start = Date.now(), DAY = 86_400_000;
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  const told = async () => ((await call("GET", "/api/stablecoin/payments/asked")).body.went as any[]).map((p) => [p.trade_ref, p.asked_at, p.seen_at]);
+  await ask(1);
+  await ask(2);
+  const now = start + 29 * DAY;
+  vi.setSystemTime(now);
+  await ask(1, "b");
+  await ask(2, "b");
+  await ended(ref(2), "sent", ref(77));
+  upsertSettlementEvent({ blockNumber: 1, txHash: ref(900), logIndex: 0, senderAddress: LINKED, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 1n, tradeRef: ref(1), settledAt: now, discoveredAt: now });
+  upsertMemberBaseWallet(MEMBER, FOREIGN, 2);
+  expect(await told()).toEqual([[ref(1), start, now], [ref(2), start, null]]);
+  vi.setSystemTime(now + 28 * DAY);
+  expect(await told()).toEqual([]);
+});
+
 it("the note is the last one given before the payment was indexed, and shows only while the wallet is on", async () => {
   const note = (n: string | null | undefined) => call("POST", "/api/stablecoin/payments/note", payment(3, { note: n }));
   for (const n of ["invoice 12", "invoice 13"]) await note(n);

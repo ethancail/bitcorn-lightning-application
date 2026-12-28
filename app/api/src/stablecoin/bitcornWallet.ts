@@ -55,6 +55,7 @@ const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < @wholeTo -
 /**
  * How long a payment that went from another wallet of this member's is told of. The page then asks before the same bill is paid with the wallet linked now. Four weeks: a
  * bill that somebody comes back to is paid by then, and the same amount for the next month, which is another bill, isn't asked about.
+ * They count from when it went: when the indexer read it, or somebody said so. A payment tried again keeps the time of its first try, which can be long before.
  */
 const TOLD_FOR_MS = 28 * 24 * 60 * 60_000;
 /**
@@ -313,14 +314,14 @@ export async function handleAskedPayments(_req: IncomingMessage, res: ServerResp
 function wentElsewhere(): WentPayment[] {
     const at = { chain: ENV.baseChainId, wallet: linkedWallet() ?? "", since: Date.now() - TOLD_FOR_MS, wholeTo: known.at };
     return db.prepare(
-        `SELECT e.trade_ref, e.sender_address AS wallet_address, e.recipient_address, e.amount_units AS amount_units_raw, p.note, p.asked_at, e.tx_hash,
+        `SELECT e.trade_ref, e.sender_address AS wallet_address, e.recipient_address, e.amount_units AS amount_units_raw, p.note, p.asked_at, e.discovered_at AS seen_at, e.tx_hash,
                 CASE WHEN p.state IS NULL OR p.state = 'noted' THEN 'other' ELSE 'bitcorn' END AS by, 1 AS indexed, e.block_number AS place
          FROM base_settlement_event e LEFT JOIN stablecoin_payment p ON p.trade_ref = e.trade_ref AND p.wallet_address = e.sender_address AND p.chain_id = @chain
-         WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND COALESCE(p.asked_at, e.discovered_at) > @since
+         WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND MAX(COALESCE(p.asked_at, 0), e.discovered_at) > @since
          UNION ALL
-         SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, p.tx_hash, 'bitcorn', 0, -1
+         SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, NULL, p.tx_hash, 'bitcorn', 0, -1
          FROM stablecoin_payment p
-         WHERE p.state = 'sent' AND p.chain_id = @chain AND p.wallet_address <> @wallet AND p.asked_at > @since AND NOT ${OPEN} AND NOT ${SETTLED}
+         WHERE p.state = 'sent' AND p.chain_id = @chain AND p.wallet_address <> @wallet AND MAX(p.asked_at, COALESCE(p.told_at, 0)) > @since AND NOT ${OPEN} AND NOT ${SETTLED}
          ORDER BY place DESC LIMIT 100`,
     ).all(at).map((row) => { const { place: _, indexed, ...went } = row as Omit<WentPayment, "indexed"> & { place: number; indexed: 0 | 1 }; return { ...went, indexed: indexed === 1 }; });
 }
