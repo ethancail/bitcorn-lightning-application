@@ -3,7 +3,7 @@
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
 what doesn't. File names are where to look. Written 2026-12-22; corrected eleven times by 2026-12-26, after independent reviews by AI agents.
 They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money, and in the fixes for those twelve, one about money, and in the fixes for those three, one about money, and in the fix for that one and what came with it, eight, one of them about money, and in the fixes for those eight, three, one of them about money, and then four small ones; and each time sentences here that were wrong.
-**What was changed after the eleventh review, no reviewer has read yet.** No outside firm has audited this, and none is planned.
+**What was changed after the eleventh review, no reviewer has read yet,** the node's hint of a payment like this one and the news of earlier ones (both 2026-12-28) included. No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -92,6 +92,8 @@ Any device at a private address counts as "a node page".
 a wallet's address is shared only after a tap, though a page that already knows it is told without one that this browser has it; one request at a time; a payment reference is sent once from one browser, however many tabs
 ask and in whatever case it is written, unless the first try moved nothing: the network's record says so, or it was turned away before it could run (README, rule 2, has the limits of this);
 the same reference for another address or amount is refused, and never called sent.
+**It can also say that you paid this before** (`alike` in `conversation.ts`), or leave that out. That is worth one more warning on the approve screen, in our words and marked as the node's: an amount and a time get through, and no text. It can't take away what this browser remembers itself, and doesn't change the button or what is signed. A made-up one can put a member off a payment, which such a node can do anyway.
+**It hears which earlier payments went** when the window has just told the member so (`went`): their references and transactions, only of the wallet it asked about, and the network shows those to anyone.
 **Not stopped:** a node that swaps the seller's address *before* the member looks. The window shows the swapped address, truthfully. The
 member has to compare it with the one the seller gave them. The app has the same limit with MetaMask. Once this browser has paid that seller, "A saved name", below, helps.
 
@@ -166,6 +168,7 @@ Neither this wallet nor MetaMask knows what the other was asked for, and nor doe
 asked of another until the member says that this is another payment. For one that may have gone, the word that it didn't go will do too. That it went is the best reason not to pay again, so it holds just as well: until review H the page let go once the node had read the payment, and a bill could be paid twice. "Another payment" is said for one
 opening of the form and kept nowhere. A bill is the same when the address is, and the amount but for BitCorn's fee. All equal payments are one question. The node knows the payments of every wallet that was linked to it (`wentElsewhere` in `bitcornWallet.ts`); while the page has never read them it holds every bill, and after about a minute without an answer the member's own look in their wallets will do. A payment is said to have gone only once the node has read it from the network. A doubt about MetaMask is known only to the browser it was asked in.
 **Not stopped:** MetaMask in one browser and this wallet in another, until the node has read the payment; a wallet that was never linked to this node; a member who says that it is another payment when it isn't; a bill that somebody comes back to after more than four weeks; and an altered node page, which can leave the question out.
+**This wallet's own payments from the member's other browser** don't hold a bill, they warn (`paidBefore`): paying the same person the same amount again is ordinary. The form and the window tell of those of the last three days, as the window does of its own. A second try comes within those, and a weekly bill doesn't. After three days, or while the node knows nothing of the first payment, nobody warns but the list.
 **What a device on the member's own network can do to this,** because the node's API has no login:
 - **Take a doubt away.** It can tell the node that a payment that may have gone is "dismissed", or push it off the list with 100 made-up ones for the same wallet, while that one is linked. The page then doesn't ask about that one, until the node has read it from the network, normally within a minute or two. What the network shows can't be hidden so.
 - **Ask questions.** Payments it makes up hold the bills they look like. The member answers once for all that are there, and once more when a new one comes.
