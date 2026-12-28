@@ -5,8 +5,10 @@
 // they were debited: the recipient bears the fee (settlementAmounts.ts). Details
 // has the exact figures, which add up.
 //
-// On the MetaMask page a payment has NO DATE: the node stores when it SAW it, not
-// when it happened. With the BitCorn wallet each has the day of its block, read from
+// On the MetaMask page a payment's date and time are in its details: its block's own,
+// read from the network when they are opened. The node stores only when it SAW it, which
+// can be days later, and that is what is said when the network doesn't answer.
+// With the BitCorn wallet each has the day of its block, read from
 // the network (useBlockTimes.ts), money moved out and brought in stands among the
 // payments (moves.ts), and the older ones can be had.
 // "Pay again" only on payments the member SENT: anyone can send them a tiny
@@ -33,7 +35,7 @@ import { elsewhere } from "../twoWallets";
 import type { UnclearTry } from "../unclearTries";
 import type { Search } from "../tradeRef";
 import type { BitcornWallet } from "../useBitcornWallet";
-import { dayAndTime, dayOf } from "../useBlockTimes";
+import { dayAndTime, dayOf, useBlockTimes } from "../useBlockTimes";
 import type { Names } from "../useNames";
 import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -411,7 +413,7 @@ function SettledRow({
       </div>
       {open && (
         <dl className="det">
-          {at !== undefined && <Detail label="When">{dayAndTime(at)}</Detail>}
+          {at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : !names && <WhenOf row={row} />}
           <Detail label={sent ? "To" : "From"}><span className="ident">{names ? withCapitals(other) : other}</span></Detail>
           <Detail label={sent ? "Left your wallet" : "They sent"}>{money(exact.gross, BigInt(row.amount_units_raw))}</Detail>
           <Detail label="BitCorn's fee">{money(exact.fee, fee)}</Detail>
@@ -429,6 +431,12 @@ function SettledRow({
       )}
     </li>
   );
+}
+
+/** The time of its block, asked for only now that the details are open. */
+function WhenOf({ row }: { row: SettlementRow }) {
+  const at = useBlockTimes([row.block_number])(row.block_number);
+  return at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : <Detail label="Your node saw it">{dayAndTime(row.discovered_at)}</Detail>;
 }
 
 function DetailsButton({ open, onToggle, of }: { open: boolean; onToggle: () => void; /** Of which payment, for a screen reader: a list is full of these. */ of?: string }) {
