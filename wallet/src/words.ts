@@ -57,6 +57,8 @@ export const T = {
   stays: (by: "words" | "passkey", words: boolean) =>
     `After this, only the new passkey${by === "words" ? " and" : words ? ", the one you just used and" : " and the one you just used"}${words ? " your 12 words" : ""} will open it. Your money stays where it is.`,
   stolenPhone: "Lost or stolen phone? Remove it from your Apple or Google account first, from another device. Until you do, a new passkey can copy itself to that phone.",
+  /** Once the new passkey is there, it is too late for "first". */
+  stolenPhoneAfter: "Lost or stolen phone? If it's still in your Apple or Google account, take it out now, from another device. Then tap “I lost my phone” once more and get back in the same way: the new passkey may already have copied itself to that phone.",
   stolenWallet: "If someone else may have used this wallet, getting back in isn't enough. A thief can leave behind more than a key, like a permission to take USDC later, and this page can't see or undo that. The safest step is to make a new wallet from your node and send all your money to it.",
   tryNewTitle: "Try it once", tryNew: "Unlock with it, so we know it works before anything else is turned off.",
   approveOldTitle: "Now approve it", approveOldButton: "Approve",

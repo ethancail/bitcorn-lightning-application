@@ -164,12 +164,13 @@ what was on screen; the server pays only for an operation it can read to the las
 **Unlocked, or its PIN known:** the thief is the member. They can send everything. **Locked:** the passkey asks for the PIN, a face or a
 fingerprint each time. The contract itself doesn't insist on that; the window does, twice (it asks for it, and checks the answer says so).
 **What the member does, and the page says it in this order:**
-1. **Take the lost phone out of the Apple or Google account.** A passkey kept in such an account copies itself to every device still in it, a new one too, and is only as safe as that account.
+1. **Take the lost phone out of the Apple or Google account.** A passkey kept in such an account copies itself to every device still in it, a new one too, and is only as safe as that account. It is the first thing on "Set up this device", before anything is made.
+   Whoever skipped it reads on "You're back in" to do it now and then to get back in once more, because the new passkey can have reached the lost phone meanwhile.
 2. On another device, use the 12 words or another passkey. That puts a new passkey on and, in the same operation, takes off **every** key but the
    new one, the one approving it and the 12 words. Before anything is made, the page says how many that is and that a second device is among them. **If the keys change while the member is doing this,** it says so and shows the new
    figures before they approve; with the 12 words it asks for a tap that it otherwise doesn't need. A key that comes on after that, while the operation is on its way, is found by reading the
    chain again: the page says so and offers to start over. How many it says were turned off is the number that operation took off.
-3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do.
+3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do. This is said once the member is back in, on "You're back in", and not before: until then there is nothing they can do about it.
 
 If the thief is quicker, the money is gone. There is no freeze, by us or anyone.
 

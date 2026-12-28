@@ -361,7 +361,8 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     const { passkeys, other } = countKeys(toRemove(now, by), by.address);
     return [p(T.turnsOff(how, passkeys, other, by.way === "device")), p(T.stays(how, by.way === "words" && countKeys(now, by.address).starter))];
   };
-  show(T.replaceTitle, hint(T.passkeyIs), ...what(told), p(T.stolenPhone), p(T.stolenWallet), button("make-passkey", T.passkeyButton, async () => {
+  // The one thing to do before tapping comes first. What a thief can leave behind is said once, on "You're back in".
+  show(T.replaceTitle, mark(false, T.stolenPhone), ...what(told), hint(T.passkeyIs), button("make-passkey", T.passkeyButton, async () => {
     const passkey = await createPasskey(nameFor(by.address), by.address, by.way, by.signer.type === "webAuthn" ? [by.signer.id] : []);
     show(T.tryNewTitle, p(T.tryNew), button("try-passkey", T.tryButton, async () => {
       await prove(passkey);
@@ -410,7 +411,7 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     // The one to go on with is one this device has. The keys aren't noted as seen: the next opening asks the member about them once.
     const wallet: Wallet = passkey.away && how === "passkey" ? by : { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), hint(T.passkeyIs), p(T.stolenPhone), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), hint(T.passkeyIs), p(T.stolenPhoneAfter), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
   }
 }
 
