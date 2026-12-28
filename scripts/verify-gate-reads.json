@@ -211,6 +211,10 @@
     ],
     "app/api/src/subscription/detector.confirmationTime.test.ts": [],
     "app/api/src/subscription/keypairLog.network.test.ts": [],
+    "app/api/src/subscription/oldRefusedMarkers.test.ts": [
+      "app/api/src/db/migrations/052_subscription_autopay.sql",
+      "app/api/src/db/migrations/073_subscription_send_marker.sql"
+    ],
     "app/api/src/subscription/priceCap.test.ts": [
       "app/api/src/**",
       "docs/API.md"
