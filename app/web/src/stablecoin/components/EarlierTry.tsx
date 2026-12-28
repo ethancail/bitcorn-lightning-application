@@ -218,7 +218,7 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
           {more.length > SHOWN && <li>and {more.length - SHOWN} more</li>}
         </ul>
       </>}
-      {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
+      {state === "maybe" ? "Settle that one first: it is at the top of your payments." : `${more.length > 0 ? "If one of them is this bill" : "If it is"}, don't ${on === "bitcorn" ? "pay" : "send"} it again${state === "sent" ? " unless you know that it failed or was cancelled" : ""}.`}
       {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
         <div className="acts">
