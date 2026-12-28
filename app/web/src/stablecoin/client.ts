@@ -92,6 +92,13 @@ export interface AskedPayment {
   tx_hash: `0x${string}` | null;
 }
 
+/** A payment that went, from a wallet of this member's that isn't linked now. For four weeks. */
+export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
+  /** null: it was never written down on the node. */
+  asked_at: number | null;
+  by: "bitcorn" | "other";
+}
+
 /** The member's own name for an address, from the node. Anything on their network can change one: the wallet's window checks it. */
 export interface SavedName {
   /** Small letters. */
@@ -250,7 +257,7 @@ export const stablecoinApi = {
       signal: AbortSignal.timeout(12_000),
     }),
 
-  getAskedPayments: () => railFetch<{ payments: AskedPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
+  getAskedPayments: () => railFetch<{ payments: AskedPayment[]; went: WentPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
 
   /** The note of a payment by another wallet than the BitCorn one. */
   keepNote: (payment: PaymentRequest) =>

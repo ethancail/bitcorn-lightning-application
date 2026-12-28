@@ -1,10 +1,14 @@
-// One bill and two wallets: a member who pays with MetaMask one day and with the
-// BitCorn wallet the next, while a payment by the first may or may not have gone.
+// One bill and two wallets: a member who pays with MetaMask one day and with a
+// BitCorn wallet the next, or with another BitCorn wallet than before.
 //
 // Each side keeps its own record of what it was asked for: unclearTries.ts for
 // MetaMask, in this browser, and the node's list (`stablecoin_payment`) with
 // askedHere.ts for the BitCorn wallet. Neither knows of the other's, and nor does
-// either wallet. So before one is asked, the other's record is looked at here.
+// either wallet. So before one is asked, what the others were asked for is looked at here.
+//
+// ONE THAT WENT HOLDS LIKE ONE THAT MAY HAVE GONE. Knowing that the first payment went is
+// the best reason there is not to pay the bill again, and only the words are different. The
+// page doesn't show it by itself: its list has only the linked wallet's payments.
 //
 // THE SAME BILL ISN'T THE SAME AMOUNT. On MetaMask's form a member types what
 // leaves, and on the BitCorn wallet's what the other person gets, so a bill of 100.00
@@ -12,36 +16,70 @@
 // address that are no further apart than BitCorn's fee can ever make them count as one bill.
 // Counted so by mistake, it costs the member one question.
 //
-// What was asked of the one can't be proven unsent by the other, and the node's list
-// has only the linked wallet's payments. So it holds until the member says so, or,
-// for the BitCorn wallet's, until that wallet or the node's list has answered.
+// It holds until the member says that this is another payment. That is said for as long as the form is
+// open, and kept nowhere: the next bill is asked about again.
 
-import type { AskedPayment } from "./client";
-import type { Payment, UnclearTry } from "./unclearTries";
+import type { Hex } from "viem";
+import type { AskedPayment, WentPayment } from "./client";
+import type { Move } from "./moves";
+import type { PendingEntry } from "./pendingStore";
+import type { UnclearTry } from "./unclearTries";
 
 /** The most the contract can take is 1% (SettlementRouter.sol). A cent more, because the BitCorn wallet's form rounds up to one. */
 const MOST_FEE = 100n;
 const CENT = 10_000n;
+/** As long as the node tells of one that went (bitcornWallet.ts, TOLD_FOR_MS). */
+const TOLD_FOR_MS = 28 * 86_400_000;
 
-interface Paid { recipient: string; units: bigint }
-export function sameBill(a: Paid, b: Paid): boolean {
+export interface Bill { recipient: string; units: bigint }
+export function sameBill(a: Bill, b: Bill): boolean {
   if (a.recipient.trim().toLowerCase() !== b.recipient.trim().toLowerCase()) return false;
   const [less, more] = a.units < b.units ? [a.units, b.units] : [b.units, a.units];
   return more - less <= more / MOST_FEE + CENT;
 }
 
-/** MetaMask's tries that may have paid this bill, the newest first. For the BitCorn wallet's form. */
-export function heldByMetaMask(tries: readonly UnclearTry[], p: Payment): UnclearTry[] {
-  const note = p.note.trim();
-  return tries
-    .filter((t) => !t.put_away_at && !t.others?.includes(note) && sameBill({ recipient: t.recipient, units: BigInt(t.units) }, { recipient: p.recipient, units: p.amountUnits }))
-    .reverse();
+/** MetaMask's tries that may have paid this bill, the newest first. For the BitCorn wallet's form. `others`: the references of those the member has said are for something else, since it was opened. */
+export function heldByMetaMask(tries: readonly UnclearTry[], bill: Bill, others: ReadonlySet<string>): UnclearTry[] {
+  return tries.filter((t) => !t.put_away_at && !others.has(t.ref) && sameBill({ recipient: t.recipient, units: BigInt(t.units) }, bill)).reverse();
 }
 
-/** The BitCorn wallet was asked for this bill, and nobody has said the end of it. */
-export interface BitcornHold { kind: "bitcorn_wallet"; on: AskedPayment }
-/** `others`: the references of those the member has said are for something else. For MetaMask's form. */
-export function heldByBitcorn(asked: readonly AskedPayment[], p: Payment, others: ReadonlySet<string>): BitcornHold | null {
-  const on = asked.find((q) => q.state === "maybe" && !others.has(q.trade_ref) && sameBill({ recipient: q.recipient_address, units: BigInt(q.amount_units_raw) }, { recipient: p.recipient, units: p.amountUnits }));
-  return on ? { kind: "bitcorn_wallet", on } : null;
+/** A payment by a wallet that isn't the one about to pay. */
+export interface Elsewhere {
+  /** Its reference; for money moved out, its id; for MetaMask's own not yet on the node, its transaction. */
+  key: string;
+  recipient: string;
+  units: bigint;
+  /** `maybe`: nobody has said how it ended. */
+  state: "maybe" | "went";
+  by: "bitcorn" | "other";
+  /** null: not known. */
+  wallet: string | null;
+  /** When it was asked for; null when that isn't known. */
+  at: number | null;
+  note: string | null;
+  txHash: Hex | null;
+  /** Money moved out, which isn't a payment through BitCorn. */
+  moved?: true;
+}
+export interface Known { asked: readonly AskedPayment[]; went: readonly WentPayment[]; moves: readonly Move[]; /** This browser's own of MetaMask's. Only for the BitCorn wallet's form: on MetaMask's they are in its list. */ pending?: readonly PendingEntry[] }
+
+/** Everything known of the other wallets' payments, those that went first. `paying`: the wallet about to pay. */
+export function elsewhere({ asked, went, moves, pending = [] }: Known, paying: string, now = Date.now()): Elsewhere[] {
+  const me = paying.toLowerCase();
+  const all: Elsewhere[] = [
+    ...went.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: p.by, wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash })),
+    ...asked.map((p): Elsewhere => ({ key: p.trade_ref, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: p.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: p.wallet_address, at: p.asked_at, note: p.note, txHash: p.tx_hash })),
+    ...moves.filter((m) => m.to !== null && m.units !== null && now - m.at < TOLD_FOR_MS)
+      .map((m): Elsewhere => ({ key: m.id, recipient: m.to!, units: BigInt(m.units!), state: m.state === "sent" ? "went" : "maybe", by: "bitcorn", wallet: m.wallet, at: m.at, note: null, txHash: m.txHash ?? null, moved: true })),
+    ...pending.filter((p) => !p.onNode && p.status === "submitted" && now - p.submitted_at < TOLD_FOR_MS && !went.some((w) => w.tx_hash === p.tx_hash))
+      .map((p): Elsewhere => ({ key: p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), state: "went", by: "other", wallet: null, at: p.submitted_at, note: null, txHash: p.tx_hash })),
+  ];
+  return all.filter((p) => p.wallet?.toLowerCase() !== me).sort((a, b) => Number(a.state === "maybe") - Number(b.state === "maybe") || (b.at ?? 0) - (a.at ?? 0));
+}
+
+/** Another wallet paid this bill, or may have. */
+export interface ElsewhereHold { kind: "elsewhere"; on: Elsewhere }
+export function heldElsewhere(all: readonly Elsewhere[], bill: Bill, others: ReadonlySet<string>): ElsewhereHold | null {
+  const on = all.find((p) => !others.has(p.key) && sameBill(p, bill));
+  return on ? { kind: "elsewhere", on } : null;
 }

@@ -161,10 +161,11 @@ what was on screen; the server pays only for an operation it can read to the las
 **A signature that was given and not used** is forgotten with the window, and ends by itself.
 **Where it doesn't work:** where MetaMask isn't in the same browser as this wallet, so on most phones; and for an account in MetaMask that is a contract. Tried only with a made-up MetaMask that signs as the real one does, not with the real extension.
 
-### The same bill paid by both wallets
-Neither this wallet nor MetaMask knows what the other was asked for, and nor does the network's record of the one say anything about the other. **The node's page looks at both** (`twoWallets.ts`): while a payment by the one may have gone, the same bill isn't
-asked of the other until the member says that it didn't go, or that this is another one. A bill is the same when the address is, and the amount but for BitCorn's fee. What MetaMask was asked for is known only to the browser it was asked in, and what this wallet was asked for to every browser of that node.
-**Not stopped:** MetaMask in one browser and this wallet in another; a member who says that a payment didn't go when it did; and an altered node page, which can leave the question out.
+### The same bill paid by two wallets
+Neither this wallet nor MetaMask knows what the other was asked for, and nor does another BitCorn wallet of the same member. **The node's page looks at all of them** (`twoWallets.ts`): while a payment by one may have gone, **and for four weeks after it did**, the same bill isn't
+asked of another until the member says that this is another payment. For one that may have gone, the word that it didn't go will do too. That it went is the best reason not to pay again, so it holds just as well: until review H the page let go once the node had read the payment, and a bill could be paid twice. "Another payment" is said for one
+opening of the form and kept nowhere. A bill is the same when the address is, and the amount but for BitCorn's fee. The node knows the payments of every wallet that was linked to it (`wentElsewhere` in `bitcornWallet.ts`). A doubt about MetaMask is known only to the browser it was asked in.
+**Not stopped:** MetaMask in one browser and this wallet in another, until the node has read the payment; a wallet that was never linked to this node; a member who says that it is another payment when it isn't; a bill that somebody comes back to after more than four weeks; and an altered node page, which can leave the question out.
 
 ### A stolen phone
 **Unlocked, or its PIN known:** the thief is the member. They can send everything. **Locked:** the passkey asks for the PIN, a face or a

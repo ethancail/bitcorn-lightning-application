@@ -3,15 +3,16 @@
 // while the wait has a time, and each answer comes after a question, with what a
 // "no" does, so that a careless tap ends nothing.
 //
-// EarlierTry is about one MetaMask was asked for (unclearTries.ts), on MetaMask's form
-// and on the BitCorn wallet's. AskedOfBitcorn is about one the BitCorn wallet was asked
-// for, on MetaMask's form (twoWallets.ts): that one is settled in the list of payments.
+// EarlierTry is about one MetaMask was asked for in this browser (unclearTries.ts), on
+// MetaMask's form and on the BitCorn wallet's. PaidElsewhere is about one that another
+// wallet of the member's paid, or may have (twoWallets.ts), on either form.
 
 import { useState, type ReactNode } from "react";
 import { shortAddress, withCapitals } from "../address";
-import type { AskedPayment } from "../client";
-import { dollars, formatUsdcGrouped } from "../contract";
+import { basescanTxUrl, dollars, formatUsdcGrouped } from "../contract";
+import type { Elsewhere } from "../twoWallets";
 import { canSayNo, isLive, noCountsFrom, type Hold, type UnclearTry } from "../unclearTries";
+import { DEFAULT_CHAIN } from "../wagmi";
 
 /** On the BitCorn wallet's page amounts are in dollars, and its payments aren't MetaMask's. */
 export type On = "metamask" | "bitcorn";
@@ -168,28 +169,46 @@ export default function EarlierTry({
   );
 }
 
-/** On MetaMask's form: the BitCorn wallet was asked for this same bill, and nobody has said the end of it. */
-export function AskedOfBitcorn({ payment, onLook, onSaidAnother }: {
-  payment: AskedPayment;
-  /** Close, and look at the payments: the row there can ask the BitCorn wallet, or be taken off. */
+/** What another wallet paid, or may have paid, in words: "You paid $100.26 to 0x90F7…b906 with your BitCorn wallet (…)". Whether it went comes after. */
+function byAnother(p: Elsewhere, on: On): string {
+  const [amount, to] = on === "bitcorn" ? [dollars(p.units), shortAddress(withCapitals(p.recipient))] : [`${formatUsdcGrouped(p.units)} USDC`, shortAddress(p.recipient)];
+  // On the BitCorn wallet's page another BitCorn wallet is meant, and on MetaMask's another MetaMask account.
+  const wallet = p.wallet === null ? "" : ` (${shortAddress(on === "bitcorn" ? withCapitals(p.wallet) : p.wallet)})`;
+  const which = p.by === "bitcorn" ? (on === "bitcorn" ? `the BitCorn wallet you had linked before${wallet}` : "your BitCorn wallet") : on === "bitcorn" ? `MetaMask${wallet}` : `the wallet you had linked before${wallet}`;
+  const when = [p.at === null ? "" : new Date(p.at).toLocaleString(), p.moved ? "" : p.note ? `note “${p.note}”` : p.at === null ? "" : "no note"].filter(Boolean).join(", ");
+  const did = p.moved ? (p.state === "went" ? `You moved ${amount} to ${to}, out of ${which}` : `You asked ${which} to move ${amount} to ${to}`) : p.state === "went" ? `You paid ${amount} to ${to}, from ${which}` : `You asked ${which} to pay ${amount} to ${to}`;
+  return `${did}${when && ` (${when})`}`;
+}
+
+/** This same bill was paid by another wallet of the member's, or may have been (twoWallets.ts). Held alike: what is known of the first one only changes the words. */
+export function PaidElsewhere({ payment, on = "metamask", justRefused, othersHold, onLook, onSaidAnother }: {
+  payment: Elsewhere;
+  on?: On;
+  /** The member pressed Send, and the wallet wasn't asked. */
+  justRefused: boolean;
+  /** Something else holds this payment too: the answer sends nothing at once. */
+  othersHold: boolean;
+  /** Close, and look at the payments: the row there can ask the wallet, or be taken off. */
   onLook: () => void;
   onSaidAnother: () => void;
 }) {
   const [asking, setAsking] = useState(false);
+  const went = payment.state === "went";
   return (
-    <Warning about={payment.trade_ref}>
-      This try sent no USDC. You asked your BitCorn wallet to pay {formatUsdcGrouped(BigInt(payment.amount_units_raw))} USDC to{" "}
-      {shortAddress(payment.recipient_address)} ({new Date(payment.asked_at).toLocaleString()}, {payment.note ? `note “${payment.note}”` : "no note"}), and it
-      may have gone. With BitCorn's fee, that can be this same bill. Settle that one first: it is at the top of your payments.
+    <Warning about={payment.key}>
+      {justRefused && "This try sent no USDC. "}
+      {byAnother(payment, on)}, and it {went ? "went" : "may have gone"}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
+      {went ? `If it is, don't ${on === "bitcorn" ? "pay" : "send"} it again.` : "Settle that one first: it is at the top of your payments."}
+      {payment.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
       {!asking && (
         <div className="acts">
-          <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>
+          {!went && <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>}
           <button type="button" className="btn btn-outline" onClick={() => setAsking(true)}>This is another payment</button>
         </div>
       )}
       {asking && (
-        <AnotherPayment goesNow onYes={onSaidAnother} onNo={() => setAsking(false)}>
-          If it is for the same thing, you could pay twice.
+        <AnotherPayment goesNow={!othersHold && on !== "bitcorn"} onYes={onSaidAnother} onNo={() => setAsking(false)}>
+          {went ? "If it is for the same thing, you pay twice." : "If it is for the same thing, you could pay twice."}
         </AnotherPayment>
       )}
     </Warning>

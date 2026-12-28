@@ -21,7 +21,7 @@ import { getNodeInfo } from "../api/read";
 import { getSyncPlace, listActiveBaseWallets } from "../base/store";
 import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
 import { resolveSiweChain, siweRpcUrl } from "./siwe";
-import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse } from "./types";
+import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse, WentPayment } from "./types";
 
 type Row = {
     trade_ref: string;
@@ -51,6 +51,17 @@ const SETTLED = "EXISTS (SELECT 1 FROM base_settlement_event e WHERE e.trade_ref
  * "sent": @wholeTo (listIsWholeTo, below), by the network's clock.
  */
 const OPEN = `(p.state = 'maybe' OR (p.state = 'sent' AND p.told_at < @wholeTo - ${BELIEVED_MS}))`;
+
+/**
+ * How long a payment that went from another wallet of this member's is told of. The page then asks before the same bill is paid with the wallet linked now. Four weeks: a
+ * bill that somebody comes back to is paid by then, and the same amount for the next month, which is another bill, isn't asked about.
+ */
+const TOLD_FOR_MS = 28 * 24 * 60 * 60_000;
+/**
+ * The wallets that have been this member's on this node. The indexer keeps every member's payments (base/sync.ts), so a sender has to be known as ours: this node reads the
+ * balance of the linked wallet only, and keeps the last one of each; and a payment is only written down for the wallet that is linked then.
+ */
+const OURS = "(SELECT wallet_address FROM base_usdc_balance_cache UNION SELECT wallet_address FROM stablecoin_payment)";
 
 /** The newest block up to which the list was whole and whose time we know, in ms. `tried`: the last one whose time was asked for. */
 let known = { chain: 0, block: 0, at: 0, tried: 0 };
@@ -295,7 +306,23 @@ export async function handleAskedPayments(_req: IncomingMessage, res: ServerResp
         trade_ref: r.trade_ref, wallet_address: r.wallet_address, recipient_address: r.recipient_address, amount_units_raw: r.amount_units, note: r.note,
         asked_at: r.asked_at, state: r.open ? "maybe" : "sent", tx_hash: r.open ? null : r.tx_hash,
     }));
-    answer(res, 200, { payments } satisfies AskedPaymentsResponse);
+    answer(res, 200, { payments, went: wentElsewhere() } satisfies AskedPaymentsResponse);
+}
+
+/** Payments that went from a wallet of this member's that isn't the linked one: those the indexer has, whatever was said of them, and those the wallet said went and that aren't doubted (`OPEN` ones are in the other list). */
+function wentElsewhere(): WentPayment[] {
+    const at = { chain: ENV.baseChainId, wallet: linkedWallet() ?? "", since: Date.now() - TOLD_FOR_MS, wholeTo: known.at };
+    return db.prepare(
+        `SELECT e.trade_ref, e.sender_address AS wallet_address, e.recipient_address, e.amount_units AS amount_units_raw, p.note, p.asked_at, e.tx_hash,
+                CASE WHEN p.state IS NULL OR p.state = 'noted' THEN 'other' ELSE 'bitcorn' END AS by, e.block_number AS place
+         FROM base_settlement_event e LEFT JOIN stablecoin_payment p ON p.trade_ref = e.trade_ref AND p.wallet_address = e.sender_address AND p.chain_id = @chain
+         WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND COALESCE(p.asked_at, e.discovered_at) > @since
+         UNION ALL
+         SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, p.tx_hash, 'bitcorn', -1
+         FROM stablecoin_payment p
+         WHERE p.state = 'sent' AND p.chain_id = @chain AND p.wallet_address <> @wallet AND p.asked_at > @since AND NOT ${OPEN} AND NOT ${SETTLED}
+         ORDER BY place DESC LIMIT 100`,
+    ).all(at).map((row) => { const { place: _, ...went } = row as WentPayment & { place: number }; return went; });
 }
 
 /** The member's own notes, by reference. They are on this node only, and shown only where this wallet is on. */

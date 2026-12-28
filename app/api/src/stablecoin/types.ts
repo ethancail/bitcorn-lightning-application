@@ -138,8 +138,17 @@ export interface SavedNamesResponse {
     names: SavedName[];
 }
 
+/** A payment that went, from a wallet of this member's that isn't the linked one any more. The linked one's own are in GET /settlements. */
+export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
+    /** null: it was never written down here. */
+    asked_at: number | null;
+    by: WalletKind;
+}
+
 export interface AskedPaymentsResponse {
     payments: AskedPayment[];
+    /** For four weeks, so that the same bill isn't paid again with the wallet linked now. */
+    went: WentPayment[];
 }
 
 // ─── GET /api/stablecoin/balance ─────────────────────────────────────────

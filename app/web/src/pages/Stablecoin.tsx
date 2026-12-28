@@ -52,8 +52,9 @@ import { basescanTxUrl, formatUsdcGrouped, groupThousands } from "../stablecoin/
 import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments";
 import type { Move } from "../stablecoin/moves";
 import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
+import { PENDING_CHANGED_EVENT, reconcileAgainstSettled } from "../stablecoin/pendingStore";
 import { useNames } from "../stablecoin/useNames";
-import { isFrom, tryToLookFor } from "../stablecoin/unclearTries";
+import { forgetListed, isFrom, tryToLookFor } from "../stablecoin/unclearTries";
 import { useUnclearTries } from "../stablecoin/useUnclearTries";
 import { usePayments, type Payments } from "../stablecoin/usePayments";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
@@ -180,6 +181,19 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const maybeGone = walletAddress === null ? undefined : tryToLookFor(tries.filter((t) => isFrom(t, walletAddress)), null);
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 
+  // One that MetaMask may have sent, and that the node has: it went. It isn't in doubt any more, and still holds the same bill (twoWallets.ts).
+  // Nor is it "on its way" any more: the list has a line of its own for it.
+  const went = bitcorn?.went ?? [];
+  const wentNow = useRef(went);
+  wentNow.current = went;
+  const wentKey = went.map((p) => `${p.trade_ref} ${p.tx_hash}`).join();
+  useEffect(() => {
+    if (memberPubkey === null || wentNow.current.length === 0) return;
+    forgetListed(memberPubkey, wentNow.current.map((p) => p.trade_ref));
+    const { removed } = reconcileAgainstSettled(memberPubkey, new Set(wentNow.current.flatMap((p) => (p.tx_hash ? [p.tx_hash.toLowerCase()] : []))));
+    if (removed > 0) window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+  }, [memberPubkey, wentKey]);
+
   // A task belongs to the wallet it was opened for.
   useEffect(() => {
     setTask(null);
@@ -204,7 +218,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const startStep = initialLoadDone && walletStatus !== null
     ? nextStartStep({
         hasWallet: walletAddress !== null,
-        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (maybeGone ? 1 : 0) : null,
+        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
         balanceUnits: balance ? BigInt(balance.balance_units_raw) : null,
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })

@@ -19,9 +19,9 @@
 //      fails CLOSED: only a "clear" answer goes on, so a list that is missing or
 //      over 7 days old, or an API that does not answer, is refused.
 //   0d. An earlier try for the same payment that may have gone, by MetaMask
-//      (unclearTries.ts) or by the BitCorn wallet (twoWallets.ts): while it can't be
-//      ruled out the wallet isn't asked, and when it is in the member's list they
-//      are told so. Read afresh here, and again just before the payment itself,
+//      (unclearTries.ts): while it can't be ruled out the wallet isn't asked, and
+//      when it is in the member's list they are told so. And the same bill by
+//      another wallet (twoWallets.ts), whether it may have gone or did. Read afresh here, and again just before the payment itself,
 //      since an approval can take minutes.
 //   1. Funds, read live on the settlement chain: USDC at least the amount. A
 //      read that fails lets the send through (fail open): an RPC hiccup must
@@ -85,7 +85,7 @@ import type { Hex } from "viem";
 import { isChainMismatchError, type EnsureChainResult } from "./walletChain";
 import { isBatchRefusal, type BatchResult, type BatchSupport } from "./settleBatch";
 import type { ScreenResponse } from "./client";
-import type { BitcornHold } from "./twoWallets";
+import type { ElsewhereHold } from "./twoWallets";
 import type { Hold, TryEnd } from "./unclearTries";
 import { formatUsdcGrouped } from "./contract";
 import { LIST_UNAVAILABLE, OWN_WALLET_LISTED, RECIPIENT_LISTED } from "./sanctionsCopy";
@@ -134,7 +134,7 @@ export interface SettleCalls {
   /** An earlier try for this same payment, read afresh: it is in the member's
    *  list, or it may have gone and can't be ruled out yet. Null: neither.
    *  `last`: the wallet is asked for the payment right after this. */
-  checkEarlier: (last: boolean) => Promise<{ kind: "went"; otherNote?: boolean } | Hold | BitcornHold | null>;
+  checkEarlier: (last: boolean) => Promise<{ kind: "went"; otherNote?: boolean } | Hold | ElsewhereHold | null>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
   /** The most the contract takes in one payment. */
@@ -194,7 +194,7 @@ export type SettleOutcome =
    *  payment may still go out, or already has. */
   | { kind: "abandoned"; message: string; mayBeSent: boolean }
   /** Not asked: an earlier try for the same payment may have gone. */
-  | { kind: "held"; hold: Hold | BitcornHold }
+  | { kind: "held"; hold: Hold | ElsewhereHold }
   /** Another run is in flight: this one did nothing. */
   | { kind: "busy" };
 

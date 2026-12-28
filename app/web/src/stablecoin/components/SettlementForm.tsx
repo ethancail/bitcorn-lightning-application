@@ -29,16 +29,18 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
+import { elsewhere, heldElsewhere } from "../twoWallets";
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
+import { dayOf } from "../useBlockTimes";
 import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
 import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
 import ApproveInWallet from "./ApproveInWallet";
-import EarlierTry, { AskedOfBitcorn, nameOf } from "./EarlierTry";
+import EarlierTry, { nameOf, PaidElsewhere } from "./EarlierTry";
 import PaymentNumbers from "./PaymentNumbers";
 import SupportText from "./SupportText";
 
@@ -172,7 +174,7 @@ export default function SettlementForm({
     send();
   }
 
-  /** `other`: a payment by the BitCorn wallet that the member has just said is for something else. */
+  /** `other`: a payment by another wallet that the member has just said is for something else. */
   function send(other?: string) {
     if (other) setOthers((was) => new Set([...was, other]));
     setAnswered(null);
@@ -185,8 +187,10 @@ export default function SettlementForm({
   const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
   const amountUnits = parseUsdcAmount(plainAmount);
   const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
-  const held = step.kind === "held" && step.hold.kind !== "bitcorn_wallet" ? step.hold : null;
-  const byBitcorn = step.kind === "held" && step.hold.kind === "bitcorn_wallet" ? step.hold.on : null;
+  const held = step.kind === "held" && step.hold.kind !== "elsewhere" ? step.hold : null;
+  const byAnother = step.kind === "held" && step.hold.kind === "elsewhere" ? step.hold.on : null;
+  // What this page knows by itself of other wallets' payments. The check before the payment reads it afresh.
+  const known = bitcorn ? elsewhere({ asked: bitcorn.inDoubt, went: bitcorn.went, moves: bitcorn.moves }, registeredWalletAddress) : [];
   const earlierTry = held ? unclear.find((t) => t.id === held.on.id && !t.put_away_at) : tryToLookFor(unclear, typed);
   const cursorReadAt = useMemo(() => Date.now(), [cursor]);
   // Of the try the warning is about, whatever the form holds by now.
@@ -203,6 +207,7 @@ export default function SettlementForm({
   const wasHeld = step.kind === "held";
   useEffect(() => {
     setAnswered(null);
+    setOthers(new Set());
     if (wasHeld) clear();
     // Only when the member changes something, not when the answer comes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -222,8 +227,13 @@ export default function SettlementForm({
           </span>
         </div>
       )}
-      {byBitcorn && <AskedOfBitcorn payment={byBitcorn} onLook={onClose} onSaidAnother={() => send(byBitcorn.trade_ref)} />}
-      {earlierTry && !heldForNone && !byBitcorn && (
+      {byAnother && typed && (
+        <PaidElsewhere
+          key={byAnother.key} payment={byAnother} justRefused onLook={onClose} onSaidAnother={() => send(byAnother.key)}
+          othersHold={heldElsewhere(known, { recipient, units: typed.amountUnits }, new Set([...others, byAnother.key])) !== null}
+        />
+      )}
+      {earlierTry && !heldForNone && !byAnother && (
         <EarlierTry
           key={`${earlierTry.id} ${step.kind} ${answered}`}
           tried={earlierTry}
@@ -331,7 +341,10 @@ export default function SettlementForm({
   const onItsWay = pending.find(
     (p) => p.status === "submitted" && p.recipient_address.toLowerCase() === recipient.trim().toLowerCase(),
   );
-  const maybeSent = bitcorn?.inDoubt.find((p) => p.recipient_address.toLowerCase() === recipient.trim().toLowerCase());
+  const same = (address: string) => address.toLowerCase() === recipient.trim().toLowerCase();
+  const maybeSent = bitcorn?.inDoubt.find((p) => same(p.recipient_address));
+  // By another wallet of the member's: the list here doesn't have it.
+  const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
   const paidBefore = (
     <>
       {maybeSent && (
@@ -343,16 +356,25 @@ export default function SettlementForm({
           </span>
         </div>
       )}
+      {paidByAnother && (
+        <div className="mark">
+          <i aria-hidden>✓</i>
+          <span>
+            You've {paidByAnother.moved ? "moved money to" : "paid"} this address with {paidByAnother.by === "bitcorn" ? "your BitCorn wallet" : "the wallet you had linked before"}: {formatUsdcGrouped(paidByAnother.units)}
+            {paidByAnother.at !== null && <> on {dayOf(paidByAnother.at)}</>}.
+          </span>
+        </div>
+      )}
       {person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
-          <span>You've paid this address {timesPaid(person.times)}. Last time: {formatUsdcGrouped(person.lastUnits)}.</span>
+          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time: {formatUsdcGrouped(person.lastUnits)}.</span>
         </div>
       ) : (
-        !onItsWay && (
+        !onItsWay && !paidByAnother && !maybeSent && (
           <div className="mark warn">
             <i aria-hidden>⚠</i>
-            <span>You haven't paid this address from this page before. Check it with them, by phone or in person.</span>
+            <span>Your payments here have none to this address. Check it with them, by phone or in person.</span>
           </div>
         )
       )}

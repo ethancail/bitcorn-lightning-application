@@ -29,6 +29,7 @@ import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import type { Move } from "../moves";
 import { byPlace } from "../payments";
+import { elsewhere } from "../twoWallets";
 import type { UnclearTry } from "../unclearTries";
 import type { Search } from "../tradeRef";
 import type { BitcornWallet } from "../useBitcornWallet";
@@ -92,7 +93,9 @@ export default function PaymentsList({
   const moved = names && bitcorn ? bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === linkedAddress && (m.block ?? Infinity) >= oldest) : [];
   // A list with nothing in it is only empty once the node has read all of the past. Until then nobody knows (StaleBanner.tsx).
   const pastIsRead = cursor !== null && cursor.staleness_label !== "never_synced";
-  const empty = rows.length + pending.length + maybe.length + movesInDoubt.length + moved.length === 0;
+  const empty = rows.length + pending.length + maybe.length + movesInDoubt.length + moved.length + (bitcorn?.went.length ?? 0) === 0;
+  // What went from another wallet of this member's isn't in this one's list, and is no money of this one's. It is told of, or a bill looks unpaid.
+  const others = bitcorn ? elsewhere({ asked: [], went: bitcorn.went, moves: [] }, linkedAddress ?? "") : [];
   const triedUnits = maybeGone && BigInt(maybeGone.units);
 
   const pendingRow = (entry: PendingEntry) => (
@@ -149,6 +152,20 @@ export default function PaymentsList({
           ))}
           {pending.map(pendingRow)}
           {names ? inOrder() : rows.map(settledRow)}
+          {others.map((p) => (
+            <li key={p.key} data-elsewhere={p.key}>
+              <div>
+                <div className="t">{names ? "Paid" : "Sent to"} <Who address={p.recipient} names={names} /></div>
+                <div className="s">
+                  {p.at !== null && <span>{dayOf(p.at)}</span>}
+                  <span>{p.by === "other" && names ? "With MetaMask" : `From the ${p.by === "bitcorn" ? "BitCorn " : ""}wallet you had linked before`} <span className="ident">{shortAddress(names ? withCapitals(p.wallet!) : p.wallet!)}</span></span>
+                  {p.txHash && <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, p.txHash)}>BaseScan</ScanLink>}
+                </div>
+                {p.note && <div className="s">Note: {p.note}</div>}
+              </div>
+              <div><div className="a">{names ? dollars(p.units) : formatUsdcGrouped(p.units)}</div></div>
+            </li>
+          ))}
         </ul>
       )}
       {names && older && (

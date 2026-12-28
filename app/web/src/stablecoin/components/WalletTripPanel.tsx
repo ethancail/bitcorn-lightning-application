@@ -14,7 +14,7 @@ import { getAddress } from "viem";
 import { basescanTxUrl, dollars } from "../contract";
 import { anew, type BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
-import { sameBill } from "../twoWallets";
+import { sameBill, type Elsewhere } from "../twoWallets";
 import { isLive, type Ask, type Trip } from "../walletTrips";
 import { DEFAULT_CHAIN } from "../wagmi";
 import AddressInFours from "./AddressInFours";
@@ -38,13 +38,15 @@ export interface Doubt {
   metaMask?: true;
 }
 
-export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [] }: {
+export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [], paidByAnother }: {
   wallet: BitcornWallet;
   trip: Trip;
   linkedAddress: string | null;
   names: Names;
   /** All of them but the one this is about, the newest first. */
   doubts?: Doubt[];
+  /** Another wallet has paid this very bill. */
+  paidByAnother?: Elsewhere;
 }) {
   const { ask, state } = trip;
   // The name the wallet was given. One given since, on this very panel, only counts once the money has gone.
@@ -64,6 +66,15 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
           <span>{said.title}</span>
         </div>
         {said.text && <p>{said.text}</p>}
+        {over && paidByAnother && (
+          <div className="alert-in amber" data-paid-by-another>
+            <i aria-hidden>⚠</i>
+            <div>
+              <strong>You paid {dollars(paidByAnother.units)} to the same address with {paidByAnother.by === "bitcorn" ? "the BitCorn wallet you had linked before" : "MetaMask"}, and it went.</strong>
+              With BitCorn's fee, that can be this same bill. If it is, don't pay it again.
+            </div>
+          </div>
+        )}
         {doubt && (
           <div className="alert-in amber" data-doubt>
             <i aria-hidden>⚠</i>
@@ -99,7 +110,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
             {state === "unknown" && !trip.forgotten && (isMoney(ask) || ask.type === "collect") && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask)}>Check in my wallet</button>
             )}
-            {over && trip.code !== "not_linked_now" && !(doubt && doubt === alike) && (
+            {over && trip.code !== "not_linked_now" && !(doubt && doubt === alike) && !paidByAnother && (
               <button type="button" className={doubt ? "btn btn-outline btn-lg" : "btn btn-primary btn-lg"} onClick={() => wallet.start(ask.type === "link" ? { type: "open" } : anew(ask))}>Try again</button>
             )}
             <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>{said.good ? "Done" : "Close"}</button>

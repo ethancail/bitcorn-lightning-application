@@ -16,14 +16,14 @@ import type { Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import type { SubscriptionStatus } from "../api/client";
-import { stablecoinApi, type AskedPayment } from "./client";
+import { stablecoinApi } from "./client";
 import { ERC20_ABI, SETTLEMENT_ROUTER_ABI, USDC_ADDRESS_BY_CHAIN, formatUsdc } from "./contract";
 import { isMetaMask } from "./metaMask";
 import { addPendingEntry } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
 import { createSettleRunner, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
 import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
-import { heldByBitcorn, type BitcornHold } from "./twoWallets";
+import { elsewhere, heldElsewhere, type ElsewhereHold } from "./twoWallets";
 import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
 import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
@@ -57,7 +57,7 @@ export type SettleStep =
    *  wallet's error doesn't say whether the payment went: that of `tryId`. */
   | { kind: "stopped"; message: string; mayBeSent: boolean; tryId?: string }
   /** The wallet wasn't asked: an earlier try for this payment may have gone. */
-  | { kind: "held"; hold: Hold | BitcornHold }
+  | { kind: "held"; hold: Hold | ElsewhereHold }
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
@@ -70,7 +70,7 @@ export interface SettleInput {
   walletFeeShown: boolean;
   /** This payment's own reference, for the BitCorn wallet (useBitcornSettle.ts). MetaMask's comes from its record of earlier tries (unclearTries.ts). */
   tradeRef?: Hex;
-  /** MetaMask's: the references of BitCorn wallet payments that the member has said are for something else (twoWallets.ts). */
+  /** MetaMask's: payments by other wallets that the member has said are for something else (twoWallets.ts). */
   others?: ReadonlySet<string>;
 }
 
@@ -341,10 +341,11 @@ export function useSettle({
                 () => setStep({ kind: "checking", earlier: true }),
               );
               count = await counted;
-              if (earlier !== null || !bitcornRef.current) return earlier;
-              // Nor by the other wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look.
-              const asked: readonly AskedPayment[] = await stablecoinApi.getAskedPayments().then((r) => r.payments, () => bitcornRef.current?.inDoubt ?? []);
-              return heldByBitcorn(asked, payment, input.others ?? new Set());
+              const other = bitcornRef.current;
+              if (earlier !== null || !other) return earlier;
+              // Nor by another wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look.
+              const { payments, went } = await stablecoinApi.getAskedPayments().catch(() => ({ payments: other.inDoubt, went: other.went }));
+              return heldElsewhere(elsewhere({ asked: payments, went, moves: other.moves }, wallet), { recipient: recipientAddress, units: amountUnits }, input.others ?? new Set());
             },
             readUsdcBalance: async () =>
               (await client.readContract({
@@ -469,10 +470,9 @@ export function useSettle({
             },
             onPaymentAsked: () => {
               tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count, approval);
-              // The note is kept on the node on its own; without it the payment still goes.
-              const note = input.reference.trim();
-              if (bitcornRef.current && note !== "") {
-                void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipientAddress, amount_units: amountUnits.toString(), note }).catch(() => {});
+              // The node keeps when it was asked for, and the note: another wallet's form tells of this payment by them. Without them the payment still goes.
+              if (bitcornRef.current) {
+                void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipientAddress, amount_units: amountUnits.toString(), note: input.reference.trim() || null }).catch(() => {});
               }
             },
             onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),

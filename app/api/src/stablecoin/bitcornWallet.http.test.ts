@@ -44,7 +44,7 @@ const { ENV } = await import("../config/env");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { listActiveBaseWallets, recordSyncSuccess, upsertMemberBaseWallet, upsertSettlementEvent } = await import("../base/store");
+const { listActiveBaseWallets, recordSyncSuccess, upsertMemberBaseWallet, upsertSettlementEvent, upsertUsdcBalance } = await import("../base/store");
 const { linkedKind, setLinkedKind } = await import("./bitcornWallet");
 const { storeSanctionsList } = await import("./sanctions");
 storeSanctionsList({ addresses: ["0x" + "de".repeat(20)], publishDate: "12/18/2026" }, Date.now());
@@ -75,7 +75,7 @@ beforeEach(() => {
   recordSyncSuccess(0, 0);
   wholeTo(0);
   ENV.bitcornWalletUrl = "https://wallet.test";
-  for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event", "stablecoin_name"]) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ["member_base_wallet", "stablecoin_payment", "base_settlement_event", "stablecoin_name", "base_usdc_balance_cache"]) db.prepare(`DELETE FROM ${t}`).run();
   upsertMemberBaseWallet(MEMBER, LINKED, 1);
   workerFetch.mockReset().mockImplementation(async () => Response.json({ ticket: TICKET, until: 1 }));
 });
@@ -272,6 +272,29 @@ it("linking another wallet hides no payment that may have been sent, and that on
   expect(workerFetch).not.toHaveBeenCalled();
   await ended(ref(1), "not_sent", undefined, "b");
   expect(await asked()).toEqual([]);
+});
+
+// catches: a bill paid a second time with the wallet that was linked since, because the node stopped speaking of the first payment once it knew that it went; and another member's payment, which this node has too, told of as this member's
+it("a payment that went from a wallet that isn't linked any more is still told of, for four weeks; nobody else's is, and the linked wallet's own isn't twice", async () => {
+  const start = Date.now(), DAY = 86_400_000, NEXT = "0x" + "b2".repeat(20), METAMASK = "0x" + "c3".repeat(20);
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  const went = async () => ((await call("GET", "/api/stablecoin/payments/asked")).body.went as any[]).map((p) => [p.trade_ref, p.by, p.asked_at, p.tx_hash]);
+  await ask(1);
+  await ask(2);
+  await ended(ref(2), "sent", ref(77)); // the wallet's word; the node hasn't read it yet
+  settled(ref(1));
+  settled(ref(8), FOREIGN); // another member's, to the same seller
+  expect(await went()).toEqual([]); // the linked one's are in its own list
+  // MetaMask was linked before the wallet was offered here, so nothing of its payment was written down.
+  upsertUsdcBalance(METAMASK, 1n, 1, 1);
+  upsertSettlementEvent({ blockNumber: 2, txHash: ref(901), logIndex: 0, senderAddress: METAMASK, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 1n, tradeRef: ref(9), settledAt: start, discoveredAt: start });
+  upsertMemberBaseWallet(MEMBER, NEXT, 2);
+  expect(await went()).toEqual([[ref(9), "other", null, ref(901)], [ref(1), "bitcorn", start, ref(900)], [ref(2), "bitcorn", start, ref(77)]]);
+  expect(await asked()).toEqual([]);
+  vi.setSystemTime(start + 27 * DAY);
+  expect((await went()).length).toBe(3);
+  vi.setSystemTime(start + 28 * DAY);
+  expect(await went()).toEqual([]);
 });
 
 it("the note is the last one given before the payment was indexed, and shows only while the wallet is on", async () => {
