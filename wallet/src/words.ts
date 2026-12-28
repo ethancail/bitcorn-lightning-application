@@ -175,6 +175,8 @@ const no = (what: string, next = ""): Said => ({ what, sent: "no", next });
 const aside = (what: string, next: string): Said => ({ what, sent: "aside", next });
 const lookAgain = "Don't pay again yet. Open your wallet in this browser in a few minutes: it tells you what became of it.";
 const later = "Try again in a few minutes.";
+/** A device keeps the entry of a wallet that was never finished, and of a passkey that was turned off. */
+const PICK_ANOTHER = "If your device listed more than one for BitCorn, try again and pick another one.";
 
 export const FAILURES: Record<FailureCode, Said> = {
   // What BitCorn pays for
@@ -205,11 +207,13 @@ export const FAILURES: Record<FailureCode, Said> = {
   // Passkeys
   no_passkeys_here: no("Your wallet can't open in this browser.", "Open the page in Safari or Chrome. A page inside another app, like Facebook or email, often can't."),
   passkey_cancelled: no("Your device didn't unlock the wallet. You may have cancelled, or it took too long.", "Try again."),
+  /** The same answer from the browser, where a wallet is opened by whatever this device has: it can also have nothing. */
+  passkey_not_opened: no("Your wallet didn't open.", "If you cancelled, try again. If you never opened it on this device or in this browser, use the device you set it up on. If that one is gone, tap “I lost my phone”."),
   passkey_no_check: no("That key didn't ask for a PIN, a face or a fingerprint.", "Set a PIN on it, or use another device."),
   passkey_same_device: aside("That device is already set up for this wallet.", "Pick a different device or a security key."),
   passkey_wrong_type: aside("This wallet can't be set up on this device.", "Use your phone or a security key instead."),
-  passkey_unknown: no("What you used doesn't open this wallet.", "Use another device you set up, or your 12 words."),
-  wallet_unfinished: no("The network doesn't show a finished wallet for this device.", "If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one."),
+  passkey_unknown: no("What you used doesn't open this wallet.", `${PICK_ANOTHER} If not, use another device you set up, or your 12 words.`),
+  wallet_unfinished: no("The network doesn't show a finished wallet for this device.", `${PICK_ANOTHER} If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one.`),
   wrong_wallet: no("That opens a different wallet from the one linked to your node.", "Try your other device or your other words."),
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),

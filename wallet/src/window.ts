@@ -212,7 +212,11 @@ function chooser(asker: Asker, wanted: Address | undefined, then: Then): void {
   const right = only(wanted);
   const arrive: Then = async (w) => { remember(w); await then(w); };
   const open = (label: string, look: "main" | "quiet") => button("find", label, async () => {
-    const w = right(await openWithPasskey(client));
+    const w = right(await openWithPasskey(client).catch((err) => {
+      // The browser doesn't say which: cancelled, or nothing saved here to open it with. Only this button is for someone who may be on a new device.
+      const f = asFailure(err);
+      throw f.code === "passkey_cancelled" ? new Failure("passkey_not_opened", { cause: err }) : f;
+    }));
     await openedAgain(asker, w, () => arrive(w), arrive);
   }, { look });
   const lost = button("recover", T.lostPhone, () => recover(asker, () => chooser(asker, wanted, then), right, arrive), { look: asker.page && !wanted ? "quiet" : "plain" });
