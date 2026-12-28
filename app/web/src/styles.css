@@ -2603,9 +2603,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sub-pill-muted-amber .sub-pill-dot { background: var(--amber); }
 .sub-alert-amber .sub-alert-icon,
 .sub-alert-dashed .sub-alert-icon { color: var(--amber); }
-/* While the node hasn't read the settlements yet (StaleBanner.tsx), an empty list isn't
-   "No settlements yet": it isn't known. Its buttons stay, and so does the receive address. */
-.stablecoin-unread ~ .panel .stablecoin-empty:not(:has(.stablecoin-empty-address)) :is(.stablecoin-empty-heading, .stablecoin-empty-body) { display: none; }
 
 /* Bracket heading */
 .sub-bracket-heading {
@@ -3343,61 +3340,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
 }
 .sub-alert-emerald .sub-alert-icon { color: var(--green); }
 
-/* Stablecoin page chrome ─────────────────────────────────────── */
+/* Stablecoin page (pages/Stablecoin.tsx, stablecoin/components/) ── */
 
-.stablecoin-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 920px;
-  margin: 0 auto;
-}
-
-.page-header h1 {
-  margin-bottom: 4px;
-}
-.page-subtitle {
-  color: var(--text-3);
-  font-size: 0.875rem;
-}
-
-.stablecoin-banner {
-  margin: 0;
-}
-
-/* Expandable "Why?" detail inside the offline banner (§9 revision). */
-.stablecoin-banner-detail {
-  margin-top: 6px;
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--text-2);
-}
-
-/* Wallet status panel ───────────────────────────────────────── */
-
-.stablecoin-wallet-status {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.stablecoin-wallet-row {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.stablecoin-label {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  min-width: 120px;
-}
-
-.stablecoin-address,
 .stablecoin-mini-address {
   font-family: var(--font-id);
   font-size: 0.8125rem;
@@ -3406,157 +3350,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   padding: 3px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-}
-
-.stablecoin-balance {
-  font-family: var(--mono);
-  font-size: 1rem;
-  color: var(--text);
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.stablecoin-balance-staleness {
-  font-size: 0.75rem;
-  color: var(--text-3);
-}
-
-/* Affordance for "balance not cached yet" — registered wallet whose
-   /balance endpoint is still 404'ing because the sync loop hasn't run
-   against it yet. Reads as "we know about you, hang on" rather than
-   bare "—" which reads as "unavailable forever." (Item 31c) */
-.stablecoin-balance-syncing {
-  color: var(--text-2);
-  font-style: italic;
-}
-
-/* Inline hint just above the submit button when sync is very_stale
-   (>15 min behind). Lower-key than a full alert banner — the page-level
-   StaleBanner already carries the loud version. (Item 31d) */
-.stablecoin-submit-hint {
-  font-size: 0.75rem;
-  color: var(--text-2);
-  padding: 6px 10px;
-  border-left: 2px solid var(--yellow);
-  background: color-mix(in srgb, var(--yellow) 4%, transparent);
-}
-
-/* Framing above the registration panel, shown only to a member with no wallet.
-   Replaces .stablecoin-no-wallet, which styled the old copy-plus-"Connect a
-   wallet in Settings"-button block as a flex column; that block is gone now that
-   the registration panel renders on this page, so the rule was repurposed rather
-   than left orphaned. Prose, not a container — the panel below it is its own
-   section and carries its own spacing (.stablecoin-wallet-panel). */
-.stablecoin-register-intro {
-  font-size: 0.875rem;
-  line-height: 1.55;
-  color: var(--text-2);
-  max-width: 62ch;
-  margin: 0 0 12px;
-}
-
-/* Wallet registration / picker ─────────────────────────────── */
-
-.stablecoin-wallet-panel {
-  margin-bottom: 16px;
-}
-
-.stablecoin-intro {
-  color: var(--text);
-  font-size: 0.875rem;
-  margin-bottom: 12px;
-}
-
-.stablecoin-fineprint {
-  color: var(--text-3);
-  font-size: 0.75rem;
-  line-height: 1.5;
-  margin-bottom: 8px;
-}
-
-.stablecoin-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 16px 0 12px;
-}
-
-.stablecoin-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-2);
-  color: var(--text);
-  cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s, opacity 0.15s;
-  font-family: var(--sans);
-  width: 100%;
-}
-
-.stablecoin-tile:hover:not(:disabled) {
-  border-color: var(--amber);
-  background: var(--bg-3);
-}
-
-.stablecoin-tile:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.stablecoin-tile-recommended {
-  border-color: var(--amber);
-  background: var(--amber-glow2);
-}
-
-.stablecoin-tile-recommended:hover:not(:disabled) {
-  background: var(--amber-glow);
-}
-
-.stablecoin-tile-label {
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.stablecoin-tile-caption {
-  font-size: 0.75rem;
-  color: var(--text-3);
-  margin-top: 4px;
-}
-
-.stablecoin-tile-recommended .stablecoin-tile-caption {
-  color: var(--text);
-}
-
-.stablecoin-tile-status {
-  font-size: 0.75rem;
-  color: var(--text);
-  margin-top: 4px;
-  font-family: var(--mono);
-}
-
-.stablecoin-network-hint {
-  font-size: 0.75rem;
-  color: var(--text-3);
-  margin-top: 8px;
-}
-
-.stablecoin-network-hint .stablecoin-network-name {
-  font-family: var(--mono);
-  background: var(--bg-2);
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  color: var(--text-2);
-}
-
-.stablecoin-registered-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .stablecoin-actions {
@@ -3581,443 +3374,188 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sidebar .onramp-bitcoin > [role="status"]:not(:empty) { padding: 0 12px; }
 .sidebar .onramp-bitcoin .sub-alert { font-size: 0.8125rem; }
 
-/* Send form ──────────────────────────────────────────────────── */
-
-.stablecoin-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+/* Everything below is scoped to the page (.sc). */
+.sc { display: flex; flex-direction: column; gap: 20px; max-width: 920px; margin: 0 auto; }
+.sc h1 { margin: 0; text-wrap: balance; }
+.sc h1:focus, .sc [data-task-title]:focus { outline: none; }
+.sc-task { display: flex; flex-direction: column; gap: 16px; }
+.sc p { max-width: 65ch; margin: 0; }
+.sc .sc-sub { color: var(--text-2); font-size: 0.875rem; margin-top: 4px; }
+/* A live region waiting for something to say takes no room (OnrampSteps.tsx). */
+.sc [role="status"]:empty, .sc [role="alert"]:empty { position: absolute; }
+.sc .btn { white-space: nowrap; min-height: 40px; justify-content: center; text-decoration: none; }
+.sc .btn-lg { min-height: 48px; }
+.sc .ident { overflow-wrap: anywhere; }
+.sc .quiet { color: var(--text-3); font-size: 0.8125rem; }
+.sc .hint { font-size: 0.8125rem; color: var(--text-2); }
+.sc .txt {
+  background: none; border: 0; padding: 0; font: inherit; font-size: 0.875rem; color: var(--text);
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-hi); cursor: pointer;
 }
+.sc .txt:hover { text-decoration-color: var(--amber); }
+.sc .txt.ident { font-family: var(--font-id); }
 
-.stablecoin-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* The balance, with its actions beside it. */
+.sc .bal { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; }
+.sc .bal .hl-sub { color: var(--text-3); }
+.sc .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.sc .acts .btn-lg { min-width: 132px; }
+
+/* The wallet, and the fee details, each on one line that opens. */
+.sc .wline { border-top: 1px solid var(--border); }
+.sc .wline:last-child { border-bottom: 1px solid var(--border); }
+.sc .wline > summary {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; list-style: none;
+  font-size: 0.875rem; color: var(--text-2);
 }
-
-.stablecoin-field-label {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-3);
+.sc .wline > summary::-webkit-details-marker { display: none; }
+.sc .wline > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.sc .wline .grow { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.sc .wline .more {
+  color: var(--text); white-space: nowrap;
+  text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-hi);
 }
+.sc .wline[open] .when-shut, .sc .wline:not([open]) .when-open { display: none; }
+.sc .wline > .in { padding: 4px 0 20px; display: flex; flex-direction: column; gap: 12px; font-size: 0.875rem; color: var(--text-2); }
+.sc .dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--green); flex-shrink: 0; }
+.sc .dot.off { background: transparent; border: 2px solid var(--amber); }
 
-.stablecoin-field-hint {
-  font-size: 0.75rem;
-  color: var(--text-3);
-  font-style: italic;
+/* A full address in fours, so two can be compared by eye. */
+.sc .addr { font-family: var(--font-id); font-size: 1rem; line-height: 1.7; color: var(--text); display: flex; flex-wrap: wrap; gap: 0 0.6ch; }
+.sc .addrbox { background: var(--bg-2); border-radius: var(--radius-md); padding: 10px 14px; }
+
+/* A task's panel. */
+.sc .panel-body { display: flex; flex-direction: column; gap: 16px; }
+.sc .task-h, .sc .edit { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sc .task-h h2 { font-size: 1.25rem; }
+.sc .f { display: flex; flex-direction: column; gap: 6px; }
+.sc .f > label, .sc .lab { font-size: 0.875rem; font-weight: 500; color: var(--text); }
+.sc .f > label { display: flex; justify-content: space-between; gap: 12px; }
+.sc .f > label .quiet { font-weight: 400; }
+.sc .in-box {
+  font: inherit; font-size: 1rem; width: 100%; padding: 12px 14px;
+  background: var(--bg-2); border: 1px solid var(--border-control); border-radius: var(--radius); color: var(--text);
 }
+.sc .in-box::placeholder { color: var(--text-3); }
+.sc .in-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.sc textarea.in-box { font-family: var(--font-id); resize: none; line-height: 1.6; }
+.sc .amt-in { display: flex; align-items: center; gap: 10px; color: var(--text-2); }
+.sc .amt-in .in-box { font-size: 1.5rem; font-weight: 600; }
+.sc .mark { display: flex; gap: 8px; align-items: baseline; font-size: 0.875rem; color: var(--text-2); }
+.sc .mark i { font-style: normal; color: var(--green); font-weight: 700; }
+.sc .mark.warn i { color: var(--amber); }
+.sc .mark.big { font-size: 1rem; color: var(--text); }
 
-.stablecoin-input {
-  font-family: var(--mono);
-  font-size: 0.875rem;
-  padding: 10px 12px;
-  background: var(--bg-2);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius);
-  color: var(--text);
+/* What leaves, and what they receive. */
+.sc .two { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 14px 0; display: grid; gap: 8px; }
+.sc .two .r { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.sc .two .r > span { color: var(--text-2); font-size: 0.875rem; }
+.sc .two .r strong { font-size: 1.25rem; font-weight: 600; white-space: nowrap; }
+.sc .two .r strong.small { font-size: 1rem; }
+.sc .two .r small { font-size: 0.8125rem; font-weight: 400; color: var(--text-3); }
+
+/* Numbered steps: the order matters. */
+.sc .steps { list-style: none; display: flex; flex-direction: column; margin: 0; padding: 0; }
+.sc .steps > li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 14px; padding-bottom: 22px; position: relative; }
+.sc .steps > li:last-child { padding-bottom: 0; }
+.sc .steps > li:not(:last-child)::before { content: ""; position: absolute; left: 15px; top: 34px; bottom: 2px; width: 2px; background: var(--border); }
+.sc .num {
+  width: 32px; height: 32px; border-radius: var(--radius-full); display: grid; place-items: center;
+  font-weight: 600; font-size: 0.875rem; border: 1px solid var(--border-hi); color: var(--text-2);
 }
+.sc .now > .num { background: var(--text); color: var(--bg); border-color: var(--text); box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 4px var(--amber); }
+.sc .done > .num { color: var(--green); border-color: var(--green); }
+.sc .steps h3 { font-size: 1.125rem; font-weight: 600; padding-top: 3px; }
+.sc .steps .later h3 { color: var(--text-2); font-weight: 500; }
+.sc .steps .b { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; color: var(--text-2); font-size: 0.875rem; }
+.sc .steps .now .b { font-size: 1rem; color: var(--text); }
 
-.stablecoin-input:focus {
-  border-color: var(--amber);
-  background: var(--bg-3);
+/* Payments, and the people paid before. */
+.sc .pays { list-style: none; margin: 8px 0 0; padding: 0; }
+.sc .pays > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 14px 0; border-top: 1px solid var(--border); align-items: center; }
+.sc .pays .t { font-size: 1rem; color: var(--text); }
+.sc .pays .a { font-size: 1rem; font-weight: 600; text-align: right; white-space: nowrap; }
+.sc .pays .s, .sc .pays .s2 { font-size: 0.8125rem; color: var(--text-2); }
+.sc .pays .s2 { text-align: right; }
+.sc .pays:not(.ppl) .s { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; min-height: 28px; }
+.sc .pays .s .txt { font-size: 0.8125rem; display: inline-flex; align-items: center; min-height: 28px; }
+.sc .pays .wait { color: var(--text); }
+.sc .pays .bad { color: var(--red); }
+.sc .pays .det { grid-column: 1 / -1; display: grid; gap: 8px; margin: 8px 0 4px; font-size: 0.8125rem; }
+.sc .pays .det > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 2px 12px; }
+.sc .pays .det dt { color: var(--text-2); }
+.sc .pays .det dd { margin: 0; color: var(--text); }
+.sc .pays .det .txt { font-size: inherit; }
+.sc section > .hint, .sc section > .mark { margin: 8px 0; }
+/* A payment that failed while the member watched. */
+.sc .pays .just-failed { animation: sc-just-failed 2s ease-out 1; }
+@keyframes sc-just-failed { from { background: var(--red-glow); } to { background: transparent; } }
+
+/* Notices. */
+.sc .alert-in { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius-sm); font-size: 1rem; line-height: 1.5; }
+.sc .alert-in > i { font-style: normal; font-weight: 700; }
+.sc .alert-in.red { background: var(--red-glow); color: var(--red); }
+.sc .alert-in.amber { background: var(--amber-glow); border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); color: var(--text); }
+.sc .alert-in.amber > i { color: var(--amber); }
+.sc .alert-in strong { display: block; }
+.sc .alert-in a:not(.btn) { color: inherit; }
+.sc .alert-in .btn { margin-top: 10px; }
+.sc .qr { width: 148px; height: 148px; background: #ffffff; padding: 8px; border-radius: var(--radius); display: block; }
+
+/* With the BitCorn wallet (WalletHome.tsx): one narrow column, big targets, and text as large as in the wallet's own window. */
+.sc.simple { max-width: 560px; font-size: 1.125rem; }
+.sc.simple .home { display: flex; flex-direction: column; gap: 20px; }
+.sc.simple .does { display: flex; flex-direction: column; gap: 10px; }
+.sc.simple .does .btn { width: 100%; min-height: 56px; font-size: 1.125rem; }
+.sc.simple .does .btn-outline { color: var(--text); }
+.sc.simple .mark.big { font-size: 1.25rem; font-weight: 600; }
+.sc.simple .does .two-lines { flex-direction: column; gap: 2px; padding-top: 10px; padding-bottom: 10px; }
+.sc.simple .does small { font-size: 0.8125rem; font-weight: 400; color: var(--text-2); }
+.sc.simple .does .add { align-self: center; min-height: 44px; font-size: 1.125rem; }
+/* All of it one size (15.75 pixels), and it grows with the text size in Settings. */
+.sc.simple :is(.hint, .quiet, .hl-sub, .hl-label, .lab, .f > label, .mark, .s, .s2, .s .txt, .txt, .det, .ident, .r > span, .in, summary),
+.sc.simple .does small { font-size: 1.125rem; white-space: normal; line-height: 1.35; }
+/* "You have $1,850.00" goes under a long question whole, and not in two halves beside it. */
+.sc.simple .f > label { flex-wrap: wrap; gap: 0 12px; }
+.sc.simple .f > label > .quiet { white-space: nowrap; }
+.sc.simple :is(.alert-in, .pays .t, .pays .a, .addr, .in-box:not(.amt-in > .in-box), .two .r strong.small) { font-size: 1.125rem; }
+.sc.simple :is(.hl-sub, .s, .s2, .quiet, .hint) { line-height: 1.45; }
+.sc.simple .mark.big { font-size: 1.25rem; }
+.sc.simple .btn { font-size: 1.125rem; }
+.sc.simple p > a:not(.txt) { color: inherit; text-underline-offset: 3px; }
+/* What is tapped is big enough to hit. */
+.sc.simple :is(.f, .panel-body) .txt { display: inline-flex; align-items: center; min-height: 44px; }
+.sc.simple .pays .t { overflow-wrap: anywhere; }
+.sc.simple .pays:not(.ppl) .s { gap: 0 12px; }
+.sc .ticks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sc .ticks li { display: flex; gap: 8px; }
+.sc .ticks li::before { content: "✓"; color: var(--green); font-weight: 700; }
+.sc .who { list-style: none; margin: 0; padding: 0; }
+.sc .who li { border-top: 1px solid var(--border); }
+.sc .who li:last-child { border-bottom: 1px solid var(--border); }
+.sc .who button {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 56px; padding: 10px 4px; justify-content: center;
+  background: none; border: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer;
 }
-.stablecoin-input:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
+.sc .who button:hover { background: var(--bg-2); }
+.sc .who button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.sc .who .t { font-size: 1.125rem; font-weight: 500; }
+.sc .who .s { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 0.8125rem; color: var(--text-2); }
+.sc .who-name { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
+.sc .amt-in .cur { font-size: 1.5rem; font-weight: 600; color: var(--text); }
+.sc .nameit { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.sc .nameit .in-box { flex: 1 1 180px; width: auto; }
 
-.stablecoin-input:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.stablecoin-fee {
-  font-family: var(--mono);
-  font-size: 0.8125rem;
-  padding: 10px 12px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: var(--text);
-}
-
-.stablecoin-fee-label {
-  color: var(--text-3);
-  margin-right: 4px;
-}
-
-.stablecoin-fee-value {
-  color: var(--text);
-  font-weight: 500;
-}
-
-.stablecoin-fee-rate {
-  color: var(--text-3);
-  font-size: 0.8125rem;
-}
-
-/* Who bears the fee, under the preview line. */
-.stablecoin-fee-split {
-  margin-top: 4px;
-  font-size: 0.75rem;
-  color: var(--text-2);
-}
-
-.stablecoin-fee-compact {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--text-2);
-}
-
-/* History list ────────────────────────────────────────────────── */
-
-.stablecoin-history {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-.stablecoin-history-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 12px;
-}
-
-.stablecoin-history-title {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--text-2);
-}
-
-.stablecoin-history-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  background: var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.stablecoin-row {
-  background: var(--bg-1);
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.stablecoin-row-pending {
-  background: color-mix(in srgb, var(--yellow) 6%, var(--bg-1));
-  border-left: 3px solid var(--yellow);
-}
-
-.stablecoin-row-failed {
-  background: color-mix(in srgb, var(--red) 6%, var(--bg-1));
-  border-left: 3px solid var(--red);
-}
-
-/* One-shot pulse when a Pending row flips to Failed (Item 37).
-   PendingRow applies .stablecoin-row-just-failed only on the
-   submitted→failed transition and clears it after FLIP_PULSE_DURATION_MS,
-   so the animation runs exactly once per flip. Without the JS-driven
-   class, every mount of a Failed row would re-pulse — including reloads
-   where the row was already failed when the page loaded.
-   Animation: brief deeper red wash + border thickening, then back. */
-.stablecoin-row-just-failed {
-  animation: stablecoin-flip-pulse 2s ease-out 1;
-}
-
-@keyframes stablecoin-flip-pulse {
-  0% {
-    background: color-mix(in srgb, var(--red) 30%, var(--bg-1));
-    border-left-width: 6px;
-  }
-  60% {
-    background: color-mix(in srgb, var(--red) 15%, var(--bg-1));
-    border-left-width: 4px;
-  }
-  100% {
-    background: color-mix(in srgb, var(--red) 6%, var(--bg-1));
-    border-left-width: 3px;
-  }
-}
-
-.stablecoin-row-main {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.stablecoin-row-direction {
-  font-family: var(--mono);
-  color: var(--text-3);
-  font-size: 1rem;
-  width: 16px;
-  flex-shrink: 0;
-}
-
-.stablecoin-row-address {
-  font-family: var(--font-id);
-  font-size: 0.8125rem;
-  color: var(--text-2);
-  flex: 1;
-}
-
-.stablecoin-row-amount {
-  font-family: var(--mono);
-  font-size: 1rem;
-  color: var(--text);
-  font-weight: 500;
-  margin-left: auto;
-}
-
-.stablecoin-row-link {
-  font-family: var(--font-id);
-  font-size: 0.75rem;
-  color: var(--text-3);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.stablecoin-row-link:hover {
-  color: var(--text);
-}
-
-/* Primary external links (wallet address, contract router) — more
-   discoverable than the subtle secondary row links (block/tx), per
-   the §3 "small icon not a button" guidance: amber-tinted with a
-   larger, clearly-clickable arrow. The hover title reads
-   "View on BaseScan". */
-.stablecoin-extlink {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-2);
-}
-.stablecoin-extlink:hover {
-  color: var(--text);
-}
-.stablecoin-extlink-icon {
-  font-size: 1rem;
-  line-height: 1;
-  color: var(--amber);
-  opacity: 0.8;
-  transition: opacity 0.15s;
-}
-.stablecoin-extlink:hover .stablecoin-extlink-icon {
-  opacity: 1;
-}
-
-.stablecoin-pill {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  white-space: nowrap;
-}
-
-.stablecoin-pill-pending {
-  background: var(--yellow-glow);
-  color: var(--yellow);
-  border: 1px solid var(--yellow);
-}
-
-.stablecoin-pill-failed {
-  background: var(--red-glow);
-  color: var(--red);
-  border: 1px solid var(--red);
-}
-
-/* Direction is said by the word; neither side takes a hue (D8, as Payments). */
-.stablecoin-pill-sent,
-.stablecoin-pill-received {
-  background: var(--bg-3);
-  color: var(--text-2);
-  border: 1px solid var(--border-hi);
-}
-
-.stablecoin-row-secondary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.75rem;
-  color: var(--text-3);
-  padding-left: 70px;
-}
-
-.stablecoin-row-fee-inline {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  color: var(--text-3);
-  padding-left: 70px;
-}
-
-.stablecoin-row-detail {
-  margin-top: 8px;
-  padding: 10px 12px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.stablecoin-detail-row {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  font-size: 0.75rem;
-}
-
-.stablecoin-detail-label {
-  font-family: var(--mono);
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  min-width: 110px;
-  font-size: 0.75rem;
-}
-
-.stablecoin-detail-value {
-  font-family: var(--mono);
-  color: var(--text);
-  font-size: 0.75rem;
-  word-break: break-all;
-}
-
-/* Empty state ───────────────────────────────────────────────── */
-
-.stablecoin-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 32px 16px;
-  gap: 12px;
-}
-
-.stablecoin-empty-heading {
-  font-size: 1.125rem;
-  color: var(--text);
-}
-
-.stablecoin-empty-body {
-  font-size: 0.875rem;
-  color: var(--text-2);
-  max-width: 360px;
-}
-
-/* A QR stays dark on white in both themes: scanners need a light quiet zone,
-   and --text is dark in the light theme. */
-.stablecoin-empty-qr {
-  padding: 8px;
-  background: #ffffff;
-  border-radius: var(--radius);
-}
-
-.stablecoin-empty-address {
-  font-family: var(--font-id);
-  font-size: 0.75rem;
-  color: var(--text-2);
-  background: var(--bg-2);
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  word-break: break-all;
-  max-width: 100%;
-}
-
-.stablecoin-empty-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-/* Spinner ──────────────────────────────────────────────────── */
-
-.stablecoin-spinner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 28px 16px;
-  gap: 12px;
-}
-
-.stablecoin-spinner-text {
-  font-family: var(--mono);
-  font-size: 0.8125rem;
-  color: var(--text-3);
-}
-
-/* Contract strip ────────────────────────────────────────────── */
-
-.stablecoin-contract-strip .panel-body {
-  padding: 12px 20px;
-}
-
-.stablecoin-contract-row {
-  display: flex;
-  gap: 32px;
-  align-items: flex-start;
-  flex-wrap: wrap;
-}
-
-.stablecoin-contract-value {
-  font-family: var(--mono);
-  font-size: 0.875rem;
-  color: var(--text);
-  margin-top: 4px;
-}
-
-.stablecoin-loading {
-  font-family: var(--mono);
-  font-size: 0.8125rem;
-  color: var(--text-3);
-}
-
-/* Mobile ────────────────────────────────────────────────────── */
-
-@media (max-width: 760px) {
-  .stablecoin-row-main {
-    flex-wrap: wrap;
-  }
-  .stablecoin-row-amount {
-    margin-left: 0;
-    width: 100%;
-  }
-  .stablecoin-row-secondary,
-  .stablecoin-row-fee-inline {
-    padding-left: 0;
-  }
-  .stablecoin-detail-row {
-    flex-direction: column;
-    gap: 2px;
-  }
-  .stablecoin-detail-label {
-    min-width: auto;
-  }
-  .stablecoin-contract-row {
-    gap: 16px;
-  }
+@media (max-width: 767px) {
+  .sc .btn { min-height: 44px; }
+  .sc .pays .s .txt, .sc .acts .txt, .sc .task-h .txt, .sc .edit .txt { min-height: 44px; display: inline-flex; align-items: center; }
+  .sc .pays > li { padding: 10px 0 4px; }
+  .sc .pays .det > div { grid-template-columns: minmax(0, 1fr); }
+  .sc .bal .acts.three { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .sc .bal .acts.three .btn-lg { min-width: 0; }
+  .sc .bal .acts.three .btn-lg:first-child { grid-column: 1 / -1; }
+  .sc .steps > li { gap: 0 12px; }
+  .sc .wide-ph { width: 100%; }
 }
 
 /* ═══ DASHBOARDS (PR 6) ═══════════════════════════════════════════════
@@ -4030,8 +3568,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   flex-direction: column;
   gap: var(--d-gap);
 }
-/* Scoped to the dashboards: .page-header is app-wide (Stablecoin.tsx) and
-   keeps its own layout. */
 .dash-header { display: flex; flex-direction: column; gap: 4px; }
 .dash-header h1 { margin: 0; }
 .dash-notices { display: flex; flex-direction: column; gap: 8px; }
@@ -4487,8 +4023,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
   .loading-shimmer { animation: none; }
   .pulse-dot.green { animation: none; }
   /* Its border narrows 6px→3px, shifting the row's content. The failed
-     state itself (.stablecoin-row-failed) stays visible. */
-  .stablecoin-row-just-failed { animation: none; }
+     row's own words ("Didn't go through") stay visible. */
+  .sc .pays .just-failed { animation: none; }
 }
 
 /* Z2: an identifier inside text that is otherwise numbers or a name (a

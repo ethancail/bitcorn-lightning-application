@@ -2,7 +2,7 @@
 // it shows from the very bytes it will sign; the server uses it to decide what BitCorn
 // pays for. Anything not understood down to the last byte is refused.
 import {
-  concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, getContractAddress, isAddressEqual, keccak256,
+  concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, getAddress, getContractAddress, isAddressEqual, keccak256, numberToHex,
   pad, size, slice, zeroAddress, type Address, type Hex,
 } from "viem";
 import { createSiweMessage, parseSiweMessage } from "viem/siwe";
@@ -25,6 +25,9 @@ export const mostGas = (op: Priced): bigint => BigInt(op.callGasLimit) + 3n * Bi
 export const inGwei = (wei: bigint): number => Number((wei + 999_999_999n) / 1_000_000_000n);
 export const mostGwei = (op: Priced): number => inGwei(mostGas(op) * BigInt(op.maxFeePerGas));
 
+/** How long a signature that brings money in is good for: long enough to unlock and look, and no longer. */
+export const COLLECT_SECONDS = 30 * 60;
+
 interface Call { target: Address; value: bigint; data: Hex }
 /** What an operation does, before anyone signs or pays for it. */
 export interface Operation { sender: Address; initCode: Hex; callData: Hex }
@@ -37,6 +40,11 @@ export type Action =
   | { kind: "send"; recipient: Address; amount: bigint }
   /** The making of a second-device wallet that stopped halfway: both passkeys on, the key it started from off. */
   | { kind: "finish"; starter: Address; passkey: Hex; backup: Hex }
+  /**
+   * USDC of the member's own coming in from another wallet, on that wallet's signature. USDC itself holds it to the receiver, the amount, the end
+   * (in seconds) and to once, and takes it only from the receiver: nobody else can use the signature.
+   */
+  | { kind: "collect"; from: Address; amount: bigint; validBefore: bigint; nonce: Hex; signature: Hex }
   /** A new passkey on, and every key in `removed` off, all in the one operation. */
   | { kind: "recover"; passkey: Hex; removed: KeyOnWallet[] };
 
@@ -79,6 +87,9 @@ export function build(action: Action, self: Address): Operation {
     ];
   } else if (action.kind === "send") {
     calls = [call(USDC, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [action.recipient, action.amount] }))];
+  } else if (action.kind === "collect") {
+    const { r, s, v } = split(action.signature);
+    calls = [call(USDC, encodeFunctionData({ abi: usdcAbi, functionName: "receiveWithAuthorization", args: [action.from, self, action.amount, 0n, action.validBefore, action.nonce, v, r, s] }))];
   } else {
     calls = [add(self, action.passkey), ...action.removed.map((k) => remove(self, k))];
   }
@@ -86,6 +97,9 @@ export function build(action: Action, self: Address): Operation {
   const callData = encodeFunctionData({ abi: walletAbi, functionName: "executeBatch", args: [calls] });
   return { sender: self, initCode: initCode.toLowerCase() as Hex, callData: callData.toLowerCase() as Hex };
 }
+
+/** A plain wallet's signature, in the parts USDC takes. */
+const split = (signature: Hex) => ({ r: slice(signature, 0, 32), s: slice(signature, 32, 64), v: Number(slice(signature, 64, 65)) });
 
 // ── Reading ────────────────────────────────────────────────────────────────
 
@@ -100,7 +114,7 @@ export function describe(op: Operation): Action {
     action = read(op);
   } catch (err) {
     if (err instanceof Refused) throw err;
-    return refuse("not one of the wallet's five actions");
+    return refuse("not one of the wallet's six actions");
   }
   // Rebuilt from what was understood, it must come out the same to the last byte: a
   // larger approval, a hidden extra or trailing data cannot get past this line.
@@ -142,6 +156,13 @@ function read(op: Operation): Action {
   let action: Action;
   if (calls.length === 1) {
     const transfer = decodeFunctionData({ abi: usdcAbi, data: calls[0].data });
+    if (transfer.functionName === "receiveWithAuthorization") {
+      const [from, , amount, , validBefore, nonce, v, r, s] = transfer.args;
+      if (amount === 0n || isAddressEqual(from, op.sender)) return refuse("brings nothing in");
+      if (v !== 27 && v !== 28) return refuse("not a plain wallet's signature");
+      // Into this wallet and good from now on: rebuilt that way below, so anything else doesn't come out the same.
+      return { kind: "collect", from, amount, validBefore, nonce, signature: concatHex([r, s, numberToHex(v, { size: 1 })]) };
+    }
     if (transfer.functionName !== "transfer") return refuse("not a send");
     to = transfer.args[0];
     action = { kind: "send", recipient: to, amount: transfer.args[1] };

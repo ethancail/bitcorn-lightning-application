@@ -6,6 +6,8 @@
     "strict": true,
     "moduleResolution": "bundler",
     "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "types": ["vite/client", "react", "react-dom"]
   },
   "include": ["src", "vite-env.d.ts"]

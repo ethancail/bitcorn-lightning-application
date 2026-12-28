@@ -6,8 +6,9 @@
 // behind taken for one that has caught up, or the other way round; a payment
 // from a wallet that isn't linked now, or one the node's list lacks for good, taken
 // for one that didn't go; the member asked when only a read failed, or when only the
-// page's own approval was sent since; a corrected note paid a second time; and one of
-// two equal invoices taken for the other.
+// page's own approval was sent since; a corrected note paid a second time; one of
+// two equal invoices taken for the other; and one that MetaMask's relayer still sends
+// paid again, because the wallet itself had sent nothing.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
@@ -22,9 +23,9 @@ const MIN = 60_000;
 const WALLET = "0x" + "11".repeat(20);
 
 /** The wallet is asked; `end` undefined: the page never hears how it ended. */
-function attempt(p = PAY, end?: TryEnd) {
+function attempt(p = PAY, end?: TryEnd, alone = true) {
   const ref = refFor(ME, p);
-  const id = tryAsked(ME, ref, p, WALLET, 5);
+  const id = tryAsked(ME, ref, p, WALLET, 5, undefined, alone);
   if (end) tryEnded(ME, id, end);
   stoppedWaiting();
   return ref;
@@ -299,10 +300,25 @@ it("what this page itself sent since is known not to be the payment; anything el
   expect(await check(6, { [strange]: 5 })).toMatchObject({ kind: "ask" });
   // Read just after its own approval, from a server that was behind: 5, and it had sent 6.
   const next = { ...PAY, amountUnits: 3n };
-  tryEnded(ME, tryAsked(ME, refFor(ME, next), next, WALLET, 5, approval), "unclear");
+  tryEnded(ME, tryAsked(ME, refFor(ME, next), next, WALLET, 5, approval, true), "unclear");
   later(30 * MIN);
   expect(await check(6, { [approval]: 5 }, next)).toBeNull();
   expect(await check(7, { [approval]: 5 }, next)).toMatchObject({ kind: "ask" });
+});
+
+// Catches a second payment for one that MetaMask's relayer had and sent later: that isn't a transaction of the wallet's own, and doesn't count there.
+it("the wallet's count clears only a payment that the wallet can only have sent itself; one that a relayer may have, or that doesn't say, is asked about", async () => {
+  const check = () => checkEarlier(ME, PAY, WALLET, triesOf(ME, PAY), node([]));
+  attempt(PAY, "unclear", false);
+  later(7 * MIN);
+  expect(await check()).toMatchObject({ kind: "ask" });
+  saidYes(ME, triesOf(ME, PAY)[0].ref);
+  attempt(PAY, "unclear");
+  later(7 * MIN);
+  expect(await check()).toBeNull(); // a wallet that can't take its fee in USDC
+  const [key] = Object.keys(localStorage).filter((k) => k.includes("unclear"));
+  localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)!).map(({ alone: _, ...t }: { alone?: true }) => t))); // as 1.18.55 wrote it
+  expect(await check()).toMatchObject({ kind: "ask" });
 });
 
 // Catches a second payment by somebody who only corrects a letter in the note.

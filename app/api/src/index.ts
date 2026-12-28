@@ -221,7 +221,13 @@ import {
   handleWalletStatus as handleStablecoinWalletStatus,
   handleWalletUnregister as handleStablecoinWalletUnregister,
   handleOnrampSession as handleStablecoinOnrampSession,
+  handlePaymentEnded as handleStablecoinPaymentEnded,
+  handlePaymentNote as handleStablecoinPaymentNote,
+  handleSaveName as handleStablecoinSaveName,
+  handleWalletTicket as handleStablecoinWalletTicket,
 } from "./stablecoin/handlers";
+import { bitcornWalletUrl, handleAskedPayments as handleStablecoinAskedPayments } from "./stablecoin/bitcornWallet";
+import { handleNames as handleStablecoinNames, handleRemoveName as handleStablecoinRemoveName } from "./stablecoin/payeeNames";
 import { handleRailFeeRevenue } from "./stablecoin/feeRevenue";
 import { sweepExpiredChallenges } from "./stablecoin/nonceStore";
 import { startSanctionsListRefresh } from "./stablecoin/sanctions";
@@ -705,6 +711,8 @@ async function dispatchRequest(
         // null. Settings shows both, in both shells.
         app_version: ENV.appVersion,
         app_update_version: newerAppRelease(ENV.appVersion, getLatestAppRelease()),
+        // Only there when this node offers the BitCorn wallet: the member's menu then says "Dollar wallet".
+        ...(bitcornWalletUrl() ? { dollar_wallet: true } : {}),
       }));
     } catch {
       res.writeHead(500);
@@ -2024,6 +2032,27 @@ async function dispatchRequest(
   }
   if (req.method === "POST" && req.url === "/api/stablecoin/screen") {
     return handleStablecoinScreen(req, res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/wallet/ticket") {
+    return handleStablecoinWalletTicket(req, res);
+  }
+  if (req.method === "GET" && req.url === "/api/stablecoin/payments/asked") {
+    return handleStablecoinAskedPayments(req, res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/payments/note") {
+    return handleStablecoinPaymentNote(req, res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/payments/ended") {
+    return handleStablecoinPaymentEnded(req, res);
+  }
+  if (req.method === "GET" && req.url === "/api/stablecoin/names") {
+    return handleStablecoinNames(res);
+  }
+  if (req.method === "POST" && req.url === "/api/stablecoin/names") {
+    return handleStablecoinSaveName(req, res);
+  }
+  if (req.method === "DELETE" && req.url?.startsWith("/api/stablecoin/names/")) {
+    return handleStablecoinRemoveName(req.url.slice("/api/stablecoin/names/".length), res);
   }
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet") {
     return handleStablecoinWalletRegister(req, res);
