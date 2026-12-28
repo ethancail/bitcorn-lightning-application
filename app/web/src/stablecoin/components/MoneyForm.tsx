@@ -354,6 +354,9 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       <div className="acts">
         {refused?.fix === "change_address"
           ? <button type="button" className="btn btn-primary btn-lg wide-ph" onClick={onBack}>Change the address</button>
+          // The same check anew, which still has to pass. The wallet opens only by a later tap on Pay.
+          : refused?.fix === "try_again"
+          ? <button key="again" type="button" className="btn btn-primary btn-lg wide-ph" onClick={() => { settle.clear(); void settle.atCheckScreen({ recipient: to, amount: plain }); }}>Try again</button>
           : <button type="submit" className="btn btn-primary btn-lg wide-ph" disabled={!ready} data-ready={ready}>{checking ? "Checking…" : `${out ? "Move" : "Pay"}${units ? ` ${dollars(units)}` : ""}`}</button>}
         {refused?.fix === "add_usdc" && <button type="button" className="btn btn-outline btn-lg wide-ph" onClick={onAddMoney}>Add money</button>}
       </div>

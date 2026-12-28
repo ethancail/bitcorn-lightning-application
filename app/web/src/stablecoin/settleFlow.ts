@@ -159,7 +159,8 @@ export interface SettleRequest {
   walletFeeShown: boolean;
 }
 
-export type RefusalFix = "add_usdc" | "change_address" | "see_wallet_fee";
+/** `try_again`: only time puts it right, and the same check can be made anew. */
+export type RefusalFix = "add_usdc" | "change_address" | "see_wallet_fee" | "try_again";
 
 export type SettleOutcome =
   | { kind: "submitted"; txHash: Hex }
@@ -192,7 +193,7 @@ export type Refusal = Extract<SettleOutcome, { kind: "refused" }>;
 /** Rule 0c: only "clear" goes on. */
 function screenRefusal(screened: ScreenResponse | null): Refusal | null {
   if (screened?.result === "clear") return null;
-  if (screened?.result !== "listed") return { kind: "refused", message: LIST_UNAVAILABLE };
+  if (screened?.result !== "listed") return { kind: "refused", message: LIST_UNAVAILABLE, fix: "try_again" };
   return screened.listed === "own_wallet"
     ? { kind: "refused", message: OWN_WALLET_LISTED }
     : { kind: "refused", message: RECIPIENT_LISTED, fix: "change_address" };
@@ -226,6 +227,7 @@ function leftTodayRefusal(left: bigint | null, amountUnits: bigint): Refusal | n
       `All BitCorn payments share a limit for each 24 hours, and ` +
       `${formatUsdcGrouped(left)} USDC of it is left right now. Send less, or try again ` +
       `later. Nothing was sent.`,
+    fix: "try_again",
   };
 }
 
