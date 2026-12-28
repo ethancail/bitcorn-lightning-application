@@ -33,7 +33,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | GET | `/health` | Liveness and DB check |
 | POST | `/lnd/sync` | Trigger full LND sync |
 | GET | `/api/node` | Current node info (`node_role`, `membership_status`, etc.). Also `app_version`: this node's BitCorn Lightning release, baked into the API image by CI as `APP_VERSION` (`null` on a local build); and `app_update_version`: the newer release's version when the Worker's `/app-release` reports one above `app_version`, else `null` (see § App release). Settings shows both, in both shells. `dollar_wallet: true` is there only on a member's node that offers the BitCorn wallet: the menu then says "Dollar wallet" instead of "Stablecoin" |
-| GET | `/api/node/balances` | Total / on-chain / lightning balances. `lightning_sats` and `total_sats` count ACTIVE channels only (the treasury dashboard reads them); `lightning_inactive_sats` is the local balance in inactive channels, which the member dashboard adds to its Total (drive-mode P3, `api/nodeBalances.ts`) |
+| GET | `/api/node/balances` | Total / on-chain / lightning balances. `lightning_sats` and `total_sats` count ACTIVE channels only (the treasury dashboard reads them); `lightning_inactive_sats` is the local balance in inactive channels, which the member dashboard adds to its Total (drive-mode P3, `api/nodeBalances.ts`). On any node but the treasury also `member_total_sats`, all of the member's bitcoin with what is on its way, `on_the_way_sats`, and its parts `on_the_way` (`unconfirmed`, `opening`, `closing`, `top_up`, `withdrawal`; § Bitcoin on its way). All three are null when LND can't give them, and the rest still answers |
 | GET | `/api/node/preflight` | Pre-flight check array (e.g. `keysend_enabled`) |
 | GET | `/api/node/address` | A new on-chain address in this node's wallet: `{ address }`, a different one on every call. 500 `failed_to_generate_address` |
 | GET | `/api/node/onchain-status` | `{ confirmed_balance_sat, pending_balance_sat, recent_deposits }`, read from LND now. `recent_deposits`: the last 20 incoming transactions, newest first, each `{ tx_hash, amount_sat, confirmations, is_confirmed, block_height, time_stamp }`. 500 `failed_to_fetch_onchain_status` |
@@ -71,6 +71,28 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 `appRelease.ts` reads `{COINBASE_WORKER_URL}/app-release` at boot and every 12 h with a plain fetch (no bearer token, as `tokenRefresh.ts` reads `/treasury-info`), and holds the answer in memory; no migration. A 404 (a Worker deployed before the route), any failure, or `{ "version": null }` means nothing to say: `app_update_version` and `app_update_notice` are `null`. The node sends nothing about itself; the compare is local and reuses `lightning/lndVersion.ts`'s parse and whole-tuple compare, so 1.18.9 is below 1.18.10.
 
 The Worker route (`cloudflare-worker/src/handlers/appRelease.ts`) is public and returns `{ "version": "x.y.z" | null }`. It reads `version:` from `main`'s `bitcorn-lightning-node/umbrel-app.yml` on raw.githubusercontent.com at most once per 30 min (KV key `app_release_checked`), keeps what it saw and when in `app_release_state` (expires 7 days after the last good read), and reports a version only once it has been seen on `main` for 2 hours; until then it reports the previous version that had passed its hold, or `null`. Not part of `/treasury-info`.
+
+## Bitcoin on its way
+
+What `on_the_way` counts, with LND's own field for each state (0.20.1). A state
+not listed is in the confirmed balance or in an open connection. Each sat is
+counted once (`src/api/onTheWay.ts`).
+
+| State | Counted | LND's field |
+|---|---|---|
+| Change, or a deposit, unconfirmed | `unconfirmed` | `unconfirmed_balance` (WalletBalance) |
+| Connection opening, opened by this node | `opening` | `pending_open_channels[].channel.local_balance` |
+| Connection opening, opened by the other side | nothing until it confirms | the same, with `initiator` remote |
+| Closing, the payout not in the wallet | `closing` | `waiting_close_channels[].limbo_balance`, which is `local_balance` |
+| Closing, the payout in the wallet | `unconfirmed`, or the confirmed balance | the wallet has a credit that spends the connection's funding output, while the connection is still listed |
+| Closed by force, confirmed, waiting | `closing` | `pending_force_closing_channels[].limbo_balance` |
+| The same, its sweep unconfirmed | `unconfirmed`, and `closing` less what was swept | `limbo_balance` stays as it was until the sweep confirms |
+| Top-up sent, not yet received or refunded | `top_up`, the amount | the wallet's transaction labelled `loopd -- InHtlc(swap=…)`; the swap's invoice isn't settled; no credit spends that transaction |
+| Withdrawal being paid | `withdrawal`, what has left | the open connection's `pending_htlcs` with the swap's hash, plus the prepay |
+| Withdrawal paid, the bitcoin not in the wallet | `withdrawal`, the amount | the payment is `SUCCEEDED`; no credit to the swap's address |
+
+Not counted: a Lightning payment on its way that isn't a swap, and a top-up whose
+start Loop hasn't confirmed to BitCorn.
 
 ## Daybreak Endpoint (proxied from Worker)
 
