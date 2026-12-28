@@ -864,6 +864,14 @@ export type PendingPayment = {
   count: number;
 };
 
+/** In the 503 of GET /api/subscription/status when BitCorn gave no answer at all:
+ *  what this node knows itself (api subscription/offlineMembership.ts). Times in ms. */
+export type OfflineMembership =
+  | { state: "paid_up"; paid_through: number; checked_at: number }
+  | { state: "waiting"; sent: boolean; amount_sats: number | null; sent_at: number }
+  | { state: "renew"; paid_through: number; deposit_address: string; price_sats: number; period_days: number; checked_at: number }
+  | { state: "ask"; checked_at: number };
+
 // ─── Subscription payment history (Stage 5a follow-up) ───────────────────
 
 export type SubscriptionPaymentStatus =

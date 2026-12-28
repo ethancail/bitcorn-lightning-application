@@ -36,7 +36,8 @@ export const MEMBERSHIP_COPY = {
     settingUp: "Setting up",
     unavailable: "State unavailable",
     couldntLoad: "Couldn't load",
-    unreachable: "Treasury unreachable",
+    unreachable: "BitCorn unreachable",
+    checking: "Checking payments",
   },
 
   // ── Always visible ─────────────────────────────────────────────────────
@@ -194,5 +195,25 @@ export const MEMBERSHIP_COPY = {
   // ── Errors ─────────────────────────────────────────────────────────────
   infraError: "Couldn't load subscription state — infrastructure not ready.",
   networkError: "Couldn't load subscription state.",
-  unreachable: "Couldn't reach the treasury. Retrying automatically — service should recover when the connection is restored.",
+  unreachable: "Your node can't reach BitCorn right now. It keeps trying.",
+  /** BitCorn answered that it is still looking for payments (api firstLook.ts). */
+  checkingPayments: "BitCorn is checking for payments. This can take a few minutes. Don't pay until it's done.",
+
+  // ── BitCorn gives no answer: what this node knows itself ───────────────
+  offlinePaidUp: (checked: string, through: string) =>
+    `When it last checked, on ${checked}, you were paid through ${through}, so there's nothing to pay now.`,
+  offlineSent: (amount: string, ago: string) =>
+    `Your node sent ${amount} ${ago}, so don't pay again. The payment counts once it's confirmed and BitCorn is back.`,
+  offlineMaySent: (amount: string, ago: string) =>
+    `Your node may have sent ${amount} ${ago}, so don't pay again. If it did, the payment counts once it's confirmed and BitCorn is back.`,
+  /** Sent outside this app, so the amount isn't known here. */
+  offlineAPayment: "a payment to your membership address",
+  offlineDontRepeat: "If you've already paid, don't pay again. Your payment counts once it's confirmed and BitCorn is back.",
+  offlineRenew: (through: string) =>
+    `You were paid through ${through}. If you haven't paid since, you can still renew from another wallet.`,
+  offlineShow: "I haven't paid since. Show the address",
+  offlinePrice: (checked: string) =>
+    `That was the price on ${checked}, when your node last checked with BitCorn. It checked this address too.`,
+  offlineAsk: (checked: string) =>
+    `Your node can't say right now what to pay. It last checked with BitCorn on ${checked}. If you haven't paid, wait until BitCorn is back, or ask BitCorn.`,
 } as const;
