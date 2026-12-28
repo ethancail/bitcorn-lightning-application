@@ -1401,6 +1401,11 @@ async function dispatchRequest(
           ...(result.code === "deposit_address_changed"
             ? { pinned_address: result.pinned_address ?? null, stated_address: result.stated_address }
             : {}),
+          // Whether the payment may be out, and what the wallet is short of.
+          ...(result.may_have_been_sent ? { may_have_been_sent: true } : {}),
+          ...(result.code === "insufficient_funds"
+            ? { shortfall_sats: result.shortfall_sats ?? null, reserve_sats: result.reserve_sats ?? null }
+            : {}),
         }));
       }
     } catch (err: any) {

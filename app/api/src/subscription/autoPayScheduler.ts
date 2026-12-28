@@ -28,8 +28,10 @@ import {
   parseCreditState,
   parseStatusForPayment,
   payTargetRefusal,
+  readWalletForPayment,
+  walletShortfall,
 } from "./payFromNode";
-import { shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
+import { failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
 import {
   classifyAutoPayError,
   currentPriceCauseKey,
@@ -47,8 +49,11 @@ import {
   recordAutoPayFailure,
   recordCauseAlert,
   resolveClearedCauseAlerts,
+  resolveSendFailures,
   resolveStaleSucceeded,
+  type AutoPayAlertView,
 } from "./autoPayAlertStore";
+import { releaseOldRefusedMarkers } from "./oldRefusedMarkers";
 import { clearMarkersOnCredit, listActiveMarkers } from "./sendMarker";
 
 // AUTOPAY_SUCCEEDED auto-resolves after this window (Gate-1 rec C: 24h or next
@@ -63,6 +68,21 @@ let lastVerifiedAtSec = Math.floor(Date.now() / 1000);
 
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Does the wallet have enough now, after a try that failed for want of it?
+ * After our own check stopped the last try, passing that check is enough. After
+ * LND refused although our check passed, the same bitcoin would be refused
+ * again, so only more confirmed bitcoin than at that try counts. The figures are
+ * that try's, kept in the alert; without them the next try waits its turn.
+ */
+async function walletHasEnoughNow(alert: AutoPayAlertView, priceSats: number): Promise<boolean> {
+  const before = alert.context?.balance_sats;
+  if (typeof before !== "number") return false;
+  const wallet = await readWalletForPayment();
+  if (!wallet.ok || walletShortfall(wallet.funds, priceSats, wallet.estimatedFeeSats) != null) return false;
+  return alert.context?.refused_by !== "lnd" || wallet.funds.confirmed_sats > before;
 }
 
 /** One scheduler tick. Exported so the tests can drive a tick directly. */
@@ -150,6 +170,7 @@ export async function runOnce(): Promise<void> {
     // trigger decides (spec §3.6, §4.3): clear send markers the status shows
     // credited, then resolve each guard alert whose cause no longer holds.
     clearMarkersOnCredit(db, memberPubkey, parseCreditState(status), nowSec());
+    releaseOldRefusedMarkers(db, memberPubkey, nowSec());
     resolveClearedCauseAlerts(
       db,
       memberPubkey,
@@ -169,16 +190,28 @@ export async function runOnce(): Promise<void> {
       );
     }
 
-    const decision = shouldAutoPay({
+    // Paid up, however it was paid: the failed tries are over.
+    if (tier === "current") resolveSendFailures(db, memberPubkey);
+
+    const activeAlerts = getActiveAlerts(db, memberPubkey);
+    const triggerInput = {
       tier,
       autoPayEnabled,
       sendInFlight: isSendInFlight(),
-      activeAlerts: getActiveAlerts(db, memberPubkey),
+      activeAlerts,
       nowSec: nowSec(),
       settlementCooldownSec: Math.floor(ENV.autoPaySettlementCooldownMs / 1000),
       failureBackoffSec: Math.floor(ENV.autoPayFailureBackoffMs / 1000),
       failurePauseThreshold: ENV.autoPayFailurePauseThreshold,
-    });
+      dailyRetrySec: Math.floor(ENV.autoPayDailyRetryMs / 1000),
+      walletHasEnough: false,
+    };
+    let decision = shouldAutoPay(triggerInput);
+    // Held only for want of bitcoin? Then look at the wallet.
+    if (decision === "defer" && liveTarget && shouldAutoPay({ ...triggerInput, walletHasEnough: true }) === "fire") {
+      const short = activeAlerts.find((a) => failureHolds(a, triggerInput));
+      if (short && (await walletHasEnoughNow(short, liveTarget.price_sats))) decision = "fire";
+    }
 
     if (decision !== "fire") {
       if (ENV.debug && decision === "defer") {
@@ -201,7 +234,9 @@ export async function runOnce(): Promise<void> {
     // Failure: classify to an alert type. The deferral cases
     // (status_unavailable / payment_in_flight / settlement_pending below the
     // hold time) classify to null → no alert, retry next tick.
-    const alertType = classifyAutoPayError(result.code);
+    // A send with an unknown outcome is its own alert whatever its code: the
+    // others say what stopped a payment that did not go.
+    const alertType = result.may_have_been_sent ? "AUTOPAY_PAYMENT_FAILED" : classifyAutoPayError(result.code);
     if (!alertType) {
       if (result.code === "status_incomplete") {
         // Logged whatever the debug setting: a malformed treasury status, not
@@ -289,6 +324,18 @@ export async function runOnce(): Promise<void> {
         price_sats: result.price_sats ?? null,
         balance_sats: result.balance_sats ?? null,
         estimated_fee_sats: result.estimated_fee_sats ?? null,
+        total_sats: result.total_sats ?? null,
+        reserve_sats: result.reserve_sats ?? null,
+        shortfall_sats: result.shortfall_sats ?? null,
+        // The notice says "Nothing was sent" only on true. Alerts from before
+        // this field have none, so they never say it.
+        nothing_sent: !result.may_have_been_sent,
+        refused_by:
+          result.code !== "insufficient_funds" || result.may_have_been_sent
+            ? null
+            : result.shortfall_sats != null
+              ? "check"
+              : "lnd",
       },
     });
   } catch (err: any) {

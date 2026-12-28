@@ -15,10 +15,22 @@ afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 
-const h = vi.hoisted(() => ({ status: null as unknown, nextTxid: 1 }));
+const h = vi.hoisted(() => ({
+  status: null as unknown,
+  /** When set, what every look at the status after the first one gets. */
+  secondLook: null as unknown,
+  nextTxid: 1,
+  confirmed: 1_000_000,
+  reserve: 0,
+  sendThrows: null as unknown,
+}));
 
 vi.mock("./memberStatusClient", () => ({
-  fetchLocalSubscriptionStatus: async () => ({ ok: true, status: h.status }),
+  fetchLocalSubscriptionStatus: async () => {
+    const status = h.status;
+    if (h.secondLook) h.status = h.secondLook;
+    return { ok: true, status };
+  },
 }));
 
 // The cap is not under test here (treasury-price-trust's controls test it);
@@ -31,8 +43,11 @@ vi.mock("./priceCap", async (importOriginal) => ({
 
 vi.mock("../lightning/lnd", () => ({
   getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 2 })),
-  getLndChainBalance: vi.fn(async () => ({ chain_balance: 1_000_000 })),
-  sendLndToChainAddress: vi.fn(async () => ({ id: `tx${h.nextTxid++}` })),
+  getLndWalletFunds: vi.fn(async () => ({ confirmed_sats: h.confirmed, total_sats: h.confirmed, reserve_sats: h.reserve })),
+  sendLndToChainAddress: vi.fn(async () => {
+    if (h.sendThrows) throw h.sendThrows;
+    return { id: `tx${h.nextTxid++}` };
+  }),
 }));
 
 const PUB = "02member";
@@ -82,7 +97,11 @@ beforeEach(() => {
   db.prepare("DELETE FROM member_profile").run();
   db.prepare("DELETE FROM subscription_deposit_address_pin").run();
   h.status = status();
+  h.secondLook = null;
   h.nextTxid = 1;
+  h.confirmed = 1_000_000;
+  h.reserve = 0;
+  h.sendThrows = null;
   vi.mocked(lnd.sendLndToChainAddress).mockClear();
   optIn(PRICE);
 });
@@ -237,5 +256,92 @@ describe("C17 and C15 — each resolves when its cause clears, and then auto-pay
     await tick();
     expect(rows("AUTOPAY_PRICE_NOT_ACKNOWLEDGED")[0]!.status).toBe("resolved");
     expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("after a failed try (Ethan, 2026-12-28)", () => {
+  const NEED = PRICE + 300; // the price and the fee at 2 sat/vB × 150 vB
+  const REFUSED = [503, "InsufficientBalanceToSendToChainAddress"];
+  /** Make the last failure `hours` old, with `count` failures behind it. */
+  function age(hours: number, count: number): void {
+    db.prepare(
+      "UPDATE subscription_autopay_alerts SET updated_at = ?, consecutive_count = ? WHERE status = 'active'",
+    ).run(nowSec() - hours * HOUR, count);
+  }
+
+  it("our own check stopped it: it sends on the first tick after enough arrives, once", async () => {
+    h.reserve = 20_000;
+    h.confirmed = NEED + 19_999;
+    await tick();
+    await tick();
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.context).toMatchObject({
+      shortfall_sats: 1, nothing_sent: true, refused_by: "check",
+    });
+    h.confirmed += 1;
+    await tick();
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("LND refused although our check passed: the same bitcoin is not tried again, more is", async () => {
+    h.sendThrows = REFUSED;
+    await tick();
+    expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.context).toMatchObject({ refused_by: "lnd", nothing_sent: true });
+    h.sendThrows = null;
+    await tick();
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+    h.confirmed += 1;
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(2);
+  });
+
+  it("a member stuck since October pays on the first tick after the update when the wallet has enough", async () => {
+    // As 1.18.14 stored it: three tries, LND's words, no figures.
+    alerts.recordAutoPayFailure(db, PUB, {
+      type: "AUTOPAY_INSUFFICIENT_FUNDS",
+      context: { error_code: "insufficient_funds", detail: "500 UnexpectedSendCoinsError", balance_sats: null },
+    });
+    age(24 * 70, 3);
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+    expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.status).toBe("resolved");
+  });
+
+  it("an unclear send is told as one, and is never repeated, not even a day later", async () => {
+    h.sendThrows = [500, "UnexpectedSendCoinsError", { err: { code: 14, details: "Connection dropped" } }];
+    await tick();
+    const [row] = rows();
+    expect(row).toMatchObject({ type: "AUTOPAY_PAYMENT_FAILED", context: { nothing_sent: false, price_sats: PRICE } });
+    h.sendThrows = null;
+    age(25, 3);
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("paid by hand: the failure notice goes once the member is paid up, and nothing is sent", async () => {
+    h.confirmed = 0;
+    await tick();
+    h.confirmed = 1_000_000;
+    h.status = status({ current_tier: "current", paid_through: 9_000_000 });
+    await tick();
+    expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.status).toBe("resolved");
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe("a payment by hand is credited between auto-pay's two looks at the status", () => {
+  const paidUp = () => status({ current_tier: "current", paid_through: Date.now() + 30 * 24 * HOUR * 1000, last_payment_txid: "txhand" });
+
+  // An old marker, past the hold time, or none (paid from another wallet).
+  it.each([["from this node", "txhand"], ["from another wallet", null]])("paid %s: auto-pay sends nothing, then or later", async (_name, txid) => {
+    if (txid) insertMarker(HOUR, txid);
+    h.secondLook = paidUp();
+    await tick();
+    await tick();
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(markers.listActiveMarkers(db, PUB)).toHaveLength(0);
+    expect(rows()).toHaveLength(0);
   });
 });

@@ -11,6 +11,7 @@
 
 import { trustCopy, trustStateOfRefusal } from "./paymentTrust";
 import { renewalAmount } from "./subscriptionBanner";
+import { fmtSats } from "../api/client";
 
 export function payErrorMessage(code?: string, detail?: string, body?: unknown): string {
   // treasury-price-trust S1–S6 (spec §8; DRAFT copy, paymentTrust.ts). S4's
@@ -22,9 +23,25 @@ export function payErrorMessage(code?: string, detail?: string, body?: unknown):
       trust.state === "S4_price_above_cap" ? renewalAmount(trust.price_sats, null).text : undefined,
     ).text;
   }
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  // The send was asked for and its outcome isn't known, whatever the code.
+  if (b.may_have_been_sent === true) {
+    return "Your node's wallet didn't confirm the payment, so it may have been sent. Wait an hour and check again before you pay another way.";
+  }
   switch (code) {
-    case "insufficient_funds":
-      return "Not enough on-chain balance in your node wallet to cover the payment plus the network fee.";
+    case "insufficient_funds": {
+      const short = b.shortfall_sats;
+      const reserve = typeof b.reserve_sats === "number" ? b.reserve_sats : 0;
+      if (short === 0) {
+        return "Nothing was sent. There's enough bitcoin in your node's wallet, but some of it isn't confirmed yet. Try again once it is.";
+      }
+      if (typeof short !== "number") {
+        return "Nothing was sent. Your node's wallet doesn't have enough for the payment, the network fee and what it must keep back.";
+      }
+      return reserve > 0
+        ? `Nothing was sent. Your node's wallet is short by ${fmtSats(short)}: it must also keep ${reserve.toLocaleString("en-US")} back for its connections.`
+        : `Nothing was sent. Your node's wallet is short by ${fmtSats(short)} for the payment and the network fee.`;
+    }
     case "fee_estimate_failed":
       return "Couldn't estimate the network fee right now. Try again in a moment.";
     case "lnd_unavailable":

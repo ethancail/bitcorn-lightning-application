@@ -225,10 +225,11 @@ export const ENV = {
     // After a failure, don't re-attempt within this window (default 1h) — avoids
     // retry-spamming a broken/underfunded node every 60s tick.
     autoPayFailureBackoffMs: nonNegativeIntEnv("AUTOPAY_FAILURE_BACKOFF_MS", 3_600_000),
-    // Stop attempting for this lapse episode after K consecutive failures
-    // (mirrors AUTOBUY_FAILURE_PAUSE_THRESHOLD). A successful pay resets it.
-    // At least 1: 0 would pause on the first failure.
+    // From the K-th failure of one kind, auto-pay tries once per
+    // autoPayDailyRetryMs instead of once per backoff. At least 1.
     autoPayFailurePauseThreshold: positiveIntEnv("AUTOPAY_FAILURE_PAUSE_THRESHOLD", 3),
+    // The wait between tries once the threshold is reached (default a day).
+    autoPayDailyRetryMs: nonNegativeIntEnv("AUTOPAY_DAILY_RETRY_MS", 86_400_000),
 
     // --- Member swap / withdrawal limits ---
     // Minimum sats a member can withdraw via Loop Out (default: Loop minimum = 250,000)

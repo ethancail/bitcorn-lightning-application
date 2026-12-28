@@ -181,6 +181,7 @@ export function AutoRenewAbout({
           <p>{COPY.aboutRequires}</p>
           {/* pay-from-node D2/D3, 2026-11-05; wording approved at G3, 2026-11-06 (ruling R6). */}
           <p>{COPY.aboutNeverMore}</p>
+          <p>{COPY.aboutRetries}</p>
           <p>{COPY.aboutOptOut}</p>
           {cfg.enabled_at && (
             <p className="membership-mono">{COPY.enabledAgo(formatDistanceToNow(new Date(cfg.enabled_at * 1000), { addSuffix: true }))}</p>
@@ -241,7 +242,7 @@ function AutoPayHistoryRow({ alert }: { alert: AutoPayAlert }) {
 export function autoPayLabel(type: string): string {
   switch (type) {
     case "AUTOPAY_SUCCEEDED":
-      return "Renewed";
+      return "Renewal sent";
     case "AUTOPAY_INSUFFICIENT_FUNDS":
       return "Insufficient funds";
     case "AUTOPAY_LND_UNAVAILABLE":

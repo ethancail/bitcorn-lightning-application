@@ -41,6 +41,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/subscription/firstLook.ts` | Whether the treasury may tell a member about its payments yet: 503 until the detector has scanned once with LND synced, so a restart on older records charges nobody twice |
 | `src/db/safeCopy.ts` / `safeCopyChild.ts` | Treasury only: the hourly checked copy of the database in `/data/db-copy`, newest two kept, and its `SAFE_COPY_OLD` and `SAFE_COPY_REFUSED` alerts; the child process copies and checks |
 | `src/subscription/pendingPayment.ts` | Drive-mode R45: `GET /api/subscription/pay-from-node/pending` — the newest active pay-from-node send marker (migration 073) or null; reads this node's database only, never fetches the treasury, never clears a marker |
+| `src/subscription/oldRefusedMarkers.ts` | Releases a "payment sent" marker that 1.18.35 to 1.18.54 kept although LND had refused the send, from LND's exact answer in the active auto-pay alert; each auto-pay tick |
 | `src/api/treasury.ts` | Aggregate treasury metrics |
 | `src/api/treasury-liquidity-health.ts` | Per-channel liquidity assessment |
 | `src/api/treasury-channel-metrics.ts` | Per-channel profitability and payback |
