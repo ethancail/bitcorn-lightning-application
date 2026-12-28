@@ -98,7 +98,7 @@ require("/app/dist/lightning/lnd.js").getLndChainTransactions().then(({ transact
 EOS
 ```
 
-Shows `ALL PAYMENTS CREDITED`. *`COULD NOT CHECK`?* Run it again in a minute. *`NOT CREDITED`?* **Stop here and leave members out.** A member in that list who uses auto-pay could be charged again. Their date has to be set by hand first: ask for help and send the list.
+Shows `ALL PAYMENTS CREDITED`. Two lines with `DEP0123` may come first: that warning is harmless. *`COULD NOT CHECK`?* Run it again in a minute. *`NOT CREDITED`?* **Stop here and leave members out.** A member in that list who uses auto-pay could be charged again. Their date has to be set by hand first: ask for help and send the list.
 
 **8. Look at the Members page.** Names and paid-through dates are the ones you expect. A member who joined after the copy was made is missing; their node will say the payment address changed. Ask for help with those.
 
