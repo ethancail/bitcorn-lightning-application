@@ -38,7 +38,7 @@
 
 import { db } from "../db";
 import { ENV } from "../config/env";
-import { getLndUtxos } from "../lightning/lnd";
+import { getLndInfo, getLndUtxos } from "../lightning/lnd";
 import { isFirstRunAcknowledged } from "./firstRunGate";
 import { getSubscriptionPolicy } from "./policy";
 import { allocateSubscriptionForMember } from "./addressAllocator";
@@ -52,6 +52,7 @@ import {
   type UncreditedCause,
   type UncreditedEntry,
 } from "./creditWaitAlert";
+import { hasLookedForPayments, recordScanFinished } from "./firstLook";
 
 export interface ScanSummary {
   skipped_reason?: "first_run_not_acknowledged" | "lnd_unavailable" | "scan_in_flight";
@@ -163,6 +164,10 @@ async function runScan(): Promise<ScanSummary> {
       error: err?.message ?? String(err),
     });
   }
+
+  // Members are not answered until a scan has seen the whole chain
+  // (firstLook.ts). Read before the coins, so "synced" covers what they show.
+  const lndSynced = hasLookedForPayments() || (await isLndSynced());
 
   // Step 2: pull current UTXO set from LND. Confirmation filter
   // applied client-side because we want to count even unconfirmed
@@ -313,6 +318,10 @@ async function runScan(): Promise<ScanSummary> {
         `[subscription] tier transition ${t.from} → ${t.to} for ${t.member_pubkey.slice(0, 16)}…`,
       );
     }
+    if (lndSynced && !hasLookedForPayments()) {
+      console.log("[subscription] first look for payments done; members are answered from now on");
+    }
+    recordScanFinished(lndSynced);
   } catch (err: any) {
     summary.errors.push({
       context: "recomputeAllTiers",
@@ -321,6 +330,14 @@ async function runScan(): Promise<ScanSummary> {
   }
 
   return summary;
+}
+
+async function isLndSynced(): Promise<boolean> {
+  try {
+    return (await getLndInfo()).synced_to_chain === true;
+  } catch {
+    return false;
+  }
 }
 
 /**

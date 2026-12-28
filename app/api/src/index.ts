@@ -174,6 +174,7 @@ import {
 import { backfillExistingMembers } from "./subscription/backfill";
 import { getSubscriptionPolicy } from "./subscription/policy";
 import { scanSubscriptionDeposits } from "./subscription/detector";
+import { mayTellMember, NOT_READY_BODY } from "./subscription/firstLook";
 import { startTier3Scheduler } from "./subscription/tier3Scheduler";
 import { startAutoPayScheduler } from "./subscription/autoPayScheduler";
 import {
@@ -916,6 +917,12 @@ async function dispatchRequest(
             throw err;
           }
         }
+        // Nothing about payments until the treasury has looked for new ones.
+        if (!mayTellMember(lookupPubkey)) {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(NOT_READY_BODY));
+          return;
+        }
         const payload = computeSubscriptionStatusForPubkey(lookupPubkey);
         // Only this 200 is signed; the 401/403/503 fast paths above are not.
         const signedRes = await buildSignedStatusResponse({
@@ -1117,6 +1124,12 @@ async function dispatchRequest(
             }
             throw err;
           }
+        }
+        // Nothing about payments until the treasury has looked for new ones.
+        if (!mayTellMember(lookupPubkey)) {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(NOT_READY_BODY));
+          return;
         }
         const payload = computePaymentHistoryForPubkey(lookupPubkey);
         res.writeHead(200, { "Content-Type": "application/json" });
