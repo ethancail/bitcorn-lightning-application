@@ -17,7 +17,7 @@ export default function ApproveInWallet({
   recipient,
   numbers,
   showHint,
-  earlierTry,
+  mayHaveGone,
   onChooseUpgrade,
   onStop,
 }: {
@@ -27,13 +27,13 @@ export default function ApproveInWallet({
   recipient: string;
   numbers: ReactNode;
   showHint: boolean;
-  /** Said instead of "Nothing has left your wallet yet" when an earlier payment may have gone. */
-  earlierTry?: string;
+  /** An earlier payment may have gone: then only this try is spoken of. */
+  mayHaveGone: boolean;
   onChooseUpgrade: (choice: UpgradeChoice) => void;
   onStop: () => void;
 }) {
   const checked = step.kind !== "checking" && step.kind !== "switching";
-  const now = nowStep(step, walletName, routerAddress, earlierTry !== undefined);
+  const now = nowStep(step, walletName, routerAddress, mayHaveGone);
   return (
     <>
       <div className="task-h"><h2 tabIndex={-1} data-task-title>{now.title}</h2></div>
@@ -52,7 +52,7 @@ export default function ApproveInWallet({
             {checked && (
               <div className="b">
                 {now.body}
-                {!now.sent && <p><strong>{earlierTry ?? "Nothing has left your wallet yet."}</strong></p>}
+                {!now.sent && <p><strong>{leftYet(step, walletName, mayHaveGone)}</strong></p>}
                 {step.kind === "upgrade_notice" && (
                   <div className="acts">
                     <button type="button" className="btn btn-primary" onClick={() => onChooseUpgrade("one_request")}>
@@ -82,6 +82,19 @@ export default function ApproveInWallet({
       <p className="hint">Stopping doesn't cancel a payment you've already approved.</p>
     </>
   );
+}
+
+/**
+ * Whether anything has left, as far as this page knows at this step. Once MetaMask is asked for the payment it knows nothing until MetaMask answers, and
+ * that can be long after the money went: when its relayer sends the payment, it answers only once that is done. So then it says what the member's
+ * approval does, and nothing of what has or hasn't happened. An allowance costs a network fee, so while that is asked for only the payment is spoken of.
+ */
+function leftYet({ kind }: SettleStep, walletName: string, mayHaveGone: boolean): string {
+  const earlier = mayHaveGone ? " An earlier try may have gone." : "";
+  if (kind === "paying" || kind === "settling") {
+    return `${mayHaveGone ? "This try sends nothing" : "Nothing leaves your wallet"} until you approve it in ${walletName}. Once you have, it may have gone: wait here.${earlier}`;
+  }
+  return kind === "approving" ? `The payment itself hasn't been sent yet.${earlier}` : mayHaveGone ? `This try has sent nothing yet.${earlier}` : "Nothing has left your wallet yet.";
 }
 
 function nowStep(

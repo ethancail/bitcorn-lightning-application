@@ -337,8 +337,8 @@ export function createSettleRunner(settlePrompt: SettlePromptState = sharedSettl
           ? `You approved your last payment in ${req.walletName}, and its result isn't in yet. ` +
             `Look for it in your payments before you send again. If it's still missing after a few ` +
             `minutes, check ${req.walletName}, then reload this page.`
-          : `Your last payment is still waiting in ${req.walletName}. Approve or reject it ` +
-            `there first. If you approve it, it will show in your payments.`,
+          : `${req.walletName} hasn't answered about your last payment yet. If it still asks you, approve or ` +
+            `reject it there first. If you have approved it, it may have gone: look for it in your payments.`,
       };
     }
     inFlight = true;
@@ -385,7 +385,7 @@ function abandonedMessage(reason: "timeout" | "cancelled", during: WaitStage, wa
   if (during === "settle") {
     return (
       `${reason === "cancelled" ? "This page stopped waiting." : `${walletName} didn't answer, so this page stopped waiting.`} ` +
-      `If you approve the payment in ${walletName}, it will still be sent.`
+      `If you have approved the payment in ${walletName}, or still do, it goes.`
     );
   }
   if (during === "batch_result") return batchUnresolvedMessage(walletName);

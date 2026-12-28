@@ -46,8 +46,6 @@ import SupportText from "./SupportText";
  *  appears in its place. */
 const CHECK_SCREEN_SETTLES_MS = 500;
 
-/** In place of "Nothing has left your wallet yet". */
-const EARLIER_TRY = "This try has sent nothing yet. An earlier one may have gone.";
 const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
 const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before it sends.";
 
@@ -273,7 +271,7 @@ export default function SettlementForm({
           recipient={recipient}
           numbers={numbers}
           showHint={settle.showHint}
-          earlierTry={mayHaveGone ? EARLIER_TRY : undefined}
+          mayHaveGone={mayHaveGone}
           onChooseUpgrade={settle.chooseUpgrade}
           onStop={settle.stop}
         />
