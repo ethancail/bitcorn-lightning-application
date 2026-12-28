@@ -152,6 +152,17 @@ describe("a payment after a raise", () => {
   });
 });
 
+// Catches: a node whose public alias rewrites the operator's terminal line, so that
+// a payment looks like another member's.
+it("a name goes to the operator without control or direction characters, and with the member's key beside it", async () => {
+  db.prepare("UPDATE contacts SET name = ?").run("Ka\u001b[2K\r\u202eran");
+  setPrice(60_000);
+  lastChangeWas(100 * HOUR);
+  pay(TX, 50_000, 0);
+  await scan();
+  expect(count().text).toContain(`50,000 sats from Ka[2Kran (${KARAN.slice(0, 16)}), confirmed`);
+});
+
 describe("counting one by hand", () => {
   beforeEach(async () => {
     setPrice(60_000);

@@ -18,9 +18,10 @@ const MAX_DAYS = 366;
 
 const USAGE = "Use: <txid>:<vout>, and then --days <1 to 366> to count it or --leave to leave it uncounted.";
 
+/** The key beside the name: two members can go by one name. */
 function describe(p: SetAsidePayment): string {
   const price = p.price_sats === null ? "" : ` (the price was ${sats(p.price_sats)})`;
-  return `${p.txid}:${p.vout}\n  ${sats(p.amount_sats)} from ${channelPeerName(p.member_pubkey)}, confirmed ${day(p.confirmed_at)}${price}`;
+  return `${p.txid}:${p.vout}\n  ${sats(p.amount_sats)} from ${channelPeerName(p.member_pubkey)} (${p.member_pubkey.slice(0, 16)}), confirmed ${day(p.confirmed_at)}${price}`;
 }
 
 /** What to print, and whether anything went as asked. Writes only on --days or --leave. */
