@@ -281,8 +281,10 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   // The wallet can have told a page loaded after this one that it went. That is this browser's own note, and it counts while the node hasn't come to doubt it. The
   // node's "sent" alone doesn't: any device on the member's network can say that to it.
   const heard = inTrip !== null && asked.some((p) => p.trade_ref === inTrip && p.state === "sent") ? (here.of(inTrip)?.txHash as Hex | undefined) : undefined;
+  // Read from the network, and from a wallet that isn't linked any more: that is in no list of rows, and it went.
+  const fromAnother = wentThen.find((p) => p.indexed && p.trade_ref === inTrip)?.tx_hash ?? undefined;
   const trip = shown && inTrip
-    ? stillTrue(shown, { noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), read, newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? heard })
+    ? stillTrue(shown, { noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), read, newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? fromAnother ?? heard })
     : shown;
   // Whatever this tab's panel says, one the node calls "maybe" stays in the list, with its warning. The one row left out is that of a payment the
   // wallet is open on right here for the first time: nothing of it has left, and the panel says so.

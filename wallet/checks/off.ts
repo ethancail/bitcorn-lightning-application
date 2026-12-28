@@ -4,16 +4,16 @@
 //   node checks/off.ts <the commit before>
 // That is 41297089, the page this wallet was built on, with develop as it was just before #559:
 //   node checks/off.ts $(git merge-tree --write-tree 41297089 bc5915a1)
-// Once the page is in develop, compare with develop itself. What #559 changed on this walk is one thing, looked at by itself: each payment has a reference of its own, and so it isn't called the note's code any more.
+// Once the page is in develop, compare with develop itself. What has changed on this walk since is looked at by itself: each payment has a reference of its own (#559), and so it isn't called the note's code any more; and its details say when it was.
 import { chromium, type Page } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { hexToString, keccak256, stringToHex, toHex, type Address } from "viem";
+import { createTestClient, hexToString, http, keccak256, stringToHex, toHex, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { PUBLIC_RPC, ROOT } from "../local/fork.ts";
-import { ROUTER } from "../src/config.ts";
+import { NETWORK, ROUTER } from "../src/config.ts";
 import { buildWeb, serveMember, serveNetwork, TREASURY, WALLET, type Member } from "../local/app.ts";
 
 const before = process.argv[2];
@@ -30,7 +30,9 @@ let failed = 0;
 const show = (name: string, ok: boolean, detail = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  [${detail}]` : ""}`); };
 
 const net = await serveNetwork();
-await net.fork.giveUsdc(metaMask.address, 500_000_000n); // and no ETH: the page then has the most of MetaMask's words
+await net.fork.giveUsdc(metaMask.address, 500_000_000n);
+// And no ETH: the page then has the most of MetaMask's words. None at all: the copy inherits what somebody once sent this account on the live test network, and a crumb counts as none only on the new page.
+await createTestClient({ chain: NETWORK.chain, mode: "anvil", transport: http(net.fork.url) }).setBalance({ address: metaMask.address, value: 0n });
 mkdirSync(path.join(ROOT, ".run"), { recursive: true });
 const webs = { was: buildWeb(path.join(old, "app/web"), path.join(ROOT, ".run/web-before")), is: buildWeb() };
 const browser = await chromium.launch({
@@ -39,10 +41,12 @@ const browser = await chromium.launch({
 });
 
 const CORN = keccak256(stringToHex("corn"));
+/** When a payment was, in its details: 1.18.55 had a time there, the page of 2026-12-22 had none, and review I gave it back. */
+const DATED = /<div><dt>(When|Your node saw it)<\/dt><dd>[^<]+<\/dd><\/div>/g;
 /** What differs between any two runs, whatever the version: ports, the clock, one-time codes. And what #559 changed: the second half of a reference, and what it is called. */
 const same = (s: string) => s.replaceAll(/:87\d\d/g, ":PORT").replaceAll(/\b\d+ seconds? ago/g, "N seconds ago").replaceAll(/Nonce: \w+|"nonce":"\w+"/g, "NONCE")
   .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME").replaceAll(/"(\w+_at|staleness_seconds|as_of_block_number|last_synced_block_number|discovered_at)":\d+/g, '"$1":N').replaceAll(/0x[0-9a-f]{130}\b/g, "SIGNATURE")
-  .replaceAll("<dt>Note's code</dt>", "<dt>Reference</dt>").replaceAll(new RegExp(`(${CORN.slice(2, 34)})[0-9a-f]{32}`, "g"), "$1REST");
+  .replaceAll("<dt>Note's code</dt>", "<dt>Reference</dt>").replaceAll(DATED, "").replaceAll(new RegExp(`(${CORN.slice(2, 34)})[0-9a-f]{32}`, "g"), "$1REST");
 
 const BUYING = "buying USDC on a test network";
 /** Everything one version did on its way through the page. */
@@ -159,6 +163,8 @@ try {
       show(`${who}: MetaMask was really asked, to link and to pay`, signed.includes("personal_sign") && signed.includes("wallet_sendCalls"), signed.length + " characters");
       const now = b.get("what MetaMask was asked to sign or send")!;
       show(`${who}: the reference was the note's whole code before, and starts with half of it now`, signed.includes(CORN.slice(2)) && now.includes(CORN.slice(2, 34)) && !now.includes(CORN.slice(2)));
+      const details = "the page: a payment's details";
+      show(`${who}: a payment's details say when it was`, !a.get(details)!.match(DATED) && b.get(details)!.match(DATED)?.length === 1);
       show(`${who}: nothing says "BitCorn wallet"`, ![...b.values()].some((v) => /bitcorn.wallet/i.test(v)));
     } finally { was.stop(); is.stop(); }
   }
