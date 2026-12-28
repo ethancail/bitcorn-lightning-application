@@ -105,7 +105,11 @@
       "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
       "app/api/src/db/migrations/046_base_settlement_event.sql",
       "app/api/src/db/migrations/047_base_contract_state_cache.sql",
-      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql",
+      "app/api/src/db/migrations/095_base_sync_second_reading.sql"
+    ],
+    "app/api/src/base/sync.secondReading.test.ts": [
+      "app/api/src/db/migrations/**"
     ],
     "app/api/src/base/sync.test.ts": [
       "app/api/src/db/migrations/043_member_base_wallet.sql",
@@ -113,7 +117,8 @@
       "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
       "app/api/src/db/migrations/046_base_settlement_event.sql",
       "app/api/src/db/migrations/047_base_contract_state_cache.sql",
-      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql",
+      "app/api/src/db/migrations/095_base_sync_second_reading.sql"
     ],
     "app/api/src/config/ports.listenHost.test.ts": [
       "app/api/src/index.ts"

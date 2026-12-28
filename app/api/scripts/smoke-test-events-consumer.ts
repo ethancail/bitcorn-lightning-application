@@ -34,7 +34,7 @@ function cacheTestToken(jwt: string, memberPubkey: string, expiresAtMs: number):
     db.prepare(`
         INSERT INTO subscription_local_token
             (id, member_pubkey, jwt, scope, issued_at, expires_at, fetched_at, updated_at)
-        VALUES (1, ?, ?, 'payment', ?, ?, ?, ?)
+        VALUES (1, ?, ?, 'full', ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             member_pubkey = excluded.member_pubkey,
             jwt = excluded.jwt,
@@ -69,7 +69,7 @@ async function main() {
         "EdDSA",
     );
     const now = Math.floor(Date.now() / 1000);
-    const jwt = await new SignJWT({ scope: "payment" })
+    const jwt = await new SignJWT({ scope: "full" })
         .setProtectedHeader({ alg: "EdDSA" })
         .setIssuer("bitcorn-treasury")
         .setSubject(FAKE_MEMBER_PUBKEY)
@@ -83,7 +83,7 @@ async function main() {
     console.log("[smoke] registered " + DEPLOYER + " as test member");
 
     console.log("[smoke] running ONE tick (cold-start from deploy block)...");
-    const result = await runOneTick();
+    const result = await runOneTick(() => "member");
     console.log("[smoke] tick result:");
     console.log(JSON.stringify({
         wallets_attempted: result.wallets_attempted,

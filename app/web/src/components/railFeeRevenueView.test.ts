@@ -59,6 +59,9 @@ const freshness = (
   ...over,
 });
 
+/** The seeded cursor: no block, no success. */
+const NEVER = freshness({ last_synced_block_number: 0, last_success_at: 0, staleness_label: "never_synced" });
+
 describe("deriveRailFeeView — zero is not one state, it is three", () => {
   it("ZERO + FRESH cursor is a STATED zero (kind 'ok')", () => {
     const view = deriveRailFeeView(response(), null);
@@ -71,7 +74,7 @@ describe("deriveRailFeeView — zero is not one state, it is three", () => {
     // state on day one (PR #258 shipped; the node has not ticked yet), so it is
     // the first thing an operator will see.
     const view = deriveRailFeeView(
-      response({ freshness: freshness({ last_success_at: 0, staleness_label: "never_synced" }) }),
+      response({ freshness: NEVER }),
       null,
     );
     expect(view.kind).toBe("never_synced");
@@ -82,10 +85,23 @@ describe("deriveRailFeeView — zero is not one state, it is three", () => {
     // pass while both returning the same thing if the mapping collapsed.
     const stated = deriveRailFeeView(response(), null);
     const unknown = deriveRailFeeView(
-      response({ freshness: freshness({ last_success_at: 0, staleness_label: "never_synced" }) }),
+      response({ freshness: NEVER }),
       null,
     );
     expect(stated.kind).not.toBe(unknown.kind);
+  });
+
+  // Catches: the part of the history read so far passing for the whole, or for
+  // "hasn't run yet", while a first sync is under way.
+  it("a part-finished FIRST SYNC says how far it got and gives no figure", () => {
+    const view = deriveRailFeeView(
+      response({
+        all_time: { ...NONZERO },
+        freshness: freshness({ last_success_at: 0, staleness_label: "never_synced", last_synced_block_number: 48_000_000 }),
+      }),
+      null,
+    );
+    expect(view).toEqual({ kind: "first_sync", readTo: 48_000_000 });
   });
 
   it("ZERO + STALE cursor is a DOUBTED zero, distinct from both", () => {
@@ -104,7 +120,7 @@ describe("deriveRailFeeView — zero is not one state, it is three", () => {
         null,
       ).kind,
       deriveRailFeeView(
-        response({ freshness: freshness({ last_success_at: 0, staleness_label: "never_synced" }) }),
+        response({ freshness: NEVER }),
         null,
       ).kind,
     ];
@@ -150,7 +166,7 @@ describe("deriveRailFeeView — the remaining states", () => {
     // ("we couldn't reach the API"). On day one the operator sees the former,
     // and it must not look like something broke.
     const neverSynced = deriveRailFeeView(
-      response({ freshness: freshness({ last_success_at: 0, staleness_label: "never_synced" }) }),
+      response({ freshness: NEVER }),
       null,
     );
     const failed = deriveRailFeeView(null, null);
@@ -163,7 +179,7 @@ describe("deriveRailFeeView — the remaining states", () => {
     // A node that somehow holds prior data but reports never_synced is
     // reporting an inconsistency; trust the cursor, show no figure.
     const view = deriveRailFeeView(
-      response({ freshness: freshness({ last_success_at: 0, staleness_label: "never_synced" }) }),
+      response({ freshness: NEVER }),
       response({ all_time: { ...NONZERO } }),
     );
     expect(view.kind).toBe("never_synced");

@@ -66,8 +66,8 @@ const USDC_DECIMALS = 6;
  * block in 2 s; Base now makes five a second (its Denim upgrade, 2026), and the
  * "24h" figure covered 2.4 hours. Never turn blocks into time here.
  *
- * What is timed is when THIS NODE INDEXED a settlement: about a minute after it
- * happened while the loop runs. /base/events returns no block time (see the note
+ * What is timed is when THIS NODE INDEXED a settlement: a minute after it
+ * happened while somebody looks, up to 11 while nobody does. /base/events returns no block time (see the note
  * in base/sync.ts on settled_at). So after the node was off, or on a first sync,
  * what it catches up on counts as new for a day: the figure can say too much
  * then, never too little. That is why the panel says "seen by this node since".
@@ -95,11 +95,12 @@ export function buildRailFeeRevenue(nowMs: number): RailFeeRevenueResponse {
     const cursor = getSyncCursor();
     const state = getContractState();
 
-    // The 24h window ends at the CURSOR's last success, not now. The data only
-    // extends as far as we have indexed, so ending it now would silently yield an
-    // empty window whenever sync lags. Anchored here, the window means "the last
-    // 24h of indexed data" — and how old THAT is, is exactly what the freshness
-    // block below reports.
+    // The 24h count back from the CURSOR's last success, not from now. The data
+    // only extends as far as we have indexed, so counting back from now would
+    // silently yield an empty window whenever sync lags. How old the anchor is, is
+    // exactly what the freshness block below reports. It is when the last good run
+    // began, so what that run itself brought in counts too: after a long one the
+    // window is 24h and the length of the run.
     const toBlock = cursor.lastSyncedBlockNumber;
     const fromAt = Math.max(0, cursor.lastSuccessAt - WINDOW_MS);
 

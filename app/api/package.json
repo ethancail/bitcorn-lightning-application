@@ -18,7 +18,7 @@
     "better-sqlite3": "13.2.0",
     "jose": "5.10.0",
     "ln-service": "58.1.0",
-    "viem": "2.57.20"
+    "viem": "2.58.10"
   },
   "devDependencies": {
     "@types/better-sqlite3": "7.6.13",
@@ -29,7 +29,6 @@
   },
   "overrides": {
     "bitcoinjs-lib": "6.1.8",
-    "@grpc/grpc-js": "1.14.7",
-    "ws": "8.23.1"
+    "@grpc/grpc-js": "1.14.7"
   }
 }

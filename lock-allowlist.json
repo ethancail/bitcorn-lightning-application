@@ -2,17 +2,6 @@
   "schema": 1,
   "entries": [
     {
-      "name": "viem",
-      "version": "2.57.20",
-      "kind": "overrule",
-      "reason": "Production v1.18.39 runs viem 2.57.20, so locking it avoids a downgrade to 2.57.19. It ages past 3 days at 2026-11-18T08:19:05Z.",
-      "ethan": {
-        "words": "recs",
-        "date": "2026-11-16",
-        "record": "decisions/2026-11-16-lockfile-phase-2-rulings-and-viem-overrule.md"
-      }
-    },
-    {
       "name": "serve",
       "kind": "new-dependency",
       "reason": "app/web/runtime/package.json locks serve, which the web image runs as /app/runtime/node_modules/.bin/serve in place of a global install.",
@@ -47,17 +36,9 @@
       "date": "2026-12-26"
     },
     {
-      "name": "ws",
-      "version": "8.23.1",
-      "kind": "security-fix",
-      "reason": "app/api and wallet override ws to 8.23.1 because viem@2.57.20 pins the vulnerable 8.21.0 exactly. viem 2.58.10 brings it by itself, but from 2.58.9 viem also writes sign-in messages for a page at an IPv6 address, which the API refuses today. The two stay on one viem: the wallet rebuilds the API's message byte for byte. Drop both overrides when viem moves.",
-      "advisory": "GHSA-37g9-w4hg-h9qr",
-      "date": "2026-12-26"
-    },
-    {
       "name": "viem",
       "kind": "new-dependency",
-      "reason": "wallet/ pins viem 2.57.20: the one package that runs in the wallet window and its server.",
+      "reason": "wallet/ pins viem 2.58.10, the same version as app/api, whose link message it rebuilds byte for byte: the one package that runs in the wallet window and its server.",
       "ethan": {
         "words": "6 recs",
         "date": "2026-12-23",

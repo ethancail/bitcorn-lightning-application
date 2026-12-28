@@ -28,6 +28,7 @@ const BASE_MIGRATIONS = [
     "046_base_settlement_event.sql",
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
+    "095_base_sync_second_reading.sql",
 ];
 
 function applyMigration(db: Database.Database, file: string): void {
@@ -90,12 +91,12 @@ describe("base_sync_cursor store", () => {
         });
     });
 
-    it("recordSyncSuccess writes the block and BOTH timestamps", () => {
+    it("recordSyncSuccess writes the block and the success time, and leaves the attempt's", () => {
         recordSyncSuccess(41_852_000, 1_700_000_500_000, db);
         const cursor = getSyncCursor(db);
         expect(cursor.lastSyncedBlockNumber).toBe(41_852_000);
         expect(cursor.lastSuccessAt).toBe(1_700_000_500_000);
-        expect(cursor.lastAttemptAt).toBe(1_700_000_500_000);
+        expect(cursor.lastAttemptAt).toBe(0);
     });
 
     it("recordSyncSuccess keeps the legacy last_synced_at alias in lockstep", () => {

@@ -49,7 +49,8 @@ export function railStalenessSeconds(asOfAtMs: number, nowMs: number): number {
 /**
  * Four-state classification. The three age buckets match the amendment's banner
  * thresholds; `never_synced` is a distinct state, not an extreme of the others:
- *   - "never_synced": no successful sync on record → NOT an error, no banner
+ *   - "never_synced": no successful sync on record → NOT an error, no banner.
+ *                     With a block above 0 a first sync is part finished
  *   - "fresh":        < 3 min  → no banner
  *   - "stale":        3–15 min → subtle yellow banner
  *   - "very_stale":   ≥ 15 min → prominent red banner

@@ -2601,6 +2601,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sub-pill-muted-amber .sub-pill-dot { background: var(--amber); }
 .sub-alert-amber .sub-alert-icon,
 .sub-alert-dashed .sub-alert-icon { color: var(--amber); }
+/* While the node hasn't read the settlements yet (StaleBanner.tsx), an empty list isn't
+   "No settlements yet": it isn't known. Its buttons stay, and so does the receive address. */
+.stablecoin-unread ~ .panel .stablecoin-empty:not(:has(.stablecoin-empty-address)) :is(.stablecoin-empty-heading, .stablecoin-empty-body) { display: none; }
 
 /* Bracket heading */
 .sub-bracket-heading {

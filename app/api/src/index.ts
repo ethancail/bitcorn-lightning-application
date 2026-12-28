@@ -206,7 +206,7 @@ import {
 } from "./subscription/publicAlias";
 import { fetchDaybreakEdition, mapDaybreakErrorToHttp } from "./daybreak/editionClient";
 import { handleDaybreakEditorProxy } from "./daybreak/editorProxy";
-import { startBaseSyncLoop } from "./base/sync";
+import { currentForReader, startBaseSyncLoop } from "./base/sync";
 import {
   handleBalance as handleStablecoinBalance,
   handleChallenge as handleStablecoinChallenge,
@@ -1840,6 +1840,7 @@ async function dispatchRequest(
       res.end(JSON.stringify({ error: err?.message }));
       return;
     }
+    await currentForReader();
     try {
       return handleRailFeeRevenue(req, res);
     } catch (err: any) {
@@ -2006,6 +2007,12 @@ async function dispatchRequest(
   // enforced here: LAN/tailnet always, plus whatever a tunnel's edge rules
   // admit. More specific routes (/wallet/challenge) must come
   // before /wallet — the raw-http if/else chain matches by exact pathname.
+  //
+  // Every read but the link itself serves what the BASE sync keeps, and the sync is slow
+  // while nobody looks: so it is brought up to date first (base/sync.ts currentForReader).
+  if (req.method === "GET" && req.url?.startsWith("/api/stablecoin/") && req.url !== "/api/stablecoin/wallet") {
+    await currentForReader();
+  }
   if (req.method === "POST" && req.url === "/api/stablecoin/wallet/challenge") {
     return handleStablecoinChallenge(req, res);
   }
@@ -5405,7 +5412,8 @@ function main(): void {
     // stream ends or the LND client is rebuilt. Its state feeds the
     // "Channel gate offline" alert (T5).
     startChannelAcceptor(() => getNodeInfo()?.pubkey ?? null);
-    // BASE sync loop — polls the Worker /base/* endpoints at 60s cadence to
+    // BASE sync loop — polls the Worker /base/* endpoints, every 10 minutes and
+    // about once a minute while somebody looks (base/sync.ts § How often), to
     // refresh per-wallet USDC balances and the SettlementRouter governance
     // state. No-op on a MEMBER node until it registers a BASE wallet; the
     // TREASURY proceeds with zero wallets because it syncs as the fleet's
