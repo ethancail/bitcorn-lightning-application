@@ -11,10 +11,10 @@ import { isLoopAvailable } from "../lightning/loop";
 import { ENV } from "../config/env";
 import { channelDataStalenessAlert } from "./channelDataStaleness";
 import { classifyLanePurpose } from "../subscription/lanePurpose";
-import { findContactByPubkey } from "../utils/contact-pubkey";
-import { classifyNodeLookup } from "../profile/publicAliasOutcome";
+import { channelPeerName } from "../utils/peer-name";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
+import { listSetAsidePayments, setAsideAlert } from "../subscription/setAside";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
 import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
 
@@ -26,7 +26,8 @@ export type TreasuryAlert = {
    * The plain-language heading the dashboard prints. SET WHERE EACH ALERT IS
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
    * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
-   * db/safeCopy.ts and in subscription/creditWaitAlert.ts — never
+   * db/safeCopy.ts, in subscription/creditWaitAlert.ts and in
+   * subscription/setAside.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -119,32 +120,6 @@ function readCloseDuePubkeys(): Set<string> {
   return new Set(rows.map((r) => r.member_pubkey));
 }
 
-/**
- * The best name this node holds for a channel peer. SQLite only: this runs on a
- * surface polled every 60s, so it never makes a live gossip lookup.
- *
- * classifyNodeLookup is reused for the contact's name because older sync-peers
- * runs stored pubkey-derived placeholders in contacts.name, and nothing has
- * rewritten them. The other two stores key on the lowercased pubkey.
- */
-function channelPeerName(pubkey: string): string {
-  const contact = findContactByPubkey(pubkey);
-  if (contact) {
-    const lookup = classifyNodeLookup(pubkey, { ok: true, alias: contact.name });
-    if (lookup.outcome === "alias") return lookup.alias;
-  }
-  const key = pubkey.toLowerCase();
-  const privateName = db
-    .prepare(`SELECT name FROM member_private_name WHERE pubkey = ?`)
-    .get(key) as { name: string } | undefined;
-  if (privateName) return privateName.name;
-  const publicAlias = db
-    .prepare(`SELECT alias FROM peer_public_alias WHERE pubkey = ? AND outcome = 'alias'`)
-    .get(key) as { alias: string } | undefined;
-  if (publicAlias) return publicAlias.alias;
-  return pubkey.slice(0, 16);
-}
-
 export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   const now = Date.now();
   const alerts: TreasuryAlert[] = [];
@@ -179,6 +154,11 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // acknowledged, because no scan writes the snapshot before then.
   const uncredited = subscriptionCreditWaitAlert(getUncreditedSnapshot(), now);
   if (uncredited) alerts.push(uncredited);
+
+  // --- Membership payments set aside, and not dealt with yet ---
+  // SQLite only. Stays until each is counted or left (cli/count-payment.ts).
+  const setAside = setAsideAlert(listSetAsidePayments(), now);
+  if (setAside) alerts.push(setAside);
 
   // --- The database's safe copy ---
   // The last copy was refused (damaged, or fewer records), told at once; or the

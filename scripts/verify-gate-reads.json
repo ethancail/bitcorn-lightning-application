@@ -222,6 +222,10 @@
     "app/api/src/subscription/revenueHandler.test.ts": [
       "app/api/src/db/migrations/036_member_subscription.sql"
     ],
+    "app/api/src/subscription/setAside.test.ts": [
+      "app/api/src/db/migrations/036_member_subscription.sql",
+      "app/api/src/db/migrations/096_subscription_price_change.sql"
+    ],
     "app/api/src/subscription/treasuryReadReplay.test.ts": [
       "scripts/treasury-read.sh"
     ],

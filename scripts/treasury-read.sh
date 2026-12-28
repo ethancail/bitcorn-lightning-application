@@ -186,7 +186,7 @@ function run(db) {
   out('outputs credited more than once', dup(SRC));
   out('  control: + one synthetic duplicate (expect 1)', dup(`${SRC} UNION ALL SELECT 'ctl', 0 UNION ALL SELECT 'ctl', 0`));
   const cross = (x) => one(`SELECT COUNT(*) n FROM (${SRC}${x}) p JOIN (SELECT txid, vout FROM subscription_pending_attribution${x}) q USING (txid, vout)`).n;
-  out('outputs in BOTH ledger and pending bucket', cross(''));
+  out('outputs in BOTH ledger and pending bucket (each counted by hand)', cross(''));
   out('  control: + one synthetic output in both (expect 1)', cross(" UNION ALL SELECT 'ctl', 0"));
   out('txids credited on more than one vout (info, legit)', one(`SELECT COUNT(*) n FROM (SELECT txid FROM (${SRC}) GROUP BY txid HAVING COUNT(DISTINCT vout) > 1)`).n);
 

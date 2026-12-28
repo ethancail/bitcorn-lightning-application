@@ -36,6 +36,8 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/api/member-costs.ts` | `GET /api/member/costs`: payment and swap fees over the last 30 days, read-only |
 | `src/subscription/confirmationTime.ts` | recredit-check: a deposit output's confirmation time (confirming block's header nTime) via tip → windowed `getChainTransactions` → header by hash (`getBlock` fallback), cached by hash; the detector credits from it, never the wall clock |
 | `src/subscription/creditWaitAlert.ts` | recredit-check: the detector's uncredited-output snapshot and the pure `SUBSCRIPTION_PAYMENT_UNCREDITED` producer `getTreasuryAlerts()` calls |
+| `src/subscription/creditPayment.ts` | The one writer of an on-chain credit (ledger row, `paid_through`, tier), in one locked transaction: the scan and `count-payment` run in two processes |
+| `src/subscription/setAside.ts`, `src/cli/count-payment.ts` | Payments set aside below the price: the treasury alert, and the operator's command that counts one or leaves it |
 | `src/subscription/firstLook.ts` | Whether the treasury may tell a member about its payments yet: 503 until the detector has scanned once with LND synced, so a restart on older records charges nobody twice |
 | `src/db/safeCopy.ts` / `safeCopyChild.ts` | Treasury only: the hourly checked copy of the database in `/data/db-copy`, newest two kept, and its `SAFE_COPY_OLD` and `SAFE_COPY_REFUSED` alerts; the child process copies and checks |
 | `src/subscription/pendingPayment.ts` | Drive-mode R45: `GET /api/subscription/pay-from-node/pending` — the newest active pay-from-node send marker (migration 073) or null; reads this node's database only, never fetches the treasury, never clears a marker |
