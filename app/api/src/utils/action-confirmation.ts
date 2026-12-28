@@ -183,6 +183,7 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
       { name: "is_force_close", from: "body", kind: "boolean", optional: true },
       { name: "fee_rate", from: "body", kind: "number", optional: true },
       { name: "dry_run", from: "body", kind: "boolean", optional: true },
+      { name: "member_agreed", from: "body", kind: "boolean", optional: true },
     ],
     note:
       "Closes channel_id. is_force_close is in the hash because it changes WHAT " +
@@ -192,7 +193,9 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
       "is the rate sent (fee-estimates O5). The table marks it optional because the " +
       "rule is conditional (F1, D1): the route requires it unless is_force_close is " +
       "true, refuses it when is_force_close is true, and does not require it on a " +
-      "dry_run preview.",
+      "dry_run preview. member_agreed is the operator's word that the other side " +
+      "agreed to pay the closing fee; the route requires it when LND says they opened " +
+      "the channel.",
   },
   {
     method: "POST",

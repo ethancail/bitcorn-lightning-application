@@ -35,6 +35,8 @@ const m = vi.hoisted(() => ({
   closes: [] as Array<{ txid: string; vout: number; opts: any }>,
   openRejectsWith: null as unknown,
   closeRejectsWith: null as unknown,
+  /** Who LND says opened the channel being closed. */
+  partnerInitiated: false as boolean | undefined,
 }));
 
 vi.mock("../api/read", async (importOriginal) => {
@@ -59,7 +61,7 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
     getLndChainBalance: async () => ({ chain_balance: 50_000_000 }),
     getLndPeers: async () => ({ peers: [{ public_key: PEER, socket: "1.2.3.4:9735" }] }),
     getLndChannels: async () => ({
-      channels: [{ id: "842391119757312", transaction_id: "cd".repeat(32), transaction_vout: 1 }],
+      channels: [{ id: "842391119757312", transaction_id: "cd".repeat(32), transaction_vout: 1, is_partner_initiated: m.partnerInitiated }],
     }),
     // The member open's hub guard (lightning-tx 1): nothing pending.
     getLndPendingChannels: async () => ({ pending_channels: [] }),
@@ -100,6 +102,7 @@ beforeEach(() => {
   m.closes = [];
   m.openRejectsWith = null;
   m.closeRejectsWith = null;
+  m.partnerInitiated = false;
 });
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -393,5 +396,53 @@ describe("D6 ruling, extended to the cooperative close (Ethan, 2026-11-18)", () 
     m.closeRejectsWith = TOO_LOW_CLOSE;
     const r = await post(ROTATION, rawBody(ROTATION, ABSENT, { is_force_close: true }));
     expect(r.status).toBe(500);
+  });
+});
+
+describe("a close the other side pays for needs the operator's word that they agreed (Ethan, 2026-12-28)", () => {
+  const close = (extra: Record<string, unknown> = {}) => post(ROTATION, rawBody(ROTATION, 3, extra));
+
+  it.each([
+    ["no word", {}],
+    ["false", { member_agreed: false }],
+    ["a string", { member_agreed: "true" }],
+  ])("the member opened it, %s → 409, nothing closed", async (_name, extra) => {
+    m.partnerInitiated = true;
+    const r = await close(extra);
+    expect(r).toMatchObject({ status: 409, body: { error: "member_agreement_required" } });
+    expect(m.closes).toHaveLength(0);
+  });
+
+  it("a force close needs it too, and so does a channel LND names no opener for", async () => {
+    m.partnerInitiated = true;
+    expect(await post(ROTATION, rawBody(ROTATION, ABSENT, { is_force_close: true }))).toMatchObject({ status: 409 });
+    m.partnerInitiated = undefined;
+    expect(await close()).toMatchObject({ status: 409 });
+    expect(m.closes).toHaveLength(0);
+  });
+
+  it("with the word it closes, and the record of the close keeps it", async () => {
+    m.partnerInitiated = true;
+    expect(await close({ member_agreed: true })).toMatchObject({ status: 200 });
+    expect(m.closes).toHaveLength(1);
+    const { db } = await import("../db");
+    const row = db.prepare("SELECT reason FROM treasury_rotation_executions ORDER BY id DESC LIMIT 1").get();
+    expect(row).toMatchObject({ reason: expect.stringMatching(/member agreed to the closing fee/) });
+  });
+
+  it("one we opened closes without it, and its record claims no agreement", async () => {
+    expect(await close()).toMatchObject({ status: 200 });
+    const { db } = await import("../db");
+    const row = db.prepare("SELECT reason FROM treasury_rotation_executions ORDER BY id DESC LIMIT 1").get();
+    expect(row).toMatchObject({ reason: expect.not.stringMatching(/agreed/) });
+  });
+
+  it("the word is part of what is confirmed: a confirmation made without it doesn't fit a request with it", () => {
+    const value = (body: Record<string, unknown>) => {
+      const d = deriveConfirmation(routeFor(ROTATION), { url: ROTATION, body });
+      return d.ok ? d.value : null;
+    };
+    const body = { channel_id: CHANNEL_ID, fee_rate: 3 };
+    expect(value({ ...body, member_agreed: true })).not.toBe(value(body));
   });
 });
