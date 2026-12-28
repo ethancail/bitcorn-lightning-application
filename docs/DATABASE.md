@@ -99,8 +99,15 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `090_autobuy_runs_power_law.sql` | powerlaw-dca (R10, R14): five nullable REAL columns on `autobuy_runs` recording each run's decision — `decision_price_usd`, `model_a`, `model_b`, `fair_value_usd`, `ratio`. The tier goes in the existing `multiplier`; `z_score` and `zone` stay and are written NULL from this release. Five statements in one file: the runner's per-file transaction (F03) makes that crash-safe, and none of the names pre-exists |
 | `091_sanctions_screening.sql` | Stablecoin rail (§8.5): `sanctions_list` singleton — the last good copy of the `0x` addresses in OFAC's SDN file, its `publish_date`, `checked_at` (the last good read, a 304 included, which the 7-day limit counts from) and the file's `etag` / `last_modified` for the next conditional read; and `sanctions_hit` — one row per listed address a check found: time, address, `role` (`recipient` / `own_wallet`), `context` (`send` / `link`), `amount_units` (NULL when linking) and the list's publish date. Local to this node; passes are not recorded (`stablecoin/sanctions.ts`) |
 | `092_rebalance_cost_swap.sql` | `treasury_rebalance_costs.swap_id` (loopd's swap hash, NULL once settled) and `prepay_sat`: a Loop Out that failed at no cost gives its charge back (`utils/loss-cap.ts`) |
+| `093_bitcorn_wallet.sql` | Stablecoin rail, BitCorn wallet: `member_base_wallet.kind` (`bitcorn` / `other`, so a second browser knows which wallet to ask) and `.chain_id` (the network it was linked on; NULL when linked before, or while the BitCorn wallet was off), and `stablecoin_payment` — one row per payment asked of a wallet, by its random `trade_ref`: network, wallet, recipient, amount, the member's own `note` (it is nowhere else), `asked_at` (the first time), the last `attempt`, and `state` (`maybe` until the wallet or the chain says how it ended). Written only where the BitCorn wallet is on |
+| `094_stablecoin_names.sql` | `stablecoin_name`: the member's own names for addresses they pay or move money to, one name per address and network. Not `contacts`, which are Lightning nodes by public key. `name_key` keeps two names that look alike out of the list. Written only where the BitCorn wallet is on |
 
-`001` through `070` are contiguous. `071`–`073` are held by unmerged arcs (membership-gating `071`, `072`; pay-from-node `073`), so drive-mode P3 starts at `074`; until those merge the set has that gap (as with `093` and `094`, held by the wallet arc), which the runner tolerates (it applies any unapplied filename in sorted order, `migrate.ts`). Always check the other arcs' branches, then allocate the next free number at or above the highest.
+The set is whatever `ls app/api/src/db/migrations/` prints. The runner tolerates a gap in the numbers: it applies any unapplied filename in sorted order (`migrate.ts`). Before you add a file, list the numbers other branches already use, then take the next free one above the highest:
+
+```bash
+git fetch origin
+for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin); do git ls-tree --name-only "$b" app/api/src/db/migrations/; done | grep '\.sql$' | sort -u | tail -5
+```
 
 **Each file is all or nothing (code-audit-2 F03).** `db/migrate.ts` runs each file and its `migrations` row in one transaction (`db.transaction(…).immediate()`): any error rolls back every statement in the file, so a boot killed or failing part-way leaves no partial schema, and the next boot re-runs the whole file. `db/migrate.transaction.test.ts` (T1–T9) drives it, including a real SIGKILL inside a `040`-shaped file.
 
@@ -186,6 +193,19 @@ read-write by hand. On "No such container", read the name off `sudo docker ps`.
 
 On the host the file is under `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/`, owned by root:
 without `sudo`, `ls` shows an empty directory.
+
+## The treasury's safe copies
+
+Every hour, on the treasury only, the API makes a copy of the live database in `/data/db-copy` (on Umbrel `…/bitcorn-lightning-node/data/db-copy`), beside `db`, where an app update leaves it alone. Uninstalling deletes it. To use one: [RESTORE_TREASURY.md](RESTORE_TREASURY.md). `db/safeCopy.ts` decides, `db/safeCopyChild.ts` copies.
+
+- ⚠ **What it protects against: damage and mistakes, not losing the machine or its disk.** The copies are on the same disk as the database. Umbrel's own backup carries them to another disk only if somebody sets it up (Settings > Backups, a USB drive or a network share); without that, nothing does.
+- **How:** SQLite's backup, in a separate low-priority process, 2 MB at a time with each step flushed. Never copy the live file yourself: a file copy of a busy database can be damaged.
+- **What counts as good:** SQLite's integrity check says `ok`, and there are no fewer rows in `subscription` and `subscription_payment` than in the last good copy (the app never deletes either). The newest two good ones are kept, in the order of the number in their names. An old one is deleted only after a newer good one is in place.
+- **Room:** a copy starts only if 2 GB would stay free after it, and is stopped if the disk falls to 1 GB. The copies already made are never deleted to make room.
+- **When it stops working:** the treasury alert `SAFE_COPY_OLD`; when a copy is refused, `SAFE_COPY_REFUSED` at once ([API.md](API.md)). Also `[safe-copy]` lines in the API log.
+- ⚠ **Private.** Folder and files are readable by their owner only, no route serves them, and the log names only the file. A copy holds members' node IDs, names, notes, deposit and wallet addresses and payment history; the treasury's access token, which works for up to 24 hours; the exchange key names; and the exchange secrets, encrypted. Their key is in `/data/secrets`, which is not in the copy. Never put the two together.
+
+Other files in the folder, such as a copy made by hand, are not counted and not deleted.
 
 ## Seed Scripts
 

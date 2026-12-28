@@ -160,6 +160,13 @@ describe("pendingStore — reconcileAgainstSettled (exit condition (a))", () => 
     expect(getPendingEntries(MEMBER_A)).toHaveLength(0);
   });
 
+  // Catches: a payment sped up in the wallet shown as still on its way for good, beside its own line in the list, and holding the next bill.
+  it("removes one that settled in another transaction, by its reference", () => {
+    const ref = `0x${"e".repeat(64)}`;
+    addPendingEntry(MEMBER_A, entry({ trade_ref: ref as `0x${string}` }));
+    expect(reconcileAgainstSettled(MEMBER_A, new Set([TX_2]), new Set([ref]))).toEqual({ removed: 1 });
+  });
+
   it("is a no-op (removed 0) when nothing matches", () => {
     addPendingEntry(MEMBER_A, entry({ tx_hash: TX_1 }));
     const { removed } = reconcileAgainstSettled(MEMBER_A, new Set([TX_2]));

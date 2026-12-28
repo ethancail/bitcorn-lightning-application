@@ -10,7 +10,8 @@
 // dispatch block. So these use the repo's existing *.route.test.ts harness
 // (utils/action-confirmation.route.test.ts, utils/open-recommended-channel-
 // removed.route.test.ts): a synthetic request through the real handleRequest,
-// against a temp-dir DB the migration runner builds on import.
+// against a temp-dir DB that beforeAll builds by calling runMigrations() itself
+// (importing index.ts migrates nothing).
 //
 // That is a finding against the spec's §2, not a deviation from it: §2's
 // recommendation was only ever about the clamp.

@@ -84,17 +84,26 @@ export type BatchResult =
   /** Paid. `txHash` is the transaction that carries the settle, or null when
    *  the wallet did not say which. Never the batch id. */
   | { status: "success"; txHash: Hex | null }
-  /** Neither call took effect. */
-  | { status: "failed" };
+  /** Neither call took effect, by a receipt that says so. */
+  | { status: "failed" }
+  /** It is over for the wallet, and that proves nothing: it may have gone. */
+  | { status: "unclear" };
 
 /**
- * Reads a finished wallet_getCallsStatus answer. Throws on a status that does
- * not say whether the payment went out (EIP-5792's 600, a partial result).
+ * Reads a finished wallet_getCallsStatus answer.
+ *
+ * NO STATUS BY ITSELF PROVES THAT NOTHING WAS PAID. By EIP-5792 400 is "never
+ * included" and 500 "reverted whole", but MetaMask gives them for what became of
+ * the first transaction only (its getCallsStatus.ts, read 2026-12-28): 500 also for
+ * one that was dropped because the member sped it up, and the faster one paid; 400
+ * for any that failed without a hash, one it had handed on when the browser was
+ * closed included. For one that did revert it keeps no receipt either. So only a
+ * receipt that says "reverted" is proof, and the member is asked about the rest.
  */
 export function readBatchResult(
   answer: {
     statusCode: number;
-    receipts?: ReadonlyArray<{ transactionHash: Hex; logs: ReadonlyArray<{ address: string }> }>;
+    receipts?: ReadonlyArray<{ transactionHash: Hex; status?: string; logs: ReadonlyArray<{ address: string }> }>;
   },
   router: Address,
 ): BatchResult {
@@ -108,7 +117,5 @@ export function readBatchResult(
     const hash = settle?.transactionHash;
     return { status: "success", txHash: hash && /^0x[0-9a-fA-F]{64}$/.test(hash) ? hash : null };
   }
-  // 400: never included, and the wallet will not retry. 500: reverted whole.
-  if (statusCode >= 400 && statusCode < 600) return { status: "failed" };
-  throw new Error(`The wallet reported an unclear batch status (${statusCode}).`);
+  return { status: receipts.length > 0 && receipts.every((r) => r.status === "reverted") ? "failed" : "unclear" };
 }

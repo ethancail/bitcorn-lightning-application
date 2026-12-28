@@ -61,7 +61,6 @@ import { useAutoPayConfig } from "./components/useAutoPayConfig";
 import SubscriptionPayments from "./pages/SubscriptionPayments";
 import Stablecoin, { TreasuryStablecoin } from "./pages/Stablecoin";
 import { RailScope } from "./stablecoin/RailScope";
-import { isStablecoinEntryHidden } from "./stablecoin/railAccess";
 import AdminMembers from "./pages/AdminMembers";
 import Liquidity from "./pages/Liquidity";
 import Daybreak from "./pages/Daybreak";
@@ -498,16 +497,17 @@ function MemberSidebar({
   open,
   onClose,
   channelRole,
-  subStatus,
   autoBuyBadge,
   subscriptionBadge,
+  dollarWallet,
 }: {
   open: boolean;
   onClose: () => void;
   channelRole: string;
-  subStatus: ReturnType<typeof useSubscriptionStatus>;
   autoBuyBadge: AutoBuyAlertBadge;
   subscriptionBadge: BadgeDescriptor;
+  /** This node offers the BitCorn wallet. */
+  dollarWallet: boolean;
 }) {
   const isMerchant = channelRole === "merchant";
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
@@ -516,23 +516,6 @@ function MemberSidebar({
     ? { to: "/refill", icon: "↙", label: "Top Up" }
     : { to: "/cashout", icon: "↗", label: "Withdraw" };
 
-  // ⚠ COSMETIC ONLY — THIS GATES NOTHING.
-  //
-  // Hiding the nav entry is tidiness, not enforcement. `/stablecoin` stays
-  // mounted as a route (see the Routes block below) and is directly navigable by
-  // URL, bookmark, or back button, so a gated member can always reach the page.
-  // The ONLY enforcement is the Worker's `full`-scope gate on
-  // /base/{contract-state,balance,events} — without it this line is decoration.
-  //
-  // The route is deliberately NOT gated alongside this. Redirecting a gated
-  // member to /dashboard would silently swallow the explanation: the Stablecoin
-  // page itself renders the "subscription required" notice (railGateNoticeFor),
-  // and a redirect would mean the one member who most needs that message is the
-  // only one who never sees it. Hide the entry, keep the door, explain inside.
-  //
-  // A `prepay` member keeps the entry: they can link a wallet while the
-  // membership payment confirms; sending stays gated (isStablecoinEntryHidden).
-  const stablecoinHidden = isStablecoinEntryHidden(subStatus);
   const navItems = [
     { to: "/dashboard", icon: "▤", label: "My Dashboard" },
     { to: "/charts", icon: "⟠", label: "Charts" },
@@ -543,9 +526,10 @@ function MemberSidebar({
     { to: "/channels", icon: "◈", label: "My Channels" },
     { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
     { to: "/payments", icon: "↗", label: "My Payments" },
-    // Fails OPEN while subStatus is still null (first 60s of the poll) so the
-    // entry never blinks out for a healthy paying member — railAccess.ts.
-    ...(stablecoinHidden ? [] : [{ to: "/stablecoin", icon: "◇", label: "Stablecoin" }]),
+    // Always there, a lapsed member included: the page tells them why sending is
+    // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
+    // the Worker's full-scope gate do.
+    { to: "/stablecoin", icon: "◇", label: dollarWallet ? "Dollar wallet" : "Stablecoin" },
   ];
 
   return (
@@ -644,9 +628,9 @@ function MemberShell() {
           open={menuOpen}
           onClose={() => setMenuOpen(false)}
           channelRole={channelRole}
-          subStatus={subStatus}
           autoBuyBadge={autoBuyBadge}
           subscriptionBadge={subscriptionBadge}
+          dollarWallet={node?.dollar_wallet === true}
         />
         <main className="main-content">
           <Routes>
@@ -664,11 +648,8 @@ function MemberShell() {
             <Route path="/automatic-transfers" element={<AutomaticTransfers />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/subscription/payments" element={<SubscriptionPayments />} />
-            {/* Intentionally NOT gated — the nav entry above is hidden for a
-                gated member, but the route stays so a typed URL or bookmark
-                lands on the page's "subscription required" notice instead of a
-                silent redirect to /dashboard. Enforcement lives in the Worker's
-                full-scope gate, not here. */}
+            {/* Intentionally NOT gated: a lapsed member's page explains the lapse.
+                Enforcement lives in the Worker's full-scope gate, not here. */}
             <Route path="/stablecoin" element={<Stablecoin />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
@@ -697,6 +678,8 @@ const TEXT_SCALE_PRESETS = [
 const MEMBERSHIP_SECTION_ID = "settings-membership";
 
 function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
+  /** This node offers the BitCorn wallet: the page has another name in the menu then. */
+  const [dollarWallet, setDollarWallet] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // ?focus=membership: once the panel has loaded, scroll its section into view
@@ -726,7 +709,9 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     api
       .getNode()
       .then((n) => {
-        if (!cancelled) setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        if (cancelled) return;
+        setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        setDollarWallet(n.dollar_wallet === true);
       })
       .catch(() => {});
     return () => {
@@ -801,15 +786,16 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
       {!isTreasury && (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">◇</span>Stablecoin Wallet</span>
+            <span className="panel-title"><span className="icon">◇</span>{dollarWallet ? "Dollar wallet" : "Stablecoin Wallet"}</span>
           </div>
           <div className="panel-body">
             <p style={{ color: "var(--text-2)", fontSize: "0.875rem", marginBottom: 12 }}>
-              Wallet setup now lives on the Stablecoin page, alongside the settlements it's
-              used for — connect, replace, or disconnect your BASE wallet there.
+              {dollarWallet
+                ? "Your wallet for paying and getting paid in dollars has its own page."
+                : "Wallet setup now lives on the Stablecoin page, alongside the settlements it's used for — connect, replace, or disconnect your BASE wallet there."}
             </p>
             <Link to="/stablecoin" className="btn btn-outline btn-sm">
-              Go to Stablecoin
+              {dollarWallet ? "Go to Dollar wallet" : "Go to Stablecoin"}
             </Link>
           </div>
         </div>
@@ -2637,7 +2623,9 @@ function Root() {
 
   return (
     <Routes>
-      <Route path="/setup" element={<Wizard />} />
+      {/* The treasury's setup page. On a member node both its saves are refused,
+          so the address goes to the dashboard, as any unknown one does. */}
+      {status !== "node" && <Route path="/setup" element={<Wizard />} />}
       {status === "treasury_setup" ? (
         <Route path="*" element={<Navigate to="/setup" replace />} />
       ) : status === "treasury" ? (

@@ -451,6 +451,8 @@ export type NodeInfo = {
    * else null (current, unknown, or no answer). Settings shows it in both shells.
    */
   app_update_version: string | null;
+  /** Only there, and true, on a member's node that offers the BitCorn wallet. */
+  dollar_wallet?: true;
 };
 
 // Member public alias state (GET /api/profile/alias). `alias` null => the

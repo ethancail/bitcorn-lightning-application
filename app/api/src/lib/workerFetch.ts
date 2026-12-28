@@ -60,6 +60,22 @@ export class WorkerFetchError extends Error {
 const NO_TOKEN_REFRESH_MIN_INTERVAL_MS = 30 * 1000;
 let lastNoTokenRefreshAt = 0;
 
+// The BitCorn wallet's server checks the same tokens with a key of its own. When that key is set wrong it refuses every token,
+// a new one too, and any device on the member's network can ask again and again, many at once too. So for that server a refused token is
+// renewed at most this often, counted from when the refresh starts and whether or not it works. Whoever asks while it runs waits for that one.
+const OTHER_WORKER_REFRESH_MIN_INTERVAL_MS = 10 * 60 * 1000;
+let otherWorkerRefreshNotBefore = 0;
+let otherWorkerRefresh: Promise<RefreshResult> | null = null;
+
+/** The one refresh for that server that is running, or a new one; null when it isn't time for one. */
+function refreshForOtherWorker(): Promise<RefreshResult> | null {
+  if (otherWorkerRefresh) return otherWorkerRefresh;
+  if (Date.now() < otherWorkerRefreshNotBefore) return null;
+  otherWorkerRefreshNotBefore = Date.now() + OTHER_WORKER_REFRESH_MIN_INTERVAL_MS;
+  otherWorkerRefresh = refreshInline().finally(() => { otherWorkerRefresh = null; });
+  return otherWorkerRefresh;
+}
+
 // Why the last inline refresh failed; null after one that worked. Kept between
 // calls because of the limit above: the next call may not try again.
 let lastRefreshFailure: Extract<RefreshResult, { ok: false }> | null = null;
@@ -72,6 +88,8 @@ async function refreshInline(): Promise<RefreshResult> {
   try {
     const refresh = await refreshLocalToken();
     lastRefreshFailure = refresh.ok ? null : refresh;
+    // A server that refuses the token the treasury gave just now won't take the next one either.
+    if (refresh.ok) otherWorkerRefreshNotBefore = Date.now() + OTHER_WORKER_REFRESH_MIN_INTERVAL_MS;
     return refresh;
   } finally {
     refreshesInFlight--;
@@ -93,6 +111,11 @@ export function tokenRefreshMayRecover(): boolean {
   return status >= 500 || status === 429 || status === 408;
 }
 
+/** For a caller that got a 401: true only when the treasury itself turned this node down when it was last asked for a token. */
+export function treasuryTurnedUsDown(): boolean {
+  return lastRefreshFailure?.reason === "denied" && !tokenRefreshMayRecover();
+}
+
 /**
  * Performs an authenticated request against the Worker. Returns the
  * raw Response — callers handle status codes + parsing.
@@ -107,14 +130,16 @@ export function tokenRefreshMayRecover(): boolean {
 export async function workerFetch(
   path: string,
   options: RequestInit = {},
+  /** Another Worker of BitCorn's that takes the same token: only the BitCorn wallet's (stablecoin/bitcornWallet.ts). */
+  worker: string = ENV.coinbaseWorkerUrl,
 ): Promise<Response> {
-  if (!ENV.coinbaseWorkerUrl) {
+  if (!worker) {
     throw new WorkerFetchError(
       "COINBASE_WORKER_URL is not configured on this node",
       "not_configured",
     );
   }
-  const baseUrl = ENV.coinbaseWorkerUrl.replace(/\/+$/, "");
+  const baseUrl = worker.replace(/\/+$/, "");
   const url = `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
 
   const sendOnce = async (): Promise<Response> => {
@@ -176,11 +201,13 @@ export async function workerFetch(
       .json()
       .catch(() => null)) as { error?: string } | null;
     const reason = body?.error ?? "";
-    if (reason === "bad_signature" || reason === "expired") {
+    const other = worker !== ENV.coinbaseWorkerUrl;
+    const refreshing = reason !== "bad_signature" && reason !== "expired" ? null : other ? refreshForOtherWorker() : refreshInline();
+    if (refreshing) {
       console.log(
         `[workerFetch] 401 ${reason} on ${path}; refreshing token + retrying once`,
       );
-      const refresh = await refreshInline();
+      const refresh = await refreshing;
       if (refresh.ok) {
         response = await sendOnce();
       } else {

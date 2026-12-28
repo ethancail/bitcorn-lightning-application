@@ -43,6 +43,19 @@ import {
     getChallengeNonce,
     upsertChallengeNonce,
 } from "./nonceStore";
+import {
+    BASE_MAINNET,
+    handlePaymentEnded as answerPaymentEnded,
+    handlePaymentNote as answerPaymentNote,
+    handleTicket as answerTicket,
+    linkedKind,
+    linkedSince,
+    madeAt,
+    notesFor,
+    setLinkedKind,
+    walletStatusExtras,
+} from "./bitcornWallet";
+import { handleSaveName as answerSaveName } from "./payeeNames";
 import { screenAddresses } from "./sanctions";
 import { classifyRailStaleness, railStalenessSeconds } from "./staleness";
 import type {
@@ -346,7 +359,17 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
 
     consumeChallengeNonce(member, walletAddress);
     const registeredAt = Date.now();
-    upsertMemberBaseWallet(member, walletAddress, registeredAt);
+    const instead = db.transaction((): string | null => {
+        // The wallet's window can have been open for a while. It asked about replacing the wallet that was linked then.
+        const since = linkedSince(body, walletAddress);
+        if (since) return since;
+        upsertMemberBaseWallet(member, walletAddress, registeredAt);
+        setLinkedKind(member, linkedKind(body.kind, body.signature));
+        return null;
+    })();
+    if (instead) {
+        return jsonError(res, 409, "linked_changed", `another wallet is linked by now (${instead}), and the member wasn't asked about replacing that one; nothing was changed`);
+    }
 
     const response: WalletRegisterResponse = {
         wallet_address: walletAddress,
@@ -356,15 +379,25 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
     res.end(JSON.stringify(response));
 }
 
+// The BitCorn wallet's three (bitcornWallet.ts): a ticket for its page, a payment's
+// note, and how a payment ended.
+export const handleWalletTicket = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerTicket(await readJsonBody(req), res);
+export const handlePaymentNote = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentNote(await readJsonBody(req), res);
+export const handleSaveName = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerSaveName(await readJsonBody(req), res);
+export const handlePaymentEnded = async (req: IncomingMessage, res: ServerResponse): Promise<void> => answerPaymentEnded(await readJsonBody(req), res);
+
 // GET /api/stablecoin/wallet
 export function handleWalletStatus(_req: IncomingMessage, res: ServerResponse): void {
     const member = getLocalMemberPubkey();
     if (!member) return jsonError(res, 503, "node_not_ready");
     const wallets = listActiveBaseWallets();
     const mine = wallets.find((w) => w.memberPubkey === member);
-    const response: WalletStatusResponse = mine
-        ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
-        : { wallet_address: null, registered_at: null, is_active: false };
+    const response: WalletStatusResponse = {
+        ...(mine
+            ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
+            : { wallet_address: null, registered_at: null, is_active: false }),
+        ...walletStatusExtras(member),
+    };
     res.writeHead(200, JSON_CT);
     res.end(JSON.stringify(response));
 }
@@ -426,6 +459,11 @@ export async function handleOnrampSession(req: IncomingMessage, res: ServerRespo
     if (!mine) {
         return jsonError(res, 404, "no_wallet", "Link a wallet first. What you buy is sent to your linked wallet.");
     }
+    // Coinbase always delivers on the main network. This node's wallet may not exist there: a BitCorn wallet made on the test
+    // network with a second device could never be opened there, by anyone.
+    if (readChainId() !== BASE_MAINNET) {
+        return jsonError(res, 409, "test_network", "This node is on a test network, and Coinbase sells real USDC. It could be lost, so nothing was bought.");
+    }
     if (!onrampConfigured()) return sendOnrampFailure(res, COINBASE_NOT_CONFIGURED);
 
     const session = await openOnrampSession({ asset, address: mine.walletAddress });
@@ -479,7 +517,7 @@ export function handleSyncCursor(_req: IncomingMessage, res: ServerResponse): vo
         // A place kept from another network, until the first run on this one, promises nothing.
         complete_to:
             completeTo > 0 && chainId === readChainId() && routerAddress != null
-                ? { chain_id: chainId, settlement_router_address: routerAddress, block_number: completeTo }
+                ? { chain_id: chainId, settlement_router_address: routerAddress, block_number: completeTo, made_at: madeAt(completeTo) }
                 : null,
         staleness_seconds: railStalenessSeconds(cursor.lastSuccessAt, now),
         staleness_label: classifyRailStaleness(cursor.lastSuccessAt, now),
@@ -581,9 +619,12 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     const hasMore = rows.length > limit;
     const visible = hasMore ? rows.slice(0, limit) : rows;
 
-    const settlements: SettlementRow[] = visible.map((r) =>
-        toSettlementRow(r, mine.walletAddress),
-    );
+    const notes = notesFor(mine.walletAddress, visible.filter((r) => r.sender_address === mine.walletAddress).map((r) => r.trade_ref));
+    const settlements: SettlementRow[] = visible.map((r) => {
+        const row = toSettlementRow(r, mine.walletAddress);
+        const note = row.direction === "sent" ? notes.get(r.trade_ref) : undefined;
+        return note === undefined ? row : { ...row, note };
+    });
 
     const response: SettlementsResponse = {
         settlements,

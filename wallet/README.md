@@ -2,12 +2,13 @@
 
 The window at `wallet.bitcornlightning.com` where a member makes a wallet, links it, pays, sends their money out and gets
 back in, and the small server behind it. Test network only until Ethan turns on `MAINNET_ON` in `src/config.ts`.
+**What must be true before that is one list:** SECURITY.md, "The mainnet switch". First on it is `RPC_URL`, a secret of the server's: a Base node that answers searches. The public one there refuses them, and then no payment is ever confirmed.
 
 **What it trusts and what could go wrong: [SECURITY.md](SECURITY.md).** Every sentence a member reads: `src/words.ts`.
 What BitCorn pays for in a day: `server/limits.ts`.
 
 ```bash
-npm ci --ignore-scripts                 # here, and in ../app/api (the app's own link check is used from there)
+npm ci --ignore-scripts                 # here, and in ../app/api (the app's own link check is used from there); for checks/app.ts and off.ts also in ../app/web and ../app/web/runtime
 npm run typecheck && npm test           # rules, money, and the real server in Cloudflare's runtime
 node local/serve.ts                     # try it by hand: a local copy of the test network, pretend money
 npm run build                           # dist/, with the hash of every file
@@ -18,22 +19,32 @@ These need Foundry or a browser. Run them through `node ../scripts/harness-slot.
 ```bash
 node checks/chain.ts                                 # the real contracts, through the real server
 node checks/chromium.ts [browser] [host] [quick]     # the whole window in Chromium, Chrome or Brave
-node checks/attacks.ts                               # the independent reviews' attacks, replayed
-node checks/firefox.ts                               # the main steps in Firefox
+node checks/attacks.ts                               # the independent reviews' attacks on the window, replayed
+node checks/firefox.ts                               # the main steps in Firefox, and Firefox dying right after a payment left
 node checks/webkit.ts                                # Safari's engine: opening and talking only (attacks.ts has its reload button)
+node checks/app.ts                                   # the app itself, web and API, with this wallet: a computer's window, a phone's one tab, Back and Forward, and Chrome dying right after a payment left
+node checks/off.ts <commit>                          # with the setting unset, the app side by side with an earlier one
 ```
+
+Run one of these at a time: each builds `dist/` anew.
+
+**The book's tables have changed since the first commits, and nothing changes old ones over,** because nothing has shipped. A test deployment from before 2026-12-27 must have its storage deleted, or its requests fail: delete that test Worker, with its Durable Objects, and publish it again.
 
 | Path | What |
 |---|---|
-| `src/policy.ts` | the five things a wallet may do; used by the window **and** the server |
+| `src/policy.ts` | the six things a wallet may do; used by the window **and** the server |
 | `src/account.ts` | passkeys, recovery words, signing |
-| `src/money.ts` | the figures, and the steps from tap to network |
+| `src/money.ts` | the figures, the steps from tap to network, and what this browser remembers of what left |
+| `src/disk.ts` | the same record on the disk before anything leaves, for a browser that dies the moment after |
 | `src/conversation.ts`, `src/origin.ts` | which page may ask, and where the answer goes |
+| `src/metamask.ts` | asking MetaMask, on this page, for the one signature that brings its USDC over |
+| `src/names.ts` | what a saved name may be made of, and when two are the same to the eye |
 | `src/window.ts`, `src/ui.ts` | the screens |
 | `server/relay.ts`, `server/ledger.ts` | what BitCorn pays for, and the book of it |
-| `server/record.ts` | what the network's own record says became of an operation |
-| `client/node-client.ts` | the node page's side, for the app |
-| `local/` | a local network copy, a **mock** sponsor and a stand-in node page |
+| `server/membership.ts` | whether a membership token is one BitCorn pays for |
+| `server/record.ts` | what the network's own record says became of an operation, and what it takes to say that one never ran |
+| `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts`, `src/origin.ts` and `src/names.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. The API has one of `src/names.ts`. A test there fails when they differ. **This is the source** |
+| `local/` | a local network copy, a **mock** sponsor, a stand-in node page, and the real app for `checks/app.ts` |
 
 ## How a wallet is made
 
@@ -52,45 +63,95 @@ If making it stops halfway, "Try again" finishes it in one step. If the member l
 unlock once first. Every passkey is its own entry on a device, so making one never writes over another. This browser remembers which keys a wallet had
 when it was last opened here, and tells the member when they have changed.
 
-## The contract with the app (part 2)
+## The contract with the app
 
-**The membership token (rule 9) is required before mainnet.** Without it anyone at all can use up what BitCorn pays for, or the room their neighbours share.
-What only the token stops: [SECURITY.md](SECURITY.md), "What only the membership token can stop".
+The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.ts`, and `app/api/src/stablecoin/bitcornWallet.ts`.
+**It is off on every node** until `BITCORN_WALLET_URL` is set to this page's address (`docs/API.md`), always off on the treasury, and off while a node doesn't know its own ID yet and so can't tell whether it is the treasury.
 
 `client/node-client.ts` is the whole of the page's side: `createWalletClient(options)`, then `ask()` straight from a tap and
-`resume()` once at page load. Messages are `src/conversation.ts`, version `bitcorn-wallet/1`. Unknown or extra fields are refused.
+`resume()` once at page load. It resumes by itself when the browser brings the page back from memory. Messages are `src/conversation.ts`, version `bitcorn-wallet/1`. Unknown or extra fields are refused.
 
 | Ask | Fields | Answers |
 |---|---|---|
-| `open` | `address?` (the linked one) | `wallet {address}` |
-| `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash}` |
-| `send` | `address`, `recipient`, `amount` | the same as `pay` |
+| `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
+| `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
+| `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
+| `collect` | `address`, `nth?`, `ticket?` or `noTicket?` | the same as `pay`, or `arrived {userOpHash}`: it is in the wallet by USDC's own word, and the transaction isn't known yet. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
 
-`unsent` means that nothing of this payment has left from this browser so far. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent".
-Any of them can also answer `cancelled`, `failed {code}` or `busy`. Amounts are whole millionths of a USDC, as text.
+`name` is made of plain letters, numbers and a few signs, 40 at most (`src/names.ts`); anything else and the whole request is refused. The window shows it as the node's word, always with the full address, and compares it
+with what this browser itself remembers. **Give the one the member tapped, with its address, and never look it up again later:** the names can change on the node meanwhile. Leave it out when the member gave none: never make one up. What it can and can't catch: [SECURITY.md](SECURITY.md), "A saved name".
+
+`unsent` means that nothing of this payment had left from this browser when the window took it up. The client keeps it to itself: it is how `onSilence` knows whether to say "maybe sent". It isn't taken back when another window sends the
+same payment later, so it only speaks for its own request.
+`cancelled` and `failed` hold for every request up to `upTo`, by its `nth`: none of them sends the payment after that, one whose window is still loading included (`takeBack` in `src/money.ts`). A later request still can. Without `nth` they hold only for the requests whose window had
+already taken the payment up.
+Both carry `all` when this browser knows what became of every one of those requests, from the first on: it has a note of each, and none can have sent the payment without a record of it on the disk (`knowsAll` in `src/money.ts`). Then the page needn't wait for the node's list, if the no covers the newest request it knows of.
+Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded), or when that data was cleared while this window was open. Then they speak for this one request, and an earlier one may have gone.
+Every answer and every silence comes with the id of the request it is about.
+**The window itself warns of the same money to the same address,** for three days, on its approve screen (`doubled` in `src/money.ts`). It needs nothing from the page for that, and the page can't turn it off.
+`unsure` carries `noMemory`, and no hash, when this very request was open here before and this browser doesn't know what came of it: Safari posted it again after its data was cleared. Then it may have gone, and asking again tells nobody more.
+Any of them can also answer `cancelled {upTo?, all?, noMemory?}`, `failed {code, upTo?, all?, noMemory?}` or `busy`. Amounts are whole millionths of a USDC, as text.
+
+**The ticket.** BitCorn pays for members. The member's node trades its membership token for a ticket, server to server: `POST /ticket`,
+`Authorization: Bearer <token>`, body `{"wallet": "0x…" | null}`, answer `{ticket, until}`. The page passes only the ticket on, through the client's `ticket`
+option, which is asked right after the tap while the window opens. It is good for an hour, 10 tries, and that one wallet. With `null` it is for making one new wallet and finishing that same one, and for getting back into a wallet already known as
+that member's. A wallet that a ticket was to make is known once the network's record shows that our operation made it. Without a ticket the server pays for two things, on a wallet that a member's ticket once paid for: getting back in, and sending out.
+`noTicket` says why there is none when that isn't about the membership: `unchecked`, nobody could be asked or something is wrong on BitCorn's side; or `other_wallet`, it isn't the linked one any more. It only picks the words.
+
+### A member's 20 wallets
+
+BitCorn remembers at most 20 wallets as one member's, for good (`LIMITS.perMember.wallets`), and pays for no new one after that. The operator can see them and take one off, from a computer of their own. `OPERATOR_KEY` is a secret of this server's (`wrangler.toml`); without it there is no such way in, and no page can use it.
+
+```bash
+read -rs KEY   # paste it: it stays out of the shell's history
+curl -sS https://wallet.bitcornlightning.com/operator/wallets -H "Authorization: Bearer $KEY" -d '{"member":"02…"}'                  # the list
+curl -sS https://wallet.bitcornlightning.com/operator/wallets -H "Authorization: Bearer $KEY" -d '{"member":"02…","off":"0x…"}'      # without this one; "took" says whether it was there
+```
+
+It moves no money, and the wallet stays its owner's. **What it does change:** for a wallet taken off, BitCorn pays nothing without a ticket any more. So its owner gets back in, or sends out, only with a ticket of a member's node, or with the 12 words and other software. **Take off only one that the
+member says isn't theirs, or one that is empty and isn't the one linked to their node.** The list doesn't show which one that is, so ask the member: their page shows it under Manage. An empty wallet can be the one they use every day. One made in the last 24 hours keeps its place until they are over.
 
 The app must:
 
-1. **Keep the wallet's address, and nothing else.** No list of the wallet's keys: the chain has it.
+1. **Keep the wallet's address, which kind of wallet it is and on which network, and nothing else.** No list of the wallet's keys: the chain has it. One linked on another network counts as not linked: the same address may be out of reach for good there.
 2. **Make a new `tradeRef` for every intended payment, and use the same one when asking again for that payment.** Not a hash of what the member typed: two
    payments with the same words, or none, would share it. An empty one is refused (`no_reference`), and so is one that another payment had, to another address or
    for another amount (`reference_used`): nothing was sent for the new one. The window never sends the same one twice from the same browser, in any tab, unless the first try moved
-   nothing: the network's record says so, or Coinbase or our server turned it away before it could run. The app's own duplicate guard still matters: another browser, or a private window,
-   doesn't know. Nor does this one once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
-   A `send` has no reference. It is told apart by its request's `id`, which `ask()` makes new each time: the same request again (a page loaded again in Safari) is never sent twice, and a second `ask()` is a second send.
-3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** Look for a payment on the chain by `tradeRef` first. A `send` has no `tradeRef`: send the member to
-   their wallet, which says what became of it. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, and the
+   nothing: the network's record says so, or Coinbase or our server turned it away before it could run. **Another browser, or a private window, doesn't know,** so the app
+   lets only the browser that asked for a payment ask for it again. Nor does this one know once its stored data is gone (Safari may clear it after a week without a visit), or after 2,000 newer payments.
+   A `send` or a `collect` has no reference. It is told apart by its request's `id`: `ask()` makes a new one each time, unless the page gives it one. The same `id` again (a page loaded again in Safari, or a page that asks what became of it) is never sent twice; a new one is a second send.
+3. **Never show `unsure`, or silence after `pay` or `send`, as "not paid".** A payment that went is in the node's list of payments, by its `tradeRef`, a minute or two later. That it isn't there means something only once the list is whole (`complete_to` in `docs/API.md`), for this network and the router it was asked for through, up to a block made after it can last have left:
+   its ticket is good for an hour, and the page takes 85 minutes from the last request. Number the requests for one payment (`nth`), in all tabs together, and never start over. Silence after `unsent` ends that one request at once, because the wallet says `sending` before a payment leaves, and the page hears that before it sees the window closed. So does silence before the wallet was given it (`onSilence`, `given`), and a page that wasn't left (`onNotLeft`);
+   a no ends all up to its `upTo`. Say "not sent" only while every request ever made is over, and take it back when another is made: another tab's window may send it. A no from one request must not close a later request for the same payment, and asking again about one that may have gone must
+   not say that nothing has left. **An answer is about its own request: a no to a later one never settles an earlier one,
+   however alike they are, and is never said as "your money is still there".** A `send` or a `collect` has no `tradeRef`: keep each one that isn't settled, by its `id`, and ask again with that same `id`, counted by `nth`: the wallet
+   then says what became of it, or, with `noMemory`, that it can't: then say so, and never send the member back to ask again. Silence isn't an answer either: whoever went back before approving looks the same as whoever's answer was lost, so ask the member, in words that are right for both. When the app's page is loaded again while the wallet window is open, `resume()` reports silence at once, always as money that may have gone, and the
    window's answer can still follow.
 4. **Come back to a plain path** (`back: "/stablecoin"`), and call `resume()` when it loads. In one tab the answer comes back as `#wallet=…`.
    See "In one tab" below.
 5. **Check the link signature as today.** `verifySiwe` accepts it unchanged; it reads the chain, so a slow chain is a "try again".
-6. **Drop the "you need ETH" check** for a BitCorn wallet, and allow a sender that is a contract.
+6. **Have no "you need ETH" check** for a BitCorn wallet, and allow a sender that is a contract.
 7. **Be opened by IP address, `localhost` or a `.local` name.** The window refuses any other page, as the API does.
-8. **Ask before a linked wallet is replaced** (5b in the backlog, for part 2): when the node already has a wallet linked and another is about to take
-   its place, the wallet window asks the member first. The window can't tell today: `open` without an `address` looks like a first link. Part 2 adds that to the request.
-9. **Pass on the membership token** (part 2; **required before mainnet**), so BitCorn pays only for members' wallets. The server's place for it is marked in `server/relay.ts`. Not built.
+8. **Say which wallet is linked now** (`linked`) when asking to link another. The window then asks the member before that one is replaced, with both addresses in full. Without it a page
+   could have a wallet replaced unasked, and the window can't tell: it goes by what the page says. The window can stay open for a while, so the node has to check, when the link arrives, that the wallet the member was asked about is still the linked one.
+9. **Get a ticket for each request that BitCorn pays for,** from its own node, and keep the membership token off the page.
 10. **Let its page post a form to the wallet.** If the page ever gets a content security policy with `form-action`, the wallet's address has to be in it.
+
+### Where the app keeps them
+
+| Rule | Where | Shown by |
+|---|---|---|
+| 1 | `member_base_wallet.wallet_address`, `kind` and `chain_id` (migration 093), nothing else; `listActiveBaseWallets` | `bitcornWallet.http.test.ts`; `checks/app.ts` |
+| 2 | `moves.ts` for a send and a collect; `tradeRef.ts` `newTradeRef`; one per payment in `MoneyForm.tsx`; MetaMask's in `unclearTries.ts`; the same one from "Try again" and "Check in my wallet"; the node refuses one used for another payment (`writeDown`) | `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same note twice) |
+| 3 | `tradeRef.ts` (`lookInList`: when the node's list would have a payment); `moves.ts` (money moved out or brought in that nobody has settled); `askedHere.ts` (the count, and the one check behind "nothing was sent"); `walletTrips.ts` `unclear`, `notSent`, `stillTrue`; the node's list of payments that may have left (`stablecoin_payment`), whichever wallet they were asked of, with the last request's id | `walletTrips.test.ts`; `broughtBack.test.ts`; `offline.test.ts`; `tradeRef.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (the same move started again after a lost answer, in another tab and at the node's other address too, a wallet that never got the request, an answer that never comes, a second browser, two tabs with a window each, one of them still loading, Back after paying, and that no page ever searches the network) |
+| 4 | `useBitcornWallet.ts` | `checks/app.ts` (the phone) |
+| 5 | `POST /api/stablecoin/wallet`, unchanged | `checks/chain.ts`, `checks/app.ts` |
+| 6 | `useBitcornSettle.ts`, `checkForBitcornWallet` in `settleFlow.ts` | `checks/app.ts` (a wallet with no ETH pays) |
+| 7 | nothing to do: the API refuses other pages already | `index.publicName.test.ts` |
+| 8 | `walletTrips.ts` `link` and `linked`; the node's `linkedSince` | `walletTrips.test.ts`; `bitcornWallet.http.test.ts`; `checks/app.ts` (a replaced wallet, one linked meanwhile) |
+| 9 | `bitcornWallet.ts` `getTicket`, and only for the linked wallet | `bitcornWallet.http.test.ts`; `bitcornWallet.ticketWhy.http.test.ts`; `test/server.test.ts`; `checks/app.ts` (a lapsed member) |
+| 10 | the app's page has no such policy today | |
 
 ### In one tab: the usual way on an iPhone
 
@@ -99,5 +160,10 @@ goes by that and nothing else. A link can't make a post, and when another site p
 node page's name. Seen in Chromium, Firefox and Safari's engine, 2026-12-23. Nothing is ever read from the address bar.
 
 - **The node page is gone when the answer goes back:** the browser shows its own "can't connect" page. Reloading it once the node is back brings the answer. The wallet's own screen shows the last thing sent.
+- **No internet at the tap:** the node page hands over `reachable` and `onNotLeft`. When nobody could be asked for a ticket (`unchecked`) **and** the page can't read the network either (one read, 8 seconds at most), the page isn't left and `onNotLeft` is
+  told: the wallet never got this one request and never will. It counts as a window closed before it was given anything, never as the wallet's own no: an earlier request for the same money may have gone. With only one of the two failing it goes to the wallet as
+  ever. A phone that has internet for those two and not for the wallet's page still ends at the browser's error page, and then with `onSilence`.
 - **The member comes back without an answer:** `onSilence`, and the next request opens a window.
+- **The member goes back after the answer has come:** the browser may show the page from before the trip as it was left. The app's image sends no `Cache-Control` (`serve`, seen 2026-12-24), so it may be kept. The answer went to the page loaded after it, so this one gets `onSilence`, once, whether or not its note is
+  still in `sessionStorage`. The app then goes by what that later page wrote down in this browser, and by the node's list.
 - **It needs the browser to say who asked:** a node page served with `Referrer-Policy: no-referrer` can't use one tab.

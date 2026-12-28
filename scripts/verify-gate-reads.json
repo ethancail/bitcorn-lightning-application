@@ -145,6 +145,10 @@
     "app/api/src/db/migrate.ts": [
       "app/api/src/db/migrations/**"
     ],
+    "app/api/src/db/safeCopy.test.ts": [
+      "app/api/src/db/migrations/**",
+      "app/api/src/db/safeCopyChild.ts"
+    ],
     "app/api/src/fees/feeEstimates.test.ts": [
       "cloudflare-worker/tests/fixtures/mempool-blocks-20261117T182010Z.json"
     ],
@@ -245,6 +249,15 @@
     "app/web/src/autoBuy/noModelCopy.test.ts": [
       "app/api/src/autoBuy/powerLaw.ts",
       "app/web/src/**"
+    ],
+    "app/web/src/bitcorn-wallet/copy.test.ts": [
+      "wallet/client/node-client.ts",
+      "wallet/server/limits.ts",
+      "wallet/src/conversation.ts",
+      "wallet/src/names.ts",
+      "wallet/src/origin.ts",
+      "app/api/src/stablecoin/names.ts",
+      "app/web/src/bitcorn-wallet/**"
     ],
     "app/web/src/components/CornBitcoinChart.tsx": [
       "app/web/src/data/power-law-data.json"

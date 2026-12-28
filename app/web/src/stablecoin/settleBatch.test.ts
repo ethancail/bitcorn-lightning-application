@@ -1,7 +1,8 @@
 // guards: money, integrity, protocol
 // Catches: a one-prompt payment that asks the wallet for anything but approve
 // then settle of the same amount, all-or-nothing; a wallet error read as "safe
-// to pay the other way" when it is not; a batch id kept as a transaction hash.
+// to pay the other way" when it is not; a batch id kept as a transaction hash; and
+// a payment that the member sped up in the wallet called unsent, and so paid twice.
 //
 // The request goes through viem's own sendCalls to a fake EIP-1193 wallet, so
 // what is asserted is what a wallet receives, and the errors carry viem's real
@@ -88,8 +89,11 @@ describe("the payment's own hash", () => {
     expect(readBatchResult(answer, ROUTER)).toEqual({ status: "success", txHash: hash("2") });
   });
 
-  it("a reverted batch paid nothing; a partial one is never read as paid or unpaid", () => {
-    expect(readBatchResult({ statusCode: 500, receipts: [receipt(hash("1"), ROUTER)] }, ROUTER)).toEqual({ status: "failed" });
-    expect(() => readBatchResult({ statusCode: 600, receipts: [] }, ROUTER)).toThrow();
+  // MetaMask answers 500 without a receipt for a payment that was sped up, and the faster one went.
+  it("only a receipt that says it reverted proves that nothing was paid, whatever the status", () => {
+    const with_ = (status: string) => [{ ...receipt(hash("1"), ROUTER), status }];
+    expect(readBatchResult({ statusCode: 500, receipts: with_("reverted") }, ROUTER)).toEqual({ status: "failed" });
+    for (const statusCode of [400, 500, 600]) expect(readBatchResult({ statusCode, receipts: [] }, ROUTER)).toEqual({ status: "unclear" });
+    expect(readBatchResult({ statusCode: 500, receipts: with_("success") }, ROUTER)).toEqual({ status: "unclear" });
   });
 });

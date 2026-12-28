@@ -467,7 +467,9 @@ export function resolveSiweChain(chainId: number): typeof base | typeof baseSepo
  * Why a public endpoint is acceptable HERE specifically:
  *   - Volume is one eth_call per wallet registration, ever. `verifySiwe` has a
  *     single call site, pinned by a test in siwe.test.ts. If that ever changes,
- *     rate limits start mattering and this decision needs revisiting.
+ *     rate limits start mattering and this decision needs revisiting. The one
+ *     other reader here is bitcornWallet.ts (listIsWholeTo): the time of one block,
+ *     about every half hour, and only while a payment is in doubt.
  *   - It is not a new trusted party for this application: the web bundle already
  *     reads through the same endpoint on every Stablecoin page load (wagmi.ts
  *     uses `http()` with no URL, which resolves to exactly this value).

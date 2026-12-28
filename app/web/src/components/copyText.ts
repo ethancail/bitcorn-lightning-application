@@ -1,7 +1,7 @@
 // Copy text to the clipboard on any origin. navigator.clipboard exists only
 // in secure contexts, and members reach their node over plain HTTP on a
 // Tailscale or LAN IP, so the hidden-textarea + execCommand("copy") fallback
-// is the common path. Pattern: stablecoin/components/EmptyState.tsx (#341).
+// is the common path.
 //
 // Resolves true only when one of the two paths actually copied, so a caller's
 // "Copied" feedback never claims a copy that didn't happen.

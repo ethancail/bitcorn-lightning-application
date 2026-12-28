@@ -41,7 +41,7 @@
 import type { SubscriptionStatus } from "../api/client";
 import { isRailGated } from "./railAccess";
 import { parseUsdcAmount } from "./contract";
-import { hasTypo, TYPO } from "./address";
+import { hasTypo, shortAddress, TYPO, typedAddress } from "./address";
 
 /**
  * On success the guard hands back every value it validated, already narrowed.
@@ -59,10 +59,6 @@ export type SubmitGuardResult =
       walletAddress: `0x${string}`;
     }
   | { ok: false; message: string };
-
-export function shortAddress(addr: string): string {
-  return addr.length < 12 ? addr : `${addr.slice(0, 6)}…${addr.slice(-4)}`;
-}
 
 export function isAddressLike(s: string): s is `0x${string}` {
   return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
@@ -142,7 +138,7 @@ export interface SubmitGuardInput {
  * the more actionable one. Telling them to connect a wallet would send them down
  * a path that ends in this same refusal.
  *
- * Every caller must run this BEFORE touching the wallet. In SettlementForm the
+ * Every caller must run this BEFORE touching the wallet. In useSettle.ts the
  * first wallet interaction is `switchChainAsync`, and this call sits above it —
  * so no rejected pre-flight can ever produce a wallet prompt.
  */
@@ -193,7 +189,7 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   if (input.isPaused) {
     return { ok: false, message: "Settlements are paused. Try again later." };
   }
-  const recipientTrimmed = input.recipient.trim().replace(/^0X/, "0x");
+  const recipientTrimmed = typedAddress(input.recipient);
   if (!isAddressLike(recipientTrimmed)) {
     return { ok: false, message: "Recipient must be a 0x address." };
   }
