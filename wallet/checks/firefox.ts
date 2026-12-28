@@ -125,7 +125,7 @@ try {
   await js(`for (const id of ["word-a", "word-b"]) document.getElementById(id).value = arguments[0][Number(/\\d+/.exec(document.querySelector("label[for=" + id + "]").textContent)[0]) - 1];`, words);
   await click("#check");
   await click("#make-passkey");
-  await heading("Link this wallet");
+  await heading("Last step: link your wallet");
   await click("#approve");
   await go(nodeHandle);
   await logged("LINKED");

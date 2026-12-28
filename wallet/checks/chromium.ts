@@ -105,7 +105,7 @@ try {
   const sim = await simulator(w);
   await title(w, "Create your BitCorn wallet");
   const words = await createWithWords(w);
-  await title(w, "Link this wallet to your node?");
+  await title(w, "Last step: link your wallet");
   show("the window names the page that asked", (await w.locator("#asker").innerText()).endsWith(NODE));
   await shot(w, "07-link");
   await w.click("#approve");

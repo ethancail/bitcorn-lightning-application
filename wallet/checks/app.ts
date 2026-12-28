@@ -230,7 +230,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   const { w, d } = await popup(p, () => button(p, "Create my wallet").click());
   await trip(p, "waiting");
   await createWithWords(w);
-  await title(w, "Link this wallet to your node?");
+  await title(w, "Last step: link your wallet");
   await w.click("#approve");
   await trip(p, "linked");
   const mine = (await m.linked())!;
@@ -692,7 +692,7 @@ async function onAPhone(m: Member, { SELLER, COINBASE }: Others) {
   await title(p, "Create your BitCorn wallet");
   await createWithWords(p);
   // Back to the node page, which sends it on to be linked, all by itself.
-  await title(p, "Link this wallet to your node?");
+  await title(p, "Last step: link your wallet");
   await p.screenshot({ path: `${SHOTS}/phone-2-link.png`, fullPage: true });
   await p.click("#approve");
   await trip(p, "linked");
@@ -832,7 +832,7 @@ async function andBack(m: Member, { SELLER, COINBASE }: Others, by: Browser, how
   await p.goto(`${m.page}/stablecoin`);
   await button(p, "Create my wallet").click();
   await createWithWords(p);
-  await title(p, "Link this wallet to your node?");
+  await title(p, "Last step: link your wallet");
   await p.click("#approve");
   await trip(p, "linked");
   const mine = (await m.linked())!;
@@ -924,7 +924,7 @@ async function withWallet(m: Member, units: bigint, by: Browser = browser) {
   await p.goto(`${m.page}/stablecoin`);
   const { w, d } = await popup(p, () => button(p, "Create my wallet").click());
   await createWithWords(w);
-  await title(w, "Link this wallet to your node?");
+  await title(w, "Last step: link your wallet");
   await w.click("#approve");
   await trip(p, "linked");
   const mine = (await m.linked())!.wallet_address;
@@ -1116,7 +1116,7 @@ async function phoneWith(m: Member, units: bigint) {
   await p.goto(`${m.page}/stablecoin`);
   await button(p, "Create my wallet").click();
   await createWithWords(p);
-  await title(p, "Link this wallet to your node?");
+  await title(p, "Last step: link your wallet");
   await p.click("#approve");
   await trip(p, "linked");
   await net.fork.giveUsdc((await m.linked())!.wallet_address, units);

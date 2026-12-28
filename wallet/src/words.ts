@@ -78,11 +78,13 @@ export const T = {
   changedMe: "It was me", changedNotMe: "It wasn't me", otherPasskey: "Use another device or key",
 
   // Linking
-  linkTitle: "Link this wallet to your node?", link: "You sign one message with what is below and a one-time code. It costs nothing and moves no money.",
+  linkTitle: "Last step: link your wallet to your BitCorn page",
+  link: "Your BitCorn page will then show this wallet's money and payments. It can't move money without you. This costs nothing and moves no money. You sign one message with what is below and a one-time code.",
   linkNode: "Your node's ID", linkPage: "Your node's page", linkWallet: "Your wallet", linkButton: "Link my wallet",
   // Only when the node has another wallet linked already
   replaceLinkTitle: "Replace the wallet linked to your node?",
   replaceLink: "Your node has another wallet linked. If you go on, this new one takes its place: your node shows its payments, and people should pay you at the new address. The old wallet and the money in it stay as they are.",
+  replaceSign: "You sign one message with what is below and a one-time code. It costs nothing and moves no money.",
   linkedNow: "Linked now", linkNew: "The new one", replaceLinkButton: "Replace it",
   linkedTitle: "Signed", linked: "Your node is checking it now. You can close this window.",
 

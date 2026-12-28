@@ -144,6 +144,9 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
         : { title: "We can't tell yet if your money came over.", text: "Check in your wallet before you start again." };
     }
   }
+  // Stopped at the last step of getting a wallet. The wallet is there: it was made, or opened, before the link was asked for.
+  const unlinked: Said | null = ask.type === "link" && !ask.linked
+    ? { plain: true, title: "Your wallet isn't linked to this page yet.", text: "The wallet itself is fine. Keep your 12 words or your second device: they open it. Try again to link it." } : null;
   switch (state) {
     case "waiting":
       return isMoney(ask)
@@ -165,8 +168,9 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
     case "opened":
       return { good: true, title: "Your wallet opens on this device." };
     case "cancelled":
-      return { plain: true, title: `Cancelled.${nothing}` };
+      return unlinked ?? { plain: true, title: `Cancelled.${nothing}` };
     case "closed":
+      if (unlinked) return unlinked;
       // The page may have been loaded again with the wallet still open: then it isn't closed, and its answer still counts.
       return isMoney(ask)
         ? { title: `Your wallet was closed before it finished.${nothing}` }
