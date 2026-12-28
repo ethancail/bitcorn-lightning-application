@@ -33,8 +33,10 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/transfers/minimumConnection.ts` | Drive-mode P3: the one minimum-connection formula, `ceil((F + S_min + K + Q + H + C) / (1 − 2r))`, both roles and strategies (R40(2)) |
 | `src/transfers/memberMinimums.ts` | Drive-mode P3: the formula's live inputs for the settings page (role, hub channel, rate, Loop's minimum, the member's fee limit) |
 | `src/transfers/feeSamples.ts` | Drive-mode P3: the read-only 6-block fee sampler (≤ every 10 min off the sync tick, 8 days kept) and `calmReading` (calm = estimate ≤ the 7-day median; `unknown` until 7 days of samples) |
+| `src/api/onTheWay.ts` | The member's bitcoin that is in no confirmed balance and no open connection, each sat counted once from LND's own records; the member's Total |
 | `src/api/nodeBalances.ts` | `GET /api/node/balances`' Lightning side: active-only `lightning_sats` plus `lightning_inactive_sats` (drive-mode P3) |
 | `src/subscription/offlineMembership.ts` | A member's node while BitCorn gives no answer: keeps the last checked status, and decides whether its address and price may show |
+| `src/swaps/running.ts` | Which swaps are still running, and the refusal of a member's second one in the same direction |
 | `src/api/member-costs.ts` | `GET /api/member/costs`: payment and swap fees over the last 30 days, read-only |
 | `src/subscription/confirmationTime.ts` | recredit-check: a deposit output's confirmation time (confirming block's header nTime) via tip → windowed `getChainTransactions` → header by hash (`getBlock` fallback), cached by hash; the detector credits from it, never the wall clock |
 | `src/subscription/creditWaitAlert.ts` | recredit-check: the detector's uncredited-output snapshot and the pure `SUBSCRIPTION_PAYMENT_UNCREDITED` producer `getTreasuryAlerts()` calls |

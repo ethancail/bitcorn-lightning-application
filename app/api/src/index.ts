@@ -293,6 +293,7 @@ import {
 } from "./swaps/swapRoutes";
 import { startSwapPoller } from "./swaps/swapPoller";
 import { nodeLightningBalances } from "./api/nodeBalances";
+import { memberTotal } from "./api/onTheWay";
 import { handleTransferSettingsGet, handleTransferSettingsPatch } from "./transfers/transferSettingsRoutes";
 import { maybeSampleFeeEstimate } from "./transfers/feeSamples";
 import { handleSwapOptions } from "./swaps/swapOptions";
@@ -729,12 +730,22 @@ async function dispatchRequest(
       // it); drive-mode P3 adds the inactive channels' balance beside it.
       const { lightning_sats, lightning_inactive_sats } = nodeLightningBalances();
       const onchain_sats = chain_balance ?? 0;
+      // A member's own total, with what is on its way (api/onTheWay.ts). The
+      // treasury's figures stay as they are. Unreadable: null, never a smaller number.
+      // Not "is a member": with its only connection opening or closing, a node is "external".
+      const own = getNodeInfo()?.node_role !== "treasury"
+        ? await memberTotal().catch((err) => {
+            console.warn("[node/balances] what is on its way could not be read:", lndFaultDetail(err));
+            return { member_total_sats: null, on_the_way_sats: null, on_the_way: null };
+          })
+        : {};
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         onchain_sats,
         lightning_sats,
         lightning_inactive_sats,
         total_sats: onchain_sats + lightning_sats,
+        ...own,
       }));
     } catch (err) {
       // Was a bare `catch {`: the 500 went out and NOTHING was logged, so

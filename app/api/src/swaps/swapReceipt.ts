@@ -46,3 +46,14 @@ export function receiptFor(
   }
   return null;
 }
+
+/** What a failed withdrawal lost of its prepay, as LND told the poller: 0 when
+ *  it was not paid. Null when that isn't known, or doesn't apply. */
+export function lostPrepayOf(events: Array<{ event_type: string; event_json: string }>): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].event_type !== "provider_update") continue;
+    const lost = JSON.parse(events[i].event_json).lost_prepay_sat;
+    return typeof lost === "number" ? lost : null;
+  }
+  return null;
+}

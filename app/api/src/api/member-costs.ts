@@ -8,9 +8,10 @@
  *     (network_payments). Failed, expired and pending sends pay no fee, which
  *     is P1's fee-state split (network-payments.ts feeStateOf); a receive pays
  *     none.
- *   - swap fees: this node's swaps that COMPLETED in the window, their
+ *   - swap fees: this node's swaps that ENDED in the window, their
  *     actual_fee_sat, per direction — Withdraw (loop_out) and Top Up (loop_in).
- *     A swap's completion is its last update (swapPoller.ts).
+ *     A failed one counts too: its network fees and a lost prepay are paid. A
+ *     swap's end is its last update (swapPoller.ts).
  *
  * No subscription line and no treasury call (R27(9)).
  */
@@ -35,7 +36,7 @@ export function getMemberCosts(nodePubkey: string, nowMs: number = Date.now()): 
   `).get(since) as { fees: number };
   const swaps = db.prepare(`
     SELECT swap_type, COALESCE(SUM(actual_fee_sat), 0) AS fees FROM swap_requests
-    WHERE node_pubkey = ? AND status = 'completed' AND updated_at >= ?
+    WHERE node_pubkey = ? AND status IN ('completed', 'failed') AND updated_at >= ?
     GROUP BY swap_type
   `).all(nodePubkey, since) as Array<{ swap_type: string; fees: number }>;
   const swapFees = (type: string) => swaps.find((s) => s.swap_type === type)?.fees ?? 0;

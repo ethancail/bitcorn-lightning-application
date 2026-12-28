@@ -28,7 +28,8 @@ import {
 } from "./swapPolicy";
 import { checkTreasuryLoopOutGuards } from "./treasuryLoopOutGuards";
 import { isLoopAvailable } from "./loopProvider";
-import { receiptFor } from "./swapReceipt";
+import { assertNoneRunning } from "./running";
+import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
 import { ENV } from "../config/env";
 
@@ -57,6 +58,20 @@ async function initiateOrRefuse(
       return null;
     }
     throw e;
+  }
+}
+
+/** A second swap in the same direction, answered before the balance checks: the
+ *  running one holds sats, and their words would hide why. initiateSwap checks
+ *  again as it starts. */
+function refusedWhileRunning(res: Res, nodePubkey: string, swapType: "loop_out" | "loop_in", exceptId?: string): boolean {
+  try {
+    assertNoneRunning(nodePubkey, swapType, exceptId);
+    return false;
+  } catch (e) {
+    if (!(e instanceof SwapRefusalError)) throw e;
+    json(res, 409, { error: e.code, detail: e.message });
+    return true;
   }
 }
 
@@ -101,6 +116,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
   // that still sends one is ignored.
 
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
+
+  if (refusedWhileRunning(res, node.pubkey, "loop_out")) return;
 
   // Loop down (paths 1–2) or its terms failing (path 3): one code, and
   // loopAlertFor's sentence from the check already made (loop-out-errors R1,
@@ -178,6 +195,8 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
   if (!existing) return json(res, 404, { error: "swap_request_not_found" });
   if (existing.node_pubkey !== node.pubkey) return json(res, 403, { error: "not_your_swap" });
 
+  if (refusedWhileRunning(res, node.pubkey, "loop_out", existing.id)) return;
+
   // Enforce policy before execution
   const policy = await checkMemberLoopOutPolicy({
     nodePubkey: node.pubkey,
@@ -220,6 +239,7 @@ export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): P
   const body = JSON.parse(await parseBody(req));
   const amountSat = Number(body.amount_sat);
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
+  if (refusedWhileRunning(res, node.pubkey, "loop_in")) return;
 
   const loopStatus = await isLoopAvailable();
   if (!loopStatus.available) return json(res, 503, { error: "loop_unavailable", detail: loopStatus.error });
@@ -283,6 +303,8 @@ export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promis
   if (!existing) return json(res, 404, { error: "swap_request_not_found" });
   if (existing.node_pubkey !== node.pubkey) return json(res, 403, { error: "not_your_swap" });
 
+  if (refusedWhileRunning(res, node.pubkey, "loop_in", existing.id)) return;
+
   // Full policy enforcement (with stored fee)
   const policy = await checkMemberLoopInPolicy({
     nodePubkey: node.pubkey,
@@ -323,8 +345,9 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
   // drive-mode P2 item 14 (D2.6): a completed swap's fee summary and its parts,
   // from the poller's stored costs; null otherwise (swapReceipt.ts).
   const receipt = receiptFor(swap, events);
+  const lost_prepay_sat = lostPrepayOf(events);
   if (node.node_role === "treasury") {
-    return json(res, 200, { swap_request: swap, execution, events, receipt });
+    return json(res, 200, { swap_request: swap, execution, events, receipt, lost_prepay_sat });
   }
   // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
   json(res, 200, {
@@ -332,6 +355,7 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
     execution,
     events: memberSwapEvents(swap, events),
     receipt,
+    lost_prepay_sat,
   });
 }
 

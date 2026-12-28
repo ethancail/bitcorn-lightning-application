@@ -19,6 +19,7 @@ import {
 import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
 import { loopCall, loopdRefused } from "./loopCallError";
 import { OUTCOME_UNKNOWN, swapLabel } from "./unconfirmed";
+import { assertNoneRunning, followed } from "./running";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
@@ -196,9 +197,14 @@ async function startSwap(
   const req = getSwapRequest(swapRequestId);
   if (!req) throw new Error("Swap request not found");
 
+  // The treasury's Loop Out has its own rule, one per channel (treasuryLoopOutGuards.ts).
+  if (req.role !== "treasury" || req.swap_type !== "loop_out") {
+    assertNoneRunning(req.node_pubkey, req.swap_type as "loop_out" | "loop_in", swapRequestId);
+  }
+
   // THE CLAIM (Ethan's ruling on the double-initiation race). Atomically move
   // the row from an executable state to 'initiating', before any loopd call,
-  // and proceed only if exactly one row changed. The read above and this
+  // and proceed only if exactly one row changed. The reads above and this
   // UPDATE run with no await between them; the WHERE guards against any other
   // writer. A second execute of the same quote finds 'initiating' and is
   // refused, so loopd is reached once per quote.
@@ -567,7 +573,7 @@ export function listSwapRequests(params: {
   swapType?: "loop_out" | "loop_in";
   /** Leave out quotes that were never started. */
   startedOnly?: boolean;
-  /** Only swaps under way: started and not finished. */
+  /** Only swaps under way: the ones the pages follow (running.ts). */
   runningOnly?: boolean;
   limit?: number;
 }): SwapRequest[] {
@@ -579,7 +585,7 @@ export function listSwapRequests(params: {
   // 'expired' is only ever set before the loopd call (the poller's quote
   // clean-up, initiateSwap's refusals), so no started swap carries it.
   if (params.startedOnly) sql += " AND status NOT IN ('quote_created', 'expired')";
-  if (params.runningOnly) sql += " AND status NOT IN ('quote_created', 'expired', 'completed', 'failed', 'blocked_policy')";
+  if (params.runningOnly) sql += ` AND ${followed(Date.now())}`;
   sql += " ORDER BY created_at DESC";
   if (params.limit) { sql += " LIMIT ?"; args.push(params.limit); }
   return db.prepare(sql).all(...args) as SwapRequest[];

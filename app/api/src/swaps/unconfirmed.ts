@@ -17,18 +17,13 @@ import { db } from "../db";
 import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import type { SwapInfo } from "../lightning/loop";
 import { recordSwapEvent } from "./loopProvider";
+import { LOOP_STILL_WORKS_ON, MAY_HAVE_STARTED } from "./running";
 
-/** failure_reason: the call to loopd ended without loopd's answer. */
-export const OUTCOME_UNKNOWN = "outcome_unknown";
-/** failure_reason: BitCorn stopped while the swap was being started. */
-export const INTERRUPTED = "interrupted";
+export { INTERRUPTED, OUTCOME_UNKNOWN } from "./running";
 
-/** SQL: a failed request whose swap may be running all the same. */
-const MAY_HAVE_STARTED = `(status = 'failed' AND failure_reason IN ('${OUTCOME_UNKNOWN}', '${INTERRUPTED}'))`;
-
-/** SQL: a request that counts toward the daily limit. One that may have started
- *  does: leaving it out would let the limit be passed. */
-export const COUNTS_TOWARD_DAILY_LIMIT = `(status NOT IN ('failed', 'expired', 'blocked_policy') OR ${MAY_HAVE_STARTED})`;
+/** SQL: a request that counts toward the daily limit. One that may have started,
+ *  or that Loop still works on, does: leaving it out would let the limit be passed. */
+export const COUNTS_TOWARD_DAILY_LIMIT = `(status NOT IN ('failed', 'expired', 'blocked_policy') OR ${MAY_HAVE_STARTED} OR ${LOOP_STILL_WORKS_ON})`;
 
 /** The label a request's swap carries at loopd. loopd keeps it to itself; it is
  *  not sent to Loop's server. A request is started once (swapService's claim),

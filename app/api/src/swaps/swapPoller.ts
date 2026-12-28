@@ -1,8 +1,10 @@
-// Swap poller — periodically matches in-flight swap_executions to Loop provider states.
+// Swap poller — periodically matches swap_executions to Loop's own state until Loop says each is over.
 // Runs on a 15s interval, matching the existing sync loop pattern.
 
 import { db } from "../db";
-import { listLoopSwaps, type SwapInfo } from "../lightning/loop";
+import { getLndPaymentsSince } from "../lightning/lnd";
+import { FAILED_BUT_PENDING } from "../lightning/loopPending";
+import { listLoopSwaps, loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
 import { normalizeLoopState, recordSwapEvent } from "./loopProvider";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { openLoopOutCosts } from "../api/treasury-rebalance-costs";
@@ -32,26 +34,62 @@ function cleanupExpiredQuotes(): void {
   }
 }
 
-/** Executions that have not ended. */
-function inflightExecutions() {
-  return db.prepare(`
-    SELECT se.*, sr.status AS request_status, sr.id AS req_id
+type FollowedExecution = {
+  id: string;
+  swap_request_id: string;
+  provider_swap_id: string;
+  status: string;
+  started_at: number;
+  swap_type: string;
+  failure_reason: string | null;
+  actual_fee_sat: number | null;
+  quoted_prepay_sat: number | null;
+};
+
+/** Ended executions without a cost that Loop doesn't list: one look per process
+ *  is enough. Never one Loop still works on: its list may be short while it starts. */
+const lookedFor = new Set<string>();
+
+/** Executions to look up at Loop: those that have not ended, those Loop calls
+ *  failed but still works on, and the failed ones whose cost isn't known yet.
+ *  The last two take in records from before the poller did this. */
+function followedExecutions(): FollowedExecution[] {
+  const rows = db.prepare(`
+    SELECT se.id, se.swap_request_id, se.provider_swap_id, se.status, se.started_at,
+           sr.swap_type, sr.failure_reason, sr.actual_fee_sat, sr.quoted_prepay_sat
     FROM swap_executions se
     JOIN swap_requests sr ON se.swap_request_id = sr.id
-    WHERE se.status NOT IN ('completed', 'failed')
-      AND se.provider_swap_id IS NOT NULL
-  `).all() as Array<{
-    id: string;
-    swap_request_id: string;
-    provider_swap_id: string;
-    status: string;
-    req_id: string;
-    request_status: string;
-  }>;
+    WHERE se.provider_swap_id IS NOT NULL
+      AND (se.status NOT IN ('completed', 'failed')
+           OR (se.status = 'failed' AND sr.actual_fee_sat IS NULL))
+  `).all() as FollowedExecution[];
+  return rows.filter((r) => !lookedFor.has(r.id));
+}
+
+/** What a failed Loop Out lost of its prepay. loopd leaves that out of the cost,
+ *  so LND is asked whether it paid the prepay while the swap ran; the app's own
+ *  payments don't count. Null: too many payments to tell. Throws when LND can't
+ *  be read. */
+async function lostPrepay(exec: FollowedExecution, endedMs: number): Promise<number | null> {
+  const prepay = exec.quoted_prepay_sat;
+  if (!prepay) return null;
+  const { payments, next } = await getLndPaymentsSince(new Date(exec.started_at).toISOString(), new Date(endedMs).toISOString());
+  const own = db.prepare("SELECT 1 FROM network_payments WHERE payment_hash = ? UNION SELECT 1 FROM payments_outbound WHERE payment_hash = ?");
+  if (payments.some((p) => p.is_confirmed && p.tokens === prepay && !own.get(p.id, p.id))) return prepay;
+  return next === undefined ? 0 : null;
+}
+
+/** The fee in dollars as of the swap's end, only when the rate is fresh and the
+ *  swap ended within the hour (R40(5), R18(9)); otherwise NULL, and the record
+ *  shows sats. */
+function feeInCents(feeSat: number, endedMs: number, now: number): number | null {
+  const rate = getBtcUsd(now);
+  if (now - endedMs > 3_600_000 || rate.state !== "fresh" || rate.usd == null) return null;
+  return Math.round((feeSat / 100_000_000) * rate.usd * 100);
 }
 
 /**
- * Poll Loop for status updates on in-flight swaps.
+ * Poll Loop for status updates on the swaps it still has to finish.
  * Called every 15s from index.ts alongside the LND sync loop.
  */
 export async function pollSwapStatuses(): Promise<void> {
@@ -61,7 +99,7 @@ export async function pollSwapStatuses(): Promise<void> {
   // The treasury's loss record, for swaps from either path (a member has none).
   const openCosts = openLoopOutCosts().length > 0;
   const unconfirmed = unconfirmedToAskAbout(Date.now(), processStartMs);
-  if (inflightExecutions().length === 0 && !openCosts && unconfirmed.length === 0) return;
+  if (followedExecutions().length === 0 && !openCosts && unconfirmed.length === 0) return;
 
   let swaps: SwapInfo[];
   try {
@@ -73,7 +111,7 @@ export async function pollSwapStatuses(): Promise<void> {
 
   // First, so a corrected request is followed from this tick on.
   if (unconfirmed.length > 0) correctFromLoop(unconfirmed, swaps, Date.now());
-  const inflight = inflightExecutions();
+  const followed = followedExecutions();
   if (openCosts) {
     // LND unreachable: nothing is settled, and the next tick asks again.
     await settleLoopOutLosses(swaps).catch((err) =>
@@ -82,65 +120,67 @@ export async function pollSwapStatuses(): Promise<void> {
   }
 
   const swapMap = new Map(swaps.map((s) => [s.id, s]));
-  const now = Date.now();
-
-  for (const exec of inflight) {
+  for (const exec of followed) {
     const loopSwap = swapMap.get(exec.provider_swap_id);
-    if (!loopSwap) continue;
+    if (loopSwap) await recordFromLoop(exec, loopSwap);
+    else if (exec.status === "failed" && !FAILED_BUT_PENDING.includes(exec.failure_reason ?? "")) lookedFor.add(exec.id);
+  }
+}
 
-    const newAppStatus = normalizeLoopState(loopSwap.state);
-    const oldStatus = exec.status;
+/** Bring one swap's record up to what Loop says. */
+async function recordFromLoop(exec: FollowedExecution, loopSwap: SwapInfo): Promise<void> {
+  const now = Date.now();
+  const status = normalizeLoopState(loopSwap.state);
+  // loopd's raw failure code (drive-mode P1 item 9; the member-facing sentences
+  // are P2's, R18(12)); the state only when loopd gives none.
+  const reason = status === "failed" ? loopSwap.failure_reason ?? `Loop state: ${loopSwap.state}` : null;
+  const changed = status !== exec.status || (status === "failed" && reason !== exec.failure_reason);
+  const over = !loopSwapMayBeRunning(loopSwap);
+  if (!changed && !over) return;
 
-    if (newAppStatus === oldStatus) continue;
+  // Loop's own time for the end, so a record put right late keeps its date.
+  const lastUpdate = Math.floor(loopSwap.last_update_time / 1_000_000);
+  const endedMs = lastUpdate > 0 && lastUpdate < now ? lastUpdate : now;
 
-    // Update execution
-    db.prepare(`
-      UPDATE swap_executions
-      SET status = ?, raw_provider_status = ?, completed_at = ?
-      WHERE id = ?
-    `).run(
-      newAppStatus,
-      loopSwap.state,
-      newAppStatus === "completed" || newAppStatus === "failed" ? now : null,
-      exec.id
-    );
-
-    // Update request
-    const actualFee = newAppStatus === "completed"
-      ? loopSwap.cost_server + loopSwap.cost_onchain + loopSwap.cost_offchain
-      : null;
-
-    if (actualFee !== null) {
-      // Drive-mode P3 (R40(5)): the fee in dollars as of completion, stored
-      // only when the rate is fresh (R18(9)); otherwise NULL, and the record
-      // shows sats.
-      const rate = getBtcUsd(now);
-      const feeUsdCents = rate.state === "fresh" && rate.usd != null
-        ? Math.round((actualFee / 100_000_000) * rate.usd * 100)
-        : null;
-      db.prepare("UPDATE swap_requests SET status = ?, actual_fee_sat = ?, actual_fee_usd_cents = ?, updated_at = ? WHERE id = ?")
-        .run(newAppStatus, actualFee, feeUsdCents, now, exec.swap_request_id);
-    } else if (newAppStatus === "failed") {
-      db.prepare("UPDATE swap_requests SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ?")
-        // loopd's raw failure code (drive-mode P1 item 9; the member-facing
-        // sentences are P2's, R18(12)); the state only when loopd gives none.
-        .run("failed", loopSwap.failure_reason ?? `Loop state: ${loopSwap.state}`, now, exec.swap_request_id);
-    } else {
-      db.prepare("UPDATE swap_requests SET status = ?, updated_at = ? WHERE id = ?")
-        .run(newAppStatus, now, exec.swap_request_id);
+  // What it cost, once it is over: a failed swap has paid its network fees too.
+  let fee: number | null = over ? loopSwap.cost_server + loopSwap.cost_onchain + loopSwap.cost_offchain : null;
+  let prepay: number | null = null;
+  // With a server cost the swap payment went through, and loopd counted the prepay.
+  if (over && status === "failed" && exec.swap_type === "loop_out" && loopSwap.cost_server === 0) {
+    try {
+      prepay = await lostPrepay(exec, endedMs);
+      fee = fee! + (prepay ?? 0);
+    } catch (err: any) {
+      console.warn("[swap-poller] could not ask LND about a prepay; asking again at the next tick:", err.message);
+      fee = null;
     }
+  }
+  if (!changed && fee === null) return;
 
+  // A cost found later leaves the record's date alone.
+  db.transaction(() => {
+    if (changed) {
+      db.prepare("UPDATE swap_executions SET status = ?, raw_provider_status = ?, completed_at = ? WHERE id = ?")
+        .run(status, loopSwap.state, over ? endedMs : null, exec.id);
+      db.prepare("UPDATE swap_requests SET status = ?, failure_reason = ?, updated_at = ? WHERE id = ?")
+        .run(status, reason, over ? endedMs : now, exec.swap_request_id);
+    }
+    if (fee !== null) {
+      db.prepare("UPDATE swap_requests SET actual_fee_sat = ?, actual_fee_usd_cents = ? WHERE id = ?")
+        .run(fee, feeInCents(fee, endedMs, now), exec.swap_request_id);
+    }
     recordSwapEvent(exec.swap_request_id, "provider_update", {
-      old_status: oldStatus,
-      new_status: newAppStatus,
+      old_status: exec.status,
+      new_status: status,
       loop_state: loopSwap.state,
       cost_server: loopSwap.cost_server,
       cost_onchain: loopSwap.cost_onchain,
       cost_offchain: loopSwap.cost_offchain,
+      ...(prepay !== null ? { lost_prepay_sat: prepay } : {}),
     }, exec.id);
+  })();
 
-    console.log(`[swap-poller] ${exec.swap_request_id}: ${oldStatus} → ${newAppStatus} (loop: ${loopSwap.state})`);
-  }
+  console.log(`[swap-poller] ${exec.swap_request_id}: ${exec.status} → ${status} (loop: ${loopSwap.state})`);
 }
 
 /** Start the swap poller on a 15s interval. */

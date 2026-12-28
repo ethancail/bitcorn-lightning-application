@@ -10,7 +10,9 @@ import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityWord, capacityRoomWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
-import { askingLoop, statusBadge, memberSwapBadge } from "../components/swapStatus";
+import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge } from "../components/swapStatus";
+import { loopInReceivedSats } from "../components/quoteSides";
+import { runningSwap, startOutcome } from "../components/startOutcome";
 import { loopFailureSentence } from "../components/loopFailureCopy";
 import ActionConfirmModal, {
   useActionConfirm,
@@ -36,11 +38,6 @@ const AMOUNT_PRESETS = [250_000, 500_000, 1_000_000, 2_000_000];
 
 function isTerminal(status: string): boolean {
   return status === "completed" || status === "failed" || status === "expired";
-}
-
-/** Ended, and nothing left to follow: a failed swap Loop is still asked about isn't. */
-function isOver(swap: SwapRequest): boolean {
-  return isTerminal(swap.status) && !askingLoop(swap);
 }
 
 // Plain-language status per the 2026-07-09 vocabulary record (U1/U2; Knot 2
@@ -69,7 +66,9 @@ export function statusText(status: string, amount: number, failureReason: string
       // code (which stays in Technical details).
       // R33 finding 9: a temporary failure is not final, so it says so.
       if (failureReason === "outcome_unknown") return loopFailureSentence(failureReason, "loop_in");
-      return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Top up not finished." : "Top up failed."} ${loopFailureSentence(failureReason, "loop_in")}`;
+      return `${notFinished(status, failureReason) ? "Top up not finished." : "Top up failed."} ${loopFailureSentence(failureReason, "loop_in")}`;
+    case "expired":
+      return loopFailureSentence(failureReason ?? "Quote expired", "loop_in");
     default:
       return statusBadge(status).label;
   }
@@ -286,7 +285,7 @@ export default function RefillChannel() {
 
         // Check for in-flight loop_in swap
         const inflight = histResp.swaps.find(
-          (s) => s.swap_type === "loop_in" && !isTerminal(s.status)
+          (s) => s.swap_type === "loop_in" && !isOver(s)
         );
         if (inflight) {
           setTrackingId(inflight.id);
@@ -387,6 +386,14 @@ export default function RefillChannel() {
     }
   }
 
+  /** Show a swap's progress; `note` says why this one, when it isn't the member's last press. */
+  function follow(swap: SwapRequest, note: string | null) {
+    setTrackingId(swap.id);
+    setTrackingSwap(swap);
+    setError(note);
+    setStage("tracking");
+  }
+
   // ─── Get Quote ────────────────────────────────────────────────────────
   async function handleGetQuote() {
     setError(null);
@@ -414,6 +421,8 @@ export default function RefillChannel() {
       setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
+      const running = e?.code === "swap_running" ? await runningSwap("loop_in") : null;
+      if (running) return follow(running, e.detail ?? null);
       // The policy check's refusals share one error, policy_violation, and name
       // the cause in the body's `code`. Only a missing route is the treasury's.
       const cause = e.code === "policy_violation" ? e.body?.code : e.code;
@@ -460,19 +469,12 @@ export default function RefillChannel() {
       setTrackingSwap(resp.swap_request);
       setStage("tracking");
     } catch (e: any) {
-      // Loop gave no answer: the swap may be running, so follow the request.
-      if (e?.code === "loop_failed") {
-        const started = await api.getSwap(quoteResp.swap_request.id).catch(() => null);
-        if (started && askingLoop(started.swap_request)) {
-          setTrackingId(started.swap_request.id);
-          setTrackingSwap(started.swap_request);
-          setStage("tracking");
-          return;
-        }
-      }
+      if (classifyConfirmError(e)) { setStage("quoted"); throw e; }
+      // An error doesn't say whether the swap started, so the node is asked.
+      const outcome = await startOutcome(e, quoteResp.swap_request.id, "loop_in");
+      if ("follow" in outcome) return follow(outcome.follow, outcome.note);
       setStage("quoted");
-      if (classifyConfirmError(e)) throw e;
-      setError(memberSwapErrorText(e, "Failed to start the top up"));
+      setError(outcome.error);
     }
   }
 
@@ -872,10 +874,15 @@ export default function RefillChannel() {
                     <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                       <div className="stat-label">Added to Connection</div>
                       <div className="stat-value" style={{ fontSize: "1.125rem", color: "var(--green)" }}>
-                        ~{fmtSats(q.amount_sat - totalFee)}
+                        ~{fmtSats(loopInReceivedSats(q))}
                       </div>
                     </div>
                   </div>
+                  {minerFee + htlcFee > 0 && (
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+                      Your connection gets the amount less the swap fee. The Bitcoin network fee of {fmtSats(minerFee + htlcFee)} comes out of your Bitcoin balance on top of the amount.
+                    </div>
+                  )}
                   {/* Protocol fee breakdown — demoted per U2/Knot 3 */}
                   <TechnicalDetails>
                     {swapFee > 0 && <TechRow label="Swap service fee">{fmtSats(swapFee)}</TechRow>}
@@ -947,6 +954,7 @@ export default function RefillChannel() {
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {error && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{error}</div>}
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                 <div className="stat-label">Amount</div>
@@ -971,7 +979,7 @@ export default function RefillChannel() {
                 border: "1px solid var(--border)",
                 borderRadius: 8,
                 fontSize: "0.875rem",
-                color: trackingSwap.status === "failed" && !askingLoop(trackingSwap) ? "var(--red)" : "var(--text-2)",
+                color: trackingSwap.status === "failed" && isOver(trackingSwap) ? "var(--red)" : "var(--text-2)",
               }}
             >
               {statusText(trackingSwap.status, trackingSwap.amount_sat, trackingSwap.failure_reason, askingLoop(trackingSwap))}
@@ -1022,7 +1030,13 @@ export default function RefillChannel() {
               </div>
             )}
 
-            {isOver(trackingSwap) && (
+            {mayStartAnother(trackingSwap) && (
+              <div style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>
+                Nothing has changed for a day, so you can start another top-up. If this one still finishes, both amounts will move.
+              </div>
+            )}
+
+            {(isOver(trackingSwap) || mayStartAnother(trackingSwap) || trackingSwap.status === "quote_created") && (
               <button className="btn btn-outline" onClick={handleReset} style={{ alignSelf: "flex-start" }}>
                 {trackingSwap.status === "failed" ? "Start New Top Up" : "New Top Up"}
               </button>

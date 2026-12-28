@@ -74,6 +74,12 @@ declare module "ln-service" {
     lnd: any;
   }): Promise<{ channels: Channel[] }>;
 
+  /** One channel as the graph has it: each side's own policy. */
+  export function getChannel(options: {
+    lnd: any;
+    id: string;
+  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number }> }>;
+
   export function payViaPaymentRequest(options: {
     lnd: any;
     request: string;
@@ -122,7 +128,8 @@ declare module "ln-service" {
   export function getPayments(options: {
     lnd: any;
     created_after?: string;
-  }): Promise<{ payments: Array<{ is_confirmed: boolean; tokens: number }>; next?: string }>;
+    created_before?: string;
+  }): Promise<{ payments: Array<{ id: string; is_confirmed: boolean; tokens: number }>; next?: string }>;
 
   export interface Forward {
     created_at: string;
@@ -157,6 +164,7 @@ declare module "ln-service" {
     lnd: any;
     base_fee_mtokens?: string;
     fee_rate?: number;
+    cltv_delta?: number;
     transaction_id?: string;
     transaction_vout?: number;
   }): Promise<{ failures?: Array<{ failure: string }> }>;
@@ -180,7 +188,10 @@ declare module "ln-service" {
     is_confirmed: boolean;
     is_outgoing: boolean;
     output_addresses: string[];
+    /** What the wallet gained or, when is_outgoing, lost. */
     tokens: number;
+    /** What it spends; is_local: an output of this wallet. */
+    inputs: Array<{ is_local: boolean; transaction_id: string; transaction_vout: number }>;
   }
 
   export function getChainTransactions(options: {
@@ -290,6 +301,19 @@ declare module "ln-service" {
     is_opening?: boolean;
     is_closing?: boolean;
     partner_public_key: string;
+    // lightning/lnd_responses/pending_as_pending_channels.js, read by api/onTheWay.ts.
+    is_partner_initiated: boolean;
+    /** True only for a forced close whose transaction has confirmed. */
+    is_timelocked: boolean;
+    local_balance: number;
+    /** LND's limbo_balance; undefined when it is 0. */
+    pending_balance?: number;
+    /** The payments still in a forced close, and the output that holds each. */
+    pending_payments?: Array<{ tokens: number; transaction_id: string; transaction_vout: number }>;
+    close_transaction_id?: string;
+    /** The funding output. */
+    transaction_id: string;
+    transaction_vout: number;
   }
 
   export function getPendingChannels(options: {

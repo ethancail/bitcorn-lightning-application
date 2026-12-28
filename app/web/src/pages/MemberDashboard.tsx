@@ -244,7 +244,12 @@ export default function MemberDashboard() {
   // Drive-mode P3: a member's Total counts the balance in inactive channels
   // too — it is still theirs. total_sats is active-only (the treasury
   // dashboard reads it), so the member page adds lightning_inactive_sats.
-  const memberTotal = balances ? balances.total_sats + (balances.lightning_inactive_sats ?? 0) : null;
+  // The node's own member_total_sats also counts what is on its way (bug hunt
+  // 1, finding 2); null there means unknown, so no smaller number is shown.
+  const memberTotal = !balances ? null
+    : balances.member_total_sats !== undefined ? balances.member_total_sats
+    : balances.total_sats + (balances.lightning_inactive_sats ?? 0);
+  const onTheWay = balances?.on_the_way_sats ? `Includes ${balances.on_the_way_sats.toLocaleString()} sats on the way` : null;
   // While the connection is down nothing can be sent, so a merchant's first
   // number is the farmer's: what is in their connection.
   const canSend = isMerchant && ch?.is_active !== false;
@@ -254,7 +259,7 @@ export default function MemberDashboard() {
   const hl2Sats = isMerchant
     ? memberTotal
     : ch ? ch.room_to_receive_sats : null;
-  const hl2Sub = isMerchant ? "Bitcoin + channel" : "Inbound on your hub channel";
+  const hl2Sub = isMerchant ? onTheWay ?? "Bitcoin + channel" : "Inbound on your hub channel";
 
   // J9 / J9a (P6-3): the subscription banner's slot. On a phone the top slot
   // stays above the headline; the info slot goes below it and the chart.
@@ -812,7 +817,10 @@ export default function MemberDashboard() {
               {/* The merchant's total is a headline number; nobody else's is. */}
               {!isMerchant && (
                 <div className="kv">
-                  <span className="kv-label">Total</span>
+                  <div>
+                    <div className="kv-label">Total</div>
+                    {onTheWay && <div className="kv-meta">{onTheWay}</div>}
+                  </div>
                   <NodeFigure sats={memberTotal} usd={toUsd} />
                 </div>
               )}

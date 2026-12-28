@@ -466,10 +466,11 @@ describe("a swap that failed after it started, in the loss record", () => {
     expect(losses()).toEqual(charged);
   });
 
-  it("a higher cost that loopd reports replaces the charge, once", async () => {
+  // SUCCESS catches: the Lightning routing a swap paid left out of the daily loss.
+  it.each([["FAILED", OFFCHAIN], ["SUCCESS", null]])("%s: a higher cost that loopd reports replaces the charge, once", async (state, reason) => {
     await expectStarted(250_000, BIG);
-    await loopdReports("FAILED", OFFCHAIN, 30_004);
-    await loopdReports("FAILED", OFFCHAIN, 0);
+    await loopdReports(state, reason, 30_004);
+    await loopdReports(state, reason, 0);
     expect(losses()).toEqual([{ ...charged[0], fee_paid_sats: 30_004 }]);
   });
 });

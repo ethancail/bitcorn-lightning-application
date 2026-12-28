@@ -33,6 +33,8 @@ export type SwapRefusalCode =
   | "swap_not_executable"
   /** The quote is past its expiry (ruling i). The row is marked expired. */
   | "quote_expired"
+  /** This node has another swap running in the same direction (swaps/running.ts). */
+  | "swap_running"
   /** The treasury's own limits (swaps/treasuryLoopOutGuards.ts). */
   | "daily_amount_limit"
   | "daily_loss_cap"
