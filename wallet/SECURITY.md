@@ -170,7 +170,7 @@ fingerprint each time. The contract itself doesn't insist on that; the window do
    new one, the one approving it and the 12 words. Before anything is made, the page says how many that is and that a second device is among them. **If the keys change while the member is doing this,** it says so and shows the new
    figures before they approve; with the 12 words it asks for a tap that it otherwise doesn't need. A key that comes on after that, while the operation is on its way, is found by reading the
    chain again: the page says so and offers to start over. How many it says were turned off is the number that operation took off.
-3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do. This is said once the member is back in, on "You're back in", and not before: until then there is nothing they can do about it.
+3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do. This is said once the member is back in, on "You're back in", and not before: until then they can't send anything out.
 
 If the thief is quicker, the money is gone. There is no freeze, by us or anyone.
 
@@ -390,7 +390,8 @@ With two passkeys and no words, the member **does** depend on our address stayin
 
 **What must be true before it is turned on.** This is the only list. Nothing in this repository shows that any of it is done.
 
-1. **The Base node.** `RPC_URL`, a secret that Ethan sets on the production server, leads to a node that answers searches (`eth_getLogs`, 200 blocks at a time) and still knows the state of blocks of a day ago. Coinbase's own is the plan; nobody has checked it for either. With a limit on what it may cost in a day.
+1. **The Base node.** `RPC_URL`, a secret that Ethan sets on the production server, leads to a node that answers searches (`eth_getLogs`, 200 blocks at a time) and still knows the state of blocks of a day ago. Coinbase's own Base Mainnet node is the plan. Ethan checked it on 2026-12-28 with a script of ours that only reads: it is the right network, it answered a search of 200 blocks for the wallet contract's payments, and it gave the state of a block a day old.
+   **Still open:** nobody has seen it work from the server itself, and we found no limit on its cost in Coinbase's documentation, so a limit on what it may cost in a day is still to be found or made.
 2. **Cloudflare's paid plan** ("Cloudflare's plan", above), and the server published once more after the change: what was published before keeps the free plan's 10 ms of computing for a request. With a rule at Cloudflare that caps the requests from one address, and an alert on the cost. Not a spending limit: that one stops everything, like the end of the free plan's day.
 3. **The real sponsor.** `SPONSOR_URL` for the main network. A wallet made, a payment, money moved out and a recovery, each once.
 4. **A real phone.** An iPhone in Safari and an Android phone: a wallet made, a payment, and getting back in with the 12 words.
