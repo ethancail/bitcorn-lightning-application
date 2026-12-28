@@ -133,6 +133,8 @@ describe("no address", () => {
     const r = await ask();
     expect(r.text).not.toContain(ADDR);
     expect(r.body.offline ?? null).toBeNull();
+    // The panel's "BitCorn is checking for payments" hangs on this.
+    expect(r.body.answered === true).toBe(r.body.detail === (notReady as any).detail);
   });
 
   const tx = (id: string, agoMs: number, to = ADDR) => ({ id, created_at: new Date(Date.now() - agoMs).toISOString(), is_outgoing: true, output_addresses: [to] });
@@ -166,6 +168,21 @@ describe("no address", () => {
     const r = await ask();
     expect(r.text).not.toMatch(/bcrt1q/);
     expect(r.body.offline.state).toBe("ask");
+  });
+
+  // Catches: "still looking for payments", then a crash, and the older answer
+  // standing again for a member whose payment had just been found.
+  it("BitCorn's last word was that it is still looking for payments; a checked answer after that counts again", async () => {
+    await lastChecked(HOUR);
+    answer = sends(503, JSON.stringify(notReady));
+    await ask();
+    answer = dead;
+    const r = await ask();
+    expect(r.text).not.toContain(ADDR);
+    expect(r.body.offline.state).toBe("ask");
+    await lastChecked(HOUR);
+    answer = dead;
+    expect((await ask()).body.offline.state).toBe("renew");
   });
 
   it("a payment that already counted doesn't hold it back", async () => {

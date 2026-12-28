@@ -14,5 +14,8 @@ CREATE TABLE subscription_last_status (
   deposit_address   TEXT NOT NULL,
   last_payment_at   INTEGER,
   last_payment_txid TEXT,
-  checked_at        INTEGER NOT NULL
+  checked_at        INTEGER NOT NULL,
+  -- BitCorn has answered since, but not with a checked status ("I'm still looking
+  -- for payments", say). This row is then no longer its last word.
+  doubted_at        INTEGER
 );

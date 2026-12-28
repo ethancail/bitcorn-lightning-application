@@ -1068,9 +1068,11 @@ async function dispatchRequest(
       });
       if (!fetched.ok && fetched.code !== "status_unverified") {
         if (!fetched.no_answer && fetched.httpStatus != null && fetched.httpStatus !== 200 && fetched.bytes) {
-          // The treasury's own non-2xx: its status and body, and that it answered.
+          // A treasury non-2xx: its status and body, forwarded as before. The one
+          // code this proxy uses too is marked as the treasury's own.
+          const body = parseStatusBytes(fetched.bytes) ?? {};
           res.writeHead(fetched.httpStatus, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ...parseStatusBytes(fetched.bytes), answered: true }));
+          res.end(JSON.stringify(body.error === "treasury_unreachable" ? { ...body, answered: true } : body));
           return;
         }
         // No answer at all: what this node knows itself, for its own membership only.

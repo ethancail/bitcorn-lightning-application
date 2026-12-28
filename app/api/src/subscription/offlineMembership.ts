@@ -8,6 +8,8 @@
 //
 //   - BitCorn gave no answer (memberStatusClient.ts, `no_answer`). Its "I'm still
 //     looking for payments" is an answer.
+//   - Its last word was the checked answer. If it said anything else since, "I'm
+//     still looking for payments" above all, it may have found one of this member's.
 //   - It has been silent for ten minutes. A restart takes less, and is when a
 //     payment made just before it isn't counted yet.
 //   - The last checked answer is at most a week old. A node that was off for longer
@@ -41,6 +43,7 @@ interface LastStatusRow {
   last_payment_at: number | null;
   last_payment_txid: string | null;
   checked_at: number;
+  doubted_at: number | null;
 }
 
 export type OfflineMembership =
@@ -92,6 +95,11 @@ export function rememberStatus(db: Database.Database, memberPubkey: string, stat
   );
 }
 
+/** BitCorn answered, but not with a checked status: the kept one stops counting until the next that is. */
+export function doubtStatus(db: Database.Database, memberPubkey: string, nowMs: number): void {
+  db.prepare("UPDATE subscription_last_status SET doubted_at = ? WHERE member_pubkey = ? AND doubted_at IS NULL").run(nowMs, memberPubkey);
+}
+
 /** Null: nothing more to say than that BitCorn can't be reached. Call only when it gave no answer. */
 export async function offlineMembership(
   db: Database.Database,
@@ -114,7 +122,7 @@ export async function offlineMembership(
   const silentMs = nowMs - checked_at;
   if (silentMs < SILENT_BEFORE_ADDRESS_MS) return null;
   const ask: OfflineMembership = { state: "ask", checked_at };
-  if (silentMs > LAST_STATUS_MAX_AGE_MS) return ask;
+  if (last.doubted_at !== null || silentMs > LAST_STATUS_MAX_AGE_MS) return ask;
   const pin = getCurrentPin(db, memberPubkey)?.deposit_address ?? null;
   if (payTargetRefusal({ deposit_address, price_sats }, pin, SUBSCRIPTION_PRICE_CAP_SATS)) return ask;
 

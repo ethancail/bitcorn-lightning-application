@@ -107,18 +107,36 @@ function isGatewayPage(httpStatus: number, bytes: Buffer): boolean {
  *
  * `pinFor`: when this is THIS node's own status, its pubkey — a verified,
  * applicable body then writes the first-sight address pin (§6.2), and any
- * verified body is kept as the last checked answer (offlineMembership.ts),
+ * verified body is kept as the last checked answer, which any other answer puts
+ * in doubt (offlineMembership.ts),
  * whichever reader triggered the fetch. Omitted for another member's bearer.
  */
 export async function fetchVerifiedTreasuryStatus(
-  args: {
-    bearer: string;
-    treasuryBase: string;
-    expectedMemberPubkey: string | null | undefined;
-    pinFor?: string | null;
-  },
+  args: VerifyingFetchArgs,
   deps: VerifyingFetchDeps = {},
 ): Promise<VerifiedStatusResult> {
+  const result = await verifyingFetch(args, deps);
+  if (args.pinFor) {
+    try {
+      const { db } = await import("../db");
+      const { doubtStatus, rememberStatus } = await import("./offlineMembership");
+      if (result.ok) rememberStatus(db, args.pinFor, result.status, Date.now());
+      else if (!("no_answer" in result)) doubtStatus(db, args.pinFor, Date.now());
+    } catch (err: any) {
+      console.error("[subscription] last checked status not kept:", err?.message ?? String(err));
+    }
+  }
+  return result;
+}
+
+interface VerifyingFetchArgs {
+  bearer: string;
+  treasuryBase: string;
+  expectedMemberPubkey: string | null | undefined;
+  pinFor?: string | null;
+}
+
+async function verifyingFetch(args: VerifyingFetchArgs, deps: VerifyingFetchDeps): Promise<VerifiedStatusResult> {
   const nonce = (deps.nonce ?? newStatusNonce)();
   let httpStatus: number | undefined;
   let bytes: Buffer;
@@ -174,15 +192,6 @@ export async function fetchVerifiedTreasuryStatus(
     } catch (err: any) {
       // Never block the read; the send path re-checks the pin itself (E1, E2).
       console.error("[subscription] deposit-address pin not written:", err?.message ?? String(err));
-    }
-  }
-  if (args.pinFor) {
-    try {
-      const { db } = await import("../db");
-      const { rememberStatus } = await import("./offlineMembership");
-      rememberStatus(db, args.pinFor, status, Date.now());
-    } catch (err: any) {
-      console.error("[subscription] last checked status not kept:", err?.message ?? String(err));
     }
   }
   return { ok: true, verdict: "verified", status, httpStatus, bytes };
