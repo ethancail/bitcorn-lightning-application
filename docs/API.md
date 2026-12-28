@@ -430,7 +430,7 @@ mechanism, not introduced here.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/treasury/rotation/candidates` | Channels worth closing, each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
-| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run? }`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
+| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed? }`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
 | GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
 **Rebalance executions**
@@ -758,7 +758,8 @@ treats them.
 ```bash
 # POST /api/treasury/rotation/execute
 #   fields: channel_id, is_force_close (optional boolean), fee_rate (optional
-#   number in the table; see below), dry_run (optional boolean)
+#   number in the table; see below), dry_run (optional boolean),
+#   member_agreed (optional boolean: the other side agreed to pay the closing fee)
 # is_force_close is in the hash because it changes WHAT HAPPENS, not just the
 # cost: a force close pays on-chain fees now and timelocks the balance.
 # fee_rate (sat/vB, the rate PROPOSED to the peer) is in the hash so a confirmed
@@ -774,7 +775,9 @@ CONFIRM=$(jq -rj '"channel_id=" + .channel_id
                 + (if .fee_rate == null then ""
                    else "&fee_rate=" + (.fee_rate|tostring) end)
                 + (if .dry_run == null then ""
-                   else "&dry_run=" + (if .dry_run == true then "true" else "false" end) end)' \
+                   else "&dry_run=" + (if .dry_run == true then "true" else "false" end) end)
+                + (if .member_agreed == null then ""
+                   else "&member_agreed=" + (if .member_agreed == true then "true" else "false" end) end)' \
           <<<"$BODY" | sha256sum | cut -d' ' -f1)
 # fee_rate:3 (a cooperative close) -> fcf9fc7ae8a762277a5eada82e669a566432eaab370118d38c5d67b3c33a8696
 # fee_rate:3 + dry_run:true        -> 6e47a50e6be0e0b1ac82c5ee828e8a2be189bbd861554843be3952be03604d7c

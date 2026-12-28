@@ -2698,11 +2698,26 @@ async function dispatchRequest(
             return;
           }
 
+          // Whoever opened a channel pays its closing fee (LND's CoopCloseBalance;
+          // on a force close, the commitment's fee). LND's own word, read now. When
+          // the other side did, the operator must have said that they agreed.
+          const otherSidePays = lndChannel.is_partner_initiated !== false;
+          if (otherSidePays && !isDryRun && parsed.member_agreed !== true) {
+            res.writeHead(409, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              error: "member_agreement_required",
+              detail: "Not closed. The other side pays this fee, and you haven't confirmed that they agreed.",
+            }));
+            return;
+          }
+
           // Get rotation candidate info for the audit record
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
           const roiPpm = candidate?.roi_ppm ?? 0;
-          const reason = candidate?.reason ?? "manual rotation";
+          const reason =
+            (candidate?.reason ?? "manual rotation") +
+            (otherSidePays && !isDryRun ? "; operator confirmed the member agreed to the closing fee" : "");
 
           // Daily loss cap check (skip for dry runs)
           if (!isDryRun) {
