@@ -8,7 +8,7 @@ import { NETWORK } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import * as money from "../src/money.ts";
 import {
-  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, knowsAll, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, isAllCapitals, knowsAll, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -449,8 +449,10 @@ test("a mistyped address or amount is refused, not guessed at", () => {
   assert.equal(parseRecipient(` ${BOB.toLowerCase()} `), BOB);
   assert.equal(parseAmount("1,850.50"), 1_850_500_000n);
   assert.throws(() => parseRecipient(BOB.replace("9bf6EB", "9bf6Eb")), Failure); // one letter's case
-  // With no capitals nothing can show a wrong letter: the member is told.
-  assert.deepEqual([BOB.toLowerCase(), BOB, BOB.slice(0, -1).toLowerCase(), `0x${"1".repeat(40)}`].map(hasNoCapitals), [true, false, false, true]);
+  // With no capitals nothing can show a wrong letter, nor all in capitals: it is taken, and the member is told.
+  const capitals = `0x${BOB.slice(2).toUpperCase()}`;
+  assert.deepEqual([parseRecipient(capitals), parseRecipient(capitals.replace("0x", "0X"))], [BOB, BOB]);
+  assert.deepEqual([BOB.toLowerCase(), BOB, BOB.slice(0, -1).toLowerCase(), `0x${"1".repeat(40)}`, capitals].map((a) => hasNoCapitals(a) || isAllCapitals(a)), [true, false, false, true, true]);
   for (const bad of ["1,5", "1.2345678", "0", "-5", "1e6", ""]) assert.throws(() => parseAmount(bad), Failure, bad);
 });
 

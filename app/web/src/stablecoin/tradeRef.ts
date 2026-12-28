@@ -1,19 +1,27 @@
-// One payment, one reference, on a node that offers the BitCorn wallet: random,
-// made once for each payment a member means to make, and used again when the
-// wallet is asked again for that same one. Not made from the member's note: two
-// payments with the same words, or none, would share it, and be taken for one.
+// One payment, one reference: new for each payment a member means to make, and
+// used again only when a wallet is asked again for that same one. Two payments
+// with the same note, or none, used to share it, and couldn't be told apart.
 //
-// And when the node's list may be believed that it doesn't have a payment. This page
-// doesn't search the network itself: the node reads all of it, every block twice.
+// Where the BitCorn wallet is off, a payment with a note has the note's own code
+// (the start of its keccak256) as the first half, so whoever knows the words can
+// check them against the payment. The words are kept only in this browser, while it
+// isn't known whether the payment went (unclearTries.ts). Where the wallet is on, all
+// of it is random, MetaMask's too: the words stay on the node.
+//
+// And when the node's list may be believed that it doesn't have a payment that the BitCorn
+// wallet was asked for. This page doesn't search the network itself: the node reads all of it, every block twice.
 //
 // crypto.getRandomValues, because this page is plain HTTP and browsers keep
 // randomUUID and crypto.subtle for secure pages (wagmi.ts).
 
-import type { Hex } from "viem";
+import { keccak256, toBytes, type Hex } from "viem";
 import type { AskedPayment, SyncCursorResponse } from "./client";
 
-export function newTradeRef(): Hex {
-  return `0x${Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+/** `note`: the words whose code it starts with. None: all of it is random. */
+export function newTradeRef(note = ""): Hex {
+  const random = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const words = note.trim();
+  return words ? `0x${keccak256(toBytes(words)).slice(2, 34)}${random.slice(32)}` : `0x${random}`;
 }
 
 /** For a clock that is wrong by up to ten minutes: this browser's or the node's says when a payment was asked for, the network's own is what the blocks go by. */

@@ -11,12 +11,17 @@
 // "Pay again", and then it shows in full with "Change" beside it.
 //
 // The send itself is useSettle.ts; ApproveInWallet.tsx shows it.
+//
+// A payment that may have gone (unclearTries.ts) is told of here on every screen of
+// the form, held when it is sent again, and let go only by proof or by the member's
+// word (EarlierTry.tsx). While there is one, by MetaMask or by the BitCorn wallet, no
+// sentence here says that nothing was sent: only that this try sent nothing.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
-import { hasTypo, shortAddress, TYPO } from "../address";
-import { stablecoinApi, type ContractStateResponse, type SyncCursorResponse } from "../client";
-import { formatUsdcGrouped, withoutThousandsCommas } from "../contract";
+import { hasTypo, shortAddress, TYPO, typedAddress } from "../address";
+import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import { formatUsdcGrouped, parseUsdcAmount, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit } from "../feePreview";
 import { timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
@@ -24,14 +29,16 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { newTradeRef } from "../tradeRef";
+import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
+import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
 import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
 import ApproveInWallet from "./ApproveInWallet";
+import EarlierTry, { AskedOfBitcorn, nameOf } from "./EarlierTry";
 import PaymentNumbers from "./PaymentNumbers";
 import SupportText from "./SupportText";
 
@@ -39,7 +46,10 @@ import SupportText from "./SupportText";
  *  appears in its place. */
 const CHECK_SCREEN_SETTLES_MS = 500;
 
-const EARLIER_TRY = "An earlier try may have gone. Look for it in your list before you send it again.";
+/** In place of "Nothing has left your wallet yet". */
+const EARLIER_TRY = "This try has sent nothing yet. An earlier one may have gone.";
+const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
+const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before it sends.";
 
 export interface SentPayment {
   txHash: `0x${string}`;
@@ -109,22 +119,16 @@ export default function SettlementForm({
     // Attempt, not success: tells "the loop hasn't run yet" from "the loop
     // runs and is being refused" (submitGuard.ts).
     railLoopHasRun: (cursor?.last_attempt_at ?? 0) > 0,
+    bitcorn,
     onSubmitted: (txHash) => {
       if (split) onSent({ txHash, amountUnits: split.senderPays, recipientGets: split.recipientGets });
     },
   });
   const { step } = settle;
 
-  // One payment, one reference: the same for as long as it is the same payment.
-  const refFor = useRef<{ payment: string; tradeRef: `0x${string}`; /** The node has a note for it. */ noted: boolean } | null>(null);
-  function referenceFor(payment: string) {
-    if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef(), noted: false };
-    return refFor.current;
-  }
-
   // Each screen replaces the control just used: focus goes to its title.
   const rootRef = useRef<HTMLDivElement>(null);
-  const screen = settle.waiting ? "wallet" : step.kind === "idle" || step.kind === "error" ? phase : step.kind;
+  const screen = settle.waiting ? "wallet" : step.kind === "idle" || step.kind === "error" || step.kind === "held" ? phase : step.kind;
   const firstScreen = useRef(true);
   useEffect(() => {
     if (firstScreen.current) firstScreen.current = false;
@@ -142,6 +146,7 @@ export default function SettlementForm({
 
   function goTo(next: Phase) {
     setProblem(null);
+    setAnswered(null);
     settle.clear();
     if (next === "check") {
       checkShownAt.current = Date.now();
@@ -154,7 +159,7 @@ export default function SettlementForm({
     e.preventDefault();
     if (disabled || settle.waiting) return;
     if (phase === "who") {
-      if (bitcorn && isAddressLike(recipient) && hasTypo(recipient)) setProblem(TYPO);
+      if (isAddressLike(recipient) && hasTypo(recipient)) setProblem(TYPO);
       else if (isAddressLike(recipient)) goTo("amount");
       else setProblem("That isn't a full address. It starts with 0x and has 42 characters.");
       return;
@@ -166,29 +171,90 @@ export default function SettlementForm({
       return;
     }
     if (Date.now() - checkShownAt.current < CHECK_SCREEN_SETTLES_MS) return;
-    const input = { recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee };
-    if (!bitcorn || !split) return void settle.submit(input);
-    const its = referenceFor(`${recipient.toLowerCase()} ${split.senderPays}`);
-    const { tradeRef } = its;
-    // The note is kept on the node on its own; without it the payment still goes. Sent
-    // again from this form, the payment is the same one, with the note as it is now: an emptied one too. When the first try went
-    // after all, though the page heard an error, it gets the newer note: the two are the same to MetaMask and on the chain.
-    if (reference.trim() !== "" || its.noted) {
-      its.noted = true;
-      void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipient, amount_units: split.senderPays.toString(), note: reference.trim() }).catch(() => {});
-    }
-    void settle.submit({ ...input, tradeRef });
+    send();
   }
 
-  // MetaMask, asked for this payment, gave an error that doesn't say whether it went. What is said after that, "Nothing was sent" or "Nothing has
-  // left your wallet yet", is about the later try alone. Only where the BitCorn wallet is on: off, this page is as it was.
-  const [unclear, setUnclear] = useState<string | null>(null);
-  const thisPayment = `${recipient.trim().toLowerCase()} ${split?.senderPays}`;
+  /** `other`: a payment by the BitCorn wallet that the member has just said is for something else. */
+  function send(other?: string) {
+    if (other) setOthers((was) => new Set([...was, other]));
+    setAnswered(null);
+    void settle.submit({ recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee, others: other ? new Set([...others, other]) : others });
+  }
+
+  // Payments that may have gone, and what stands in the way of this one.
+  const unclear = useUnclearTries(memberPubkey);
+  const [answered, setAnswered] = useState<string | null>(null);
+  const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
+  const amountUnits = parseUsdcAmount(plainAmount);
+  const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
+  const held = step.kind === "held" && step.hold.kind !== "bitcorn_wallet" ? step.hold : null;
+  const byBitcorn = step.kind === "held" && step.hold.kind === "bitcorn_wallet" ? step.hold.on : null;
+  const earlierTry = held ? unclear.find((t) => t.id === held.on.id && !t.put_away_at) : tryToLookFor(unclear, typed);
+  const cursorReadAt = useMemo(() => Date.now(), [cursor]);
+  // Of the try the warning is about, whatever the form holds by now.
+  const sameTries = unclear.filter((t) => !t.put_away_at && t.ref === earlierTry?.ref);
+  const otherTries = earlierTry !== undefined && othersHold(unclear, earlierTry, typed);
+  // What the check found, unless the wallet has answered that try since.
+  const hold = held && held.on.ended_at === earlierTry?.ended_at
+    ? held
+    : holdOn(sameTries, registeredWalletAddress, cursor && lastLook(cursor, cursorReadAt));
+  // Held for a try whose entry has gone since: the list has it, or another tab was told.
+  const heldForNone = held !== null && !earlierTry;
+  // What was said of the payment in the form ends when the form changes.
+  const { clear } = settle;
+  const wasHeld = step.kind === "held";
   useEffect(() => {
-    if (bitcorn && step.kind === "error" && !step.notSent) setUnclear(thisPayment);
-    // Only when the answer comes, not when the member types.
+    setAnswered(null);
+    if (wasHeld) clear();
+    // Only when the member changes something, not when the answer comes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step]);
+  }, [recipient, amount, reference]);
+  /** While one may have gone, no sentence here may say that nothing was sent. */
+  const mayHaveGone = unclear.length > 0 || (bitcorn?.inDoubt.length ?? 0) > 0;
+  const say = (message: string) => (mayHaveGone ? aboutThisTry(message) : message);
+  const earlier = (
+    <>
+      {(answered !== null || heldForNone) && (
+        <div className="mark warn" role="status">
+          <i aria-hidden>⚠</i>
+          <span>
+            {heldForNone
+              ? "This try sent no USDC. Your earlier try for the same amount to the same address may be in your payments by now. Check there before you send again."
+              : answered}
+          </span>
+        </div>
+      )}
+      {byBitcorn && <AskedOfBitcorn payment={byBitcorn} onLook={onClose} onSaidAnother={() => send(byBitcorn.trade_ref)} />}
+      {earlierTry && !heldForNone && !byBitcorn && (
+        <EarlierTry
+          key={`${earlierTry.id} ${step.kind} ${answered}`}
+          tried={earlierTry}
+          hold={hold}
+          linkedWallet={registeredWalletAddress}
+          walletName={settle.walletName}
+          justRefused={held !== null}
+          justEnded={step.kind === "stopped" && step.tryId === earlierTry.id}
+          otherNote={held !== null && earlierTry.note !== reference.trim()}
+          othersHold={otherTries}
+          onSaidYes={() => {
+            saidYes(memberPubkey, earlierTry.ref);
+            settle.clear();
+            setAnswered(`Noted: the payment of ${nameOf(earlierTry)} went. If you send that payment again, you pay a second time.`);
+          }}
+          onSaidNo={() => {
+            saidNo(memberPubkey, earlierTry.ref);
+            settle.clear();
+            // For one the wallet never answered, the wait starts: the warning says from when.
+            setAnswered(earlierTry.ended_at === undefined ? null : otherTries ? SAID_NO_OTHERS : SAID_NO);
+          }}
+          onSaidAnother={() => {
+            saidAnother(memberPubkey, earlierTry.ref, reference);
+            send();
+          }}
+        />
+      )}
+    </>
+  );
 
   // A refusal goes back to the numbers, where it can be put right; one that
   // only asks for another look at them stays on the check screen.
@@ -207,7 +273,7 @@ export default function SettlementForm({
           recipient={recipient}
           numbers={numbers}
           showHint={settle.showHint}
-          earlierTry={unclear === thisPayment ? EARLIER_TRY : undefined}
+          earlierTry={mayHaveGone ? EARLIER_TRY : undefined}
           onChooseUpgrade={settle.chooseUpgrade}
           onStop={settle.stop}
         />
@@ -220,23 +286,16 @@ export default function SettlementForm({
       <div ref={rootRef} className="sc-task">
         <div className="mark warn big" role="status">
           <i aria-hidden>⚠</i>
-          <span tabIndex={-1} data-task-title>{step.message}</span>
+          <span tabIndex={-1} data-task-title>{say(step.message)}</span>
         </div>
-        {step.mayBeSent ? (
-          <>
-            <p><strong>Don't send it again</strong> until you've looked for it in your payments.</p>
-            <div className="acts">
-              <button type="button" className="btn btn-primary btn-lg" onClick={onClose}>Look at my payments</button>
-            </div>
-          </>
-        ) : (
-          <>
-            {unclear === thisPayment && <p>{EARLIER_TRY}</p>}
-            <div className="acts">
-              <button type="button" className="btn btn-primary btn-lg" onClick={() => goTo("amount")}>Back to the payment</button>
-            </div>
-          </>
-        )}
+        {step.mayBeSent && <p><strong>Don't send it again</strong> until you've looked for it in your payments. It can take a few minutes to show there.</p>}
+        {earlier}
+        <div className="acts">
+          {step.mayBeSent && <button type="button" className="btn btn-primary btn-lg" onClick={onClose}>Look at my payments</button>}
+          <button type="button" className={step.mayBeSent ? "btn btn-outline btn-lg" : "btn btn-primary btn-lg"} onClick={() => goTo(isAddressLike(recipient) ? "amount" : "who")}>
+            Back to the payment
+          </button>
+        </div>
       </div>
     );
   }
@@ -257,6 +316,7 @@ export default function SettlementForm({
             {settle.showHint && <> {walletHint(settle.walletName)}</>}
           </p>
         )}
+        {earlier}
         <div className="acts">
           <button type="button" className="btn btn-primary btn-lg" onClick={() => void settle.retrySwitch()} disabled={step.switching}>
             {step.switching ? "Switching…" : switchButtonLabel(DEFAULT_CHAIN.id)}
@@ -310,10 +370,8 @@ export default function SettlementForm({
     <div className="alert-in red" role="alert">
       <i aria-hidden>✕</i>
       <div>
-        {refused.notSent && <strong>{unclear === thisPayment ? "This try wasn't sent" : "Not sent"}</strong>}
-        <SupportText message={refused.message} />
-        {!refused.notSent && <> Look for this payment in your list before you send it again.</>}
-        {refused.notSent && unclear === thisPayment && <> {EARLIER_TRY}</>}
+        <strong>{mayHaveGone ? "This try wasn't sent" : "Not sent"}</strong>
+        <SupportText message={say(refused.message)} />
       </div>
     </div>
   );
@@ -337,6 +395,7 @@ export default function SettlementForm({
         </button>
       </div>
       {alert}
+      {earlier}
       {off && <div className="mark warn" role="status"><i aria-hidden>⚠</i><span>{off}</span></div>}
 
       {phase === "who" && (
@@ -353,7 +412,7 @@ export default function SettlementForm({
               placeholder="Paste their address. It starts with 0x"
               value={recipient}
               // The page shows addresses in groups; one copied from it has gaps.
-              onChange={(e) => { setRecipient(e.target.value.replace(/\s+/g, "")); setProblem(null); }}
+              onChange={(e) => { setRecipient(typedAddress(e.target.value)); setProblem(null); }}
               onKeyDown={(e) => {
                 if (e.key !== "Enter") return;
                 e.preventDefault();

@@ -29,6 +29,7 @@ import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
 import type { Move } from "../moves";
 import { byPlace } from "../payments";
+import type { UnclearTry } from "../unclearTries";
 import type { Search } from "../tradeRef";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { dayAndTime, dayOf } from "../useBlockTimes";
@@ -50,6 +51,7 @@ export default function PaymentsList({
   names = null,
   timeOf,
   onAskMove,
+  maybeGone,
 }: {
   payments: Payments;
   /** How far the node has read; null when it isn't known. */
@@ -72,6 +74,8 @@ export default function PaymentsList({
   timeOf?: (block: number) => number | undefined;
   /** Ask the BitCorn wallet what became of money moved out or brought in. */
   onAskMove?: (move: Move) => void;
+  /** One that MetaMask was asked for and that may have gone (unclearTries.ts). Without this line the list would pass over it. */
+  maybeGone?: UnclearTry;
 }) {
   const { view, rows, pending } = payments;
   const maybe = bitcorn?.maybe ?? [];
@@ -89,6 +93,7 @@ export default function PaymentsList({
   // A list with nothing in it is only empty once the node has read all of the past. Until then nobody knows (StaleBanner.tsx).
   const pastIsRead = cursor !== null && cursor.staleness_label !== "never_synced";
   const empty = rows.length + pending.length + maybe.length + movesInDoubt.length + moved.length === 0;
+  const triedUnits = maybeGone && BigInt(maybeGone.units);
 
   const pendingRow = (entry: PendingEntry) => (
     <PendingRow
@@ -103,7 +108,7 @@ export default function PaymentsList({
   );
   const settledRow = (row: SettlementRow) => {
     const key = `${row.tx_hash}-${row.log_index}`;
-    return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} randomRefs={bitcorn !== null} names={names} at={timeOf?.(row.block_number)} />;
+    return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} names={names} at={timeOf?.(row.block_number)} />;
   };
   /** By their place on the network, the newest first (payments.ts). */
   const inOrder = (): ReactNode[] => byPlace([
@@ -121,6 +126,16 @@ export default function PaymentsList({
           <span>
             {view.kind === "error" ? "Couldn't load your payments." : "Couldn't refresh your payments. These are from the last time it worked."}{" "}
             <button type="button" className="txt" onClick={payments.refresh}>Try again</button>
+          </span>
+        </div>
+      )}
+      {maybeGone && triedUnits !== undefined && (
+        <div className="mark warn" role="status" data-maybe-gone>
+          <i aria-hidden>⚠</i>
+          <span>
+            {names
+              ? <>You tried to send {dollars(triedUnits)} to <Who address={maybeGone.recipient} names={names} /> with MetaMask, and it may have gone. It won't show here. Look in MetaMask before you pay it again.</>
+              : <>A try to send {formatUsdcGrouped(triedUnits)} USDC to <Who address={maybeGone.recipient} names={null} /> may have gone. If it did, it should show here after a few minutes.</>}
           </span>
         </div>
       )}
@@ -147,7 +162,7 @@ export default function PaymentsList({
           {noOlder && <span className="hint" role="alert">Your node didn't answer. Try again.</span>}
         </div>
       )}
-      {view.kind === "loaded" && empty && pastIsRead && !failedRead && <p className="hint">No payments yet.</p>}
+      {view.kind === "loaded" && empty && !maybeGone && pastIsRead && !failedRead && <p className="hint">No payments yet. A new one can take a few minutes to show.</p>}
       <p className="quiet">
         {names
           ? "Money you buy, or that somebody sends straight to your address, only shows in your balance. So does money you moved in another browser."
@@ -304,7 +319,7 @@ function PendingRow({
           <Who address={entry.recipient_address} names={names} />
         </div>
         <div className={paid ? "s" : "s wait"}>
-          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : paid ? dayOf(entry.submitted_at) : "On its way"}</span>
+          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : paid ? dayOf(entry.submitted_at) : names ? "Sent with MetaMask" : "On its way"}</span>
           <DetailsButton open={open} onToggle={onToggle} of={names ? `the ${dollars(units)} to ${whoIn(entry.recipient_address, names)}` : undefined} />
           {(failed || open) && !entry.onNode && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
         </div>
@@ -336,7 +351,6 @@ function SettledRow({
   open,
   onToggle,
   onPayAgain,
-  randomRefs,
   names,
   at,
 }: {
@@ -344,8 +358,6 @@ function SettledRow({
   open: boolean;
   onToggle: () => void;
   onPayAgain?: (address: string, name: string | null) => void;
-  /** Payments have a reference of their own here; before, it was made from the note. */
-  randomRefs: boolean;
   names: Names | null;
   /** When its block was made. undefined: not known, or not shown on this page. */
   at?: number;
@@ -389,7 +401,7 @@ function SettledRow({
           <Detail label={sent ? "They received" : "You received"}>{money(exact.net, netUnits(row))}</Detail>
           {names && <Detail label="Name"><NameIt address={other} names={names} received={!sent} /></Detail>}
           {row.note && <Detail label="Your note">{row.note}</Detail>}
-          <Detail label={randomRefs ? "Reference" : "Note's code"}><span className="ident">{row.trade_ref}</span></Detail>
+          <Detail label="Reference"><span className="ident">{row.trade_ref}</span></Detail>
           <Detail label="Transaction">
             <ScanLink href={basescanTxUrl(DEFAULT_CHAIN.id, row.tx_hash)}>{row.tx_hash}</ScanLink>
           </Detail>

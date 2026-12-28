@@ -15,6 +15,8 @@ import { askAgain, moveAgain } from "../useBitcornWallet";
 import { useBlockTimes } from "../useBlockTimes";
 import { useMoney, type Went } from "../useMoney";
 import { useNames } from "../useNames";
+import { tryToLookFor } from "../unclearTries";
+import { useUnclearTries } from "../useUnclearTries";
 import type { Payments } from "../usePayments";
 import { isMove, type Trip } from "../walletTrips";
 import BitcornWalletStep from "./BitcornWalletStep";
@@ -34,6 +36,8 @@ const OLD_S = 180;
 const NEWEST = 20;
 /** The member has just taken their wallet off this page. Kept, so that they still find it after a while. */
 const UNLINKED = "bitcorn:stablecoin:unlinked";
+/** One that MetaMask may have sent is told of for a day, and after that only to whoever pays the same address again. */
+const A_DAY = 86_400_000;
 /** MetaMask isn't in a phone's browser. Before anyone taps for nothing. */
 const noMetaMaskHere = () => matchMedia("(hover: none) and (pointer: coarse)").matches && !(window as { ethereum?: unknown }).ethereum;
 
@@ -67,7 +71,8 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   // what this browser moved, and the one the wallet has just told of. So the figure never says other than the list under it.
   const went: Went[] = [
     ...(address === null ? [] : payments.rows.slice(0, NEWEST)).map((r) => ({ key: `${r.tx_hash}-${r.log_index}`, txHash: null, units: BigInt(r.amount_units_raw), into: r.direction === "received", block: r.block_number, onNode: true })),
-    ...payments.pending.filter((p) => p.status === "submitted").map((p) => ({ key: p.tx_hash, txHash: p.tx_hash, units: BigInt(p.amount_units_raw), into: false })),
+    // Only this wallet's: the node keeps those. One without its mark is MetaMask's, from before this wallet was linked, and that money was never here.
+    ...payments.pending.filter((p) => p.status === "submitted" && p.onNode).map((p) => ({ key: p.tx_hash, txHash: p.tx_hash, units: BigInt(p.amount_units_raw), into: false })),
     ...bitcorn.moves.filter((m) => m.state === "sent" && m.wallet === address).map((m) => ({ key: m.id, txHash: m.txHash ?? null, units: m.units === null ? null : BigInt(m.units), into: m.kind === "collect", heard: m.sentAt ?? m.at, block: m.block ?? null })),
   ];
   const told = trip?.state === "sent" && trip.ask.type === "pay" && trip.txHash ? trip : null;
@@ -112,17 +117,20 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   // of the member's: any device on the farm's network can have put it there since.
   const askPayment = (p: AskedPayment) => { const name = bitcorn.pickedAs(p.trade_ref); bitcorn.start({ ...askAgain(p), ...(name ? { name } : {}) }); };
   const askMove = (m: Move) => { bitcorn.start(moveAgain(m)); };
+  // What MetaMask was asked for before this wallet was linked, and that may have gone. This wallet can't tell what became of it.
+  const tries = useUnclearTries(memberPubkey);
   const inTrip = trip && (isMove(trip.ask) ? trip.ask.id : trip.ask.type === "pay" ? trip.ask.tradeRef : null);
   const doubts: Doubt[] = [
     ...bitcorn.inDoubt.map((p) => ({ at: p.asked_at, key: p.trade_ref as string, address: p.recipient_address as string | null, units: p.amount_units_raw as string | null, what: `${dollars(BigInt(p.amount_units_raw))} to ${bitcorn.pickedAs(p.trade_ref) ?? names.of(p.recipient_address) ?? "the same address"}`, check: bitcorn.askedHere(p.trade_ref) && !bitcorn.forgotten(p.trade_ref) ? () => askPayment(p) : undefined })),
     ...bitcorn.movesInDoubt.map((m) => ({ at: m.at, key: m.id, address: m.to, units: m.units, what: m.to ? `${dollars(BigInt(m.units ?? "0"))} to ${m.name ?? names.of(m.to) ?? "that address"}` : "money from MetaMask", check: m.forgotten ? undefined : () => askMove(m) })),
+    ...tries.filter((t) => !t.put_away_at && (Date.now() - t.asked_at < A_DAY || (trip?.ask.type === "pay" && t.recipient === trip.ask.recipient.toLowerCase()))).map((t) => ({ at: t.asked_at, key: t.id, address: t.recipient, units: t.units, what: `${dollars(BigInt(t.units))} to ${names.of(t.recipient) ?? "the same address"} with MetaMask`, metaMask: true as const })),
   ].filter((d) => d.key !== inTrip).sort((a, b) => b.at - a.at);
   const empty = units === 0n;
   const list = (address !== null || bitcorn.maybe.length + bitcorn.movesInDoubt.length > 0) && (
     <PaymentsList
       payments={payments} cursor={cursor} feeBps={contractState?.current_fee_bps ?? null} offline={offline} names={names}
       onPayAgain={canPay && address !== null && !offline ? (to, name) => go({ kind: "pay", to: { address: to, name: names.loaded ? name : undefined } }) : undefined}
-      bitcorn={bitcorn} onAskWallet={offline ? undefined : askPayment} onAskMove={offline ? undefined : askMove} linkedAddress={address} timeOf={timeOf}
+      bitcorn={bitcorn} onAskWallet={offline ? undefined : askPayment} onAskMove={offline ? undefined : askMove} linkedAddress={address} timeOf={timeOf} maybeGone={tryToLookFor(tries, null)}
     />
   );
 

@@ -24,6 +24,7 @@ import {
   type PendingEntry,
 } from "./pendingStore";
 import { USDC_ADDRESS_BY_CHAIN } from "./contract";
+import { forgetListed, refsIn } from "./unclearTries";
 import { classifyRevertOnChain } from "./revertClassifier";
 import { DEFAULT_CHAIN } from "./wagmi";
 
@@ -105,6 +106,8 @@ export function usePayments({
     if (!enabled) return;
     try {
       const resp = await stablecoinApi.getSettlements({ limit: 50 });
+      // A payment that may have gone is in the list, whichever wallet's list it is: it did.
+      forgetListed(memberPubkey, refsIn(resp.settlements));
       if (walletRef.current !== walletAddress) return;
       // What new payments push off the newest page stays, once there are older ones under it.
       const was = newestPage.current;

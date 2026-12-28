@@ -12,17 +12,19 @@
 // wallet does, with useBitcornSettle.ts and WalletTripPanel.tsx.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { keccak256, toBytes, type Hex } from "viem";
+import type { Hex } from "viem";
 import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import type { SubscriptionStatus } from "../api/client";
-import { stablecoinApi } from "./client";
+import { stablecoinApi, type AskedPayment } from "./client";
 import { ERC20_ABI, SETTLEMENT_ROUTER_ABI, USDC_ADDRESS_BY_CHAIN, formatUsdc } from "./contract";
 import { isMetaMask } from "./metaMask";
 import { addPendingEntry } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
 import { createSettleRunner, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
 import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
+import { heldByBitcorn, type BitcornHold } from "./twoWallets";
+import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
 import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { ensureWalletOnChain, isChainMismatchError, readWalletChainId } from "./walletChain";
@@ -33,13 +35,13 @@ import {
   isWalletWaitAbandoned,
   plainWalletError,
   waitForWallet,
-  walletErrorKind,
 } from "./walletPrompt";
 
 export type SettleStep =
   | { kind: "idle" }
-  /** Reading balances, limits and the wallet's network. */
-  | { kind: "checking" }
+  /** Reading balances, limits and the wallet's network, or `earlier`: whether an earlier try
+   *  for this payment went. */
+  | { kind: "checking"; earlier?: boolean }
   /** The wallet's network-switch prompt is open. */
   | { kind: "switching" }
   /** The wallet will ask to upgrade the account: explained here first. */
@@ -49,10 +51,13 @@ export type SettleStep =
   | { kind: "approving"; txHash?: Hex }
   /** `second`: an approval was confirmed just before. */
   | { kind: "settling"; txHash?: Hex; second: boolean }
-  /** `notSent`: certain that no USDC left the wallet. */
+  /** `notSent`: certain that this try sent no USDC. */
   | { kind: "error"; message: string; notSent: boolean; fix?: RefusalFix }
-  /** The page stopped waiting on the wallet (Cancel or the time limit). */
-  | { kind: "stopped"; message: string; mayBeSent: boolean }
+  /** The page stopped waiting on the wallet ("Stop waiting" or the time limit), or the
+   *  wallet's error doesn't say whether the payment went: that of `tryId`. */
+  | { kind: "stopped"; message: string; mayBeSent: boolean; tryId?: string }
+  /** The wallet wasn't asked: an earlier try for this payment may have gone. */
+  | { kind: "held"; hold: Hold | BitcornHold }
   /** The wallet is on another network: stopped before any write. `reason`
    *  says why a switch did not happen, when the wallet said. */
   | { kind: "wrong_chain"; walletChainId: number | undefined; switching: boolean; reason?: string };
@@ -63,8 +68,10 @@ export interface SettleInput {
   reference: string;
   /** Whether the check screen showed the wallet's own fee. */
   walletFeeShown: boolean;
-  /** This payment's own reference, on a node that offers the BitCorn wallet (tradeRef.ts). Without one it is made from the note, as before. */
+  /** This payment's own reference, for the BitCorn wallet (useBitcornSettle.ts). MetaMask's comes from its record of earlier tries (unclearTries.ts). */
   tradeRef?: Hex;
+  /** MetaMask's: the references of BitCorn wallet payments that the member has said are for something else (twoWallets.ts). */
+  others?: ReadonlySet<string>;
 }
 
 export interface SenderOptions {
@@ -78,8 +85,9 @@ export interface SenderOptions {
   /** See submitGuard.ts's field doc. */
   railLoopHasRun: boolean;
   onSubmitted: (txHash: Hex) => void;
-  /** Only for the BitCorn wallet (useBitcornSettle.ts): the wallet, and what to do once it has been asked. */
+  /** null on a node that doesn't offer the BitCorn wallet. That wallet's own way is useBitcornSettle.ts; for MetaMask's it is what was asked of the other one, and where the note goes. */
   bitcorn?: BitcornWallet | null;
+  /** Only for the BitCorn wallet: what to do once it has been asked. */
   onAsked?: () => void;
   /** The member's own name for the address, which that wallet shows too. */
   recipientName?: string | null;
@@ -105,20 +113,12 @@ export interface Sender {
   atCheckScreen: (input: { recipient: string; amount: string }) => void;
 }
 
-const ZERO_BYTES32 = "0x0000000000000000000000000000000000000000000000000000000000000000" as const;
+/** How long a payment waits for the wallet's count, which only a later try needs. */
+const COUNT_LIMIT_MS = 3_000;
 
-/**
- * Compute the bytes32 trade reference for the settle() call.
- *
- * Spec §8.4 #3 prescribes: free-text input → keccak256 → bytes32. Empty
- * input maps to the zero bytes32 (the contract accepts this as a sentinel
- * "no reference").
- */
-function computeTradeRef(input: string): Hex {
-  const trimmed = input.trim();
-  if (!trimmed) return ZERO_BYTES32;
-  return keccak256(toBytes(trimmed));
-}
+/** Leaving the page stopped a payment: said when the form is opened again. */
+let stoppedByLeaving = false;
+const STOPPED_BY_LEAVING = "Your last payment stopped when you left this page. No USDC was sent.";
 
 export function useSettle({
   memberPubkey,
@@ -128,6 +128,7 @@ export function useSettle({
   isPaused,
   railLoopHasRun,
   onSubmitted,
+  bitcorn = null,
 }: SenderOptions): Sender {
   const { address: walletAddress, connector } = useAccount();
   const walletName = connector?.name ?? "MetaMask";
@@ -145,7 +146,9 @@ export function useSettle({
   // useChainId()'s: a wallet can sit on another chain than wagmi reports.
   const usdcAddress = USDC_ADDRESS_BY_CHAIN[DEFAULT_CHAIN.id];
 
-  const [step, setStep] = useState<SettleStep>({ kind: "idle" });
+  const [step, setStep] = useState<SettleStep>(() =>
+    stoppedByLeaving ? { kind: "stopped", message: STOPPED_BY_LEAVING, mayBeSent: false } : { kind: "idle" },
+  );
   // One send at a time, claimed synchronously (settleFlow.ts rule 0).
   const runnerRef = useRef(createSettleRunner());
   // Answers the upgrade notice (settleFlow.ts chooseUpgrade).
@@ -153,6 +156,26 @@ export function useSettle({
   // The "Switch to Base" button's own wait, so Stop waiting can abandon it.
   const retrySwitchRef = useRef<AbortController | null>(null);
   const lastInputRef = useRef<SettleInput | null>(null);
+  const bitcornRef = useRef(bitcorn);
+  bitcornRef.current = bitcorn;
+  /** Stop the run, or the wait for the network. False when there was neither. */
+  const stopRun = useCallback(() => {
+    if (runnerRef.current.isBusy()) runnerRef.current.cancel();
+    else if (retrySwitchRef.current) retrySwitchRef.current.abort();
+    else return false;
+    return true;
+  }, []);
+  // Leaving the page ends a run that hasn't asked for its payment yet. One that
+  // has may have gone from then on, and the wallet's answer is still recorded.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = stoppedByLeaving = false;
+    return () => {
+      leftRef.current = true;
+      stopRun();
+      stoppedWaiting();
+    };
+  }, [stopRun]);
 
   // Whether the linked wallet holds no ETH, so the form can show the wallet's
   // own fee before the member sends. `null`: not known. Only what the page
@@ -233,7 +256,13 @@ export function useSettle({
       // function. The guard's hasPublicClient check already proved it non-null,
       // which is why this is an assertion rather than another branch.
       const client = publicClient!;
-      const tradeRef = input.tradeRef ?? computeTradeRef(input.reference);
+      const payment = { recipient: recipientAddress, amountUnits, note: input.reference };
+      // Where the BitCorn wallet is on, the words stay on the node and nothing made from them goes with the payment.
+      const tradeRef = refFor(memberPubkey, payment, bitcornRef.current ? "" : undefined);
+      const keptTries = triesOf(memberPubkey, payment);
+      let tryId = "";
+      let count: number | undefined;
+      let approval: Hex | undefined;
       const batch = buildSettleBatch(DEFAULT_CHAIN.id, {
         wallet,
         usdc,
@@ -244,9 +273,6 @@ export function useSettle({
       });
 
       let approvedFirst = false;
-      // Whether the wallet has been asked for the payment itself. Before that,
-      // whatever went wrong, no USDC can have left it.
-      let paymentAsked = false;
 
       try {
         // Every write names the account (`account: wallet`): if the wallet's
@@ -278,6 +304,48 @@ export function useSettle({
                 sender_address: wallet,
                 amount_units: amountUnits.toString(),
               }),
+            checkEarlier: async (last) => {
+              // Read before the wallet is asked, and kept with the try (unclearTries.ts sentNothing).
+              // Without it only the member can say later whether that try went.
+              const counted = last
+                ? waitForWallet(client.getTransactionCount({ address: wallet }), { timeoutMs: COUNT_LIMIT_MS }).catch(
+                    () => undefined,
+                  )
+                : undefined;
+              const earlier = await checkEarlier(
+                memberPubkey,
+                payment,
+                wallet,
+                keptTries,
+                {
+                  cursor: () => stablecoinApi.getSyncCursor(),
+                  block: async (n) => {
+                    const b = await client.getBlock(n === undefined ? {} : { blockNumber: BigInt(n) });
+                    return { number: Number(b.number), time: Number(b.timestamp) * 1000 };
+                  },
+                  payer: async (n) => {
+                    const at = { address: wallet, blockNumber: BigInt(n) };
+                    const [sent, code] = await Promise.all([client.getTransactionCount(at), client.getCode(at)]);
+                    return { count: sent, hasCode: code !== undefined };
+                  },
+                  numberOf: async (hash) => {
+                    const tx = await client.getTransaction({ hash }).catch((err) => {
+                      if ((err as { name?: string }).name === "TransactionNotFoundError") return null;
+                      throw err;
+                    });
+                    const own = tx !== null && tx.blockNumber !== null && tx.from.toLowerCase() === wallet.toLowerCase();
+                    return own ? tx.nonce : null;
+                  },
+                  page: (beforeBlock) => stablecoinApi.getSettlements({ limit: 200, beforeBlock }),
+                },
+                () => setStep({ kind: "checking", earlier: true }),
+              );
+              count = await counted;
+              if (earlier !== null || !bitcornRef.current) return earlier;
+              // Nor by the other wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look.
+              const asked: readonly AskedPayment[] = await stablecoinApi.getAskedPayments().then((r) => r.payments, () => bitcornRef.current?.inDoubt ?? []);
+              return heldByBitcorn(asked, payment, input.others ?? new Set());
+            },
             readUsdcBalance: async () =>
               (await client.readContract({
                 address: usdc,
@@ -326,10 +394,7 @@ export function useSettle({
               new Promise((resolve) => {
                 upgradeChoiceRef.current = resolve;
               }),
-            sendBatch: async () => {
-              paymentAsked = true;
-              return (await sendCallsAsync(batch)).id;
-            },
+            sendBatch: async () => (await sendCallsAsync(batch)).id,
             waitForBatch: async (id) =>
               readBatchResult(
                 // No time limit: Cancel stops the page's wait, and the result
@@ -342,15 +407,18 @@ export function useSettle({
                 }),
                 router,
               ),
-            approve: (units) =>
-              writeContractAsync({
+            approve: async (units) => {
+              approval = await writeContractAsync({
                 chainId: DEFAULT_CHAIN.id,
                 account: wallet,
                 address: usdc,
                 abi: ERC20_ABI,
                 functionName: "approve",
                 args: [router, units],
-              }),
+              });
+              ownSent(memberPubkey, wallet, approval);
+              return approval;
+            },
             waitForReceipt: async (hash): Promise<ReceiptOutcome> => {
               // viem resolves (does not reject) when the wallet replaced the
               // tx, with the replacement's receipt: a cancel's receipt is a
@@ -372,9 +440,8 @@ export function useSettle({
                 args: [recipientAddress, amountUnits, tradeRef],
                 account: wallet,
               }),
-            settle: (gas) => {
-              paymentAsked = true;
-              return writeContractAsync({
+            settle: (gas) =>
+              writeContractAsync({
                 chainId: DEFAULT_CHAIN.id,
                 account: wallet,
                 gas,
@@ -382,14 +449,13 @@ export function useSettle({
                 abi: SETTLEMENT_ROUTER_ABI,
                 functionName: "settle",
                 args: [recipientAddress, amountUnits, tradeRef],
-              });
-            },
+              }),
             // Write Pending entry — the sync loop will resolve it within ~60s
             // when the Settled event lands. Per spec amendment §4 the entry's
             // rpc_url is null here (we don't have direct access to the
             // wallet's RPC endpoint; reverted-tx detection uses wagmi's
             // publicClient, pinned to the settlement chain).
-            onSettleSent: (settleHash) =>
+            onSettleSent: (settleHash) => {
               addPendingEntry(memberPubkey, {
                 tx_hash: settleHash,
                 submitted_at: Date.now(),
@@ -398,10 +464,23 @@ export function useSettle({
                 amount_units_raw: amountUnits.toString(),
                 rpc_url: null,
                 status: "submitted",
-              }),
+              });
+              ownSent(memberPubkey, wallet, settleHash, tradeRef);
+            },
+            onPaymentAsked: () => {
+              tryId = tryAsked(memberPubkey, tradeRef, payment, wallet, count, approval);
+              // The note is kept on the node on its own; without it the payment still goes.
+              const note = input.reference.trim();
+              if (bitcornRef.current && note !== "") {
+                void stablecoinApi.keepNote({ trade_ref: tradeRef, recipient_address: recipientAddress, amount_units: amountUnits.toString(), note }).catch(() => {});
+              }
+            },
+            onPaymentEnd: (end) => tryEnded(memberPubkey, tryId, end),
             onProgress: (progress) => {
               if (progress.kind === "approving") approvedFirst = true;
               setStep(progress.kind === "settling" ? { ...progress, second: approvedFirst } : progress);
+              // Confirmed in the wallet: the list must not say that there is nothing.
+              if (progress.kind === "paying" && progress.sent) stoppedWaiting();
             },
           },
         );
@@ -421,7 +500,11 @@ export function useSettle({
             setStep({ kind: "error", message: outcome.message, notSent: true, fix: outcome.fix });
             return;
           case "abandoned":
-            setStep({ kind: "stopped", message: outcome.message, mayBeSent: outcome.mayBeSent });
+            if (leftRef.current && !outcome.mayBeSent) stoppedByLeaving = true;
+            setStep({ kind: "stopped", message: outcome.message, mayBeSent: outcome.mayBeSent, tryId });
+            return;
+          case "held":
+            setStep({ kind: "held", hold: outcome.hold });
             return;
           case "submitted":
             setStep({ kind: "idle" });
@@ -442,18 +525,19 @@ export function useSettle({
           });
           return;
         }
+        // Everything thrown here ended before the payment, or with the wallet's
+        // own no (settleFlow.ts rule 6).
         const e = err as { shortMessage?: string; message?: string };
         const detail = e.shortMessage ?? e.message;
         setStep({
           kind: "error",
           message:
             plainWalletError(err, walletName) ??
-            (paymentAsked
-              ? (detail ?? "The payment failed.")
-              : `Something went wrong before the payment. Try again in a minute.${detail ? ` (${detail})` : ""}`),
-          // Once asked, only the member's own "no" proves that nothing went out.
-          notSent: !paymentAsked || walletErrorKind(err) === "rejected",
+            `Something went wrong before the payment. Try again in a minute.${detail ? ` (${detail})` : ""}`,
+          notSent: true,
         });
+      } finally {
+        stoppedWaiting();
       }
     },
     [config, connector, guard, memberPubkey, onSubmitted, publicClient, sendCallsAsync, switchChainAsync, walletName, writeContractAsync],
@@ -490,6 +574,7 @@ export function useSettle({
       setStep({ kind: "idle" });
       switched = true;
     } catch (err) {
+      if (leftRef.current) stoppedByLeaving = true;
       setStep({
         kind: "wrong_chain",
         walletChainId: step.walletChainId,
@@ -506,10 +591,8 @@ export function useSettle({
 
   // While the page waits on the wallet, it stops waiting; otherwise back to the form.
   const stop = useCallback(() => {
-    if (runnerRef.current.isBusy()) runnerRef.current.cancel();
-    else if (retrySwitchRef.current) retrySwitchRef.current.abort();
-    else setStep({ kind: "idle" });
-  }, []);
+    if (!stopRun()) setStep({ kind: "idle" });
+  }, [stopRun]);
 
   return {
     step,

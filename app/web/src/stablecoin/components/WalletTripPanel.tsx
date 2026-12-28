@@ -14,6 +14,7 @@ import { getAddress } from "viem";
 import { basescanTxUrl, dollars } from "../contract";
 import { anew, type BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
+import { sameBill } from "../twoWallets";
 import { isLive, type Ask, type Trip } from "../walletTrips";
 import { DEFAULT_CHAIN } from "../wagmi";
 import AddressInFours from "./AddressInFours";
@@ -33,6 +34,8 @@ export interface Doubt {
   units: string | null;
   /** Ask the wallet about this very one. Absent when it can't be asked from here. */
   check?: () => void;
+  /** MetaMask was asked for it: this wallet can't tell, and the amount can differ for the same bill (twoWallets.ts). */
+  metaMask?: true;
 }
 
 export default function WalletTripPanel({ wallet, trip, linkedAddress, names, doubts = [] }: {
@@ -49,7 +52,9 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
   const said = words(trip, name, doubts.length > 0);
   const over = state === "cancelled" || state === "closed" || state === "failed";
   const to = isMoney(ask) ? ask.recipient.toLowerCase() : null;
-  const alike = doubts.find((d) => isMoney(ask) ? d.address === to && d.units === ask.amount : ask.type === "collect" && d.address === null);
+  const alike = doubts.find((d) => isMoney(ask)
+    ? d.address === to && (d.units === ask.amount || (d.metaMask && ask.type === "pay" && sameBill({ recipient: d.address!, units: BigInt(d.units!) }, { recipient: ask.recipient, units: BigInt(ask.amount) })))
+    : ask.type === "collect" && d.address === null);
   const doubt = over && (isMoney(ask) || ask.type === "collect") ? alike ?? doubts.find((d) => d.address === to) ?? doubts[0] : undefined;
   return (
     <section className="panel ops">
@@ -64,7 +69,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
             <i aria-hidden>⚠</i>
             <div>
               <strong>We still can't tell if {doubt.address === null ? "the money you brought over before arrived" : `your earlier ${doubt.what} went`}.</strong>
-              {doubt.address === null ? "It may be there already, so check before you start again." : "It may have gone, so don't send it again yet."}
+              {doubt.address === null ? "It may be there already, so check before you start again." : `It may have gone, so don't send it again yet.${doubt.metaMask ? " Look in MetaMask." : ""}`}
               {doubt.check && <div className="acts"><button type="button" className="btn btn-primary btn-lg" onClick={doubt.check}>Check in my wallet</button></div>}
             </div>
           </div>

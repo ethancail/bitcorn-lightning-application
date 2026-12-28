@@ -171,6 +171,7 @@ export const T = {
   /** On the wallet's own page, where nothing brings the answer by itself. */
   checkAgain: "Check again",
   noCapitals: "This address came without capital letters, so we can't spot a wrong letter in it. Have it read out to you before you send.",
+  allCapitals: "This address came all in capital letters, so we can't spot a wrong letter in it. Have it read out to you before you send.",
 
   // On its own, with no node page
   homeTitle: "Your BitCorn wallet", homeIntro: "Open your wallet to see your money or move it out. To make a new wallet, start from your BitCorn node.",

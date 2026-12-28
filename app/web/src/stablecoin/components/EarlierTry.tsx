@@ -1,0 +1,244 @@
+// The warning about a payment that may have gone: what it was, from when it can be
+// sent again, and the member's way to say whether it went. That way isn't offered
+// while the wait has a time, and each answer comes after a question, with what a
+// "no" does, so that a careless tap ends nothing.
+//
+// EarlierTry is about one MetaMask was asked for (unclearTries.ts), on MetaMask's form
+// and on the BitCorn wallet's. AskedOfBitcorn is about one the BitCorn wallet was asked
+// for, on MetaMask's form (twoWallets.ts): that one is settled in the list of payments.
+
+import { useState, type ReactNode } from "react";
+import { shortAddress, withCapitals } from "../address";
+import type { AskedPayment } from "../client";
+import { dollars, formatUsdcGrouped } from "../contract";
+import { canSayNo, isLive, noCountsFrom, type Hold, type UnclearTry } from "../unclearTries";
+
+/** On the BitCorn wallet's page amounts are in dollars, and its payments aren't MetaMask's. */
+export type On = "metamask" | "bitcorn";
+
+function clock(at: number): string {
+  return new Date(Math.ceil(at / 60_000) * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** Which payment it was: with two invoices of the same amount, only this tells them apart. */
+export function nameOf(t: UnclearTry, on: On = "metamask"): string {
+  const units = BigInt(t.units);
+  return (
+    `${on === "bitcorn" ? dollars(units) : `${formatUsdcGrouped(units)} USDC`} to ${shortAddress(on === "bitcorn" ? withCapitals(t.recipient) : t.recipient)} ` +
+    `(${new Date(t.asked_at).toLocaleString()}, ${t.note ? `note “${t.note}”` : "no note"})`
+  );
+}
+
+const OTHERS_CHECKED = "this page checks your other earlier tries before it sends.";
+const FEW_MINUTES = "It can take a few minutes to show in your payments. ";
+
+/** What the page does with that payment now. `mayAnswer`: the member can say whether it went.
+ *  `asked`: the question about that is open, and says where to look. */
+function nextStep(
+  tried: UnclearTry,
+  hold: Hold | null,
+  walletName: string,
+  linkedWallet: string,
+  mayAnswer: boolean,
+  asked: boolean,
+  on: On,
+): string {
+  const orLook = mayAnswer && !asked ? ` If you can't wait, look in ${walletName}.` : "";
+  switch (hold?.kind) {
+    case "wait":
+      return `If it isn't there by ${clock(hold.until)}, you can try again here. This page checks first whether it went.`;
+    case "node_behind":
+      return `Your node is behind, so it takes longer now. You can try again here once the node has caught up.${orLook}`;
+    case "unread":
+      return `This page can't check right now whether it went. You can try again in a minute.${orLook}`;
+    case "ask":
+      return `This page can't tell whether it went.${asked ? "" : ` Look in ${walletName} before you send it again.`}`;
+    case "other_wallet": {
+      // Paid to the wallet that is linked now, it does show there, as received.
+      const shows = tried.recipient === linkedWallet.toLowerCase();
+      const there = on === "bitcorn" ? "MetaMask" : "that wallet";
+      return (
+        (on === "bitcorn"
+          ? `It was from MetaMask${tried.from ? ` (${shortAddress(withCapitals(tried.from))})` : ""}`
+          : `It was from wallet ${shortAddress(tried.from!)}, which isn't linked now`) +
+        (shows ? ". " : ", so it won't show in your payments here. ") +
+        // Not ended: this page's own request, still open there.
+        (asked
+          ? ""
+          : mayAnswer || tried.ended_at === undefined
+          ? `Look in ${there} before you ${on === "bitcorn" ? "pay" : "send"} it again.`
+          : `Look in ${there}. From ${clock(noCountsFrom(tried))} you can say here whether it went.`)
+      );
+    }
+    default:
+      return "Check there before you send it again.";
+  }
+}
+
+export default function EarlierTry({
+  tried,
+  hold: found,
+  linkedWallet,
+  walletName,
+  justRefused,
+  justEnded,
+  otherNote,
+  othersHold,
+  on = "metamask",
+  onSaidYes,
+  onSaidNo,
+  onSaidAnother,
+}: {
+  tried: UnclearTry;
+  /** Why this payment isn't sent again yet. */
+  hold: Hold | null;
+  linkedWallet: string;
+  walletName: string;
+  /** The member pressed Send, and the wallet wasn't asked. */
+  justRefused: boolean;
+  /** The message above is about this very try and says where to look. */
+  justEnded: boolean;
+  /** The form has another note than that try had. */
+  otherNote: boolean;
+  /** Another try may hold this payment too: no answer about this one sends it at once. */
+  othersHold: boolean;
+  on?: On;
+  onSaidYes: () => void;
+  onSaidNo: () => void;
+  onSaidAnother: () => void;
+}) {
+  const live = isLive(tried);
+  const elsewhere = found?.kind === "other_wallet";
+  const hold = live && !elsewhere ? null : found;
+  // Without a hold a Send checks by itself, which is better than the member's word.
+  const mayAnswer = hold !== null && hold.kind !== "wait" && canSayNo(tried);
+  const [asking, setAsking] = useState<"went" | "another" | null>(
+    justRefused && !otherNote && mayAnswer && (elsewhere || hold.kind === "ask") ? "went" : null,
+  );
+  if (justEnded && (live || !hold)) return null;
+  // On the BitCorn wallet's page the wallet opens only by a tap on Pay, so no answer sends anything by itself.
+  const bitcorn = on === "bitcorn";
+  const where = elsewhere && !bitcorn ? `wallet ${shortAddress(tried.from!)}` : walletName;
+  const mayStillShow = hold === null || hold.kind === "wait";
+  return (
+    <Warning about={tried.id}>
+      {justRefused && "This try sent no USDC. "}
+      {(!justEnded || asking) &&
+        `An earlier try to send ${nameOf(tried, on)} may have gone. ` + (mayStillShow ? FEW_MINUTES : "")}
+      {nextStep(tried, hold, walletName, linkedWallet, mayAnswer, asking === "went", on)}
+      {!asking && (mayAnswer || otherNote) && (
+        <div className="acts">
+          {mayAnswer && (
+            <button type="button" className="btn btn-outline" onClick={() => setAsking("went")}>
+              I've looked in {elsewhere && !bitcorn ? "that wallet" : walletName}
+            </button>
+          )}
+          {otherNote && (
+            <button type="button" className="btn btn-outline" onClick={() => setAsking("another")}>
+              This is another payment
+            </button>
+          )}
+        </div>
+      )}
+      {asking === "went" && mayAnswer && (
+        <Question
+          ask={`Open ${where} and look at its activity. Is that earlier payment there?`}
+          answers={[
+            ["Yes, it's there", onSaidYes],
+            ["No, it didn't go", onSaidNo],
+            ["I'm not sure", () => setAsking(null)],
+          ]}
+        >
+          {tried.ended_at === undefined && "If it still waits there for your answer, answer it there first. "}
+          One marked failed may still have gone. If you can't tell, ask the person you paid.{" "}
+          {tried.ended_at === undefined
+            ? "If you say no, you can try again here a few minutes later. This page may then ask you again."
+            : othersHold
+            ? `If you say no and ${bitcorn ? "pay" : "send"} it again, ${bitcorn ? "this page asks about your other earlier tries first." : OTHERS_CHECKED} If that one did go, you pay twice.`
+            : `If you say no and ${bitcorn ? "pay it again, you only have to approve it in your wallet" : "send it again, it goes at once"}. If the first one did go, you pay twice.`}
+        </Question>
+      )}
+      {asking === "another" && (
+        <AnotherPayment goesNow={!othersHold && !bitcorn} onYes={onSaidAnother} onNo={() => setAsking(null)}>
+          If you only changed the note, it is the same payment, and you could pay twice.
+          {othersHold && ` If you say yes, ${bitcorn ? "this page asks about your other earlier tries first." : OTHERS_CHECKED}`}
+        </AnotherPayment>
+      )}
+    </Warning>
+  );
+}
+
+/** On MetaMask's form: the BitCorn wallet was asked for this same bill, and nobody has said the end of it. */
+export function AskedOfBitcorn({ payment, onLook, onSaidAnother }: {
+  payment: AskedPayment;
+  /** Close, and look at the payments: the row there can ask the BitCorn wallet, or be taken off. */
+  onLook: () => void;
+  onSaidAnother: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <Warning about={payment.trade_ref}>
+      This try sent no USDC. You asked your BitCorn wallet to pay {formatUsdcGrouped(BigInt(payment.amount_units_raw))} USDC to{" "}
+      {shortAddress(payment.recipient_address)} ({new Date(payment.asked_at).toLocaleString()}, {payment.note ? `note “${payment.note}”` : "no note"}), and it
+      may have gone. With BitCorn's fee, that can be this same bill. Settle that one first: it is at the top of your payments.
+      {!asking && (
+        <div className="acts">
+          <button type="button" className="btn btn-primary" onClick={onLook}>Look at my payments</button>
+          <button type="button" className="btn btn-outline" onClick={() => setAsking(true)}>This is another payment</button>
+        </div>
+      )}
+      {asking && (
+        <AnotherPayment goesNow onYes={onSaidAnother} onNo={() => setAsking(false)}>
+          If it is for the same thing, you could pay twice.
+        </AnotherPayment>
+      )}
+    </Warning>
+  );
+}
+
+function Warning({ about, children }: { /** Of which payment, for the checks. */ about: string; children: ReactNode }) {
+  return (
+    <div className="alert-in amber" role="status" data-earlier={about}>
+      <i aria-hidden>⚠</i>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function AnotherPayment({ goesNow, onYes, onNo, children }: { goesNow: boolean; onYes: () => void; onNo: () => void; children: ReactNode }) {
+  return (
+    <Question
+      ask="Is this payment for something else than the earlier one?"
+      answers={[
+        [goesNow ? "Yes, send it now" : "Yes, it's another one", onYes],
+        ["No, it's the same one", onNo],
+      ]}
+    >
+      {children}
+    </Question>
+  );
+}
+
+function Question({
+  ask,
+  answers,
+  children,
+}: {
+  ask: string;
+  answers: [label: string, onAnswer: () => void][];
+  children: ReactNode;
+}) {
+  return (
+    <div className="f">
+      <strong>{ask}</strong>
+      <div>{children}</div>
+      <div className="acts">
+        {answers.map(([label, onAnswer]) => (
+          <button key={label} type="button" className="btn btn-outline" onClick={onAnswer}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

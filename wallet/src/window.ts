@@ -11,7 +11,7 @@ import { createChannel, fromTab, type Answer, type Request } from "./conversatio
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode, type WordsFound } from "./failure.ts";
 import {
-  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isEnded, isSureOf, knowsAll, lastSent, missesOne, noteArrived, noteDoubt, noteEnd, noteTold, notSureOf, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
+  afterSending, approve, asFarAsKnown, askedBefore, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isAllCapitals, isEnded, isSureOf, knowsAll, lastSent, missesOne, noteArrived, noteDoubt, noteEnd, noteTold, notSureOf, noUpTo, openElsewhere, parseAmount, parseRecipient, readBalance, readQuote, recall, recordOf, stillKnown, takeBack, takeUp, unsettled, writeDown,
   wasCollected, type Asked, type AskedIn, type CollectAction, type Ended, type MoneyAction, type Quote, type Recalled, type SentRecord,
 } from "./money.ts";
 import { account, findMetaMask, signOver } from "./metamask.ts";
@@ -765,7 +765,7 @@ function sendForm(wallet: Wallet, has: bigint): void {
   const to = input("send-to", T.sendWhere);
   const amount = input("send-amount", T.amount, { inputmode: "decimal" });
   const written = el("p", { class: "hint", role: "status" });
-  to.field.addEventListener("input", () => { written.textContent = hasNoCapitals(to.field.value) ? T.noCapitals : ""; });
+  to.field.addEventListener("input", () => { written.textContent = hasNoCapitals(to.field.value) ? T.noCapitals : isAllCapitals(to.field.value) ? T.allCapitals : ""; });
   show(T.sendOut, to.row, written, hint(T.sendHint), amount.row,
     button("all", T.all, () => { amount.field.value = cents(has); }, { look: "plain" }),
     button("review", T.review, () => {

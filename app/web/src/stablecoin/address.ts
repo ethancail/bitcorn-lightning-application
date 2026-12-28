@@ -1,19 +1,26 @@
-// Showing a 0x address, and checking one that was typed.
+// Showing a 0x address, and checking one that was typed or pasted.
 
 import { getAddress, isAddress, type Address } from "viem";
 
+/** As the member gave it, but for the gaps of one copied in groups, and "0X", which some places write. */
+export const typedAddress = (typed: string): string => typed.replace(/\s+/g, "").replace(/^0X/, "0x");
+
+/** Written without capitals. It may be right, but nothing in it can say so. */
+export const hasNoCapitals = (address: string): boolean => address.slice(2) === address.slice(2).toLowerCase();
+/** All in capitals after the 0x: the same, nothing in it can say so. */
+export const isAllCapitals = (address: string): boolean => address.slice(2) === address.slice(2).toUpperCase() && !hasNoCapitals(address);
+
 /**
  * One of its letters is wrong. The capitals in an address are a check against
- * typing mistakes; one without any has none. The BitCorn wallet's own form refuses
- * the same (wallet/src/money.ts, parseRecipient).
+ * typing mistakes. One all in small letters, or all in capitals after the 0x,
+ * has no such check, so there is nothing in it to be wrong. The BitCorn wallet's
+ * own form has the same rule (wallet/src/money.ts, parseRecipient).
  */
-export const hasTypo = (address: string): boolean => address !== address.toLowerCase() && !isAddress(address);
+export const hasTypo = (address: string): boolean => !hasNoCapitals(address) && !isAllCapitals(address) && !isAddress(address);
 export const TYPO = "One of the letters in that address is wrong. Copy it again from where you got it. Don't type it by hand.";
 
 /** With the capitals that show a wrong letter. The wallet's own window writes every address so. */
 export const withCapitals = (address: string): Address => getAddress(address);
-/** Written without them. It may be right, but nothing in it can say so. */
-export const hasNoCapitals = (address: string): boolean => address === address.toLowerCase();
 
 /** "0xc25d…059f". Never where a member checks who they pay: use the full one. */
 export function shortAddress(address: string): string {

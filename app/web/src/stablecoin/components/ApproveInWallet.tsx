@@ -27,13 +27,13 @@ export default function ApproveInWallet({
   recipient: string;
   numbers: ReactNode;
   showHint: boolean;
-  /** Said instead of "Nothing has left your wallet yet" when an earlier try at this payment may have gone. */
+  /** Said instead of "Nothing has left your wallet yet" when an earlier payment may have gone. */
   earlierTry?: string;
   onChooseUpgrade: (choice: UpgradeChoice) => void;
   onStop: () => void;
 }) {
   const checked = step.kind !== "checking" && step.kind !== "switching";
-  const now = nowStep(step, walletName, routerAddress);
+  const now = nowStep(step, walletName, routerAddress, earlierTry !== undefined);
   return (
     <>
       <div className="task-h"><h2 tabIndex={-1} data-task-title>{now.title}</h2></div>
@@ -88,6 +88,7 @@ function nowStep(
   step: SettleStep,
   walletName: string,
   routerAddress: string | undefined,
+  mayHaveGone: boolean,
 ): { title: string; body: ReactNode; sent?: boolean } {
   const contract = (
     <>BitCorn's payment contract, <span className="ident">{shortAddress(routerAddress ?? "")}</span></>
@@ -113,8 +114,8 @@ function nowStep(
             {step.twoStepsOffered
               ? "It lets you approve and pay with one confirmation instead of two."
               : `This payment needs it: it lets you pay with one confirmation, and lets ${walletName} take its fee in USDC.`}{" "}
-            Your address stays the same and your USDC stays in it. Nothing is sent until you confirm in your
-            wallet.
+            Your address stays the same and your USDC stays in it. {mayHaveGone ? "This try sends nothing" : "Nothing is sent"} until
+            you confirm in your wallet.
           </p>
         ),
       };
@@ -137,6 +138,6 @@ function nowStep(
             body: <p>This confirmation sends the payment. {expected}</p>,
           };
     default:
-      return { title: "Checking", body: <p>The address, your balance and the network.</p> };
+      return { title: "Checking", body: <p>{step.kind === "checking" && step.earlier ? "Whether your earlier try went." : "The address, your balance and the network."}</p> };
   }
 }

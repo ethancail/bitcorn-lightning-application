@@ -99,14 +99,18 @@ export async function approve(
 
 // ── What a member types ────────────────────────────────────────────────────
 export function parseRecipient(typed: string): Address {
-  const text = typed.trim();
+  const text = typedAddress(typed);
   if (!isAddress(text, { strict: false })) throw new Failure("not_an_address");
-  // Capital letters in an address are a check against typing mistakes.
-  if (typed.trim() !== typed.trim().toLowerCase() && !isAddress(text)) throw new Failure("address_typo");
+  // Capital letters in an address are a check against typing mistakes. One all in small letters, or all in capitals, has none. The app has the same rule (app/web/src/stablecoin/address.ts).
+  if (!hasNoCapitals(text) && !isAllCapitals(text) && !isAddress(text)) throw new Failure("address_typo");
   return getAddress(text);
 }
 /** Written without its capitals an address is still good, but nothing in it can show a wrong letter. */
-export const hasNoCapitals = (typed: string): boolean => /^0x[0-9a-f]{40}$/i.test(typed.trim()) && (typed.trim() === typed.trim().toLowerCase() || !/[a-f]/.test(typed.trim().slice(2)));
+export const hasNoCapitals = (typed: string): boolean => /^0x[0-9a-f]{40}$/.test(typedAddress(typed));
+/** All in capitals: the same. */
+export const isAllCapitals = (typed: string): boolean => /^0x[0-9A-F]{40}$/.test(typedAddress(typed)) && !hasNoCapitals(typed);
+/** "0X" is how some places write it. */
+const typedAddress = (typed: string): string => typed.trim().replace(/^0X/, "0x");
 export function parseAmount(typed: string): bigint {
   const text = typed.trim().replace(/^\$/, "");
   // Commas only where thousands go: "1,5" is not 15.

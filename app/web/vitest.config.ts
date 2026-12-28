@@ -71,6 +71,7 @@ export const DOM_TS_TESTS: readonly string[] = [
   "src/inputZoom.test.ts", // document.createElement + Element.matches
   "src/logoTheme.test.ts", // <style> injection + getComputedStyle
   "src/stablecoin/pendingStore.test.ts", // localStorage + window events
+  "src/stablecoin/unclearTries.test.ts", // localStorage + window events
   "src/stablecoin/secureContext.test.ts", // window.isSecureContext
   "src/stablecoin/wagmi.analytics.test.ts", // the MetaMask SDK inits as a browser only with window
   "src/stablecoin/wagmi.cbTelemetry.test.ts", // the Coinbase SDK injects its telemetry <script> into document.head

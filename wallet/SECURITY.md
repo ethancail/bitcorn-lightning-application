@@ -160,6 +160,11 @@ what was on screen; the server pays only for an operation it can read to the las
 **A signature that was given and not used** is forgotten with the window, and ends by itself.
 **Where it doesn't work:** where MetaMask isn't in the same browser as this wallet, so on most phones; and for an account in MetaMask that is a contract. Tried only with a made-up MetaMask that signs as the real one does, not with the real extension.
 
+### The same bill paid by both wallets
+Neither this wallet nor MetaMask knows what the other was asked for, and nor does the network's record of the one say anything about the other. **The node's page looks at both** (`twoWallets.ts`): while a payment by the one may have gone, the same bill isn't
+asked of the other until the member says that it didn't go, or that this is another one. A bill is the same when the address is, and the amount but for BitCorn's fee. What MetaMask was asked for is known only to the browser it was asked in, and what this wallet was asked for to every browser of that node.
+**Not stopped:** MetaMask in one browser and this wallet in another; a member who says that a payment didn't go when it did; and an altered node page, which can leave the question out.
+
 ### A stolen phone
 **Unlocked, or its PIN known:** the thief is the member. They can send everything. **Locked:** the passkey asks for the PIN, a face or a
 fingerprint each time. The contract itself doesn't insist on that; the window does, twice (it asks for it, and checks the answer says so).

@@ -69,7 +69,7 @@ export function onItsWayUnits(pending: readonly PendingEntry[]): bigint {
  */
 export function nextStartStep(s: {
   hasWallet: boolean;
-  /** Settled and on their way; null until loaded. */
+  /** Settled, on their way, and those that may have gone; null until loaded. */
   payments: number | null;
   balanceUnits: bigint | null;
   awaitingFirstSync: boolean;

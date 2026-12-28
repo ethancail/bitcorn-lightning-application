@@ -53,6 +53,8 @@ import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments
 import type { Move } from "../stablecoin/moves";
 import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
 import { useNames } from "../stablecoin/useNames";
+import { isFrom, tryToLookFor } from "../stablecoin/unclearTries";
+import { useUnclearTries } from "../stablecoin/useUnclearTries";
 import { usePayments, type Payments } from "../stablecoin/usePayments";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
@@ -173,6 +175,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const fromHere = usePayments({ memberPubkey, walletAddress, contractState });
   const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll(), rows: fromHere.view.kind === "loaded" ? fromHere.rows : null });
   // On their way: from this browser, and those the node keeps for the BitCorn wallet.
+  // MetaMask's that may have gone. The linked wallet's own shows in the list if it did; the form tells of any other.
+  const tries = useUnclearTries(memberPubkey);
+  const maybeGone = walletAddress === null ? undefined : tryToLookFor(tries.filter((t) => isFrom(t, walletAddress)), null);
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 
   // A task belongs to the wallet it was opened for.
@@ -199,7 +204,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const startStep = initialLoadDone && walletStatus !== null
     ? nextStartStep({
         hasWallet: walletAddress !== null,
-        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) : null,
+        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (maybeGone ? 1 : 0) : null,
         balanceUnits: balance ? BigInt(balance.balance_units_raw) : null,
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })
@@ -368,6 +373,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 onAskWallet={onAskWallet}
                 onAskMove={onAskMove}
                 linkedAddress={walletAddress}
+                maybeGone={maybeGone}
               />
             )
           )}

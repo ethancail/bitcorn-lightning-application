@@ -14,12 +14,15 @@
 // device on the farm's network can change them. The wallet compares the name it is
 // given with what this browser paid under it before, so it has to be given the one
 // the member tapped, not the one the node has by the time they are done typing.
+//
+// A BILL THAT METAMASK MAY HAVE PAID ISN'T PAID HERE until the member says that it
+// didn't go, or that this is another one (twoWallets.ts). This wallet can't know of it.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { getAddress } from "viem";
 import type { SubscriptionStatus } from "../../api/client";
 import { cleanName, nameKey } from "../../bitcorn-wallet/src/names.ts";
-import { hasNoCapitals, hasTypo, shortAddress, TYPO, withCapitals } from "../address";
+import { hasNoCapitals, hasTypo, isAllCapitals, shortAddress, TYPO, typedAddress, withCapitals } from "../address";
 import { AMOUNT_TYPED, billFor, mostTheyCanGet, toDeliver } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
 import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, formatUsdcGrouped, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
@@ -27,13 +30,17 @@ import { whoToOffer, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isAddressLike } from "../submitGuard";
 import { newTradeRef } from "../tradeRef";
+import { heldByMetaMask } from "../twoWallets";
+import { saidAnother, saidNo, saidYes, tryToLookFor, unclearTries } from "../unclearTries";
 import { BUSY, useBitcornSettle } from "../useBitcornSettle";
-import { dayOf } from "../useBlockTimes";
+import { dayAndTime, dayOf } from "../useBlockTimes";
 import type { BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
+import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { isLive } from "../walletTrips";
 import AddressInFours from "./AddressInFours";
+import EarlierTry, { nameOf } from "./EarlierTry";
 import SupportText from "./SupportText";
 
 /** The checks wait until the member has stopped typing. */
@@ -98,7 +105,7 @@ export default function MoneyForm(props: Props) {
 
   if (to !== null) return <div ref={rootRef}><HowMuch {...props} to={to} bitcorn={bitcorn} onBack={() => setTo(null)} /></div>;
 
-  const pasted = typed.replace(/\s+/g, "");
+  const pasted = typedAddress(typed);
   const isAddress = isAddressLike(pasted);
   const looksLikeOne = /^0x/i.test(pasted);
   const known = isAddress ? names.of(pasted) : null;
@@ -145,9 +152,9 @@ export default function MoneyForm(props: Props) {
             everyone.length === 0 && typed === "" && <div className="hint">They find it in BitCorn under “Get paid”, and can send it to you.</div>
           ))}
         </div>
-        {isAddress && hasNoCapitals(pasted) && (
+        {isAddress && (hasNoCapitals(pasted) || isAllCapitals(pasted)) && (
           <div className="hint" data-no-capitals>
-            This address came without capital letters, so we can't spot a wrong letter in it. {out ? "Check it against the one that place gives you." : "Call them and have them read it to you."}
+            This address came {hasNoCapitals(pasted) ? "without capital letters" : "all in capital letters"}, so we can't spot a wrong letter in it. {out ? "Check it against the one that place gives you." : "Call them and have them read it to you."}
           </div>
         )}
         {isAddress && (known !== null ? (
@@ -236,6 +243,16 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
     setAmount(formatUsdc(has));
   }
 
+  // One that MetaMask was asked for and that may have paid this very bill.
+  const tries = useUnclearTries(memberPubkey);
+  const [answered, setAnswered] = useState<string | null>(null);
+  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => setAnswered(null), [amount, note]);
+  const thisBill = { recipient: to, amountUnits: units ?? 0n, note: note ?? "" };
+  const byMetaMask = out || units === null || units === 0n ? [] : heldByMetaMask(tries, thisBill);
+  const held = byMetaMask[0];
+  const otherTries = held !== undefined && byMetaMask.some((t) => t.ref !== held.ref);
+
   // One payment, one reference: the same for as long as it is the same payment.
   const refFor = useRef<{ payment: string; tradeRef: `0x${string}` } | null>(null);
   function submit(e: React.FormEvent) {
@@ -248,6 +265,8 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       const asked = bitcorn.start({ type: "send", address: walletAddress as `0x${string}`, recipient: to.trim() as `0x${string}`, amount: units.toString(), ...(name ? { name } : {}) });
       return asked ? onClose() : setProblem(BUSY);
     }
+    // Read once more: another tab may have asked MetaMask, or been told, since this was drawn. The warning then takes the button's place.
+    if (heldByMetaMask(unclearTries(memberPubkey), thisBill).length > 0) return drawAgain();
     if (!settle.ready) return;
     const payment = `${to.toLowerCase()} ${units}`;
     if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef() };
@@ -271,7 +290,9 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
     : !contractState
     ? "We can't read BitCorn's fee right now. Try again in a minute."
     : null;
-  const ready = off === null && !changed && units !== null && units > 0n && (out || (settle.ready && bill !== null));
+  /** Another amount to the same address, in the last day. */
+  const triedLately = out || held ? undefined : tryToLookFor(tries.filter((t) => same(t.recipient) && !t.others?.includes((note ?? "").trim())), null);
+  const ready = off === null && !changed && !held && units !== null && units > 0n && (out || (settle.ready && bill !== null));
   const checking = !out && off === null && !changed && units !== null && units > 0n && !settle.ready && settle.step.kind !== "error";
   /** Only the fee is missing: what they typed fits in what they have, and the total doesn't. */
   const feeShort = bill && feeBps !== null && typed !== null && balanceUnits !== null && typed <= balanceUnits && bill.pays > balanceUnits
@@ -306,7 +327,8 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       )}
       {maybeMoved && <Problem>{maybeMoved.units === null ? "Money" : `The ${dollars(BigInt(maybeMoved.units))}`} you moved to this address before may have gone already. Check that one in your list of payments before you move it again.</Problem>}
       {maybeSent && <Problem>A payment of {dollars(BigInt(maybeSent.amount_units_raw))} to this address may already have been sent. Look for it in your payments before you pay again.</Problem>}
-      {onItsWay && <Problem>A payment of {dollars(BigInt(onItsWay.amount_units_raw))} to this address is still on its way.</Problem>}
+      {triedLately && <Problem>You tried to send {dollars(BigInt(triedLately.units))} to this address with MetaMask, and it may have gone. Look in MetaMask before you pay the same thing again.</Problem>}
+      {onItsWay && <Problem>You sent {dollars(BigInt(onItsWay.amount_units_raw))} to this address with MetaMask, {dayAndTime(onItsWay.submitted_at)}.</Problem>}
       <div className="f">
         <label htmlFor="sc-amount">
           <span>{!out && AMOUNT_TYPED === "what_they_get" ? "How much should they get?" : "How much?"}</span>
@@ -341,6 +363,16 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
           <div className="hint">Only you see it. It stays on your node.</div>
         </div>
       ))}
+      {answered && <Problem>{answered}</Problem>}
+      {held && (
+        <EarlierTry
+          key={`${held.id} ${answered}`} on="bitcorn" tried={held} hold={{ kind: "other_wallet", on: held }} linkedWallet={walletAddress} walletName="MetaMask"
+          justRefused={false} justEnded={false} otherNote={held.note !== (note ?? "").trim()} othersHold={otherTries}
+          onSaidYes={() => { setAnswered(`Noted: the payment of ${nameOf(held, "bitcorn")} went. If you pay it here too, you pay a second time.`); saidYes(memberPubkey, held.ref); }}
+          onSaidNo={() => { setAnswered(held.ended_at === undefined || otherTries ? null : "Noted. You can pay it here now. If the first one did go, you pay twice."); saidNo(memberPubkey, held.ref); }}
+          onSaidAnother={() => { setAnswered(null); saidAnother(memberPubkey, held.ref, note ?? ""); }}
+        />
+      )}
       {off && <Problem>{off}</Problem>}
       {problem && !(free && problem === BUSY) && <Problem>{problem}</Problem>}
       {refused && (
