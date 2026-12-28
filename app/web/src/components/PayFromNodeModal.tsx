@@ -239,7 +239,11 @@ export default function PayFromNodeModal({
           dispatch({ t: "error", message: payErrorMessage("pay_target_changed"), code: "pay_target_changed" });
         }
       } else {
-        dispatch({ t: "error", message: payErrorMessage(e?.code, e?.detail, e?.body), code: e?.code });
+        dispatch({
+          t: "error",
+          message: payErrorMessage(e?.code, e?.detail, e?.body),
+          code: b.may_have_been_sent === true ? "may_have_been_sent" : e?.code,
+        });
       }
     }
   }
@@ -501,15 +505,16 @@ export default function PayFromNodeModal({
         {/* ── Error ── */}
         {state.step === "error" && (
           <>
-            <div className="dialog-title">Payment failed</div>
+            <div className="dialog-title">{state.code === "may_have_been_sent" ? "Payment not confirmed" : "Payment failed"}</div>
             <div className="sub-alert sub-alert-dim-red" style={{ marginBottom: 16 }}>
               <span className="sub-alert-icon" aria-hidden>✕</span>
               <div className="sub-alert-body">{state.message}</div>
             </div>
             <div className="dialog-actions">
               <button className="btn btn-outline" onClick={onClose}>Close</button>
-              {/* A mismatch is a bug: repeating it fails the same way (R8). */}
-              {state.code !== "confirmation_mismatch" && (
+              {/* A mismatch is a bug: repeating it fails the same way (R8). And a
+                  payment that may be out isn't one to try again. */}
+              {state.code !== "confirmation_mismatch" && state.code !== "may_have_been_sent" && (
                 <button className="btn btn-primary" onClick={() => dispatch({ t: "back" })}>
                   Try again
                 </button>

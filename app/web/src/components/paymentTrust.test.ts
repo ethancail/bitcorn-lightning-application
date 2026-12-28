@@ -99,7 +99,7 @@ describe("the API's refusals → S1–S6 (quote and send)", () => {
     expect(payErrorMessage("status_unverified", "x", { reason: "invalid" })).toBe(S.S2);
     expect(payErrorMessage("price_above_cap", "x", { price_sats: 70_000 })).toBe(S.S4("70,000 sats"));
     expect(payErrorMessage("price_not_integer", "x", {})).toBe(S.S5);
-    expect(payErrorMessage("insufficient_funds")).toMatch(/^Not enough on-chain balance/);
+    expect(payErrorMessage("insufficient_funds")).toMatch(/doesn't have enough/);
   });
 });
 

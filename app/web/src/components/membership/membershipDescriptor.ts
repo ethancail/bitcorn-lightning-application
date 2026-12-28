@@ -153,6 +153,7 @@ export const MEMBERSHIP_COPY = {
   aboutRequires: "Requires sufficient on-chain BTC and your node to be online.",
   aboutNeverMore:
     "It never pays more than the price you last accepted, and it won't pay again while an earlier payment hasn't been credited.",
+  aboutRetries: "If a try fails, your node tries again every hour, then once a day, and as soon as its wallet has enough.",
   aboutOptOut: "You can opt out at any time.",
   aboutOffLine: "When on, your node renews from its Bitcoin balance once your subscription has lapsed.",
   enabledAgo: (ago: string) => `Enabled ${ago}`,

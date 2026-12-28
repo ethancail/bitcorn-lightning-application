@@ -184,7 +184,7 @@ export default function MemberSubscriptionBanner({
       {/* Active auto-pay alerts — warnings dismissible, SUCCEEDED a low-key notice (§5/§7B). */}
       {activeAlerts.map((a) => {
         const sev: BannerSeverity = a.severity === "warning" ? "amber" : "info";
-        const content = autoPayAlertContent(a.type, a.context);
+        const content = autoPayAlertContent(a.type, a.context, a.consecutive_count);
         return (
           <div key={a.id} className={`alert ${ALERT_VARIANT_CLASS[sev]} member-sub-banner`}>
             <span className="alert-icon" aria-hidden>{SEVERITY_ICON[sev]}</span>
