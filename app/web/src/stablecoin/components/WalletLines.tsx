@@ -7,9 +7,10 @@ import { shortAddress, withCapitals } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
 import { stablecoinApi, type ContractStateResponse, type WalletStatusResponse } from "../client";
 import { basescanAddressUrl, formatFeeRatePct } from "../contract";
-import { useLinkedConnected } from "../useConnectLinked";
+import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { chainName } from "../walletChain";
+import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
 import { CopyAddress } from "./GetPaid";
 import type { BitcornWallet } from "../useBitcornWallet";
@@ -49,6 +50,7 @@ export default function WalletLines({
   const isBitcorn = bitcorn?.linked ?? false;
   const address = isBitcorn ? withCapitals(wallet.wallet_address!) : wallet.wallet_address!;
   const connected = useLinkedConnected(address) || isBitcorn;
+  const link = useConnectLinked(address);
   const [replacing, setReplacing] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -173,6 +175,20 @@ export default function WalletLines({
           )}
         </div>
       </details>
+      {!connected && (
+        <div className="f" style={{ margin: "12px 0" }}>
+          <div className="acts">
+            <button type="button" className="btn btn-outline" onClick={link.connect} disabled={link.connecting}>
+              {link.connecting ? "Approve the connection in MetaMask…" : "Connect MetaMask"}
+            </button>
+            {link.connecting && <button type="button" className="btn btn-ghost" onClick={link.cancel}>Cancel</button>}
+          </div>
+          {link.showHint && <p className="hint">{walletHint("MetaMask")}</p>}
+          {link.message
+            ? <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{link.message}</span></div>
+            : <p className="hint">Connecting costs nothing and sends nothing.</p>}
+        </div>
+      )}
       {!isBitcorn && feeDetails}
     </div>
   );
