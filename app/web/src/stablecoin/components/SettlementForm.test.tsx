@@ -6,8 +6,8 @@
 // equal invoices that reads as one about the other, and a bill that the BitCorn wallet
 // may have paid, or did, paid again with MetaMask, whose amount for it is another one,
 // or one that another MetaMask account has just paid;
-// the member's "another payment" about one bill taken for the next one; and the
-// warning about an address nobody has paid taken away by a device on the farm's
+// the member's "another payment" about one bill taken for the next one; a list
+// that was never read taken for an empty one; and the warning about an address nobody has paid taken away by a device on the farm's
 // network, which can tell the node that a payment went.
 
 import { act } from "react-dom/test-utils";
@@ -28,6 +28,7 @@ const w = vi.hoisted(() => ({
   // What the node says the BitCorn wallet was asked for.
   askedOfBitcorn: [] as unknown[],
   wentElsewhere: [] as unknown[],
+  askedDown: false,
   write: (_: { functionName: string; args: readonly unknown[] }): Promise<string> => Promise.reject(new Error("unset")),
   switchChain: (): Promise<void> => Promise.reject(new Error("unset")),
 }));
@@ -72,7 +73,7 @@ vi.mock("../client", () => ({
       return { last_synced_block_number: 99, last_synced_at: Date.now() - 5_000, staleness_seconds: 5, staleness_label: "fresh" };
     },
     getSettlements: async () => ({ settlements: w.rows, next_before_block: null }),
-    getAskedPayments: async () => ({ payments: w.askedOfBitcorn, went: w.wentElsewhere }),
+    getAskedPayments: async () => { if (w.askedDown) throw new Error("500"); return { payments: w.askedOfBitcorn, went: w.wentElsewhere }; },
     keepNote: async () => {},
   },
 }));
@@ -165,7 +166,7 @@ beforeEach(() => {
   localStorage.clear();
   sharedSettlePrompt.open = false;
   asked = [];
-  Object.assign(w, { metaMask: true, chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [] });
+  Object.assign(w, { metaMask: true, chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [], askedDown: false });
 });
 afterEach(async () => {
   await leave();
@@ -347,7 +348,7 @@ it("a no about one of two equal invoices is said to send at once only when the o
 
 // One bill of $100.00 leaves the BitCorn wallet as 100.26, and MetaMask as 100.00.
 /** This page's own last look at what the BitCorn wallet was asked for: nothing. */
-const BITCORN = { inDoubt: [], went: [], moves: [] };
+const BITCORN = { inDoubt: [], went: [], moves: [], others: { read: true, fails: 0 } };
 it("a bill that the BitCorn wallet may have paid isn't paid with MetaMask until the member says that this is another one", async () => {
   w.allowance = 10n ** 12n;
   w.write = async (a) => (asked.push(a), HASH);
@@ -388,6 +389,23 @@ it("one on its way from another MetaMask account holds the same bill, and this a
   onItsWay(WALLET);
   await sendIt();
   expect(settles()).toBe(1);
+});
+
+it("a list of the BitCorn wallet's payments that was never read isn't an empty one: held, until it can be read", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), HASH);
+  w.askedDown = true;
+  await open({ ...BITCORN, others: { read: false, fails: 1 } });
+  await send();
+  expect(settles()).toBe(0);
+  w.askedDown = false;
+  await sendIt();
+  expect(settles()).toBe(1);
+  await leave();
+  w.askedDown = true;
+  await open(BITCORN); // read before on this page: that will do
+  await send();
+  expect(settles()).toBe(2);
 });
 
 it("only a payment that the node has read from the network takes away the warning about a new address", async () => {

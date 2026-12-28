@@ -16,6 +16,10 @@
 // address that are no further apart than BitCorn's fee can ever make them count as one bill.
 // Counted so by mistake, it costs the member one question.
 //
+// A LIST THAT WAS NEVER READ ISN'T AN EMPTY ONE. While this page hasn't read the node's list once for the wallet linked now, it doesn't know what the
+// others paid, and holds every bill. That ends by itself with the first answer. When the node goes on not answering (about a minute, PATIENCE),
+// the member can look in their other wallets and say that the bill isn't paid: or nobody could pay while that one address fails.
+//
 // It holds until the member says that this is another payment. That is said for as long as the form is
 // open, and kept nowhere: the next bill is asked about again.
 
@@ -91,6 +95,13 @@ const DAY = 86_400_000;
 export const readLater = (p: Elsewhere): number | null => (p.seenAt && (p.at === null || p.seenAt - p.at > DAY) ? p.seenAt : null);
 export const lastAt = (p: Elsewhere): number | null => readLater(p) ?? p.at;
 
+/** What this page has read of the other wallets' payments, for the wallet linked now. `fails`: how often in a row the node didn't answer. */
+export interface OthersRead { read: boolean; fails: number }
+/** So many reads fail, 15 seconds apart, before the member's own look will do. */
+export const PATIENCE = 4;
+/** Among the answers of a form: the member has looked themselves, and this bill isn't paid. */
+export const LOOKED = "looked";
+
 /** On MetaMask's form one that doesn't say which account sent it counts as the linked one's own, which is in the list there. */
 export const fromKnownWallets = (pending: readonly PendingEntry[]): PendingEntry[] => pending.filter((p) => p.wallet);
 
@@ -98,8 +109,8 @@ export const fromKnownWallets = (pending: readonly PendingEntry[]): PendingEntry
  * Another wallet paid this bill, or may have. All of them at once, the surest first, never none: one question about each would be tapped away
  * without a look, and any device on the member's network can make up a hundred. The answer counts for these, so a new one asks again.
  */
-export interface ElsewhereHold { kind: "elsewhere"; on: Elsewhere[] }
-export function heldElsewhere(all: readonly Elsewhere[], bill: Bill, others: ReadonlySet<string>): ElsewhereHold | null {
+export type ElsewhereHold = { kind: "elsewhere"; on: Elsewhere[] } | { kind: "elsewhere_unread" };
+export function heldElsewhere(all: readonly Elsewhere[], bill: Bill, others: ReadonlySet<string>): Extract<ElsewhereHold, { kind: "elsewhere" }> | null {
   const on = all.filter((p) => !others.has(p.key) && sameBill(p, bill));
   return on.length > 0 ? { kind: "elsewhere", on } : null;
 }

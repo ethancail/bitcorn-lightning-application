@@ -1,7 +1,7 @@
 // guards: money
 // catches: a bill that MetaMask may have paid paid once more with the BitCorn wallet, which knows nothing of MetaMask's payments and whose amount for the
 // same bill is another one; also when MetaMask was asked in another tab after this form was drawn, and once it is known that the first payment went; the
-// member's "another payment" about one bill taken for the next one; a bill called paid that was only sent, and so never paid; and "nothing was sent" said beside a payment that may have gone.
+// member's "another payment" about one bill taken for the next one; a bill called paid that was only sent, and so never paid; a list that was never read taken for an empty one; and "nothing was sent" said beside a payment that may have gone.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +16,7 @@ import MoneyForm from "./MoneyForm";
 
 const ME = "02" + "a".repeat(64), METAMASK = "0x" + "1".repeat(40), WALLET = "0x" + "9".repeat(40), DAVE = "0x" + "c".repeat(40);
 let root: Root, page: HTMLElement;
+const readOthers = vi.fn();
 beforeEach(async () => {
   settle.step = { kind: "idle" };
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,17 +26,17 @@ beforeEach(async () => {
   await open();
 });
 /** `went`: what the node says another wallet has paid. */
-const open = async (went: object[] = [], pending: object[] = []) => {
+const open = async (went: object[] = [], pending: object[] = [], others: object = { read: true, fails: 0 }) => {
   root = createRoot(page);
   await act(async () => root.render(
     <MoneyForm
       out={false} to={{ address: DAVE, name: null }} memberPubkey={ME} walletAddress={WALLET} cursor={null} subscriptionStatus={null} balanceUnits={null} disabled={false}
       contractState={{ settlement_router_address: "0x" + "2".repeat(40), current_fee_bps: 25, is_paused: false } as never} names={{ loaded: true, list: [], of: () => null } as never}
-      bitcorn={{ trip: null, inDoubt: [], movesInDoubt: [], moves: [], went } as never} movesInDoubt={[]} people={[]} pending={pending as never} readBalance={async () => null} timeOf={() => undefined} onClose={() => {}} onAddMoney={() => {}}
+      bitcorn={{ trip: null, inDoubt: [], movesInDoubt: [], moves: [], went, others, readOthers } as never} movesInDoubt={[]} people={[]} pending={pending as never} readBalance={async () => null} timeOf={() => undefined} onClose={() => {}} onAddMoney={() => {}}
     />,
   ));
 };
-const openAgain = async (went?: object[], pending?: object[]) => { await act(async () => root.unmount()); await open(went, pending); };
+const openAgain = async (...known: Parameters<typeof open>) => { await act(async () => root.unmount()); await open(...known); };
 afterEach(async () => { await act(async () => root.unmount()); page.remove(); vi.restoreAllMocks(); });
 
 const type = async (amount: string) => {
@@ -96,6 +97,21 @@ it("one that was only sent holds the bill too, and isn't said to have gone befor
     expect(page.querySelector("[data-earlier]")!.textContent).toMatch(/isn't confirmed yet/);
     expect(page.textContent).not.toMatch(/it went|You paid/);
   }
+});
+
+it("held while the node's list of the other wallets' payments was never read; and when that goes on, the member's word is a way on", async () => {
+  await openAgain([], [], { read: false, fails: 1 });
+  await type("100");
+  expect(button("Pay $100.26").disabled).toBe(true);
+  expect(button("I've looked myself")).toBeUndefined(); // it can be over in a moment
+  await press("Try again");
+  expect(readOthers).toHaveBeenCalledTimes(1);
+  await openAgain([], [], { read: false, fails: 4 });
+  await type("100");
+  await press("I've looked myself");
+  await press("No, it isn't paid");
+  await press("Pay $100.26");
+  expect(settle.submit).toHaveBeenCalledTimes(1);
 });
 
 it("one that may have gone: 'another payment' lets the next bill go no further than this one, and nothing here says that nothing was sent", async () => {

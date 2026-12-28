@@ -29,7 +29,7 @@ import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { elsewhere, fromKnownWallets, heldElsewhere } from "../twoWallets";
+import { elsewhere, fromKnownWallets, heldElsewhere, LOOKED } from "../twoWallets";
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
@@ -40,7 +40,7 @@ import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../wall
 import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
 import ApproveInWallet from "./ApproveInWallet";
-import EarlierTry, { nameOf, PaidElsewhere } from "./EarlierTry";
+import EarlierTry, { nameOf, OthersNotRead, PaidElsewhere } from "./EarlierTry";
 import PaymentNumbers from "./PaymentNumbers";
 import SupportText from "./SupportText";
 
@@ -188,7 +188,8 @@ export default function SettlementForm({
   const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
   const amountUnits = parseUsdcAmount(plainAmount);
   const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
-  const held = step.kind === "held" && step.hold.kind !== "elsewhere" ? step.hold : null;
+  const held = step.kind === "held" && step.hold.kind !== "elsewhere" && step.hold.kind !== "elsewhere_unread" ? step.hold : null;
+  const notRead = step.kind === "held" && step.hold.kind === "elsewhere_unread";
   const byAnother = step.kind === "held" && step.hold.kind === "elsewhere" ? step.hold.on : null;
   // What this page knows by itself of other wallets' payments. The check before the payment reads it afresh.
   const known = bitcorn ? elsewhere({ asked: bitcorn.inDoubt, went: bitcorn.went, moves: bitcorn.moves, pending: fromKnownWallets(pending) }, registeredWalletAddress) : [];
@@ -214,7 +215,7 @@ export default function SettlementForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recipient, amount, reference]);
   /** While one may have gone, no sentence here may say that nothing was sent. */
-  const mayHaveGone = unclear.length > 0 || (bitcorn?.inDoubt.length ?? 0) > 0;
+  const mayHaveGone = unclear.length > 0 || (bitcorn?.inDoubt.length ?? 0) > 0 || bitcorn?.others.read === false;
   const say = (message: string) => (mayHaveGone ? aboutThisTry(message) : message);
   const earlier = (
     <>
@@ -234,7 +235,8 @@ export default function SettlementForm({
           othersHold={heldElsewhere(known, { recipient, units: typed.amountUnits }, new Set([...others, ...byAnother.map((p) => p.key)])) !== null}
         />
       )}
-      {earlierTry && !heldForNone && !byAnother && (
+      {notRead && bitcorn && <OthersNotRead others={bitcorn.others} justRefused onTryAgain={() => send()} onSaidNotPaid={() => send([LOOKED])} />}
+      {earlierTry && !heldForNone && !byAnother && !notRead && (
         <EarlierTry
           key={`${earlierTry.id} ${step.kind} ${answered}`}
           tried={earlierTry}

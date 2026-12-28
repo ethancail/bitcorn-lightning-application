@@ -10,7 +10,7 @@
 import { useState, type ReactNode } from "react";
 import { shortAddress, withCapitals } from "../address";
 import { basescanTxUrl, dollars, formatUsdcGrouped } from "../contract";
-import { lastAt, readLater, type Elsewhere } from "../twoWallets";
+import { lastAt, PATIENCE, readLater, type Elsewhere, type OthersRead } from "../twoWallets";
 import { canSayNo, isLive, noCountsFrom, type Hold, type UnclearTry } from "../unclearTries";
 import { dayOf } from "../useBlockTimes";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -218,6 +218,31 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
         <AnotherPayment many={more.length > 0} goesNow={!othersHold && on !== "bitcorn"} onYes={onSaidAnother} onNo={() => setAsking(false)}>
           {state === "went" ? "If it is for the same thing, you pay twice." : "If it is for the same thing, you could pay twice."}
         </AnotherPayment>
+      )}
+    </Warning>
+  );
+}
+
+/** This page never read what the member's other wallets paid, so nobody knows whether this bill is among it (twoWallets.ts). */
+export function OthersNotRead({ others, on = "metamask", justRefused, onTryAgain, onSaidNotPaid }: { others: OthersRead; on?: On; justRefused: boolean; onTryAgain: () => void; onSaidNotPaid: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <Warning about="unread">
+      {justRefused && "This try sent no USDC. "}
+      We can't check right now whether another wallet of yours has paid this bill. This page keeps trying.
+      {!asking && (
+        <div className="acts">
+          <button type="button" className="btn btn-primary" onClick={onTryAgain}>Try again</button>
+          {others.fails >= PATIENCE && <button type="button" className="btn btn-outline" onClick={() => setAsking(true)}>I've looked myself</button>}
+        </div>
+      )}
+      {asking && (
+        <Question
+          ask={`Look in ${on === "bitcorn" ? "MetaMask" : "your BitCorn wallet"}, and in any other wallet you've used here. Is this bill paid already?`}
+          answers={[[on === "bitcorn" ? "No, it isn't paid" : "No, send it now", onSaidNotPaid], ["Yes, or I'm not sure", () => setAsking(false)]]}
+        >
+          If one of them has paid it, you pay twice.
+        </Question>
       )}
     </Warning>
   );

@@ -182,7 +182,8 @@ export default function PaymentsList({
           {noOlder && <span className="hint" role="alert">Your node didn't answer. Try again.</span>}
         </div>
       )}
-      {view.kind === "loaded" && empty && !maybeGone && pastIsRead && !failedRead && <p className="hint">No payments yet. A new one can take a few minutes to show.</p>}
+      {bitcorn && !bitcorn.others.read && bitcorn.others.fails > 0 && !offline && <p className="hint" role="status">We can't check right now what your other wallets have paid.</p>}
+      {view.kind === "loaded" && empty && !maybeGone && pastIsRead && !failedRead && bitcorn?.others.read !== false && <p className="hint">No payments yet. A new one can take a few minutes to show.</p>}
       <p className="quiet">
         {names
           ? "Money you buy, or that somebody sends straight to your address, only shows in your balance. So does money you moved in another browser."

@@ -219,7 +219,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const startStep = initialLoadDone && walletStatus !== null
     ? nextStartStep({
         hasWallet: walletAddress !== null,
-        payments: payments.view.kind === "loaded" ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
+        payments: payments.view.kind === "loaded" && bitcorn?.others.read !== false ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
         balanceUnits: balance ? BigInt(balance.balance_units_raw) : null,
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })

@@ -20,6 +20,7 @@ import { untilCounted } from "./payments";
 import type { PendingEntry } from "./pendingStore";
 import { formatUsdc } from "./contract";
 import { lookInList, newTradeRef, type Search } from "./tradeRef";
+import type { OthersRead } from "./twoWallets";
 import { DEFAULT_CHAIN } from "./wagmi";
 import { hasRegisteredWallet } from "./walletStatusView";
 import { createTrips, isLive, isMove, stillTrue, type Ask, type MoveAsk, type PayAsk, type Trip } from "./walletTrips";
@@ -208,6 +209,10 @@ export interface BitcornWallet {
   inDoubt: AskedPayment[];
   /** Payments that went, from a wallet of this member's that isn't linked now, whichever browser they are from. This wallet's money is without them. */
   went: WentPayment[];
+  /** Whether `inDoubt` and `went` are what the node says, or only what it hasn't said yet. */
+  others: OthersRead;
+  /** Ask the node again. */
+  readOthers: () => void;
   /** Money moved out and brought in, asked for in this browser. */
   moves: Move[];
   /** Those nobody has said the end of, but for one the wallet is open on right here for the first time. */
@@ -247,6 +252,8 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   /** null: not read yet. */
   const [list, setAsked] = useState<AskedPayment[] | null>(null);
   const [wentThen, setWent] = useState<WentPayment[]>([]);
+  /** Of which linked wallet the list was read: another one's says nothing of what this one was linked in place of. */
+  const [others, setOthers] = useState<OthersRead & { of: string | null }>({ of: null, read: false, fails: 0 });
   const reads = useRef({ started: 0, shown: 0 });
   const refresh = useCallback(async () => {
     if (!it) return setAsked(null);
@@ -256,9 +263,11 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
       if (read < reads.current.shown) return; // a later one was quicker
       reads.current.shown = read;
       setWent(went);
+      setOthers({ of: address, read: true, fails: 0 });
       setAsked((was) => untilCounted(was ?? [], payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
     } catch {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
+      setOthers((was) => (was.of === address ? { ...was, fails: was.fails + 1 } : { of: address, read: false, fails: 1 }));
     }
     // Again when another wallet is linked: those on their way are the linked one's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -328,6 +337,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
       tx_hash: p.tx_hash!, submitted_at: p.asked_at, recipient_address: p.recipient_address, amount_human: formatUsdc(BigInt(p.amount_units_raw)),
       amount_units_raw: p.amount_units_raw, rpc_url: null, status: "submitted", onNode: true,
     })),
+    others: others.of === address ? others : { read: false, fails: 0 }, readOthers: () => void refresh(),
     moves: allMoves, movesInDoubt: allMoves.filter((m) => m.state === "maybe" && !(firstTime && isMove(trip!.ask) && trip!.ask.id === m.id)),
     dismissMove: it.dismissMove, sawMove: it.seen, pickedAs: (tradeRef) => here.of(tradeRef)?.name,
     askedHere: (tradeRef) => here.of(tradeRef) !== undefined,

@@ -110,7 +110,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
             {state === "unknown" && !trip.forgotten && (isMoney(ask) || ask.type === "collect") && (
               <button type="button" className="btn btn-primary btn-lg" onClick={() => wallet.start(ask)}>Check in my wallet</button>
             )}
-            {over && trip.code !== "not_linked_now" && !(doubt && doubt === alike) && !paidByAnother && (
+            {over && trip.code !== "not_linked_now" && !(doubt && doubt === alike) && !paidByAnother && (ask.type !== "pay" || wallet.others.read) && (
               <button type="button" className={doubt ? "btn btn-outline btn-lg" : "btn btn-primary btn-lg"} onClick={() => wallet.start(ask.type === "link" ? { type: "open" } : anew(ask))}>Try again</button>
             )}
             <button type="button" className="btn btn-outline btn-lg" onClick={wallet.clearTrip}>{said.good ? "Done" : "Close"}</button>

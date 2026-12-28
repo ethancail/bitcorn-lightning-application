@@ -23,7 +23,7 @@ import { addPendingEntry, getPendingEntries } from "./pendingStore";
 import { batchSupportOf, buildSettleBatch, readBatchResult } from "./settleBatch";
 import { createSettleRunner, ethPays, type ReceiptOutcome, type RefusalFix, type UpgradeChoice } from "./settleFlow";
 import { validateSettlementSubmit, type SubmitGuardResult } from "./submitGuard";
-import { elsewhere, fromKnownWallets, heldElsewhere, type ElsewhereHold } from "./twoWallets";
+import { elsewhere, fromKnownWallets, heldElsewhere, LOOKED, type ElsewhereHold } from "./twoWallets";
 import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
 import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
@@ -346,9 +346,11 @@ export function useSettle({
               count = await counted;
               const other = bitcornRef.current;
               if (earlier !== null || !other) return earlier;
-              // Nor by another wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look.
-              const { payments, went } = await stablecoinApi.getAskedPayments().catch(() => ({ payments: other.inDoubt, went: other.went }));
-              return heldElsewhere(elsewhere({ asked: payments, went, moves: other.moves, pending: fromKnownWallets(getPendingEntries(memberPubkey)) }, wallet), { recipient: recipientAddress, units: amountUnits }, input.others ?? new Set());
+              // Nor by another wallet. Every browser's payments are on the node; when it doesn't answer, this page goes by its last look, if it ever had one.
+              const now = await stablecoinApi.getAskedPayments().catch(() => null);
+              const { payments, went } = now ?? { payments: other.inDoubt, went: other.went };
+              const held = heldElsewhere(elsewhere({ asked: payments, went, moves: other.moves, pending: fromKnownWallets(getPendingEntries(memberPubkey)) }, wallet), { recipient: recipientAddress, units: amountUnits }, input.others ?? new Set());
+              return held ?? (now || other.others.read || input.others?.has(LOOKED) ? null : { kind: "elsewhere_unread" });
             },
             readUsdcBalance: async () =>
               (await client.readContract({
