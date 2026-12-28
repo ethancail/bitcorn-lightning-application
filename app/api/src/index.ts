@@ -20,6 +20,7 @@ import {
 import { insertOutboundPayment } from "./lightning/persist-payments";
 import { decodePaymentRequest } from "ln-service";
 import { getChannels, getPeers, getNodeInfo } from "./api/read";
+import type { NodeInfo } from "./types/node";
 import { getTreasuryMetrics } from "./api/treasury";
 import { getChannelMetrics } from "./api/treasury-channel-metrics";
 import { getPeerScores } from "./api/treasury-peer-scoring";
@@ -250,6 +251,7 @@ import {
   verifyConfirmation,
 } from "./utils/action-confirmation";
 import { readRawBody, withReplayableBody } from "./utils/request-replay";
+import { answerThrown } from "./utils/request-failure";
 import {
   verifyEntitlementToken,
   extractBearerToken,
@@ -498,9 +500,25 @@ const MEMBER_OPEN_REFUSAL_CODES = new Set([
 // Per-action confirmation gate + dispatch.
 //
 // Exported so tests can drive routes directly without booting a listener.
-// Everything from /health down lives in dispatchRequest and is unchanged; this
-// wrapper is the only thing between the socket and that chain.
+// Everything from /health down lives in dispatchRequest; gateRequest is the
+// only thing between the socket and that chain.
+//
+// NO REQUEST CAN STOP THE API: whatever gateRequest or a route throws is
+// answered and logged here (utils/request-failure.ts), so this never rejects.
+// A route that reads its body in a callback throws outside this promise;
+// withReplayableBody hands those throws to the same function.
 export async function handleRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse
+): Promise<void> {
+  try {
+    await gateRequest(req, res);
+  } catch (err) {
+    answerThrown(req, res, err);
+  }
+}
+
+async function gateRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse
 ): Promise<void> {
@@ -590,7 +608,9 @@ export async function handleRequest(
     return;
   }
 
-  if (verdict === "exempt") return dispatchRequest(withReplayableBody(req, raw), res);
+  const replayable = withReplayableBody(req, raw, (err) => answerThrown(req, res, err));
+
+  if (verdict === "exempt") return dispatchRequest(replayable, res);
 
   const route = findConfirmedRoute(method, url)!;
 
@@ -620,7 +640,27 @@ export async function handleRequest(
     return;
   }
 
-  return dispatchRequest(withReplayableBody(req, raw), res);
+  return dispatchRequest(replayable, res);
+}
+
+/**
+ * This node's own row, for a member-only route; or null once the refusal is
+ * sent. assertMember lets a missing row through (utils/role.ts says why), and
+ * there is no row until the first LND read, so that case is answered here:
+ * 503 node_not_ready, as stablecoin/handlers.ts does.
+ */
+function memberNode(res: http.ServerResponse): NodeInfo | null {
+  const node = getNodeInfo();
+  try { assertMember(node?.node_role); } catch (err: any) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
+    return null;
+  }
+  if (!node) {
+    res.writeHead(503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "node_not_ready", detail: "Your node isn't ready yet. Try again in a minute." }));
+  }
+  return node;
 }
 
 async function dispatchRequest(
@@ -1224,14 +1264,10 @@ async function dispatchRequest(
   // GET quote — preview the fee for the pay-from-node confirm step.
   // (More specific path than the POST below; method differs anyway.)
   if (req.method === "GET" && req.url === "/api/subscription/pay-from-node/quote") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     try {
-      const status = await deriveLocalMemberStatus(node!.pubkey);
+      const status = await deriveLocalMemberStatus(node.pubkey);
       if (!status.ok) {
         // The quote refuses whatever the send would (treasury-price-trust
         // spec §4 R8, §5 E1, §6.3), with what the modal shows: the verdict's
@@ -1269,15 +1305,12 @@ async function dispatchRequest(
   // this node's database only: no treasury fetch, and no clearing (that stays
   // with clearMarkersOnCredit, so a read can never lift the send guard).
   if (req.method === "GET" && req.url === "/api/subscription/pay-from-node/pending") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     try {
+      const answer = JSON.stringify({ pending: pendingPaymentOf(db, node.pubkey) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ pending: pendingPaymentOf(db, node!.pubkey) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[subscription] pay-from-node pending read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -1291,12 +1324,8 @@ async function dispatchRequest(
   // defense is two things together: the single in-flight send per node, and
   // the durable settlement marker that makes a repeat deliberate (D2).
   if (req.method === "POST" && req.url === "/api/subscription/pay-from-node") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     // The body the gate already verified: the echo of what the member was
     // shown, plus the two acknowledgements, each read only when literally
     // `true` (the gate hashed them as booleans). The echo is compared
@@ -1328,7 +1357,7 @@ async function dispatchRequest(
     try {
       const result = await executePayFromNode({
         origin: "manual",
-        memberPubkey: node!.pubkey,
+        memberPubkey: node.pubkey,
         expected: { amount_sats: amount, deposit_address: address },
         repeatAcknowledged: parsed.repeat_acknowledged === true,
         priceAcknowledged: parsed.price_acknowledged === true,
@@ -1396,12 +1425,8 @@ async function dispatchRequest(
     req.url?.startsWith("/api/profile/auto-pay/alerts/") &&
     req.url?.endsWith("/dismiss")
   ) {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     const idStr = req.url.slice("/api/profile/auto-pay/alerts/".length, -"/dismiss".length);
     const id = Number(idStr);
     if (!Number.isInteger(id) || id <= 0) {
@@ -1409,7 +1434,7 @@ async function dispatchRequest(
       res.end(JSON.stringify({ error: "invalid_alert_id" }));
       return;
     }
-    const updated = dismissAutoPayAlert(db, node!.pubkey, id);
+    const updated = dismissAutoPayAlert(db, node.pubkey, id);
     if (!updated) {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "alert_not_found" }));
@@ -1422,28 +1447,21 @@ async function dispatchRequest(
 
   // D. GET /api/profile/auto-pay/history — recent events (all statuses, 30d).
   if (req.method === "GET" && req.url?.startsWith("/api/profile/auto-pay/history")) {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
+    const answer = JSON.stringify({ alerts: getAutoPayAlertHistory(db, node.pubkey) });
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ alerts: getAutoPayAlertHistory(db, node!.pubkey) }));
+    res.end(answer);
     return;
   }
 
   // C. GET /api/profile/auto-pay — config + current price + price-change flag +
   //    active alerts + badge (one call feeds Profile, banner, and nav badge).
   if (req.method === "GET" && req.url === "/api/profile/auto-pay") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     try {
-      const cfg = await getAutoPayConfig(node!.pubkey);
+      const cfg = await getAutoPayConfig(node.pubkey);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(cfg));
     } catch (err: any) {
@@ -1455,13 +1473,9 @@ async function dispatchRequest(
 
   // A. POST /api/profile/auto-pay — body { enabled: boolean }.
   if (req.method === "POST" && req.url === "/api/profile/auto-pay") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const pubkey = node!.pubkey;
+    const node = memberNode(res);
+    if (!node) return;
+    const pubkey = node.pubkey;
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
@@ -1488,12 +1502,8 @@ async function dispatchRequest(
   //    price; a mismatch is 409 and records nothing (pay-from-node §4.1, Q6).
   //    Body validation here, not a confirmation: the route stays exempt.
   if (req.method === "POST" && req.url === "/api/profile/acknowledge-price-change") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
+    const node = memberNode(res);
+    if (!node) return;
     let shown: unknown;
     try {
       const raw = (await readRawBody(req)).toString("utf8");
@@ -1508,7 +1518,7 @@ async function dispatchRequest(
       return;
     }
     try {
-      const result = await acknowledgePriceChange(node!.pubkey, shown);
+      const result = await acknowledgePriceChange(node.pubkey, shown);
       if (!result.ok) {
         // 409: a refusal the member resolves (or cannot acknowledge: above the
         // cap, not a whole number). 503: the price could not be read or
@@ -1534,13 +1544,9 @@ async function dispatchRequest(
 
   // GET /api/profile/alias — current alias + timestamps + pseudonymous default.
   if (req.method === "GET" && req.url === "/api/profile/alias") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const pubkey = node!.pubkey;
+    const node = memberNode(res);
+    if (!node) return;
+    const pubkey = node.pubkey;
     const profile = getMemberProfile(pubkey);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
@@ -1555,13 +1561,9 @@ async function dispatchRequest(
 
   // POST /api/profile/alias — set/change the alias. Body: { alias: string }.
   if (req.method === "POST" && req.url === "/api/profile/alias") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const pubkey = node!.pubkey;
+    const node = memberNode(res);
+    if (!node) return;
+    const pubkey = node.pubkey;
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", async () => {
@@ -1608,13 +1610,9 @@ async function dispatchRequest(
 
   // DELETE /api/profile/alias — clear the alias (re-assert pubkey-hex default).
   if (req.method === "DELETE" && req.url === "/api/profile/alias") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const pubkey = node!.pubkey;
+    const node = memberNode(res);
+    if (!node) return;
+    const pubkey = node.pubkey;
     // Clear local state first: even if the LND apply lags, we must stop
     // re-asserting the old alias on the next boot (spec §3.B).
     clearMemberAliasRow(pubkey);
@@ -1639,19 +1637,16 @@ async function dispatchRequest(
   // treasury last said about THE CURRENT name — "accepted" | "rejected" |
   // null — from member_name_status (059); spec 2026-09-25 §7.2.
   if (req.method === "GET" && req.url === "/api/profile/name") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const profile = getMemberProfile(node!.pubkey);
+    const node = memberNode(res);
+    if (!node) return;
+    const profile = getMemberProfile(node.pubkey);
     const bitcornName = profile?.bitcorn_name ?? null;
+    const treasuryNameStatus = getTreasuryNameStatus(node.pubkey, bitcornName);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
       bitcorn_name: bitcornName,
       bitcorn_name_set_at: profile?.bitcorn_name_set_at ?? null,
-      treasury_name_status: getTreasuryNameStatus(node!.pubkey, bitcornName),
+      treasury_name_status: treasuryNameStatus,
     }));
     return;
   }
@@ -1661,13 +1656,9 @@ async function dispatchRequest(
   // unlike the alias route's generic rejection — that one exists to keep the
   // blocklist unexplained, and this field has no blocklist (§5.3).
   if (req.method === "POST" && req.url === "/api/profile/name") {
-    const node = getNodeInfo();
-    try { assertMember(node?.node_role); } catch (err: any) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "member_required", detail: err?.message }));
-      return;
-    }
-    const pubkey = node!.pubkey;
+    const node = memberNode(res);
+    if (!node) return;
+    const pubkey = node.pubkey;
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
@@ -1747,8 +1738,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ aliases: listPublicAliases() });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ aliases: listPublicAliases() }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[admin] public aliases read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -3283,8 +3275,9 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "node_info_unavailable" }));
         return;
       }
+      const answer = JSON.stringify(getMemberCosts(node.pubkey));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(getMemberCosts(node.pubkey)));
+      res.end(answer);
     } catch (err: any) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message }));
@@ -4074,8 +4067,9 @@ async function dispatchRequest(
         const row = db
           .prepare("SELECT * FROM contacts WHERE pubkey = ?")
           .get(normalized) as any;
+        const answer = JSON.stringify({ ok: true, contact: contactRow(row) });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, contact: contactRow(row) }));
+        res.end(answer);
       } catch (err: any) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: err?.message ?? "failed_to_create_contact" }));
@@ -4145,8 +4139,9 @@ async function dispatchRequest(
         db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
 
         const row = db.prepare("SELECT * FROM contacts WHERE id = ?").get(target.id) as any;
+        const answer = JSON.stringify({ ok: true, contact: contactRow(row) });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, contact: contactRow(row) }));
+        res.end(answer);
       } catch (err: any) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: err?.message ?? "failed_to_update_contact" }));
@@ -4798,12 +4793,13 @@ async function dispatchRequest(
              WHERE id = 1`,
           ).run();
         }
+        const minimumWarning = await krakenMinimumWarning();
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({
           ok: true,
           connected_at: now,
           address_status: address.resolution.status,
-          minimum_warning: await krakenMinimumWarning(),
+          minimum_warning: minimumWarning,
         }));
       } catch (err: any) {
         console.error("[autobuy-kraken-credentials-post]", err);
@@ -4909,6 +4905,7 @@ async function dispatchRequest(
           btc: available(KRAKEN_BALANCE_KEYS.btc) ?? 0,
         }, now);
       }
+      const minimumWarning = await krakenMinimumWarning();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         ok: true,
@@ -4917,7 +4914,7 @@ async function dispatchRequest(
         balances: balances.ok
           ? { usd: available(KRAKEN_BALANCE_KEYS.usd), usdc: available(KRAKEN_BALANCE_KEYS.usdc), btc: available(KRAKEN_BALANCE_KEYS.btc) }
           : null,
-        minimum_warning: await krakenMinimumWarning(),
+        minimum_warning: minimumWarning,
       }));
     } catch (err: any) {
       console.error("[autobuy-kraken-credentials-verify]", err);
@@ -5003,8 +5000,7 @@ async function dispatchRequest(
           if (d) funds = fundsCoverage(snap, cfg.base_unit_usd, d.multiplier, nowS);
         }
       }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
+      const answer = JSON.stringify({
         config: cfg ? {
           enabled: cfg.enabled === 1,
           base_unit_usd: cfg.base_unit_usd,
@@ -5052,7 +5048,9 @@ async function dispatchRequest(
         recent,
         missed,
         missed_error: missedError,
-      }));
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-status]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -5162,8 +5160,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ alerts: getAlertHistory(db) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ alerts: getAlertHistory(db) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts-history]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -5180,8 +5179,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify(getBadgeCount(db));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(getBadgeCount(db)));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts-badge]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -5238,8 +5238,9 @@ async function dispatchRequest(
       return;
     }
     try {
+      const answer = JSON.stringify({ alerts: getActiveAlerts(db) });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ alerts: getActiveAlerts(db) }));
+      res.end(answer);
     } catch (err: any) {
       console.error("[autobuy-alerts]", err);
       res.writeHead(500, { "Content-Type": "application/json" });
