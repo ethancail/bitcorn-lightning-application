@@ -32,6 +32,26 @@ export function statusBadge(status: string): { label: string; cls: string } {
   }
 }
 
+const ASKING_FOR_MS = 60 * 60_000;
+
+/**
+ * Is BitCorn still asking Loop whether this swap started? The call to Loop ended
+ * without its answer ("outcome_unknown"), or BitCorn stopped in the middle
+ * ("interrupted"); the API stores "failed" and corrects the record once Loop
+ * lists the swap (app/api/src/swaps/unconfirmed.ts). For an hour the pages say so
+ * and keep following it; after that they stop waiting, though the API does not.
+ */
+export function askingLoop(
+  swap: { status: string; failure_reason: string | null; updated_at: number },
+  nowMs: number = Date.now(),
+): boolean {
+  return (
+    swap.status === "failed" &&
+    (swap.failure_reason === "outcome_unknown" || swap.failure_reason === "interrupted") &&
+    nowMs - swap.updated_at < ASKING_FOR_MS
+  );
+}
+
 /**
  * The member's badge for a swap (drive-mode P2, R33 finding 9): the shared
  * map's, except that a temporary Loop failure reads "Not finished", matching
@@ -45,13 +65,19 @@ export function statusBadge(status: string): { label: string; cls: string } {
  * LoopOut call failed, but loopd may have persisted the swap and resumed it,
  * so Bitcorn can't say it failed (loopFailureCopy.ts's "couldn't confirm").
  * 10 characters in a monospaced badge, under "Not finished"'s 12, so R34's
- * measured threshold holds without re-measuring.
+ * measured threshold holds without re-measuring. "outcome_unknown" reads the
+ * same once the pages stop waiting; "Checking" (8) until then.
  */
-export function memberSwapBadge(status: string, failureReason: string | null): { label: string; cls: string } {
+export function memberSwapBadge(
+  status: string,
+  failureReason: string | null,
+  asking = false,
+): { label: string; cls: string } {
+  if (asking) return { label: "Checking", cls: "badge-amber" };
   if (status === "failed" && failureReason === "FAILURE_REASON_TEMPORARY") {
     return { label: "Not finished", cls: "badge-amber" };
   }
-  if (status === "failed" && failureReason === "loop_failed") {
+  if (status === "failed" && (failureReason === "loop_failed" || failureReason === "outcome_unknown")) {
     return { label: "Unverified", cls: "badge-amber" };
   }
   return statusBadge(status);

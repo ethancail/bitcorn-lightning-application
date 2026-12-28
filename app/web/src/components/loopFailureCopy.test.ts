@@ -30,6 +30,7 @@ const LOOPD: Record<SwapDirection, string[]> = {
 const BITCORN = [
   "Quote expired",
   "interrupted",
+  "outcome_unknown",
   "requote_required",
   "fee_rate_over_quote",
   "miner_fee_unknown",
@@ -67,6 +68,18 @@ describe("the money claims, as loopd's source supports them", () => {
   it("the pre-initiation refusals sent nothing (swapService.ts:200-252)", () => {
     for (const v of ["requote_required", "fee_rate_over_quote", "miner_fee_unknown", "Quote expired"]) {
       expect(loopFailureSentence(v, "loop_out"), v).toContain("nothing was sent");
+    }
+  });
+});
+
+describe("a swap that may be running", () => {
+  it("never reads as failed or not sent, and warns against starting another while it is checked", () => {
+    for (const direction of ["loop_out", "loop_in"] as const) {
+      for (const reason of ["outcome_unknown", "interrupted"]) {
+        const now = loopFailureSentence(reason, direction, true);
+        expect(now).toMatch(/Don't start another one/);
+        for (const s of [now, loopFailureSentence(reason, direction)]) expect(s).not.toMatch(/nothing was sent|failed|didn't go through/i);
+      }
     }
   });
 });
