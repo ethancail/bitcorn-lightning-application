@@ -58,6 +58,9 @@ export type VerifiedStatusResult =
        *  that is not JSON — `status_malformed`). */
       httpStatus?: number;
       bytes?: Buffer;
+      /** True only when BitCorn was asked and gave no answer at all: no
+       *  connection, a timeout, or a gateway's error page in its place. */
+      no_answer?: true;
     };
 
 /** The test seam (spec §11.1): LND's verifier, the expected treasury key and
@@ -78,6 +81,19 @@ async function defaultTreasuryKey(): Promise<string> {
   return ENV.treasuryPubkey;
 }
 
+/** What Cloudflare answers with, or a tunnel, when nothing behind it does. */
+const GATEWAY_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 527, 530]);
+
+/**
+ * Whether a failed answer came from a gateway and not from the treasury. Every
+ * error of ours carries a code in `error`, "I'm still looking for payments"
+ * (firstLook.ts, NOT_READY_BODY) included; a later one must too. Any other status
+ * is doubt, which counts as an answer.
+ */
+function isGatewayPage(httpStatus: number, bytes: Buffer): boolean {
+  return GATEWAY_STATUSES.has(httpStatus) && typeof parseStatusBytes(bytes)?.error !== "string";
+}
+
 /**
  * Fetch the treasury's status with a fresh nonce and decide its verdict
  * BEFORE parsing it (§3.1):
@@ -90,8 +106,9 @@ async function defaultTreasuryKey(): Promise<string> {
  * Never throws.
  *
  * `pinFor`: when this is THIS node's own status, its pubkey — a verified,
- * applicable body then writes the first-sight address pin (§6.2), whichever
- * reader triggered the fetch. Omitted for another member's bearer.
+ * applicable body then writes the first-sight address pin (§6.2), and any
+ * verified body is kept as the last checked answer (offlineMembership.ts),
+ * whichever reader triggered the fetch. Omitted for another member's bearer.
  */
 export async function fetchVerifiedTreasuryStatus(
   args: {
@@ -103,7 +120,7 @@ export async function fetchVerifiedTreasuryStatus(
   deps: VerifyingFetchDeps = {},
 ): Promise<VerifiedStatusResult> {
   const nonce = (deps.nonce ?? newStatusNonce)();
-  let httpStatus: number;
+  let httpStatus: number | undefined;
   let bytes: Buffer;
   let signatureHeader: string | null;
   try {
@@ -116,10 +133,11 @@ export async function fetchVerifiedTreasuryStatus(
     signatureHeader = res.headers.get(STATUS_SIGNATURE_HEADER);
     bytes = Buffer.from(await res.arrayBuffer());
     if (!res.ok) {
-      return { ok: false, code: "treasury_unreachable", detail: `treasury status ${res.status}`, httpStatus, bytes };
+      return { ok: false, code: "treasury_unreachable", detail: `treasury status ${res.status}`, httpStatus, bytes, ...(isGatewayPage(httpStatus, bytes) ? { no_answer: true } : {}) };
     }
   } catch (err: any) {
-    return { ok: false, code: "treasury_unreachable", detail: err?.message ?? String(err) };
+    // A status line that arrived before the line dropped is an answer.
+    return { ok: false, code: "treasury_unreachable", detail: err?.message ?? String(err), ...(httpStatus === undefined ? { no_answer: true } : {}) };
   }
 
   const verdict = await verifyStatusBytes({
@@ -156,6 +174,15 @@ export async function fetchVerifiedTreasuryStatus(
     } catch (err: any) {
       // Never block the read; the send path re-checks the pin itself (E1, E2).
       console.error("[subscription] deposit-address pin not written:", err?.message ?? String(err));
+    }
+  }
+  if (args.pinFor) {
+    try {
+      const { db } = await import("../db");
+      const { rememberStatus } = await import("./offlineMembership");
+      rememberStatus(db, args.pinFor, status, Date.now());
+    } catch (err: any) {
+      console.error("[subscription] last checked status not kept:", err?.message ?? String(err));
     }
   }
   return { ok: true, verdict: "verified", status, httpStatus, bytes };
