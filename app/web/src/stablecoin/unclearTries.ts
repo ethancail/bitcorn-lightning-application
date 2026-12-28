@@ -77,7 +77,7 @@ export interface UnclearTry {
   /** This page's other transactions from that wallet since then: approvals, and other
    *  payments. They count too, and aren't this payment. */
   own?: Hex[];
-  /** The wallet can only have sent it itself: it was asked for as a plain transaction, and the wallet had the ETH for it.
+  /** The wallet can only have sent it itself: it was asked for as a plain transaction, of a wallet that can't take its fee in USDC.
    *  Missing for anything else, and on an entry from before this was kept: then the count proves nothing (sentNothing). */
   alone?: true;
   /** The notes under which the member said that it is another payment than this. */
@@ -445,8 +445,9 @@ async function lookOf(reads: EarlierReads): Promise<{ look: number; block: numbe
  * All of that holds only for a payment the wallet sends itself (`alone`). MetaMask has a relayer of its own, and gives it any
  * payment whose network fee it takes in USDC or pays itself, also from an account with ETH, and often one that it upgrades on
  * the way (its delegation-7702-publish.ts; seen on Base Sepolia, 2026-12-28). The relayer sends that from its own account and
- * can still have it when MetaMask has reported an error. The page isn't told which way a payment went. So one request for
- * both steps never counts as the wallet's own, and nor does anything from a wallet that hasn't enough ETH.
+ * can still have it when MetaMask has reported an error. The page isn't told which way a payment went. So nothing asked of
+ * MetaMask, or of any wallet that can take its fee in USDC, is ever cleared by the count, and nor is one request for both
+ * steps of any wallet: the member is asked.
  *
  * Unless this page did it: a wallet numbers its transactions in order and uses each
  * number once, so when the page's own have every number since, there is none left for

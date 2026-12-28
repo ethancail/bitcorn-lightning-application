@@ -17,6 +17,7 @@ const WALLET = "0x1111111111111111111111111111111111111111";
 const TO = "0x" + "c".repeat(40);
 const HASH = "0x" + "b".repeat(64);
 const w = vi.hoisted(() => ({
+  metaMask: true,
   chain: 8453,
   allowance: 0n,
   nodeDown: false,
@@ -43,7 +44,7 @@ vi.mock("wagmi", () => {
     waitForTransactionReceipt: async () => ({ status: "success" }),
   };
   return {
-    useAccount: () => ({ address: WALLET, isConnected: true, connector: { name: "MetaMask" } }),
+    useAccount: () => ({ address: WALLET, isConnected: true, connector: { name: w.metaMask ? "MetaMask" : "Rabby" } }),
     useChainId: () => 8453,
     useConfig: () => client,
     usePublicClient: () => client,
@@ -60,7 +61,7 @@ vi.mock("wagmi", () => {
 });
 vi.mock("wagmi/actions", () => ({ getCapabilities: async () => ({}), getAccount: () => ({ chainId: w.chain }) }));
 vi.mock("../wagmi", () => ({ DEFAULT_CHAIN: { id: 8453 } }));
-vi.mock("../metaMask", () => ({ isMetaMask: () => true }));
+vi.mock("../metaMask", () => ({ isMetaMask: () => w.metaMask }));
 vi.mock("../useConnectLinked", () => ({ useLinkedConnected: () => true, useConnectLinked: () => ({ message: null, connecting: false }) }));
 vi.mock("../client", () => ({
   stablecoinApi: {
@@ -163,7 +164,7 @@ beforeEach(() => {
   localStorage.clear();
   sharedSettlePrompt.open = false;
   asked = [];
-  Object.assign(w, { chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [] });
+  Object.assign(w, { metaMask: true, chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [] });
 });
 afterEach(async () => {
   await leave();
@@ -219,6 +220,7 @@ it("permits: a payment already asked for is recorded when the wallet answers aft
 });
 
 it("says why it stopped, also when the earlier try's entry went during the run", async () => {
+  w.metaMask = false; // the earlier try is cleared by the wallet's count
   w.allowance = 10n ** 12n;
   w.write = (a) => (asked.push(a), Promise.reject(Object.assign(new Error("Internal"), { code: -32603 })));
   await open();
@@ -244,6 +246,7 @@ const unclear = (a: (typeof asked)[number]) => (
 const tenMinutesLater = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
 
 it("the page's own approval isn't held against the member, in the run it was for or in the next", async () => {
+  w.metaMask = false; // the earlier try is cleared by the wallet's count
   w.allowance = 10n ** 12n;
   w.write = unclear;
   await open();
@@ -317,6 +320,7 @@ it("with three equal invoices, another payment is said to go now only when no ot
 });
 
 it("a no about one of two equal invoices is said to send at once only when the other isn't in the way", async () => {
+  w.metaMask = false; // the earlier try is cleared by the wallet's count
   w.allowance = 10n ** 12n;
   w.write = unclear;
   await open();
@@ -328,7 +332,7 @@ it("a no about one of two equal invoices is said to send at once only when the o
   w.sent.push("0x03"); // the wallet did something: maybe one of them
   await send("Invoice 7");
   expect(page.textContent).toMatch(/earlier try to send [^)]*note “Invoice 8”/);
-  await press("I've looked in MetaMask");
+  await press("I've looked in Rabby");
   expect(page.textContent).not.toMatch(/at once/);
   await press("No, it didn't go");
   expect(page.textContent).not.toMatch(/at once/);

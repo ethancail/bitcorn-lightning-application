@@ -315,7 +315,7 @@ it("the wallet's count clears only a payment that the wallet can only have sent 
   saidYes(ME, triesOf(ME, PAY)[0].ref);
   attempt(PAY, "unclear");
   later(7 * MIN);
-  expect(await check()).toBeNull(); // a normal wallet, with ETH
+  expect(await check()).toBeNull(); // a wallet that can't take its fee in USDC
   const [key] = Object.keys(localStorage).filter((k) => k.includes("unclear"));
   localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)!).map(({ alone: _, ...t }: { alone?: true }) => t))); // as 1.18.55 wrote it
   expect(await check()).toMatchObject({ kind: "ask" });
