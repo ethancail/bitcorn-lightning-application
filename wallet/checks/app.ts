@@ -3,7 +3,7 @@
 // where the wallet is a window, and on a phone, in one tab; some use Back and Forward there, some lose an answer, and one loses the browser. The node page is plain HTTP at umbrel.local, and comes
 // from the web image's own server, as in real life.
 //   node checks/app.ts [chromium path] [where to put pictures]      (needs Foundry)
-//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared, dies
+//   ONLY=doubts,names node checks/app.ts      some members' parts: computer, phone, back, crowded, doubts, names, outside, closed, never, old, cleared, again, dies
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -62,7 +62,7 @@ const net = await serveNetwork({
   chain: (copy) => async (method, params) => { if (method === "eth_getLogs" && about(params)) throw new Error("no answer"); return copy(method, params); },
 });
 const web = buildWeb();
-const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed] = await Promise.all([
+const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed, twoPlaces] = await Promise.all([
   serveMember(net, web, { pubkey: `02${"a1".repeat(32)}`, page: 8760, api: 8761 }),
   serveMember(net, web, { pubkey: `02${"b2".repeat(32)}`, page: 8762, api: 8763 }),
   serveMember(net, web, { pubkey: `02${"c3".repeat(32)}`, page: 8764, api: 8765 }),
@@ -76,8 +76,9 @@ const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inT
   serveMember(net, web, { pubkey: `02${"eb".repeat(32)}`, page: 8796, api: 8797 }),
   serveMember(net, web, { pubkey: `02${"fc".repeat(32)}`, page: 8792, api: 8793 }),
   serveMember(net, web, { pubkey: `02${"1d".repeat(32)}`, page: 8794, api: 8795 }),
+  serveMember(net, web, { pubkey: `02${"2e".repeat(32)}`, page: 8798, api: 8799 }),
 ]);
-const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed];
+const everyone = [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inTheField, wiped, crashed, twoPlaces];
 /** The node by a number, as its members reach it when the name doesn't work. A browser keeps separate memory for it. */
 const BY_NUMBER = "192.168.1.50";
 /** Keeps pages in memory for Back and Forward, as members' browsers do: Playwright turns that off by itself. */
@@ -972,7 +973,8 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   await trip(p, "cancelled");
   const page = await said(p);
   await picture(p, "doubt-2-cancelled-the-second");
-  show("a move out whose answer was lost, asked for again and cancelled: the page still can't tell about the first, and doesn't say its money is there", told.includes("It went through") && !/still in your wallet/i.test(page) && /can't tell/i.test(page), page.slice(0, 400));
+  show("a move out whose answer was lost, asked for again and cancelled: the wallet has just said that the first one went, and the page says the same, once", told.includes("It went through") && /already moved \$5\.00 to this address/i.test(page)
+    && page.includes("Nothing was sent this time") && !/can't tell|may have gone|still in your wallet/i.test(page) && !(await p.locator("[data-maybe]").count()) && (await p.locator("[data-move]").count()) === 1, page.slice(0, 400));
   await second.close().catch(() => {});
   for (const end of ["cancel", "leave it open"] as const) {
     await p.reload();
@@ -988,15 +990,11 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
     await next.close().catch(() => {});
   }
   show("and $5.00 has left, once", (await net.holds(COINBASE)) - before === 5_000_000n, (await net.holds(COINBASE)) - before);
-  // They deal with it: the wallet is asked about that very one.
   await p.reload();
-  const settling = await popup(p, () => p.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON), keys);
-  await trip(p, "sent");
-  await settling.w.close();
-  await dismiss(p);
+  await p.locator("[data-move]").waitFor(SOON);
   const home = await said(p);
   await picture(p, "doubt-4-settled");
-  show("asked about by its own request, the first one is settled: in the list once, off the figure, and in doubt no more", !(await p.locator("[data-maybe]").count()) && (await p.locator("[data-move]").count()) === 1 && /Moved to My Coinbase account/.test(home) && home.includes("$95.00"), home);
+  show("so the first one is settled, also after a reload: in the list once, off the figure, and in doubt no more", !(await p.locator("[data-maybe]").count()) && (await p.locator("[data-move]").count()) === 1 && /Moved to My Coinbase account/.test(home) && home.includes("$95.00"), home);
   // The node still has the old balance: it hasn't looked since. On the same day the wallet tells of the last one like it, settled or not.
   const third = await out({ named: PLACE });
   await title(third, "Move this money out?");
@@ -1034,6 +1032,67 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   show("a payment whose answer was lost: the wallet tells of it on the next one's approve screen", /already paid \$7\.02 to this address.*went through/i.test(await main(w)), await main(w));
   await w.click("#cancel");
   await trip(p, "cancelled");
+}
+
+/** The trial with real nodes, faults 1 and 3: the same bill from the member's other browser, and one payment told two ways while the node is down. */
+async function otherBrowser(m: Member, { SELLER }: Others) {
+  const { c, p, keys } = await withWallet(m, 200_000_000n);
+  const down = /\/api\//;
+  const one = await popup(p, async () => (await fillIn(p, SELLER, "10", { name: DAVE })).click(), keys);
+  await title(one.w, "Approve this payment");
+  await c.route(down, (r) => r.abort());
+  await one.w.click("#approve");
+  await trip(p, "sent");
+  const dark = await said(p);
+  await picture(p, "again-0-node-down");
+  show("paid while the node is down: the panel and the list say the same", dark.includes("The network has confirmed it") && dark.includes(`Paid ${DAVE}`) && !/may have been sent|may have gone/i.test(dark) && !(await p.locator("[data-maybe]").count()), dark);
+  await c.unroute(down);
+  await one.w.close();
+  await m.sync();
+  await p.reload();
+
+  const bill = await popup(p, async () => (await fillIn(p, { named: DAVE }, "45", { note: "bill 10" })).click(), keys);
+  await title(bill.w, "Approve this payment");
+  await bill.w.click("#approve");
+  await trip(p, "sent");
+  await bill.w.close();
+  await lastIs(m, "sent");
+  const before = await net.holds(SELLER);
+
+  // A phone's width, and no memory of it.
+  const other = await visitor(m, { viewport: { width: 390, height: 844 } });
+  const q = await other.newPage();
+  const again = async () => {
+    await q.goto(`${m.page}/stablecoin`);
+    await button(q, "Pay").waitFor(SOON);
+    const go = await fillIn(q, { named: DAVE }, "45", { note: "bill 10" });
+    await q.locator("[data-paid-before]").waitFor();
+    await go.scrollIntoViewIfNeeded(); // so that the picture has the warning and the button
+    return { go, warning: (await q.locator("[data-paid-before]").innerText()).replace(/\s+/g, " ") };
+  };
+  const told = await again();
+  await picture(q, "again-1-told");
+  show("the same bill from the member's other browser, before the node has read the first: told as what it is, and Pay stays open", /was told that you sent \$45\.12 .*bill 10.*isn't confirmed yet/.test(told.warning) && !/you already paid|it went/i.test(told.warning), told.warning);
+  await m.sync();
+  const read = await again();
+  await picture(q, "again-2-went");
+  show("and once it has: the amount, the day and the note, and that it went", /You already paid \$45\.12 to this address on \w+ \d+ at .*bill 10.*and it went/.test(read.warning), read.warning);
+  const { w } = await popup(q, () => read.go.click(), keys);
+  await w.click("#find"); // this browser hasn't opened it before
+  await title(w, "Approve this payment");
+  const says = await main(w);
+  await w.screenshot({ path: `${SHOTS}/again-3-window.png`, fullPage: true });
+  show("the wallet's window there tells of it as the node's word, and nothing else on it changes", /Your node says that you already paid \$45\.12 to this address on /.test(says) && (await w.locator("#approve").innerText()) === "Approve" && !(await w.locator("#twice").count()), says);
+  await w.click("#cancel");
+  await trip(q, "cancelled");
+  const after = await said(q);
+  await picture(q, "again-4-cancelled");
+  show("cancelled there: nothing went, and the page says once that the bill is paid", (await net.holds(SELLER)) === before && after.includes("Nothing was sent this time") && after.includes("You already paid $45.12") && !/can't tell/i.test(after), after.slice(0, 400));
+  await dismiss(p);
+  const own = await popup(p, async () => (await fillIn(p, { named: DAVE }, "45")).click(), keys);
+  await title(own.w, "Approve this payment");
+  show("in the first browser the window goes by its own memory, and the node's word adds nothing", (await own.w.locator("#twice").count()) === 1 && !(await own.w.locator("#node-twice").count()), await main(own.w));
+  await own.w.click("#cancel");
 }
 
 /** Review A, 2: a device on the farm's network points a saved name at itself, and takes the name away again while the member types the amount. */
@@ -1480,6 +1539,7 @@ const flows: Record<string, () => Promise<void>> = {
   never: () => run("never", neverArrived, slow, { SELLER: NEW(9009), COINBASE: NEW(9010) }),
   old: () => run("old", leftForADay, idle, { SELLER: NEW(9011), COINBASE: NEW(9012) }),
   cleared: () => run("cleared", clearedWhileOpen, wiped, { SELLER: NEW(9013), COINBASE: NEW(9014) }),
+  again: () => run("again", otherBrowser, twoPlaces, { SELLER: NEW(9017), COINBASE: NEW(9018) }),
   dies: () => run("dies", browserDies, crashed, { SELLER: NEW(9015), COINBASE: NEW(9016) }),
 };
 /** By themselves: with more pages open at once the browser puts away those that "back" needs it to keep. */
