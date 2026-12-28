@@ -8,7 +8,7 @@ import { paidPeople, whoToOffer } from "./payments";
 import type { SettlementRow } from "./client";
 
 const row = (block_number: number, direction: "sent" | "received", other: string) =>
-  ({ block_number, log_index: 0, direction, recipient_address: direction === "sent" ? other : "0xme", sender_address: direction === "sent" ? "0xme" : other, amount_units_raw: "5000000" }) as SettlementRow;
+  ({ block_number, log_index: 0, direction, recipient_address: direction === "sent" ? other : "0xme", sender_address: direction === "sent" ? "0xme" : other, amount_units_raw: "5000000", fee_units_raw: "12500" }) as SettlementRow;
 const people = paidPeople([row(1, "sent", "0xdave"), row(2, "sent", "0xseed"), row(3, "received", "0xstranger"), row(4, "received", "0xneighbor")]);
 const names = [
   { address: "0xdave", name: "Dave's Elevator", place: false }, { address: "0xneighbor", name: "Neighbor", place: false }, { address: "0xcoinbase", name: "My Coinbase account", place: true },
