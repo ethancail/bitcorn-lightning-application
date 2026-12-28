@@ -22,7 +22,6 @@
 // LND 0.20.1: rpcserver.go WalletBalance, fetchPendingOpenChannels,
 // fetchWaitingCloseChannels, arbitratorPopulateForceCloseResp.
 
-import type { ChainTransaction, Channel, PendingChannel } from "ln-service";
 import { db } from "../db";
 import {
   getLndChainBalance,
@@ -33,6 +32,10 @@ import {
   getLndPendingChainBalance,
   getLndPendingChannels,
 } from "../lightning/lnd";
+
+type Channel = Awaited<ReturnType<typeof getLndChannels>>["channels"][number];
+type PendingChannel = Awaited<ReturnType<typeof getLndPendingChannels>>["pending_channels"][number];
+type ChainTransaction = Awaited<ReturnType<typeof getLndChainTransactions>>["transactions"][number];
 
 /** A swap to look for in LND's records. */
 export type SwapInLnd = {
