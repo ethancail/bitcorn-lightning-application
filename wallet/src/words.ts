@@ -32,7 +32,8 @@ export const T = {
   chooseDevice: "Use a second device", chooseDeviceText: "Another phone, a tablet or a security key, kept somewhere else. If BitCorn ever closed, only the 12 words would still work.",
   wordsTitle: "Your recovery words",
   words1: "Write these 12 words on paper, in order. Anyone who has them can take your money, so don't photograph them or save them on a device.",
-  words2: "BitCorn doesn't keep these words and can't replace them. Next we'll ask you for two of them, to check.",
+  /** Also what "Show me the words again" leads to: so never "these words are new" here, or someone could cross out the right paper. */
+  words2: "BitCorn doesn't keep these words and can't replace them. Next we'll ask you for two of them, to check. Stay here until your wallet is ready. If you leave and have to start over, you'll get 12 new words: cross these out and write down the new ones.",
   wordsDone: "I've written them down",
   checkTitle: "Check your words", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
   passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.", passkeyButton: "Set it up",
@@ -209,7 +210,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   wallet_unfinished: no("The network doesn't show a finished wallet for this device.", "If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one."),
   wrong_wallet: no("That opens a different wallet from the one linked to your node.", "Try your other device or your other words."),
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
-  wrong_word: aside("Those don't match.", "Check your paper and try again."),
+  wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),
   words_typo: aside("Those aren't 12 recovery words. One may be misspelled or missing.", "Check each word against your paper."),
   words_unknown: aside("These words don't open a BitCorn wallet.", "Check the spelling and the order."),
   keys_left: no("This device opens your wallet now, but a key you didn't just make was added to this wallet at the same time, and it still opens it.", "Tap Try again now to turn that one off too."),
