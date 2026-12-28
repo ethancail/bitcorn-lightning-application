@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { useAccount } from "wagmi";
 import { shortAddress, withCapitals } from "../address";
+import { AMOUNT_TYPED } from "../amountTyped";
 import { stablecoinApi, type ContractStateResponse, type WalletStatusResponse } from "../client";
 import { basescanAddressUrl, formatFeeRatePct } from "../contract";
 import { useLinkedConnected } from "../useConnectLinked";
@@ -77,8 +78,10 @@ export default function WalletLines({
       </summary>
       <div className="in">
         <p>
-          BitCorn's fee is {formatFeeRatePct(contractState.current_fee_bps)}%. It comes out of what the recipient
-          gets, not on top of what you send.
+          BitCorn's fee is {formatFeeRatePct(contractState.current_fee_bps)}%.{" "}
+          {isBitcorn && AMOUNT_TYPED === "what_they_get"
+            ? "You type what the other person gets, and the fee goes on top. Moving money out has no BitCorn fee."
+            : "It comes out of what the recipient gets, not on top of what you send."}
         </p>
         <p>
           Payments are {contractState.is_paused ? "paused" : "running"}. They go through BitCorn's payment contract{" "}

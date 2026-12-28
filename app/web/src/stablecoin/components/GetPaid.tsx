@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { copyText } from "../../components/copyText";
+import { AMOUNT_TYPED } from "../amountTyped";
 import { formatFeeRatePct } from "../contract";
 import AddressInFours from "./AddressInFours";
 
@@ -29,6 +30,7 @@ export default function GetPaid({
     return () => { cancelled = true; };
   }, [walletAddress]);
 
+  const rate = feeBps === null ? "" : `${formatFeeRatePct(feeBps)}% `;
   return (
     <>
       <div className="task-h">
@@ -41,16 +43,19 @@ export default function GetPaid({
           <span>This node is on a test network. Don't have anyone send real USDC here: it could be lost for good.</span>
         </div>
       )}
-      <p>Give this address to whoever is paying you.</p>
+      <p>
+        Give this address to whoever is paying you. They must send {testNetwork ? "test USDC on the Base Sepolia test network" : "USDC on the Base network"}.
+        With another coin or network, the money could be lost.
+      </p>
       <AddressInFours address={walletAddress} label="Your address" boxed />
       {qrUrl && <img className="qr" src={qrUrl} alt={`QR code for ${walletAddress}`} width={148} height={148} />}
       <div className="acts">
         <CopyAddress address={walletAddress} className="btn btn-primary btn-lg" />
       </div>
       <p className="hint">
-        Ask them to send {testNetwork ? "test USDC on the Base Sepolia test network" : "USDC on the Base network"}. If they pay through BitCorn, a{" "}
-        {feeBps === null ? "" : `${formatFeeRatePct(feeBps)}% `}fee comes out of what you receive and the payment shows
-        in your list. Any other way, it only shows in your balance.
+        {AMOUNT_TYPED === "what_they_get"
+          ? `Ask for the full amount you're owed. If they pay from a BitCorn wallet, BitCorn's ${rate}fee goes on top and they pay it. If they pay through BitCorn with MetaMask, the fee comes out of what you get. Paid any other way, it shows only in your balance, not in your list.`
+          : `If they pay through BitCorn, a ${rate}fee comes out of what you receive and the payment shows in your list. Any other way, it only shows in your balance.`}
       </p>
     </>
   );
