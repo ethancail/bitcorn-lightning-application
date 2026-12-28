@@ -838,7 +838,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     const home = (await x.there(p, "#it-was-me, #send-out")) ? await x.screen(p) : "";
     await x.fromNode(p, x.PAY(1));
     const paying = (await x.there(p, "#it-was-me, #approve")) ? await x.screen(p) : "";
-    x.show("told plainly on opening it, with as many keys as before", [home, paying].every((s) => s.includes("The keys on this wallet have changed") && s.includes("1 key came on and 1 key went off")), home);
+    x.show("told plainly on opening it, with as many keys as before", [home, paying].every((s) => s.includes("A new way into your wallet was added") && s.includes("1 new way to open this wallet was added and 1 was turned off")), home);
     if (await p.locator("#it-was-me").count()) await p.click("#it-was-me");
     x.show("and once they say it was them, on with it", await x.there(p, "#approve"));
   },
@@ -978,7 +978,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await q.click("#try-passkey");
     await q.locator("#approve, #ready").first().waitFor();
     const told = await q.locator("main").innerText();
-    x.show("told before anything is turned off, with the new figures", it.owners.size === 3 && told.includes("1 key came on") && told.includes("turns off 2 passkeys"), told);
+    x.show("told before anything is turned off, with the new figures", it.owners.size === 3 && told.includes("1 new way to open this wallet was added") && told.includes("turns off 2 passkeys"), told);
     if (await q.locator("#approve").count()) await q.click("#approve");
     await x.title(q, "You're back in");
     const said = await q.locator("main").innerText();
@@ -1003,7 +1003,7 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await p.click("#try-passkey");
     await x.title(p, "Now approve it");
     const told = await p.locator("main").innerText();
-    x.show("told that it came on, before approving", told.includes("1 key came on") && told.includes("turns off 1 other passkey"), told);
+    x.show("told that it came on, before approving", told.includes("1 new way to open this wallet was added") && told.includes("turns off 1 other passkey"), told);
     await d.at(d.first, true);
     await d.at(usb, false);
     await p.click("#approve");

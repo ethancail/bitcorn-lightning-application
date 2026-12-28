@@ -189,8 +189,9 @@ function tellChanges(asker: Asker, at: Address, owners: KeyOnWallet[], next: () 
     see(at, owners);
     return next();
   }
-  show(T.changedTitle, p(T.changed(on, off)), p(T.changedText),
-    button("it-was-me", T.changedMe, () => { see(at, owners); return next(); }, { slow: true }),
+  // Both in the same look, so that habit picks neither.
+  show(T.changedTitle(on), p(T.changed(on, off)), p(T.changedText),
+    button("it-was-me", T.changedMe, () => { see(at, owners); return next(); }, { look: "plain", slow: true }),
     button("not-me", T.changedNotMe, () => recover(asker, () => tellChanges(asker, at, owners, next, then), only(at), then), { look: "plain" }),
     asker.page !== null && cancel(asker));
 }

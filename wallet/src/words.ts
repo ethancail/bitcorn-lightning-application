@@ -6,6 +6,9 @@ import type { FailureCode } from "./failure.ts";
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 /** Where USDC has to be sent on. */
 const BASE = MAINNET_ON ? "the Base network" : "the Base Sepolia test network";
+/** What came on a wallet and went off it since, without the part that is none. */
+const waysChanged = (on: number, off: number) =>
+  [on > 0 && `${count(on, "new way")} to open this wallet ${on === 1 ? "was" : "were"} added`, off > 0 && `${on > 0 ? off : `${count(off, "way")} to open this wallet`} ${off === 1 ? "was" : "were"} turned off`].filter(Boolean).join(" and ");
 const UNLOCK = "your face, a fingerprint or a PIN";
 
 export const T = {
@@ -68,7 +71,7 @@ export const T = {
   approveOldTitle: "Now approve it", approveOldButton: "Approve",
   approveOld: "Use the device you already had. This turns on the new one. It moves no money.",
   /** Only when the keys changed between "Set up this device" and here. */
-  changedNow: (on: number, off: number) => `While you were doing this, ${count(on, "key")} came on this wallet and ${count(off, "key")} went off. If that wasn't you, someone else may be using this wallet right now.`,
+  changedNow: (on: number, off: number) => `While you were doing this, ${waysChanged(on, off)}. If that wasn't you, someone else may be using this wallet right now.`,
   recovering: "Turning on this device…", recoveredTitle: "You're back in",
   recovered: (off: number) => `This device opens your wallet now. ${off === 0 ? "No old passkey was turned off." : off === 1 ? "1 old passkey was turned off and doesn't open this wallet any more." : `${off} old passkeys were turned off and don't open this wallet any more.`}`,
   keysLabel: "What opens this wallet",
@@ -78,10 +81,11 @@ export const T = {
   ].filter(Boolean).join(" and "),
   keysHint: "Is that more than you set up? Tap “I lost my phone” below. It turns off every passkey but the new one and the one you use there.",
   noWayBack: "This wallet has no way back in: the 12 words or the second device it was made with don't open it. Send your money out, then make a new wallet from your node.",
-  changedTitle: "The keys on this wallet have changed",
-  changed: (on: number, off: number) => `Since you last opened it in this browser, ${count(on, "key")} came on and ${count(off, "key")} went off.`,
-  changedText: "If that was you, go on. If it wasn't, someone else may be able to open this wallet and take your money.",
-  changedMe: "It was me", changedNotMe: "It wasn't me", otherPasskey: "Use another device or key",
+  /** The only alarm there is for a stolen wallet. */
+  changedTitle: (on: number) => (on > 0 ? "A new way into your wallet was added" : "A way into your wallet was turned off"),
+  changed: (on: number, off: number) => `Since you last opened it in this browser, ${waysChanged(on, off)}.`,
+  changedText: "Did you set up another device, or get back in after losing one? If not, someone else may be able to open this wallet and take your money.",
+  changedMe: "Yes, that was me", changedNotMe: "No, that wasn't me", otherPasskey: "Use another device or key",
 
   // Linking
   linkTitle: "Last step: link your wallet to your BitCorn page",
