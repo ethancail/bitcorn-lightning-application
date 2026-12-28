@@ -3,12 +3,16 @@
 
 import type { AskedPayment, SavedName, SettlementRow } from "./client";
 import type { PendingEntry } from "./pendingStore";
+import { netUnits } from "./settlementAmounts";
 
 export interface PaidPerson {
   /** Lower case. */
   address: string;
   times: number;
+  /** What left the last time, BitCorn's fee in it: what is typed on MetaMask's form. */
   lastUnits: bigint;
+  /** What they got of it: what is typed with the BitCorn wallet. */
+  lastGot: bigint;
   /** The block of the last one: useBlockTimes.ts knows its day. */
   lastBlock: number;
 }
@@ -26,7 +30,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
     const address = row.recipient_address.toLowerCase();
     const seen = people.get(address);
     if (seen) seen.times += 1;
-    else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw), lastBlock: row.block_number });
+    else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw), lastGot: netUnits(row), lastBlock: row.block_number });
   }
   return [...people.values()];
 }

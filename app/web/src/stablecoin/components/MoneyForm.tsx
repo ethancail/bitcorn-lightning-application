@@ -44,6 +44,12 @@ export const BASE = DEFAULT_CHAIN.id === 8453 ? "the Base network" : "the Base S
 const DONE_TYPING_MS = 900;
 const NOT_AN_AMOUNT = "That isn't an amount. Use numbers, like 1850 or 1850.50.";
 
+/** The last amount, as the next screen asks for it: what they got, or what left, with the fee in it. */
+const lastTime = ({ lastGot, lastUnits, lastBlock }: PaidPerson, timeOf: Props["timeOf"]): string => {
+  const at = timeOf(lastBlock);
+  return `Last time ${AMOUNT_TYPED === "what_they_get" ? `they got ${dollars(lastGot)}` : `you paid ${dollars(lastUnits)}`}${at === undefined ? "" : `, on ${dayOf(at)}`}`;
+};
+
 /** Whom, as the member picked them. `name`: what they saw there; null for an address alone; undefined while the names haven't been read. */
 export interface Who { address: string; name: string | null | undefined }
 
@@ -159,17 +165,14 @@ export default function MoneyForm(props: Props) {
         )}
         {choices.length > 0 && !isAddress && (
           <ul className="who">
-            {choices.map((c) => {
-              const at = c.paid && timeOf(c.paid.lastBlock);
-              return (
-                <li key={c.address}>
-                  <button type="button" onClick={() => setTo({ address: c.address, name: c.name })}>
-                    <span className={c.name ? "t" : "t ident"}>{c.name ?? shortAddress(withCapitals(c.address))}</span>
-                    <span className="s">{c.name && <span className="ident">{shortAddress(withCapitals(c.address))}</span>}{c.paid && <span>Last paid {dollars(c.paid.lastUnits)}{at !== undefined && ` on ${dayOf(at)}`}</span>}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {choices.map((c) => (
+              <li key={c.address}>
+                <button type="button" onClick={() => setTo({ address: c.address, name: c.name })}>
+                  <span className={c.name ? "t" : "t ident"}>{c.name ?? shortAddress(withCapitals(c.address))}</span>
+                  <span className="s">{c.name && <span className="ident">{shortAddress(withCapitals(c.address))}</span>}{c.paid && <span>{lastTime(c.paid, timeOf)}</span>}</span>
+                </button>
+              </li>
+            ))}
           </ul>
         )}
       </form>
@@ -177,7 +180,7 @@ export default function MoneyForm(props: Props) {
   );
 }
 
-function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, movesInDoubt, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
+function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, timeOf, movesInDoubt, people, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
   const to = who.address;
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState<string | null>(null);
@@ -255,6 +258,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
   const free = !isLive(bitcorn.trip);
   const refused = settle.step.kind === "error" && !(free && settle.step.message === BUSY) ? settle.step : null;
   const same = (address: string) => address.toLowerCase() === to.trim().toLowerCase();
+  const before = out ? undefined : people.find((p) => same(p.address));
   const maybeSent = bitcorn.inDoubt.find((p) => same(p.recipient_address));
   const maybeMoved = movesInDoubt.find((m) => m.address !== null && same(m.address));
   const onItsWay = pending.find((p) => p.status === "submitted" && !p.onNode && same(p.recipient_address));
@@ -309,6 +313,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
           <span aria-hidden className="cur">$</span>
           <input id="sc-amount" className="in-box" inputMode="decimal" autoComplete="off" placeholder="0.00" value={amount} onChange={(e) => { setAmount(e.target.value); setProblem(null); setAsLastSeen(false); }} />
         </div>
+        {before && amount.trim() === "" && <div className="hint">{lastTime(before, timeOf)}.</div>}
         {out && balanceUnits !== null && <div><button type="button" className="txt" onClick={() => void allOfIt()}>All of it</button></div>}
         {out && units !== null && units === all && !isWholeCents(units) && <div className="hint">That is exactly {formatUsdcGrouped(units)} USDC.</div>}
         {notAnAmount && !problem && <Problem>{NOT_AN_AMOUNT}</Problem>}

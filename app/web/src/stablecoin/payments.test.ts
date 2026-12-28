@@ -1,5 +1,6 @@
 // guards: money, trust, logic
 // catches: a look-alike address that paid the member offered as someone they paid;
+// the total with the fee given for what the other person got, which is what is typed the next time;
 // "1,85" sent as 185; a new member shown the wrong next step; money from MetaMask
 // whose transaction nobody knows standing above every newer payment for good; a
 // payment in neither of the node's two lists for a moment, and its money shown as there.
@@ -13,20 +14,20 @@ const SELLER = "0x" + "c2".repeat(20);
 const STRANGER = "0x" + "d3".repeat(20);
 const ME = "0x" + "a1".repeat(20);
 
-function row(direction: "sent" | "received", other: string, block: number, units: string): SettlementRow {
+function row(direction: "sent" | "received", other: string, block: number, units: string, fee = "0"): SettlementRow {
   return {
     block_number: block, tx_hash: "0x" + String(block).padStart(64, "0"), log_index: 0,
     sender_address: direction === "sent" ? ME : other,
     recipient_address: direction === "sent" ? other : ME,
-    amount_units_raw: units, fee_units_raw: "0", amount_human: "", fee_human: "",
+    amount_units_raw: units, fee_units_raw: fee, amount_human: "", fee_human: "",
     trade_ref: "", settled_at: 0, discovered_at: 0, direction,
   };
 }
 
 describe("people this wallet has paid", () => {
   it("permits: someone paid twice, with the latest amount, whatever the rows' order", () => {
-    const rows = [row("sent", SELLER, 5, "100"), row("sent", SELLER.toUpperCase().replace("0X", "0x"), 9, "250")];
-    expect(paidPeople(rows)).toEqual([{ address: SELLER, times: 2, lastUnits: 250n, lastBlock: 9 }]);
+    const rows = [row("sent", SELLER, 5, "100"), row("sent", SELLER.toUpperCase().replace("0X", "0x"), 9, "1854740000", "4636850")];
+    expect(paidPeople(rows)).toEqual([{ address: SELLER, times: 2, lastUnits: 1_854_740_000n, lastGot: 1_850_103_150n, lastBlock: 9 }]);
   });
 
   it("refuses: someone who only paid the member", () => {
