@@ -73,7 +73,7 @@ const [desk, phone, backA, backB, doubting, renamed, away, shut, slow, idle, inT
   serveMember(net, web, { pubkey: `02${"b8".repeat(32)}`, page: 8784, api: 8785 }),
   serveMember(net, web, { pubkey: `02${"c9".repeat(32)}`, page: 8786, api: 8787 }),
   serveMember(net, web, { pubkey: `02${"da".repeat(32)}`, page: 8788, api: 8789 }),
-  serveMember(net, web, { pubkey: `02${"eb".repeat(32)}`, page: 8790, api: 8791 }),
+  serveMember(net, web, { pubkey: `02${"eb".repeat(32)}`, page: 8796, api: 8797 }),
   serveMember(net, web, { pubkey: `02${"fc".repeat(32)}`, page: 8792, api: 8793 }),
   serveMember(net, web, { pubkey: `02${"1d".repeat(32)}`, page: 8794, api: 8795 }),
 ]);
@@ -98,6 +98,8 @@ const tier = new Map<Member, "current" | "worker_lapsed">(everyone.map((m) => [m
 const ticketTakes = new Map<Member, number>();
 /** Set to cut a page off from the network, as a farm's internet does. */
 const blind = new Set<BrowserContext>();
+/** The node is, too: it can ask nobody for a ticket, and has written the payment down by then. */
+const nodeCutOff = new Set<BrowserContext>();
 /** What every page has asked the network's public node for. The node looks for payments, so no page may search. */
 const askedOfNetwork = new Map<string, number>();
 /** A block of a member's node that their pages are told was made at this time, in ms. */
@@ -131,7 +133,12 @@ async function visitor(m: Member, options: Parameters<typeof browser.newContext>
     const answer = await fetch(net.fork.url, { method: "POST", headers: { "content-type": "application/json" }, body: r.request().postData()! });
     await r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: await answer.text() });
   });
-  await c.route("**/api/stablecoin/wallet/ticket", async (r) => { const takes = ticketTakes.get(m); if (takes) await sleep(takes); await r.continue().catch(() => {}); });
+  await c.route("**/api/stablecoin/wallet/ticket", async (r) => { const takes = ticketTakes.get(m); if (takes) await sleep(takes);
+    if (!nodeCutOff.has(c)) return r.continue().catch(() => {});
+    const at = new URL(r.request().url());
+    const response = await r.fetch({ url: at.href.replace(at.hostname, "127.0.0.1"), headers: { ...r.request().headers(), host: at.host } });
+    await r.fulfill({ response, json: { ticket: null, why: "unreachable" } });
+  });
   await c.route("**/api/subscription/status", (r) => r.fulfill({ headers: { "access-control-allow-origin": r.request().headers().origin ?? m.page }, json: {
     applicable: true, member_pubkey: "02", current_tier: tier.get(m), paid_through: Date.now(), price_sats: 50_000, period_days: 30, deposit_address: "bcrt1q", last_payment_at: null, last_payment_txid: null,
     grace: { fresh_until: 0, worker_until: 0, routing_until: 0, close_at: 0 }, treasury_signature: "verified",
@@ -1234,8 +1241,26 @@ async function neverArrived(m: Member, { SELLER, COINBASE }: Others) {
 
   const on = await phoneWith(inTheField, 100_000_000n);
   const q = on.p;
+  /** The farm's line goes down, or comes back. The phone still reaches the node, on the farm's own Wi-Fi. */
+  const line = async (up: boolean) => {
+    for (const cut of [blind, nodeCutOff]) if (up) cut.delete(on.c); else cut.add(on.c);
+    if (up) await on.c.unroute(`${WALLET}/**`); else await on.c.route(`${WALLET}/**`, (r) => r.abort());
+  };
+  await line(false);
+  for (const kind of ["move", "payment"] as const) {
+    await (kind === "move" ? await moveOut(q, COINBASE, "5", PLACE) : await fillIn(q, SELLER, "3")).click();
+    await trip(q, "closed");
+    if (kind === "payment") await states(inTheField, "not_sent");
+    await sleep(500);
+    const says = await said(q);
+    await picture(q, `never-6-offline-${kind}`);
+    show(`a ${kind} on a phone with no internet: the page stays, says that nothing was sent, and leaves nothing in doubt, here or on the node`, q.url().startsWith(inTheField.page) && says.includes("No internet connection") && says.includes("Nothing was sent.")
+      && !/may have (gone|been sent)|Did you approve/i.test(says) && !(await q.locator("[data-maybe]").count()) && (await states(inTheField, kind === "payment" ? "not_sent" : "")) === (kind === "payment" ? "not_sent" : ""), says);
+    await dismiss(q);
+  }
+  await line(true);
   await on.c.route(`${WALLET}/**`, (r) => r.abort()); // no signal in the field
-  await (await moveOut(q, COINBASE, "5", PLACE)).click();
+  await (await moveOut(q, { named: PLACE }, "5")).click();
   await q.waitForURL((u) => !u.href.startsWith(inTheField.page)).catch(() => {});
   await sleep(500);
   await q.goBack({ waitUntil: "commit" });
@@ -1263,6 +1288,20 @@ async function neverArrived(m: Member, { SELLER, COINBASE }: Others) {
   await q.locator("[data-maybe] button", { hasText: "Remove from list" }).click();
   await q.locator("[data-maybe]").waitFor({ state: "detached" });
   show("taken off, nothing says that it wasn't sent", !unpaid(await said(q)), await said(q));
+
+  // One that the wallet did get, and that nobody answered for. Asked about again with the line down, it is still one that may have gone.
+  await (await fillIn(q, SELLER, "4")).click();
+  await q.locator("#approve:not([disabled])").waitFor();
+  await q.goBack({ waitUntil: "commit" });
+  await trip(q, "unknown");
+  await q.reload();
+  await line(false);
+  await q.locator("[data-maybe] button", { hasText: "Check in my wallet" }).click(SOON);
+  await q.locator("[data-trip=unknown]", { hasText: "No internet connection" }).waitFor(SOON);
+  const doubt = await said(q);
+  await picture(q, "never-7-offline-in-doubt");
+  show("a payment in doubt, asked about again with no internet: the page stays, says so, and never that nothing was sent", q.url().startsWith(inTheField.page) && !unpaid(doubt) && doubt.includes("may have gone") && (await lastIs(inTheField, "maybe")) && (await q.locator("[data-maybe]").count()) === 1, doubt);
+  await line(true);
 }
 
 /** A node that hasn't read the past yet; and review C, 3, 5 and 10: two payments somebody backed out of a day ago; another wallet linked instead; and a browser with no room left. */

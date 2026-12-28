@@ -129,6 +129,8 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
   const why = message ?? (code && REASONS[code]);
   // Of this request alone, and never of the member's money.
   const nothing = ask.type === "collect" ? ` ${others ? "Nothing was brought over this time." : "Nothing was brought over."}` : isMoney(ask) ? ` ${others ? "Nothing was sent this time." : "Nothing was sent."}` : "";
+  const offline = code === "offline" ? "No internet connection, so your wallet couldn't open." : null;
+  if (offline && state === "closed") return { title: `${offline}${nothing}`, text: "Try again when you're back online." };
   if (ask.type === "collect") {
     switch (state) {
       case "waiting": return { title: "Go on in your wallet", text: "It asks MetaMask for one signature, and then for your approval. Nothing has moved yet." };
@@ -141,7 +143,7 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
         ? { title: "We can't tell if your money came over.", text: "Your wallet doesn't remember it, so it can't tell you. Look at what is left in MetaMask before you start again." }
         : unheard
         ? { title: "Did you approve bringing your money over?", text: "If you did, it may be in your wallet already. Check there before you start again." }
-        : { title: "We can't tell yet if your money came over.", text: "Check in your wallet before you start again." };
+        : { title: "We can't tell yet if your money came over.", text: offline ? `${offline} Check there once you're back online, before you start again.` : "Check in your wallet before you start again." };
     }
   }
   // Stopped at the last step of getting a wallet. The wallet is there: it was made, or opened, before the link was asked for.
@@ -185,7 +187,7 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
         // Whoever went back before approving and whoever's answer was lost look the same from here. So there is a sentence for each, and the member knows which one is theirs.
         // "This time": one asked for before may have gone.
         ? { title: `Did you approve the ${amount}${whom}?`, text: `Don't ${yet}: if you approved it in your wallet, it may have gone. If you went back before you approved it, nothing was sent this time. Not sure? Check in your wallet.` }
-        : { title: `We can't tell yet if your ${amount} went.`, text: `It may have gone, so don't ${yet}. Check in your wallet first. It stays in your list.` };
+        : { title: `We can't tell yet if your ${amount} went.`, text: offline ? `${offline} It may have gone, so don't ${yet}. Check in your wallet once you're back online. It stays in your list.` : `It may have gone, so don't ${yet}. Check in your wallet first. It stays in your list.` };
     }
   }
 }

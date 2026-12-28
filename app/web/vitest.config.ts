@@ -65,6 +65,7 @@ import react from "@vitejs/plugin-react";
 /** `.test.ts` files that need the DOM, so stay on jsdom. Paths relative to app/web. */
 export const DOM_TS_TESTS: readonly string[] = [
   "src/bitcorn-wallet/broughtBack.test.ts", // window events, sessionStorage, a form
+  "src/bitcorn-wallet/offline.test.ts", // the wallet client: window events, sessionStorage, a form
   "src/components/copyText.test.ts", // navigator.clipboard, document.execCommand
   "src/confirmInput.test.ts", // createRoot render
   "src/inputZoom.test.ts", // document.createElement + Element.matches

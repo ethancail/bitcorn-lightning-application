@@ -31,6 +31,10 @@ const moves = movesHere(() => localStorage);
 const newId = (): string => newTradeRef().slice(2, 26);
 
 const network = createPublicClient({ chain: DEFAULT_CHAIN, transport: http(undefined, { retryCount: 0 }) });
+/** How long a member who has tapped waits to hear that there is no internet. */
+const REACH_MS = 8000;
+const canReadNetwork = (): Promise<boolean> =>
+  Promise.race([network.getBlockNumber({ cacheTime: 0 }).then(() => true, () => false), new Promise<boolean>((no) => setTimeout(no, REACH_MS, false))]);
 /** The last block whose time was asked for: the node's list gets longer every half hour, and is asked how long it is far more often. */
 let made = { block: 0, at: 0 };
 async function timeOf(block: number): Promise<number> {
@@ -143,8 +147,10 @@ function connect(url: string) {
       if (got.ticket !== null) return got.ticket;
       return got.why === "not_a_member" ? undefined : { none: got.why === "other_wallet" ? "other_wallet" : "unchecked" };
     },
+    reachable: canReadNetwork,
     onAnswer: trips.onAnswer,
     onSilence: trips.onSilence,
+    onNotLeft: trips.onNotLeft,
   });
   return {
     now, counted, look,

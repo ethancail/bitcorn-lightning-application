@@ -27,6 +27,13 @@ export interface Options {
    * Not asked for a link, which costs BitCorn nothing.
    */
   ticket?(ask: Exclude<Ask, { type: "link" }>, id: string): Promise<string | undefined | { none: NoTicket }>;
+  /**
+   * Can this browser read the network at all? Asked in one tab only, right before this page is left, and only when nobody could be asked for a ticket (`unchecked`).
+   * When that fails too (false, or throwing) there is no internet: the wallet's page couldn't load, and the member would come back from the browser's own error page to a payment that
+   * may have gone. So the page stays, and `onNotLeft` is told. Both have to fail, so that one service that is down never stands between a member and their wallet. Answer within a few
+   * seconds: the member is waiting. Only this one answer counts: what comes later sends nothing.
+   */
+  reachable?(): Promise<boolean>;
   /** `id`: this one request's, new for every ask() that doesn't bring its own. The same payment can be asked for more than once, and one answer is about one of them. "" when nothing was asked: `busy`. */
   onAnswer(answer: Answer, ask: Ask, id: string): void;
   /**
@@ -36,6 +43,8 @@ export interface Options {
    * `given`: false when the wallet never got this request at all. Only the page that asked can know that: one loaded again, or a copy of its tab, always says "maybe".
    */
   onSilence(ask: Ask, maybeSent: boolean, id: string, given: boolean): void;
+  /** This page wasn't left (`reachable`): the wallet never got this one request, and never will. It says nothing about an earlier one for the same money. */
+  onNotLeft?(ask: Ask, id: string): void;
 }
 
 const KEY = "bitcorn-wallet-asked";
@@ -66,7 +75,7 @@ export function createWalletClient(o: Options) {
     nextWay = null;
     const id = what.id ?? newId();
     const mine: Pending = { ask: what, id, way, handed: false, maybe: false };
-    const withTicket = async (): Promise<object> => {
+    const withTicket = async (): Promise<Record<string, unknown>> => {
       if (what.type === "link" || !o.ticket) return what;
       try {
         const got = await o.ticket(what, id);
@@ -84,7 +93,14 @@ export function createWalletClient(o: Options) {
       return knock(mine, win, withTicket());
     }
     pending = mine;
-    void withTicket().then((request) => leave(mine, request));
+    void withTicket().then(async (request) => {
+      if (request.noTicket === "unchecked" && o.reachable && o.onNotLeft && !(await o.reachable().catch(() => false))) {
+        if (pending !== mine) return; // a window from before this page was loaded again has answered for this very request meanwhile
+        pending = null;
+        return o.onNotLeft(what, id);
+      }
+      leave(mine, request);
+    });
   }
 
   /** To the wallet in this tab. A form, because browsers put this page's own name on one, and nobody else can (see fromTab in conversation.ts). */

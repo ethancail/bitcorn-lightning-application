@@ -8,7 +8,8 @@
 //     or "failed": it holds for every request up to the one it names, but for its
 //     own alone when the wallet doesn't remember an earlier one. Or its window
 //     said that nothing had left and was then closed: that is the end of that one
-//     request, and of no other.
+//     request, and of no other. A page that stayed where it was because there is no
+//     internet (`offline`) is the second kind, never the first: nobody asked the wallet.
 //   - A payment wasn't sent only when every request ever made for it has ended so,
 //     in any tab, and the node's list of payments, whole for long enough by then
 //     (tradeRef.ts), doesn't have it. That takes about two hours. The list isn't
@@ -74,7 +75,7 @@ export interface Trip {
   forgotten?: true;
   /** `failed`, before anything was asked for it, now or ever. */
   notAsked?: true;
-  /** Why it failed: the wallet's own code, or our words. */
+  /** Why it failed: the wallet's own code, or our words. With `closed`, or `unknown` because of an earlier request, only `offline`: no internet, so the wallet was never opened. */
   code?: string;
   message?: string;
 }
@@ -144,6 +145,12 @@ export function createTrips(d: TripDeps) {
     notSent({ ask, state: "closed" });
   }
 
+  /** There is no internet, so this page wasn't left. As with a window closed before it was given anything: it speaks for this one request. */
+  function onNotLeft(ask: Ask): void {
+    counted(ask);
+    notSent({ ask, state: "closed", code: "offline" });
+  }
+
   /**
    * This request sent nothing. `upTo`: nor did any other up to that one. `all`: and the wallet knows that of each of them by itself. `noMemory`: the wallet doesn't know what came of
    * an earlier try, so its no is about this request alone. The node's list can settle a payment then; a move is in no list, so it stays in doubt.
@@ -157,7 +164,7 @@ export function createTrips(d: TripDeps) {
       const went = d.moves?.went(ask.id!);
       if (went) return show(gone(ask, went));
       if (so.state !== "closed") d.moves?.over(ask.id!);
-      else if (!d.moves?.closed(ask.id!, ask.nth)) return unclear(ask);
+      else if (!d.moves?.closed(ask.id!, ask.nth)) return unclear(ask, false, false, so.code);
       return show(so);
     }
     if (ask.type !== "pay") return show(so);
@@ -165,7 +172,7 @@ export function createTrips(d: TripDeps) {
     const nth = ask.nth ?? 0;
     if (so.state === "closed" || noMemory) d.here?.wasClosed(ask.tradeRef, nth);
     else d.here?.isOver(ask.tradeRef, Math.max(nth, upTo));
-    if (!d.here?.allOver(ask.tradeRef)) return unclear(ask, false, noMemory);
+    if (!d.here?.allOver(ask.tradeRef)) return unclear(ask, false, noMemory, so.code);
     // This request sent nothing, and it is the newest. Of those before it that is known already.
     const answered = d.here.clearTo(ask.tradeRef) >= nth - 1 && d.here.isNewest(ask.tradeRef, nth);
     // Or the wallet answers for all of them, up to the newest there is.
@@ -188,11 +195,11 @@ export function createTrips(d: TripDeps) {
    * It may have gone, and what is said is never "not paid". `unheard`: then the page asks the member. A payment that went shows as such once the node lists it,
    * or another page here has heard so (stillTrue). A move is looked for in this browser's own list: a page that Back brings from memory didn't hear what the one after it was told.
    */
-  function unclear(ask: Ask, unheard = false, forgotten = false): void {
+  function unclear(ask: Ask, unheard = false, forgotten = false, code?: string): void {
     const went = isMove(ask) && d.moves?.went(ask.id!);
     if (went) return show(gone(ask, went));
     if (ask.type !== "pay" && !isMove(ask)) return show({ ask, state: "closed" });
-    show({ ask, state: "unknown", ...(unheard ? { unheard } : {}), ...(forgotten ? { forgotten } : {}) });
+    show({ ask, state: "unknown", ...(unheard ? { unheard } : {}), ...(forgotten ? { forgotten } : {}), ...(code === "offline" ? { code } : {}) });
   }
 
   /** It may have gone by this very request, and the wallet can't tell any more. */
@@ -229,7 +236,7 @@ export function createTrips(d: TripDeps) {
     }
   }
 
-  return { start, onAnswer, onSilence, clear: () => { if (!isLive(trip)) trip = null; } };
+  return { start, onAnswer, onSilence, onNotLeft, clear: () => { if (!isLive(trip)) trip = null; } };
 }
 
 /**
