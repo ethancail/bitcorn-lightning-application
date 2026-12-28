@@ -13,6 +13,7 @@ import os from "os";
 import path from "path";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LndFilesMissingError } from "../lightning/lndPaths";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pfn-exec-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -23,6 +24,8 @@ const h = vi.hoisted(() => ({
   status: null as unknown,
   statusOk: true,
   balance: 1_000_000,
+  unconfirmed: 0,
+  reserve: 0,
   feeThrows: null as unknown,
   balanceThrows: null as unknown,
   sendThrows: null as unknown,
@@ -49,9 +52,9 @@ vi.mock("../lightning/lnd", () => ({
     if (h.feeThrows) throw h.feeThrows;
     return { tokens_per_vbyte: 2 };
   }),
-  getLndChainBalance: vi.fn(async () => {
+  getLndWalletFunds: vi.fn(async () => {
     if (h.balanceThrows) throw h.balanceThrows;
-    return { chain_balance: h.balance };
+    return { confirmed_sats: h.balance, total_sats: h.balance + h.unconfirmed, reserve_sats: h.reserve };
   }),
   sendLndToChainAddress: vi.fn(async () => {
     if (h.sendThrows) throw h.sendThrows;
@@ -102,6 +105,8 @@ beforeEach(() => {
   h.status = applicable();
   h.statusOk = true;
   h.balance = 1_000_000;
+  h.unconfirmed = 0;
+  h.reserve = 0;
   h.feeThrows = null;
   h.balanceThrows = null;
   h.sendThrows = null;
@@ -324,7 +329,7 @@ describe("C9 — the hold time (ruling 2: 48 hours, an env setting)", () => {
   });
 });
 
-describe("C13 — ruling 3: what clears or keeps a marker is WHERE the error arose", () => {
+describe("C13 — a refusal before the send leaves no marker; an unclear send keeps it", () => {
   // One case per refusal, each asserting no marker directly: a marker left by
   // one refusal must not be able to show up as a different refusal later.
   it("status unavailable → no active marker", async () => {
@@ -349,16 +354,70 @@ describe("C13 — ruling 3: what clears or keeps a marker is WHERE the error aro
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
   });
 
-  it("an error from the send call keeps the marker active", async () => {
-    h.sendThrows = new Error("rpc error: something unexpected");
-    expect(await manual()).toMatchObject({ ok: false, code: "send_failed" });
-    expect(active()).toHaveLength(1);
+  // LND's whole text (lnwallet ErrReservedValueInvalidated), as ln-service passes it on.
+  const RESERVE =
+    "reserved wallet balance invalidated: transaction would leave insufficient funds for " +
+    "fee bumping anchor channel closings (see debug log for details)";
+  const lndAnswer = (code: number, details: string) => [500, "UnexpectedSendCoinsError", { err: { code, details } }];
+
+  it.each([
+    ["LND has no coins to pay with", [503, "InsufficientBalanceToSendToChainAddress"], "refused_by_lnd"],
+    ["LND would go under its reserve", lndAnswer(2, RESERVE), "refused_by_lnd"],
+    ["LND's files are missing, so no call was made", new LndFilesMissingError(), "not_called"],
+  ])("proof that nothing was sent releases the marker, and auto-pay may try again: %s", async (_name, thrown, reason) => {
+    h.sendThrows = thrown;
+    const r = await auto();
+    expect(r.ok).toBe(false);
+    expect(r).not.toHaveProperty("may_have_been_sent");
+    expect(db.prepare("SELECT cleared_reason, txid FROM subscription_send_marker").all()).toEqual([
+      { cleared_reason: reason, txid: null },
+    ]);
+    h.sendThrows = null;
+    expect(await auto()).toMatchObject({ ok: true });
   });
 
-  it("ruling 4: an 'insufficient funds' from the send call keeps the marker too — never decided by error text", async () => {
-    h.sendThrows = new Error("insufficient funds available to construct transaction");
-    expect(await manual()).toMatchObject({ ok: false, code: "insufficient_funds" });
+  it.each([
+    ["LND's words without LND's answer", new Error("insufficient funds available to construct transaction")],
+    ["LND's reserve words from a lost connection", lndAnswer(14, RESERVE)],
+    ["the reserve words with more behind them", lndAnswer(2, `${RESERVE}: rpc error`)],
+    ["a broadcast that failed for want of a fee", lndAnswer(2, "insufficient fee, rejecting replacement")],
+    ["a dropped connection", lndAnswer(14, "Connection dropped")],
+    ["a connection never made, as far as we can tell", lndAnswer(14, "No connection established")],
+    ["an answer without a txid", [500, "ExpectedTransactionIdForSendCoinsTransaction"]],
+    ["an unknown error", new Error("rpc error: something unexpected")],
+  ])("anything less keeps the marker, and the next auto try sends nothing: %s", async (_name, thrown) => {
+    h.sendThrows = thrown;
+    expect(await auto()).toMatchObject({ ok: false, may_have_been_sent: true });
     expect(active()).toHaveLength(1);
+    h.sendThrows = null;
+    vi.mocked(lnd.sendLndToChainAddress).mockClear();
+    expect(await auto()).toMatchObject({ code: "settlement_pending" });
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe("the wallet must cover the price, the fee and what LND keeps back", () => {
+  const FEE = 300; // 2 sat/vB × 150 vB
+
+  it("one sat short of all three refuses before any marker and names the sat; the exact sum sends", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE + 20_000 - 1;
+    expect(await auto()).toMatchObject({ code: "insufficient_funds", shortfall_sats: 1, reserve_sats: 20_000 });
+    expect(active()).toHaveLength(0);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    h.balance += 1;
+    expect(await auto()).toMatchObject({ ok: true });
+  });
+
+  it("unconfirmed bitcoin counts toward the reserve, as LND counts it, but can't pay", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE;
+    h.unconfirmed = 20_000;
+    expect(await auto()).toMatchObject({ ok: true });
+    db.prepare("DELETE FROM subscription_send_marker").run();
+    h.balance -= 1;
+    h.unconfirmed += 1;
+    expect(await auto()).toMatchObject({ code: "insufficient_funds", shortfall_sats: 0 });
   });
 });
 

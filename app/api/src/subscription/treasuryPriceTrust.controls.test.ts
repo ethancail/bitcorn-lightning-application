@@ -62,6 +62,7 @@ vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
   getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 2 })),
   getLndChainBalance: vi.fn(async () => ({ chain_balance: 10_000_000 })),
+  getLndWalletFunds: vi.fn(async () => ({ confirmed_sats: 10_000_000, total_sats: 10_000_000, reserve_sats: 0 })),
   sendLndToChainAddress: vi.fn(async () => ({ id: `tx${h.nextTxid++}` })),
   lndVerifyMessage: vi.fn(async (message: string, signature: string) => {
     const made = h.sigs.get(signature);
