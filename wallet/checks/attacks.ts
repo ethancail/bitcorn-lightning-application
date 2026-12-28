@@ -984,6 +984,21 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     const said = await q.locator("main").innerText();
     x.show("two went, and the page says two", x.passkeysOn(x.newest()).length === 1 && said.includes("2 old passkeys were turned off"), said);
   },
+  // guards the warning about changed keys: this screen opens the wallet by a way of its own
+  "a lost phone, with the second device in hand": async (x) => {
+    const p = await (await x.visitor()).newPage();
+    await x.makeWithDevice(p, await x.device(p));
+    const it = x.on(x.newest())!;
+    await p.goto(x.WALLET);
+    await p.click("#recover");
+    await p.click("#recover-device");
+    await p.click("#make-passkey");
+    await x.title(p, "That device already opens your wallet");
+    x.show("the device that opened it isn't set up twice, and nothing on the wallet has changed", it.owners.size === 2 && x.passkeysOn(x.newest()).length === 2, it.owners.size);
+    it.owners.set(it.next++, `0x${"cc".repeat(64)}`);
+    await p.click("#find");
+    x.show("opened from there, a key that came on meanwhile is told of first", (await x.there(p, "#it-was-me")) && !(await p.locator("#send-out").count()), await x.screen(p));
+  },
   "r3 a key comes on while another passkey is getting back in": async (x) => {
     const p = await (await x.visitor()).newPage();
     const d = await x.device(p);
