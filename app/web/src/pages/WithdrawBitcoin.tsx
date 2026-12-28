@@ -848,7 +848,7 @@ export default function WithdrawBitcoin() {
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {shownError && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{shownError}</div>}
+            {shownError && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{shownError}</div>}
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                 <div className="stat-label">Amount</div>
