@@ -47,18 +47,17 @@ Glow variants (`--green-glow`, `--red-glow`, etc.) are 10–12% backgrounds for 
 
 The primary button (`.btn-primary`) is an ink button: `--text` fill, `--bg` word, an amber rule beneath.
 
-
-The tests hold these: `colourContrast.test.ts` computes every ruled pairing in both themes; `amberWords.guard.test.ts` fails on any amber word outside a glyph marker (Daybreak's own files are exempt until Daybreak adapts); `capacityText.guard.test.tsx` checks the rendered capacity words.
+No test holds the colour, type, input-size or table rules on this page: those tests were removed on purpose (`docs/TEST_GUARDS.md`). Check them on the screen, in both themes. Daybreak's own files are exempt from the amber-word rule until Daybreak adapts.
 
 ### Typography
 
 - `--font`: Inter — the one UI font, for text, labels and numbers (tabular digits). `--sans` and `--mono` are both `var(--font)`; `--mono` is a kept name, not a monospace.
 - `--font-id`: IBM Plex Mono — identifiers only: node IDs, pubkeys, txids, addresses, invoices, hashes. The `.ident` class sets it.
 - Both are set in `font.css`, the only file that names a face. There is no font setting. In JSX use these variables, never a face's name.
-- Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`, so the parser guards keep reading real sizes. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
-- No font size under 9px at text 1.0 (UI redesign P5; PR 9) — the hard limit the tests enforce, under the steps' floor. SVG text in a scaled viewBox is judged by its rendered size at 390px and 1440px. `typeFloor.test.ts`, `typeShrink.test.ts` and `LiquidityTopology.test.tsx` hold it.
-- The root is `calc(14px * var(--text-scale))`, pinned by `rootSize.test.ts`. Daybreak inherits it, and six tests model the 14px literally — a change re-values every screen (see that test's list).
-- Text-entry controls are at least 16px on a touch screen, so iOS Safari does not zoom the page when one takes focus. Under `@media (pointer: coarse)` every text-entry `input`, every `select` and every `textarea` is `max(16px, 1rem)` — at least 16px, and never smaller than its own size; checkboxes, radios, sliders and button inputs are untouched. A desktop (a fine pointer) renders at the control's own size. So: **give a text-entry control its size with a class, never an inline `fontSize`** (an inline size beats the floor), and keep that class rule under 1rem and under the floor's specificity, `(0,2,2)`. The viewport is not locked (no `maximum-scale` / `user-scalable=no`) and the root stays 14px. `inputZoom.test.ts` holds it. The Auto-Buy page's selects and textarea (`components/autoBuy/`, no-touch above) take their sizes from classes too, by a style-only exception Ethan approved for this change; no control anywhere carries an inline size. Decision: `decisions/2026-10-16-member-ui-fixes-item-2-ios-input-zoom-coarse-pointer-16px-floor-inline-sizes-removed.md` (member-ui-fixes item 2, ruling S2).
+- Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
+- No font size under 9px at text 1.0 (UI redesign P5; PR 9) — the hard limit, under the steps' floor. SVG text in a scaled viewBox is judged by its rendered size at 390px and 1440px.
+- The root is `calc(14px * var(--text-scale))`. Daybreak inherits it; a change re-values every screen.
+- Text-entry controls are at least 16px on a touch screen, so iOS Safari does not zoom the page when one takes focus. Under `@media (pointer: coarse)` every text-entry `input`, every `select` and every `textarea` is `max(16px, 1rem)` — at least 16px, and never smaller than its own size; checkboxes, radios, sliders and button inputs are untouched. A desktop (a fine pointer) renders at the control's own size. So: **give a text-entry control its size with a class, never an inline `fontSize`** (an inline size beats the floor), and keep that class rule under 1rem and under the floor's specificity, `(0,2,2)`. The viewport is not locked (no `maximum-scale` / `user-scalable=no`) and the root stays 14px. The Auto-Buy page's selects and textarea (`components/autoBuy/`, no-touch above) take their sizes from classes too, by a style-only exception Ethan approved for this change; no control anywhere carries an inline size. Decision: `decisions/2026-10-16-member-ui-fixes-item-2-ios-input-zoom-coarse-pointer-16px-floor-inline-sizes-removed.md` (member-ui-fixes item 2, ruling S2).
 
 ### Layout
 
@@ -71,7 +70,7 @@ The tests hold these: `colourContrast.test.ts` computes every ruled pairing in b
 
 ### `.panel` + `.panel-header` + `.panel-title` + `.panel-body`
 
-The standard containing element. Always use a panel instead of raw `<div>` for sectioning. A panel is ONE level of containment (3B): `.panel-header` is a title row inside it, with no background strip or rule of its own, and its spacing assumes a `.panel-body` follows. A header followed by something else, or alone, still spaces correctly (`panelContainment.test.ts`), but don't put a box inside a panel to re-create a strip.
+The standard containing element. Always use a panel instead of raw `<div>` for sectioning. A panel is ONE level of containment (3B): `.panel-header` is a title row inside it, with no background strip or rule of its own, and its spacing assumes a `.panel-body` follows. A header followed by something else, or alone, still spaces correctly, but don't put a box inside a panel to re-create a strip.
 
 ```tsx
 <div className="panel">
@@ -111,7 +110,7 @@ For 2/3/4-column stat displays.
 </div>
 ```
 
-Write `.alert-type` headings in sentence case ("Channel opening submitted"); the rule no longer uppercases them (P6-2, `sentenceCase.test.ts`). `.panel-title` is still uppercase. On the treasury dashboard an alert is a compact `AlertRow` (heading on one line, detail one tap away) instead.
+Write `.alert-type` headings in sentence case ("Channel opening submitted"); the rule no longer uppercases them (P6-2). `.panel-title` is still uppercase. On the treasury dashboard an alert is a compact `AlertRow` (heading on one line, detail one tap away) instead.
 
 ```tsx
 <AlertRow severity="warning" heading={alert.heading || "Treasury alert"} detail={alert.message} action={<Link …>Enter now →</Link>} />
@@ -130,8 +129,8 @@ Pill tags for statuses. Used in history tables, peer tags, etc.
 On a phone (< 768px) a table is one line per row only if every row fits; otherwise it is a card — the title cell on its own line, then each value with its column's name beside it. Opt-in, by class:
 
 - `.phone-card` — always a card on a phone. On ChannelsPage's four lane tables, the subscription payments table and Payments' history (drive-mode P2, R34 item 4; its With and Memo values may wrap, having no length limit).
-- `.phone-fit` inside a `.phone-fit-wrap` size container — one line where the widest possible row fits, a card otherwise, at the reader's text size. Top Up's history and Withdraw's (same columns, date format and badges; R34 item 4); its threshold `calc(17.1em + 103px)` was measured from the widest row the code can produce. Change that row (a higher refill or withdrawal cap, a new status label, the date format), or the root font size, and the threshold must be re-measured — `phoneTables.css.test.ts` holds the readings.
-- The hooks every opted-in table needs: `td-primary` on each row's title cell, `data-label="<column header>"` on every other cell, `col-secondary` on a column a one-line table may hide, `row-detail` on an expanded detail row (`phoneTables.markup.test.tsx` checks them against the headers).
+- `.phone-fit` inside a `.phone-fit-wrap` size container — one line where the widest possible row fits, a card otherwise, at the reader's text size. Top Up's history and Withdraw's (same columns, date format and badges; R34 item 4); its threshold `calc(17.1em + 103px)` was measured from the widest row the code can produce. Change that row (a higher refill or withdrawal cap, a new status label, the date format), or the root font size, and the threshold must be re-measured.
+- The hooks every opted-in table needs: `td-primary` on each row's title cell, `data-label="<column header>"` on every other cell, `col-secondary` on a column a one-line table may hide, `row-detail` on an expanded detail row. Each `data-label` must match its column's header; nothing checks that for you.
 
 Any other `.data-table` keeps the old phone behaviour: a 600px minimum, scrolling sideways in its wrapper.
 

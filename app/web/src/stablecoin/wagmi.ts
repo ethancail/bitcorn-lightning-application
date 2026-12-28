@@ -1,10 +1,9 @@
 // Wagmi v2 configuration for the stablecoin rail.
 //
-// Three connectors per spec amendment §1 (the wallet picker's three
-// stacked options):
-//   - Coinbase Smart Wallet (top, "Recommended — no seed phrase")
-//   - MetaMask (middle)
-//   - "Other wallet" via WalletConnect v2 (bottom)
+// Three connectors (spec amendment §1): Coinbase Smart Wallet, MetaMask, and
+// "Other wallet" via WalletConnect v2. The page offers MetaMask only (Ethan,
+// 2026-12-22); the other two stay so a wallet linked before then still connects
+// on page load.
 //
 // Chain coverage: Base Sepolia (84532) for the Phase 1 contract deployment;
 // Base mainnet (8453) included so a v2 mainnet migration doesn't require
@@ -12,9 +11,7 @@
 // (defaults to Base Sepolia 84532 — matches handlers.ts readChainId()).
 //
 // WalletConnect projectId is read from VITE_WALLETCONNECT_PROJECT_ID. When
-// absent, the WalletConnect connector is omitted entirely and the wallet
-// picker's "Other wallet" tile renders as disabled-with-config-hint rather
-// than offering a broken modal. Future deltas: wire this through the
+// absent, the WalletConnect connector is omitted entirely. Future deltas: wire this through the
 // existing Cloudflare Worker's secrets-fetch path if we want to avoid
 // shipping the projectId in the frontend bundle (it's a public ID by
 // design, so static config is acceptable for v1).
@@ -78,7 +75,7 @@ const baseConnectors = [
 // `TypeError: crypto.randomUUID is not a function` at CoinbaseWalletProvider.request
 // — before any popup opens.
 //
-// HOW THAT STRING REACHED A FARMER: WalletRegistrationPanel's connect catch is
+// HOW THAT STRING REACHED A FARMER: the old wallet panel's connect catch was
 // `e.detail ?? e.shortMessage ?? e.message`, so the raw TypeError message rendered
 // straight into the red alert. That is the surface the gate protects.
 //
@@ -107,8 +104,7 @@ const baseConnectors = [
 //
 // Umbrel serves this app over plain HTTP on a LAN host (umbrel-app.yml port 3200),
 // so this is the stock member-node condition. UPSTREAM FIX IS HTTPS FOR THE MEMBER
-// UI; until then the picker gates the Coinbase tile on window.isSecureContext
-// (secureContext.ts) and MetaMask carries the recommendation.
+// UI. secureContext.ts has the check a page offering Coinbase again would need.
 
 const connectors = WC_PROJECT_ID
   ? [

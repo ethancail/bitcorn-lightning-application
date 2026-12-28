@@ -25,8 +25,8 @@ From step 3 onward you are publishing immutable-by-convention image tags and
 offering an update to real nodes running real money. There is **no tested rollback
 path** — see [Rollback](#rollback-untested).
 
-Facts verified against the tree at `18f99b3` (2026-08-03). Line numbers move;
-the file paths don't.
+No single commit vouches for this whole page: each part was checked when it was
+last edited (`git blame docs/RELEASE.md`). Line numbers move; the file paths don't.
 
 Two claims here are **not** tree-derived and cannot be: step 4's automatic refresh
 and step 6's pending-update behaviour come from observing a live node on 2026-08-03.
@@ -51,6 +51,7 @@ cannot tell you how `umbreld` behaves at runtime.
 | 7 | `umbreld` re-serializes compose, pulls the pinned tags | AUTOMATED |
 | 8 | `exports.sh` sources the operator `.env`; compose starts | AUTOMATED |
 | 9 | API boots; migrations run | AUTOMATED |
+| **10** | **Back-merge `main` into `develop`**, right after step 3a | **MANUAL — do not skip** |
 
 ---
 
@@ -100,9 +101,16 @@ Branch, push, open a PR. **Opening it publishes the images (step 2.5)**, so open
 change is final, and merge nothing into its head branch while it is open. Merging is what
 shows the version to nodes.
 
-**Which branch to cut from:** in practice, straight from the feature branch or
-from `main`. See [Releasing from `develop`](#releasing-from-develop) before doing
-the `develop` variant — it has a footgun the normal path doesn't.
+**Which branch:** work gathered on `develop` ships as a `develop` → `main` PR, or from a
+`release/X.Y.Z` branch cut from `develop`; one small change can go from its own branch
+straight to `main`. See what recent releases did:
+
+```bash
+git log --first-parent --merges --oneline -15 origin/main
+```
+
+Read [Releasing from `develop`](#releasing-from-develop) first: a missing version bump is
+easiest to forget there.
 
 **Verify before moving on:** the PR's diff contains every version string from
 [step 1](#step-1--bump-the-version-everywhere-it-is-pinned-in-one-commit--manual)
@@ -375,9 +383,9 @@ of the release and you do not need to recreate it per release.
 
 ### Step 9 — API boots; migrations run · AUTOMATED
 
-`runMigrations()` is called at **module scope** in `app/api/src/index.ts`,
-immediately after `initDb()` — so it runs on every container start, before the HTTP
-server is listening. No manual migration step exists in the release procedure, and
+`runMigrations()` is called by `bootSideEffects()` in `app/api/src/index.ts`,
+immediately after `initDb()`, and `main()` calls that first — so it runs on every
+container start, before the HTTP server is listening. No manual migration step exists in the release procedure, and
 none should be added.
 
 The runner is **filename-keyed**: it reads applied filenames from a `migrations`
@@ -414,15 +422,29 @@ That also gives you the API container's **actual** name, which you need below.
 sudo docker logs "$API" 2>&1 | grep '\[db\] applied migration'
 ```
 
+### Step 10 — back-merge `main` into `develop` · MANUAL — do not skip
+
+Do it as soon as step 3a passes, after every release and whichever branch it came from; it
+does not wait for nodes to update. It ships nothing. Skipping it is how `develop` has fallen
+releases behind `main` before.
+
+Open a PR from `main` into `develop`, titled "Back-merge main into develop: release vX.Y.Z",
+and merge it with a merge commit, not a squash: a squash copies the changes and leaves
+`develop` still missing `main`'s commits.
+
+**Verify:**
+```bash
+git fetch origin && git rev-list --left-right --count origin/main...origin/develop
+```
+**PASS:** the left number, what `main` has that `develop` lacks, is `0`.
+
 ---
 
 ## Releasing from `develop`
 
-**This is a variant, not the norm.** Practice since 2026-03-06 has been
-feature-branch-straight-to-`main`; nothing has shipped through `develop` in roughly
-five months, despite `CLAUDE.md` declaring `feature/*` → `develop` → `main`. If you
-are doing a `develop` release, you are doing something the pipeline has not
-exercised recently.
+The path for work that gathers on `develop` before it ships (`CLAUDE.md` § Branching &
+Deployment). To see how often it is used, list recent merges as in
+[step 2](#step-2--open-the-release-pr-into-main--manual).
 
 ### ⚠ THE FOOTGUN: merging `develop` → `main` without a version bump
 
@@ -473,6 +495,7 @@ decides whether anything ships.
 1. On develop: commit the step-1 bump — every pinned version string → push
 2. Open develop → main PR
 3. Merge
+4. Back-merge main → develop (step 10)
 ```
 
 The PR then publishes the new version's images, overwriting nothing, and the merge waits for
@@ -489,10 +512,15 @@ avoids it entirely.
 
 ### `develop` also carries Worker source
 
-As of today `develop` contains `cloudflare-worker/**` changes. That path is **not**
-in CI's `paths:` filter, so a `develop` → `main` release carries Worker source into
-`main` **without deploying it**. Meanwhile the deployed Worker is already ahead of
-`main` independently, because it is deployed by hand.
+Check whether this release does:
+
+```bash
+git diff --name-only origin/main origin/develop -- cloudflare-worker/
+```
+
+If it prints files, the release carries that Worker source into `main` **without
+deploying it**: the path is **not** in CI's `paths:` filter. The Worker is deployed by
+hand, so what it runs can differ from `main` either way.
 
 Do not read "Worker code merged to main" as "Worker change shipped". See
 [Scope](#what-this-doc-does-not-cover).
@@ -584,8 +612,8 @@ direct check matters:
 | Variable | Symptom when blank |
 |---|---|
 | `TUNNEL_TOKEN` | **Loud** — `cloudflared` can't connect; visible in `docker logs` |
-| `BASE_RPC_URL` | Noticeable — SIWE smart-wallet verification throws "BASE_RPC_URL is not configured" |
 | `DAYBREAK_EDITOR_SECRET` | Quiet — treasury only: the Daybreak Editor page can't load (proxies return 503 `editor_not_configured`); members' Daybreak is unaffected. **EMPTY is correct on a member node** — the compose line ships to every node, and the value must never be set there |
+| `BASE_RPC_URL` | Almost none — linking a smart wallet falls back to the chain's public RPC (`siweRpcUrl`, `stablecoin/siwe.ts`), which can be slow or busy. Other wallets are checked on the node and never use it. Normal on a member node |
 | `BASE_CHAIN_ID` | Never blank — compose supplies `8453`. A garbage override in `.env` is **silent and dangerous**: `config/env.ts` falls back to `84532` (Sepolia), which on a mainnet node is the wrong chain for wallet sign-in |
 | `BITCOIN_NETWORK` | None — compose supplies a `mainnet` default |
 
@@ -656,7 +684,7 @@ and believing the node is provisioned because it printed success.
 
 ### `scripts/migrate.sh` is never invoked
 It exists; the only reference anywhere is prose in `scripts/README.md`. Migrations
-run via `runMigrations()` at API module scope (step 9). **Prevents:** a manual
+run via `runMigrations()` when the API starts (step 9). **Prevents:** a manual
 migration step in a release checklist that does nothing, or worse, is expected to
 have done something.
 
@@ -732,8 +760,8 @@ interchangeable. Do not `sed` your way across that boundary.
    advertises the newer version. It probably will, meaning the downgrade is
    unstable and a farmer could re-update at any time. To hold a node down you would
    likely also need to roll back the store clone, which affects **every** node.
-3. **Migrations do not roll back.** There is no down-migration mechanism — none of
-   the 53 migrations has one, and the runner has no concept of reversing. A newer
+3. **Migrations do not roll back.** There is no down-migration mechanism: no file in
+   `app/api/src/db/migrations/` has one, and the runner has no concept of reversing. A newer
    version's schema changes **persist** across a downgrade. Whether the older code
    tolerates the newer schema is per-migration and unknown. Additive changes
    (`ADD COLUMN`, `CREATE TABLE IF NOT EXISTS`) are likely fine; anything that
@@ -797,6 +825,11 @@ hours after the merge, and with nodes asking through the day, usually within abo
 
 Worker specifics: `docs/COINBASE_INTEGRATION.md`.
 
+### Reserved names are not set by a release
+`blocked_aliases` ships empty, and an empty table blocks nothing. The treasury checks the
+names members send against its own table, so its operator adds the reserved names there with
+SQL. No step or check enforces this. **Never commit the names: the repo is public.**
+
 ### Mainnet stablecoin-rail cutover
 Worker rail configuration, per-node `base_sync_cursor` reset, clearing
 `base_settlement_event`, and the fee-activation Safe transaction are **one-off
@@ -808,8 +841,13 @@ stale.
 
 ### No test gate runs on the RELEASE path — the PR gate is a different thing
 State this plainly to yourself before every merge: **`docker-publish.yml` runs no
-tests.** On the PR it builds and pushes; it does not invoke `vitest`, `tsc`, or any check
-(re-verified 2026-08-04: `grep -niE "vitest|tsc|npm test"` over it returns nothing).
+tests.** On the PR it builds and pushes; it does not invoke `vitest`, `tsc` or `npm test`.
+Every line this prints should be a comment:
+
+```bash
+grep -niE "vitest|tsc|npm test" .github/workflows/docker-publish.yml
+```
+
 A green merge and a green build mean the images compiled, nothing more.
 
 ⚠ **This section used to be titled "No test gate runs in CI." That is no longer

@@ -42,6 +42,9 @@ export interface ScreenResponse {
 export interface WalletRegisterRequest {
   message: string;
   signature: string;
+  kind?: "bitcorn";
+  /** With that kind: the wallet the member was asked about replacing, or null. */
+  replaces?: string | null;
 }
 
 export interface WalletRegisterResponse {
@@ -53,6 +56,60 @@ export interface WalletStatusResponse {
   wallet_address: string | null;
   registered_at: number | null;
   is_active: boolean;
+  /** All three only on a node that offers the BitCorn wallet (docs/API.md). */
+  bitcorn_wallet_url?: string;
+  /** Which wallet is linked; `other` is MetaMask. */
+  wallet_kind?: "bitcorn" | "other" | null;
+  /** Not Base's main network: no real money belongs at this address. */
+  test_network?: boolean;
+}
+
+/** A payment as it is asked of a wallet, by the random reference it goes out with. */
+export interface PaymentRequest {
+  trade_ref: string;
+  recipient_address: string;
+  amount_units: string;
+  /** The member's own words. They stay on the node. Left out: whatever the node has stays. */
+  note?: string | null;
+}
+
+export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest; attempt: string };
+/** Only `not_a_member` is about the member. */
+export type TicketResponse = { ticket: string } | { ticket: null; why: "not_a_member" | "limit" | "unreachable" | "not_set_up" | "other_wallet" };
+
+/** A payment that left, or may have, and that the node hasn't seen on the chain yet. */
+export interface AskedPayment {
+  trade_ref: `0x${string}`;
+  /** The wallet it was asked of: not always the one linked now. */
+  wallet_address: `0x${string}`;
+  recipient_address: `0x${string}`;
+  amount_units_raw: string;
+  note: string | null;
+  /** The first time. */
+  asked_at: number;
+  /** `maybe`: nobody has said how it ended. Never "not paid". */
+  state: "maybe" | "sent";
+  tx_hash: `0x${string}` | null;
+}
+
+/** A payment that went, from a wallet of this member's that isn't linked now. For four weeks. */
+export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
+  /** null: it was never written down on the node. */
+  asked_at: number | null;
+  /** When the node read it from the network; null while it hasn't. */
+  seen_at: number | null;
+  by: "bitcorn" | "other";
+  /** The node has read it from the network. False: it was only told so, and any device on the member's network can tell it that. It holds a bill then, and nothing more. */
+  indexed: boolean;
+}
+
+/** The member's own name for an address, from the node. Anything on their network can change one: the wallet's window checks it. */
+export interface SavedName {
+  /** Small letters. */
+  address: string;
+  name: string;
+  /** Their account elsewhere, not somebody they pay. */
+  place: boolean;
 }
 
 export interface BalanceResponse {
@@ -93,9 +150,10 @@ export interface SyncCursorResponse {
    * Every settlement made on `chain_id` through `settlement_router_address`, up to and
    * including `block_number`, is in the node's list. The one to go by before saying that
    * a payment never went: a payment in a later block can be missing. Null: nothing is
-   * promised yet. Missing: an API from before it.
+   * promised yet. Missing: an API from before it. `made_at`: when the network made that
+   * block, in Unix ms, when the node knows.
    */
-  complete_to?: { chain_id: number; settlement_router_address: string; block_number: number } | null;
+  complete_to?: { chain_id: number; settlement_router_address: string; block_number: number; made_at?: number } | null;
   staleness_seconds: number;
   staleness_label: RailStalenessLabel;
 }
@@ -135,6 +193,8 @@ export interface SettlementRow {
   settled_at: number;
   discovered_at: number;
   direction: "sent" | "received";
+  /** The member's own note, when the node has one. */
+  note?: string;
 }
 
 export interface SettlementsResponse {
@@ -142,7 +202,8 @@ export interface SettlementsResponse {
   next_before_block: number | null;
 }
 
-export type OnrampAsset = "USDC" | "ETH";
+/** The API also sells ETH; no page offers it (R-106: members pay in USDC only). */
+export type OnrampAsset = "USDC";
 
 /** `wallet_address` is the linked wallet, from the node's database. */
 export interface OnrampSessionResponse extends OnrampSession {
@@ -186,10 +247,36 @@ export const stablecoinApi = {
       body: JSON.stringify(body),
     }),
 
-  registerWallet: (message: string, signature: string) =>
+  registerWallet: (message: string, signature: string, kind?: "bitcorn", replaces?: string | null) =>
     railFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
       method: "POST",
-      body: JSON.stringify({ message, signature }),
+      body: JSON.stringify({ message, signature, kind, replaces } satisfies WalletRegisterRequest),
+    }),
+
+  /** Just before the BitCorn wallet is asked for something BitCorn pays for. A payment is written down on the node by it. */
+  getTicket: (body: TicketRequest) =>
+    railFetch<TicketResponse>("/api/stablecoin/wallet/ticket", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12_000),
+    }),
+
+  getAskedPayments: () => railFetch<{ payments: AskedPayment[]; went: WentPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
+
+  /** The note of a payment by another wallet than the BitCorn one. */
+  keepNote: (payment: PaymentRequest) =>
+    railFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
+
+  getNames: () => railFetch<{ names: SavedName[] }>("/api/stablecoin/names"),
+  saveName: (name: SavedName) => railFetch<SavedName>("/api/stablecoin/names", { method: "POST", body: JSON.stringify(name) }),
+  removeName: (address: string) => railFetch<void>(`/api/stablecoin/names/${address}`, { method: "DELETE" }),
+
+  /** `attempt`: whose "no" it is. The node takes only the last request's. */
+  endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string, attempt?: string) =>
+    railFetch<void>("/api/stablecoin/payments/ended", {
+      method: "POST",
+      body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash, attempt }),
+      signal: AbortSignal.timeout(12_000),
     }),
 
   unregisterWallet: () =>
@@ -207,8 +294,8 @@ export const stablecoinApi = {
   getContractState: () =>
     railFetch<ContractStateResponse>("/api/stablecoin/contract-state"),
 
-  getSyncCursor: () =>
-    railFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor"),
+  getSyncCursor: (signal?: AbortSignal) =>
+    railFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor", { signal }),
 
   getSettlements: (params?: { beforeBlock?: number; limit?: number }) => {
     const qs = new URLSearchParams();

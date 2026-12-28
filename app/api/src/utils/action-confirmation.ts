@@ -396,6 +396,11 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/challenge" }, why: "SIWE nonce" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet registration" },
   { method: "DELETE", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet removal" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/ticket" }, why: "who BitCorn pays a network fee for; only the wallet's own key moves money" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/note" }, why: "the member's own note, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/ended" }, why: "how a payment ended, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/names" }, why: "the member's name for an address; the wallet's own window checks where money goes" },
+  { method: "DELETE", match: { kind: "prefix", url: "/api/stablecoin/names/" }, why: "removes such a name, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/coinbase/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },
@@ -411,8 +416,8 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/network/decode" }, why: "decode only" },
   { method: "POST", match: { kind: "exact", url: "/api/network/invoice" }, why: "invoice creation, inbound" },
   { method: "POST", match: { kind: "exact", url: "/api/contacts/sync-peers" }, why: "contact sync" },
-  // PROPOSED classification (spec 2026-09-24-public-alias-refresh §6.1), Ethan's
-  // to accept: same class as sync-peers — a gossip read plus a local cache write.
+  // Classification accepted by Ethan, 2026-09-25 (spec 2026-09-24-public-alias-
+  // refresh §6.1): same class as sync-peers — a gossip read plus a local cache write.
   { method: "POST", match: { kind: "exact", url: "/api/admin/members/public-aliases/refresh" }, why: "public alias refresh" },
   { method: "POST", match: { kind: "exact", url: "/api/contacts" }, why: "contact CRUD" },
   { method: "PATCH", match: { kind: "prefix", url: "/api/contacts/" }, why: "contact CRUD" },

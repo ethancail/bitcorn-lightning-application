@@ -28,7 +28,8 @@ const prefs: Record<string, unknown> = {
   "app.update.disabledForTesting": true, "network.captive-portal-service.enabled": false, "network.connectivity-service.enabled": false,
 };
 writeFileSync(path.join(profile, "user.js"), Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("\n"));
-const firefox = spawn(`${homedir()}/.cache/ms-playwright/firefox-1553/firefox/firefox`, ["-headless", "-marionette", "-remote-allow-system-access", "-no-remote", "-profile", profile, "about:blank"], { stdio: "ignore" });
+const launch = () => spawn(`${homedir()}/.cache/ms-playwright/firefox-1553/firefox/firefox`, ["-headless", "-marionette", "-remote-allow-system-access", "-no-remote", "-profile", profile, "about:blank"], { stdio: "ignore" });
+let firefox = launch();
 
 let socket: net.Socket | undefined;
 let buffer = Buffer.alloc(0);
@@ -71,11 +72,13 @@ async function until(what: string, script: string, ...args: unknown[]) {
   }
   throw new Error(`${what} at ${await js("return document.URL + ' ' + document.readyState")}: ${await js("return document.body?.innerText")}`);
 }
+/** As a browser does it when it is told to: all that this page's site keeps here. */
+const clearData = () => js("localStorage.clear(); indexedDB.deleteDatabase('bitcorn-wallet')");
 const heading = (t: string) => until(t, "return document.querySelector('h1')?.textContent.includes(arguments[0])", t);
 const logged = (t: string) => until(t, "return document.querySelector('#log')?.textContent.includes(arguments[0])", t);
 const go = (handle: string) => send("WebDriver:SwitchToWindow", { handle, focus: true });
-
-try {
+/** Talk to a Firefox that has just been started. Its simulated passkeys begin anew. */
+async function connect(): Promise<string> {
   for (let i = 0; ; i++) {
     try {
       await new Promise<void>((ok, no) => { const s = net.connect(8759, "127.0.0.1", () => { socket = s; s.on("data", onData); ok(); }); s.once("error", no); });
@@ -86,14 +89,17 @@ try {
     }
   }
   const { capabilities } = await send("WebDriver:NewSession", { capabilities: { alwaysMatch: { acceptInsecureCerts: false } } });
-  console.log(`\nfirefox ${capabilities.browserVersion}, node page ${NODE}`);
   // Trust our own test certificate authority, in this throwaway profile only.
   await send("Marionette:SetContext", { value: "chrome" });
   await js(`Cc["@mozilla.org/security/x509certdb;1"].getService(Ci.nsIX509CertDB).addCertFromBase64(arguments[0], "CT,,");`,
     app.tls.ca.replace(/-----[A-Z ]+-----|\s/g, ""));
   await send("Marionette:SetContext", { value: "content" });
   await send("WebAuthn:AddVirtualAuthenticator", { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserConsenting: true, isUserVerified: true });
+  return capabilities.browserVersion;
+}
 
+try {
+  console.log(`\nfirefox ${await connect()}, node page ${NODE}`);
   await send("WebDriver:Navigate", { url: NODE });
   await until("page ready", "return document.body.dataset.ready");
   const facts = await js("return [isSecureContext, 'PublicKeyCredential' in window, typeof crypto.subtle, typeof crypto.getRandomValues].join(' ')");
@@ -112,7 +118,6 @@ try {
   await click("#link");
   const walletHandle = await wallet();
   await go(walletHandle);
-  await click("#create");
   await click("#backup-words");
   await until("words", "return document.querySelector('#words')");
   const words: string[] = await js("return [...document.querySelectorAll('#words li')].map((x) => x.textContent)");
@@ -120,9 +125,7 @@ try {
   await js(`for (const id of ["word-a", "word-b"]) document.getElementById(id).value = arguments[0][Number(/\\d+/.exec(document.querySelector("label[for=" + id + "]").textContent)[0]) - 1];`, words);
   await click("#check");
   await click("#make-passkey");
-  await heading("Your wallet is ready");
-  await click("#ready");
-  await heading("Link this wallet");
+  await heading("Last step: link your wallet");
   await click("#approve");
   await go(nodeHandle);
   await logged("LINKED");
@@ -141,7 +144,7 @@ try {
   show("paid, with no ETH in the wallet", (await seller()) - before === 1_496_250n && (await app.fork.client.getBalance({ address })) === 0n);
 
   await go(walletHandle);
-  await js("localStorage.clear()");
+  await clearData();
   await go(nodeHandle);
   await click("#pay");
   await go(walletHandle);
@@ -149,10 +152,24 @@ try {
   await heading("Approve this payment");
   show("this browser forgot the wallet: found again from the passkey", true);
 
-  await js("localStorage.clear()");
+  // The money goes, and Firefox dies before it has put the wallet's last notes on the disk.
+  await sleep(6000);
+  const had = await seller();
+  await click("#approve");
+  for (let i = 0; i < 400 && (await seller()) === had; i++) await sleep(25);
+  const dead = new Promise((r) => firefox.once("exit", r));
+  firefox.kill("SIGKILL");
+  await dead;
+  socket?.destroy();
+  [buffer, firefox] = [Buffer.alloc(0), launch()];
+  await connect();
+  await send("WebDriver:Navigate", { url: `https://wallet.test:${PORTS.wallet}/` });
+  const last = await until("something about it", "const m = document.querySelector('main'); return m.querySelector('button') && m.innerText");
+  show("it dies right after a payment left: started again, the wallet knows that it went", (await seller()) - had === 1_496_250n && last.includes("You sent $1.50 to this address. It went through."), last.replaceAll("\n", " | "));
+
+  await clearData();
   await send("WebDriver:Navigate", { url: "about:blank" });
   await send("WebDriver:Navigate", { url: `https://wallet.test:${PORTS.wallet}/` });
-  await click("#open-here"); // the page that opened this window says nothing now
   await click("#recover");
   await click("#recover-words");
   await until("type", "return document.querySelector('#recovery-words')");

@@ -1,6 +1,7 @@
 // guards: money, trust
 // Catches: a Coinbase purchase delivered anywhere but this node's linked
-// wallet, and a purchase started with no wallet linked or no membership.
+// wallet; a purchase started with no wallet linked or no membership; and real
+// USDC bought for a wallet that may only exist on the test network.
 //
 // Through handleRequest, with the Worker call stubbed at workerFetch (the only
 // path to it), so the address the Worker is really sent is what is asserted.
@@ -15,6 +16,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-onramp-session-"));
 process.env.DB_DIR = path.join(TMP, "db");
 process.env.SECRETS_DIR = path.join(TMP, "secrets");
 process.env.COINBASE_APP_ID = "test-app-id";
+process.env.BASE_CHAIN_ID = "8453";
 process.env.COINBASE_WORKER_URL = "https://worker.invalid";
 
 const workerFetch = vi.hoisted(() => vi.fn());
@@ -29,6 +31,7 @@ const LINKED = "0x" + "a1".repeat(20);
 const FOREIGN = "0x" + "ee".repeat(20);
 
 const { handleRequest } = await import("../index");
+const { ENV } = await import("../config/env");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
@@ -92,6 +95,21 @@ describe("POST /api/stablecoin/onramp-session", () => {
     expect(out.status).toBe(404);
     expect(out.body.error).toBe("no_wallet");
     expect(workerFetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses: any network but Base's main one, for any wallet, and never asks the Worker for a session", async () => {
+    upsertMemberBaseWallet(MEMBER, LINKED, 2);
+    const main = ENV.baseChainId;
+    try {
+      ENV.baseChainId = 84532;
+      for (const asset of ["USDC", "ETH"]) {
+        const out = await post({ asset });
+        expect([out.status, out.body.error, out.body.url]).toEqual([409, "test_network", undefined]);
+      }
+      expect(workerFetch).not.toHaveBeenCalled();
+    } finally {
+      ENV.baseChainId = main;
+    }
   });
 
   it("refuses: a membership the Worker turns away gets no Coinbase page", async () => {

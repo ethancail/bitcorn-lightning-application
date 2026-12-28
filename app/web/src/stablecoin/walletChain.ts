@@ -1,6 +1,6 @@
 // Which network the member's wallet is really on, and what to do when it is
-// not the settlement chain. Shared by WalletRegistrationPanel (the wallet link)
-// and SettlementForm (the money path).
+// not the settlement chain. Shared by LinkWalletStep.tsx (the wallet link)
+// and useSettle.ts (the money path).
 //
 // WHY NOT useChainId(): that is wagmi's CONFIG chain. It follows the wallet only
 // onto chains listed in wagmi.ts (Base, Base Sepolia); on any other network,
@@ -44,7 +44,7 @@ export function wrongChainMessage(
     walletChainId === undefined
       ? `Your wallet is not on ${target}.`
       : `Your wallet is on ${chainName(walletChainId)}.`;
-  const why = purpose === "link" ? "to link it" : "to send this settlement";
+  const why = purpose === "link" ? "to link it" : "to send this payment";
   return `${where} Switch it to ${target} ${why}.`;
 }
 

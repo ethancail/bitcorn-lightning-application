@@ -17,6 +17,7 @@ async function start(): Promise<void> {
   const { wallet } = await (await fetch("/api/config")).json();
   const client = createWalletClient({
     walletOrigin: wallet, back: "/",
+    ticket: async (ask) => (await post("/api/ticket", { wallet: ask.type === "open" ? ask.address ?? null : ask.address })).ticket,
     onSilence: (ask, maybeSent) => log(`SILENCE after ${ask.type}${maybeSent ? ", and it may have been sent" : ""}`),
     async onAnswer(a, ask) {
       if (a.type === "wallet") {

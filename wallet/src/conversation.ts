@@ -1,44 +1,67 @@
 // The window's side of the conversation with a node page: who may ask, for what, and
 // where the answer goes. Two ways in: a window the node page opened, or the same tab.
 import { isAddress, isHex, size, type Address, type Hex } from "viem";
+import { isName } from "./names.ts";
 import { isPrivateOrigin } from "./origin.ts";
 
 export const VERSION = "bitcorn-wallet/1";
 
+/** Why there is no ticket, when that isn't about the membership: nobody could be asked, or this wallet isn't the one linked to the node any more. */
+export type NoTicket = "unchecked" | "other_wallet";
 export type Request =
-  | { type: "open"; id: string; address?: Address }
-  | { type: "link"; id: string; address: Address; message: string }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex }
-  | { type: "send"; id: string; address: Address; recipient: Address; amount: string };
+  | { type: "open"; id: string; address?: Address; ticket?: string; noTicket?: NoTicket }
+  | { type: "link"; id: string; address: Address; message: string; linked?: Address }
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
+  /** A send and a collect are told by their `id`: asked for again with the same one, it is the same money, and `nth` counts that. `name`: what the member's node calls the recipient. Only shown, as the node's word, and compared with what this browser remembers. */
+  | { type: "send"; id: string; address: Address; recipient: Address; amount: string; nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
+  /** Bring the member's own USDC over from MetaMask. How much, and from which account, is between the member and this window: MetaMask is asked here, never on the node's page. */
+  | { type: "collect"; id: string; address: Address; nth?: number; ticket?: string; noTicket?: NoTicket };
 
 export type Answer =
   | { type: "wallet"; address: Address }
   | { type: "linked"; message: string; signature: Hex }
-  /** For a payment or a send, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. */
+  /** For a payment, a send or a collect, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. Another window can still send the same payment later. */
   | { type: "unsent" }
   /** About to go out, or already gone. If nothing follows, the outcome is unknown: check before paying again. */
   | { type: "sending"; userOpHash: Hex }
   | { type: "sent"; txHash: Hex; userOpHash: Hex }
-  /** It may still go through. Never treat this as "not paid". */
-  | { type: "unsure"; userOpHash: Hex }
-  /** Nothing was sent, or it was refused by the network and moved nothing. */
-  | { type: "failed"; code: string }
-  | { type: "cancelled" }
+  /** For a collect: the money is in the wallet, by USDC's own word. In which transaction isn't known yet. */
+  | { type: "arrived"; userOpHash: Hex }
+  /**
+   * It may have gone, or still go through. Never treat this as "not paid". `noMemory`: this very request was open here before, and this browser doesn't know what came of
+   * that, so there is no hash. Asking again gives no better answer.
+   */
+  | { type: "unsure"; userOpHash?: Hex; noMemory?: true }
+  /**
+   * For `failed` and `cancelled`: nothing was sent, or it was refused by the network and moved nothing. For a payment that holds for every request
+   * up to `upTo` (its `nth`): none of them sends it any more, one whose window is still loading included. A later request can.
+   * `all`: this browser knows what became of every one of those requests, from the first on: nothing left by any of them. Without it one of them may have sent the payment unnoticed here.
+   * `noMemory`: the page had asked for this before, and this browser doesn't know what came of that; or its data was cleared while this window was open. Then it speaks
+   * for this request alone: another one may have gone.
+   */
+  | { type: "failed"; code: string; upTo?: number; all?: true; noMemory?: true }
+  | { type: "cancelled"; upTo?: number; all?: true; noMemory?: true }
   | { type: "busy" };
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
-  open: { need: ["id"], may: ["address"] },
-  link: { need: ["id", "address", "message"], may: [] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: [] },
-  send: { need: ["id", "address", "recipient", "amount"], may: [] },
+  open: { need: ["id"], may: ["address", "ticket", "noTicket"] },
+  link: { need: ["id", "address", "message"], may: ["linked"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "name", "ticket", "noTicket"] },
+  send: { need: ["id", "address", "recipient", "amount"], may: ["nth", "name", "ticket", "noTicket"] },
+  collect: { need: ["id", "address"], may: ["nth", "ticket", "noTicket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
 const VALID: Record<string, (x: unknown) => boolean> = {
   id: (x) => typeof x === "string" && /^[\w-]{1,64}$/.test(x),
   address, recipient: address,
+  linked: address, // the wallet the node has linked now, when this one would take its place
+  ticket: (x) => typeof x === "string" && /^[0-9a-f]{48}$/.test(x), // from our own server, through the member's node: who BitCorn pays for
+  noTicket: (x) => x === "unchecked" || x === "other_wallet", // it only picks what is said
+  name: isName,
   message: (x) => typeof x === "string" && x.length <= 2000,
   amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
   tradeRef: (x) => isHex(x) && size(x) === 32,
+  nth: (x) => Number.isSafeInteger(x) && (x as number) > 0,
 };
 
 /** The request, or null when it is not exactly one of ours. */

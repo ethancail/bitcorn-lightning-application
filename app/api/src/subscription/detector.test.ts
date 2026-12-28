@@ -275,6 +275,43 @@ describe("scanSubscriptionDeposits — orchestration guards (audit §3/§6/§7)"
     expect(days).toBe(60);
   });
 
+  // Catches: a member who just paid read as "paid, still lapsed" while the scan
+  // credits others, on which their node's auto-pay sends a second payment.
+  it("a member's date and tier move together, also while the same scan is still crediting others", async () => {
+    const OTHER = "03" + "ff".repeat(32);
+    for (const [m, a] of [[MEMBER, ADDR], [OTHER, "bcrt1qother"]]) {
+      seedMember(m, a, Date.now() - 45 * MS_PER_DAY);
+      db.prepare("UPDATE subscription SET current_tier = 'routing_lapsed' WHERE member_pubkey = ?").run(m);
+      db.prepare(
+        `INSERT INTO subscription_payment (member_pubkey, amount_sats, received_at, period_extension_days, kind, admin_reason)
+         VALUES (?, 0, 1, 30, 'admin_override', 'an earlier month')`,
+      ).run(m);
+    }
+    lndState.utxos = [
+      utxo({ address: ADDR, txid: "tx_first" }),
+      utxo({ address: "bcrt1qother", txid: "tx_second" }),
+    ];
+    const read = () =>
+      (db.prepare("SELECT paid_through, current_tier FROM subscription ORDER BY member_pubkey").all() as Array<{
+        paid_through: number; current_tier: string;
+      }>).map((r) => `${r.paid_through > Date.now() ? "paid" : "unpaid"} ${r.current_tier}`);
+    const { fetchBtcUsdSpotCents } = await import("./btcUsdSpot");
+    const seen: string[][] = [];
+    vi.mocked(fetchBtcUsdSpotCents).mockImplementation(async () => { seen.push(read()); return null; });
+    let summary;
+    try {
+      summary = await scanSubscriptionDeposits();
+    } finally {
+      vi.mocked(fetchBtcUsdSpotCents).mockImplementation(async () => 6_000_000_00);
+    }
+    expect(seen).toEqual([
+      ["unpaid routing_lapsed", "unpaid routing_lapsed"],
+      ["paid current", "unpaid routing_lapsed"],
+    ]);
+    expect(read()).toEqual(["paid current", "paid current"]);
+    expect(summary.tier_transitions).toBe(2);
+  });
+
   // Catches: a scan reporting an earlier scan's errors as its own.
   it("a payment seen after a failed scan is credited once, and that scan reports no old error", async () => {
     seedMember(MEMBER, ADDR, Date.now() - MS_PER_DAY);

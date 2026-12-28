@@ -87,11 +87,12 @@ describe("railAccessFor", () => {
 });
 
 describe("railGateNoticeFor — what a gated member is told about their funds", () => {
-  it.each(GATED_TIERS)("never implies %s has lost custody of funds", (tier) => {
+  // `prepay` never had anything running to lose, so its notice has no such line.
+  it.each(GATED_TIERS.filter((t) => t !== "prepay"))("never implies %s has lost custody of funds", (tier) => {
     // The rail is non-custodial. Copy must say the money is fine and only
     // Bitcorn's view lapsed — the whole point of distinguishing this from the
     // staleness banner is honesty about what actually broke.
     const notice = railGateNoticeFor(status(tier));
-    expect(`${notice.headline} ${notice.body}`).toMatch(/untouched and still yours/i);
+    expect(`${notice.headline} ${notice.body}`).toMatch(/Your USDC is still yours, in your own wallet/);
   });
 });

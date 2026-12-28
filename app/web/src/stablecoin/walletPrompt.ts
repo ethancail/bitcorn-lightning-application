@@ -1,6 +1,6 @@
 // Waiting on a wallet prompt, and saying what went wrong in plain words.
 //
-// Shared by WalletRegistrationPanel (connect, network switch, signature) and
+// Shared by LinkWalletStep.tsx (connect, network switch, signature) and
 // settleFlow.ts (network switch, approve, settle).
 //
 // WHY: a wallet request resolves only when the wallet answers. MetaMask in a

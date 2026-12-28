@@ -97,10 +97,12 @@ export async function openWithPasskey(client: Client): Promise<Wallet> {
 
 // ── Recovery words ─────────────────────────────────────────────────────────
 
-/** The key the 12 words make. Says which kind of mistake was made in typing them. */
+/** The key the 12 words make. Says which mistake was made in typing them. */
 export function keyFromWords(typed: string): LocalAccount {
   const words = typed.trim().toLowerCase().split(/[\s,.\d]+/).filter(Boolean);
-  if (words.length !== 12 || words.some((w) => !english.includes(w))) throw new Failure("words_typo");
+  if (words.length !== 12) throw new Failure("words_typo", { found: { count: words.length } });
+  const wrong = words.flatMap((word, i) => (english.includes(word) ? [] : [{ place: i + 1, word }]));
+  if (wrong.length) throw new Failure("words_typo", { found: { wrong } });
   return mnemonicToAccount(words.join(" "));
 }
 
@@ -234,16 +236,10 @@ export async function submit(server: Server, op: WireOperation, sent: Sent, wait
 const CATCH_UP_MS = 5000;
 export async function settle(server: Server, sent: Sent, waitMs = SETTLE_MS): Promise<Hex> {
   let { block } = sent;
-  let twice = false;
   for (let pause = 1500, end = Date.now() + waitMs; ; ) {
     const s = await server.status({ ...sent, block }).catch(() => null);
-    if (s?.state === "never") {
-      if (twice || block === sent.block) throw new Failure("never_ran");
-      // The search was done in steps, some of them on blocks that were new then. All of it once more, now that none is.
-      twice = true;
-      block = sent.block;
-      continue;
-    }
+    // The server says it only when it is proven, and never because a search found nothing (record.ts).
+    if (s?.state === "never") throw new Failure("never_ran");
     if (s?.state === "done") {
       if (!s.success) throw new Failure("reverted");
       return s.txHash;

@@ -2,6 +2,8 @@
 
 Operational procedures for treasury operators running BitCorn Lightning installations. Sections are appended as new operator concerns surface in releases; each section is self-contained and references its design source. Operator-facing procedures that span the application + Worker + Cloudflare surfaces live here; per-feature operator setup (e.g., Coinbase Auto-Buy wiring) continues to live in its own dedicated guide under `docs/`.
 
+**Member records lost or damaged?** Follow [RESTORE_TREASURY.md](RESTORE_TREASURY.md). Never uninstall the app.
+
 ---
 
 ## Cloudflare Tunnel — Production Operation (Stage 4 / v1.16.0+)

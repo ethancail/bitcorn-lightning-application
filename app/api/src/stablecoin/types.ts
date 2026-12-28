@@ -56,7 +56,14 @@ export interface WalletRegisterRequest {
     message: string;
     /** Hex-encoded ECDSA signature returned by the wallet. */
     signature: string;
+    /** "bitcorn" when the page got the signature from the BitCorn wallet. */
+    kind?: WalletKind;
+    /** With that kind: the wallet the member was told this one replaces, or null when they were told of none. */
+    replaces?: string | null;
 }
+
+/** Which wallet is linked: `other` is MetaMask, and every wallet from before migration 093. */
+export type WalletKind = "bitcorn" | "other";
 
 export interface WalletRegisterResponse {
     wallet_address: string;
@@ -69,6 +76,83 @@ export interface WalletStatusResponse {
     wallet_address: string | null;
     registered_at: number | null;
     is_active: boolean;
+    /** All three only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). */
+    bitcorn_wallet_url?: string;
+    wallet_kind?: WalletKind | null;
+    /** Not Base's main network: the money here isn't real, and real money sent to this address may be lost. */
+    test_network?: boolean;
+}
+
+// ─── The BitCorn wallet: tickets, and payments asked of it ───────────────
+
+export interface PaymentRequest {
+    /** Random, new for every payment, and the same when asking again for that one. */
+    trade_ref: string;
+    recipient_address: string;
+    amount_units: string;
+    /** The member's own words. They stay on this node. Left out: whatever this node has stays. Null or empty: none. */
+    note?: string | null;
+}
+
+/**
+ * `linked_wallet` and `payment` are for the wallet this node has linked; the caller can't name one.
+ * `attempt`: a name for this one request to the wallet, so that its "no" can't close a later one (PaymentEnded).
+ */
+export type TicketRequest = { for: "new_wallet" | "linked_wallet" } | { for: "payment"; payment: PaymentRequest; attempt?: string };
+
+export type TicketResponse =
+    | { ticket: string }
+    /**
+     * BitCorn won't pay for this one, and why: no active membership; too many this hour; nobody could be asked; something is
+     * set up wrong on BitCorn's side; or the payment was asked of a wallet that isn't linked any more. Only the first is about
+     * the member.
+     */
+    | { ticket: null; why: "not_a_member" | "limit" | "unreachable" | "not_set_up" | "other_wallet" };
+
+/** POST /api/stablecoin/payments/ended. A "no" is one request's, and counts only while that is the last one there was. */
+export type PaymentEnded = { trade_ref: string } & ({ state: "not_sent"; attempt: string } | { state: "dismissed" } | { state: "sent"; tx_hash: string });
+
+export interface AskedPayment {
+    trade_ref: string;
+    /** The wallet it was asked of: not always the one linked now. */
+    wallet_address: string;
+    recipient_address: string;
+    amount_units_raw: string;
+    note: string | null;
+    /** Unix ms: the first time it was asked for. */
+    asked_at: number;
+    /** `maybe`: nobody has said how it ended. Never "not paid". */
+    state: "maybe" | "sent";
+    tx_hash: string | null;
+}
+
+/** The member's own name for an address (payeeNames.ts). `place`: their account elsewhere, not somebody they pay. */
+export interface SavedName {
+    /** Small letters. */
+    address: string;
+    name: string;
+    place: boolean;
+}
+export type SavedNameRequest = Omit<SavedName, "place"> & { place?: boolean };
+export interface SavedNamesResponse {
+    names: SavedName[];
+}
+
+/** A payment that went, from a wallet of this member's that isn't the linked one any more. The linked one's own are in GET /settlements. */
+export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
+    /** null: it was never written down here. */
+    asked_at: number | null;
+    /** When the indexer read it from the network; null while it hasn't. */
+    seen_at: number | null;
+    by: WalletKind;
+    /** The indexer has read it from the network. False: somebody told this node so, and any device on the member's network can. */
+    indexed: boolean;
+}
+
+export interface AskedPaymentsResponse {
+    payments: AskedPayment[];
+    /** For four weeks, so that the same bill isn't paid again with the wallet linked now. */
+    went: WentPayment[];
 }
 
 // ─── GET /api/stablecoin/balance ─────────────────────────────────────────
@@ -145,8 +229,11 @@ export interface SyncCursorResponse {
      * up to last_synced_block_number, were read once, seconds after they were made,
      * and a payment in them can be missing. A payment through another router isn't
      * covered at any block.
+     *
+     * `made_at`: when the network made that block, in Unix ms. Only where the BitCorn
+     * wallet is on, and only when this node knows (bitcornWallet.ts, madeAt).
      */
-    complete_to: { chain_id: number; settlement_router_address: string; block_number: number } | null;
+    complete_to: { chain_id: number; settlement_router_address: string; block_number: number; made_at?: number } | null;
     /**
      * The §7 rail-specific label using 3-minute / 15-minute thresholds, plus the
      * distinct `never_synced` state for a cursor that has no successful sync on
@@ -191,6 +278,8 @@ export interface SettlementRow {
     discovered_at: number;
     /** "sent" or "received" relative to the member's registered wallet. */
     direction: "sent" | "received";
+    /** The member's own note on a payment they sent, when this node has one (migration 093) and offers the BitCorn wallet. */
+    note?: string;
 }
 
 export interface SettlementsResponse {
