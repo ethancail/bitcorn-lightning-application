@@ -1195,6 +1195,9 @@ export type MemberLiquidityRecommendation = {
   reason: string;
   urgency: "none" | "low" | "medium" | "high";
   loopAvailable: boolean;
+  /** A farmer's channel_upgrade: the connection is full and a withdrawal is
+   *  possible now, so the reason says to withdraw. */
+  withdrawNow?: boolean;
   generatedAt: number;
 };
 
