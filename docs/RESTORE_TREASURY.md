@@ -94,7 +94,7 @@ require("/app/dist/lightning/lnd.js").getLndChainTransactions().then(({ transact
   const lost = transactions.filter((t) => t.is_confirmed && !known.has(t.id)).flatMap((t) => (t.output_addresses || []).filter((a) => who.has(a)).map((a) => [t.created_at, who.get(a), t.id].join("  ")));
   console.log(lost.length ? "NOT CREDITED:\n" + lost.join("\n") : "ALL PAYMENTS CREDITED (" + transactions.length + " wallet transactions read)");
   process.exit(0);
-}).catch((e) => { console.log("COULD NOT CHECK:", JSON.stringify(e)); process.exit(1); });
+}).catch((e) => { console.log("COULD NOT CHECK:", e.message || JSON.stringify(e)); process.exit(1); });
 EOS
 ```
 
