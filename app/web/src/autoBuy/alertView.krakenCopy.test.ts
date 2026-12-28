@@ -74,6 +74,14 @@ describe("unknown outcomes and the too-short hold (G6, D-P6-3)", () => {
       "Kraken didn't confirm whether the $100.00 buy went through. Auto-Buy won't buy twice: it checks on its next run. Three unknowns in a row pause Auto-Buy.",
     );
   });
+  it("the same on Coinbase: it may be on its way, so never that it stayed behind or that it will be sent again", () => {
+    const s = summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { error_code: "withdraw_outcome_unknown", btc_amount: 0.0012 }));
+    expect(s.title).toBe("Withdrawal outcome unknown");
+    expect(s.message).toMatch(/^Coinbase didn't confirm whether 0\.0012 BTC was sent/);
+    expect(s.message).toMatch(/won't send it again/);
+    expect(s.message).not.toMatch(/not swept|safe/);
+  });
+
   it("SWEEP_FAILED withdraw_outcome_unknown says check first; it never says the BTC is safe", () => {
     const s = summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { ...K, error_code: "withdraw_outcome_unknown", btc_amount: 0.002 }, { severity: "critical" }));
     expect(s.title).toBe("Withdrawal outcome unknown");

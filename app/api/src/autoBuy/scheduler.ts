@@ -242,7 +242,8 @@ function providerOf(db: Database.Database): "coinbase" | "kraken" {
  * Kraken adapter finds the order instead of placing another. A scheduled buy's
  * slot is next_run_at, which advances only after the buy is recorded; a
  * catch-up's is its oldest claimed missed slot, claimed only after the buy.
- * Kraken's free-text form: ASCII, at most 18 characters. Coinbase ignores it.
+ * Kraken's free-text form: ASCII, at most 18 characters. Coinbase's adapter reads
+ * the slot back from it.
  */
 export function clientOrderIdFor(kind: "scheduled" | "catchup", slot: number): string {
   return `${kind === "scheduled" ? "bcab" : "bccu"}-${Math.floor(slot).toString(36)}`;
@@ -391,6 +392,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   }
 
   // Need credentials to proceed — also do a balance check
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) {
     pauseWithReason(db, "no_credentials");
@@ -487,13 +489,8 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const orderUsd = funded.usd; // never more than base × tier (R45)
 
   // All checks pass — place the buy in the selected currency.
-  // KNOWN GAP, Coinbase only (ruling 2026-12-14, decision 6: recorded, not
-  // fixed): Coinbase's adapter never reports an unknown outcome. A network
-  // error (status 0) or a 5xx on its buy is recorded below as failed_buy with
-  // no order id and the slot advances, so if Coinbase did take the order it is
-  // ORPHANED: never polled, never swept, its BTC left on Coinbase. It is not
-  // re-bought: the next buy is the next interval's. Kraken reconciles instead:
-  // an unknown outcome is held (below) and looked up first (reconcileHeldBuys).
+  // An unknown outcome is held (below) and looked up first at the next tick
+  // (reconcileHeldBuys), on both exchanges (Coinbase since 2026-12-28).
   const slot = cfg.next_run_at ?? now;
   const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
   if (!placed.ok) {
@@ -502,8 +499,8 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       return;
     }
     if (placed.delivery === "unknown") {
-      // The order may exist and the adapter's lookup did not find it (Kraken
-      // only). HOLD THE SLOT: no failed_buy row and next_run_at NOT advanced.
+      // The order may exist and the adapter's lookup did not find it.
+      // HOLD THE SLOT: no failed_buy row and next_run_at NOT advanced.
       // The held row (F-A) keeps this decision, so the next tick's lookup
       // (reconcileHeldBuys) records the order as it was placed, or re-places
       // it under the same client order id if it never existed. Amendment A:
@@ -511,7 +508,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       insertHeldRow(db, {
         slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
         errorCode: funded.kind === "partial" ? partialReasonCode(orderUsd) : null,
-        currenciesChecked, currency,
+        currenciesChecked, currency, keyReadAt,
       });
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
@@ -526,6 +523,14 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, runId, null);
     caps.recordFailure(db);
     scheduleNext(db, cfg);
+    return;
+  }
+
+  // The same order twice, from two processes on one slot (an update's old
+  // container still stopping): one row, or its bitcoin would be swept twice.
+  if (recordedRunId(db, session.provider, placed.orderId) !== null) {
+    console.warn(`[autobuy-scheduler] order=${placed.orderId} is already recorded; no second row`);
+    advanceIfStillAt(db, cfg.next_run_at);
     return;
   }
 
@@ -687,8 +692,18 @@ function insertFailedBuyRow(
  */
 export const STATUS_OUTCOME_UNKNOWN = "buy_outcome_unknown";
 
+/**
+ * A held buy closed without an answer (Ethan, 2026-12-28): the key was changed
+ * after the order was sent, and the new one doesn't find it. The order may be in
+ * the account the old key was for, so it is never placed again; the member is told
+ * to look there. Terminal, a wire value like the others, and never counted by the
+ * caps: nothing is known to have been spent.
+ */
+const STATUS_NOT_KNOWN = "buy_not_known";
+
 type HeldRow = {
   id: number;
+  created_at: number;
   scheduled_for: number;
   multiplier: number | null;
   intended_buy_usd: number;
@@ -707,9 +722,12 @@ function insertHeldRow(
     errorCode: string | null;
     currenciesChecked: string;
     currency: string;
+    /** When the key the order was sent with was read. It becomes created_at, which
+     *  resolveHeldBuy compares with the key's own connected_at: a key saved while
+     *  the order was on its way is a newer one. */
+    keyReadAt: number;
   },
 ): number {
-  const now = nowSec();
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
@@ -717,7 +735,7 @@ function insertHeldRow(
      VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     h.slot, h.multiplier, h.baseUnitUsd, h.intendedUsd, STATUS_OUTCOME_UNKNOWN, h.errorCode,
-    h.currenciesChecked, h.currency, now, now, providerOf(db), ...decisionValues(h.d),
+    h.currenciesChecked, h.currency, h.keyReadAt, nowSec(), providerOf(db), ...decisionValues(h.d),
   );
   return Number(info.lastInsertRowid);
 }
@@ -752,19 +770,25 @@ function heldOrderedUsd(row: HeldRow): number {
  *                    (decision 2: never re-sized, no price, tier, minimum or
  *                    funds gate). A gate that refuses settles the row as that
  *                    skip; the exchange's answer settles it as for any buy.
+ *   not found, and the key was connected after the order was sent
+ *                  → never placed again: closed as buy_not_known, with an alert.
+ *                    The order may be in the account the old key was for. A new
+ *                    key of the SAME account finds the order, which is recorded
+ *                    as above
  *   lookup failed  → stays held: a failure counts, no failed_buy row, and the
- *                    next tick asks again (G3)
+ *                    next tick asks again (G3), whichever key it is
  *
- * Only a provider whose policy has reconcileBuys holds buys (Kraken).
+ * Only a provider whose policy has reconcileBuys holds buys (both do).
  */
 async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   if (!exchange.activePolicy(db).reconcileBuys) return false;
   const held = db.prepare(
-    `SELECT id, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
+    `SELECT id, created_at, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
        FROM autobuy_runs WHERE status = ? AND provider = ? ORDER BY id`,
   ).all(STATUS_OUTCOME_UNKNOWN, providerOf(db)) as HeldRow[];
   if (held.length === 0) return false;
 
+  const keySince = exchange.keyConnectedAt(db); // read with the session: the same key
   const session = openExchange(db);
   if (!session) {
     pauseWithReason(db, "no_credentials");
@@ -772,13 +796,13 @@ async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   }
   let unresolved = false;
   for (const row of held) {
-    if (!(await resolveHeldBuy(db, session, row))) unresolved = true;
+    if (!(await resolveHeldBuy(db, session, row, keySince))) unresolved = true;
   }
   return unresolved;
 }
 
 /** One held buy. True when it is resolved, false when it stays held. */
-async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow): Promise<boolean> {
+async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow, keySince: number | null): Promise<boolean> {
   const catchUpSlot = heldCatchUpSlot(db, row.id);
   const catchUp = catchUpSlot !== null;
   const clientOrderId = catchUp ? clientOrderIdFor("catchup", catchUpSlot) : clientOrderIdFor("scheduled", row.scheduled_for);
@@ -790,9 +814,22 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
     console.warn(`[autobuy-scheduler] held buy ${clientOrderId}: lookup failed, still held: ${found.detail}`);
     return false;
   }
+  if (found.orderId && recordedRunId(db, session.provider, found.orderId) !== null) {
+    // Another process recorded it: this row must not count it a second time.
+    db.prepare(`UPDATE autobuy_runs SET status = 'failed_buy', error_code = 'order_already_recorded', updated_at = ? WHERE id = ?`).run(nowSec(), row.id);
+    if (!catchUp) advanceIfStillAt(db, row.scheduled_for);
+    return true;
+  }
   if (found.orderId) {
     recordHeldAsPlaced(db, row, found.orderId, catchUp);
     console.log(`[autobuy-scheduler] held buy ${clientOrderId} found: order=${found.orderId}`);
+    return true;
+  }
+
+  // Not found with a key newer than the order. In doubt (the same second) too.
+  if (keySince === null || keySince >= row.created_at) {
+    closeNotKnown(db, row, catchUp);
+    console.warn(`[autobuy-scheduler] held buy ${clientOrderId} not found with the key connected since; closed as not known, not placed again`);
     return true;
   }
 
@@ -857,6 +894,34 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, row.id, null);
   caps.recordFailure(db);
   return true;
+}
+
+/**
+ * Close a held buy that can't be known any more. A scheduled slot advances. A
+ * catch-up KEEPS its claimed intervals, unlike settleHeld: released, they would be
+ * offered again, and the order that covered them may have bought.
+ */
+function closeNotKnown(db: Database.Database, row: HeldRow, catchUp: boolean): void {
+  db.prepare(`UPDATE autobuy_runs SET status = ?, updated_at = ? WHERE id = ?`).run(STATUS_NOT_KNOWN, nowSec(), row.id);
+  if (!catchUp) scheduleNext(db, readConfig(db));
+  clearAlerts(db, "unknown_closed");
+  raiseAlert(db, {
+    type: "AUTOBUY_BUY_NOT_KNOWN",
+    latestRunId: row.id,
+    context: { ordered_usd: heldOrderedUsd(row), sent_at: row.created_at },
+  });
+}
+
+/** The run that already carries this order, or null. */
+function recordedRunId(db: Database.Database, provider: string, orderId: string): number | null {
+  const row = db.prepare(`SELECT id FROM autobuy_runs WHERE provider = ? AND coinbase_order_id = ? LIMIT 1`).get(provider, orderId) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
+/** Move the schedule past `slot`, unless whoever recorded the slot's order did. */
+function advanceIfStillAt(db: Database.Database, slot: number | null): void {
+  const cfg = readConfig(db);
+  if (cfg.next_run_at === slot) scheduleNext(db, cfg);
 }
 
 /** A held buy whose order exists: buy_placed, recorded as it was placed. */
@@ -1289,6 +1354,23 @@ export async function runCatchUp(
   db: Database.Database,
   expected: { intervals: number; usd: number },
 ): Promise<CatchUpResult> {
+  // Two at once (a double click) would weigh the same intervals and ask for the
+  // same order. The second is refused as while any buy's outcome is open.
+  if (catchUpInFlight) return { ok: false, code: "buy_outcome_unknown", reason: "a_catch_up_is_running" };
+  catchUpInFlight = true;
+  try {
+    return await placeCatchUp(db, expected);
+  } finally {
+    catchUpInFlight = false;
+  }
+}
+
+let catchUpInFlight = false;
+
+async function placeCatchUp(
+  db: Database.Database,
+  expected: { intervals: number; usd: number },
+): Promise<CatchUpResult> {
   const gate = caps.canSchedule(db);
   if (!gate.ok) return { ok: false, code: "not_schedulable", reason: gate.reason };
   // A catch-up placed now would be a second order beside one whose outcome is
@@ -1360,6 +1442,7 @@ export async function runCatchUp(
     };
   }
 
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) return { ok: false, code: "no_credentials", reason: "no_credentials" };
 
@@ -1422,7 +1505,7 @@ export async function runCatchUp(
     // it. It still counts as a failure (amendment A).
     const heldId = insertHeldRow(db, {
       slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
-      errorCode: null, currenciesChecked, currency,
+      errorCode: null, currenciesChecked, currency, keyReadAt,
     });
     const claimHeld = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
     for (const row of missed.slice(0, k)) claimHeld.run(heldId, nowSec(), row.id);
@@ -1444,8 +1527,10 @@ export async function runCatchUp(
   // ONE buy_placed row, entering the normal hold → sweep state machine exactly
   // as a scheduled buy does. scheduled_for is NOW, not a missed slot: this
   // order was placed now, and the missed slots keep their own rows.
+  // An order already in the history (the app stopped before it claimed the
+  // intervals) keeps its row; only the claim is made up for.
   const now = nowSec();
-  const info = db.prepare(
+  const runId = recordedRunId(db, session.provider, placed.orderId) ?? Number(db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
         status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
@@ -1455,8 +1540,7 @@ export async function runCatchUp(
     now, mult, cfg.base_unit_usd, total,
     placed.orderId, currenciesChecked, currency, now, now, session.provider,
     ...decisionValues(d),
-  );
-  const runId = Number(info.lastInsertRowid);
+  ).lastInsertRowid);
 
   // Claim exactly k rows, OLDEST FIRST. The remainder stays unclaimed and keeps
   // rendering in the block — partial-and-drop is the rejected alternative

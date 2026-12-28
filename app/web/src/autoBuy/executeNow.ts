@@ -53,7 +53,7 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
       return { kind: "skipped", message: `Nothing was bought: the buy is below ${exchange}'s minimum.` };
     case "buy_outcome_unknown":
       return { kind: "skipped", message: `${exchange} didn't confirm whether this buy went through. Nothing will be bought twice: Auto-Buy checks on its next run.` };
-    // Not "nothing was bought": Coinbase can have taken an order whose answer was lost.
+    // Not "nothing was bought": an older version stored a buy whose answer was lost this way.
     case "failed_buy":
       return { kind: "error", message: "The buy failed. The history shows the reason." };
   }

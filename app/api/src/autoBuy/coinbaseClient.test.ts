@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { generateKeyPairSync, type KeyObject } from "crypto";
 import { compactVerify, decodeJwt, decodeProtectedHeader } from "jose";
 import {
-  listAccounts,
+  findOrderByClientId, listAccounts,
   placeMarketBuy,
   placeWithdraw,
   pollOrder,
@@ -91,7 +91,7 @@ describe("A · request shapes", () => {
 
   it("A2 placeMarketBuy: POST /api/v3/brokerage/orders, product BTC-USD for USD and BTC-USDC for USDC, side BUY, Content-Type sent", async () => {
     respondJson(200, { success: true, order_id: "o-1" });
-    await placeMarketBuy(creds, 25, "USD");
+    await placeMarketBuy(creds, 25, "USD", "bcab-x1");
 
     const [url, init] = onlyCall();
     expect(url).toBe("https://api.coinbase.com/api/v3/brokerage/orders");
@@ -105,7 +105,7 @@ describe("A · request shapes", () => {
 
     // The selected currency reaches the order body: a USDC buy spends on BTC-USDC.
     respondJson(200, { success: true, order_id: "o-2" });
-    await placeMarketBuy(creds, 25, "USDC");
+    await placeMarketBuy(creds, 25, "USDC", "bcab-x1");
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const usdc = fetchMock.mock.calls[1][1] as RequestInit;
     expect(JSON.parse(usdc.body as string).product_id).toBe("BTC-USDC");
@@ -113,18 +113,18 @@ describe("A · request shapes", () => {
 
   it("A4 quote_size is toFixed(2) under market_market_ioc", async () => {
     respondJson(200, { success: true, order_id: "o-1" });
-    await placeMarketBuy(creds, 12.3, "USD");
+    await placeMarketBuy(creds, 12.3, "USD", "bcab-x1");
     const [, init] = onlyCall();
     expect(JSON.parse(init.body as string).order_configuration).toEqual({
       market_market_ioc: { quote_size: "12.30" },
     });
   });
 
-  it("A5 client_order_id is autobuy-<Date.now()>-<base36>", async () => {
+  it("A5 client_order_id is the caller's: the same id on every retry of one buy", async () => {
     respondJson(200, { success: true, order_id: "o-1" });
-    await placeMarketBuy(creds, 10, "USD");
+    await placeMarketBuy(creds, 10, "USD", "bcab-x1");
     const [, init] = onlyCall();
-    expect(JSON.parse(init.body as string).client_order_id).toMatch(new RegExp(`^autobuy-${NOW * 1000}-[0-9a-z]+$`));
+    expect(JSON.parse(init.body as string).client_order_id).toBe("bcab-x1");
   });
 
   it("A8 pollOrder: GET /orders/historical/<encodeURIComponent(id)>, no Content-Type, order returned unvalidated", async () => {
@@ -176,27 +176,43 @@ describe("A · request shapes", () => {
 describe("A · placeMarketBuy response handling", () => {
   it("A6a order_id is read from the top level", async () => {
     respondJson(200, { success: true, order_id: "top", success_response: { order_id: "nested" } });
-    expect(await placeMarketBuy(creds, 10, "USD")).toEqual({ ok: true, order_id: "top" });
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toEqual({ ok: true, order_id: "top" });
   });
 
   it("A6b order_id falls back to success_response.order_id", async () => {
     respondJson(200, { success: true, success_response: { order_id: "nested" } });
-    expect(await placeMarketBuy(creds, 10, "USD")).toEqual({ ok: true, order_id: "nested" });
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toEqual({ ok: true, order_id: "nested" });
   });
 
   it("A7a a 200 with no order id: error_response.message wins over .error", async () => {
     respondJson(200, { success: false, error_response: { error: "INSUFFICIENT_FUND", message: "Insufficient balance" } });
-    expect(await placeMarketBuy(creds, 10, "USD")).toEqual({ ok: false, status: 200, error: "Insufficient balance" });
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toEqual({ ok: false, status: 200, error: "Insufficient balance", unclear: false });
   });
 
   it("A7b a 200 with no order id and no message: error_response.error", async () => {
     respondJson(200, { success: false, error_response: { error: "INSUFFICIENT_FUND" } });
-    expect(await placeMarketBuy(creds, 10, "USD")).toEqual({ ok: false, status: 200, error: "INSUFFICIENT_FUND" });
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toEqual({ ok: false, status: 200, error: "INSUFFICIENT_FUND", unclear: false });
   });
 
-  it("A7c a 200 with neither: no_order_id_in_response", async () => {
-    respondJson(200, { success: true });
-    expect(await placeMarketBuy(creds, 10, "USD")).toEqual({ ok: false, status: 200, error: "no_order_id_in_response" });
+  // Ethan, 2026-12-28: only Coinbase's own refusal is one. Anything else may
+  // have bought, and calling it a failure loses the order or buys it again.
+  it.each([
+    ["a 200 with neither an id nor a refusal", () => respondJson(200, { success: true })],
+    ["an empty 200", () => respond(200, "")],
+    ["a 200 that isn't JSON", () => respond(200, "<html>")],
+    ["a 502", () => respond(502, "bad gateway")],
+    ["no answer", () => fetchMock.mockRejectedValueOnce(new Error("ECONNRESET"))],
+    ["an order that already has this id", () => respondJson(200, { success: false, error_response: { error: "DUPLICATE_CLIENT_ORDER_ID", message: "duplicate" } })],
+  ])("A7c the outcome is unclear, for a buy: %s", async (_name, answer) => {
+    answer();
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toMatchObject({ ok: false, unclear: true });
+  });
+
+  it("A7d a 4xx is Coinbase's refusal, for a buy and a withdrawal", async () => {
+    respond(400, "bad request");
+    expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toMatchObject({ ok: false, unclear: false });
+    respond(400, "bad address");
+    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001)).toMatchObject({ ok: false, unclear: false });
   });
 });
 
@@ -285,11 +301,6 @@ describe("A · status handling", () => {
     expect(await listAccounts(creds)).toEqual({ ok: true, status: 200, data: undefined });
   });
 
-  it("A18b [+][N] empty 200 on placeMarketBuy throws a TypeError (res.data.order_id, :161)", async () => {
-    respond(200, "");
-    await expect(placeMarketBuy(creds, 10, "USD")).rejects.toThrow(TypeError);
-  });
-
   // REFUTED reading (P0 Phase 1 plan): "pollOrder returns order: undefined on an
   // empty 200". Observed on the base: it throws too — res.data is undefined, so
   // res.data.order (:182) is a TypeError like the others. Pinned as observed.
@@ -298,9 +309,12 @@ describe("A · status handling", () => {
     await expect(pollOrder(creds, "o-1")).rejects.toThrow(TypeError);
   });
 
-  it("A18d [+][N] empty 200 on placeWithdraw and pollWithdraw throws a TypeError (:209, :229)", async () => {
+  it("A18d an empty 200 on placeWithdraw is unclear, never thrown: a throw left the sweep to be sent again", async () => {
     respond(200, "");
-    await expect(placeWithdraw(creds, "acct", "bc1qdest", 0.001)).rejects.toThrow(TypeError);
+    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001)).toMatchObject({ ok: false, unclear: true });
+  });
+
+  it("A18e [+][N] empty 200 on pollWithdraw throws a TypeError", async () => {
     respond(200, "");
     await expect(pollWithdraw(creds, "acct", "tx-1")).rejects.toThrow(TypeError);
   });
@@ -350,5 +364,46 @@ describe("A · status handling", () => {
   it("A22 a non-Error rejection -> String(err)", async () => {
     fetchMock.mockRejectedValueOnce("boom");
     expect(await listAccounts(creds)).toEqual({ ok: false, status: 0, error: "boom" });
+  });
+});
+
+describe("A · findOrderByClientId: which order carries the id", () => {
+  const page = (orders: unknown[], more: Record<string, unknown> = { has_next: false }) => respondJson(200, { orders, ...more });
+  const other = { order_id: "o-other", client_order_id: "bcab-other" };
+  const mine = { order_id: "o-mine", client_order_id: "bcab-x1" };
+  const find = () => findOrderByClientId(creds, "bcab-x1", 1_894_017_600);
+
+  it("asks for orders of both products since the given time; the signed path carries no query", async () => {
+    page([other, mine]);
+    expect(await find()).toEqual({ ok: true, orderId: "o-mine" });
+    const [url, init] = onlyCall();
+    const u = new URL(url);
+    expect(u.searchParams.getAll("product_ids")).toEqual(["BTC-USD", "BTC-USDC"]);
+    expect(u.searchParams.get("start_date")).toBe("2030-01-07T12:00:00.000Z");
+    expect(decodeJwt(bearer(init)).uri).toBe("GET api.coinbase.com/api/v3/brokerage/orders/historical/batch");
+  });
+
+  it("reads on to the page that has it", async () => {
+    page([other], { has_next: true, cursor: "c2" });
+    page([mine]);
+    expect(await find()).toEqual({ ok: true, orderId: "o-mine" });
+    expect(new URL(fetchMock.mock.calls[1][0] as string).searchParams.get("cursor")).toBe("c2");
+  });
+
+  it("none, only when Coinbase says there are no more pages", async () => {
+    page([other]);
+    expect(await find()).toEqual({ ok: true, orderId: null });
+  });
+
+  it.each([
+    ["an empty reply", () => respond(200, "")],
+    ["no list", () => respondJson(200, {})],
+    ["a list with no word on more pages", () => page([other], {})],
+    ["more pages and no way to them", () => page([other], { has_next: true })],
+    ["a list Coinbase holds back", () => page([], { has_next: false, proof_token_required: true })],
+    ["a server error", () => respond(503, "busy")],
+  ])("never 'none' on %s", async (_name, answer) => {
+    answer();
+    expect((await find()).ok).toBe(false);
   });
 });

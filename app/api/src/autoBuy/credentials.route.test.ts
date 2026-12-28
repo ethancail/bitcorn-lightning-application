@@ -53,6 +53,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,

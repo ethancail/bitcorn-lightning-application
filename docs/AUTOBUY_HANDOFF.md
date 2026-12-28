@@ -111,7 +111,9 @@ Counted states (for rolling cap SUM): `buy_filled`, `awaiting_withdraw_hold`, `s
 
 One step goes backwards: a `sweep_assigned` row still inside its provider's hold (Coinbase 72 h, Kraken 7 days; `autoBuy/hold.ts`) returns to `awaiting_withdraw_hold` on the next tick (ruling HE). An older image, which knows only Coinbase's 72 h, can leave a Kraken row assigned early; this keeps the sweep from taking it before Kraken's hold ends.
 
-A Kraken buy whose outcome is unknown sits in `buy_outcome_unknown` (kraken-unknown-outcome, 2026-12-14) until the next tick's lookup moves it to `buy_placed`, or settles it as a skip or `failed_buy` when it was never placed. See `docs/API.md` § "Auto-Buy: a buy whose outcome is unknown".
+A buy whose outcome is unknown sits in `buy_outcome_unknown` (Kraken since 2026-12-14, Coinbase since 2026-12-28) until the next tick's lookup moves it to `buy_placed`, or settles it as a skip or `failed_buy` when it was never placed. If the key was changed since the order was sent and the new one doesn't find it, the run ends as `buy_not_known` and is never placed again: the order may be in the old key's account. See `docs/API.md` § "Auto-Buy: a buy whose outcome is unknown".
+
+⚠ **Before going back to an image older than this,** make sure no Coinbase run is in `buy_outcome_unknown`: an older image ignores it, sees the slot still due, and buys again.
 
 Skip states (terminal): `skipped_stale_data`, `skipped_zero_multiplier`, `skipped_cap_hit`, `skipped_insufficient_funds` (renamed from `skipped_insufficient_usd` in migration 049 — currency-adaptive Phase 1)
 

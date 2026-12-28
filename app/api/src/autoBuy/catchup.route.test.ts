@@ -53,6 +53,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   // powerlaw-dca R36: the public product minimum (a $1 quote_min_size).
   getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
@@ -637,7 +638,7 @@ describe("execute-now · the entitlement and spot gates apply", () => {
     await execNow();
     // The larger allowed balance (R37), less Coinbase's 1.20% fee room: floor(50 ÷ 1.012) = 49.40.
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
-    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([49.4, "USDC"]);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1, 3)).toEqual([49.4, "USDC"]);
     expect(allRuns()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: "partial_funds:ordered=49.40" }]);
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toHaveLength(1);
   });

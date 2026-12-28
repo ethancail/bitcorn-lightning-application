@@ -32,6 +32,7 @@ const DIRS = vi.hoisted(() => {
 const stubs = vi.hoisted(() => ({ getBtcUsd: vi.fn() }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
 }));
 

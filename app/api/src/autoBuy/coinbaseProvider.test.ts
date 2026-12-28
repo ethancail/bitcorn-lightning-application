@@ -29,6 +29,7 @@ const stubs = vi.hoisted(() => ({
 }));
 
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,
@@ -100,7 +101,7 @@ describe("E · openSession", () => {
     expect(stubs.decrypt).toHaveBeenCalledWith({ ciphertext: Buffer.from("ct"), nonce: Buffer.from("nonce") });
     expect(stubs.listAccounts).not.toHaveBeenCalled();
     stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "ord-1" });
-    expect(await cb.buy(s, 10, "USD")).toEqual({ ok: true, orderId: "ord-1" });
+    expect(await cb.buy(s, 10, "USD", "bcab-1")).toEqual({ ok: true, orderId: "ord-1" });
     expect(stubs.placeMarketBuy.mock.calls[0][0]).toEqual(CREDS);
   });
 });
@@ -135,14 +136,14 @@ describe("E · classification, per operation", () => {
   ];
   for (const [status, cls] of cases) {
     it(`E6 status ${status} -> ${cls} on getBalances, buy and getOrder, with httpStatus and detail passed through`, async () => {
-      const failure = { ok: false, status, error: `e-${status}` };
+      const failure = { ok: false, status, error: `e-${status}`, unclear: false };
       stubs.listAccounts.mockResolvedValue(failure);
       stubs.placeMarketBuy.mockResolvedValue(failure);
       stubs.pollOrder.mockResolvedValue(failure);
       const s = open();
       const expected = { ok: false, errorClass: cls, httpStatus: status, detail: `e-${status}` };
       expect(await cb.getBalances(s)).toEqual(expected);
-      expect(await cb.buy(s, 10, "USD")).toEqual(expected);
+      expect(await cb.buy(s, 10, "USD", "bcab-1")).toEqual(expected);
       expect(await cb.getOrder(s, "ord-1")).toEqual(expected);
     });
   }
@@ -261,5 +262,14 @@ describe("E · the BTC account, per session", () => {
     await cb.getBalances(s);
     expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ detail: "btc_account_unknown" });
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
+  });
+});
+
+describe("E · a withdrawal whose answer was unclear", () => {
+  it("E17 is reported unknown, never as refused, so the scheduler never sends it again", async () => {
+    const s = open();
+    await cb.getBalances(s);
+    stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 200, error: "no_transaction_id_in_response", unclear: true });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ ok: false, delivery: "unknown" });
   });
 });

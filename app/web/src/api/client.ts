@@ -1761,7 +1761,8 @@ export type AutoBuyAlertType =
   // powerlaw-dca R32 follow-up (R38)
   | "AUTOBUY_PARTIAL_BUY"
   // Kraken lists no BTC withdrawal method for the account (sweep paused)
-  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE";
+  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
+  | "AUTOBUY_BUY_NOT_KNOWN";
 
 export type AutoBuyAlert = {
   id: number;

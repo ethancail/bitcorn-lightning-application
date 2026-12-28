@@ -36,8 +36,7 @@ export interface ExchangeFailure {
   /**
    * For an outflow (buy, withdraw), what the adapter knows about whether it
    * happened. Absent means "the exchange answered and refused": the outcome is
-   * known. Only Kraken's adapter sets it (P4a); Coinbase's never does, so every
-   * Coinbase path is unchanged.
+   * known.
    *   not_sent  nothing reached the exchange's outflow call (a pre-step failed)
    *   unknown   the outflow call may have taken effect, and a lookup did not find it
    */
@@ -114,7 +113,7 @@ export interface ExchangeProvider {
   getBalances(s: ExchangeSession): Promise<ExchangeResult<{ balances: Balances }>>;
   /**
    * `clientOrderId` identifies the buy for reconciliation after an unknown
-   * outcome (Kraken's cl_ord_id). Coinbase's adapter ignores it.
+   * outcome (Kraken's cl_ord_id, Coinbase's client_order_id).
    */
   buy(
     s: ExchangeSession,
@@ -126,8 +125,7 @@ export interface ExchangeProvider {
   /**
    * Look a buy up by its client order id, placing nothing (kraken-unknown-outcome
    * F-B): `orderId` is the exchange's id when an order carries it, null when
-   * none does. Only a provider whose policy has reconcileBuys is asked; Coinbase's
-   * adapter refuses it.
+   * none does. Only a provider whose policy has reconcileBuys is asked.
    */
   findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>>;
   /** `parked`: the exchange accepted the withdrawal but holds it for approval (Kraken's approval_request_id). */

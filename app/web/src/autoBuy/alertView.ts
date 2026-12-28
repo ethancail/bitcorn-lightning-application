@@ -215,6 +215,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         };
       }
       const amt = btc != null ? `${btc} BTC` : "BTC";
+      if (ctxStr(ctx, "error_code") === "withdraw_outcome_unknown") {
+        // The BTC may already be on its way, so never "it wasn't sent".
+        return {
+          title: "Withdrawal outcome unknown",
+          message:
+            `Coinbase didn't confirm whether ${amt} was sent to your node, and Auto-Buy won't send it again. ` +
+            `Check your Bitcoin transactions in Coinbase. If it's listed, it's on its way. ` +
+            `If not, the bitcoin is still at Coinbase; send it to your node's address yourself.`,
+          icon,
+        };
+      }
       return {
         title: "Sweep failed — BTC held on Coinbase",
         message:
@@ -316,6 +327,20 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
           `Auto-Buy bought ${fmtUsd2(ctxNum(ctx, "ordered_usd"))} of ${fmtUsd2(ctxNum(ctx, "intended_buy_usd"))}; ${fmtUsd2(ctxNum(ctx, "short_usd"))} short. ` +
           (available != null ? `Your ${ex} ${currency ? `${currency} ` : ""}balance was ${fmtUsd2(available)}. ` : "") +
           `Add funds to buy the full amount next time.`,
+        icon,
+      };
+    }
+    case "AUTOBUY_BUY_NOT_KNOWN": {
+      const usd = ctxNum(ctx, "ordered_usd");
+      const sent = ctxNum(ctx, "sent_at");
+      const on = sent != null ? ` on ${new Date(sent * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "";
+      return {
+        title: "Check your old account for a buy",
+        message:
+          `${ex} didn't confirm the ${usd != null ? `${fmtUsd2(usd)} ` : ""}buy${on}, and the key you connected since can't find it. ` +
+          `Auto-Buy won't place it again. Look in the ${ex} account your old key was for. ` +
+          `If the buy is there, its bitcoin is still in that account; send it to your node's address yourself. ` +
+          `If it isn't, nothing was bought.`,
         icon,
       };
     }

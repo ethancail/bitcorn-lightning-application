@@ -66,6 +66,9 @@
       "app/api/src/db/migrations/085_autobuy_runs_provider.sql",
       "app/api/src/db/migrations/086_autobuy_sweeps_provider.sql"
     ],
+    "app/api/src/autoBuy/scheduler.coinbaseUnknown.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
     "app/api/src/autoBuy/scheduler.kraken.test.ts": [
       "app/api/src/db/migrations/**"
     ],
