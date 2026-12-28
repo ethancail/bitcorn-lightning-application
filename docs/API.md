@@ -299,14 +299,22 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
-`LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD`
+`LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED`
 
 **`SAFE_COPY_OLD`** ("No recent safe copy of the member records") — `warning` when the
 treasury's last good copy of its own database is more than 3 hours old, or when none was made
 in the 3 hours since it first ran a version that makes them. Silent for the first 15 minutes
 after a start. `data`: `{ last_copy_at, problem }`, `problem` being why the last try gave no
-copy: `low_space`, `failed`, `check_failed`, `fewer_records`, or `null`. Treasury only.
-`db/safeCopy.ts`; [DATABASE.md](DATABASE.md) § The treasury's safe copies.
+copy, or `null`. Treasury only. `db/safeCopy.ts`; [DATABASE.md](DATABASE.md) § The treasury's
+safe copies.
+
+**`SAFE_COPY_REFUSED`** — `warning`, as soon as a copy fails its check ("The member records may
+be damaged") or holds fewer members or payments than the last good one ("Member records may be
+missing"). No 3 hours and no quiet minutes after a start, and it is remembered across restarts
+(`db-copy/refused.json`). It stands until a newer good copy is in place, in the place of
+`SAFE_COPY_OLD`, whose fact it states too; after that it is told as past, under another heading,
+until 24 hours after the refusal. `data`: `{ problem, refused_at, put_right, last_copy_at }`.
+Treasury only. `db/safeCopy.ts`.
 
 **`CHANNEL_GATE_OFFLINE`** ("Channel gate offline") — `warning` while the hub's stream for
 checking new channel requests is not open, or when a check failed in the last hour. Either

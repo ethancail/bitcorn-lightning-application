@@ -37,7 +37,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/subscription/confirmationTime.ts` | recredit-check: a deposit output's confirmation time (confirming block's header nTime) via tip → windowed `getChainTransactions` → header by hash (`getBlock` fallback), cached by hash; the detector credits from it, never the wall clock |
 | `src/subscription/creditWaitAlert.ts` | recredit-check: the detector's uncredited-output snapshot and the pure `SUBSCRIPTION_PAYMENT_UNCREDITED` producer `getTreasuryAlerts()` calls |
 | `src/subscription/firstLook.ts` | Whether the treasury may tell a member about its payments yet: 503 until the detector has scanned once with LND synced, so a restart on older records charges nobody twice |
-| `src/db/safeCopy.ts` / `safeCopyChild.ts` | Treasury only: the hourly checked copy of the database in `/data/db-copy`, newest two kept, and its `SAFE_COPY_OLD` alert; the child process copies and checks |
+| `src/db/safeCopy.ts` / `safeCopyChild.ts` | Treasury only: the hourly checked copy of the database in `/data/db-copy`, newest two kept, and its `SAFE_COPY_OLD` and `SAFE_COPY_REFUSED` alerts; the child process copies and checks |
 | `src/subscription/pendingPayment.ts` | Drive-mode R45: `GET /api/subscription/pay-from-node/pending` — the newest active pay-from-node send marker (migration 073) or null; reads this node's database only, never fetches the treasury, never clears a marker |
 | `src/api/treasury.ts` | Aggregate treasury metrics |
 | `src/api/treasury-liquidity-health.ts` | Per-channel liquidity assessment |

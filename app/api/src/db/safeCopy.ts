@@ -30,6 +30,8 @@ const RETRY_AFTER_MS = 10 * MINUTE;
 const TICK_MS = MINUTE;
 const COPIES_KEPT = 2;
 export const ALERT_AFTER_MS = 3 * HOUR;
+/** How long a refused copy is still told after a newer good one has put it right. */
+export const REFUSED_SHOWN_MS = 24 * HOUR;
 /** After a start, the time a treasury that was switched off has to make a copy. */
 export const START_GRACE_MS = 15 * MINUTE;
 /** A time this far ahead of the clock was written before the clock moved back. */
@@ -45,10 +47,21 @@ const LIVE = path.join(DB_DIR, "bitcorn.sqlite");
 /** Beside `db`, never in it: a restore replaces `db` whole. */
 export const COPY_DIR = `${DB_DIR.replace(/\/+$/, "")}-copy`;
 const SINCE_FILE = path.join(COPY_DIR, "since.txt");
+const REFUSED_FILE = path.join(COPY_DIR, "refused.json");
 const UNFINISHED = "unfinished-";
 const COPY_NAME = /^bitcorn-(\d{6,})-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)Z\.sqlite$/;
 
-export type CopyProblem = "low_space" | "failed" | "check_failed" | "fewer_records";
+/** What a refused copy says about the records themselves, not about the copying. */
+type RefusedFor = "check_failed" | "fewer_records";
+export type CopyProblem = "low_space" | "failed" | RefusedFor;
+
+/** The last copy that was refused. In a file, so that a restart doesn't hide it. */
+export interface RefusedCopy {
+  problem: RefusedFor;
+  at: number;
+  /** The newest good copy's number then (0: none). A higher one has put it right. */
+  after: number;
+}
 
 interface GoodCopy {
   file: string;
@@ -75,6 +88,14 @@ export function listCopies(): GoodCopy[] {
     });
   }
   return copies.sort((a, b) => b.number - a.number || b.madeAt - a.madeAt);
+}
+
+function readRefused(): RefusedCopy | null {
+  try {
+    return JSON.parse(fs.readFileSync(REFUSED_FILE, "utf8")) as RefusedCopy;
+  } catch {
+    return null;
+  }
 }
 
 function freeBytes(): number {
@@ -165,6 +186,10 @@ export async function makeSafeCopy(
     const result = await (deps.run ?? runChild)(LIVE, unfinished, newest?.file ?? null);
     if (!result.ok) {
       console.warn(`[safe-copy] not kept: ${result.reason}`);
+      if (result.reason !== "low_space") {
+        const refused: RefusedCopy = { problem: result.reason, at: Date.now(), after: newest?.number ?? 0 };
+        fs.writeFileSync(REFUSED_FILE, JSON.stringify(refused), { mode: 0o600 });
+      }
       return result.reason;
     }
 
@@ -254,41 +279,109 @@ export function startSafeCopies(ownPubkey: () => string | null): void {
 
 export interface SafeCopyState {
   isTreasury: boolean;
-  newestCopyAt: number | null;
+  newestCopy: { number: number; madeAt: number } | null;
   since: number | null;
   uptimeMs: number;
   problem: CopyProblem | null;
+  refused: RefusedCopy | null;
 }
 
 export function getSafeCopyState(): SafeCopyState {
-  if (!isTreasury) return { isTreasury, newestCopyAt: null, since: null, uptimeMs: 0, problem: null };
+  if (!isTreasury) {
+    return { isTreasury, newestCopy: null, since: null, uptimeMs: 0, problem: null, refused: null };
+  }
   return {
     isTreasury,
-    newestCopyAt: listCopies()[0]?.madeAt ?? null,
+    newestCopy: listCopies()[0] ?? null,
     since: readSince(),
     uptimeMs: uptimeMs(),
     problem,
+    refused: readRefused(),
   };
 }
 
-const PROBLEM_WORDS: Record<CopyProblem, string> = {
+const PROBLEM_WORDS: Partial<Record<CopyProblem, string>> = {
   low_space: " There is too little free disk space for a new one.",
   failed: " The last try failed; the API log says why.",
-  check_failed: " The last try didn't pass its check, so the database may be damaged. Don't uninstall the app.",
-  fewer_records:
-    " The database now has fewer members or payments than the last copy, so records may be lost. " +
-    "Don't uninstall the app.",
 };
+
+const REFUSED_WORDS: Record<RefusedFor, Record<"now" | "putRight", { heading: string; message: string }>> = {
+  check_failed: {
+    now: {
+      heading: "The member records may be damaged",
+      message: "The last copy didn't pass its check, so it was not kept.",
+    },
+    putRight: {
+      heading: "A safe copy didn't pass its check",
+      message: "A newer copy passed. If this comes back, the disk may be failing.",
+    },
+  },
+  fewer_records: {
+    now: {
+      heading: "Member records may be missing",
+      message: "The database had fewer members or payments than before, so the last copy was not kept.",
+    },
+    putRight: {
+      heading: "Member records were missing for a while",
+      message: "The database had fewer members or payments than before. It has as many again. Check the Members page.",
+    },
+  },
+};
+
+function lastGoodCopyWords(state: SafeCopyState, nowMs: number): string {
+  if (state.newestCopy === null) return "There is no good copy.";
+  const at = knownPast(state.newestCopy.madeAt, nowMs);
+  if (at === null) return "There is a good copy, but the treasury can't tell how old it is.";
+  const hours = Math.floor((nowMs - at) / HOUR);
+  return `The last good copy is ${hours < 1 ? "less than an hour" : hours === 1 ? "1 hour" : `${hours} hours`} old.`;
+}
+
+/**
+ * A refused copy is told at once, and not only while the last good copy is
+ * old: it is a finding about the records, so neither the 3 hours nor the quiet
+ * minutes after a start apply. It stands until a newer good copy is in place,
+ * and is then told as past for the rest of 24 hours, so that one odd result
+ * can't come and go unseen.
+ */
+function refusedCopyAlert(state: SafeCopyState, nowMs: number): { alert: TreasuryAlert; putRight: boolean } | null {
+  const { refused } = state;
+  if (!refused) return null;
+  const putRight = (state.newestCopy?.number ?? 0) > refused.after;
+  if (putRight) {
+    const at = knownPast(refused.at, nowMs);
+    if (at === null || nowMs - at > REFUSED_SHOWN_MS) return null;
+  }
+  const words = REFUSED_WORDS[refused.problem][putRight ? "putRight" : "now"];
+  return {
+    putRight,
+    alert: {
+      type: "SAFE_COPY_REFUSED",
+      heading: words.heading,
+      severity: "warning",
+      message: putRight
+        ? `${words.message} This message goes away by itself within a day.`
+        : `${words.message} ${lastGoodCopyWords(state, nowMs)} The treasury tries again every 10 minutes. ` +
+          "Don't uninstall the app.",
+      data: {
+        problem: refused.problem,
+        refused_at: refused.at,
+        put_right: putRight,
+        last_copy_at: state.newestCopy?.madeAt ?? null,
+      },
+      at: nowMs,
+    },
+  };
+}
 
 /**
  * Raised when the last good copy is more than 3 hours old, or when none was
  * made in the 3 hours since this treasury first could. A time ahead of the
  * clock says nothing, so the next known one is used, at worst this start.
  */
-export function safeCopyAlert(state: SafeCopyState, nowMs: number): TreasuryAlert | null {
-  if (!state.isTreasury || state.uptimeMs < START_GRACE_MS) return null;
-  const from =
-    knownPast(state.newestCopyAt, nowMs) ?? knownPast(state.since, nowMs) ?? nowMs - state.uptimeMs;
+function oldCopyAlert(state: SafeCopyState, nowMs: number): TreasuryAlert | null {
+  if (state.uptimeMs < START_GRACE_MS) return null;
+  const madeAt = state.newestCopy?.madeAt ?? null;
+  const from = knownPast(madeAt, nowMs) ?? knownPast(state.since, nowMs) ?? nowMs - state.uptimeMs;
   if (nowMs - from <= ALERT_AFTER_MS) return null;
   const hours = Math.floor((nowMs - from) / HOUR);
   return {
@@ -296,12 +389,21 @@ export function safeCopyAlert(state: SafeCopyState, nowMs: number): TreasuryAler
     heading: "No recent safe copy of the member records",
     severity: "warning",
     message:
-      (state.newestCopyAt === null
+      (madeAt === null
         ? "The treasury has no safe copy of its member records."
-        : knownPast(state.newestCopyAt, nowMs) === null
+        : knownPast(madeAt, nowMs) === null
           ? "The treasury can't tell how old its last safe copy is."
-          : `The last safe copy is ${hours} hours old.`) + (state.problem ? PROBLEM_WORDS[state.problem] : ""),
-    data: { last_copy_at: state.newestCopyAt, problem: state.problem },
+          : `The last safe copy is ${hours} hours old.`) + ((state.problem && PROBLEM_WORDS[state.problem]) ?? ""),
+    data: { last_copy_at: madeAt, problem: state.problem },
     at: nowMs,
   };
+}
+
+/** While a refused copy stands, its warning also says how old the last good one is: one warning, not two. */
+export function safeCopyAlerts(state: SafeCopyState, nowMs: number): TreasuryAlert[] {
+  if (!state.isTreasury) return [];
+  const refused = refusedCopyAlert(state, nowMs);
+  if (refused && !refused.putRight) return [refused.alert];
+  const old = oldCopyAlert(state, nowMs);
+  return [...(refused ? [refused.alert] : []), ...(old ? [old] : [])];
 }

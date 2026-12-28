@@ -45,11 +45,24 @@ function recordsIn(file: string): { members: number; payments: number } | null {
 }
 
 /**
+ * One copy, checked. Damage can also stop SQLite before or during its own
+ * check; that is the same finding, not a try that failed for another reason.
+ */
+export async function copyAndCheck(live: string, to: string, lastGood: string | null): Promise<CopyResult> {
+  try {
+    return await copyThenCheck(live, to, lastGood);
+  } catch (err: any) {
+    if (/^SQLITE_(CORRUPT|NOTADB)/.test(err?.code ?? "")) return { ok: false, reason: "check_failed" };
+    throw err;
+  }
+}
+
+/**
  * Copies `live` to `to` with SQLite's backup and checks the result. The open
  * read transaction holds one moment of the database for the whole copy, so the
  * API's writes neither enter it nor start it again.
  */
-export async function copyAndCheck(live: string, to: string, lastGood: string | null): Promise<CopyResult> {
+async function copyThenCheck(live: string, to: string, lastGood: string | null): Promise<CopyResult> {
   const source = new Database(live, { readonly: true, fileMustExist: true });
   let fd: number | null = null;
   try {

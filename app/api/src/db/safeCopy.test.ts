@@ -107,15 +107,18 @@ describe("a bad copy never costs a good one", () => {
     const good = kept();
     expect(good).toHaveLength(2);
 
-    // Damaged: a page of the live file overwritten, on a copy of it.
+    // Damaged: part of the live file overwritten, on a copy of it. One table's
+    // page, which SQLite's check reports, and the first page, which stops it.
     const damaged = path.join(TMP, "damaged.sqlite");
     db.pragma("wal_checkpoint(TRUNCATE)");
     fs.copyFileSync(path.join(process.env.DB_DIR!, "bitcorn.sqlite"), damaged);
     const page = (db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'subscription_payment'").get() as any).rootpage;
-    const fd = fs.openSync(damaged, "r+");
-    fs.writeSync(fd, Buffer.alloc(4096, 0xff), 0, 4096, (page - 1) * 4096);
-    fs.closeSync(fd);
-    expect(await sc.makeSafeCopy({ run: (_live, to, last) => copyAndCheck(damaged, to, last) })).toBe("check_failed");
+    for (const at of [(page - 1) * 4096, 100]) {
+      const fd = fs.openSync(damaged, "r+");
+      fs.writeSync(fd, Buffer.alloc(3000, 0xff), 0, 3000, at);
+      fs.closeSync(fd);
+      expect(await sc.makeSafeCopy({ run: (_live, to, last) => copyAndCheck(damaged, to, last) })).toBe("check_failed");
+    }
 
     // Emptied: a healthy new database, as after a file cut to nothing.
     const emptied = path.join(TMP, "emptied.sqlite");
@@ -130,26 +133,50 @@ describe("a bad copy never costs a good one", () => {
     expect(await sc.makeSafeCopy({ run, free: () => 2_000_000_000 })).toBe("low_space");
     expect(run).not.toHaveBeenCalled();
 
-    expect(kept()).toEqual(good);
+    expect(kept()).toEqual([...good, "refused.json"]);
   });
 });
 
-describe("the warning", () => {
+describe("the warnings", () => {
   const now = Date.parse("2027-01-05T12:00:00Z");
-  const state = { isTreasury: true, newestCopyAt: null, since: null, uptimeMs: 10 * HOUR, problem: null };
-  const fires = (s: Partial<import("./safeCopy").SafeCopyState>) => sc.safeCopyAlert({ ...state, ...s }, now) !== null;
+  const quiet = { isTreasury: true, newestCopy: null, since: null, uptimeMs: 10 * HOUR, problem: null, refused: null };
+  const copy = (hoursAgo: number, number = 9) => ({ number, madeAt: now - hoursAgo * HOUR });
+  const types = (s: Partial<import("./safeCopy").SafeCopyState>) =>
+    sc.safeCopyAlerts({ ...quiet, ...s }, now).map((a) => (a.data.put_right ? `${a.type}, put right` : a.type));
 
-  it("comes when the last copy is over 3 hours old, and when none was ever made", () => {
-    expect(fires({ newestCopyAt: now - 3.1 * HOUR, since: now - 90 * HOUR })).toBe(true);
-    expect(fires({ since: now - 3.1 * HOUR })).toBe(true);
-    expect(fires({ since: now - 3.1 * HOUR, uptimeMs: HOUR })).toBe(true); // restarts don't start the 3 hours again
-    expect(fires({ newestCopyAt: now + 50 * HOUR, since: now - 90 * HOUR })).toBe(true); // clock moved back
+  it("an old copy: over 3 hours, or none ever made", () => {
+    expect(types({ newestCopy: copy(3.1), since: now - 90 * HOUR })).toEqual(["SAFE_COPY_OLD"]);
+    expect(types({ since: now - 3.1 * HOUR })).toEqual(["SAFE_COPY_OLD"]);
+    expect(types({ since: now - 3.1 * HOUR, uptimeMs: HOUR })).toEqual(["SAFE_COPY_OLD"]); // restarts don't start the 3 hours again
+    expect(types({ newestCopy: copy(-50), since: now - 90 * HOUR })).toEqual(["SAFE_COPY_OLD"]); // clock moved back
   });
 
-  it("stays quiet with a fresh copy, on a member's node, and in the first hours after an update", () => {
-    expect(fires({ newestCopyAt: now - 2.9 * HOUR, since: now - 90 * HOUR })).toBe(false);
-    expect(fires({ isTreasury: false, since: now - 90 * HOUR })).toBe(false);
-    expect(fires({ since: now - 2.9 * HOUR })).toBe(false);
-    expect(fires({ newestCopyAt: now - 48 * HOUR, since: now - 90 * HOUR, uptimeMs: 60_000 })).toBe(false); // was switched off
+  it("an old copy: quiet with a fresh one, on a member's node, and in the first hours after an update", () => {
+    expect(types({ newestCopy: copy(2.9), since: now - 90 * HOUR })).toEqual([]);
+    expect(types({ isTreasury: false, since: now - 90 * HOUR })).toEqual([]);
+    expect(types({ since: now - 2.9 * HOUR })).toEqual([]);
+    expect(types({ newestCopy: copy(48), since: now - 90 * HOUR, uptimeMs: 60_000 })).toEqual([]); // was switched off
+  });
+
+  it("a refused copy: at once, alone, until a newer good copy, then as past for a day", () => {
+    const refused = (hoursAgo: number) => ({ problem: "check_failed" as const, at: now - hoursAgo * HOUR, after: 9 });
+    // Standing: a recent good copy, right after a start, an old one, none.
+    expect(types({ newestCopy: copy(1.1), refused: refused(0) })).toEqual(["SAFE_COPY_REFUSED"]);
+    expect(types({ newestCopy: copy(1.1), refused: refused(0), uptimeMs: 60_000 })).toEqual(["SAFE_COPY_REFUSED"]);
+    expect(types({ newestCopy: copy(90), refused: refused(80) })).toEqual(["SAFE_COPY_REFUSED"]);
+    expect(types({ refused: { ...refused(80), after: 0 } })).toEqual(["SAFE_COPY_REFUSED"]);
+    // Put right by copy 10.
+    expect(types({ newestCopy: copy(0.5, 10), refused: refused(1) })).toEqual(["SAFE_COPY_REFUSED, put right"]);
+    expect(types({ newestCopy: copy(0.5, 10), refused: refused(25) })).toEqual([]);
+    expect(types({ newestCopy: copy(4, 10), refused: refused(5) })).toEqual(["SAFE_COPY_REFUSED, put right", "SAFE_COPY_OLD"]);
+  });
+
+  it("a refused copy is remembered across a restart, with the last good copy's number", async () => {
+    const good = { run: async (_: string, to: string) => { fs.writeFileSync(to, "x"); return { ok: true as const }; } };
+    const bad = { run: async () => ({ ok: false as const, reason: "fewer_records" as const }) };
+    expect(await sc.makeSafeCopy(good)).toBeNull();
+    expect(await sc.makeSafeCopy(bad)).toBe("fewer_records");
+    const stored = JSON.parse(fs.readFileSync(path.join(sc.COPY_DIR, "refused.json"), "utf8"));
+    expect(stored).toMatchObject({ problem: "fewer_records", after: sc.listCopies()[0].number });
   });
 });

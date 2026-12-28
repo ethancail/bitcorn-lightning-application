@@ -16,7 +16,7 @@ import { classifyNodeLookup } from "../profile/publicAliasOutcome";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
-import { getSafeCopyState, safeCopyAlert } from "../db/safeCopy";
+import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
 
 export type AlertSeverity = "info" | "warning" | "critical";
 
@@ -181,11 +181,11 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   if (uncredited) alerts.push(uncredited);
 
   // --- The database's safe copy ---
-  // The last good copy is over 3 hours old, or there is none. Reads file names
-  // in /data/db-copy only. Silent until the scheduler has found this node to be
-  // the treasury, and for the first minutes after a start.
-  const safeCopy = safeCopyAlert(getSafeCopyState(), now);
-  if (safeCopy) alerts.push(safeCopy);
+  // The last copy was refused (damaged, or fewer records), told at once; or the
+  // last good copy is over 3 hours old, or there is none. Reads /data/db-copy's
+  // file names and two small files. Silent until the scheduler has found this
+  // node to be the treasury.
+  alerts.push(...safeCopyAlerts(getSafeCopyState(), now));
 
   // --- Rotation candidates ---
   const candidates = getRotationCandidates();
