@@ -3512,7 +3512,10 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sc.simple .does .add { align-self: center; min-height: 44px; font-size: 1.125rem; }
 /* All of it one size (15.75 pixels), and it grows with the text size in Settings. */
 .sc.simple :is(.hint, .quiet, .hl-sub, .hl-label, .lab, .f > label, .mark, .s, .s2, .s .txt, .txt, .det, .ident, .r > span, .in, summary),
-.sc.simple .does small { font-size: 1.125rem; }
+.sc.simple .does small { font-size: 1.125rem; white-space: normal; line-height: 1.35; }
+/* "You have $1,850.00" goes under a long question whole, and not in two halves beside it. */
+.sc.simple .f > label { flex-wrap: wrap; gap: 0 12px; }
+.sc.simple .f > label > .quiet { white-space: nowrap; }
 .sc.simple :is(.alert-in, .pays .t, .pays .a, .addr, .in-box:not(.amt-in > .in-box), .two .r strong.small) { font-size: 1.125rem; }
 .sc.simple :is(.hl-sub, .s, .s2, .quiet, .hint) { line-height: 1.45; }
 .sc.simple .mark.big { font-size: 1.25rem; }

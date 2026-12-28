@@ -445,7 +445,7 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
   const old = linked && !isAddressEqual(linked, wallet.address) ? linked : null;
   // All that is signed stays in sight, also the node's ID: a wrong one only the member can notice (SECURITY.md, "Someone on the farm's Wi-Fi").
   const node = labelled(T.linkNode, el("div", { class: "id" }, d.member));
-  const page = labelled(T.linkPage, d.page);
+  const page = labelled(old ? T.linkPage : T.linkHere, d.page);
   show(old ? T.replaceLinkTitle : T.linkTitle, failed ? problem(failed.code) : false, old && p(T.replaceLink), !failed && p(old ? T.replaceSign : T.link),
     ...(old ? [labelled(T.linkedNow, address(getAddress(old))), labelled(T.linkNew, address(wallet.address)), node, page] : [page, labelled(T.linkWallet, address(wallet.address)), node]),
     button("approve", old ? T.replaceLinkButton : T.linkButton, async () => {

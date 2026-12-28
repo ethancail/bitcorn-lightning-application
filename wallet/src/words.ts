@@ -94,6 +94,8 @@ export const T = {
   // Only when the node has another wallet linked already
   replaceLinkTitle: "Replace the wallet linked to your node?",
   replaceLink: "Your node has another wallet linked. If you go on, this new one takes its place: your node shows its payments, and people should pay you at the new address. The old wallet and the money in it stay as they are.",
+  /** In the words of the title, on the same screen. */
+  linkHere: "Your BitCorn page",
   replaceSign: "You sign one message with what is below and a one-time code. It costs nothing and moves no money.",
   linkedNow: "Linked now", linkNew: "The new one", replaceLinkButton: "Replace it",
   linkedTitle: "Signed", linked: "Your node is checking it now. You can close this window.",
