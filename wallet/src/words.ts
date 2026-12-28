@@ -165,6 +165,8 @@ export const T = {
     reverted: (amount: string) => `You tried to send ${amount} to this address. The network turned it down, and no money left your wallet.`,
     never_ran: (amount: string) => `You tried to send ${amount} to this address. The network never took it and can't any more, so no money left your wallet.`,
   },
+  /** On the wallet's own page, where nothing brings the answer by itself. */
+  checkAgain: "Check again",
   noCapitals: "This address came without capital letters, so we can't spot a wrong letter in it. Have it read out to you before you send.",
 
   // On its own, with no node page
@@ -183,7 +185,8 @@ interface Said {
 }
 const no = (what: string, next = ""): Said => ({ what, sent: "no", next });
 const aside = (what: string, next: string): Said => ({ what, sent: "aside", next });
-const lookAgain = "Don't pay again yet. Open your wallet in this browser in a few minutes: it tells you what became of it.";
+/** For a payment, money moved out and money brought in alike. What the member must not do comes first. */
+const inDoubt: Said = { what: "Don't send it again yet. The network hasn't answered, so we don't know if it went through.", sent: "maybe", next: "Open your wallet in this browser in a few minutes: it tells you what became of it." };
 const later = "Try again in a few minutes.";
 /** A device keeps the entry of a wallet that was never finished, and of a passkey that was turned off. */
 const PICK_ANOTHER = "If your device listed more than one for BitCorn, try again and pick another one.";
@@ -212,7 +215,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   recipient_listed: no("This recipient address is on a sanctions list and cannot receive settlements through Bitcorn. Contact support if you believe this is in error."),
   own_wallet_listed: no("This wallet address is on the US sanctions list, so it can't be used for settlements through Bitcorn. Contact support if you believe this is in error."),
   list_unavailable: no("We couldn't check this address against the US sanctions list.", later),
-  send_unsure: { what: "The network didn't answer, so we don't know yet if this went through.", sent: "maybe", next: lookAgain },
+  send_unsure: inDoubt,
 
   // Passkeys
   no_passkeys_here: no("Your wallet can't open in this browser.", "Open the page in Safari or Chrome. A page inside another app, like Facebook or email, often can't."),
@@ -246,7 +249,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   fee_unknown: no("We couldn't read BitCorn's fee, so we can't show you what you'd be agreeing to.", later),
   reverted: { what: "The network turned this payment down.", sent: "returned", next: "Check your balance, then try again." },
   never_ran: no("The network never took this payment, and it can't any more.", "You can try again."),
-  unsure: { what: "The network hasn't answered yet, so we don't know if this went through.", sent: "maybe", next: lookAgain },
+  unsure: inDoubt,
   already_sent: { what: "You already sent this payment.", sent: "yes", next: "There's nothing more to do." },
   withdrawn: no("This was already cancelled or stopped, here or in another window of your wallet.", "If you still want to send it, start again from your node."),
   not_noted: no("This browser couldn't save a note of this, so we stopped it before it went.", "Start it again."),

@@ -461,7 +461,7 @@ test("every failure says whether money left, and never says it didn't when it mi
     if (aside.includes(code)) { assert.equal(FAILURES[code].sent, "aside"); continue; }
     assert.match(failureText(code), /Nothing was sent( for this one)?\.|No money left your wallet\.|It moves no money\.|may have been sent\.|It went through once\./, code);
   }
-  for (const code of ["unsure", "send_unsure"] as const) assert.match(failureText(code), /may have been sent\..*Don't pay again/, code);
+  for (const code of ["unsure", "send_unsure"] as const) assert.match(failureText(code), /^Don't send it again yet\. .*we don't know if it went through\. .*may have been sent\./, code);
 });
 
 // catches: a payment that ran a minute after it was agreed never being found, because only the first blocks are searched; and one that never ran left at "we don't know", because

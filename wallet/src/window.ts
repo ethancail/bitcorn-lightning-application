@@ -606,7 +606,14 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
           return true;
         }
         const after = afterSending(raw);
-        if (after.code === "unsure") return finish(asker, { type: "unsure", userOpHash: out.hash }, T.unsureTitle, problem("unsure")), true;
+        if (after.code === "unsure") {
+          const answer: Answer = { type: "unsure", userOpHash: out.hash };
+          if (asker.page !== null) return finish(asker, answer, T.unsureTitle, problem("unsure")), true;
+          // No page keeps it in a list, so what is in doubt is named here, and home goes on naming it (`balance`).
+          show(T.unsureTitle, problem("unsure"), amounts([T.moves, dollars(action.amount)]), labelled(T.to, address(to)),
+            button("check-again", T.checkAgain, onItsOwn), button("close", leaveLabel(asker), () => leave(asker, answer), { look: "quiet" }));
+          return true;
+        }
         void (isEnded(after.code) ? noteEnd(localStorage, out.hash, after.code) : forget(out.hash)).finally(() => finish(asker, { type: "failed", code: after.code }, heading, problem(after.code)));
         return true;
       },
@@ -735,8 +742,11 @@ async function balance(wallet: Wallet): Promise<void> {
   try {
     const [has, owners] = await Promise.all([readBalance(client, wallet.address), readOwners(client, wallet.address)]);
     const last = lastSent(localStorage, wallet.address);
+    // Of this wallet alone: the list has every wallet's of this browser.
+    const open = unsettled(localStorage).filter((r) => isAddressEqual(r.sender, wallet.address));
     const copied = el("p", { class: "hint", role: "status" });
-    show(T.homeTitle, amounts([T.balance, dollars(has)]), exactly(has), hint(T.held), labelled(T.address, address(wallet.address)),
+    show(T.homeTitle, ...open.flatMap((r) => [mark(false, (r.auth ? T.earlierIn : T.earlier).unsure(dollars(BigInt(r.amount)))), address(getAddress(r.recipient))]),
+      open.length > 0 && button("check-again", T.checkAgain, onItsOwn, { look: "plain" }), amounts([T.balance, dollars(has)]), exactly(has), hint(T.held), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied,
       last !== undefined && labelled(T.lastSent, T.lastSentText(dollars(BigInt(last.amount)), getAddress(last.recipient))),
       keysOf(owners ?? [], wallet), hint(`${T.passkeyIs} ${T.keysHint}`), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
