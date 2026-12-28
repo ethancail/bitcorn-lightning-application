@@ -331,16 +331,17 @@ function PendingRow({
 
   const units = BigInt(entry.amount_units_raw);
   // The BitCorn wallet says that a payment went only once the network has confirmed it. So it is paid, whatever the node has seen by now.
-  const paid = names !== null && entry.onNode === true && !failed;
+  // By this browser's own wallet, that is. One that the node was only told of isn't paid before the node has read it.
+  const paid = names !== null && entry.onNode === true && !entry.told && !failed;
   return (
     <li className={justFailed ? "just-failed" : undefined}>
       <div>
         <div className="t">
-          {failed ? "Not sent to " : names ? "Paid " : "Sent to "}
+          {failed ? "Not sent to " : names && !entry.told ? "Paid " : "Sent to "}
           <Who address={entry.recipient_address} names={names} />
         </div>
         <div className={paid ? "s" : "s wait"}>
-          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : paid ? dayOf(entry.submitted_at) : names ? "Sent with MetaMask" : "On its way"}</span>
+          <span className={failed ? "bad" : undefined}>{failed ? "Didn't go through" : paid ? dayOf(entry.submitted_at) : names && entry.onNode ? "Not confirmed yet" : names ? "Sent with MetaMask" : "On its way"}</span>
           <DetailsButton open={open} onToggle={onToggle} of={names ? `the ${dollars(units)} to ${whoIn(entry.recipient_address, names)}` : undefined} />
           {(failed || open) && !entry.onNode && <button type="button" className="txt" onClick={onDismiss}>Remove from list</button>}
         </div>

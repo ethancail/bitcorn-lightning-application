@@ -34,13 +34,15 @@
 //     tell, the page says so, and the member may take it off the list at once.
 //   - An answer is about its own request and no other. "Nothing was sent" is said of
 //     that one, never of the member's money: one before it may have gone.
+//   - The wallet can add that earlier ones went (`went`): it has just told the member so. That settles those, each
+//     by its own reference or id, and says nothing about the request it came with.
 //   - Silence isn't an answer. A member who went back before approving, and one whose
 //     answer was lost, look the same from here, so the page asks which it was.
 //   - One at a time. A second request never takes the first one's place.
 
 import type { Address, Hex } from "viem";
 import type { Ask } from "../bitcorn-wallet/client/node-client.ts";
-import type { Answer } from "../bitcorn-wallet/src/conversation.ts";
+import type { Answer, Went } from "../bitcorn-wallet/src/conversation.ts";
 import type { AskedHere } from "./askedHere";
 import type { MovesHere } from "./moves";
 
@@ -121,10 +123,23 @@ export function createTrips(d: TripDeps) {
 
   const counted = (ask: Ask) => { if (ask.type === "pay") d.here?.knowsOf(ask.tradeRef, ask.nth ?? 0); };
 
+  /** Earlier ones that the wallet has just told the member of. The node is told too: it can list one that this page's own browser doesn't know, asked for at the node's other address. */
+  function heard(went: readonly Went[]): void {
+    for (const { ref, txHash } of went) {
+      if (!/^0x[0-9a-f]{64}$/.test(ref)) d.moves?.sent(ref, txHash);
+      else if (txHash) {
+        d.here?.went(ref, txHash);
+        void d.end(ref as Hex, "sent", txHash).catch(() => {});
+      }
+    }
+  }
+
   function onAnswer(a: Answer, ask: Ask): void {
     counted(ask);
+    if (a.went) heard(a.went);
     switch (a.type) {
       case "unsent": return;
+      case "went": return trip ? show(trip) : undefined; // the page draws its list and its doubts again
       // Nothing was asked, or the wallet has something else open. It says nothing about this payment.
       case "busy": return isLive(trip) && trip!.ask !== ask ? undefined : unclear(ask);
       case "wallet": return ask.type === "open" && ask.address ? show({ ask, state: "opened" }) : void link(ask, a.address);
@@ -243,13 +258,14 @@ export function createTrips(d: TripDeps) {
  * What may be said of a trip now. It was true of its own request when it was shown; another tab can have asked for the same payment since.
  * `noneSent`: askedHere.ts's one check, and the node doesn't say otherwise. `read`: the node's list has been read since this page was loaded. Until then nobody knows whether the
  * node says otherwise, and a doubt stays one: this browser's own count can be a minute old when it died. `newest`: no other request came after it. `settled`: its transaction, once
- * the node lists it, or as soon as the wallet has told another page of this browser that it went.
+ * the node lists it, or as soon as the wallet has told another page of this browser that it went. `doubted`: the wallet said that it went, and the node's list, whole since, doesn't have it.
  */
-export function stillTrue(trip: Trip, now: { noneSent: boolean; read: boolean; newest: boolean; settled?: Hex }): Trip {
+export function stillTrue(trip: Trip, now: { noneSent: boolean; read: boolean; newest: boolean; settled?: Hex; doubted?: boolean }): Trip {
   const { ask, state } = trip;
   if (ask.type !== "pay" || trip.notAsked) return trip;
   if (state === "waiting") return now.newest && !now.settled ? trip : { ask, state: "asking", mayHaveGone: true };
-  if (isLive(trip) || state === "sent") return trip;
+  if (isLive(trip)) return trip;
+  if (state === "sent") return now.doubted ? { ask, state: "unknown" } : trip;
   if (now.settled) return { ask, state: "sent", txHash: now.settled };
   if (state === "unknown") return now.noneSent && now.read ? { ask, state: "closed" } : trip;
   return now.noneSent ? trip : { ask, state: "unknown", ...(trip.forgotten ? { forgotten: true } : {}) };

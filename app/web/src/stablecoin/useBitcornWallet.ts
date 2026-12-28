@@ -257,6 +257,14 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   const [wentThen, setWent] = useState<WentPayment[]>([]);
   /** Of which linked wallet the list was read: another one's says nothing of what this one was linked in place of. */
   const [others, setOthers] = useState<OthersRead & { of: string | null }>({ of: null, read: false, fails: 0 });
+  /**
+   * A payment that the node calls doubtful, and that this browser's own wallet has said went: the node hasn't heard that yet, or was down. The panel says "you paid", so the list and the
+   * form do too. Not once the node believed it and doesn't any more, or has a list that is whole for long enough without it: then all of them say "may have been sent".
+   */
+  const asHeard = (p: AskedPayment): AskedPayment => {
+    const own = p.state === "maybe" ? here.of(p.trade_ref) : undefined;
+    return own?.txHash && !own.believed && it?.searchOf(p.trade_ref) !== "over" ? { ...p, state: "sent", tx_hash: own.txHash as Hex } : p;
+  };
   const reads = useRef({ started: 0, shown: 0 });
   const refresh = useCallback(async () => {
     if (!it) return setAsked(null);
@@ -265,9 +273,10 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
       const { payments, went = [] } = await stablecoinApi.getAskedPayments();
       if (read < reads.current.shown) return; // a later one was quicker
       reads.current.shown = read;
+      for (const p of payments) if (p.state === "sent") here.believed(p.trade_ref);
       setWent(went);
       setOthers({ of: address, read: true, fails: 0 });
-      setAsked((was) => untilCounted(was ?? [], payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
+      setAsked((was) => untilCounted((was ?? []).map(asHeard), payments, address, it.counted)); // `asked`, below, leaves out what the other list has by now
     } catch {
       // Keep what is shown: a payment that may have left never goes off the list by itself.
       setOthers((was) => (was.of === address ? { ...was, fails: was.fails + 1 } : { of: address, read: false, fails: 1 }));
@@ -277,7 +286,8 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   }, [it, address]);
   const settledTx = new Map((rows ?? []).filter((r) => r.direction === "sent").map((r) => [r.trade_ref, r.tx_hash as Hex]));
   for (const ref of settledTx.keys()) it?.counted.add(ref);
-  const asked = (list ?? []).filter((p) => !settledTx.has(p.trade_ref));
+  const nodeSays = (list ?? []).filter((p) => !settledTx.has(p.trade_ref));
+  const asked = nodeSays.map(asHeard);
   const read = list !== null && rows !== null;
   /** What the node lists, but for what it is just being told the end of. */
   const listed = (tradeRef: string) => (asked.some((p) => p.trade_ref === tradeRef) ? !it?.isTelling(tradeRef) : read ? false : null);
@@ -290,13 +300,15 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
     return () => clearInterval(id);
   }, [it, refresh, shown]);
   const inTrip = shown?.ask.type === "pay" ? shown.ask.tradeRef : null;
-  // The wallet can have told a page loaded after this one that it went. That is this browser's own note, and it counts while the node hasn't come to doubt it. The
+  // The wallet can have told a page loaded after this one that it went. That is this browser's own note, and it counts while the node hasn't come to doubt it (`asHeard`). The
   // node's "sent" alone doesn't: any device on the member's network can say that to it.
   const heard = inTrip !== null && asked.some((p) => p.trade_ref === inTrip && p.state === "sent") ? (here.of(inTrip)?.txHash as Hex | undefined) : undefined;
   // Read from the network, and from a wallet that isn't linked any more: that is in no list of rows, and it went.
   const fromAnother = wentThen.find((p) => p.indexed && p.trade_ref === inTrip)?.tx_hash ?? undefined;
+  // The panel says that it went, and the list has it in doubt again: then both say so.
+  const doubted = heard === undefined && asked.some((p) => p.trade_ref === inTrip && p.state === "maybe") && here.of(inTrip!)?.txHash !== undefined;
   const trip = shown && inTrip
-    ? stillTrue(shown, { noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), read, newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? fromAnother ?? heard })
+    ? stillTrue(shown, { doubted, noneSent: here.saysNoneSent(inTrip) && !listed(inTrip), read, newest: here.isNewest(inTrip, (shown.ask as PayAsk).nth ?? 0), settled: settledTx.get(inTrip) ?? fromAnother ?? heard })
     : shown;
   // Whatever this tab's panel says, one the node calls "maybe" stays in the list, with its warning. The one row left out is that of a payment the
   // wallet is open on right here for the first time: nothing of it has left, and the panel says so.
@@ -304,7 +316,7 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
   const firstTime = isLive(trip) && !trip!.mayHaveGone;
   const maybe = inDoubt.filter((p) => !(firstTime && p.trade_ref === inTrip));
   // By the node's list alone. A row that leaves this page for as long as the node is told of its end, and comes back because the node refuses it, must not start another look at once.
-  const maybeRefs = asked.filter((p) => p.state === "maybe").map((p) => p.trade_ref).join();
+  const maybeRefs = nodeSays.filter((p) => p.state === "maybe").map((p) => p.trade_ref).join();
   useEffect(() => {
     if (!it || !maybeRefs) return;
     let busy = false;
@@ -338,7 +350,8 @@ export function useBitcornWallet({ walletStatus, contractState, onLinked, rows }
     ],
     onTheirWay: asked.filter((p) => p.state === "sent" && p.tx_hash !== null && p.wallet_address === address?.toLowerCase()).map((p) => ({
       tx_hash: p.tx_hash!, submitted_at: p.asked_at, recipient_address: p.recipient_address, amount_human: formatUsdc(BigInt(p.amount_units_raw)),
-      amount_units_raw: p.amount_units_raw, rpc_url: null, status: "submitted", onNode: true,
+      amount_units_raw: p.amount_units_raw, rpc_url: null, status: "submitted", onNode: true, trade_ref: p.trade_ref, note: p.note,
+      ...(here.of(p.trade_ref)?.txHash ? {} : { told: true as const }),
     })),
     others: others.of === address ? others : { read: false, fails: 0 }, readOthers: () => void refresh(),
     moves: allMoves, movesInDoubt: allMoves.filter((m) => m.state === "maybe" && !(firstTime && isMove(trip!.ask) && trip!.ask.id === m.id)),
