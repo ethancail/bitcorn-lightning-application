@@ -1398,6 +1398,9 @@ function ChannelsPage() {
   // fixed 2,000,000 with 5,000,000 recommended. The treasury's branch is
   // unchanged. null: no figure (no rate yet) — no size claim.
   const [memberMinimum, setMemberMinimum] = useState<number | null>(null);
+  // The connection the advisor tells a farmer to withdraw from now, so this
+  // card and the dashboard's advice say the same. null: none, or not known.
+  const [withdrawFromId, setWithdrawFromId] = useState<string | null>(null);
   // The treasury's fee pickers show each fee in dollars over sats (Ethan's
   // ruling "fix the five" item 5, 2026-11-16). undefined while it loads; null
   // when the read failed — both show sats alone. Display only.
@@ -1412,6 +1415,9 @@ function ChannelsPage() {
     transfersApi.getTransferSettings()
       .then((r) => setMemberMinimum(r.member[r.settings.strategy === "open" ? "open" : "save"]?.sats ?? null))
       .catch(() => setMemberMinimum(null));
+    api.getMemberLiquidityStatus()
+      .then((s) => setWithdrawFromId(s.recommendation?.withdrawNow ? s.classification?.channelId ?? null : null))
+      .catch(() => setWithdrawFromId(null));
   }, [nodeRole]);
 
   useEffect(() => {
@@ -2143,7 +2149,20 @@ function ChannelsPage() {
                               </div>
                               {/* member-first-run-ui slice 2: the upgrade form is
                                   gone until Ethan decides who pays; the flag stays. */}
-                              <div>Making your connection bigger is coming soon.</div>
+                              {withdrawFromId === c.channel_id ? (
+                                <>
+                                  <div>Withdraw to make room to receive more.</div>
+                                  <button
+                                    className="btn btn-outline alert-action"
+                                    style={{ alignSelf: "flex-start" }}
+                                    onClick={() => navigate("/cashout")}
+                                  >
+                                    Withdraw Earnings →
+                                  </button>
+                                </>
+                              ) : (
+                                <div>Making your connection bigger is coming soon.</div>
+                              )}
                             </>
                           )}
                         </div>
