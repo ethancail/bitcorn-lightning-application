@@ -27,6 +27,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.coinbase,
   placeMarketBuy: stubs.coinbase,
   pollOrder: stubs.coinbase,

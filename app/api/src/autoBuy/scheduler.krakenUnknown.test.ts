@@ -17,9 +17,9 @@
 //   U5  a reconciled buy resets consecutive_failures
 //   F47 a rejected limit: a held buy that filled is still found and recorded;
 //       one that never reached Kraken is not placed, and stays held
-//   N1–N5 controls: never placed (re-placed under the same id, once), not
-//       found + a gate, pause/enable keeps the id, Coinbase's network error
-//       is unchanged
+//   N1–N4 controls: never placed (re-placed under the same id, once), not
+//       found + a gate, pause/enable keeps the id
+//   Coinbase's side: scheduler.coinbaseUnknown.test.ts
 //
 // ONE database for the file: krakenNonceSource binds to the first DB it is
 // given (see scheduler.kraken.test.ts; P4b control B6).
@@ -48,6 +48,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -429,19 +430,5 @@ describe("controls", () => {
     db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`).run();
     await tickAt(T0 + 1800);
     expectReconciled();
-  });
-
-  it("N5 Coinbase is unchanged: a network error on its buy is a failed_buy and the slot advances (nothing is held)", async () => {
-    db.prepare(`UPDATE autobuy_config SET provider = 'coinbase' WHERE id = 1`).run();
-    db.prepare(`INSERT INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at) VALUES (1, 'cb', x'00', x'00', 1)`).run();
-    stubs.listAccounts.mockReset();
-    stubs.listAccounts.mockResolvedValue({ ok: true, data: { accounts: [{ currency: "USD", available_balance: { value: "1000" } }, { currency: "BTC", available_balance: { value: "0" } }] } });
-    stubs.placeMarketBuy.mockReset();
-    stubs.placeMarketBuy.mockResolvedValue({ ok: false, status: 0, error: "fetch failed" });
-    await tickAt(T0);
-    expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
-    expect(runs().map((r) => r.status)).toEqual(["failed_buy"]);
-    expect(config()).toMatchObject({ consecutive_failures: 1 });
-    expect(config().next_run_at).toBeGreaterThan(T0);
   });
 });

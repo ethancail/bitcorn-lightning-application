@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import {
+  findOrderByClientId,
   getPublicProductMinimum,
   listAccounts,
   placeMarketBuy,
@@ -100,23 +101,48 @@ export async function getBalances(s: ExchangeSession): Promise<ExchangeResult<{ 
   };
 }
 
+/**
+ * A market buy, idempotent per client order id, as Kraken's (Ethan, 2026-12-28):
+ * an order already carrying the id is returned instead of placing another, and
+ * after an unclear answer the id is looked up again. Not finding it then reports
+ * delivery "unknown", and the scheduler holds the buy.
+ *
+ * A lookup that fails BEFORE placing is "unknown" too, though nothing was sent
+ * just now: after a restart in the middle, an earlier try may have placed it.
+ */
 export async function buy(
   s: ExchangeSession,
   quoteUsd: number,
   currency: QuoteCurrency,
-  _clientOrderId?: string, // unused: coinbaseClient makes its own client_order_id, as before P4
+  clientOrderId?: string,
 ): Promise<ExchangeResult<{ orderId: string }>> {
-  const res = await placeMarketBuy(asCoinbase(s).creds, quoteUsd, currency);
-  if (!res.ok) return fail(res.status, res.error);
-  return { ok: true, orderId: res.order_id };
+  if (!clientOrderId) {
+    return { ok: false, errorClass: "other", httpStatus: 0, detail: "coinbase_client_order_id_required", delivery: "not_sent" };
+  }
+  const before = await findBuy(s, clientOrderId);
+  if (!before.ok) return { ...before, delivery: "unknown" };
+  if (before.orderId) return { ok: true, orderId: before.orderId };
+
+  const res = await placeMarketBuy(asCoinbase(s).creds, quoteUsd, currency, clientOrderId);
+  if (res.ok) return { ok: true, orderId: res.order_id };
+  if (!res.unclear) return fail(res.status, res.error);
+  const after = await findBuy(s, clientOrderId);
+  if (after.ok && after.orderId) return { ok: true, orderId: after.orderId };
+  return { ...fail(res.status, res.error), delivery: "unknown" };
 }
 
-/**
- * Not supported: Coinbase buys carry a random client order id and are not
- * reconciled (policy reconcileBuys: false), so the scheduler never asks.
- */
-export async function findBuy(_s: ExchangeSession, _clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>> {
-  return { ok: false, errorClass: "other", httpStatus: 0, detail: "coinbase_buys_are_not_reconciled" };
+/** An hour before the slot, for clocks that differ. */
+const LOOK_BACK_SEC = 3600;
+
+/** The order carrying this id, or null. Places nothing. The id ends in the slot
+ *  it is for (scheduler.ts clientOrderIdFor), and no order for it is older. */
+export async function findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>> {
+  const slot = parseInt(clientOrderId.slice(clientOrderId.lastIndexOf("-") + 1), 36);
+  if (!Number.isFinite(slot)) {
+    return { ok: false, errorClass: "other", httpStatus: 0, detail: `client_order_id_without_slot: ${clientOrderId}` };
+  }
+  const res = await findOrderByClientId(asCoinbase(s).creds, clientOrderId, slot - LOOK_BACK_SEC);
+  return res.ok ? res : fail(res.status, res.error);
 }
 
 function orderStateOf(status: string): OrderState {
@@ -156,6 +182,8 @@ export async function withdraw(
     return { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
   }
   const res = await placeWithdraw(session.creds, session.btcAccountId, toAddress, btcAmount);
+  // Unclear: the scheduler records it as such and never sends it again.
+  if (!res.ok && res.unclear) return { ...fail(res.status, res.error), delivery: "unknown" };
   if (!res.ok) return fail(res.status, res.error, res.status === 400 ? "withdraw_address_rejected" : undefined);
   return { ok: true, withdrawalId: res.transaction_id };
 }
@@ -234,7 +262,7 @@ export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Pro
  */
 const COINBASE_BUY_FEE_ROOM = 0.012;
 
-/** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; buys are not reconciled. */
+/** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; an unknown buy is held and looked up. */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: false, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM };
+  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: true, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM };
 }
