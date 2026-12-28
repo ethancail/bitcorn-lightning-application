@@ -180,7 +180,10 @@ declare module "ln-service" {
     is_confirmed: boolean;
     is_outgoing: boolean;
     output_addresses: string[];
+    /** What the wallet gained or, when is_outgoing, lost. */
     tokens: number;
+    /** What it spends; is_local: an output of this wallet. */
+    inputs: Array<{ is_local: boolean; transaction_id: string; transaction_vout: number }>;
   }
 
   export function getChainTransactions(options: {
@@ -290,6 +293,19 @@ declare module "ln-service" {
     is_opening?: boolean;
     is_closing?: boolean;
     partner_public_key: string;
+    // lightning/lnd_responses/pending_as_pending_channels.js, read by api/onTheWay.ts.
+    is_partner_initiated: boolean;
+    /** True only for a forced close whose transaction has confirmed. */
+    is_timelocked: boolean;
+    local_balance: number;
+    /** LND's limbo_balance; undefined when it is 0. */
+    pending_balance?: number;
+    /** The payments still in a forced close, and the output that holds each. */
+    pending_payments?: Array<{ tokens: number; transaction_id: string; transaction_vout: number }>;
+    close_transaction_id?: string;
+    /** The funding output. */
+    transaction_id: string;
+    transaction_vout: number;
   }
 
   export function getPendingChannels(options: {
