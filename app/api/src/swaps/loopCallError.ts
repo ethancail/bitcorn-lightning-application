@@ -42,6 +42,6 @@ export async function loopCall<T>(site: LoopCallSite, call: () => Promise<T>): P
  *  The LoopOut one claims nothing about whether loopd started the swap (R2):
  *  loopd may have persisted it before the call failed, and resumes it. */
 export const LOOP_FAILED_SENTENCE: Record<LoopCallSite, string> = {
-  quote: "Bitcorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
-  loop_out: "Bitcorn couldn't confirm this withdrawal. Check Recent withdrawals before you try again.",
+  quote: "BitCorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
+  loop_out: "BitCorn couldn't confirm this withdrawal. Check Recent withdrawals before you try again.",
 };

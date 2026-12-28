@@ -8,7 +8,7 @@
 // `export const db = new Database(DB_PATH)` at MODULE SCOPE. So anything that
 // imports the scheduler opens SQLite and loads better-sqlite3's native
 // bindings. Keeping the logic here means its tests need no vi.mock("../db")
-// (the workaround channelClassifier.test.ts:17 needs) and create no store.
+// (the workaround channelClassifier.test.ts:18 needs) and create no store.
 //
 // The scheduler keeps the wiring; this keeps the decision.
 //
@@ -70,7 +70,7 @@ export function maybeCheckCertExpiry(nowMs: number): CertCheckOutcome {
 
   const inspection = readLocalCertExpiry(nowMs);
   const level = certExpiryLevel(inspection);
-  const message = certExpiryMessage(inspection, nowMs);
+  const message = certExpiryMessage(inspection);
 
   if (message) {
     // One greppable prefix, and the level in the line so `expired` and

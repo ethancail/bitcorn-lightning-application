@@ -16,7 +16,8 @@
 //
 // Polls /api/subscription/status every 15s (§6.4). On 401/503 the panel
 // renders a degraded state (loading skeleton or "couldn't load") without
-// blocking the rest of the UI.
+// blocking the rest of the UI. A 401 that lasts AUTH_ERROR_LIMIT reads in a
+// row is "couldn't load" too.
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -105,6 +106,10 @@ interface ActionHandlers {
 }
 
 const POLL_INTERVAL_MS = 15_000;
+/** 401s in a row, at one read per poll, before the panel stops looking like it
+ *  is still loading: about a minute. Counted, not timed, so a laptop waking
+ *  from sleep doesn't turn one 401 into an error. */
+const AUTH_ERROR_LIMIT = 5;
 const PENDING_STUCK_THRESHOLD_MS = 90_000; // §6.1 escalation
 const RETRY_INDICATOR_TICK_MS = 1_000;
 
@@ -171,9 +176,11 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
     return () => { cancelled = true; };
   }, []);
 
+  const authErrorsInARow = useRef(0);
   const fetchStatus = useCallback(async () => {
     try {
       const status = await api.getSubscriptionStatus();
+      authErrorsInARow.current = 0;
       setView({ kind: "ok", status });
 
       // Track stuck-in-not_yet_allocated for the 90s escalation copy.
@@ -186,7 +193,8 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
       const statusCode: number | undefined = err?.status;
       const detail: string | undefined = err?.detail ?? err?.message;
       const code: string | undefined = err?.code;
-      if (statusCode === 401) {
+      authErrorsInARow.current = statusCode === 401 ? authErrorsInARow.current + 1 : 0;
+      if (statusCode === 401 && authErrorsInARow.current < AUTH_ERROR_LIMIT) {
         setView({ kind: "auth_error", statusCode, detail });
       } else if (statusCode === 503 && code === "treasury_unreachable") {
         // Spec §10 #4 — upstream-service recovery: automatic when the
@@ -243,7 +251,8 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   // Dispatch.
   if (view.kind === "loading" || view.kind === "auth_error") {
     // 401 path: the token will be re-issued by the refresh scheduler; the
-    // skeleton shows so the UI doesn't flash an error before recovery.
+    // skeleton shows so the UI doesn't flash an error before recovery. Past
+    // AUTH_ERROR_LIMIT the view is network_error, below.
     return <LoadingPanel />;
   }
   if (view.kind === "infrastructure_error" || view.kind === "network_error") {
@@ -334,7 +343,7 @@ function QrImage({ value, size = 176 }: { value: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(value.toUpperCase(), {
+    QRCode.toDataURL(value, {
       width: size,
       margin: 1,
       color: { dark: "#18181b", light: "#fdfaf2" },

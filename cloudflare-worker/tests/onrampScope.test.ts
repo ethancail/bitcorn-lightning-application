@@ -22,7 +22,7 @@
 // a 500 or 404 would satisfy the negative form while meaning the request never
 // got where we claim. No test here reaches the network.
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { exportPKCS8, generateKeyPair } from "jose";
 import worker from "../src/index";
 import type { Env } from "../src/lib/types";
@@ -38,7 +38,7 @@ const ADDRESS = "bc1qtestonrampaddress0000000000000000000000";
 
 let signer: EntitlementSigner;
 let cdpPrivateKeyPem: string;
-let fetchSpy: ReturnType<typeof vi.spyOn>;
+let fetchSpy: MockInstance<typeof fetch>;
 
 beforeAll(async () => {
   signer = await createEntitlementSigner();
@@ -90,7 +90,7 @@ async function expectReachedOnramp(res: Response): Promise<void> {
 describe("POST / (Coinbase Onramp) — reachable without a current membership", () => {
   it("a PAYMENT-scope token (prepay / any lapsed tier) passes the gate and gets a session token", async () => {
     const jwt = await signer.token("payment");
-    const res = await worker.fetch(withAuth(onrampRequest(), jwt), makeEnv(), {} as any);
+    const res = await worker.fetch(withAuth(onrampRequest(), jwt), makeEnv());
     // The assertion that goes red if Onramp is moved to the full-scope class:
     // the gate would answer 403 scope_insufficient and Coinbase is never called.
     await expectReachedOnramp(res);
@@ -98,12 +98,12 @@ describe("POST / (Coinbase Onramp) — reachable without a current membership", 
 
   it("a FULL-scope token (current tier) passes the gate and gets a session token", async () => {
     const jwt = await signer.token("full");
-    const res = await worker.fetch(withAuth(onrampRequest(), jwt), makeEnv(), {} as any);
+    const res = await worker.fetch(withAuth(onrampRequest(), jwt), makeEnv());
     await expectReachedOnramp(res);
   });
 
   it("a request with NO Bearer is refused 401 (missing) and never reaches Coinbase", async () => {
-    const res = await worker.fetch(onrampRequest(), makeEnv(), {} as any);
+    const res = await worker.fetch(onrampRequest(), makeEnv());
     const body = (await res.json()) as { error?: string };
     expect(res.status).toBe(401);
     expect(body.error).toBe("missing");
@@ -123,7 +123,7 @@ describe("POST /base/onramp-session: USDC or ETH, on Base only", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return worker.fetch(withAuth(req, await signer.token("full")), makeEnv(), {} as any);
+    return worker.fetch(withAuth(req, await signer.token("full")), makeEnv());
   }
 
   it.each(["USDC", "ETH"])("permits %s: Coinbase is asked for that asset on Base, to that address", async (asset) => {
@@ -154,7 +154,7 @@ describe("POST /base/onramp-session: USDC or ETH, on Base only", () => {
 describe("a failure's code says whether trying again can help", () => {
   async function post(env: Env = makeEnv()): Promise<{ status: number; body: any }> {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const res = await worker.fetch(withAuth(onrampRequest(), await signer.token("payment")), env, {} as any);
+    const res = await worker.fetch(withAuth(onrampRequest(), await signer.token("payment")), env);
     return { status: res.status, body: await res.json() };
   }
 
@@ -173,7 +173,7 @@ describe("a failure's code says whether trying again can help", () => {
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new Error("timed out")));
     fetchSpy.mockImplementation(
       (_url: unknown, init?: RequestInit) =>
-        new Promise((_resolve, reject) => {
+        new Promise<Response>((_resolve, reject) => {
           if (init?.signal?.aborted) reject(init.signal.reason);
         }),
     );

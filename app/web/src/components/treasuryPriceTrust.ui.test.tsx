@@ -141,6 +141,7 @@ describe("the pay modal's quote refusal (spec §4 R8)", () => {
     React.createElement(PayFromNodeModal, { status: { price_sats: PRICE, deposit_address: ADDR, treasury_signature: "verified" }, onClose: () => undefined });
   const named = (label: string) =>
     [...document.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
+  const sendAddress = () => document.querySelector('[role="dialog"] .sub-pay-address')?.textContent?.replace(/\s/g, "");
   const refusal = (code: string, body: Record<string, unknown>) =>
     Object.assign(new Error(code), { status: 503, code, body: { error: code, ...body } });
 
@@ -152,6 +153,8 @@ describe("the pay modal's quote refusal (spec §4 R8)", () => {
     const alert = document.querySelector('[role="dialog"] [data-trust-state]');
     expect(alert?.getAttribute("data-trust-state")).toBe("S1_unsigned");
     expect(named("Confirm send")!.disabled, "a confirm was offered on a refused quote").toBe(true);
+    // Catches: the address a refused quote warns about still offered to copy.
+    expect(sendAddress(), "the address was shown on a refused quote").toBe("—");
     await act(async () => { named("Confirm send")!.click(); });
     expect(stub.payFromNode).not.toHaveBeenCalled();
 
@@ -162,6 +165,7 @@ describe("the pay modal's quote refusal (spec §4 R8)", () => {
     await act(async () => { named("Pay from this node")!.click(); });
     await flush();
     expect(document.querySelector('[role="dialog"] [data-trust-state]')).toBeNull();
+    expect(sendAddress()).toBe(ADDR);
     expect(named("Confirm send")!.disabled).toBe(false);
     await act(async () => { named("Confirm send")!.click(); });
     await flush();

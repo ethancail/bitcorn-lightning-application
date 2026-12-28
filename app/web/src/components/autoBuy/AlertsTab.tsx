@@ -22,6 +22,10 @@ const TYPE_LABELS: Record<string, string> = {
   // powerlaw-dca R32 follow-up (R25: draft label).
   AUTOBUY_PARTIAL_BUY: "Partial buy",
   AUTOBUY_WITHDRAWALS_UNAVAILABLE: "Withdrawals unavailable",
+  // Draft labels for Ethan's review.
+  AUTOBUY_BUY_BELOW_MINIMUM: "Buy below minimum",
+  AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL: "Withdrawal needs approval",
+  AUTOBUY_LOW_FUNDS: "Low funds",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {
@@ -97,7 +101,7 @@ export default function AlertsTab() {
               <option key={k} value={k}>{label}</option>
             ))}
           </select>
-          <button onClick={load} disabled={loading} style={{ fontSize: "0.75rem" }}>
+          <button className="btn btn-outline btn-sm" onClick={load} disabled={loading}>
             {loading ? "…" : "Refresh"}
           </button>
         </div>

@@ -214,20 +214,28 @@ export async function getLndInfo(): Promise<{
  * the node announcement" (proto3 scalar field presence), which surfaces here as
  * the 503 variant. The clear path therefore re-asserts the pubkey-hex default
  * (see clearNodeAlias) rather than passing "".
+ *
+ * For a non-empty alias LND gives that same answer only when the alias is
+ * already set (every boot that re-asserts an unchanged name), so there it is
+ * success. Any other LND error propagates.
  */
 export async function updateNodeAlias(alias: string): Promise<void> {
   const { lnd } = getLndClient();
-  await withDeadline(
-    "updateNodeAlias",
-    () => updateAlias({ lnd, alias }),
-    LND_FAST_CALL_TIMEOUT_MS,
-  );
+  try {
+    await withDeadline(
+      "updateNodeAlias",
+      () => updateAlias({ lnd, alias }),
+      LND_FAST_CALL_TIMEOUT_MS,
+    );
+  } catch (err) {
+    if (alias === "" || !isNoNewValuesError(err)) throw err;
+  }
 }
 
 /**
  * Returns true if an ln-service error is LND's "no new values to update"
- * response — the proto3 no-op described in updateNodeAlias. The clear path
- * treats this as success (the alias is already at the requested value).
+ * response — the no-op described in updateNodeAlias. The set and clear paths
+ * treat this as success (the alias is already at the requested value).
  */
 function isNoNewValuesError(err: unknown): boolean {
   const text = JSON.stringify(err ?? "").toLowerCase();

@@ -23,8 +23,8 @@
 // traced full run of both suites (every fs read inside the repo, attributed to the nearest repo
 // module on the stack) and is kept honest by staticCheck below.
 //
-// THE STATIC CHECK. Every test-side file (*.test.*, *.testutil.*, src/testSetup/**) whose text
-// contains a read primitive must have a declaration, and every string literal in it that names an
+// THE STATIC CHECK. Every test-side file (*.test.*, *.testutil.*, src/testSetup/**, __fixtures__/**)
+// whose text contains a read primitive must have a declaration, and every string literal in it that names an
 // existing repo file or directory must be covered by its own globs or those of a local module it
 // imports. A ?raw import's file must be covered the same way. It cannot see a path assembled with no
 // literal naming it; the bootstrap trace is what covered those, and a new one is caught only if its
@@ -39,7 +39,7 @@ import path from "node:path";
 export const PACKAGES = ["app/api", "app/web"];
 export const READS_FILE = "scripts/verify-gate-reads.json";
 
-const TEST_SIDE = /\.(test|testutil)\.[cm]?[jt]sx?$|(^|\/)src\/testSetup\//;
+const TEST_SIDE = /\.(test|testutil)\.[cm]?[jt]sx?$|(^|\/)(src\/testSetup|__fixtures__)\//;
 const SOURCE = /\.[cm]?[jt]sx?$/;
 export const READ_PRIMITIVE =
   /\b(readFileSync|readFile|readdirSync|readdir|opendirSync|createReadStream|copyFileSync|copyFile|cpSync|existsSync|statSync|lstatSync|spawnSync|spawn|execSync|execFileSync|execFile|fork)\s*\(|\?raw["'`]|import\.meta\.glob/;

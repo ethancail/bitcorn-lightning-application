@@ -26,7 +26,7 @@ function confirmationValueFor(path: string, options?: RequestInit): string | nul
   const route = findUiConfirmedRoute(method, path);
   if (!route) return null;
   const body = typeof options?.body === "string" ? options.body : null;
-  const derived = confirmationFor(route, path, body);
+  const derived = confirmationFor(route, body);
   return derived.ok ? derived.value : null;
 }
 
@@ -284,9 +284,16 @@ export const api = {
   getMemberCosts: () => apiFetch<MemberCosts>("/api/member/costs"),
   /** The effective member swap limits per direction (drive-mode P1 item 6). */
   getSwapLimits: () => apiFetch<SwapLimits>("/api/swaps/limits"),
-  getSwapHistory: (limit?: number) => {
-    const q = limit ? `?limit=${limit}` : "";
-    return apiFetch<{ swaps: SwapRequest[] }>(`/api/swaps/history${q}`);
+  /** `only`: one page's own swaps that were started ("withdrawals" are Loop
+   *  Outs, "top-ups" Loop Ins), no unconfirmed quotes. `running`: of those,
+   *  the ones not finished. The server filters before the limit, so nothing
+   *  left out uses up a place. */
+  getSwapHistory: (limit?: number, only?: "withdrawals" | "top-ups", running = false) => {
+    const q = new URLSearchParams();
+    if (limit) q.set("limit", String(limit));
+    if (only) { q.set("type", only === "withdrawals" ? "loop_out" : "loop_in"); q.set("started", "true"); }
+    if (running) q.set("running", "true");
+    return apiFetch<{ swaps: SwapRequest[] }>(`/api/swaps/history${q.size ? `?${q}` : ""}`);
   },
   // Swaps — admin
   adminLoopOutQuote: (body: { amount_sat: number; channel_id?: string }) =>
@@ -989,8 +996,9 @@ export type RailFeeTotals = {
 };
 
 export type RailFeeWindowTotals = RailFeeTotals & {
-  /** Inclusive block range actually counted. Stated so a reader never has to
-   *  trust the word "24h" — see the API handler's note on block-keyed windows. */
+  /** Where the window starts, in ms. It counts what the node indexed since then. */
+  from_at: number;
+  /** The oldest block counted and the last synced one. Information only. */
   from_block: number;
   to_block: number;
 };

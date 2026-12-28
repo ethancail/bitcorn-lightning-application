@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type Contact, truncPubkey, fmtSats, normalizeContactPubkey, CONTACT_PUBKEY_REFUSAL } from "../api/client";
 
-// ⚠ PROPOSED COPY — spec 2026-09-24-public-alias-refresh §10, awaiting Ethan.
-// NOT accepted. sync-peers no longer adds a contact for a peer with no real
-// alias, so the line carries the counts of peers it deliberately left out.
+// ACCEPTED COPY — Ethan, 2026-09-25 (spec 2026-09-24-public-alias-refresh §10).
+// sync-peers no longer adds a contact for a peer with no real alias, so the line
+// carries the counts of peers it deliberately left out.
 type SyncCounts = {
   added: number;
   skipped: number;
@@ -23,6 +23,8 @@ function syncCompleteMessage(c: SyncCounts): string {
 // ─── Tag Editor ──────────────────────────────────────────────────────────────
 
 const LANE_TAGS = ["merchant", "farmer"] as const;
+// Every tag the treasury's API reads a peer's lane from (lanePurpose.ts).
+const LANE_PURPOSE_TAGS = ["external", "external-peer", "merchant", "merchant-lane", "farmer", "farmer-lane"];
 
 function TagEditor({
   tags,
@@ -505,6 +507,7 @@ function ContactCard({
   onCancelDelete: () => void;
 }) {
   const [showChannels, setShowChannels] = useState(false);
+  const laneTag = c.tags.find((t) => LANE_PURPOSE_TAGS.includes(t.toLowerCase()));
 
   if (isEditing) {
     return (
@@ -615,7 +618,9 @@ function ContactCard({
               borderRadius: "var(--radius)",
             }}
           >
-            <span style={{ fontSize: "0.8125rem", color: "var(--red)" }}>Delete this contact?</span>
+            <span style={{ fontSize: "0.8125rem", color: "var(--red)" }}>
+              Delete this contact?{laneTag && ` Its ${laneTag} tag goes too. Importing the contact again won't bring the tag back.`}
+            </span>
             <button className="btn btn-primary" onClick={onConfirmDelete} style={{ background: "var(--red)", padding: "4px 12px" }}>
               Confirm
             </button>

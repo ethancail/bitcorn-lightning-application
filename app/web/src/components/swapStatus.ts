@@ -1,8 +1,8 @@
-// Swap status → history badge, shared by Top Up (RefillChannel) and Cash Out
-// (WithdrawBitcoin). Both read the same swap_requests history, and
-// quote_created reaches both: swapService writes it on every quote, Loop In
-// and Loop Out alike. A status this map doesn't know is humanized, never
-// shown raw.
+// Swap status → history badge, shared by Top Up (RefillChannel), Cash Out
+// (WithdrawBitcoin) and the treasury's swap page (SwapOperations). All read the
+// same swap_requests history, and quote_created reaches each: swapService
+// writes it on every quote, Loop In and Loop Out alike. A status this map
+// doesn't know is humanized, never shown raw.
 //
 // Top Up's history threshold (styles.css, `topup-history`) was measured from
 // the widest label this map can produce — a new label means re-measuring

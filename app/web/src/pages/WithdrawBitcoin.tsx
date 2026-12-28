@@ -7,6 +7,7 @@ import { rateNote } from "../api/rate";
 import type { ExchangeRate, SwapLimits } from "../api/client";
 import type { SwapRequest, SwapQuoteResponse, MemberLiquidityStatusResponse, SwapReceipt } from "../api/client";
 import ErrorState from "../components/ErrorState";
+import { copyText } from "../components/copyText";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityRoomWord } from "../components/capacityTone";
@@ -163,24 +164,6 @@ function formatDate(epoch: number): string {
   if (!epoch) return "—";
   const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function copyToClipboard(text: string) {
-  try {
-    navigator.clipboard.writeText(text).catch(fallback);
-  } catch {
-    fallback();
-  }
-  function fallback() {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    document.body.removeChild(ta);
-  }
 }
 
 export default function WithdrawBitcoin() {
@@ -364,7 +347,7 @@ export default function WithdrawBitcoin() {
 
   // ─── Pending swap detection ───────────────────────────────────────────
   useEffect(() => {
-    api.getSwapHistory(5).then((r) => {
+    api.getSwapHistory(1, "withdrawals", true).then((r) => {
       const inflight = r.swaps.find(
         (s) => s.swap_type === "loop_out" && !["completed", "failed", "expired"].includes(s.status)
       );
@@ -403,9 +386,11 @@ export default function WithdrawBitcoin() {
 
   function handleCopy() {
     if (!address) return;
-    copyToClipboard(address);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void copyText(address).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   }
 
   function handleNewAddress() {
@@ -416,7 +401,7 @@ export default function WithdrawBitcoin() {
   function loadHistory() {
     setHistoryLoading(true);
     api
-      .getSwapHistory(10)
+      .getSwapHistory(10, "withdrawals")
       .then((r) => { setHistory(r.swaps); setHistoryError(null); })
       // U24 H4: keep last-good rows on failure — never clear to [] (which
       // rendered as "No withdrawals yet" while a swap could be in flight).

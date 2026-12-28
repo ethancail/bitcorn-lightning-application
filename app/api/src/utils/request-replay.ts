@@ -72,10 +72,15 @@ export function readRawBody(req: http.IncomingMessage, limitBytes = 1_048_576): 
  * attached at any later point still receives them — Node replays a stream's
  * buffered data to a `data` listener added after the fact, which is what makes
  * both `req.on("data")` and an awaited promise wrapper work unchanged.
+ *
+ * `onEndThrow` gets what an "end" listener throws or rejects with. Most routes
+ * do their work in one, outside the promise handleRequest awaits, so without it
+ * such a throw stops the process.
  */
 export function withReplayableBody(
   req: http.IncomingMessage,
-  raw: Buffer
+  raw: Buffer,
+  onEndThrow: (err: unknown) => void = (err) => { throw err; }
 ): http.IncomingMessage {
   const replay = new PassThrough();
   replay.end(raw);
@@ -92,6 +97,16 @@ export function withReplayableBody(
       });
     }
   }
+  const on = standIn.on;
+  Object.defineProperty(standIn, "on", {
+    value: (event: string, listener: (...a: unknown[]) => unknown) =>
+      on(event, event !== "end" ? listener : async () => {
+        try { await listener(); } catch (err) { onEndThrow(err); }
+      }),
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
   Object.defineProperty(standIn, Symbol.asyncIterator, {
     value: () => replay[Symbol.asyncIterator](),
     writable: true,

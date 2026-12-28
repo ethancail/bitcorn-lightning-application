@@ -142,6 +142,8 @@ describe("F4: quote responses carry the ceilings", () => {
 
   it("B: the admin Loop Out quote", async () => {
     const { createLoopOutQuote } = await import("./swapService");
+    const { isLoopAvailable } = await import("./loopProvider");
+    vi.mocked(isLoopAvailable).mockResolvedValue({ available: true });
     vi.mocked(createLoopOutQuote).mockResolvedValue({ swapRequest: loopOutRow as any, quote: { swap_fee_sat: 835, miner_fee_sat: 1_200 } as any });
     stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "treasury" });
     const { res, out } = response();

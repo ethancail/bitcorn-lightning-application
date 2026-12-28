@@ -1,4 +1,4 @@
-// node-version-alert: tell a node whose LND is older than Bitcorn needs that its
+// node-version-alert: tell a node whose LND is older than BitCorn needs that its
 // Lightning Node app is out of date.
 //
 // ─── WHY THIS EXISTS ────────────────────────────────────────────────────────

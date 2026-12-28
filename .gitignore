@@ -46,6 +46,7 @@ data/**/*.sqlite*
 secrets/
 *.key
 *.pem
+*.macaroon
 
 # Screenshots (Playwright/dev previews)
 screenshots/

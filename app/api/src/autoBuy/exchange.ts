@@ -14,8 +14,8 @@ import type {
 } from "./exchangeProvider";
 
 // The scheduler's only route to an exchange (kraken-autobuy spec §2, §3 P1, P4).
-// The scheduler imports this module and nothing provider-specific; that is
-// asserted by exchangeBoundary.test.ts.
+// The scheduler imports this module and nothing provider-specific. No test
+// holds that.
 //
 // P4 (Ethan's ruling R1, 2026-11-20): the provider is chosen by a PLAIN BRANCH
 // that calls each adapter's top-level function directly, never through an

@@ -113,6 +113,11 @@ export interface ContractStateResponse {
 export type RailStalenessLabel = "never_synced" | "fresh" | "stale" | "very_stale";
 
 export interface SyncCursorResponse {
+    /**
+     * The last block read, kept chunk by chunk. Above 0 while staleness_label is
+     * `never_synced`: a first sync that is part finished, so the settlements
+     * served so far are only a part of the history.
+     */
     last_synced_block_number: number;
     /**
      * Alias of `last_success_at`, kept for wire compatibility with an older web
@@ -120,7 +125,7 @@ export interface SyncCursorResponse {
      * SUCCESS timestamp, which is what it always claimed to mean.
      */
     last_synced_at: number;
-    /** Last tick that proved the Settled stream current (migration 053). */
+    /** When the last tick that read the whole Settled stream began (migration 053). */
     last_success_at: number;
     /**
      * Last tick that RAN. Diagnostic — deliberately NOT what the staleness
@@ -131,6 +136,17 @@ export interface SyncCursorResponse {
     last_attempt_at: number;
     /** 0 when never synced — there is no meaningful age to report. */
     staleness_seconds: number;
+    /**
+     * Every settlement made on `chain_id` through `settlement_router_address`, up to
+     * and including `block_number`, is in this node's list: each of those blocks was
+     * read when it was at least 30 minutes old. Null: nothing is promised yet.
+     *
+     * The one to go by before saying that a payment never went. The blocks after it,
+     * up to last_synced_block_number, were read once, seconds after they were made,
+     * and a payment in them can be missing. A payment through another router isn't
+     * covered at any block.
+     */
+    complete_to: { chain_id: number; settlement_router_address: string; block_number: number } | null;
     /**
      * The §7 rail-specific label using 3-minute / 15-minute thresholds, plus the
      * distinct `never_synced` state for a cursor that has no successful sync on
@@ -197,8 +213,11 @@ export interface RailFeeTotals {
 }
 
 export interface RailFeeWindowTotals extends RailFeeTotals {
-    /** Inclusive block range actually counted, stated so no reader has to
-     *  trust the word "24h" — the window is block-keyed, not time-keyed. */
+    /** Where the window starts, in ms: 24 hours before the last successful sync began.
+     *  It counts what this node indexed since then. */
+    from_at: number;
+    /** The oldest block counted (to_block when nothing was) and the last synced
+     *  one. Information only: the window goes by time. */
     from_block: number;
     to_block: number;
 }

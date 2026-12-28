@@ -14,8 +14,7 @@
 //   1. assertTreasury — the NODE-ROLE check, not caller authentication. Kevin's
 //      login is tailnet membership (R1). On a member node the Worker is never
 //      called. The 403 is a code, not assertTreasury's sentence.
-//   2. DAYBREAK_EDITOR_SECRET unset → 503, no Worker call (as
-//      /api/valuation/manual does with its HMAC).
+//   2. DAYBREAK_EDITOR_SECRET unset → 503, no Worker call.
 //   3. COINBASE_WORKER_URL unset → 503, no Worker call.
 //   4. Save and publish: `Content-Type: application/json` is REQUIRED, else
 //      415 unsupported_content_type before the body is read (CSRF hardening:

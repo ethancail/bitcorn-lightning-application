@@ -19,6 +19,7 @@ import {
   type SettleCalls,
   type SettleRequest,
 } from "./settleFlow";
+import { aboutThisTry } from "./unclearTries";
 import type { EnsureChainResult } from "./walletChain";
 
 const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base", walletName: "MetaMask" };
@@ -42,6 +43,7 @@ function revertError() {
 function calls(over: Partial<SettleCalls> = {}): SettleCalls {
   return {
     screen: vi.fn().mockResolvedValue({ result: "clear", listed: null }),
+    checkEarlier: vi.fn().mockResolvedValue(null),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
@@ -57,6 +59,8 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
     estimateSettleGas: vi.fn().mockResolvedValue(90_000n),
     settle: vi.fn().mockResolvedValue(SETTLE_HASH),
     onSettleSent: vi.fn(),
+    onPaymentAsked: vi.fn(),
+    onPaymentEnd: vi.fn(),
     onProgress: vi.fn(),
     sleep: () => Promise.resolve(),
     ...over,
@@ -337,5 +341,66 @@ describe("one request for both", () => {
     expect((await createSettleRunner({ open: false }).run(REQ, c)).kind).toBe("submitted");
     expect(c.sendBatch).not.toHaveBeenCalled();
     expect(c.settle).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Both ways to pay. Catches the page saying a payment didn't go when it may have.
+describe("after the wallet was asked for the payment", () => {
+  const ways = [
+    ["two steps", (send: () => Promise<never>) => calls({ settle: vi.fn(send) })],
+    ["one request", (send: () => Promise<never>) =>
+      calls({ readAllowance: vi.fn().mockResolvedValue(0n), readBatchSupport: vi.fn().mockResolvedValue("supported"), sendBatch: vi.fn(send) })],
+  ] as const;
+  const fails = (code: number) => () => Promise.reject(Object.assign(new Error("wallet error"), { code }));
+
+  it.each(ways)("refuses to call it unsent: an error that doesn't say so may hide a payment (%s)", async (_way, make) => {
+    for (const [code, end] of [[-32603, "unclear"], [-32002, "not_taken"]] as const) {
+      const c = make(fails(code));
+      expect(await createSettleRunner({ open: false }).run(REQ, c)).toMatchObject({ kind: "abandoned", mayBeSent: end === "unclear" });
+      expect(c.onPaymentAsked).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(c.onPaymentEnd).mock.calls).toEqual([[end]]);
+    }
+  });
+
+  it.each(ways)("permits: the member's own no is certain (%s)", async (_way, make) => {
+    const c = make(fails(4001));
+    await expect(createSettleRunner({ open: false }).run(REQ, c)).rejects.toMatchObject({ code: 4001 });
+    expect(vi.mocked(c.onPaymentEnd).mock.calls).toEqual([["not_sent"]]);
+  });
+
+  // Catches a second payment for one that may have gone, or that the list has by now.
+  it.each(ways)("refuses: no wallet prompt while an earlier try may have gone, no payment once it is in the list (%s)", async (_way, make) => {
+    const held = make(fails(4001));
+    held.checkEarlier = vi.fn().mockResolvedValue({ kind: "ask" });
+    expect(await createSettleRunner({ open: false }).run(REQ, held)).toEqual({ kind: "held", hold: { kind: "ask" } });
+    expectNoPrompt(held);
+
+    const listed = make(fails(4001));
+    listed.checkEarlier = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ kind: "went" });
+    expect((await createSettleRunner({ open: false }).run(REQ, listed)).kind).toBe("refused");
+    expect(listed.sendBatch).not.toHaveBeenCalled();
+    expect(listed.settle).not.toHaveBeenCalled();
+    expect(listed.onPaymentAsked).not.toHaveBeenCalled();
+  });
+
+  it("no refusal, reworded for a page where an earlier try may have gone, denies that try", async () => {
+    const batch = { readAllowance: vi.fn().mockResolvedValue(0n), readBatchSupport: vi.fn().mockResolvedValue("supported") };
+    const refusals: Partial<SettleCalls>[] = [
+      { screen: vi.fn().mockResolvedValue({ result: "listed", listed: "recipient" }) },
+      { screen: vi.fn().mockRejectedValue(new Error("down")) },
+      { readUsdcBalance: vi.fn().mockResolvedValue(1n) },
+      { readEthBalance: vi.fn().mockResolvedValue(0n) },
+      { ensureChain: vi.fn((): Promise<EnsureChainResult> => new Promise(() => {})), promptTimeoutMs: 1 },
+      { estimateSettleGas: vi.fn().mockRejectedValue(revertError()) },
+      { readAllowance: vi.fn().mockResolvedValue(0n), waitForReceipt: vi.fn().mockResolvedValue({ status: "cancelled" }) },
+      { readAllowance: vi.fn().mockResolvedValue(0n), waitForReceipt: vi.fn().mockResolvedValue({ status: "reverted" }) },
+      { ...batch, waitForBatch: vi.fn().mockResolvedValue({ status: "failed" }) },
+    ];
+    for (const over of refusals) {
+      const out = await createSettleRunner({ open: false }).run(REQ, calls(over));
+      const message = "message" in out ? out.message : "";
+      expect(message).toMatch(/was (not )?sent/i); // certain, so the page says so
+      expect(aboutThisTry(message)).not.toMatch(/(nothing|no usdc|it) was (not )?sent|settlement didn't go/i);
+    }
   });
 });

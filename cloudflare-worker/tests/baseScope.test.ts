@@ -118,7 +118,6 @@ describe("/base/* scope gate — the rail is a subscription benefit", () => {
             const res = await worker.fetch(
               withAuth(endpoint.request(), jwt),
               makeEnv(),
-              {} as any,
             );
             const body = (await res.json()) as { error?: string };
             // Reaching the handler's own validator is the proof the gate let it
@@ -134,7 +133,6 @@ describe("/base/* scope gate — the rail is a subscription benefit", () => {
             const res = await worker.fetch(
               withAuth(endpoint.request(), jwt),
               makeEnv(),
-              {} as any,
             );
             const body = (await res.json()) as { error?: string };
             expect(res.status).toBe(403);
@@ -149,7 +147,7 @@ describe("/base/* scope gate — the rail is a subscription benefit", () => {
       }
 
       it("a request with NO Bearer is refused 401 (missing), not 403", async () => {
-        const res = await worker.fetch(endpoint.request(), makeEnv(), {} as any);
+        const res = await worker.fetch(endpoint.request(), makeEnv());
         const body = (await res.json()) as { error?: string };
         expect(res.status).toBe(401);
         expect(body.error).toBe("missing");
@@ -166,7 +164,6 @@ describe("/base/contract-info stays public", () => {
     const res = await worker.fetch(
       new Request("https://w/base/contract-info"),
       makeEnv(),
-      {} as any,
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { rpc_status?: string };
@@ -179,7 +176,6 @@ describe("/base/contract-info stays public", () => {
     const res = await worker.fetch(
       withAuth(new Request("https://w/base/contract-info"), jwt),
       makeEnv(),
-      {} as any,
     );
     expect(res.status).toBe(200);
   });

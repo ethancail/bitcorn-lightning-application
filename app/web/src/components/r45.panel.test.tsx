@@ -165,7 +165,7 @@ describe("R45 A2 / slice 4 — the panel's amounts, dollars first", () => {
     const row = host.querySelector('details[data-row="other-ways"]')!;
     expect(row.textContent).toContain("Send exactly 42,000 sats to renew for 30 days.");
     const uris = qr.toDataURL.mock.calls.map((c) => String(c[0]));
-    expect(uris).toContain(`BITCOIN:${ADDR.toUpperCase()}?AMOUNT=0.00042000`);
+    expect(uris).toContain(`bitcoin:${ADDR}?amount=0.00042000`);
   });
 
   it("the auto-pay line, both variants, dollars first (one price format)", async () => {

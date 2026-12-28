@@ -151,6 +151,15 @@ describe("item 2: the gauges read P1's room figures", () => {
     expect(gaugeFigure()).toBe("63% of your connection");
   });
 
+  // Catches: room to send offered while nothing can be sent.
+  it("merchant, connection down: what is in the connection, not room to send", async () => {
+    stub.getMemberStats.mockResolvedValue(stats({ is_active: false }));
+    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
+    await renderDashboard();
+    expect(gauge().getAttribute("aria-label")).not.toMatch(/send/i);
+    expect(gaugeFigure()).toBe("64% of your connection");
+  });
+
   it("unknown role: the raw split, unchanged", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("unknown"));
     await renderDashboard();

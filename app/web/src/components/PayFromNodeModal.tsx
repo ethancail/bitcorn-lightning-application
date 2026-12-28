@@ -47,6 +47,7 @@ import {
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
 import { bip21Uri } from "./bip21";
 import { classifyConfirmError } from "./actionConfirm/confirmErrors";
+import { copyText } from "./copyText";
 import {
   INITIAL_PAY_MODAL_STATE,
   acksOf,
@@ -95,30 +96,6 @@ function truncMiddle(s: string, head = 12, tail = 8): string {
   if (!s) return "—";
   if (s.length <= head + tail + 1) return s;
   return `${s.slice(0, head)}…${s.slice(-tail)}`;
-}
-
-// Clipboard with the document.execCommand fallback — navigator.clipboard
-// fails silently on plain HTTP (Tailscale IPs), see CLAUDE.md.
-function copyText(text: string): void {
-  const fallback = () => {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); } catch { /* clipboard unavailable */ }
-    document.body.removeChild(ta);
-  };
-  try {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(fallback);
-    } else {
-      fallback();
-    }
-  } catch {
-    fallback();
-  }
 }
 
 export default function PayFromNodeModal({
@@ -193,7 +170,8 @@ export default function PayFromNodeModal({
   // Fetch the fee estimate when the preview (confirm step) opens. The
   // send itself doesn't need the quote — LND attaches its own fee at
   // broadcast — so a failed quote degrades to "estimate unavailable"
-  // without blocking Confirm.
+  // without blocking Confirm. Confirm waits only until the quote answers,
+  // since the answer can be a refusal.
   useEffect(() => {
     if (state.step !== "confirm") return;
     let cancelled = false;
@@ -285,9 +263,11 @@ export default function PayFromNodeModal({
   }
 
   function handleCopyTxid(txid: string) {
-    copyText(txid);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    void copyText(txid).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
   }
 
   // treasury-price-trust C15: a status not verified and pinned shows its
@@ -444,7 +424,7 @@ export default function PayFromNodeModal({
               <button
                 className="btn btn-primary"
                 onClick={handleConfirm}
-                disabled={state.step === "sending" || quoteRefusal != null}
+                disabled={state.step === "sending" || quoteRefusal != null || (!quote && !quoteError)}
               >
                 {state.step === "sending" ? "Sending…" : "Confirm send"}
               </button>
@@ -547,8 +527,7 @@ export default function PayFromNodeModal({
               pre-filled, or copy the address from the deposit block in the
               panel.
             </div>
-            {/* Anchor uses the lowercase bip21Uri() output directly — NOT the
-                QR string (which is uppercased and would break wallet parsers).
+            {/* The bip21Uri() output as it is, the same text the panel's QR holds.
                 No window.open: bitcoin: URIs are protocol handoffs, not pages;
                 with no registered handler the click is a harmless no-op. */}
             <a

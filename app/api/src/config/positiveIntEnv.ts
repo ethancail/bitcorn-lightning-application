@@ -1,7 +1,7 @@
 // A positive whole-number limit from the environment, or the code's default
 // (code-audit-2 F02). Since the F02 follow-up it is one wrapper over the
 // numberEnv core, which holds the semantics and the reasons for them; this
-// module keeps F02's import path and its tests (positiveIntEnv.test.ts).
+// module keeps F02's import path. Its tests are in numberEnv.test.ts.
 //
 //   unset, or empty after trimming     → the default, silently
 //   decimal digits, a safe integer > 0 → that number
