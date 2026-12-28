@@ -27,7 +27,7 @@ import { elsewhere, heldElsewhere, type ElsewhereHold } from "./twoWallets";
 import { checkEarlier, ownSent, refFor, stoppedWaiting, triesOf, tryAsked, tryEnded, type Hold } from "./unclearTries";
 import type { BitcornWallet } from "./useBitcornWallet";
 import { DEFAULT_CHAIN } from "./wagmi";
-import { ensureWalletOnChain, isChainMismatchError, readWalletChainId } from "./walletChain";
+import { chainName, ensureWalletOnChain, isChainMismatchError, readWalletChainId } from "./walletChain";
 import {
   WALLET_HINT_AFTER_MS,
   WALLET_TIMEOUT_MS,
@@ -298,6 +298,7 @@ export function useSettle({
             walletName,
             walletTakesFeeInUsdc: isMetaMask(connector),
             walletFeeShown: input.walletFeeShown,
+            chainLabel: chainName(DEFAULT_CHAIN.id),
           },
           {
             screen: () =>

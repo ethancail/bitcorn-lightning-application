@@ -192,6 +192,8 @@ export interface SettleRequest {
   walletTakesFeeInUsdc: boolean;
   /** Whether the page showed that fee before this send. */
   walletFeeShown: boolean;
+  /** The settlement chain's name, for the messages: "Base" by default. */
+  chainLabel?: string;
 }
 
 /** `try_again`: only time puts it right, and the same check can be made anew. */
@@ -423,18 +425,21 @@ const WOULD_FAIL_MESSAGE =
   "This payment would fail, so it was not sent. The amount may be over the limit for one payment " +
   "or for today.";
 
-function cannotPayWithoutEthMessage(walletName: string, declined: boolean): string {
+/** The way on for whoever can't have the fee taken in USDC: with ETH, the same account pays in one or two ordinary confirmations. */
+const addEth = (chainLabel = "Base"): string => `Or add a little ETH on ${chainLabel} to this account, and try again.`;
+
+function cannotPayWithoutEthMessage(walletName: string, declined: boolean, chainLabel?: string): string {
   if (declined) {
     return (
       `${walletName} didn't take this as one confirmation, and it has to be one so the network fee ` +
       `can come out of your USDC. If ${walletName} asked to upgrade your account, this payment ` +
-      `needs that. Nothing was sent.`
+      `needs that. Nothing was sent. ${addEth(chainLabel)}`
     );
   }
   return (
     `This payment has to be one confirmation with the network fee taken in USDC, and ${walletName} ` +
     `can't do that for this account. An account kept on a hardware wallet can't either. ` +
-    `Nothing was sent.`
+    `Nothing was sent. ${addEth(chainLabel).replace("Or add", "Add")}`
   );
 }
 
@@ -501,7 +506,7 @@ async function runOnce(
         kind: "refused",
         message:
           `This wallet needs the network fee taken in USDC, and this page can only do that with ` +
-          `MetaMask, not ${walletName}. Nothing was sent.`,
+          `MetaMask, not ${walletName}. Nothing was sent. ${addEth(req.chainLabel).replace("Or add", "Add")}`,
       };
     }
     if (usdc === null) {
@@ -634,7 +639,7 @@ async function runOnce(
   if (noEth) {
     const paid = await payInOneRequest();
     return paid === "two_steps"
-      ? { kind: "refused", message: cannotPayWithoutEthMessage(walletName, walletDeclined) }
+      ? { kind: "refused", message: cannotPayWithoutEthMessage(walletName, walletDeclined, req.chainLabel) }
       : paid;
   }
   const allowance = await wait(calls.readAllowance(), "check", false);
