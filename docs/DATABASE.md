@@ -187,6 +187,18 @@ read-write by hand. On "No such container", read the name off `sudo docker ps`.
 On the host the file is under `/home/umbrel/umbrel/app-data/bitcorn-lightning-node/data/db/`, owned by root:
 without `sudo`, `ls` shows an empty directory.
 
+## The treasury's safe copies
+
+Every hour, on the treasury only, the API makes a copy of the live database in `/data/db-copy` (on Umbrel `…/bitcorn-lightning-node/data/db-copy`), beside `db`, so Umbrel's own backup carries it and an app update leaves it alone. Uninstalling deletes it. To use one: [RESTORE_TREASURY.md](RESTORE_TREASURY.md). `db/safeCopy.ts` decides, `db/safeCopyChild.ts` copies.
+
+- **How:** SQLite's backup, in a separate low-priority process, 2 MB at a time with each step flushed. Never copy the live file yourself: a file copy of a busy database can be damaged.
+- **What counts as good:** SQLite's integrity check says `ok`, and there are no fewer rows in `subscription` and `subscription_payment` than in the last good copy (the app never deletes either). The newest two good ones are kept, in the order of the number in their names. An old one is deleted only after a newer good one is in place.
+- **Room:** a copy starts only if 2 GB would stay free after it, and is stopped if the disk falls to 1 GB. The copies already made are never deleted to make room.
+- **When it stops working:** the treasury alert `SAFE_COPY_OLD` ([API.md](API.md)), and `[safe-copy]` lines in the API log.
+- ⚠ **Private.** Folder and files are readable by their owner only, no route serves them, and the log names only the file. A copy holds members' node IDs, names, notes, deposit and wallet addresses and payment history; the treasury's access token, which works for up to 24 hours; the exchange key names; and the exchange secrets, encrypted. Their key is in `/data/secrets`, which is not in the copy. Never put the two together.
+
+Other files in the folder, such as a copy made by hand, are not counted and not deleted.
+
 ## Seed Scripts
 
 Seed scripts in `seeds/` are run manually by the treasury operator after migrations create the tables. `seeds/001_initial_clusters.sql` provisions initial cluster configuration from live `lnd_channels` + `contacts` data.
