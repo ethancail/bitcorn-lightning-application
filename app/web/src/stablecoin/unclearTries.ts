@@ -38,7 +38,7 @@ const RECENT_MS = 24 * 60 * 60 * 1000;
 // ─── How long a payment can be missing from the list ──────────────────────
 //
 // The node reads only blocks 64 below the newest (env.ts BASE_CONFIRMATION_DEPTH),
-// looks once a minute (base/sync.ts), and the list is read every 15 s: about a
+// looks once a minute while this page asks (base/sync.ts), and the list is read every 15 s: about a
 // minute and a half when all goes well. How long 64 blocks take is Base's to
 // change (128 s until 2026-11-05, 13 s since), so nothing here works a time out
 // from a number of blocks: the last block the node read says when it was made.
@@ -428,9 +428,9 @@ async function lookOf(reads: EarlierReads): Promise<{ look: number; block: numbe
 
 /**
  * Whether this try surely sent nothing, up to the block `payer` was read at. The list
- * isn't proof enough: the node reads each block once, so a payment can be missing from
- * it for good (the search was answered by a Base node that lagged, or the chain dropped
- * its newest blocks). settle() takes the money of whoever calls it, and an account
+ * isn't proof enough: the node's first reading of a block can miss a payment (the search
+ * was answered by a Base node that lagged, or the chain dropped its newest blocks), and
+ * its second comes only once the block is 30 minutes old (base/sync.ts). settle() takes the money of whoever calls it, and an account
  * without code calls only by a transaction of its own, which counts. An upgrade to a
  * smart account counts too. So no code, and the same count, is proof. With code,
  * somebody else can send for it; with a higher count, it did something, maybe this.
