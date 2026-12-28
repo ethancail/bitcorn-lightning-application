@@ -10,13 +10,13 @@ import AddressInFours from "./AddressInFours";
 export default function GetPaid({
   walletAddress,
   feeBps,
-  testNetwork = false,
+  testNetwork,
   onClose,
 }: {
   walletAddress: string;
   /** null when not known. */
   feeBps: number | null;
-  /** This node isn't on Base's main network. */
+  /** This node isn't on Base's main network. undefined: the node doesn't offer the BitCorn wallet and doesn't say. Then nobody has one, and it isn't spoken of. */
   testNetwork?: boolean;
   onClose: () => void;
 }) {
@@ -30,6 +30,7 @@ export default function GetPaid({
     return () => { cancelled = true; };
   }, [walletAddress]);
 
+  const offered = testNetwork !== undefined;
   const rate = feeBps === null ? "" : `${formatFeeRatePct(feeBps)}% `;
   return (
     <>
@@ -44,8 +45,8 @@ export default function GetPaid({
         </div>
       )}
       <p>
-        Give this address to whoever is paying you. They must send {testNetwork ? "test USDC on the Base Sepolia test network" : "USDC on the Base network"}.
-        With another coin or network, the money could be lost.
+        Give this address to whoever is paying you.
+        {offered && ` They must send ${testNetwork ? "test USDC on the Base Sepolia test network" : "USDC on the Base network"}. With another coin or network, the money could be lost.`}
       </p>
       <AddressInFours address={walletAddress} label="Your address" boxed />
       {qrUrl && <img className="qr" src={qrUrl} alt={`QR code for ${walletAddress}`} width={148} height={148} />}
@@ -53,7 +54,9 @@ export default function GetPaid({
         <CopyAddress address={walletAddress} className="btn btn-primary btn-lg" />
       </div>
       <p className="hint">
-        {AMOUNT_TYPED === "what_they_get"
+        {!offered
+          ? `Ask them to send USDC on the Base network. If they pay through BitCorn, a ${rate}fee comes out of what you receive and the payment shows in your list. Any other way, it only shows in your balance.`
+          : AMOUNT_TYPED === "what_they_get"
           ? `Ask for the full amount you're owed. If they pay from a BitCorn wallet, BitCorn's ${rate}fee goes on top and they pay it. If they pay through BitCorn with MetaMask, the fee comes out of what you get. Paid any other way, it shows only in your balance, not in your list.`
           : `If they pay through BitCorn, a ${rate}fee comes out of what you receive and the payment shows in your list. Any other way, it only shows in your balance.`}
       </p>

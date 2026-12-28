@@ -229,7 +229,7 @@ function Question({
   children: ReactNode;
 }) {
   return (
-    <div className="f">
+    <div className="f" style={{ marginTop: 12 }}>
       <strong>{ask}</strong>
       <div>{children}</div>
       <div className="acts">
