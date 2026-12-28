@@ -60,6 +60,10 @@ export const T = {
   /** Once the new passkey is there, it is too late for "first". */
   stolenPhoneAfter: "Lost or stolen phone? If it's still in your Apple or Google account, take it out now, from another device. Then tap “I lost my phone” once more and get back in the same way: the new passkey may already have copied itself to that phone.",
   stolenWallet: "If someone else may have used this wallet, getting back in isn't enough. A thief can leave behind more than a key, like a permission to take USDC later, and this page can't see or undo that. The safest step is to make a new wallet from your node and send all your money to it.",
+  /** They picked the device they had just opened the wallet with, or another one that has the same passkey. */
+  sameDeviceTitle: "That device already opens your wallet",
+  sameDevice: (way: "words" | "device") => `It opens with what you just used, so there's nothing to set up on it. Nothing was changed, so a lost phone can still open this wallet too. ${way === "words" ? "To turn that one off, tap “I lost my phone” again and use your 12 words." : "To turn that one off, set up one more device: another phone, a tablet or a security key."}`,
+  oneMore: "Set up one more device",
   tryNewTitle: "Try it once", tryNew: "Unlock with it, so we know it works before anything else is turned off.",
   approveOldTitle: "Now approve it", approveOldButton: "Approve",
   approveOld: "Use the device you already had. This turns on the new one. It moves no money.",

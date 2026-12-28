@@ -368,6 +368,16 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
       await prove(passkey);
       await turnOn(passkey);
     }), cancel(asker));
+  }, {
+    onFailure(f) {
+      if (f.code !== "passkey_same_device" || how !== "passkey") return false;
+      report(f);
+      show(T.sameDeviceTitle, p(T.sameDevice(by.way)),
+        // By way of `openedAgain`, as every opening: if a key came on or went off since, the member is asked about it first.
+        button("find", T.openButton, () => openedAgain(asker, by, () => { remember(by); return then(by); }, then)),
+        button("one-more", T.oneMore, () => replacePasskey(asker, by, then), { look: "plain" }), cancel(asker));
+      return true;
+    },
   }), cancel(asker));
 
   async function turnOn(passkey: Passkey): Promise<void> {
