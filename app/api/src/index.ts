@@ -240,6 +240,7 @@ import {
 } from "./subscription/memberStatusClient";
 import { STATUS_NONCE_HEADER, buildSignedStatusResponse, parseStatusBytes } from "./subscription/statusSignature";
 import { getCurrentPin } from "./subscription/depositAddressPin";
+import { offlineMembership } from "./subscription/offlineMembership";
 import { SUBSCRIPTION_PRICE_CAP_SATS } from "./subscription/priceCap";
 import {
   isAdminMemberQuery,
@@ -1074,14 +1075,21 @@ async function dispatchRequest(
         pinFor: isOwn ? ownPubkey : null,
       });
       if (!fetched.ok && fetched.code !== "status_unverified") {
-        if (fetched.httpStatus != null && fetched.httpStatus !== 200 && fetched.bytes) {
-          // A treasury non-2xx: its status and body, forwarded as before.
+        if (!fetched.no_answer && fetched.httpStatus != null && fetched.httpStatus !== 200 && fetched.bytes) {
+          // A treasury non-2xx: its status and body, forwarded as before. The one
+          // code this proxy uses too is marked as the treasury's own.
+          const body = parseStatusBytes(fetched.bytes) ?? {};
           res.writeHead(fetched.httpStatus, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(parseStatusBytes(fetched.bytes) ?? {}));
+          res.end(JSON.stringify(body.error === "treasury_unreachable" ? { ...body, answered: true } : body));
           return;
         }
+        // No answer at all: what this node knows itself, for its own membership only.
+        const offline =
+          fetched.no_answer && isOwn && ownPubkey
+            ? await offlineMembership(db, ownPubkey, Date.now(), getLndChainTransactions)
+            : null;
         res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "treasury_unreachable", detail: fetched.detail }));
+        res.end(JSON.stringify({ error: "treasury_unreachable", detail: fetched.detail, offline }));
         return;
       }
       // For display only. An unverified body is parsed here and nowhere else,
