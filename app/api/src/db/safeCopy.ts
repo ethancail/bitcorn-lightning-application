@@ -107,11 +107,16 @@ const runChild: CopyRunner = (live, to, lastGood) =>
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (errors = (errors + d).slice(-500)));
 
-    let stopped: "low_space" | "timeout" | null = null;
+    let stopped: "low_space" | "timeout" | "unwatched" | null = null;
     const started = performance.now();
     const watch = setInterval(() => {
-      if (performance.now() - started > COPY_TIMEOUT_MS) stopped = "timeout";
-      else if (freeBytes() < FREE_FLOOR_BYTES) stopped = "low_space";
+      try {
+        if (performance.now() - started > COPY_TIMEOUT_MS) stopped = "timeout";
+        else if (freeBytes() < FREE_FLOOR_BYTES) stopped = "low_space";
+      } catch {
+        // A throw in a timer would end the API. No copy without the watch.
+        stopped = "unwatched";
+      }
       if (stopped) child.kill("SIGKILL");
     }, 1000);
 
@@ -123,6 +128,7 @@ const runChild: CopyRunner = (live, to, lastGood) =>
       clearInterval(watch);
       if (stopped === "low_space") return resolve({ ok: false, reason: "low_space" });
       if (stopped === "timeout") return reject(new Error("took longer than 30 minutes"));
+      if (stopped === "unwatched") return reject(new Error("the free disk space could not be read"));
       if (code !== 0) return reject(new Error(errors.trim() || `the copy process ended with ${code}`));
       try {
         resolve(JSON.parse(out) as CopyResult);

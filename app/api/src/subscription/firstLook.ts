@@ -32,7 +32,7 @@ import { getUncreditedSnapshot } from "./creditWaitAlert";
  */
 export const NOT_READY_BODY = {
   error: "treasury_unreachable",
-  detail: "The treasury has just started and is checking for payments. This can take a few minutes.",
+  detail: "The treasury is checking for payments. This can take a few minutes.",
 } as const;
 
 let scanned = false;
