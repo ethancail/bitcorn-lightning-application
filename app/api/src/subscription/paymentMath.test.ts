@@ -101,6 +101,16 @@ describe("pricesForPayment — which prices count, and what the amount buys", ()
     expect(buys(40_000, R + H, RAISED)).toBe("set aside");
   });
 
+  // Catches: the exact old price measured at 95% of a slightly higher one, 28 days for a full payment.
+  it("a small raise: a price met in full comes before one met at 95%, and only while the old price counts", () => {
+    const SMALL: Array<[number, number]> = [[50_000, START], [52_000, R]];
+    expect(buys(50_000, R + 47 * H, SMALL)).toBe(30);
+    expect(buys(52_000, R + H, SMALL)).toBe(30);
+    // Nothing met in full: the new price at 95%, and no more days than that.
+    expect(buys(49_500, R + H, SMALL)).toBe(28);
+    expect(buys(50_000, R + 49 * H, SMALL)).toBe(28);
+  });
+
   it("raised twice: each old price has its own 48 hours", () => {
     expect(buys(50_000, R + 36 * H, TWICE)).toBe(30);
     expect(buys(50_000, R + 60 * H, TWICE)).toBe("set aside");

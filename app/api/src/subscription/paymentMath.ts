@@ -67,8 +67,10 @@ export function pricesForPayment(
  * Below `underpay_tolerance_pct` of `price_sats` → pending bucket.
  * At or above tolerance → credit pro-rata, floor on whole days.
  *
- * `pricesToTry` (pricesForPayment) are taken in order, and the first the amount
- * meets decides the days. Without it, today's price alone.
+ * `pricesToTry` (pricesForPayment) are taken in order. The first the amount meets
+ * in full decides the days; only when it meets none in full, the first it meets
+ * at tolerance. So the exact old price after a small raise buys its whole period,
+ * not 95% of a new one. Without the list, today's price alone.
  *
  * Worked examples from the spec:
  * - amount = 100,000 sats, price = 50,000, period = 30 → 60 days
@@ -85,7 +87,8 @@ export function attributePayment(
   }
   const toleranceAt = (price: number) => (price * policy.underpay_tolerance_pct) / 100;
   // A price of 0 or less would buy endless time.
-  const price = pricesToTry.find((p) => p > 0 && amountSats >= toleranceAt(p));
+  const prices = pricesToTry.filter((p) => p > 0);
+  const price = prices.find((p) => amountSats >= p) ?? prices.find((p) => amountSats >= toleranceAt(p));
   if (price === undefined) {
     return {
       kind: "pending_attribution",
