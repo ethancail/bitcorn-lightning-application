@@ -25,7 +25,7 @@ for (const p of ["app/web", "app/api"]) symlinkSync(path.join(REPO, p, "node_mod
 
 const MEMBER = `02${"c3".repeat(32)}`;
 const SELLER: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
-const metaMask = privateKeyToAccount(toHex(4242, { size: 32 }));
+const metaMask = privateKeyToAccount(keccak256(stringToHex("the one MetaMask here"))); // no small number: strangers put code on those accounts on the live networks
 let failed = 0;
 const show = (name: string, ok: boolean, detail = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  [${detail}]` : ""}`); };
 

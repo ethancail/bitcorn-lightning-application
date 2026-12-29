@@ -16,8 +16,11 @@ import { buildWeb, serveMember, serveNetwork, WALLET, type Member } from "../loc
 import { CHAIN_ID, MAINNET_ON, storeName } from "../src/config.ts";
 
 const SHOTS = process.argv[3] ?? path.join(ROOT, ".run/app-shots");
-/** A made-up MetaMask, in every page of a browser as the real one is. It signs what it is asked to, and holds no ETH. */
-const OLD = privateKeyToAccount(toHex(4711, { size: 32 }));
+/**
+ * A made-up MetaMask, in every page of a browser as the real one is. It signs what it is asked to, and holds no ETH.
+ * Its key is no small number: people put code on those accounts on the live networks, which the copy inherits, and then USDC doesn't take their plain signature.
+ */
+const OLD = privateKeyToAccount(keccak256(stringToHex("a MetaMask from before")));
 async function withMetaMask(c: BrowserContext, OLD: PrivateKeyAccount): Promise<{ says: "yes" | "no"; asked: string[] }> {
   const mm = { says: "yes" as "yes" | "no", asked: [] as string[] };
   await c.exposeFunction("metaMaskSigns", (text: string) => {
@@ -1230,7 +1233,7 @@ async function answerLostOutside(m: Member, { COINBASE }: Others) {
 /** Review C, 1 (its d2): on a computer the BitCorn page is closed while the wallet's window finishes. Then the same again: money out, a payment, and money in. */
 async function pageClosed(m: Member, { SELLER, COINBASE }: Others) {
   const { c, p: first, mine, keys } = await withWallet(m, 100_000_000n);
-  const metaMask = privateKeyToAccount(keccak256(stringToHex("a MetaMask of its own"))); // no small number: people put code on those accounts on the live test network, which the copy inherits
+  const metaMask = privateKeyToAccount(keccak256(stringToHex("a MetaMask of its own")));
   await withMetaMask(c, metaMask);
   let p = first;
   const start: Record<string, () => Promise<Page>> = {
