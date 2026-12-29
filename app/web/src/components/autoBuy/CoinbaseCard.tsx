@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { api, type AutoBuyStatus } from "../../api/client";
 import { holdDuration } from "../../autoBuy/exchangeCopy";
+import { copyText } from "../copyText";
 
 interface Props {
   status: AutoBuyStatus;
@@ -161,21 +162,8 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
 
   const copyAddress = () => {
     if (!address) return;
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(address).then(() => setToast({ kind: "success", message: "Address copied." })).catch(() => fallbackCopy(address));
-    } else {
-      fallbackCopy(address);
-    }
-  };
-
-  const fallbackCopy = (text: string) => {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); setToast({ kind: "success", message: "Address copied." }); }
-    catch { setToast({ kind: "error", message: "Copy failed — please copy manually." }); }
-    document.body.removeChild(ta);
+    void copyText(address).then((ok) =>
+      setToast(ok ? { kind: "success", message: "Address copied." } : { kind: "error", message: "Copy failed — please copy manually." }));
   };
 
   return (
