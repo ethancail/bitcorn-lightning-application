@@ -70,11 +70,13 @@ export function checkSingleBuyCap(intendedUsd: number): CapResult {
 
 /**
  * What the last `days` days count toward a rolling cap, on both exchanges together:
- *   · a filled buy: what it cost (filled_usd), from when it filled;
+ *   · a filled buy: what it cost (filled_usd), from when it filled, also when its
+ *     bitcoin couldn't be sent home (failed_withdraw): the money is spent all the same
+ *     (Ethan, 2026-12-28). A buy is one row with one status, so it counts once;
  *   · a buy that is placed or held (sent, and not known to be filled or refused yet):
  *     what was ordered, from when that was written down. Without it a second buy could
  *     pass a cap while the first is on its way (Ethan's ruling 5, 2026-12-14).
- * skipped_*, failed_* and buy_not_known count nothing. `exceptRunId` leaves out the
+ * skipped_*, failed_buy and buy_not_known count nothing. `exceptRunId` leaves out the
  * held buy that is itself being checked.
  */
 function spentSince(db: Database.Database, days: number, exceptRunId = -1): number {
@@ -82,7 +84,7 @@ function spentSince(db: Database.Database, days: number, exceptRunId = -1): numb
   const filled = db.prepare(
     `SELECT COALESCE(SUM(filled_usd), 0) AS total
      FROM autobuy_runs
-     WHERE status IN ('buy_filled', 'awaiting_withdraw_hold', 'sweep_assigned', 'withdraw_placed', 'withdraw_confirmed')
+     WHERE status IN ('buy_filled', 'awaiting_withdraw_hold', 'sweep_assigned', 'withdraw_placed', 'withdraw_confirmed', 'failed_withdraw')
        AND filled_at >= ?`,
   ).get(since) as { total: number };
   const open = db.prepare(

@@ -103,7 +103,7 @@ The first five rails are **code defaults, not configurable on a node**. `app/api
 
 **Kill switch: shipped ON, and `.env` cannot change it.** `bitcorn-lightning-node/docker-compose.yml` sets `AUTOBUY_ENABLED: "true"` as a literal, not a `${VAR:-}` interpolation, so the env-level gate is always open on a node, and editing `.env` neither turns it off nor on. What decides whether the scheduler buys is the in-app flag: **Enable** and **Pause** in the master control on the Auto-Buy page's DCA Strategy tab.
 
-Counted by the rolling caps, on both exchanges together (`caps.ts`, `spentSince`): a filled buy (`buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`) for its `filled_usd`, from `filled_at`; and since 2026-12-28 a buy that is placed or held (`buy_placed`, `buy_outcome_unknown`) for what was ordered, from its `updated_at`. `failed_*`, `skipped_*` and `buy_not_known` count nothing.
+Counted by the rolling caps, on both exchanges together (`caps.ts`, `spentSince`): a filled buy (`buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`, and since 2026-12-28 `failed_withdraw`: its bitcoin couldn't be sent home, but the money is spent) for its `filled_usd`, from `filled_at`; and since 2026-12-28 a buy that is placed or held (`buy_placed`, `buy_outcome_unknown`) for what was ordered, from its `updated_at`. `failed_buy`, `skipped_*` and `buy_not_known` count nothing.
 
 ### State machine states
 
