@@ -1,7 +1,8 @@
 // guards: money, trust
 // catches: the treasury losing its way to the USDC send form, its form sending
 // from an account that is not the linked wallet, or a payment reaching the wallet
-// before the check screen has shown the whole address it pays.
+// before the check screen has shown the whole address it pays; a payment dated by
+// when the node read it, days after it was made, or one with no day held up for it.
 //
 // Harness: the REAL App as the treasury, with the REAL RailScope (without it
 // around the treasury shell, wagmi throws) over wagmi's own mock wallet. One
@@ -79,6 +80,8 @@ const RAIL: Record<string, () => unknown> = {
 const ZERO_READS = ["allowance(address,address)", "currentWindowVolume()"].map((f) => toFunctionSelector(`function ${f}`));
 const FEE_READ = toFunctionSelector("function feeBps()");
 
+/** The blocks that Base was asked about. It never says when one was made. */
+let blocksAsked: number[] = [];
 /** Every transaction the wallet was asked to sign. */
 let walletSends: { from?: string; to?: string }[] = [];
 
@@ -94,6 +97,10 @@ function chainAnswer({ id, method, params }: { id: number; method: string; param
   if (method === "eth_call") return ok(word(ZERO_READS.some((r) => params![0].data.startsWith(r)) ? 0n : 1_000_000_000n));
   if (method === "eth_getBalance") return ok("0xde0b6b3a7640000");
   if (method === "eth_accounts") return ok(wallet.accounts);
+  if (method === "eth_getBlockByNumber") {
+    blocksAsked.push(Number(params![0]));
+    return { jsonrpc: "2.0", id, error: { code: -32601, message: "refused" } };
+  }
   return ok("0x1");
 }
 
@@ -102,6 +109,7 @@ let root: Root;
 
 beforeEach(() => {
   walletSends = [];
+  blocksAsked = [];
   stub.getNode.mockResolvedValue({ node_role: "treasury", alias: "hub", pubkey: "02" + "a".repeat(64), synced_to_chain: true });
   stub.getAutoBuyAlertBadge.mockResolvedValue({ active_count: 0, highest_severity: null });
   stub.getSubscriptionStatus.mockImplementation(() => new Promise(() => {}));
@@ -141,7 +149,7 @@ async function click(text: string) {
 }
 
 /** Opens the treasury's Stablecoin page from its menu, with `account` selected in the wallet, and fills in a send up to its check screen. */
-async function fillInFromTreasury(account: `0x${string}`) {
+async function fillInFromTreasury(account: `0x${string}`, atHome = () => {}) {
   wallet.accounts.splice(0, wallet.accounts.length, account);
   window.history.pushState({}, "", "/peers");
   host = document.body.appendChild(document.createElement("div"));
@@ -150,6 +158,8 @@ async function fillInFromTreasury(account: `0x${string}`) {
   const link = () => host.querySelector<HTMLAnchorElement>('nav a[href="/stablecoin"]');
   await until("the treasury menu links to the page", () => link() !== null);
   await act(async () => { link()!.click(); });
+  await until("the page has its wallet", () => button("Send")?.disabled === false);
+  atHome();
   await click("Send");
   await act(async () => { await connect(wagmiConfig, { connector: wagmiConfig.connectors[0] }); });
   await type(host.querySelector<HTMLTextAreaElement>("form textarea")!, RECIPIENT);
@@ -179,4 +189,19 @@ it("an account that is not the linked wallet is refused before any wallet prompt
   await fillInFromTreasury(OTHER);
   await until("the refusal shows", () => /not your linked wallet.*Nothing was sent/s.test(host.textContent ?? ""));
   expect(walletSends).toEqual([]);
+});
+
+const paid = (block_number: number, recipient_address: string, block_made_at: number | null) => ({
+  block_number, tx_hash: `0x${String(block_number).repeat(64)}`, log_index: 0, sender_address: LINKED, recipient_address, trade_ref: `0x${"d".repeat(64)}`, direction: "sent",
+  amount_units_raw: "5020000", fee_units_raw: "12550", net_units_raw: "5007450", amount_human: "5.02", fee_human: "0.01",
+  settled_at: Date.parse("2026-06-20T12:00:00Z"), discovered_at: Date.parse("2026-06-20T12:00:00Z"), block_made_at, // the node was off for days, and read them then
+});
+it("a payment has the day of its block, and one whose block nobody can date has none: never the day the node read it", async () => {
+  vi.spyOn(RAIL, "/api/stablecoin/settlements").mockReturnValue({ settlements: [paid(8, OTHER, null), paid(7, RECIPIENT, Date.parse("2026-06-11T12:00:00Z"))], next_before_block: null });
+  let list: string[] = [];
+  await fillInFromTreasury(LINKED, () => { list = [...host.querySelectorAll(".pays li")].map((x) => x.textContent!); });
+  expect(list.map((x) => /Jun \d+/.exec(x)?.[0])).toEqual([undefined, "Jun 11"]);
+  await until("the check screen, though Base doesn't answer", () => button("Send 5.02 USDC") !== undefined);
+  expect(host.textContent).toMatch(/You've paid this address once\. Last time they got [\d.]+, on Jun\s11/);
+  expect(new Set(blocksAsked)).toEqual(new Set([8]));
 });

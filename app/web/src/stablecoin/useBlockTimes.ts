@@ -57,4 +57,6 @@ export const dayOf = (ms: number, now = new Date()): string => {
   const day = new Date(ms);
   return day.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 };
+/** ", on Dec 3", to go after what was paid then. Nothing while the day isn't known. */
+export const onDay = (ms: number | undefined): string => (ms === undefined ? "" : `, on ${dayOf(ms).replaceAll(" ", "\u00a0")}`);
 export const dayAndTime = (ms: number): string => new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });

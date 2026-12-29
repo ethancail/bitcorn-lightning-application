@@ -109,6 +109,7 @@ async function open(bitcorn: object | null = null) {
         subscriptionStatus={null}
         balance={null}
         people={[]}
+        timeOf={() => undefined}
         pending={[]}
         payAgainTo={null}
         bitcorn={bitcorn as never}

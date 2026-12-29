@@ -39,7 +39,7 @@ import { elsewhere, fromKnownWallets, heldElsewhere, lastAt, LOOKED } from "../t
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useSettle } from "../useSettle";
-import { dayOf } from "../useBlockTimes";
+import { dayOf, onDay } from "../useBlockTimes";
 import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
@@ -57,8 +57,9 @@ const CHECK_SCREEN_SETTLES_MS = 500;
 const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
 const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before it sends.";
 
-/** The last amount, as the form asks for it: what they got, or what left. */
-const lastOf = (p: PaidPerson): string => (AMOUNT_TYPED === "what_they_get" ? ` they got ${formatUsdcGrouped(p.lastGot)}` : `: ${formatUsdcGrouped(p.lastUnits)}`);
+/** The last amount, as the form asks for it (what they got, or what left), and its day once that is known. */
+const lastOf = (p: PaidPerson, timeOf: Props["timeOf"]): string =>
+  (AMOUNT_TYPED === "what_they_get" ? ` they got ${formatUsdcGrouped(p.lastGot)}` : `: ${formatUsdcGrouped(p.lastUnits)}`) + onDay(timeOf(p.lastBlock));
 
 export interface SentPayment {
   txHash: `0x${string}`;
@@ -77,6 +78,8 @@ interface Props {
   /** The balance as the page shows it, or null. */
   balance: string | null;
   people: PaidPerson[];
+  /** When a block was made, or undefined. */
+  timeOf: (block: number) => number | undefined;
   pending: PendingEntry[];
   /** The address of the row whose "Pay again" the member clicked. */
   payAgainTo: string | null;
@@ -98,6 +101,7 @@ export default function SettlementForm({
   subscriptionStatus,
   balance,
   people,
+  timeOf,
   pending,
   payAgainTo,
   disabled = false,
@@ -389,7 +393,7 @@ export default function SettlementForm({
       {person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
-          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person)}.</span>
+          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person, timeOf)}.</span>
         </div>
       ) : (
         !onItsWay && (
@@ -476,7 +480,7 @@ export default function SettlementForm({
                     <div>
                       <div className="t"><span className="ident">{shortAddress(p.address)}</span></div>
                       <div className="s">
-                        Paid {timesPaid(p.times)}. Last time{lastOf(p)}
+                        Paid {timesPaid(p.times)}. Last time{lastOf(p, timeOf)}
                       </div>
                     </div>
                     <button

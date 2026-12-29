@@ -34,7 +34,7 @@ import { newTradeRef } from "../tradeRef";
 import { elsewhere, heldByMetaMask, heldElsewhere, lastAt, LOOKED, paidBefore } from "../twoWallets";
 import { aboutThisTry, saidNo, saidYes, tryToLookFor, unclearTries } from "../unclearTries";
 import { BUSY, useBitcornSettle } from "../useBitcornSettle";
-import { dayAndTime, dayOf } from "../useBlockTimes";
+import { dayAndTime, onDay } from "../useBlockTimes";
 import type { BitcornWallet } from "../useBitcornWallet";
 import type { Names } from "../useNames";
 import { useUnclearTries } from "../useUnclearTries";
@@ -53,10 +53,8 @@ const DONE_TYPING_MS = 900;
 const NOT_AN_AMOUNT = "That isn't an amount. Use numbers, like 1850 or 1850.50.";
 
 /** The last amount, as the next screen asks for it: what they got, or what left, with the fee in it. */
-const lastTime = ({ lastGot, lastUnits, lastBlock }: PaidPerson, timeOf: Props["timeOf"]): string => {
-  const at = timeOf(lastBlock);
-  return `Last time ${AMOUNT_TYPED === "what_they_get" ? `they got ${dollars(lastGot)}` : `you paid ${dollars(lastUnits)}`}${at === undefined ? "" : `, on ${dayOf(at).replaceAll(" ", "\u00a0")}`}`;
-};
+const lastTime = ({ lastGot, lastUnits, lastBlock }: PaidPerson, timeOf: Props["timeOf"]): string =>
+  `Last time ${AMOUNT_TYPED === "what_they_get" ? `they got ${dollars(lastGot)}` : `you paid ${dollars(lastUnits)}`}${onDay(timeOf(lastBlock))}`;
 
 /** Whom, as the member picked them. `name`: what they saw there; null for an address alone; undefined while the names haven't been read. */
 export interface Who { address: string; name: string | null | undefined }

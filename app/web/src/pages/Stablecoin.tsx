@@ -53,6 +53,7 @@ import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments
 import type { Move } from "../stablecoin/moves";
 import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
 import { PENDING_CHANGED_EVENT, reconcileAgainstSettled } from "../stablecoin/pendingStore";
+import { useBlockTimes } from "../stablecoin/useBlockTimes";
 import { useNames } from "../stablecoin/useNames";
 import { forgetListed, isFrom, tryToLookFor } from "../stablecoin/unclearTries";
 import { useUnclearTries } from "../stablecoin/useUnclearTries";
@@ -180,6 +181,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const tries = useUnclearTries(memberPubkey);
   const maybeGone = walletAddress === null ? undefined : tryToLookFor(tries.filter((t) => isFrom(t, walletAddress)), null);
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
+
+  // The day of each. With the BitCorn wallet linked WalletHome asks for them itself.
+  const timeOf = useBlockTimes(bitcorn?.linked ? [] : payments.rows);
 
   // One that MetaMask may have sent, and that the node has: it went. It isn't in doubt any more, and still holds the same bill (twoWallets.ts).
   // Nor is it "on its way" any more: the list has a line of its own for it.
@@ -345,6 +349,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 subscriptionStatus={subStatus}
                 balance={balanceHuman}
                 people={paidPeople(payments.rows)}
+                timeOf={timeOf}
                 pending={payments.pending}
                 payAgainTo={openTask.to}
                 disabled={offline}
@@ -397,13 +402,14 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 onAskWallet={onAskWallet}
                 onAskMove={onAskMove}
                 linkedAddress={walletAddress}
+                timeOf={timeOf}
                 maybeGone={maybeGone}
               />
             )
           )}
           {/* No wallet is linked, or a new one: a payment from the one before that may have been sent isn't settled by that. */}
           {startStep !== null && bitcorn && inDoubt > 0 && (
-            <PaymentsList payments={payments} cursor={cursor} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} />
+            <PaymentsList payments={payments} cursor={cursor} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} timeOf={timeOf} />
           )}
           {startStep === "link" && (
             <p className="quiet">This is optional. Lightning payments and your membership work without it.</p>

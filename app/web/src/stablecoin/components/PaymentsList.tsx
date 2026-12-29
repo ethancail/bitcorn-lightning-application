@@ -5,12 +5,12 @@
 // they were debited: the recipient bears the fee (settlementAmounts.ts). Details
 // has the exact figures, which add up.
 //
-// On the MetaMask page a payment's date and time are in its details: its block's own,
-// from the node, or from the network for one the node has no time for (useBlockTimes.ts).
-// When neither says, it is when the node SAW the payment, which can be days later, and
-// the line says that.
-// With the BitCorn wallet each has the day of its block, money moved out and brought in stands among the
-// payments (moves.ts), and the older ones can be had.
+// Each has the day of its block, and its details the time: from the node, or from the
+// network for one the node has no time for (useBlockTimes.ts). While neither says, the line
+// has no day. On the MetaMask page the details then say when the node SAW the payment, which
+// can be days later, and call it that.
+// With the BitCorn wallet money moved out and brought in stands among the payments
+// (moves.ts), and the older ones can be had.
 // "Pay again" only on payments the member SENT: anyone can send them a tiny
 // payment from an address made to look like a seller's.
 
@@ -35,7 +35,7 @@ import { elsewhere } from "../twoWallets";
 import type { UnclearTry } from "../unclearTries";
 import type { Search } from "../tradeRef";
 import type { BitcornWallet } from "../useBitcornWallet";
-import { dayAndTime, dayOf, useBlockTimes } from "../useBlockTimes";
+import { dayAndTime, dayOf } from "../useBlockTimes";
 import type { Names } from "../useNames";
 import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
@@ -73,8 +73,8 @@ export default function PaymentsList({
   linkedAddress?: string | null;
   /** The member's names for addresses, with the BitCorn wallet. The amounts are then in dollars. */
   names?: Names | null;
-  /** When a block was made, or undefined. With the BitCorn wallet. */
-  timeOf?: (block: number) => number | undefined;
+  /** When a block was made, or undefined. */
+  timeOf: (block: number) => number | undefined;
   /** Ask the BitCorn wallet what became of money moved out or brought in. */
   onAskMove?: (move: Move) => void;
   /** One that MetaMask was asked for and that may have gone (unclearTries.ts). Without this line the list would pass over it. */
@@ -113,11 +113,11 @@ export default function PaymentsList({
   );
   const settledRow = (row: SettlementRow) => {
     const key = `${row.tx_hash}-${row.log_index}`;
-    return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} names={names} at={timeOf?.(row.block_number)} />;
+    return <SettledRow key={key} row={row} open={open === key} onToggle={() => toggle(key)} onPayAgain={onPayAgain} names={names} at={timeOf(row.block_number)} />;
   };
   /** By their place on the network, the newest first (payments.ts). */
   const inOrder = (): ReactNode[] => byPlace([
-    ...rows.map((r) => ({ block: r.block_number, at: timeOf?.(r.block_number), row: settledRow(r) })),
+    ...rows.map((r) => ({ block: r.block_number, at: timeOf(r.block_number), row: settledRow(r) })),
     ...moved.map((m) => ({ block: m.block ?? null, at: m.sentAt ?? m.at, row: <MoveRow key={m.id} move={m} names={names} open={open === m.id} onToggle={() => toggle(m.id)} /> })),
   ], older !== null).map((x) => x.row);
 
@@ -381,7 +381,7 @@ function SettledRow({
   onToggle: () => void;
   onPayAgain?: (address: string, name: string | null) => void;
   names: Names | null;
-  /** When its block was made. undefined: not known, or not shown on this page. */
+  /** When its block was made. undefined: not known. */
   at?: number;
 }) {
   const money = (full: string, units: bigint) => (names ? dollarsExact(units) : `${groupThousands(full)} USDC`);
@@ -416,7 +416,7 @@ function SettledRow({
       </div>
       {open && (
         <dl className="det">
-          {at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : !names && <WhenOf row={row} />}
+          {at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : !names && <Detail label="Your node saw it">{dayAndTime(row.discovered_at)}</Detail>}
           <Detail label={sent ? "To" : "From"}><span className="ident">{names ? withCapitals(other) : other}</span></Detail>
           <Detail label={sent ? "Left your wallet" : "They sent"}>{money(exact.gross, BigInt(row.amount_units_raw))}</Detail>
           <Detail label="BitCorn's fee">{money(exact.fee, fee)}</Detail>
@@ -434,12 +434,6 @@ function SettledRow({
       )}
     </li>
   );
-}
-
-/** The time of its block: the node's, or asked of the network now that the details are open. */
-function WhenOf({ row }: { row: SettlementRow }) {
-  const at = useBlockTimes([row])(row.block_number);
-  return at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : <Detail label="Your node saw it">{dayAndTime(row.discovered_at)}</Detail>;
 }
 
 function DetailsButton({ open, onToggle, of }: { open: boolean; onToggle: () => void; /** Of which payment, for a screen reader: a list is full of these. */ of?: string }) {
