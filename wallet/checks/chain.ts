@@ -1,10 +1,13 @@
 // The wallet against the real contracts, through the real server, without a browser: a
-// local copy of the test network with a mock sponsor. Also reads the live network once.
+// local copy of this build's network with a mock sponsor. Also reads the live networks once.
 //   node checks/chain.ts        (needs Foundry)
-import { createPublicClient, createWalletClient, domainSeparator, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import path from "node:path";
+import { createPublicClient, createWalletClient, domainSeparator, encodeFunctionData, formatEther, http, pad, parseAbi, parseEther, toHex, type Address } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { assertWhole, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
-import { FACTORY, NETWORK, networkFor, USDC, usdcAbi } from "../src/config.ts";
+import { CHAIN_ID, FACTORY, NETWORK, networkFor, USDC, usdcAbi } from "../src/config.ts";
 import { asFailure, Failure } from "../src/failure.ts";
 import { signOver } from "../src/metamask.ts";
 import { assertPossible, readQuote, wasCollected, type MoneyAction } from "../src/money.ts";
@@ -81,8 +84,8 @@ try {
   const siwe = await loadSiwe();
   const link = async (w: Wallet) => {
     const [now, nonce, member, page] = [Date.now(), siwe.newNonce(), `02${"ab".repeat(32)}`, "http://umbrel.local:3200"];
-    const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: 84532, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
-    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedUri: page, expectedChainId: 84532, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
+    const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: CHAIN_ID, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
+    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedUri: page, expectedChainId: CHAIN_ID, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
     return out.ok ? "accepted" : out.reason;
   };
   const stranger: Wallet = { ...wallet, signer: softPasskey() };
@@ -108,7 +111,7 @@ try {
   const old = privateKeyToAccount(generatePrivateKey());
   await fork.giveUsdc(old.address, 7_005_678n);
   const metaMask = { request: async ({ method, params }: { method: string; params?: unknown[] }) => {
-    if (method === "eth_chainId") return toHex(84532);
+    if (method === "eth_chainId") return toHex(CHAIN_ID);
     if (method === "eth_signTypedData_v4") { const { domain, types: { EIP712Domain: _, ...types }, primaryType, message } = JSON.parse(params![1] as string); return old.signTypedData({ domain, types, primaryType, message }); }
     throw new Error(method);
   } };
@@ -158,6 +161,122 @@ try {
   latest = await withPasskey(address, only);
   const other = await code(openWithWords(client, generateMnemonic(english)));
   show("other words open nothing", other === "words_unknown", other);
+  const bytes = (await client.getCode({ address }))!;
+  const shows = (as: string) => client.request({ method: "anvil_setCode" as never, params: [address, as] as never });
+  await shows("0x");
+  const unseen = [await code(openWithWords(client, words, address)), await code(openWithWords(client, generateMnemonic(english), address)), await code(assertWhole(client, latest))].join();
+  await shows(bytes);
+  show("a linked wallet that the network doesn't show for a while: its own words are never called wrong, nor the wallet unfinished", unseen === "wallet_not_shown,words_unknown,wallet_not_shown", unseen);
+
+  // Out with the 12 words and nothing of ours: the script a member would run when no page and no server of BitCorn's is there any more. It asks only the network.
+  // Between the two stands a node that answers as others do and as anvil doesn't. `node`: what it says instead, for one question; nothing, and the copy answers.
+  type Said = { error: { code: number; message: string } } | { status: number };
+  let node: (method: string, params: never) => Promise<Said | undefined> | Said | undefined = () => undefined;
+  const between = createServer((q, r) => {
+    let body = "";
+    q.on("data", (d) => { body += d; });
+    q.on("end", async () => {
+      const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: never };
+      const said = await node(method, params);
+      if (said && "status" in said) { r.writeHead(said.status); r.end(); return; }
+      const answer = said ? { jsonrpc: "2.0", id, ...said } : await (await fetch(fork.url, { method: "POST", headers: { "content-type": "application/json" }, body })).json();
+      r.writeHead(200, { "content-type": "application/json" });
+      r.end(JSON.stringify(answer));
+    });
+  });
+  await new Promise<void>((ready) => between.listen(8757, "127.0.0.1", ready));
+  /** The words, the address and the last answer. `atYes`: what happens while the last question is on the screen. */
+  const wayOut = async (typed: string, to: Address, yes = "YES", atYes?: () => Promise<unknown>) => {
+    const it = spawn(process.execPath, [path.resolve(import.meta.dirname, "../way-out/way-out.mjs")], { env: { PATH: process.env.PATH, BASE_RPC: "http://127.0.0.1:8757" } });
+    let said = "";
+    let asked = false;
+    for (const out of [it.stdout, it.stderr]) {
+      out.on("data", async (d) => {
+        said += d;
+        if (asked || !said.includes("Type YES")) return;
+        asked = true;
+        await atYes?.();
+        it.stdin.end(`${yes}\n`);
+      });
+    }
+    it.stdin.write(`${typed}\n${to}\n`);
+    await new Promise((done) => it.once("close", done));
+    return said;
+  };
+  const eth = (wei: bigint) => client.request({ method: "anvil_setBalance" as never, params: [starter.address, toHex(wei)] as never });
+  const priceOf = async (wei: bigint) => { await client.request({ method: "anvil_setNextBlockBaseFeePerGas" as never, params: [toHex(wei)] as never }); await client.request({ method: "evm_mine" as never }); };
+  const asksFor = (said: string) => parseEther(/Send ([\d.]+) ETH/.exec(said)?.[1] ?? "0");
+  const [inIt, usual, normal] = [await usdc(address), (await client.getBlock()).baseFeePerGas!, 50_000_000n];
+  const list = words.split(" ");
+  await priceOf(normal);
+
+  // viem has a node fill in the whole transaction, where it can. One node doesn't have that, and another turns it down for the balance: nothing may hang on it, the sending neither.
+  const ways = {
+    "without eth_fillTransaction": { code: -32601, message: "the method eth_fillTransaction does not exist/is not available" },
+    "whose eth_fillTransaction refuses for the balance": { code: -32000, message: "gas required exceeds allowance (0)" },
+  };
+  for (const [name, answers] of Object.entries(ways)) {
+    node = (method) => (method === "eth_fillTransaction" ? { error: answers } : undefined);
+    await eth(0n);
+    const none = await wayOut(words, SELLER);
+    const asked = asksFor(none);
+    await eth(asked / 4n);
+    const some = await wayOut(words, SELLER);
+    await eth(asked);
+    const risen = await wayOut(words, SELLER, "YES", () => priceOf(80n * normal));
+    await priceOf(normal);
+    const unmoved = (await usdc(address)) === inIt;
+    const was = await usdc(SELLER);
+    // Exactly what it asked for has arrived, and the price has gone up by a tenth meanwhile.
+    const out = await wayOut(words, SELLER, "YES", () => priceOf((normal * 11n) / 10n));
+    show(`the way out, on a node ${name}: with no ETH, too little, or a price that rose after the question, it says how much is missing and at which address; with what it asked for, all of it goes out`,
+      unmoved && asked > 0n && [none, some, risen].every((x) => x.includes(starter.address) && asksFor(x) > 0n && x.includes("Nothing was sent")) && out.includes("Done.") && inIt > 0n && (await usdc(address)) === 0n && (await usdc(SELLER)) - was === inIt,
+      [none, some, risen, out].map((x) => (asksFor(x) ? `asks for ${formatEther(asksFor(x))} ETH` : x.trim().split("\n").at(-1))).join(" / "));
+    await fork.giveUsdc(address, inIt);
+    await priceOf(normal);
+  }
+  node = () => undefined;
+
+  await eth(parseEther("0.01"));
+  const slip = await wayOut(["bild", ...list.slice(1)].join(" "), SELLER);
+  const [strange, unsure, home] = [await wayOut(generateMnemonic(english), SELLER), await wayOut(words, SELLER, "yes"), await wayOut(words, address)];
+  const still = (await usdc(address)) === inIt;
+  const paper = await wayOut(list.map((x, i) => `${i + 1}. ${x},`).join(" "), SELLER); // as they stand on the paper
+  show("without us: the script stops on other words, on anything but YES and on the wallet's own address, names a word that isn't one, and takes the words as they stand on the paper",
+    still && slip.includes("word 1, “bild”") && [slip, strange, unsure, home].every((x) => x.includes("Nothing was sent")) && paper.includes("Done.") && (await usdc(address)) === 0n
+      && ![strange, unsure, home, paper].some((x) => x.includes(list.slice(0, 3).join(" "))), paper.trim().split("\n").at(-1));
+  await fork.giveUsdc(address, inIt);
+  // What it says when it stops in the middle: that the network refused only when it did, that nothing was sent only before the sending, and after it that nobody knows.
+  const busy = (...methods: string[]) => (method: string) => (methods.includes(method) ? { status: 429 } : undefined);
+  const estimate = ["eth_fillTransaction", "eth_estimateGas"];
+  const outcast = privateKeyToAccount(generatePrivateKey()).address;
+  const listAbi = parseAbi(["function blacklister() view returns (address)", "function blacklist(address account)"]);
+  const lister = await client.readContract({ address: USDC, abi: listAbi, functionName: "blacklister" });
+  await client.request({ method: "anvil_impersonateAccount" as never, params: [lister] as never });
+  await client.request({ method: "anvil_setBalance" as never, params: [lister, toHex(parseEther("1"))] as never });
+  await client.waitForTransactionReceipt({ hash: await createWalletClient({ account: lister, chain: NETWORK.chain, transport: http(fork.url) }).writeContract({ address: USDC, abi: listAbi, functionName: "blacklist", args: [outcast] }) });
+  await eth(parseEther("0.01"));
+  const refused = await wayOut(words, outcast);
+  node = busy(...estimate);
+  const silent = [await wayOut(words, SELLER)];
+  for (const methods of [estimate, ["eth_getBalance"], ["eth_call"]]) {
+    node = () => undefined;
+    silent.push(await wayOut(words, SELLER, "YES", async () => { node = busy(...methods); }));
+  }
+  const kept = (await usdc(address)) === inIt;
+  node = (method) => (method === "eth_sendRawTransaction" ? { error: { code: -32000, message: "max fee per gas less than block base fee" } } : undefined);
+  const unknown = [await wayOut(words, SELLER)];
+  node = async (method, params) => { if (method !== "eth_sendRawTransaction") return; await client.request({ method, params } as never); return { status: 503 }; };
+  unknown.push(await wayOut(words, SELLER));
+  node = () => undefined;
+  const [says, never] = [(all: string[], what: string) => all.every((x) => x.includes(what)), (all: string[], what: string) => !all.some((x) => x.includes(what))];
+  show("and when it stops in the middle: “wouldn't go through” only when USDC refused it, “nothing was sent” whenever the network is too busy before the sending, and after it neither, whether it was turned down or its answer was lost",
+    says([refused], "wouldn't go through") && says([refused, ...silent], "Nothing was sent") && says(silent, "didn't answer") && never([...silent, ...unknown], "wouldn't go through") && kept
+      && says(unknown, "isn't known whether it was sent") && never(unknown, "Nothing was sent") && never(unknown, "didn't answer") && (await usdc(address)) === 0n,
+    [refused, ...silent, ...unknown].map((x) => x.trim().split("\n").at(-1)).join(" / "));
+  await fork.giveUsdc(address, inIt);
+  await priceOf(usual);
+  between.close();
 
   // Two passkeys
   const once = privateKeyToAccount(generatePrivateKey());

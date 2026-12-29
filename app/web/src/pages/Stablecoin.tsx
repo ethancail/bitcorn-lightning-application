@@ -216,7 +216,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
   const feeBps = contractState?.current_fee_bps ?? null;
   const balanceHuman = balance ? groupThousands(balance.balance_human) : null;
-  const startStep = initialLoadDone && walletStatus !== null
+  /** The node offered the BitCorn wallet once and doesn't any more: only its own page opens it. Until another one is linked, nothing here may lead money into it or say that one is ready for use. */
+  const turnedOff = bitcorn === null && walletStatus?.wallet_kind === "bitcorn";
+  const startStep = initialLoadDone && walletStatus !== null && !(turnedOff && walletAddress !== null)
     ? nextStartStep({
         hasWallet: walletAddress !== null,
         payments: payments.view.kind === "loaded" && bitcorn?.others.read !== false ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
@@ -224,7 +226,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })
     : null;
-  const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render;
+  const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render && !turnedOff;
   // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
   const openTask = canAct ? task : null;
 
@@ -310,6 +312,8 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
       {notices}
 
+      {turnedOff && <WalletElsewhere linked={walletAddress !== null} />}
+
       {walletAddress !== null && openTask?.kind !== "send" && (
         <section className="bal" aria-label="Balance">
           <div className="hl hl-1">
@@ -368,7 +372,12 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
       ) : (
         <>
           {sentEntry && <SentPanel payment={sent} failed={sentEntry.status === "failed"} />}
-          {startStep !== null && (startStep === "link" || canAct) ? (
+          {turnedOff && startStep === "link" ? (
+            // Without the steps, and still with the way to another wallet: nothing else on this page has one while none is linked.
+            <section className="panel ops">
+              <div className="panel-body"><LinkWalletStep onLinked={() => void fetchAll()} /></div>
+            </section>
+          ) : startStep !== null && (startStep === "link" || canAct) ? (
             <GettingStarted
               step={startStep}
               linkWallet={<LinkWalletStep onLinked={() => void fetchAll()} />}
@@ -416,6 +425,22 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
     </div>
   );
 }
+
+/** For a member whose BitCorn wallet this node doesn't offer any more. The money in it is theirs, and this page can't move it. */
+function WalletElsewhere({ linked }: { linked: boolean }) {
+  return (
+    <div className="alert-in amber" role="status" data-wallet-elsewhere>
+      <i aria-hidden>⚠</i>
+      <div>
+        <strong>This page can't open your BitCorn wallet any more.</strong>{" "}
+        Your money is still yours. Move it out at{" "}
+        <a className="txt" href={`https://${WALLET_HOST}`} target="_blank" rel="noopener noreferrer">{WALLET_HOST}&nbsp;↗</a>: tap “Move money out”. It's free. Do that before you link another wallet{linked && ", and don't have anyone pay you here"}.
+      </div>
+    </div>
+  );
+}
+/** Where every BitCorn wallet lives. This node's own setting for it is gone. */
+const WALLET_HOST = "wallet.bitcornlightning.com";
 
 /** The payment just sent, until it settles and its row says so. */
 function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean }) {

@@ -17,7 +17,7 @@ import { readSdnFile, screen, MAX_AGE_MS } from "../server/sanctions-list.ts";
 import { isSponsorFor } from "../server/upstream.ts";
 import { askTicket, treasury } from "../local/member.ts";
 import { memberOf } from "../server/membership.ts";
-import { RpcError, sdnFile, SPONSOR_KEY, SPONSOR_URL, startWorker } from "../local/worker.ts";
+import { RpcError, sdnFile, SPONSOR_KEY, startWorker } from "../local/worker.ts";
 
 const LISTED: Address = `0x${"de".repeat(20)}`;
 const BOB: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
@@ -215,6 +215,20 @@ test("sends on only an operation it agreed to pay for, exactly as agreed", async
   assert.deepEqual(asked, []);
   contract = WALLET_CONTRACT;
   assert.equal(await outcome("/sponsor/send", { ...later, signature: "0x1234" }), "paid");
+});
+
+// catches: a stranger having our Base node asked without end about one operation, by sending it with false signatures; a neighbour's true one turned away because of that; and one
+// that went called "nothing was sent" once it was brought to us too often, so that it is paid again
+test("one operation is brought to the Base node only so many times, whatever its signature, and past that nobody is told that nothing was sent", async () => {
+  const most = LIMITS.triesPerOperation;
+  const bring = async (op: object, signature: Hex) => { const all = []; for (let i = 0; i < most + 2; i++) all.push(await outcome("/sponsor/send", { ...op, signature }, { ip: "41.0.113.1" })); return all; };
+  const { body: { op } } = await ask(sending(walletAddress(starter())));
+  const { body: { op: honest } } = await ask(sending(walletAddress(starter())));
+  chainAsked = [];
+  assert.deepEqual(await bring(op, FALSE), [...Array(most).fill("not_allowed"), "send_unsure", "send_unsure"]);
+  assert.equal(chainAsked.length, 3 * most);
+  const said = await bring(honest, "0x1234");
+  assert.deepEqual([said[0], said.at(-1), said.filter((x) => x !== "paid" && x !== "send_unsure")], ["paid", "send_unsure", []]);
 });
 
 test("only a no about the operation itself counts as not sent; anything else is not known", async () => {
@@ -877,8 +891,9 @@ test("one connection can't read the chain without end, its neighbours still can,
 });
 
 test("with the mainnet switch off, a mainnet sponsor is refused", () => {
-  assert.equal(isSponsorFor(SPONSOR_URL, networkFor(false)), true);
-  for (const url of [SPONSOR_URL.replace("base-sepolia", "base"), SPONSOR_URL.replace("base-sepolia", "8453"), SPONSOR_URL.replace("https", "http"), ""]) {
+  const at = (network: string) => `https://sponsor.test/rpc/v1/${network}/${SPONSOR_KEY}`;
+  assert.equal(isSponsorFor(at("base-sepolia"), networkFor(false)), true);
+  for (const url of [at("base"), at("8453"), at("base-sepolia").replace("https", "http"), ""]) {
     assert.equal(isSponsorFor(url, networkFor(false)), false, url);
   }
 });

@@ -6,7 +6,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseAbi, type Address, type Hex } from "viem";
-import { NETWORK, ROUTER, USDC, usdcAbi } from "../src/config.ts";
+import { CHAIN_ID, NETWORK, ROUTER, USDC, usdcAbi } from "../src/config.ts";
 import { ROOT, startFork } from "./fork.ts";
 import { treasury } from "./member.ts";
 import { certificate, chainAt, PORTS } from "./serve.ts";
@@ -18,9 +18,9 @@ export const WALLET = `https://localhost:${PORTS.wallet}`;
 export const TREASURY = `03${"ee".repeat(32)}`;
 const settled = parseAbi(["event Settled(address indexed sender, address indexed recipient, uint256 amount, uint256 fee, bytes32 indexed tradeRef)"])[0];
 
-/** The web app as it ships, for the test network. */
+/** The web app as it ships, for this build's network. */
 export function buildWeb(web = path.join(REPO, "app/web"), out = path.join(ROOT, ".run/web")): string {
-  const r = spawnSync("node", ["node_modules/vite/bin/vite.js", "build", "--outDir", out, "--emptyOutDir", "--logLevel", "error"], { cwd: web, encoding: "utf8", env: { ...process.env, VITE_BASE_CHAIN_ID: "84532" } });
+  const r = spawnSync("node", ["node_modules/vite/bin/vite.js", "build", "--outDir", out, "--emptyOutDir", "--logLevel", "error"], { cwd: web, encoding: "utf8", env: { ...process.env, VITE_BASE_CHAIN_ID: String(CHAIN_ID) } });
   if (r.status !== 0) throw new Error(r.stderr || r.stdout);
   return out;
 }
@@ -46,7 +46,7 @@ export async function startApi(port: number, env: Record<string, string>, api = 
   const dir = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "node-"));
   const child = spawnNode(path.join(ROOT, "local/app-api.mjs"), [], {
     execArgv: ["--import", path.join(api, "node_modules/tsx/dist/loader.mjs")], cwd: api, stdio: ["ignore", "ignore", "pipe", "ipc"],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, DB_DIR: path.join(dir, "db"), SECRETS_DIR: path.join(dir, "secrets"), PORT: String(port), API_LISTEN_HOST: "127.0.0.1", BITCOIN_NETWORK: "regtest", BASE_CHAIN_ID: "84532", TREASURY_PUBKEY: TREASURY, ...env },
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, DB_DIR: path.join(dir, "db"), SECRETS_DIR: path.join(dir, "secrets"), PORT: String(port), API_LISTEN_HOST: "127.0.0.1", BITCOIN_NETWORK: "regtest", BASE_CHAIN_ID: String(CHAIN_ID), TREASURY_PUBKEY: TREASURY, ...env },
   });
   let log = "";
   child.stderr!.on("data", (d) => { log += d; });

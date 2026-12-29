@@ -13,7 +13,7 @@ import path from "node:path";
 import { createTestClient, hexToString, http, keccak256, stringToHex, toHex, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { PUBLIC_RPC, ROOT } from "../local/fork.ts";
-import { NETWORK, ROUTER } from "../src/config.ts";
+import { CHAIN_ID, MAINNET_ON, NETWORK, ROUTER } from "../src/config.ts";
 import { buildWeb, serveMember, serveNetwork, TREASURY, WALLET, type Member } from "../local/app.ts";
 
 const before = process.argv[2];
@@ -25,7 +25,7 @@ for (const p of ["app/web", "app/api"]) symlinkSync(path.join(REPO, p, "node_mod
 
 const MEMBER = `02${"c3".repeat(32)}`;
 const SELLER: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
-const metaMask = privateKeyToAccount(toHex(4242, { size: 32 }));
+const metaMask = privateKeyToAccount(keccak256(stringToHex("the one MetaMask here"))); // no small number: strangers put code on those accounts on the live networks
 let failed = 0;
 const show = (name: string, ok: boolean, detail = "") => { if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `  [${detail}]` : ""}`); };
 
@@ -48,7 +48,7 @@ const same = (s: string) => s.replaceAll(/:87\d\d/g, ":PORT").replaceAll(/\b\d+ 
   .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME").replaceAll(/"(\w+_at|staleness_seconds|as_of_block_number|last_synced_block_number|discovered_at)":\d+/g, '"$1":N').replaceAll(/0x[0-9a-f]{130}\b/g, "SIGNATURE")
   .replaceAll("<dt>Note's code</dt>", "<dt>Reference</dt>").replaceAll(DATED, "").replaceAll(new RegExp(`(${CORN.slice(2, 34)})[0-9a-f]{32}`, "g"), "$1REST");
 
-const BUYING = "buying USDC on a test network";
+const BUYING = "buying USDC";
 /** Everything one version did on its way through the page. */
 async function walk(m: Member, on = false): Promise<Map<string, string>> {
   const seen = new Map<string, string>();
@@ -59,19 +59,19 @@ async function walk(m: Member, on = false): Promise<Map<string, string>> {
   const wallet: string[] = [];
   await p.exposeFunction("sign", (message: `0x${string}`) => metaMask.signMessage({ message: { raw: message } }));
   await p.exposeFunction("note", (what: string) => { wallet.push(what.replace(/(personal_sign \[")(0x[0-9a-f]+)/, (_, a, hex) => a + hexToString(hex))); });
-  await p.addInitScript(([base, address]) => {
+  await p.addInitScript(([base, address, chain]) => {
     (window as any).__API_BASE__ = base;
     localStorage.setItem("bitcorn_theme", "dark");
     localStorage.setItem("bitcorn_setup_done", "1");
     const answers: Record<string, (params: any[]) => unknown> = {
-      eth_requestAccounts: () => [address], eth_accounts: () => [address], eth_chainId: () => "0x14a34", net_version: () => "84532", wallet_switchEthereumChain: () => null,
+      eth_requestAccounts: () => [address], eth_accounts: () => [address], eth_chainId: () => chain, net_version: () => String(Number(chain)), wallet_switchEthereumChain: () => null,
       wallet_requestPermissions: () => [{ parentCapability: "eth_accounts" }], wallet_getPermissions: () => [{ parentCapability: "eth_accounts" }],
       personal_sign: ([message]) => (window as any).sign(message),
-      wallet_getCapabilities: () => ({ "0x14a34": { atomic: { status: "supported" } } }),
-      wallet_sendCalls: () => ({ id: "0x01" }), wallet_getCallsStatus: () => ({ version: "2.0.0", id: "0x01", chainId: "0x14a34", atomic: true, status: 100 }),
+      wallet_getCapabilities: () => ({ [chain]: { atomic: { status: "supported" } } }),
+      wallet_sendCalls: () => ({ id: "0x01" }), wallet_getCallsStatus: () => ({ version: "2.0.0", id: "0x01", chainId: chain, atomic: true, status: 100 }),
     };
     const provider = {
-      isMetaMask: true, _metamask: { isUnlocked: async () => true }, isConnected: () => true, on() { return this; }, removeListener() { return this; }, once() { return this; }, emit() {}, chainId: "0x14a34", selectedAddress: address,
+      isMetaMask: true, _metamask: { isUnlocked: async () => true }, isConnected: () => true, on() { return this; }, removeListener() { return this; }, once() { return this; }, emit() {}, chainId: chain, selectedAddress: address,
       async request({ method, params = [] }: { method: string; params?: any[] }) {
         if (/sign|send/i.test(method)) (window as any).note(`${method} ${JSON.stringify(params)}`);
         if (!answers[method]) throw Object.assign(new Error(`no ${method}`), { code: 4200 });
@@ -82,7 +82,7 @@ async function walk(m: Member, on = false): Promise<Map<string, string>> {
     const announce = () => dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info: { uuid: "350670db-19fa-4704-a166-e52e178b59d2", name: "MetaMask", icon: "data:image/svg+xml,", rdns: "io.metamask" }, provider }) }));
     addEventListener("eip6963:requestProvider", announce);
     announce();
-  }, [m.apiBase, metaMask.address] as const);
+  }, [m.apiBase, metaMask.address, toHex(CHAIN_ID)] as const);
   await c.route(`${PUBLIC_RPC}/**`, async (r) => {
     const answer = await fetch(net.fork.url, { method: "POST", headers: { "content-type": "application/json" }, body: r.request().postData()! });
     await r.fulfill({ headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: await answer.text() });
@@ -108,7 +108,7 @@ async function walk(m: Member, on = false): Promise<Map<string, string>> {
   await tap("Details");
   await look("a payment's details");
   await tap("Get paid"); await look("get paid"); await tap("Close");
-  // The one wanted difference: on a test network, as here, nobody buys real USDC any more.
+  // The one wanted difference: on a test network nobody buys real USDC any more.
   await tap("Add USDC");
   const [buys, refused] = [p.getByText("Continue to Coinbase"), p.getByText("nothing was bought")];
   await buys.or(refused).first().waitFor();
@@ -150,7 +150,7 @@ try {
     ]);
     try {
       const [a, b] = await Promise.all([walk(was), walk(is)]);
-      show(`${who}: on a test network, buying real USDC is refused`, b.get(BUYING) === "refused", `${a.get(BUYING)}, ${b.get(BUYING)}`);
+      show(MAINNET_ON ? `${who}: USDC can be bought, as before` : `${who}: on a test network, buying real USDC is refused`, b.get(BUYING) === (MAINNET_ON ? "Coinbase" : "refused"), `${a.get(BUYING)}, ${b.get(BUYING)}`);
       for (const x of [a, b]) x.delete(BUYING);
       const differ = [...a.keys()].filter((k) => same(a.get(k)!) !== same(b.get(k) ?? "missing"));
       show(`${who}: ${a.size} things looked at, all the same as before`, a.size === b.size && differ.length === 0, differ.join("; "));
@@ -176,6 +176,35 @@ try {
     show("a member with the setting on who pays with MetaMask: a reference of its own, not one made from the note, which stays on the node",
       kept.note === "corn" && kept.state === "noted" && said.includes(kept.trade_ref.slice(2)) && !said.includes(keccak256(stringToHex("corn")).slice(2)), kept.trade_ref);
   } finally { m.stop(); }
+  // A member linked a BitCorn wallet, and the setting is gone since. The page says not to use that address, so nothing else on it may lead money there.
+  const left = await serveMember(net, webs.is, { pubkey: MEMBER, page: 8776, api: 8777, wallet: null });
+  try {
+    const gone: Address = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    await left.api.order("rows", { sql: `INSERT INTO member_base_wallet (member_pubkey, wallet_address, registered_at, is_active, kind, chain_id) VALUES ('${MEMBER}', '${gone.toLowerCase()}', ${Date.now()}, 1, 'bitcorn', ${CHAIN_ID}) RETURNING 1` });
+    const c = await browser.newContext({ viewport: { width: 390, height: 780 } });
+    await c.addInitScript((base) => { (window as any).__API_BASE__ = base; localStorage.setItem("bitcorn_setup_done", "1"); }, left.apiBase);
+    await c.route("**/api/subscription/status", (r) => r.fulfill({ headers: { "access-control-allow-origin": left.page }, json: { applicable: false, reason: "no_channel" } }));
+    const look = async (name: string) => {
+      const p = await c.newPage();
+      await p.goto(`${left.page}/stablecoin`);
+      await p.locator("[data-wallet-elsewhere]").waitFor();
+      await p.waitForTimeout(1500); // whatever is offered is there by then
+      await p.screenshot({ path: path.join(ROOT, `.run/off-${name}.png`), fullPage: true });
+      const [said, buttons] = [(await p.locator(".stablecoin-page").innerText()).replaceAll(/\s+/g, " "), (await p.locator(".stablecoin-page button").allInnerTexts()).join(" | ")];
+      await p.close();
+      return { said, offers: /\b(Send|Add USDC|Get paid|Pay again)\b/.test(buttons) || /steps to/.test(said), buttons };
+    };
+    await net.fork.giveUsdc(gone, 20_000_000n);
+    await left.sync();
+    const full = await look("with-money");
+    await net.fork.giveUsdc(gone, 0n);
+    await left.sync();
+    const empty = await look("empty");
+    await left.api.order("rows", { sql: "UPDATE member_base_wallet SET is_active = 0 RETURNING 1" });
+    const none = await look("unlinked");
+    show("turned off since, with a BitCorn wallet linked: the balance and the list stay, and nothing offers its address or a next step, also once it is empty", full.said.includes("20.00") && !full.offers && !empty.offers && [full, empty].every((x) => /payments/i.test(x.said)), `${full.buttons} // ${empty.buttons} // ${empty.said.slice(0, 700)}`);
+    show("and unlinked: no steps either, and still a way to link another one", !none.offers && none.buttons.includes("Link MetaMask"), none.buttons);
+  } finally { left.stop(); }
 } catch (err) {
   show("ran to the end", false, String(err).split("\n").slice(0, 6).join(" "));
   for (const c of browser.contexts()) for (const p of c.pages()) console.log(`     ${p.url()} => ${(await p.locator("body").innerText().catch(() => "")).slice(0, 900).replaceAll("\n", " | ")}`);

@@ -6,7 +6,7 @@ export type FailureCode =
   | ServerCode
   // Passkeys and recovery
   | "no_passkeys_here" | "passkey_cancelled" | "passkey_not_opened" | "passkey_no_check" | "passkey_same_device" | "passkey_wrong_type" | "passkey_unknown"
-  | "wallet_unfinished" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
+  | "wallet_unfinished" | "wallet_not_shown" | "wrong_wallet" | "recovery_missing" | "wrong_word" | "words_typo" | "words_unknown"
   // Money
   | "not_an_address" | "address_typo" | "cannot_receive" | "not_an_amount" | "too_little_usdc" | "router_paused" | "over_payment_cap" | "over_daily_cap"
   | "fee_changed" | "fee_unknown" | "reverted" | "never_ran" | "unsure" | "already_sent" | "withdrawn" | "not_noted" | "no_reference" | "reference_used"

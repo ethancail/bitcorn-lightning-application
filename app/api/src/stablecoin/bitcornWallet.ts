@@ -150,13 +150,18 @@ export function linkedSince(body: Pick<WalletRegisterRequest, "kind" | "replaces
     return now && now !== walletAddress && now !== told ? now : null;
 }
 
-/** What GET /wallet adds when this node offers the BitCorn wallet. Nothing at all when it doesn't. */
+/** What GET /wallet adds when this node offers the BitCorn wallet. When it doesn't: nothing at all, but for a member who still has one from before. */
 export function walletStatusExtras(member: string): Pick<WalletStatusResponse, "bitcorn_wallet_url" | "wallet_kind" | "test_network"> {
     const url = bitcornWalletUrl();
-    if (!url) return {};
+    // Off, but a BitCorn wallet is still the last one this member linked: there can be money in it that this page can't open any more, and it says where to go.
+    if (!url) return leftWallet(member) ? { wallet_kind: "bitcorn" } : {};
     const row = linkedWallet() && db.prepare("SELECT kind FROM member_base_wallet WHERE member_pubkey = ?").get(member) as { kind: WalletKind };
     return { bitcorn_wallet_url: url, wallet_kind: row ? row.kind : null, test_network: ENV.baseChainId !== BASE_MAINNET };
 }
+
+/** Linked or since unlinked, on this node's network. Another wallet linked after it takes its row, and then nobody knows here any more. */
+const leftWallet = (member: string): boolean =>
+    db.prepare("SELECT 1 FROM member_base_wallet WHERE member_pubkey = ? AND kind = 'bitcorn' AND chain_id = ?").get(member, ENV.baseChainId) !== undefined;
 
 function linkedWallet(): string | null {
     const member = localPubkey();

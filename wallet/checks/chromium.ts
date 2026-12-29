@@ -7,8 +7,9 @@ import { chromium, type CDPSession, type Page } from "playwright-core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Address } from "viem";
-import { USDC, usdcAbi } from "../src/config.ts";
+import type { Address, Hex } from "viem";
+import { english, generateMnemonic } from "viem/accounts";
+import { MAINNET_ON, storeName, USDC, usdcAbi } from "../src/config.ts";
 import { PORTS, serveAll, WALLET_HOST } from "../local/serve.ts";
 
 const exe = process.argv[2] ?? `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`;
@@ -42,7 +43,7 @@ const watch = (p: Page) => {
   p.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) problems.push(m.text()); });
   p.on("pageerror", (e) => problems.push(String(e)));
 };
-async function key(cdp: CDPSession, transport: "internal" | "usb"): Promise<string> {
+async function key(cdp: CDPSession, transport: "internal" | "usb" | "hybrid"): Promise<string> {
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: { protocol: "ctap2", transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
@@ -54,13 +55,15 @@ async function simulator(p: Page) {
   return { cdp, id: await key(cdp, "internal") };
 }
 /** As a browser does it when it is told to: all that this page's site keeps here. */
-const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
+const clearData = (p: Page) => p.evaluate((disk) => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase(disk); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); }, storeName("bitcorn-wallet"));
 const logged = (p: Page, text: string) => p.locator("#log", { hasText: text }).waitFor();
 const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
 const problem = async (p: Page, text: string) => { const e = p.locator(".problem", { hasText: text }); await e.waitFor(); return e.innerText(); };
 const open = async (p: Page, url: string) => { await p.goto(url); await p.locator("body[data-ready='1']").waitFor(); };
 const address = async (p: Page) => (await p.locator("#wallet").innerText()).slice(0, 42) as Address;
 const holds = (a: Address) => app.fork.client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
+/** A button that closes its own window: it can be gone before the click has come back. */
+const closes = (p: Page, css: string) => Promise.all([p.waitForEvent("close"), p.click(css).catch((err) => { if (!p.isClosed()) throw err; })]);
 async function shot(p: Page, name: string) {
   if (quick) return;
   for (const colorScheme of ["light", "dark"] as const) { await p.emulateMedia({ colorScheme }); await p.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png`, fullPage: true }); }
@@ -72,16 +75,34 @@ async function reopen(page: Page, id: string, passkeys: any[]) {
   for (const credential of passkeys) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
   return { w, ...s };
 }
-async function createWithWords(w: Page): Promise<string> {
+/** `lazy`: as somebody who would rather copy than write. */
+async function createWithWords(w: Page, lazy?: () => Promise<void>): Promise<string> {
   await shot(w, "01-create");
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
   await shot(w, "03-words");
-  await w.click("#words-done");
-  for (const id of ["word-a", "word-b"]) {
-    const n = Number(/(\d+)/.exec(await w.locator(`label[for=${id}]`).innerText())![1]);
-    await w.fill(`#${id}`, words[n - 1]);
-  }
+  if (lazy) {
+    await w.evaluate(() => navigator.clipboard.writeText("something else"));
+    await w.locator("#words").selectText();
+    await w.keyboard.press("Control+C");
+    await w.keyboard.press("Control+A");
+    await w.keyboard.press("Control+C");
+    await w.click("#words-done");
+    // The page may not read the clipboard, and what is pasted says what was on it.
+    await w.evaluate(() => { document.body.dataset.pasted = ""; addEventListener("paste", (e) => { document.body.dataset.pasted += `${e.clipboardData!.getData("text")}|`; }, true); });
+    await w.focus("#recovery-words");
+    await w.keyboard.press("Control+V");
+    await w.evaluate((x) => navigator.clipboard.writeText(x), words.join(" "));
+    await w.keyboard.press("Control+V");
+    const tried = await w.evaluate(() => document.body.dataset.pasted);
+    const pasted = await w.locator("#recovery-words").inputValue();
+    await shot(w, "04-no-pasting");
+    await w.locator("#recovery-words").pressSequentially(words.slice(0, 2).join(" "));
+    show("the 12 words can't be copied from the screen, nor pasted into their check; typed they go in", tried === `something else|${words.join(" ")}|` && pasted === "" && (await w.locator("#recovery-words").inputValue()) === words.slice(0, 2).join(" ") && await w.locator("#two-only").isVisible(), `${tried?.split("|")[0]}, ${pasted.length}`);
+    await w.evaluate(() => navigator.clipboard.writeText(""));
+    await lazy();
+  } else await w.click("#words-done");
+  await w.fill("#recovery-words", words.join(" "));
   await shot(w, "04-check-words");
   await w.click("#check");
   await shot(w, "05-passkey");
@@ -104,7 +125,8 @@ try {
   watch(w);
   const sim = await simulator(w);
   await title(w, "Create your BitCorn wallet");
-  const words = await createWithWords(w);
+  await context.grantPermissions(["clipboard-write"], { origin: WALLET });
+  const words = await createWithWords(w, () => context.clearPermissions());
   await title(w, "Last step: link your wallet");
   show("the window names the page that asked", (await w.locator("#asker").innerText()).endsWith(NODE));
   await shot(w, "07-link");
@@ -124,7 +146,7 @@ try {
   show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("$1.49 ") === false && figures.endsWith("$1.49") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
   await shot(w, "09-sent");
 
-  await w.evaluate(() => localStorage.removeItem("bitcorn-wallet"));
+  await w.evaluate((kept) => localStorage.removeItem(kept), storeName("bitcorn-wallet"));
   await page.click("#pay");
   await w.click("#find");
   await title(w, "Approve this payment");
@@ -184,7 +206,7 @@ try {
     await shot(second.w, "13-sponsor-down");
     show("the sponsor is down: plain words, nothing sent", down.includes("didn't answer") && down.includes("Nothing was sent.") && !/Error|HTTP/.test(down), down);
     sponsorSays = null;
-    await Promise.all([second.w.waitForEvent("close"), second.w.click("#leave")]);
+    await closes(second.w, "#leave");
     await logged(page, "FAILED sponsor_down");
 
     // Everything lost but the paper
@@ -208,12 +230,151 @@ try {
     await shot(third.w, "17-back-in");
     await third.w.click("#ready");
     await title(third.w, "Your wallet is ready"); // linked already, so that is all
+    show("whoever got back in by typing the 12 words has checked them", (await third.w.evaluate(() => localStorage.getItem("bitcorn-wallet-words")))?.includes(`"${me}":"right"`) === true);
     seller = await holds(SELLER);
     await page.click("#pay");
     await third.w.click("#approve");
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
     show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
-    await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
+    const { credentials: kept } = await third.cdp.send("WebAuthn.getCredentials", { authenticatorId: third.id });
+    await closes(third.w, "#close");
+
+    {
+      // The node says "opens on this device" to a wallet that opened, and to nothing less.
+      const answers = async () => (await page.locator("#log").innerText()).split("\n").filter((x) => x.startsWith("WALLET")).length;
+      const before = await answers();
+      const gone = await reopen(page, "#open", []);
+      await gone.w.click("#find", { timeout: 20_000 });
+      await gone.w.locator(".problem:not(:empty)").waitFor({ timeout: 70_000 });
+      show("its passkey is gone from this device: the node isn't told that the wallet opens here, and the way back in is on that screen", (await answers()) === before && await gone.w.locator("#recover").isVisible());
+      await closes(gone.w, "#cancel");
+
+      // The 12 words, checked on the wallet's own page. And a second wallet doesn't put the first one out of sight.
+      const again = await reopen(page, "#link", kept);
+      await again.w.click("#other");
+      await createWithWords(again.w);
+      await title(again.w, "Last step");
+      const { credentials: both } = await again.cdp.send("WebAuthn.getCredentials", { authenticatorId: again.id });
+      await again.w.close();
+      const alone = await context.newPage();
+      watch(alone);
+      const s = await simulator(alone);
+      for (const credential of both.filter((c) => kept.some((x) => x.credentialId === c.credentialId))) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
+      await alone.goto(WALLET);
+      const ofHere = async () => (await alone.locator(".address").first().getAttribute("aria-label")) as Address;
+      await alone.locator("#other").waitFor();
+      const newest = await ofHere();
+      await alone.click("#check-words");
+      await alone.fill("#recovery-words", words);
+      await alone.click("#words-check");
+      await title(alone, "These aren't this wallet's words");
+      const named = await ofHere();
+      await alone.click("#close");
+      await alone.click("#other");
+      await alone.click("#find");
+      if (await alone.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await alone.click("#it-was-me");
+      await alone.locator("#check-words").waitFor();
+      const first = await ofHere();
+      await alone.click("#check-words");
+      await alone.fill("#recovery-words", words);
+      await alone.click("#words-check");
+      await title(alone, "Your 12 words are right");
+      show("two wallets in one browser: the first one can be opened from the newer one's page; and its 12 words are right for it, and wrong for the other", newest !== me && first === me && named === me, `${newest}, then ${first}`);
+      await alone.close();
+
+      // Linked, with money in it, and our Base node doesn't show it for a while.
+      const seenBy = async (bytes: Hex) => app.fork.client.request({ method: "anvil_setCode" as never, params: [me, bytes] as never });
+      const bytes = (await app.fork.client.getCode({ address: me }))!;
+      await page.evaluate((address) => localStorage.setItem("node", JSON.stringify({ address, linked: true })), me);
+      await open(page, NODE);
+      await seenBy("0x");
+      const hidden = await reopen(page, "#pay", kept);
+      if (await hidden.w.locator("#find").waitFor({ timeout: 3000 }).then(() => true, () => false)) await hidden.w.click("#find");
+      const calm = await problem(hidden.w, "can't see your wallet");
+      await shot(hidden.w, "23-not-shown");
+      await seenBy(bytes);
+      await hidden.w.locator("#retry, #find").first().click();
+      if (await hidden.w.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await hidden.w.click("#it-was-me");
+      await title(hidden.w, "Approve this payment");
+      show("the linked wallet isn't on the network for a while: nobody is told to make a new one, and Try again goes on once it is", !/new one|finished/.test(calm), calm);
+      await closes(hidden.w, "#cancel");
+
+      // The same on the wallet's own page, which the window sends people to for their words: in this browser, and on a new phone, where nobody can know it.
+      await seenBy("0x");
+      const newPhone = await browser.newContext({ viewport: { width: 420, height: 800 } });
+      const told: string[] = [];
+      for (const where of [context, newPhone]) {
+        const own = await where.newPage();
+        watch(own);
+        const s = await simulator(own);
+        for (const credential of kept) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
+        await own.goto(WALLET);
+        /** Why it said no, by the code it logs. */
+        const no = async (css: string) => { const [line] = await Promise.all([own.waitForEvent("console", (m) => m.text().startsWith("[wallet] ")), own.click(css)]); return line.text().split(" ")[1]; };
+        const which = where === context ? "remembered" : "new";
+        told.push(await no("#find"));
+        await shot(own, `23-own-page-${which}-passkey`);
+        await own.click("#recover");
+        await own.click("#recover-words");
+        await own.fill("#recovery-words", generateMnemonic(english));
+        told.push(await no("#words-open"));
+        await own.fill("#recovery-words", words);
+        told.push(await no("#words-open"));
+        await shot(own, `23-own-page-${which}-words`);
+        if (where === newPhone) {
+          await seenBy(bytes);
+          await own.click("#words-open");
+          await title(own, "Set up this device");
+        }
+        await own.close();
+      }
+      await newPhone.close();
+      show("on the wallet's own page too: where this browser remembers the wallet, its own passkey and words aren't called wrong, and other words are; and on a new phone the same words go on once the network shows it",
+        told.join() === "wallet_not_shown,words_unknown,wallet_not_shown,wallet_unfinished,words_unknown,words_unknown", told.join(", "));
+
+      // A new phone or computer: this browser knows nothing, and the old phone, by its QR code, or a security key opens the wallet.
+      for (const transport of ["hybrid", "usb"] as const) {
+        const fresh = await browser.newContext({ viewport: { width: 420, height: 800 } });
+        const node = await fresh.newPage();
+        watch(node);
+        await open(node, NODE);
+        await node.evaluate((address) => localStorage.setItem("node", JSON.stringify({ address, linked: true })), me);
+        await open(node, NODE);
+        const [w] = await Promise.all([node.waitForEvent("popup"), node.click("#open")]);
+        watch(w);
+        const cdp = await fresh.newCDPSession(w);
+        await cdp.send("WebAuthn.enable");
+        const old = await key(cdp, transport);
+        await cdp.send("WebAuthn.addCredential", { authenticatorId: old, credential: kept[0] });
+        const at = (id: string, enabled: boolean) => cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: id, enabled });
+        await w.click("#find");
+        await title(w, "Opened with your other device or key");
+        await shot(w, `24-opened-by-${transport}`);
+        const heard = await node.locator("#log").innerText();
+        if (transport === "usb") {
+          await closes(w, "#close");
+          await logged(node, "CANCELLED");
+          show("a security key opened it: that is said as the way in it is, and the node isn't told that it opens on this device", heard === "" && !(await node.locator("#log").innerText()).includes("WALLET"), heard);
+        } else {
+          await w.click("#set-up-here");
+          await title(w, "Set up this device");
+          const own = await key(cdp, "internal");
+          await at(old, false);
+          await w.click("#make-passkey");
+          await w.click("#try-passkey");
+          await title(w, "Now approve it");
+          await at(own, false);
+          await at(old, true);
+          await w.click("#approve");
+          await title(w, "You're back in");
+          await w.click("#ready");
+          await title(w, "Your wallet is ready");
+          await logged(node, `WALLET ${me}`);
+          show("the old phone opened it for a new one: the node isn't told that it opens here, until this device is set up and has unlocked it", heard === "", heard);
+        }
+        await fresh.close();
+      }
+    }
 
     // A page on a public address
     const stranger = await context.newPage();
@@ -317,12 +478,12 @@ try {
     await bareTab.waitForTimeout(2500);
     show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Set up your face, fingerprint or PIN");
 
-    // Mainnet, with the switch off
-    await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));
+    // The other network: the main one with the switch off, the test one with it on
+    await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: MAINNET_ON ? "0x14a34" : "0x2105" } }));
     await bareTab.goto(WALLET);
     const mainnet = await problem(bareTab, "wrong network");
     await bareTab.click("#retry");
-    show("on chain 8453 the window won't open, however often it is asked", (await problem(bareTab, "wrong network")) === mainnet && (await bareTab.locator("main button").count()) === 1, mainnet);
+    show("on the other network's chain the window won't open, however often it is asked", (await problem(bareTab, "wrong network")) === mainnet && (await bareTab.locator("main button").count()) === 1, mainnet);
     await bare.close();
 
     show("same tab with no page to vouch for it: just the member's own wallet screen", (await tab.locator("#asker").innerText()) === "");

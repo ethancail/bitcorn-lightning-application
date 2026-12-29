@@ -6,15 +6,16 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { buildWindow } from "../build.ts";
 import { OFAC_URL } from "../server/sanctions-list.ts";
+import { NETWORK } from "../src/config.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 // The runtime that comes with wrangler, at wrangler's own version.
 const require = createRequire(createRequire(import.meta.url).resolve("wrangler/package.json"));
 const { Miniflare, Response: Reply } = require("miniflare") as { Miniflare: any; Response: typeof Response };
 
-/** Stands in for the real sponsor address: right shape, with a key we can look for in answers and logs. */
+/** Stands in for the real sponsor address: right shape, for the network of this build, with a key we can look for in answers and logs. */
 export const SPONSOR_KEY = "sk-test-0123456789abcdef";
-export const SPONSOR_URL = `https://sponsor.test/rpc/v1/base-sepolia/${SPONSOR_KEY}`;
+export const SPONSOR_URL = `https://sponsor.test/rpc/v1/${NETWORK.sponsorName}/${SPONSOR_KEY}`;
 
 export type Rpc = (method: string, params: any[]) => Promise<unknown>;
 /** Throw one of these to answer with a JSON-RPC error; throw anything else to not answer at all. */

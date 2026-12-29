@@ -1,5 +1,5 @@
 // The whole thing on this machine: the wallet window over HTTPS, a stand-in node page over
-// plain HTTP, and a local copy of the test network with a mock sponsor. All on 127.0.0.1.
+// plain HTTP, and a local copy of this build's network with a mock sponsor. All on 127.0.0.1.
 //   node local/serve.ts
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
