@@ -192,7 +192,7 @@ export function capWarning(baseUnitUsd: number, frequency: string, multiplier: n
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
  * hit. Returns the new count. A pause that already names what to fix (the address,
- * the key) keeps its reason. While a limit is rejected the pause keeps that
+ * the key, a new wallet) keeps its reason. While a limit is rejected the pause keeps that
  * reason: it is what the operator must fix, and the scheduler goes on looking
  * up a held buy under it.
  */
@@ -205,7 +205,7 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
      SET consecutive_failures = consecutive_failures + 1,
          paused_reason = CASE
            WHEN consecutive_failures + 1 < ? THEN paused_reason
-           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid') THEN paused_reason
+           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid', 'wallet_changed') THEN paused_reason
            ELSE ?
          END,
          enabled = CASE

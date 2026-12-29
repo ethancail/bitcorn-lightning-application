@@ -707,6 +707,14 @@ describe("B · the withdraw poll", () => {
       for (const id of runIds) expect(run(id)).toMatchObject({ status: "withdraw_confirmed", withdraw_txid: null });
     });
 
+    it("B30b the third failure while paused for a new wallet -> the pause still names the wallet, not the count", async () => {
+      seed({ enabled: 0, paused_reason: "wallet_changed", consecutive_failures: 2 });
+      placedSweep("cb-tx-9");
+      stubs.pollWithdraw.mockResolvedValue({ ok: true, withdraw: { transaction_id: "cb-tx-9", status: "failed" } });
+      await sched.runTick(db);
+      expect(cfg()).toMatchObject({ paused_reason: "wallet_changed", consecutive_failures: 3 });
+    });
+
     for (const status of ["failed", "cancelled"]) {
       it(`B${status === "failed" ? 30 : 31} ${status} -> sweep failed (error_code ${status}); runs failed_withdraw; counter +1; SWEEP_FAILED with the sweep's btc_amount`, async () => {
         seed({ consecutive_failures: 1 });
