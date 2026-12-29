@@ -45,8 +45,8 @@ jobs:
     name: API — typecheck + tests (hard gate)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Install
@@ -207,8 +207,8 @@ jobs:
     name: Web — production build (hard gate)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Install
@@ -225,8 +225,8 @@ jobs:
     name: Web — typecheck (hard gate, error ceiling)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Install
@@ -322,8 +322,8 @@ jobs:
     name: Worker — typecheck + tests (hard gate)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Install
@@ -602,12 +602,12 @@ jobs:
     # listed rather than trusting this comment:
     #   gh api repos/ethancail/bitcorn-lightning-application/rulesets/20756755
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Rule 6 compares each package.json with the PR's base branch, read
           # as origin/<base>, so the checkout needs that ref.
           fetch-depth: 0
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Fixture tests (the check and lock:refresh's pure parts)
@@ -621,7 +621,7 @@ jobs:
     name: Version triplet agrees
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: umbrel-app.yml version == every published image tag in compose
         # Drift here means umbreld offers version X while compose pins the old
         # tags, so a farmer "updates" to a new version number running the
@@ -777,7 +777,7 @@ jobs:
       # below is what would CATCH it if this line were ever removed.
       LC_ALL: C
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Detector canary, then whole-tree scan
         run: |
           # ── SUBJECT: HEAD, NOT THE WORKING TREE ─────────────────────────
@@ -941,12 +941,12 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # The checker diffs from merge-base(base, head) and compares the frozen file at the base, so
           # it needs history and both SHAs, not the default depth-1 merge commit.
           fetch-depth: 0
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Fixture PR diffs (the checker's own controls)
@@ -1003,7 +1003,7 @@ jobs:
       github.base_ref == 'main' &&
       !contains(github.event.pull_request.labels.*.name, 'allow-same-tag-republish')
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Needed for `git show BASE:file` — a shallow clone doesn't have the
           # base commit's blobs.
@@ -1129,8 +1129,8 @@ jobs:
     # is a good resting state, which is why advisory was always meant to be
     # temporary.
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
       - name: Install
