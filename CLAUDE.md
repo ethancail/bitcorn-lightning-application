@@ -177,9 +177,10 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 
 - `TREASURY_PUBKEY` — hard-coded in `docker-compose.yml` as `02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca`. Identifies the treasury node so all member installs get correct role detection automatically.
 - `LND_GRPC_HOST` — default `10.21.21.9:10009` (LND's TLS cert covers this IP, not the Docker name)
-- `REBALANCE_SCHEDULER_ENABLED` — default `false` (treasury-side Loop Out scheduler — edge-case + external-inbound maintenance only; off in steady state)
 - `RATE_LIMIT_MAX_SINGLE_PAYMENT` — default `50000000` sats
 - `COINBASE_APP_ID` + `COINBASE_WORKER_URL` — required for Fund Node button (503 if either unset)
+
+The payment limits are fixed in the code: the four `RATE_LIMIT_*` values and the two daily limits, `MEMBER_MAX_DAILY_WITHDRAWAL_SAT` and `MEMBER_MAX_DAILY_REFILL_SAT`. They have variable names, but the shipped `docker-compose.yml` passes none of them to the API, so a `.env` on a node changes nothing. Deliberate: a typing mistake on a node can't loosen a limit. Only a release changes them.
 
 ## Files to Share When Getting External AI Assistance
 
@@ -190,7 +191,7 @@ Docs describe *what* exists; source code shows *how* it works. When using Claude
 | Channel ROI / peer scoring | `src/api/treasury-channel-metrics.ts`, `src/api/treasury-liquidity-health.ts`, `src/api/treasury.ts` |
 | Capital guardrails | `src/utils/capital-guardrails.ts`, migration `013_treasury_capital_policy.sql` |
 | Member Liquidity Advisor (steady-state rebalancing) | `src/memberAdvisor/*`, migrations `027`, `028`, `032` |
-| Loop Out (treasury, edge-case maintenance) | `src/lightning/loop.ts`, `src/lightning/rebalance-loop.ts`, `src/lightning/rebalance-scheduler.ts`, migrations `014`, `015` |
+| Loop Out (treasury, edge-case maintenance) | `src/lightning/loop.ts`, `src/lightning/rebalance-loop.ts`, migrations `014`, `015` |
 | Expansion engine | `src/api/treasury-expansion.ts`, `src/utils/capital-guardrails.ts` |
 | Metrics / net yield | `src/api/treasury.ts`, migrations `007`–`009`, `014` |
 | All routes | `src/index.ts` |

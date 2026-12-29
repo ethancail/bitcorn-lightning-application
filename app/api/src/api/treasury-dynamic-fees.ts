@@ -1,4 +1,3 @@
-import { db } from "../db";
 import { getLiquidityHealth, HealthClassification } from "./treasury-liquidity-health";
 import { getTreasuryFeePolicy } from "./treasury-fee-policy";
 
@@ -67,30 +66,4 @@ export function computeDynamicFeeAdjustments(): ChannelFeeAdjustment[] {
         adjustment_factor: multiplier,
       };
     });
-}
-
-/**
- * Writes applied fee adjustments to the audit log.
- */
-export function logChannelFeeAdjustments(adjustments: ChannelFeeAdjustment[]): void {
-  const now = Date.now();
-  const stmt = db.prepare(`
-    INSERT INTO treasury_channel_fee_log
-    (channel_id, peer_pubkey, health_classification, imbalance_ratio,
-     base_fee_rate_ppm, target_fee_rate_ppm, adjustment_factor, applied_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (const adj of adjustments) {
-    stmt.run(
-      adj.channel_id,
-      adj.peer_pubkey,
-      adj.health_classification,
-      adj.imbalance_ratio,
-      adj.base_fee_rate_ppm,
-      adj.target_fee_rate_ppm,
-      adj.adjustment_factor,
-      now
-    );
-  }
 }

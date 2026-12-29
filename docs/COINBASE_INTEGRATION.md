@@ -30,7 +30,7 @@ Every call makes a new address, failed ones included. Do not switch it to LND's 
 ### Buying USDC or ETH on Base
 
 ```
-Buy panel on the Stablecoin page (browser)
+Add USDC on the Stablecoin page (browser)
   → POST /api/stablecoin/onramp-session { asset } (API container)
     → reads the linked wallet from member_base_wallet
     → POST /base/onramp-session { address, asset } (Worker, full scope)
@@ -90,7 +90,7 @@ Each limit outlasts the one inside it: Worker → Coinbase 10 s; node → treasu
 | GET | `/base/contract-info` | Stablecoin rail — public: SettlementRouter address + live state |
 | POST | `/base/contract-state` | Stablecoin rail — **full-scope**: allowlisted ABI read wrapper |
 | GET | `/base/balance` | Stablecoin rail — **full-scope**: convenience ERC-20 `balanceOf` |
-| POST | `/base/events` | Stablecoin rail — **full-scope**: allowlisted `eth_getLogs` wrapper |
+| POST | `/base/events` | Stablecoin rail — **full-scope**: allowlisted `eth_getLogs` wrapper. Each log has `block_timestamp`, when its block was made in Unix seconds, from the same answer (its `blockTimestamp`), so it costs no request; `null` when the provider leaves that out |
 
 ### Secrets (stored in Cloudflare, never in git)
 
@@ -189,7 +189,7 @@ The next read then fetches live. A second key, `commodity_prices_fallback`, keep
 Every buy button takes two clicks, in `app/web/src/onramp/`. The first asks the node for a session. The second is a real link the member clicks, because a `window.open` after a wait is outside the click, and a browser may block it silently. In between, the page shows the address Coinbase will deliver to.
 
 - `BuyBitcoin.tsx`: "Fund Node" and "Buy Bitcoin" on both dashboards, the sidebar, Top Up and the Membership panel.
-- `stablecoin/components/BuyOnBase.tsx`: USDC and ETH on the Stablecoin page. It is keyed on the linked wallet, so replacing the wallet drops a page made for the old one. A send refused for too little USDC, or no ETH, links to it.
+- `stablecoin/components/BuyOnBase.tsx`: "Add USDC" on the Stablecoin page, whose button is the first click. It is keyed on the linked wallet, so replacing the wallet drops a page made for the old one. A send refused for too little USDC links to it. The page sells no ETH (R-106: members pay in USDC only), though the route still accepts it.
 - `onrampSession.ts` holds what they share: one request at a time, the 45 s limit, and expiry 4.5 minutes after the request, checked against the clock on the second click and on return to the page.
 - `onrampError.ts` words a failure. It shows the node's `detail`, says "couldn't reach your node" only when the node didn't answer, and never shows a code.
 

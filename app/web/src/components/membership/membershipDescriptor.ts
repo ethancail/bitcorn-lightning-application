@@ -36,7 +36,8 @@ export const MEMBERSHIP_COPY = {
     settingUp: "Setting up",
     unavailable: "State unavailable",
     couldntLoad: "Couldn't load",
-    unreachable: "Treasury unreachable",
+    unreachable: "BitCorn unreachable",
+    checking: "Checking payments",
   },
 
   // ── Always visible ─────────────────────────────────────────────────────
@@ -66,6 +67,10 @@ export const MEMBERSHIP_COPY = {
 
   renewButton: "Renew from your node",
   payButton: "Pay from your node",
+  /** While a payment waits (PendingNotice). The button's words are the pay
+   *  modal's own for a repeat. NOT RULED. */
+  repeatButton: "Send another payment",
+  repeatLine: "Only if the last one doesn't arrive. If both do, both count.",
   /** R3, under the button. Hidden while payments are blocked: it describes a
    *  payment the node won't make (NOT RULED: the G3 rule, applied here). */
   uses: (amount: string) => `Uses ${amount} of your node's bitcoin, plus a small network fee.`,
@@ -147,14 +152,15 @@ export const MEMBERSHIP_COPY = {
 
   // "About automatic renewal": the auto-pay card's sentences, as they were.
   aboutLapsedNow: (amount: string) =>
-    `Your subscription has lapsed and hosted services are paused, so your node will pay ${amount} from its Bitcoin balance to renew it.`,
+    `Your membership has lapsed and hosted services are paused, so your node will pay ${amount} from its Bitcoin balance to renew it.`,
   aboutIfLapses: (amount: string, pauseDate: string | null) =>
-    `If your subscription lapses, your node pays ${amount} from its Bitcoin balance to renew it. That happens after hosted services pause${pauseDate ? ` on ${pauseDate}` : ""}, so turning this on doesn't prevent the pause.`,
+    `If your membership lapses, your node pays ${amount} from its Bitcoin balance to renew it. That happens after hosted services pause${pauseDate ? ` on ${pauseDate}` : ""}, so turning this on doesn't prevent the pause.`,
   aboutRequires: "Requires sufficient on-chain BTC and your node to be online.",
   aboutNeverMore:
     "It never pays more than the price you last accepted, and it won't pay again while an earlier payment hasn't been credited.",
+  aboutRetries: "If a try fails, your node tries again every hour, then once a day, and as soon as its wallet has enough.",
   aboutOptOut: "You can opt out at any time.",
-  aboutOffLine: "When on, your node renews from its Bitcoin balance once your subscription has lapsed.",
+  aboutOffLine: "When on, your node renews from its Bitcoin balance once your membership has lapsed.",
   enabledAgo: (ago: string) => `Enabled ${ago}`,
   historyShow: "View auto-pay history →",
   historyHide: "Hide auto-pay history",
@@ -164,20 +170,20 @@ export const MEMBERSHIP_COPY = {
 
   // ── Not applicable ─────────────────────────────────────────────────────
   externalPeer:
-    "This node is configured as a routing peer. Subscription doesn't apply to this node. If you believe this is incorrect, contact BitCorn.",
+    "This node is configured as a routing peer. Membership doesn't apply to this node. If you believe this is incorrect, contact BitCorn.",
   unclassified:
-    "Your node's role is pending classification. Subscription doesn't activate until your connection is classified as farmer or merchant. Contact BitCorn if this lasts more than a few minutes.",
+    "Your node's role is pending classification. Membership doesn't activate until your connection is classified as farmer or merchant. Contact BitCorn if this lasts more than a few minutes.",
   /** NOT RULED: the price row's sentence. */
   priceIs: (amount: string) => `Membership costs ${amount} a month.`,
   priceUnknown: "The membership price isn't available yet.",
-  settingUpHeadline: "Setting up your subscription",
+  settingUpHeadline: "Setting up your membership",
   settingUpBody:
     "The sync loop is allocating your deposit address. This usually takes ~15 seconds. Your address, QR code, and renewal options will appear here automatically when setup completes.",
   stuck: "Taking longer than expected.",
   refreshNow: "Refresh now",
   connectionAge: (sec: number) => `connection detected ${sec}s ago`,
   missing:
-    "Your subscription state couldn't be loaded — this is unexpected. The subscription row should exist but isn't responding. This is usually a temporary sync issue that resolves within a minute, but may indicate something the system needs help with.",
+    "Your membership state couldn't be loaded — this is unexpected. The membership row should exist but isn't responding. This is usually a temporary sync issue that resolves within a minute, but may indicate something the system needs help with.",
   checkingEvery: (duration: string) => `Checking again automatically every 15 seconds — in this state for ${duration}.`,
   inStateFor: (duration: string) => `In this state for ${duration}.`,
   memberIdLabel: "YOUR MEMBER PUBKEY",
@@ -188,11 +194,34 @@ export const MEMBERSHIP_COPY = {
   missingFooter:
     "If this persists for more than a few minutes, contact BitCorn with the pubkey above. The auto-retry will keep running in the background until the state loads.",
   noChannel:
-    "You don't have a connection to BitCorn yet. Connect from your dashboard to enroll in the subscription system. If you believe you should have a connection, contact BitCorn.",
+    "You don't have a connection to BitCorn yet. Connect from your dashboard to enroll in the membership system. If you believe you should have a connection, contact BitCorn.",
   connect: "Connect to BitCorn",
 
   // ── Errors ─────────────────────────────────────────────────────────────
-  infraError: "Couldn't load subscription state — infrastructure not ready.",
-  networkError: "Couldn't load subscription state.",
-  unreachable: "Couldn't reach the treasury. Retrying automatically — service should recover when the connection is restored.",
+  infraError: "Couldn't load membership state — infrastructure not ready.",
+  networkError: "Couldn't load membership state.",
+  /** The treasury's hourly limit on new members (api signUpLimit.ts). */
+  signUpsFull:
+    "BitCorn is taking on a lot of new members right now. Your node asks again every 10 minutes, and your membership appears here once it's in. If it still isn't tomorrow, contact BitCorn.",
+  unreachable: "Your node can't reach BitCorn right now. It keeps trying.",
+  /** BitCorn answered that it is still looking for payments (api firstLook.ts). */
+  checkingPayments: "BitCorn is checking for payments. This can take a few minutes. Don't pay until it's done.",
+
+  // ── BitCorn gives no answer: what this node knows itself ───────────────
+  offlinePaidUp: (checked: string, through: string) =>
+    `When it last checked, on ${checked}, you were paid through ${through}, so there's nothing to pay now.`,
+  offlineSent: (amount: string, ago: string) =>
+    `Your node sent ${amount} ${ago}, so don't pay again. The payment counts once it's confirmed and BitCorn is back.`,
+  offlineMaySent: (amount: string, ago: string) =>
+    `Your node may have sent ${amount} ${ago}, so don't pay again. If it did, the payment counts once it's confirmed and BitCorn is back.`,
+  /** Sent outside this app, so the amount isn't known here. */
+  offlineAPayment: "a payment to your membership address",
+  offlineDontRepeat: "If you've already paid, don't pay again. Your payment counts once it's confirmed and BitCorn is back.",
+  offlineRenew: (through: string) =>
+    `You were paid through ${through}. If you haven't paid since, you can still renew from another wallet.`,
+  offlineShow: "I haven't paid since. Show the address",
+  offlinePrice: (checked: string) =>
+    `That was the price on ${checked}, when your node last checked with BitCorn. It checked this address too.`,
+  offlineAsk: (checked: string) =>
+    `Your node can't say right now what to pay. It last checked with BitCorn on ${checked}. If you haven't paid, wait until BitCorn is back, or ask BitCorn.`,
 } as const;

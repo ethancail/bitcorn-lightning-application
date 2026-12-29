@@ -135,13 +135,14 @@ describe("KA · session and balances", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+const on = () => true;
 describe("KB · buy, idempotent by client order id", () => {
   const ADD = "POST /0/private/AddOrder";
 
   it("KB1 an order already carrying the id is returned, and NO AddOrder is sent", async () => {
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: { [TXID]: ORDER }, count: 1 });
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toEqual({ ok: true, orderId: TXID });
     expect(paths()).not.toContain(ADD);
   });
 
@@ -149,15 +150,15 @@ describe("KB · buy, idempotent by client order id", () => {
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: {}, count: 0 });
     routes[ADD] = () => ok0({ descr: { order: "buy 25.00 XBTUSD @ market" }, txid: [TXID] });
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toEqual({ ok: true, orderId: TXID });
     const add = calls.find((c) => `${c.method} ${c.path}` === ADD)!;
     expect(new URLSearchParams(add.body).get("cl_ord_id")).toBe("bcab-tx5kq0");
     expect(paths()).toEqual(["POST /0/private/OpenOrders", "POST /0/private/ClosedOrders", ADD]);
   });
 
   it("KB3 USDC and a missing client order id are refused before any call (E9; not_sent)", async () => {
-    expect(await kraken.buy(session(), 25, "USDC", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "not_sent", detail: expect.stringContaining("kraken_usd_only") });
-    expect(await kraken.buy(session(), 25, "USD")).toMatchObject({ ok: false, delivery: "not_sent", detail: "kraken_client_order_id_required" });
+    expect(await kraken.buy(session(), 25, "USDC", "bcab-tx5kq0", on)).toMatchObject({ ok: false, delivery: "not_sent", detail: expect.stringContaining("kraken_usd_only") });
+    expect(await kraken.buy(session(), 25, "USD", undefined, on)).toMatchObject({ ok: false, delivery: "not_sent", detail: "kraken_client_order_id_required" });
     expect(calls).toHaveLength(0);
   });
 
@@ -165,13 +166,13 @@ describe("KB · buy, idempotent by client order id", () => {
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = [() => ok0({ closed: {}, count: 0 }), () => ok0({ closed: { [TXID]: ORDER }, count: 1 })];
     routes[ADD] = hang;
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toEqual({ ok: true, orderId: TXID });
     expect(paths().filter((p) => p === ADD)).toHaveLength(1);
 
     calls = [];
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: {}, count: 0 });
     routes[ADD] = () => err0("EService:Unavailable");
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "unknown", errorClass: "rate_limit" });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toMatchObject({ ok: false, delivery: "unknown", errorClass: "rate_limit" });
     expect(paths().filter((p) => p === ADD)).toHaveLength(1);
   });
 
@@ -179,29 +180,46 @@ describe("KB · buy, idempotent by client order id", () => {
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: {}, count: 0 });
     routes[ADD] = () => err0("EOrder:Insufficient funds");
-    const r = await kraken.buy(session(), 25, "USD", "bcab-tx5kq0");
+    const r = await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on);
     expect(r).toEqual({ ok: false, errorClass: "other", httpStatus: 200, detail: "EOrder:Insufficient funds" });
     expect(paths()).toEqual(["POST /0/private/OpenOrders", "POST /0/private/ClosedOrders", ADD]);
     routes[ADD] = () => err0("EOrder:Cost minimum not met");
-    expect(await kraken.buy(session(), 0.4, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, belowMinimum: true });
+    expect(await kraken.buy(session(), 0.4, "USD", "bcab-tx5kq0", on)).toMatchObject({ ok: false, belowMinimum: true });
   });
 
   it("KB7 an AddOrder answered 2xx but unreadable (bad_response) is NOT a refusal: looked up — found → success; not found → delivery unknown; never placed twice", async () => {
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = [() => ok0({ closed: {}, count: 0 }), () => ok0({ closed: { [TXID]: ORDER }, count: 1 })];
     routes[ADD] = () => ok0({ descr: { order: "buy 25.00 XBTUSD @ market" } }); // no txid
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toEqual({ ok: true, orderId: TXID });
     expect(paths().filter((p) => p === ADD)).toHaveLength(1);
 
     calls = [];
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: {}, count: 0 });
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toMatchObject({ ok: false, delivery: "unknown" });
     expect(paths().filter((p) => p === ADD)).toHaveLength(1);
+  });
+
+  it("KB8 paused while Kraken is asked, or while another call to it is in front: no AddOrder is sent", async () => {
+    let paused = false;
+    routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
+    routes["POST /0/private/ClosedOrders"] = () => { paused = true; return ok0({ closed: {}, count: 0 }); };
+    routes[ADD] = () => ok0({ descr: { order: "buy" }, txid: [TXID] });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", () => !paused)).toMatchObject({ ok: false, delivery: "not_sent", calledOff: true });
+
+    paused = false;
+    const s = session();
+    // A page's own question gets in line before the order.
+    routes["POST /0/private/ClosedOrders"] = () => { void kraken.getBalances(s); return ok0({ closed: {}, count: 0 }); };
+    routes["POST /0/private/BalanceEx"] = () => { paused = true; return ok0({}); };
+    expect(await kraken.buy(s, 25, "USD", "bcab-tx5kq0", () => !paused)).toMatchObject({ ok: false, calledOff: true });
+    expect(paths()).toContain("POST /0/private/BalanceEx");
+    expect(paths()).not.toContain(ADD);
   });
 
   it("KB6 the pre-placement lookup failing sends nothing (not_sent)", async () => {
     routes["POST /0/private/OpenOrders"] = () => err0("EAPI:Rate limit exceeded");
-    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0")).toMatchObject({ ok: false, delivery: "not_sent", errorClass: "rate_limit" });
+    expect(await kraken.buy(session(), 25, "USD", "bcab-tx5kq0", on)).toMatchObject({ ok: false, delivery: "not_sent", errorClass: "rate_limit" });
     expect(paths()).not.toContain(ADD);
   });
 });
@@ -299,12 +317,12 @@ describe("KD · withdrawal", () => {
     expect(calls[1].search).toBe("?cursor=C2");
     routes[LIST] = () => json({ withdrawals: [w("FTc-3", "failed")] });
     expect(await kraken.getWithdrawal(session(), "FTc-3")).toMatchObject({ ok: true, withdrawal: { state: "failed" } });
-    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
+    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null, notFound: true } });
   });
 
   it("KD7 getWithdrawal: the live empty listing {} (E10) → pending; a malformed listing → failure, NEVER pending", async () => {
     routes[LIST] = () => json({});
-    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
+    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null, notFound: true } });
     routes[LIST] = () => json({ next_cursor: "C" });
     const r = await kraken.getWithdrawal(session(), "FTzz-9");
     expect(r).toMatchObject({ ok: false });
@@ -371,6 +389,21 @@ describe("KE · minimums and policy", () => {
     expect(await kraken.withdrawalMinimumBtc(session())).toEqual({ ok: true, minimumBtc: 0.0001 });
   });
 
+  // catches: withdrawals that never start, or a pause for "no method", because the method is on a later page
+  it("KE1c every page of the method list is read, an empty one too; a list that never ends is a failure, not \"no method\"", async () => {
+    const other = { method_id: OTHER_METHOD, minimum_amount: "0.5", fees: {} };
+    routes["GET /funding/v1/methods/withdraw"] = (c) => json(
+      c.search.includes("cursor=P3") ? { methods: [{ method_id: METHOD_ID, minimum_amount: "0.000218", fees: {} }] }
+      : c.search.includes("cursor=P2") ? { methods: [other], next_cursor: "P3" }
+      : { methods: [], next_cursor: "P2" });
+    expect(await kraken.withdrawalMinimumBtc(session())).toEqual({ ok: true, minimumBtc: 0.000218 });
+
+    routes["GET /funding/v1/methods/withdraw"] = () => json({ methods: [], next_cursor: "AGAIN" });
+    const endless = await kraken.withdrawalMinimumBtc(session());
+    expect(endless).toMatchObject({ ok: false });
+    expect(endless).not.toHaveProperty("noWithdrawMethods");
+  });
+
   it("KE2 STOP 2: the larger of costmin and ordermin × price (public AssetPairs)", async () => {
     routes["GET /0/public/AssetPairs"] = () => ok0({ XXBTZUSD: { altname: "XBTUSD", ordermin: "0.0001", costmin: "0.5" } });
     expect(await kraken.buyMinimumUsd(session(), 100_000)).toEqual({ ok: true, minimumUsd: 10 });
@@ -378,7 +411,7 @@ describe("KE · minimums and policy", () => {
   });
 
   it("KE3 policy: Kraken alerts on Coinbase's silent paths, buys USD only, reconciles buys, keeps a balance snapshot (P5)", () => {
-    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: 0.008 });
+    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: 0.008, waitsForBtc: false });
   });
 });
 
@@ -424,7 +457,7 @@ describe("KX · exchange.ts routes by the active provider (R1 static branch)", (
     expect(await exchange.getBalances((opened as { session: ExchangeSession }).session)).toEqual({ ok: true, balances: { usd: 7, usdc: 0, btc: 0 } });
     routes["POST /0/private/OpenOrders"] = () => ok0({ open: {} });
     routes["POST /0/private/ClosedOrders"] = () => ok0({ closed: { [TXID]: ORDER }, count: 1 });
-    expect(await exchange.buy((opened as { session: ExchangeSession }).session, 25, "USD", "bcab-tx5kq0")).toEqual({ ok: true, orderId: TXID });
+    expect(await exchange.buy((opened as { session: ExchangeSession }).session, 25, "USD", "bcab-tx5kq0", on)).toEqual({ ok: true, orderId: TXID });
     expect(exchange.policy((opened as { session: ExchangeSession }).session).usdcBuys).toBe(false);
     expect(calls.every((c) => c.path.startsWith("/0/"))).toBe(true);
   });

@@ -67,6 +67,7 @@ const MEMBER = "02" + "11".repeat(32);
 
 type Svc = typeof import("./swapService");
 let svc: Svc;
+let db: typeof import("../db").db;
 
 beforeAll(async () => {
   // loop.ts reads the cert and macaroon when it first builds its client.
@@ -81,11 +82,13 @@ beforeAll(async () => {
   const { runMigrations } = await import("../db/migrate");
   runMigrations();
   svc = await import("./swapService");
+  ({ db } = await import("../db"));
 });
 
 beforeEach(() => {
   sent.quotes.length = 0;
   sent.loopIns.length = 0;
+  db.prepare("DELETE FROM swap_requests").run(); // one left running would refuse the next
 });
 
 /** Quote, then execute, a member Loop In; return what loopd received. */

@@ -474,6 +474,28 @@ describe("handleBaseEvents", () => {
         });
     });
 
+    // Catches: a payment dated wrongly on every node (a missing or empty time taken for one), and a
+    // request more for each block: the Worker is on Cloudflare's free plan.
+    it("gives the time of a log's block where the provider's answer has it, and asks for nothing more", async () => {
+        const fetchSpy = mockRpc({
+            eth_getLogs: {
+                result: [
+                    { ...SETTLED_FIXTURE_LOG, blockTimestamp: "0x6b333b9c" },
+                    SETTLED_FIXTURE_LOG,
+                    { ...SETTLED_FIXTURE_LOG, blockTimestamp: null },
+                    { ...SETTLED_FIXTURE_LOG, blockTimestamp: "0x0" },
+                    { ...SETTLED_FIXTURE_LOG, blockTimestamp: "soon" },
+                ],
+            },
+            eth_blockNumber: { result: "0x27ea000" },
+        });
+        const res = await handleBaseEvents(eventsReq({ event: "Settled", from_block: 0, to_block: 1000 }), makeEnv());
+        const body = await res.json() as any;
+        expect(body.logs.map((l: any) => l.block_timestamp)).toEqual([0x6b333b9c, null, null, null, null]);
+        expect(body.decode_errors).toEqual([]);
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
     it("returns an empty logs array when no events match", async () => {
         mockRpc({
             eth_getLogs: { result: [] },

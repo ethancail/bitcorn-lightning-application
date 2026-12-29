@@ -264,8 +264,9 @@ describe("T6: an already-migrated database", () => {
 
 describe("T7: structural — transaction control lives only in SELF_TRANSACTING files", () => {
   // Statement starts after `--` and /* */ comments and '…' strings are
-  // removed. A trigger body's inner statements would also count as starts
-  // (none exists today): a new trigger fails this test, closed rather than open.
+  // removed. A whole CREATE TRIGGER counts as one statement: its BEGIN … END is a
+  // body, not transaction control (096 has two), and SQLite allows only INSERT,
+  // UPDATE, DELETE and SELECT in it.
   const TX = /^(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
   // Cannot run inside a transaction (VACUUM, ATTACH, DETACH) or silently does
   // nothing there (PRAGMA foreign_keys and others).
@@ -275,6 +276,7 @@ describe("T7: structural — transaction control lives only in SELF_TRANSACTING 
       .replace(/\/\*[\s\S]*?\*\//g, " ")
       .replace(/--[^\n]*/g, " ")
       .replace(/'(?:[^']|'')*'/g, "''")
+      .replace(/\bCREATE\s+TRIGGER\b[\s\S]*?;\s*END\s*(?=;)/gi, "CREATE TRIGGER")
       .split(";")
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
@@ -295,7 +297,7 @@ describe("T7: structural — transaction control lives only in SELF_TRANSACTING 
   });
 
   it("PAIRED POSITIVE: the scanner sees statements and ignores comments and strings", () => {
-    const sql = "-- BEGIN; in a comment\n/* VACUUM; */ INSERT INTO t VALUES ('COMMIT; PRAGMA x');\nPRAGMA foreign_keys = OFF;\nbegin immediate;";
+    const sql = "-- BEGIN; in a comment\n/* VACUUM; */ INSERT INTO t VALUES ('COMMIT; PRAGMA x');\nPRAGMA foreign_keys = OFF;\nCREATE TRIGGER a AFTER INSERT ON t BEGIN DELETE FROM u; END;\nbegin immediate;";
     const starts = statementStarts(sql);
     expect(starts.filter((s) => BANNED.test(s))).toEqual(["PRAGMA foreign_keys = OFF"]);
     expect(starts.filter((s) => TX.test(s))).toEqual(["begin immediate"]);

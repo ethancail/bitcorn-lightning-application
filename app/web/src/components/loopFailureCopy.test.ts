@@ -30,6 +30,7 @@ const LOOPD: Record<SwapDirection, string[]> = {
 const BITCORN = [
   "Quote expired",
   "interrupted",
+  "outcome_unknown",
   "requote_required",
   "fee_rate_over_quote",
   "miner_fee_unknown",
@@ -54,6 +55,13 @@ describe("the money claims, as loopd's source supports them", () => {
     expect(s).not.toMatch(/nothing left/i);
   });
 
+  it("once LND has said whether the prepay was paid, the sentence says that instead", () => {
+    const s = (lost: number) => loopFailureSentence("FAILURE_REASON_TIMEOUT", "loop_out", false, lost);
+    expect(s(30_000)).toContain("The amount stayed in your connection, but the prepay of 30,000 sats is lost.");
+    expect(s(0)).toContain("The amount stayed in your connection. ");
+    expect(s(0)).not.toContain("prepay");
+  });
+
   it("Withdraw SWEEP_TIMEOUT is the one that may have lost the amount (loopout.go:623-629)", () => {
     expect(loopFailureSentence("FAILURE_REASON_SWEEP_TIMEOUT", "loop_out")).toContain(
       "The amount may have left your connection without reaching your wallet",
@@ -67,6 +75,18 @@ describe("the money claims, as loopd's source supports them", () => {
   it("the pre-initiation refusals sent nothing (swapService.ts:200-252)", () => {
     for (const v of ["requote_required", "fee_rate_over_quote", "miner_fee_unknown", "Quote expired"]) {
       expect(loopFailureSentence(v, "loop_out"), v).toContain("nothing was sent");
+    }
+  });
+});
+
+describe("a swap that may be running", () => {
+  it("never reads as failed or not sent, and warns against starting another while it is checked", () => {
+    for (const direction of ["loop_out", "loop_in"] as const) {
+      for (const reason of ["outcome_unknown", "interrupted"]) {
+        const now = loopFailureSentence(reason, direction, true);
+        expect(now).toMatch(/Don't start another one/);
+        for (const s of [now, loopFailureSentence(reason, direction)]) expect(s).not.toMatch(/nothing was sent|failed|didn't go through/i);
+      }
     }
   });
 });

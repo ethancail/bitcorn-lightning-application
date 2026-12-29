@@ -29,6 +29,7 @@ const stubs = vi.hoisted(() => ({
 }));
 
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,
@@ -100,7 +101,7 @@ describe("E · openSession", () => {
     expect(stubs.decrypt).toHaveBeenCalledWith({ ciphertext: Buffer.from("ct"), nonce: Buffer.from("nonce") });
     expect(stubs.listAccounts).not.toHaveBeenCalled();
     stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "ord-1" });
-    expect(await cb.buy(s, 10, "USD")).toEqual({ ok: true, orderId: "ord-1" });
+    expect(await cb.buy(s, 10, "USD", "bcab-1", () => true)).toEqual({ ok: true, orderId: "ord-1" });
     expect(stubs.placeMarketBuy.mock.calls[0][0]).toEqual(CREDS);
   });
 });
@@ -135,14 +136,14 @@ describe("E · classification, per operation", () => {
   ];
   for (const [status, cls] of cases) {
     it(`E6 status ${status} -> ${cls} on getBalances, buy and getOrder, with httpStatus and detail passed through`, async () => {
-      const failure = { ok: false, status, error: `e-${status}` };
+      const failure = { ok: false, status, error: `e-${status}`, unclear: false };
       stubs.listAccounts.mockResolvedValue(failure);
       stubs.placeMarketBuy.mockResolvedValue(failure);
       stubs.pollOrder.mockResolvedValue(failure);
       const s = open();
       const expected = { ok: false, errorClass: cls, httpStatus: status, detail: `e-${status}` };
       expect(await cb.getBalances(s)).toEqual(expected);
-      expect(await cb.buy(s, 10, "USD")).toEqual(expected);
+      expect(await cb.buy(s, 10, "USD", "bcab-1", () => true)).toEqual(expected);
       expect(await cb.getOrder(s, "ord-1")).toEqual(expected);
     });
   }
@@ -151,11 +152,30 @@ describe("E · classification, per operation", () => {
     const s = open();
     await cb.getBalances(s);
     stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 400, error: "not whitelisted" });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual({
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toEqual({
       ok: false, errorClass: "withdraw_address_rejected", httpStatus: 400, detail: "not whitelisted",
     });
     stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 401, error: "nope" });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ errorClass: "auth", httpStatus: 401 });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ errorClass: "auth", httpStatus: 401 });
+  });
+
+  // catches: a two-factor or identity refusal taken for the allow list, and an unknown one not taken seriously
+  it("E7b an id Coinbase documents as something else isn't an address refusal; any other 400 still counts as one", async () => {
+    const s = open();
+    await cb.getBalances(s);
+    const refused = async (error: string) => {
+      stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 400, error });
+      return cb.withdraw(s, "bc1qdest", 0.001, "idem");
+    };
+    const body = (id: string) => JSON.stringify({ errors: [{ id, message: "m" }] });
+    for (const id of ["two_factor_required", "param_required", "personal_details_required", "identity_verification_required", "jumio_verification_required", "jumio_face_match_verification_required", "unverified_email"]) {
+      expect(await refused(body(id))).toMatchObject({ errorClass: "other", refusal: id });
+    }
+    for (const error of [body("validation_error"), body("invalid_request"), body("something_new"), "[]", "null", "not json"]) {
+      const r = await refused(error);
+      expect(r).toMatchObject({ errorClass: "withdraw_address_rejected" });
+      expect(r).not.toHaveProperty("refusal");
+    }
   });
 
   it("E8 a 400 on a withdrawal POLL is other, not an address refusal", async () => {
@@ -180,15 +200,28 @@ describe("E · status words", () => {
     it(`E9 order ${raw} -> ${state}, rawStatus kept`, async () => {
       stubs.pollOrder.mockResolvedValue({
         ok: true,
-        order: { order_id: "ord-1", status: raw, filled_size: "0.002", filled_value: "150", filled_at: "2026-09-17T12:00:00Z" },
+        order: { order_id: "ord-1", status: raw, filled_size: state === "filled" ? "0.002" : "0", filled_value: state === "filled" ? "150" : "0", filled_at: "2026-09-17T12:00:00Z" },
       });
       const r = await cb.getOrder(open(), "ord-1");
       expect(r).toEqual({
         ok: true,
-        order: { state, rawStatus: raw, filledBtc: 0.002, filledUsd: 150, filledAt: Date.parse("2026-09-17T12:00:00Z") / 1000 },
+        order: { state, rawStatus: raw, filledBtc: state === "filled" ? 0.002 : 0, filledUsd: state === "filled" ? 150 : 0, filledAt: Date.parse("2026-09-17T12:00:00Z") / 1000 },
       });
     });
   }
+
+  it("E9b filled in part, then cancelled: a fill of that part, as on Kraken, so its bitcoin is withdrawn and counted", async () => {
+    stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "ord-1", status: "CANCELLED", filled_size: "0.0012", filled_value: "60" } });
+    expect(await cb.getOrder(open(), "ord-1")).toMatchObject({ ok: true, order: { state: "filled", filledBtc: 0.0012, filledUsd: 60 } });
+  });
+
+  // catches: the limits counting less than left the account; a fill lost because its fee can't be read
+  it.each([["0.60", 50], [undefined, 49.4], ["", 49.4], ["x", 49.4]])("E9c what a buy cost includes the fee Coinbase took (total_fees %s)", async (total_fees, cost) => {
+    stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "ord-1", status: "FILLED", filled_size: "0.001", filled_value: "49.40", total_fees } });
+    const r = await cb.getOrder(open(), "ord-1");
+    if (!r.ok) throw new Error("expected ok");
+    expect(r.order.filledUsd).toBeCloseTo(cost as number, 9);
+  });
 
   it("E10 no fill time -> filledAt null; unparseable figures -> NaN, left for the scheduler", async () => {
     stubs.pollOrder.mockResolvedValue({
@@ -230,7 +263,7 @@ describe("E · the BTC account, per session", () => {
   it("E13 withdraw and getWithdrawal before any getBalances fail, and make no network call", async () => {
     const s = open();
     const unknown = { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual(unknown);
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toEqual(unknown);
     expect(await cb.getWithdrawal(s, "tx-1")).toEqual(unknown);
     expect(stubs.listAccounts).not.toHaveBeenCalled();
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
@@ -242,24 +275,46 @@ describe("E · the BTC account, per session", () => {
     await cb.getBalances(s);
     stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "tx-1" });
     stubs.pollWithdraw.mockResolvedValue({ ok: true, withdraw: { transaction_id: "tx-1", status: "pending" } });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual({ ok: true, withdrawalId: "tx-1" });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "idem-1")).toEqual({ ok: true, withdrawalId: "tx-1" });
     await cb.getWithdrawal(s, "tx-1");
     expect(stubs.listAccounts).toHaveBeenCalledTimes(1);
-    expect(stubs.placeWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "bc1qdest", 0.001);
+    expect(stubs.placeWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "bc1qdest", 0.001, "idem-1");
     expect(stubs.pollWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "tx-1");
+  });
+
+  it("E14b a vault listed first is never the account; a withdrawal an older version asked of it is still found there", async () => {
+    const acct = (uuid: string, type: string) => ({ uuid, name: uuid, currency: "BTC", type, available_balance: { value: "1", currency: "BTC" } });
+    stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [acct("vault", "ACCOUNT_TYPE_VAULT"), acct("main", "ACCOUNT_TYPE_CRYPTO")] } });
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "tx-1" });
+    stubs.pollWithdraw.mockImplementation(async (_c: unknown, id: string) =>
+      id === "vault" ? { ok: true, withdraw: { transaction_id: "tx-0", status: "canceled" } } : { ok: false, status: 404, error: "not_found" });
+    const s = open();
+    await cb.getBalances(s);
+    await cb.withdraw(s, "bc1qdest", 0.001, "idem-1");
+    expect(stubs.placeWithdraw.mock.calls[0][1]).toBe("main");
+    expect(await cb.getWithdrawal(s, "tx-0")).toMatchObject({ ok: true, withdrawal: { state: "cancelled" } });
   });
 
   it("E15 a second session learns nothing from the first", async () => {
     await cb.getBalances(open());
     const second = open();
-    expect(await cb.withdraw(second, "bc1qdest", 0.001)).toMatchObject({ detail: "btc_account_unknown" });
+    expect(await cb.withdraw(second, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ detail: "btc_account_unknown" });
   });
 
   it("E16 a getBalances with no BTC account leaves withdraw failing as unknown", async () => {
     stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [acct("USD", "1")] } });
     const s = open();
     await cb.getBalances(s);
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ detail: "btc_account_unknown" });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ detail: "btc_account_unknown" });
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
+  });
+});
+
+describe("E · a withdrawal whose answer was unclear", () => {
+  it("E17 is reported unknown, never as refused, so the scheduler never sends it again", async () => {
+    const s = open();
+    await cb.getBalances(s);
+    stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 200, error: "no_transaction_id_in_response", unclear: true });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ ok: false, delivery: "unknown" });
   });
 });

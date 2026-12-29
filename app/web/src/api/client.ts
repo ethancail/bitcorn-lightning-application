@@ -79,7 +79,8 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   getNode: () => apiFetch<NodeInfo>("/api/node"),
   getNodeBalances: () => apiFetch<NodeBalances>("/api/node/balances"),
-  getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address"),
+  // A new on-chain address, on every call.
+  getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address", { method: "POST" }),
   getOnChainStatus: () => apiFetch<OnChainStatus>("/api/node/onchain-status"),
   // A new on-chain address and a single-use Coinbase page, on every call.
   createBitcoinOnrampSession: (signal?: AbortSignal) =>
@@ -194,11 +195,14 @@ export const api = {
     apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy", { method: "POST", body: JSON.stringify(body) }),
   getFeePolicy: () => apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy"),
   setFeePolicy: (base_fee_msat: number, fee_rate_ppm: number) =>
-    apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy", {
+    apiFetch<{ policy: TreasuryFeePolicy; not_applied: { channel_id: string; error: string }[] }>("/api/treasury/fee-policy", {
       method: "POST",
       body: JSON.stringify({ base_fee_msat, fee_rate_ppm }),
     }),
-  getContacts: () => apiFetch<Contact[]>("/api/contacts"),
+  /** The address book. `named`: for showing one name per peer — your label, then the
+   *  name the member set, then their public one. Each contact comes under that name,
+   *  and a peer with a name but no contact as a row of id 0. Not for editing. */
+  getContacts: (which?: "named") => apiFetch<Contact[]>(which ? "/api/contacts?named=1" : "/api/contacts"),
   createContact: (body: { pubkey: string; name: string; notes?: string; tags?: string[] }) =>
     apiFetch<{ ok: boolean; contact: Contact }>("/api/contacts", {
       method: "POST",
@@ -259,12 +263,13 @@ export const api = {
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
+  getClosedChannels: () => apiFetch<ClosedChannel[]>("/api/treasury/closed-channels"),
   treasuryOpenChannel: (body: { peer_pubkey: string; capacity_sats: number; is_private?: boolean; fee_rate?: number }) =>
     apiFetch<{ ok: boolean; funding_txid: string | null }>("/api/treasury/expansion/execute", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  treasuryCloseChannel: (body: { channel_id: string; is_force_close?: boolean; fee_rate?: number }) =>
+  treasuryCloseChannel: (body: { channel_id: string; is_force_close?: boolean; fee_rate?: number; member_agreed?: true; started_from?: "channel_list" }) =>
     apiFetch<{ ok: boolean; closing_txid: string | null }>("/api/treasury/rotation/execute", {
       method: "POST",
       body: JSON.stringify(body),
@@ -364,8 +369,11 @@ export const api = {
   pauseAutoBuy: () =>
     apiFetch<{ ok: true; enabled: false }>("/api/autobuy/pause", { method: "POST" }),
 
-  executeAutoBuyNow: () =>
-    apiFetch<{ ok: true }>("/api/autobuy/execute-now", { method: "POST" }),
+  // For the scheduled buy the member was shown (config.next_run_at, null before the first
+  // one). Refused with 409 schedule_moved once that has moved, so a press repeated after
+  // a lost answer buys nothing.
+  executeAutoBuyNow: (expected_next_run_at: number | null) =>
+    apiFetch<{ ok: true }>("/api/autobuy/execute-now", { method: "POST", body: JSON.stringify({ expected_next_run_at }) }),
 
   // Buys the passed-over intervals the member confirmed, as ONE market order.
   //
@@ -451,6 +459,8 @@ export type NodeInfo = {
    * else null (current, unknown, or no answer). Settings shows it in both shells.
    */
   app_update_version: string | null;
+  /** Only there, and true, on a member's node that offers the BitCorn wallet. */
+  dollar_wallet?: true;
 };
 
 // Member public alias state (GET /api/profile/alias). `alias` null => the
@@ -620,6 +630,11 @@ export type NodeBalances = {
    *  which stays active-only for the treasury dashboard; member pages add it. */
   lightning_inactive_sats?: number;
   total_sats: number;
+  /** On a member's node: all of the member's bitcoin, with what is on its way
+   *  (the API's api/onTheWay.ts). Null when the node couldn't read it. */
+  member_total_sats?: number | null;
+  /** The part of member_total_sats in no confirmed balance and no open connection. */
+  on_the_way_sats?: number | null;
 };
 
 export type OnChainDeposit = {
@@ -685,6 +700,12 @@ export type MemberStats = {
    * dashboard shows it or not; it never writes its own text.
    */
   node_update_notice: string | null;
+  /** What the node last read from Lightning, for the dashboard's one line about it (nodeLine.ts). Null before the first read. */
+  node_health: null | {
+    lnd_version: string | null;
+    synced_to_chain: boolean;
+    read: { updated_at_ms: number | null; age_seconds: number | null; staleness: "fresh" | "stale" | "very_stale" | "never_synced" };
+  };
   /**
    * app-update-notice B2: the body of the member's "A newer BitCorn Lightning
    * is available" notice, written by the API, when a newer release is out.
@@ -864,6 +885,14 @@ export type PendingPayment = {
   count: number;
 };
 
+/** In the 503 of GET /api/subscription/status when BitCorn gave no answer at all:
+ *  what this node knows itself (api subscription/offlineMembership.ts). Times in ms. */
+export type OfflineMembership =
+  | { state: "paid_up"; paid_through: number; checked_at: number }
+  | { state: "waiting"; sent: boolean; amount_sats: number | null; sent_at: number }
+  | { state: "renew"; paid_through: number; deposit_address: string; price_sats: number; period_days: number; checked_at: number }
+  | { state: "ask"; checked_at: number };
+
 // ─── Subscription payment history (Stage 5a follow-up) ───────────────────
 
 export type SubscriptionPaymentStatus =
@@ -910,10 +939,15 @@ export type SubscriptionStateKey =
   | "missing"
   | "no_channel";
 
+/** Somebody is a `member` as long as they pay, with or without a channel. `stopped`
+ *  paid once; `other` never did, or isn't a member's node, such as ACINQ. */
+export type MemberStanding = "member" | "stopped" | "other";
+
 export type AdminMembersRow = {
   member_pubkey: string;
   lane_purpose: LanePurpose;
   subscription_state: SubscriptionStateKey;
+  standing: MemberStanding;
   current_tier: SubscriptionTier | null;
   paid_through: number | null;
   last_payment_at: number | null;
@@ -924,7 +958,9 @@ export type AdminMembersResponse = {
   fetched_at: number;
   members: AdminMembersRow[];
   totals: {
+    /** Rows whose standing is `member`. */
     total_members: number;
+    /** Every row, whatever its standing. */
     by_state: Record<SubscriptionStateKey, number>;
   };
 };
@@ -996,8 +1032,10 @@ export type RailFeeTotals = {
 };
 
 export type RailFeeWindowTotals = RailFeeTotals & {
-  /** Where the window starts, in ms. It counts what the node indexed since then. */
+  /** Where the window starts, in ms. It goes by when a payment's block was made. */
   from_at: number;
+  /** How many of these have no block time on the node. Those count by when it read them. */
+  untimed_count: number;
   /** The oldest block counted and the last synced one. Information only. */
   from_block: number;
   to_block: number;
@@ -1038,6 +1076,7 @@ export type SubscriptionRevenueResponse = {
     /** Paying members whose tier is still 'current' — the entitlement
      *  basis. Excludes lapsed once-paid members. */
     active_paid_member_count: number;
+    /** Everybody who is a member now: the Members page's total. */
     member_count: number;
   };
   members: MemberRevenueRow[];
@@ -1093,7 +1132,7 @@ export type NetworkPayment = {
   settled_at: number | null;
   /** Drive-mode P1 item 5: what fee_sats means for this row, derived on the
    *  server from status (0 alone is ambiguous). */
-  fee_state: "paid" | "zero" | "pending" | "failed" | "none";
+  fee_state: "paid" | "under_one" | "zero" | "pending" | "failed" | "none";
 };
 
 export type InvoiceResult = {
@@ -1121,6 +1160,8 @@ export type PaymentResult = {
   payment_hash: string;
   amount_sats: number;
   fee_sats: number;
+  /** The exact fee in thousandths of a sat, on a payment that went through. */
+  fee_msats?: number;
   amount_usd: number | null;
   destination: string;
   memo: string | null;
@@ -1195,6 +1236,9 @@ export type MemberLiquidityRecommendation = {
   reason: string;
   urgency: "none" | "low" | "medium" | "high";
   loopAvailable: boolean;
+  /** A farmer's channel_upgrade: the connection is full and a withdrawal is
+   *  possible now, so the reason says to withdraw. */
+  withdrawNow?: boolean;
   generatedAt: number;
 };
 
@@ -1233,7 +1277,21 @@ export interface Channel {
   local_balance_sat: number;
   remote_balance_sat: number;
   active: number;
+  /** 1: this node opened it, 0: the other side did, null: not read from LND yet. */
+  is_initiator?: number | null;
 }
+
+/** One close and what it cost (api: closedChannels.ts). */
+export type ClosedChannel = {
+  peer_pubkey: string;
+  capacity_sat: number;
+  closed_at: number | null;
+  closing_txid: string | null;
+  /** null: not known yet, or, when `confirmed`, not known to this node at all. */
+  fee_sats: number | null;
+  confirmed: boolean;
+  paid_by: "us" | "them" | null;
+};
 
 export type PendingChannel = {
   peer_pubkey: string;
@@ -1361,6 +1419,9 @@ export type SwapQuoteResponse = {
    */
   miner_fee_margin_pct?: number;
   policy_check: { ok: true } | { ok: false; reason: string; code: string };
+  /** Withdrawals: the connection's figures were old and couldn't be read again, so
+   *  the check went by those of this time. Absent otherwise. */
+  figures_from_ms?: number;
 };
 
 export type SwapCeilings = {
@@ -1393,6 +1454,9 @@ export type SwapDetailResponse = {
    *  parts, from loopd's costs; null otherwise. The member route sends it;
    *  the admin route does not. */
   receipt?: SwapReceipt | null;
+  /** What a failed withdrawal lost of its prepay; 0 when it wasn't paid; null
+   *  or absent when that isn't known. */
+  lost_prepay_sat?: number | null;
 };
 
 export type SwapReceipt = {
@@ -1434,7 +1498,7 @@ export function findContact(pubkey: string, contacts: Contact[]): Contact | unde
   return best;
 }
 
-/** Resolve a pubkey to a contact name, or fall back to truncated pubkey. */
+/** A peer's name, or its truncated pubkey. `contacts` from getContacts("named") gives the one name a page shows. */
 export function resolveContactName(pubkey: string, contacts: Contact[]): string {
   if (!pubkey) return "—";
   const contact = findContact(pubkey, contacts);
@@ -1518,6 +1582,8 @@ export type AutoBuyConfig = {
   currency_preference: CurrencyPreference;
   withdraw_address: string;
   withdraw_address_whitelisted_at: number | null;
+  /** The exchange refused the address: withdrawals wait until it is confirmed again. */
+  withdrawals_wait?: boolean;
   sweep_day_of_week: number;
   consecutive_failures: number;
   /**
@@ -1530,6 +1596,8 @@ export type AutoBuyConfig = {
    * Auto-Buy looks it up before it buys again. Execute Now is refused meanwhile.
    */
   buy_outcome_unknown?: boolean;
+  /** A tick is running on the node right now. */
+  tick_in_flight?: boolean;
   paused_reason: string | null;
   last_run_at: number | null;
   next_run_at: number | null;
@@ -1757,7 +1825,15 @@ export type AutoBuyAlertType =
   // powerlaw-dca R32 follow-up (R38)
   | "AUTOBUY_PARTIAL_BUY"
   // Kraken lists no BTC withdrawal method for the account (sweep paused)
-  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE";
+  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
+  | "AUTOBUY_BUY_NOT_KNOWN"
+  | "AUTOBUY_OLD_ACCOUNT_BTC"
+  | "AUTOBUY_NO_BTC_ACCOUNT"
+  | "AUTOBUY_NOT_ENOUGH_BTC"
+  | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
+  | "AUTOBUY_WALLET_CHANGED"
+  | "AUTOBUY_WITHDRAWAL_UNCHECKED"
+  | "AUTOBUY_WITHDRAWAL_ON_HOLD";
 
 export type AutoBuyAlert = {
   id: number;

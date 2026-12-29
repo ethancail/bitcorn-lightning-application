@@ -135,7 +135,7 @@ const BALANCES = { onchain_sats: 100_000, lightning_sats: 640_000, lightning_ina
 
 const kvValue = (label: string) => {
   const row = [...host.querySelectorAll(".kv")].find((k) => k.querySelector(".kv-label")?.textContent === label);
-  return row?.querySelector(".kv-meta")?.textContent ?? row?.querySelector(".kv-value")?.textContent ?? null;
+  return [...(row?.querySelectorAll(".kv-meta") ?? [])].pop()?.textContent ?? row?.querySelector(".kv-value")?.textContent ?? null;
 };
 
 const hlNums = () => [...host.querySelectorAll(".hl-num")].map((n) => n.textContent);
@@ -159,5 +159,24 @@ describe("P3 — Total counts the inactive channel's balance", () => {
     stub.getNodeBalances.mockResolvedValue({ ...BALANCES, lightning_inactive_sats: 0 });
     await renderDashboard();
     expect(kvValue("Total")).toBe("740,000 sats");
+  });
+});
+
+// Catches: a member told 0 while their bitcoin is on its way (bug hunt 1, finding 2).
+describe("Total counts what is on its way, and says so", () => {
+  const OPENING = { onchain_sats: 0, lightning_sats: 0, lightning_inactive_sats: 0, total_sats: 0, member_total_sats: 2_995_000, on_the_way_sats: 2_995_000 };
+
+  it.each([["farmer", () => kvValue("Total")], ["merchant", () => host.querySelectorAll(".hl-num")[1].textContent + " sats"]] as const)("%s", async (role, shown) => {
+    stub.getNodeBalances.mockResolvedValue(OPENING);
+    stub.getMemberLiquidityStatus.mockResolvedValue(advisor(role));
+    await renderDashboard();
+    expect(shown()).toBe("2,995,000 sats");
+    expect(host.textContent).toContain("2,995,000");
+  });
+
+  it("the node couldn't read it: no total, rather than a smaller one", async () => {
+    stub.getNodeBalances.mockResolvedValue({ ...OPENING, member_total_sats: null, on_the_way_sats: null });
+    await renderDashboard();
+    expect(kvValue("Total")).toBe("—sats");
   });
 });

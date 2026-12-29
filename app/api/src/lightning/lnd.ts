@@ -17,9 +17,12 @@ import {
   openChannel,
   closeChannel,
   getPendingChannels,
+  getClosedChannels,
   createInvoice,
   getRouteToDestination,
   createChainAddress,
+  getChainAddresses,
+  signChainAddressMessage,
   getUtxos,
   signMessage,
   verifyMessage,
@@ -34,7 +37,7 @@ import fs from "fs";
 import path from "path";
 import { ENV } from "../config/env";
 import { FEE_RATE_CEILING_SAT_PER_VBYTE } from "../fees/feeEstimates";
-import { LND_DIR, TLS_CERT_PATH } from "./lndPaths";
+import { LND_DIR, LndFilesMissingError, TLS_CERT_PATH } from "./lndPaths";
 import {
   withDeadline,
   LND_FAST_CALL_TIMEOUT_MS,
@@ -115,7 +118,7 @@ export function isLndAvailable(): boolean {
  */
 export function getLndClient() {
   if (!isLndAvailable()) {
-    throw new Error("LND files not available: missing TLS cert or admin macaroon");
+    throw new LndFilesMissingError();
   }
 
   try {
@@ -347,12 +350,13 @@ export async function getLndInvoice(paymentHash: string) {
   );
 }
 
-/** The payments LND has completed since a time, newest first; `next` when there are more. */
-export async function getLndPaymentsSince(createdAfter: string) {
+/** The payments LND has completed since a time (and before another, when given),
+ *  newest first; `next` when there are more. */
+export async function getLndPaymentsSince(createdAfter: string, createdBefore?: string) {
   const { lnd } = getLndClient();
   return withDeadline(
     "getLndPaymentsSince",
-    () => getPayments({ lnd, created_after: createdAfter }),
+    () => getPayments({ lnd, created_after: createdAfter, created_before: createdBefore }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
@@ -362,7 +366,8 @@ export async function getLndPaymentsSince(createdAfter: string) {
  *
  * ⚠ THE DEADLINE BOUNDS ONE PAGE, NOT THE OPERATION. syncForwardingHistory()
  * calls this in a do/while until the pagination token runs out, so the sync
- * tick's exposure here is pages × deadline, with no bound on the page count.
+ * tick's exposure here is pages × deadline, with no bound on the page count. Only
+ * the first round reads the whole history; later ones read what is new.
  * Bounding the WALK is a per-tick budget, deliberately deferred — see
  * callDeadline.ts's composition note and lightning/syncTiming.ts.
  */
@@ -413,6 +418,16 @@ export async function getLndPendingChannels() {
   return withDeadline(
     "getLndPendingChannels",
     () => getPendingChannels({ lnd }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/** The channels whose close is finished, with their closing transactions' ids. */
+export async function getLndClosedChannels() {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndClosedChannels",
+    () => getClosedChannels({ lnd }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
@@ -526,6 +541,46 @@ export async function openTreasuryChannel(
   });
 }
 
+export interface LndWalletFunds {
+  /** Confirmed bitcoin: what a send may spend. */
+  confirmed_sats: number;
+  /** Confirmed and unconfirmed together: what LND weighs its reserve against. */
+  total_sats: number;
+  /** What LND keeps back so it can close its public channels. */
+  reserve_sats: number;
+}
+
+/**
+ * The wallet's bitcoin and what LND keeps back from any send. ln-service's
+ * getChainBalance makes the same call but drops the reserve, so LND is asked
+ * directly. LND refuses a send that would leave `total_sats` under
+ * `reserve_sats` (rpcserver.go sendCoinsOnChain, CheckReservedValueTx).
+ */
+export async function getLndWalletFunds(): Promise<LndWalletFunds> {
+  const { lnd } = getLndClient();
+  type Answer = { confirmed_balance: string; unconfirmed_balance: string; reserved_balance_anchor_chan?: string };
+  const rpc = (lnd as unknown as {
+    default: { walletBalance(req: object, cb: (err: unknown, res?: Answer) => void): void };
+  }).default;
+  return withDeadline(
+    "getLndWalletFunds",
+    () =>
+      new Promise<LndWalletFunds>((resolve, reject) => {
+        rpc.walletBalance({}, (err, res) => {
+          if (err) return reject([503, "UnexpectedErrorGettingWalletFunds", { err }]);
+          const confirmed = Number(res?.confirmed_balance);
+          const total = confirmed + Number(res?.unconfirmed_balance);
+          const reserve = Number(res?.reserved_balance_anchor_chan ?? 0);
+          if (![confirmed, total, reserve].every(Number.isFinite)) {
+            return reject([503, "UnexpectedWalletFundsAnswer"]);
+          }
+          resolve({ confirmed_sats: confirmed, total_sats: total, reserve_sats: reserve });
+        });
+      }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
 /**
  * Gets pending (unconfirmed) on-chain balance.
  */
@@ -553,8 +608,9 @@ export async function getLndChainTransactions() {
 /**
  * On-chain transactions confirmed ABOVE `afterHeight` (plus unconfirmed ones),
  * a height window over the wallet history. Used by the subscription detector
- * only as a txid → (confirming block hash, height) lookup — never for amounts
- * or attribution, which stay with getUtxos (subscription/detector.ts header).
+ * as a txid → (confirming block hash, height) lookup, and for the raw
+ * transactions a payment already spent is read from (subscription/detector.ts
+ * header). `tokens` is net per transaction: never a payment's amount.
  *
  * A separate wrapper so GET /api/node/onchain-status keeps its whole-history
  * getLndChainTransactions() unchanged.
@@ -616,6 +672,44 @@ export async function createLndChainAddress(): Promise<{ address: string }> {
     () => createChainAddress({ lnd, format: "p2wpkh" }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
+}
+
+/**
+ * Every address the node's own wallet has made, used or not (walletrpc ListAddresses:
+ * "every created address for an account", LND 0.16 and later). Auto-Buy asks whether
+ * its withdrawal address is still the wallet's, and Withdraw whether the address it
+ * was given is.
+ */
+export async function getLndChainAddresses(timeoutMs = LND_FAST_CALL_TIMEOUT_MS): Promise<string[]> {
+  const { lnd } = getLndClient();
+  const { addresses } = await withDeadline(
+    "getLndChainAddresses",
+    () => getChainAddresses({ lnd }),
+    timeoutMs,
+  );
+  return addresses.map((a) => a.address);
+}
+
+/**
+ * Does the node's own wallet hold this address's key? LND signs a fixed text with it
+ * (walletrpc SignMessageWithAddr, LND 0.16 and later): one lookup, as quick with 50,000
+ * addresses as with one, where the list above takes LND about 0.8 ms for each. A
+ * signature is proof. `false` proves nothing: not its address, or LND couldn't say.
+ * Nothing is sent, and the text starts with LND's "Bitcoin Signed Message:", so the
+ * signature is good for nothing else.
+ */
+export async function ownsLndChainAddress(address: string): Promise<boolean> {
+  try {
+    const { lnd } = getLndClient();
+    await withDeadline(
+      "ownsLndChainAddress",
+      () => signChainAddressMessage({ lnd, address, message: "Is this address my own?" }),
+      LND_FAST_CALL_TIMEOUT_MS,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

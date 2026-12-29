@@ -172,7 +172,7 @@ function evaluateCandidate(
     console.warn(
       `[subscription-tier3] CRITICAL: close_due row for out-of-scope ` +
         `peer ${candidate.member_pubkey.slice(0, 16)}… (lane=${lanePurpose}). ` +
-        `This row should not exist; refusing close.`,
+        `A node that asked for a token has a row whatever its lane; refusing close.`,
     );
     return {
       member_pubkey: candidate.member_pubkey,

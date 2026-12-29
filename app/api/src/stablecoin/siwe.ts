@@ -92,6 +92,8 @@ export type VerifyOutcome =
               | "member_pubkey_missing"
               | "nonce_mismatch"
               | "domain_mismatch"
+              /** Same host and port, but signed for http and sent from https, or the other way round. */
+              | "uri_mismatch"
               | "expired"
               | "chain_id_mismatch"
               /**
@@ -138,6 +140,8 @@ export interface VerifyInput {
     signature: Hex;
     /** Domain the API issued the challenge under (must match message.domain). */
     expectedDomain: string;
+    /** The page's origin the API issued the challenge under (must match message.uri): it adds http or https to the domain. */
+    expectedUri: string;
     /** Chain ID the API expects (must match message.chainId). */
     expectedChainId: number;
     /**
@@ -166,7 +170,7 @@ export interface VerifyInput {
  * Seven checks, in this order — the signature is LAST on purpose, so the cheap
  * structural rejections never pay for cryptography or a network read:
  *   1. Parse the message (well-formed EIP-4361)
- *   2. message.domain and chainId match what the API issued
+ *   2. message.domain, uri and chainId match what the API issued
  *   3. message.address matches the stored wallet_address
  *   4. message.nonce matches the stored nonce
  *   5. message.expirationTime > now
@@ -194,12 +198,19 @@ export async function verifySiwe(input: VerifyInput): Promise<VerifyOutcome> {
         return { ok: false, reason: "parse_failed", detail: "missing required SIWE fields" };
     }
 
-    // 2. Domain + chain consistency
+    // 2. Domain, uri + chain consistency
     if (parsed.domain !== input.expectedDomain) {
         return {
             ok: false,
             reason: "domain_mismatch",
             detail: `message.domain="${parsed.domain}" expected "${input.expectedDomain}"`,
+        };
+    }
+    if (parsed.uri !== input.expectedUri) {
+        return {
+            ok: false,
+            reason: "uri_mismatch",
+            detail: `message.uri="${parsed.uri}" expected "${input.expectedUri}"`,
         };
     }
     if (parsed.chainId !== input.expectedChainId) {
@@ -467,7 +478,9 @@ export function resolveSiweChain(chainId: number): typeof base | typeof baseSepo
  * Why a public endpoint is acceptable HERE specifically:
  *   - Volume is one eth_call per wallet registration, ever. `verifySiwe` has a
  *     single call site, pinned by a test in siwe.test.ts. If that ever changes,
- *     rate limits start mattering and this decision needs revisiting.
+ *     rate limits start mattering and this decision needs revisiting. The one
+ *     other reader here is bitcornWallet.ts (listIsWholeTo): the time of one block,
+ *     about every half hour, and only while a payment is in doubt.
  *   - It is not a new trusted party for this application: the web bundle already
  *     reads through the same endpoint on every Stablecoin page load (wagmi.ts
  *     uses `http()` with no URL, which resolves to exactly this value).

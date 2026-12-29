@@ -8,10 +8,11 @@
 // the status response keeps reporting `grace.fresh_until` for older member
 // nodes. Migration 071 moves grace_days_worker from 7 to 30.
 // No route edits these values: they change by a migration in a release, as
-// 071 did.
+// 071 did, or by hand in the database. Either way migration 096's triggers record
+// a changed price.
 
 import { db } from "../db";
-import type { SubscriptionPolicySnapshot } from "./paymentMath";
+import type { PriceChange, SubscriptionPolicySnapshot } from "./paymentMath";
 
 export interface SubscriptionPolicy extends SubscriptionPolicySnapshot {
   price_sats: number;
@@ -41,4 +42,14 @@ export function getSubscriptionPolicy(): SubscriptionPolicy {
     );
   }
   return row;
+}
+
+/** The policy and every price on record, as one read: a price changed by hand between two reads would make them disagree. */
+export function getPolicyAndPrices(): { policy: SubscriptionPolicy; prices: PriceChange[] } {
+  return db.transaction(() => ({
+    policy: getSubscriptionPolicy(),
+    prices: db
+      .prepare("SELECT price_sats, changed_at FROM subscription_price_change ORDER BY id")
+      .all() as PriceChange[],
+  }))();
 }

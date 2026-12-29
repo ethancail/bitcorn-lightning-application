@@ -104,6 +104,7 @@ export async function initiateLoopOut(params: {
   maxPrepay: number;
   confTarget: number;
   channelIds?: string[];
+  label: string;
 }): Promise<{ swapHash: string; id: string; serverMessage: string }> {
   return executeLoopOutSwap({
     amt: params.amountSat,
@@ -113,6 +114,7 @@ export async function initiateLoopOut(params: {
     max_miner_fee: params.maxMinerFee,
     max_prepay_amt: params.maxPrepay,
     sweep_conf_target: params.confTarget,
+    label: params.label,
   }).then((r) => ({
     swapHash: r.swap_hash,
     id: r.id,
@@ -160,6 +162,7 @@ export async function initiateLoopIn(params: {
   maxMinerFee: number;
   confTarget: number;
   lastHop?: string;
+  label: string;
 }): Promise<{ swapHash: string; id: string; serverMessage: string; htlcAddress: string }> {
   return executeLoopInSwap({
     amt: params.amountSat,
@@ -167,6 +170,7 @@ export async function initiateLoopIn(params: {
     max_miner_fee: params.maxMinerFee,
     htlc_conf_target: params.confTarget,
     last_hop: params.lastHop,
+    label: params.label,
   }).then((r) => ({
     swapHash: r.swap_hash,
     id: r.id,

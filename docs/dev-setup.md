@@ -175,7 +175,7 @@ In the root `package.json`, add:
 
 If the repo doesn't have a root `package.json` yet, create one with `npm init -y` first.
 
-A note on `VITE_API_BASE`: each web instance is pinned to a specific API port via this env var. Without it, all three web tabs would default to `localhost:3101` (treasury API) regardless of which Vite instance they came from, because `app/web/src/config/api.ts` falls back to port 3101 when no override is provided. Setting `VITE_API_BASE` per role tells Vite to expose `import.meta.env.VITE_API_BASE` to the client bundle, which `api.ts` reads as the second-priority resolution branch.
+A note on `VITE_API_BASE`: each web instance is pinned to a specific API port via this env var. Without it, all three web tabs would default to `localhost:3101` (treasury API) regardless of which Vite instance they came from, because `app/web/src/config/api.ts` falls back to port 3101 when no override is provided. Setting `VITE_API_BASE` per role tells Vite to expose `import.meta.env.VITE_API_BASE` to the client bundle, which `api.ts` reads as the second-priority resolution branch. Open the page at the same address as in `VITE_API_BASE` (`localhost`, not `127.0.0.1`): the API answers only a page opened at the address it is called at.
 
 ## Step 5: Run and validate
 
@@ -561,7 +561,7 @@ To wait for a slot's API, probe only routes with no side effects. A probe that m
 - **SAFE — API up:** `GET /health`. One `SELECT 1`; no role, LND or Worker (`app/api/src/index.ts:565`, the first route in `dispatchRequest`). 200 `{"status":"ok","db":"ok"}`, 500 if the DB fails.
 - **SAFE — Auto-Buy routes live:** `GET /api/autobuy/alerts/badge-count`. One `SELECT` (a `COUNT(*)`) on `autobuy_alerts` after the role read (`index.ts:5182`, `getBadgeCount` in `app/api/src/autoBuy/alertStore.ts:175`). 403 `Node role required` until `lnd_node_info` has a row. The first LND read writes one (`persistNodeInfo`, `app/api/src/lightning/persist.ts:6`), with role `external` until the sync loop classifies the node. So a 200 means the row exists, not that the role is treasury or member.
 - **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
-- **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
+- **NEVER — `POST /api/node/address`:** mints a new address on every call (`createLndChainAddress` in `app/api/src/lightning/lnd.ts`).
 - **NEVER — `POST /api/coinbase/onramp-session`:** mints a new address on every call and asks the Worker for a session token (`handleBitcoinOnrampSession` in `app/api/src/api/coinbase-onramp.ts`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
 - **NEVER, on a member's API — `GET /api/subscription/status`, `GET /api/subscription/pay-from-node/quote` and `GET /api/profile/auto-pay`:** each fetches the treasury's status and, when it verifies and the node has no deposit-address pin yet, writes the first one (`ensurePin` in `app/api/src/subscription/depositAddressPin.ts`, called from `memberStatusClient.ts` and `payFromNode.ts`). That fixes the address the node will pay. The auto-pay scheduler's tick writes it the same way with no probe at all, so a gate about the first pin reads `subscription_deposit_address_pin` before it starts the member's API.
 
@@ -616,6 +616,8 @@ wc -l < "$B/manifest.sha256"
 
 `tar` puts files back but removes none. A higher count means a file the gate made is still there, and a leftover `-wal` beside a restored `bitcorn.sqlite` can change what the DB holds. Delete each extra file by its exact name, then run the last three commands again, before anything opens the DB.
 
+**`treasury/db-copy` isn't in the backup, and the restore doesn't touch it.** Within the hour the treasury's API puts a copy of its database there, beside `db` (`docs/DATABASE.md`, the safe copy; slot N: `~/.bitcorn-dev/slot-N/treasury/db-copy`). List the folder before the gate (`ls ~/.bitcorn-dev/treasury/db-copy`), and in the teardown delete by name the files that the gate added.
+
 ### Reading a backup
 
 Never open a slot's SQLite backup in place, with any tool, `sqlite3 -readonly` included: an open of a WAL-mode DB writes its `-shm`, and the restore verifies the backup by sha256. This was seen on 2026-12-07 with sqlite3 3.45.1, on a scratch backup taken with its `-wal` and `-shm`: one `-readonly` `SELECT` changed the `-shm`'s sha256 and left the other two files alone. Copy the main file and its `-wal` if present (not the `-shm`, which SQLite rebuilds) into a fresh temp directory, and read the copy. Re-verify the backup's hashes after any inspection:
@@ -647,7 +649,7 @@ The file is the one bitcoind reads, found from the network's compose file: `back
 
 *Symptom:* LNDs are up, `lncli getinfo` shows `synced_to_chain: false` even though `block_height` matches bitcoind, and the log shows `Syncing to block chain … best_block_time=<days ago> is_synced=false`.
 
-`synced_to_chain` isn't only about height: LND also requires the tip's wall-clock timestamp to be recent (roughly 2 hours), and regtest only mines when you tell it to, so an idle network goes stale with every node on the same block. In the app, the `lnd_node_info.synced_to_chain` column shows the same flag, the API logs `membership_status: unsynced` for the local node, and code that gates on sync status (e.g. the autobuy scheduler, the rate-limited payment endpoint) treats the node as not ready.
+`synced_to_chain` isn't only about height: LND also requires the tip's wall-clock timestamp to be recent (roughly 2 hours), and regtest only mines when you tell it to, so an idle network goes stale with every node on the same block. In the app, the `lnd_node_info.synced_to_chain` column shows the same flag, the API logs `membership_status: unsynced` for the local node, and code that gates on sync status (e.g. the autobuy scheduler, the rate-limited payment endpoint) treats the node as not ready. A treasury API started while its LND is unsynced answers members who aren't paid up with 503 `treasury_unreachable` until a block is mined (`subscription/firstLook.ts`).
 
 Mine one block to an unspendable output, with `--repair` or by hand: `docker exec -u bitcoin polar-n1-backend1 bitcoin-cli -regtest generatetodescriptor 1 "raw(6a)"`. `-u bitcoin` because cookie auth only works as that user, and `raw(6a)` is a bare OP_RETURN, so no wallet is needed and nothing spendable is created. All LNDs flip to synced within seconds.
 
@@ -678,6 +680,10 @@ cp "$D/bitcorn.sqlite" "$T/"; if [ -e "$D/bitcorn.sqlite-wal" ]; then cp "$D/bit
 after=$(stat -c '%n %s %y' "$D/bitcorn.sqlite" "$D/bitcorn.sqlite-wal" 2>/dev/null)
 if [ "$before" = "$after" ]; then sqlite3 -readonly "$T/bitcorn.sqlite" "SELECT deposit_address FROM subscription"; else echo "the DB changed during the copy: is an API still running?"; fi
 rm -rf "$T"
+# The scan also looks for payments already spent, from the block in this table on (migration 110).
+# Empty it, or the first start counts the gate's payments although the sweep spends them. "no such
+# table" is fine: the restored copy is older, and the first start begins at today's block.
+sqlite3 "$D/bitcorn.sqlite" "DELETE FROM subscription_deposits_seen"
 
 # 2. Treasury's UTXOs. Note the outpoint of each one whose address is in that list.
 docker exec -u lnd polar-n1-Treasury lncli --network regtest listunspent
@@ -699,7 +705,7 @@ docker exec -u bitcoin polar-n1-backend1 bitcoin-cli -regtest generatetodescript
 
 The gate session saves the pre-flight's full output to a dated file outside the repo. The gate record is a vault `investigations/` record. It holds that output verbatim, the DB backup path, its sha256 values and the session transcript id. If a run allocated (gate 1 advanced Treasury's regtest wallet address index by one) or mined a block under `--repair`, its record says the run is not fully restorable.
 
-**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses) leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
+**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses), with the emptied `subscription_deposits_seen`, leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
 
 ### Gate prompt template
 
@@ -1099,6 +1105,34 @@ npm run dev:all
 **The BASE loop.** A Worker URL is also the API's switch for the BASE sync loop (`app/api/src/index.ts`, `startBaseSyncLoop`). With the stub on, the loop runs, gets 404 for `/base/*` every 10 minutes (every minute while the Stablecoin page or the treasury's dashboard is open), and records each failed attempt in the slot's own DB; that is accepted (ruling 4). **A rail gate runs with the stub off.**
 
 **What it never does**, each guarded by `scripts/worker-stub.test.mjs` (run in CI's API job): proxy anything (its only imports are `node:fs`, `node:http`, `node:path`, `node:url`), listen anywhere but `127.0.0.1` (the host is a constant; no argument changes it), answer a write, or log a header (each request logs its method, path and status only; the `Authorization` header carries the slot's JWT). It cannot reach a member node: it lives in `scripts/`, outside the API image's build context (`./app/api`), and both composes pin the production Worker URL.
+
+### The BitCorn wallet with real nodes
+
+Everything real but the chain (a local copy of Base's test network), the sponsor, the passkey and MetaMask. First run on 2026-12-28. `wallet/checks/app.ts` needs none of this: use this setup for what only real nodes show, the membership and the node's own reading of the chain.
+
+It runs as a gate: slot 1 with its phases ([Polar regtest gate](#polar-regtest-gate): lock, install check, pre-flight, backup). Also `npm ci` in the root, `app/api`, `app/web`, `app/web/runtime`, `wallet` and `cloudflare-worker`, Foundry, and Chrome. **The Worker stub stays off** ([The Worker stub](#the-worker-stub)): it answers 404 to every `/base/*`. Everything listens on 127.0.0.1.
+
+1. **The chain copy, first and in a process of its own,** so that it outlives the servers. From `wallet/local`: `startFork(8755)`, its `setFee(25)`, then `startSponsor(<its url>)`. Note its block number. Then `evm_setIntervalMining [1]`: the node only reads blocks 64 deep, and without this none are made. Serve the sponsor over HTTP too, for step 4.
+2. **The treasury's API:** `npm run dev:treasury`. Read its key, `public_key_b64url` in `GET http://127.0.0.1:3101/api/admin/subscription/public-key`.
+3. **The app's Worker,** in `cloudflare-worker`: `npx --no-install wrangler dev --local --ip 127.0.0.1 --port 8787`, with a `--var NAME:value` for each of `SUBSCRIPTION_PUBLIC_KEY` (step 2), `BASE_RPC_URL` (the copy), `BASE_CHAIN_ID` (84532), `SETTLEMENT_ROUTER_ADDRESS` and `USDC_TOKEN_ADDRESS` (`ROUTER` and `USDC` in `wallet/src/config.ts`), and `SETTLEMENT_ROUTER_DEPLOY_BLOCK` (the number from step 1, or it searches the public node's whole history).
+4. **The wallet's server.** `wallet/local/serve.ts` can't be used as it is: it makes a treasury key of its own, and real nodes then get no ticket. A launcher does it, run in `wallet/`:
+   ```ts
+   // node launcher.mts <file with the treasury's public key> <folder for the book>
+   import { readFileSync } from "node:fs";
+   const { certificate, chainAt, PORTS } = await import(`${process.cwd()}/local/serve.ts`);
+   const { startWorker } = await import(`${process.cwd()}/local/worker.ts`);
+   const worker = await startWorker(
+     { chain: chainAt("<the copy>"), sponsor: chainAt("<the sponsor from step 1>") },
+     { bindings: { SUBSCRIPTION_PUBLIC_KEY: readFileSync(process.argv[2], "utf8").trim() }, keep: process.argv[3], https: { ...certificate(), port: PORTS.wallet } });
+   setInterval(() => { const l = worker.logs.splice(0).join(""); if (l) console.log(l); }, 500);
+   ```
+5. **The member's API:** `npm run dev:memberA` with `BITCORN_WALLET_URL=https://localhost:8752`, `COINBASE_WORKER_URL=http://127.0.0.1:8787`, `BASE_RPC_URL` (the copy), `BASE_CHAIN_ID=84532` and `NODE_EXTRA_CA_CERTS=<checkout>/wallet/.run/ca.crt` (step 4 makes that file). Give the treasury the same settings to show that the wallet stays off there. Wait until `treasury_signature` in `/api/subscription/status` is `verified`.
+6. **The page:** `buildWeb` and `serveWeb` from `wallet/local/app.ts`, on 5174: the built app, served as the image does. In the browser map `umbrel.local` to 127.0.0.1, set `window.__API_BASE__` to the member's API before the page loads, trust the wallet's certificate, and send `https://sepolia.base.org` to the copy.
+7. **A member who isn't one yet:** pay by the page's own button and mine one block. (Farmer1's time on slot 1 had run out by December 2026.)
+8. **The node's second reading** ("complete_to", `docs/API.md`) comes 30 minutes after the API's start and covers only the blocks read by then. Restart the API after the payments that it should cover, and then leave it alone.
+9. **Teardown** as in every gate. Also remove what the treasury's API left in `treasury/db-copy` ([DB backup and restore](#db-backup-and-restore)).
+
+A phone, a real passkey, the real MetaMask and Coinbase's sponsor are for a person to try.
 
 ## When to use this vs the real test nodes
 

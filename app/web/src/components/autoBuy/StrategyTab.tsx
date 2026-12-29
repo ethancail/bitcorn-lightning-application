@@ -6,12 +6,12 @@ import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
 import ProviderChoice from "./ProviderChoice";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
-import { executeNowOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
+import { executeNowOutcome, lostAnswerOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
-import { fmtMultiplier, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
+import { fmtMultiplier, isMembershipUnconfirmed, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
 
 interface Props {
@@ -66,6 +66,12 @@ function heldBuyCopy(exchange: ExchangeName): { title: string; detail: string } 
     detail: "Nothing was bought; try again once it's resolved.",
   };
 }
+
+/** The catch-up refused because Auto-Buy is running a tick just now, as Execute Now is. */
+const TICK_RUNNING = {
+  title: "Not placed: Auto-Buy is running right now.",
+  detail: "Nothing was bought; try again in a moment.",
+};
 
 /** Why "Buy missed intervals" is disabled while a buy is held; Execute Now's reason. */
 const HELD_BUY_REASON = "A buy's outcome is being checked first";
@@ -141,7 +147,7 @@ function catchUpRefusalMessage(
   // Capture review item 6: the page notice's own body for the reason.
   if (code === "not_entitled") {
     const why = membershipInactiveBody(body?.reason);
-    if (why) return `Not placed: membership inactive. ${why} ${tail}`;
+    if (why) return `Not placed: membership ${isMembershipUnconfirmed(body?.reason) ? "not confirmed" : "inactive"}. ${why} ${tail}`;
   }
 
   // powerlaw-dca R22 — no spot price fresh enough to decide on (503). Every
@@ -206,6 +212,7 @@ function catchUpRefusalMessage(
     const h = heldBuyCopy(ctx.exchange);
     return `${h.title} ${h.detail}`;
   }
+  if (code === "tick_in_flight") return `${TICK_RUNNING.title} ${TICK_RUNNING.detail}`;
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
   // an older API would send. The frame is accepted copy and stays the fallback
@@ -370,7 +377,7 @@ function MissedBuysBlock({
             const cls = classifyConfirmError(err);
             const body = (err as { body?: Parameters<typeof catchUpRefusalMessage>[0] })?.body ?? null;
             setToast({
-              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" ? "refusal" : "error",
+              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" || body?.error === "tick_in_flight" ? "refusal" : "error",
               // A confirmation-gate failure with no route-level code is the
               // gate's own refusal — render its classified detail rather than
               // a frame carrying a code the member cannot act on.
@@ -391,8 +398,9 @@ function MissedBuysBlock({
             // No "Try again": an immediate retry is refused the same way.
             // Follow-up d: nothing was placed, so the Amount row and the
             // "One market buy…" line are hidden under this refusal.
-            if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
+            if ((body?.error === "buy_outcome_unknown" || body?.error === "tick_in_flight") && err && typeof err === "object") {
+              const copy = body.error === "tick_in_flight" ? TICK_RUNNING : heldBuyCopy(exchange);
+              throw withConfirmView(err, { kind: "other", ...copy, heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
             }
             throw err;
           }
@@ -447,7 +455,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} onSaved={onRefresh} />
 
-      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null} />
+      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -581,6 +589,8 @@ function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; on
   const cfg = status.config;
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ExecuteNowOutcome | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   if (!cfg) return null;
   const enabled = cfg.enabled;
@@ -600,18 +610,34 @@ function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; on
     finally { setBusy(false); }
   };
   const doExecuteNow = async () => {
+    // The buy the member is shown and agrees to; the server refuses once it has moved.
+    const shown = cfg.next_run_at;
     if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
     try {
       // Read on both sides, not from the page's poll: that can be 30 s old, and
       // a buy it hasn't seen would be taken for this one.
       const before = await api.getAutoBuyStatus().catch(() => null);
-      await api.executeAutoBuyNow();
+      let answered = true;
+      try {
+        await api.executeAutoBuyNow(shown);
+      } catch (err) {
+        if (isRefusal(err)) {
+          setToast({ kind: "error", message: executeNowErrorText(err) });
+          await onRefresh();
+          return;
+        }
+        // No answer (a locked phone, a dropped Wi-Fi) isn't "nothing happened": the node
+        // may be buying. The button stays locked until the node has said.
+        answered = false;
+        setToast({ kind: "skipped", message: EXECUTE_NOW_NO_ANSWER });
+      }
+      const after = answered ? await api.getAutoBuyStatus().catch(() => null) : await statusOnceIdle(() => mounted.current);
+      if (!mounted.current) return;
       onRan();
-      setToast(executeNowOutcome(before, await api.getAutoBuyStatus().catch(() => null)));
+      setToast(answered ? executeNowOutcome(before, after) : lostAnswerOutcome(before ?? status, after, shown));
       await onRefresh();
     }
-    catch (err) { setToast({ kind: "error", message: executeNowErrorText(err) }); }
     finally { setBusy(false); }
   };
   const exchange = exchangeName(cfg.provider);
@@ -674,11 +700,30 @@ function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; on
 const EXECUTE_NOW_CONFIRM =
   "Buy now? This places your next scheduled buy now instead of at its scheduled time, and your schedule restarts from now. Every cap and check still applies.";
 
+const EXECUTE_NOW_NO_ANSWER = "Your node's answer didn't arrive. Checking whether the buy was made; please wait.";
+
+/** Did the node say no? Without a status there was no answer, and after a 5xx nobody knows what ran. */
+function isRefusal(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status !== undefined && status >= 400 && status < 500;
+}
+
+/** The status, once it can be read and no tick is running. Null when the member has left the page. */
+async function statusOnceIdle(stillHere: () => boolean): Promise<AutoBuyStatus | null> {
+  while (stillHere()) {
+    const s = await api.getAutoBuyStatus().catch(() => null);
+    if (s?.config && !s.config.tick_in_flight) return s;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  return null;
+}
+
 /** Execute Now's refusals (409, kraken-unknown-outcome F-C) in words; anything else as the API sent it. */
 function executeNowErrorText(err: unknown): string {
   const code = (err as { code?: string } | null)?.code;
   switch (code) {
     case "buy_outcome_unknown": return "Not run: a buy's outcome is still being checked. Auto-Buy looks it up before it buys again, so nothing was bought.";
+    case "schedule_moved": return "Not run: the scheduled buy you pressed for has already run or moved, so nothing more was bought. The page now shows the next one.";
     case "not_enabled": return "Not run: Auto-Buy isn't enabled, so nothing was bought.";
     case "tick_in_flight": return "Not run: Auto-Buy is already running a tick. Nothing was bought; try again in a moment.";
     default: return err instanceof Error ? err.message : "Execute failed.";
@@ -721,9 +766,11 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   no_credentials:          { title: "No Coinbase credentials",     body: "Connect a Coinbase CDP API key in the integration panel below." },
   credentials_invalid:     { title: "Coinbase credentials invalid", body: "Coinbase rejected the API key. Rotate the key and re-connect." },
   credentials_corrupted:   { title: "Credentials corrupted",       body: "The encrypted key could not be decrypted. Reconnect to repair." },
-  address_not_whitelisted: { title: "Withdrawal address not whitelisted", body: "Add the displayed address to Coinbase's allowlist and confirm via the integration panel below." },
+  address_not_whitelisted: { title: "Withdrawal address not whitelisted", body: "Add the displayed address to Coinbase's allowlist and confirm via the integration panel below. Withdrawals wait until you do. Turn Auto-Buy back on when you want to buy again." },
   consecutive_failures:    { title: "Auto-paused after 3 failures", body: "Review the purchase history for error messages, then re-enable." },
   // Ruling C1 (P6 capture review): a switch of exchange pauses Auto-Buy.
+  // The node has another Lightning wallet than the one the address came from.
+  wallet_changed:          { title: "Paused: withdrawal address not in your node's wallet", body: "Your node's wallet is new, or was restored from its recovery words, and doesn't have the withdrawal address any more. Set up the address now shown below, then turn Auto-Buy back on." },
   provider_changed:        { title: "Paused: exchange switched",   body: "Auto-Buy pauses when you switch exchanges. Check the new exchange's setup below, then turn Auto-Buy back on." },
 };
 
@@ -732,7 +779,7 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
 const KRAKEN_PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   no_credentials:          { title: "No Kraken key", body: "Connect a Kraken API key in the Kraken panel below." },
   credentials_invalid:     { title: "Kraken key refused", body: "Kraken rejected the API key. Create a new key with the five permissions and connect it. This also happens if another app uses the same key." },
-  address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below." },
+  address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below. Withdrawals wait until you do. Turn Auto-Buy back on when you want to buy again." },
   // Ethan, 2026-12-09: the sweep found no BTC withdrawal method and paused.
   kraken_no_withdraw_methods: { title: "Kraken can't withdraw bitcoin right now", body: "Nothing was sent; your bitcoin is still on Kraken. In Kraken, open Withdraw → Bitcoin and finish what it asks, then press Verify below and turn Auto-Buy back on." },
 };

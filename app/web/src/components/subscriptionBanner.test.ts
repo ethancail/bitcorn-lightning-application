@@ -118,6 +118,36 @@ describe("autoPayAlertContent — what a member is told about a failed or held p
     }
   });
 
+  it('says "Nothing was sent" only when the API proved it; a wallet that gave no clear answer never reads as unpaid', () => {
+    const said = (type: string, context?: Record<string, unknown>) => autoPayAlertContent(type, context).body;
+    for (const t of ["AUTOPAY_INSUFFICIENT_FUNDS", "AUTOPAY_LND_UNAVAILABLE", "AUTOPAY_PAYMENT_FAILED"]) {
+      expect(said(t, { nothing_sent: true })).toMatch(/^Nothing was sent\./);
+      expect(said(t, { nothing_sent: false })).not.toMatch(/nothing was sent/i);
+      expect(said(t, {})).not.toMatch(/nothing was sent/i); // stored before the API said
+    }
+    for (const t of ["AUTOPAY_LND_UNAVAILABLE", "AUTOPAY_PAYMENT_FAILED"]) {
+      expect(autoPayAlertContent(t, { nothing_sent: false, price_sats: 50_000 }).headline).toMatch(/may have been sent/);
+    }
+  });
+
+  it('a refused price or address right after a renewal went out never says that nothing was sent', () => {
+    for (const reason of ["price_above_cap", "price_not_integer", "deposit_address_changed"]) {
+      const said = (renewal_sent: boolean) => autoPayAlertContent("AUTOPAY_PAY_TARGET_REFUSED", { reason, renewal_sent }).body;
+      expect(said(true)).not.toMatch(/nothing (was|has been) sent/i);
+      expect(said(false)).toMatch(/nothing has been sent/i);
+    }
+  });
+
+  it("the shortage adds up: what it holds plus what it is short of is the price, the fee and the reserve", () => {
+    const { body } = autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", {
+      nothing_sent: true, shortfall_sats: 1_652, total_sats: 68_698, balance_sats: 60_000,
+      price_sats: 50_000, estimated_fee_sats: 350, reserve_sats: 20_000,
+    });
+    const [short, holds, price, fee, reserve] = [...body.matchAll(/\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, "")));
+    expect(holds + short).toBe(price + fee + reserve);
+    expect(short).toBe(1_652);
+  });
+
   // G3 rulings R5 and R6 (2026-11-06), pinned as literals: the body must not
   // promise that confirming resolves it, since a confirmed payment under
   // tolerance is never credited.

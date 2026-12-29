@@ -24,6 +24,7 @@ import react from "@vitejs/plugin-react";
 //
 // setupFiles: the test-network guard. Every test file runs it before anything
 // else loads, so no test reaches the network — see its header for the rules.
+// Then reactAct.ts, so that React warns only of an update outside act().
 //
 // ENVIRONMENTS (code-audit-2 "web test memory", ruled 2026-11-19): a jsdom
 // worker costs ~80 MB more than a node one (measured 2026-11-20, VmHWM per
@@ -64,6 +65,8 @@ import react from "@vitejs/plugin-react";
 
 /** `.test.ts` files that need the DOM, so stay on jsdom. Paths relative to app/web. */
 export const DOM_TS_TESTS: readonly string[] = [
+  "src/bitcorn-wallet/broughtBack.test.ts", // window events, sessionStorage, a form
+  "src/bitcorn-wallet/offline.test.ts", // the wallet client: window events, sessionStorage, a form
   "src/components/copyText.test.ts", // navigator.clipboard, document.execCommand
   "src/confirmInput.test.ts", // createRoot render
   "src/inputZoom.test.ts", // document.createElement + Element.matches
@@ -115,7 +118,7 @@ export default defineConfig({
       ["src/**/*.test.ts", "node"],
     ],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    setupFiles: ["src/testSetup/networkGuard.ts"],
+    setupFiles: ["src/testSetup/networkGuard.ts", "src/testSetup/reactAct.ts"],
     testTimeout: 20_000,
     minWorkers: 1,
     ...workersFromEnv(process.env.VITEST_MAX_WORKERS),

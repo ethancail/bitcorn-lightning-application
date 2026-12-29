@@ -1,13 +1,9 @@
-// RailScope — narrowly-scoped WagmiProvider + QueryClientProvider wrapper.
+// RailScope: the WagmiProvider and QueryClientProvider the wallet pages need.
 //
-// Wraps only the stablecoin routes so the rest of Bitcorn's UI doesn't
-// pay the wagmi bundle cost on every render path. The wagmi config is
-// constructed once at module load (see ./wagmi.ts); the QueryClient is
-// instantiated once per scope mount (acceptable for v1 — re-mounts on
-// route changes are rare and cheap).
-//
-// If/when other surfaces need wagmi (e.g., a future v2 buy-USDC button
-// outside the rail), promote this to a top-level provider in App.tsx.
+// It wraps the whole of both shells in App.tsx, not only the stablecoin routes,
+// so a linked wallet stays connected from page to page. So every page, the
+// treasury's included, loads wagmi and builds its config, once, when ./wagmi.ts
+// is imported.
 
 import { useMemo } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

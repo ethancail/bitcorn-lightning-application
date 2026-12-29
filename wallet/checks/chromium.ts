@@ -53,6 +53,8 @@ async function simulator(p: Page) {
   await cdp.send("WebAuthn.enable");
   return { cdp, id: await key(cdp, "internal") };
 }
+/** As a browser does it when it is told to: all that this page's site keeps here. */
+const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
 const logged = (p: Page, text: string) => p.locator("#log", { hasText: text }).waitFor();
 const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
 const problem = async (p: Page, text: string) => { const e = p.locator(".problem", { hasText: text }); await e.waitFor(); return e.innerText(); };
@@ -72,8 +74,6 @@ async function reopen(page: Page, id: string, passkeys: any[]) {
 }
 async function createWithWords(w: Page): Promise<string> {
   await shot(w, "01-create");
-  await w.click("#create");
-  await shot(w, "02-way-back");
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
   await shot(w, "03-words");
@@ -86,9 +86,6 @@ async function createWithWords(w: Page): Promise<string> {
   await w.click("#check");
   await shot(w, "05-passkey");
   await w.click("#make-passkey");
-  await title(w, "Your wallet is ready");
-  await shot(w, "06-ready");
-  await w.click("#ready");
   return words.join(" ");
 }
 
@@ -108,7 +105,7 @@ try {
   const sim = await simulator(w);
   await title(w, "Create your BitCorn wallet");
   const words = await createWithWords(w);
-  await title(w, "Link this wallet to your node?");
+  await title(w, "Last step: link your wallet");
   show("the window names the page that asked", (await w.locator("#asker").innerText()).endsWith(NODE));
   await shot(w, "07-link");
   await w.click("#approve");
@@ -124,7 +121,7 @@ try {
   await shot(w, "08-pay");
   await w.click("#approve");
   await logged(page, "SENT pay");
-  show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("1.49625") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
+  show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("$1.49 ") === false && figures.endsWith("$1.49") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
   await shot(w, "09-sent");
 
   await w.evaluate(() => localStorage.removeItem("bitcorn-wallet"));
@@ -144,10 +141,8 @@ try {
     await w.click("#approve");
     const changed = await problem(w, "fee changed");
     await shot(w, "10-fee-changed");
-    await w.click("#retry");
-    await title(w, "Approve this payment");
     const now = (await w.locator("dd").allInnerTexts()).join(" | ");
-    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.includes("1.485 ") && (await holds(SELLER)) === seller, now);
+    show("the fee changed while it was open: nothing sent, and the new figures shown", changed.includes("fee changed") && changed.includes("Nothing was sent.") && now.endsWith("$1.48") && now.includes("$0.02") && (await w.locator(".whom .address").count()) === 1 && (await holds(SELLER)) === seller, now);
     await app.fork.setFee(25);
     const { credentials: creds } = await sim.cdp.send("WebAuthn.getCredentials", { authenticatorId: sim.id });
     await w.click("#cancel");
@@ -155,7 +150,7 @@ try {
 
     // Cancel closed the window. The simulator lives in one window, so its passkeys are carried to the next.
     const second = await reopen(page, "#send", creds);
-    await title(second.w, "Send this USDC?");
+    await title(second.w, "Move this money out?");
     await shot(second.w, "11-send");
     seller = await holds(SELLER);
     await second.w.click("#approve");
@@ -194,17 +189,17 @@ try {
 
     // Everything lost but the paper
     const third = await reopen(page, "#open", []);
-    await third.w.evaluate(() => localStorage.clear());
+    await clearData(third.w);
     await third.w.click("#recover");
     await shot(third.w, "14-recover");
     await third.w.click("#recover-words");
     await third.w.fill("#recovery-words", words.replace(/^\w+/, "zebraa"));
     await third.w.click("#words-open");
-    const typo = await problem(third.w, "recovery words");
+    const typo = await problem(third.w, "recovery word");
     await third.w.fill("#recovery-words", words);
     await shot(third.w, "15-type-words");
     await third.w.click("#words-open");
-    await title(third.w, "Create a new passkey");
+    await title(third.w, "Set up this device");
     await shot(third.w, "16-replace");
     await third.w.click("#make-passkey");
     await shot(third.w, "16-try-new");
@@ -212,12 +207,12 @@ try {
     await title(third.w, "You're back in");
     await shot(third.w, "17-back-in");
     await third.w.click("#ready");
-    await title(third.w, "Your wallet is ready");
+    await title(third.w, "Your wallet is ready"); // linked already, so that is all
     seller = await holds(SELLER);
     await page.click("#pay");
     await third.w.click("#approve");
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
-    show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("aren't 12 recovery words"), typo);
+    show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
     await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
 
     // A page on a public address
@@ -238,7 +233,6 @@ try {
     const first = await simulator(tab);
     await open(tab, NODE);
     await tab.click("#link");
-    await tab.click("#create");
     await tab.click("#backup-device");
     await tab.click("#make-passkey");
     await title(tab, "Now your second device");
@@ -248,12 +242,10 @@ try {
     await title(tab, "Try your second device");
     await shot(tab, "18-try-second");
     await tab.click("#try-passkey");
-    await title(tab, "Your wallet is ready");
     // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
     const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
-    await touch(false);
-    await tab.click("#ready");
     await tab.locator("body[data-ready='1']").or(tab.locator("#approve")).first().waitFor();
+    await touch(false);
     await tab.click("#approve");
     await logged(tab, "LINKED");
     const two = await address(tab);
@@ -276,13 +268,14 @@ try {
     await first.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first.id });
     await touch(true);
     await tab.goto(WALLET);
-    await tab.evaluate(() => localStorage.clear());
+    await tab.locator("main button").first().waitFor(); // while it starts it can still put back what it has just read
+    await clearData(tab);
     await tab.reload();
     await title(tab, "Your BitCorn wallet");
     await shot(tab, "19-home");
     await tab.click("#recover");
     await tab.click("#recover-device");
-    await title(tab, "Create a new passkey");
+    await title(tab, "Set up this device");
     const fresh = await key(first.cdp, "internal");
     await touch(false);
     await tab.click("#make-passkey");
@@ -320,9 +313,9 @@ try {
     await bareCdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: false, automaticPresenceSimulation: true } });
     await bareTab.addInitScript(() => { window.open = () => null; });
     await open(bareTab, NODE);
-    for (const id of ["#link", "#create", "#backup-device", "#make-passkey"]) await bareTab.click(id);
+    for (const id of ["#link", "#backup-device", "#make-passkey"]) await bareTab.click(id);
     await bareTab.waitForTimeout(2500);
-    show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Now create your passkey");
+    show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Set up your face, fingerprint or PIN");
 
     // Mainnet, with the switch off
     await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));

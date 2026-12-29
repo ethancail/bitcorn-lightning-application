@@ -48,6 +48,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   // powerlaw-dca R36: the public product minimum (a $1 quote_min_size).
   getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
@@ -309,7 +310,6 @@ describe("R11 · an unavailable spot price leaves the due buy pending", () => {
     expect(allRuns()).toHaveLength(0);
     expect(cursor()).toBe(NOW - 60);
     expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
-    expect(stubs.listAccounts).not.toHaveBeenCalled();
     const alerts = alertsOf("AUTOBUY_PRICE_UNAVAILABLE");
     expect(alerts).toHaveLength(1);
     expect(alerts[0].status).toBe("active");

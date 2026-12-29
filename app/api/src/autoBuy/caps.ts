@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { ENV } from "../config/env";
+import { orderedUsdOf } from "./partialBuy";
 
 export type CapResult = { ok: true } | { ok: false; reason: string };
 
@@ -68,34 +69,40 @@ export function checkSingleBuyCap(intendedUsd: number): CapResult {
 }
 
 /**
- * Is the rolling 7-day + 30-day filled spend under the cap if we add this
- * intended amount? Sums filled_usd from rows in states that represent actual
- * spend (buy_filled and later; skipped_* and failed_* don't count per spec §5.2).
+ * What the last `days` days count toward a rolling cap, on both exchanges together:
+ *   · a filled buy: what it cost (filled_usd), from when it filled, also when its
+ *     bitcoin couldn't be sent home (failed_withdraw): the money is spent all the same
+ *     (Ethan, 2026-12-28). A buy is one row with one status, so it counts once;
+ *   · a buy that is placed or held (sent, and not known to be filled or refused yet):
+ *     what was ordered, from when that was written down. Without it a second buy could
+ *     pass a cap while the first is on its way (Ethan's ruling 5, 2026-12-14).
+ * skipped_*, failed_buy and buy_not_known count nothing. `exceptRunId` leaves out the
+ * held buy that is itself being checked.
  */
-export function checkRollingCaps(db: Database.Database, intendedUsd: number): CapResult {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const countedStates = ["buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed", "withdraw_confirmed"];
-  const placeholders = countedStates.map(() => "?").join(",");
-
-  const cap7 = safeCap(ENV.autoBuyMax7dUsd);
-  const row7 = db.prepare(
+function spentSince(db: Database.Database, days: number, exceptRunId = -1): number {
+  const since = Math.floor(Date.now() / 1000) - days * 86400;
+  const filled = db.prepare(
     `SELECT COALESCE(SUM(filled_usd), 0) AS total
      FROM autobuy_runs
-     WHERE status IN (${placeholders}) AND filled_at >= ?`,
-  ).get(...countedStates, nowSec - 7 * 86400) as { total: number };
-  if (row7.total + intendedUsd > cap7) {
-    return { ok: false, reason: `7d_cap:${(row7.total + intendedUsd).toFixed(2)}>${cap7}` };
-  }
+     WHERE status IN ('buy_filled', 'awaiting_withdraw_hold', 'sweep_assigned', 'withdraw_placed', 'withdraw_confirmed', 'failed_withdraw')
+       AND filled_at >= ?`,
+  ).get(since) as { total: number };
+  const open = db.prepare(
+    `SELECT error_code, intended_buy_usd FROM autobuy_runs
+     WHERE status IN ('buy_placed', 'buy_outcome_unknown') AND updated_at >= ? AND id <> ?`,
+  ).all(since, exceptRunId) as Array<{ error_code: string | null; intended_buy_usd: number }>;
+  return open.reduce((sum, row) => sum + orderedUsdOf(row), filled.total);
+}
+
+/** Do both rolling caps have room for this amount? */
+export function checkRollingCaps(db: Database.Database, intendedUsd: number, exceptRunId?: number): CapResult {
+  const cap7 = safeCap(ENV.autoBuyMax7dUsd);
+  const total7 = spentSince(db, 7, exceptRunId) + intendedUsd;
+  if (total7 > cap7) return { ok: false, reason: `7d_cap:${total7.toFixed(2)}>${cap7}` };
 
   const cap30 = safeCap(ENV.autoBuyMax30dUsd);
-  const row30 = db.prepare(
-    `SELECT COALESCE(SUM(filled_usd), 0) AS total
-     FROM autobuy_runs
-     WHERE status IN (${placeholders}) AND filled_at >= ?`,
-  ).get(...countedStates, nowSec - 30 * 86400) as { total: number };
-  if (row30.total + intendedUsd > cap30) {
-    return { ok: false, reason: `30d_cap:${(row30.total + intendedUsd).toFixed(2)}>${cap30}` };
-  }
+  const total30 = spentSince(db, 30, exceptRunId) + intendedUsd;
+  if (total30 > cap30) return { ok: false, reason: `30d_cap:${total30.toFixed(2)}>${cap30}` };
 
   return { ok: true };
 }
@@ -112,29 +119,16 @@ export type WindowHeadroom = { cap: number; spent: number; headroom: number };
  * (decisions/2026-09-14-partial-catchup-with-remainder-retained.md, D5). That
  * question cannot be asked of a boolean.
  *
- * Sums the same counted states over the same windows as checkRollingCaps, so
- * the two cannot disagree about what has been spent.
+ * Counts as checkRollingCaps does (spentSince), so the two cannot disagree about
+ * what has been spent.
  *
  * `cap` and `headroom` are always finite: a rejected cap is 0, with no room.
  */
 export function rollingHeadroom(db: Database.Database): { d7: WindowHeadroom; d30: WindowHeadroom } {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const countedStates = ["buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed", "withdraw_confirmed"];
-  const placeholders = countedStates.map(() => "?").join(",");
-
-  const spentIn = (windowDays: number): number => {
-    const row = db.prepare(
-      `SELECT COALESCE(SUM(filled_usd), 0) AS total
-       FROM autobuy_runs
-       WHERE status IN (${placeholders}) AND filled_at >= ?`,
-    ).get(...countedStates, nowSec - windowDays * 86400) as { total: number };
-    return row.total;
-  };
-
   const cap7 = safeCap(ENV.autoBuyMax7dUsd);
-  const spent7 = spentIn(7);
+  const spent7 = spentSince(db, 7);
   const cap30 = safeCap(ENV.autoBuyMax30dUsd);
-  const spent30 = spentIn(30);
+  const spent30 = spentSince(db, 30);
 
   return {
     d7: { cap: cap7, spent: spent7, headroom: Math.max(0, cap7 - spent7) },
@@ -197,7 +191,8 @@ export function capWarning(baseUnitUsd: number, frequency: string, multiplier: n
 }
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
- * hit. Returns the new count. While a limit is rejected the pause keeps that
+ * hit. Returns the new count. A pause that already names what to fix (the address,
+ * the key, a new wallet) keeps its reason. While a limit is rejected the pause keeps that
  * reason: it is what the operator must fix, and the scheduler goes on looking
  * up a held buy under it.
  */
@@ -209,8 +204,9 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
     `UPDATE autobuy_config
      SET consecutive_failures = consecutive_failures + 1,
          paused_reason = CASE
-           WHEN consecutive_failures + 1 >= ? THEN ?
-           ELSE paused_reason
+           WHEN consecutive_failures + 1 < ? THEN paused_reason
+           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid', 'wallet_changed') THEN paused_reason
+           ELSE ?
          END,
          enabled = CASE
            WHEN consecutive_failures + 1 >= ? THEN 0
@@ -224,13 +220,32 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
   if (!row) return { consecutive_failures: 0, paused: false };
   return {
     consecutive_failures: row.consecutive_failures,
-    paused: row.paused_reason === reason,
+    paused: row.consecutive_failures >= threshold,
   };
 }
 
 /**
- * On a successful sweep/withdraw, reset the failure counter.
+ * On a filled buy (Ethan, 2026-12-28), a found or re-placed held one, or a withdrawal that
+ * arrived: the count of failures starts again. It never ends a pause.
  */
 export function resetFailureCounter(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0 WHERE id = 1`).run();
+}
+
+/**
+ * The withdrawal address is confirmed, by the member (Coinbase) or by Kraken's own list:
+ * after a refusal the wait ends, and so does the pause that named the address. Auto-Buy
+ * itself stays off, so that nothing is bought only to get the bitcoin home.
+ */
+export function addressConfirmed(db: Database.Database): void {
+  db.prepare(
+    `UPDATE autobuy_config SET withdraw_address_whitelisted_at = ?, withdrawals_wait = 0,
+        paused_reason = CASE WHEN paused_reason = 'address_not_whitelisted' THEN NULL ELSE paused_reason END
+      WHERE id = 1`,
+  ).run(Math.floor(Date.now() / 1000));
+}
+
+/** The member turns Auto-Buy on (POST /enable): the pause, the count of failures and a wait for the address end. */
+export function turnOn(db: Database.Database): void {
+  db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0, withdrawals_wait = 0 WHERE id = 1`).run();
 }

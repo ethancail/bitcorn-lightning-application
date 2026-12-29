@@ -22,9 +22,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import QRCode from "qrcode";
+import { formatDistanceStrict } from "date-fns";
 import {
   api,
   type ExchangeRate,
+  type OfflineMembership,
   type SubscriptionStatus,
   type SubscriptionStatusApplicable,
   type SubscriptionStatusNotApplicable,
@@ -42,6 +44,7 @@ import { pendingPaymentCopy, pendingPaymentView, type PendingView } from "./pend
 import { usePendingPayment } from "./usePendingPayment";
 import { Amount, usableUsd } from "./amount/Amount";
 import { NoRateNote } from "./amount/NoRateNote";
+import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
 import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
 import { Sentence } from "./membership/Sentence";
@@ -80,7 +83,8 @@ function RateLines() {
 const PendingContext = createContext<PendingView | null>(null);
 
 /** "Payment sent, waiting for confirmation": only when it applies, directly
- *  above the button. The button stays — the pay modal's repeat step already
+ *  above the button. The button stays, quiet and in other words: it is also the
+ *  way to send again when a payment got stuck, and the pay modal's repeat step
  *  guards a second send. */
 function PendingNotice() {
   const view = useContext(PendingContext);
@@ -117,8 +121,9 @@ type ViewState =
   | { kind: "loading" }
   | { kind: "ok"; status: SubscriptionStatus }
   | { kind: "auth_error"; statusCode: number; detail?: string }
-  | { kind: "infrastructure_error"; detail?: string }
-  | { kind: "transport_unreachable"; detail?: string }
+  | { kind: "infrastructure_error"; detail?: string; waiting?: boolean }
+  /** `answered`: BitCorn said it is still checking for payments. `offline`: it said nothing. */
+  | { kind: "transport_unreachable"; detail?: string; answered: boolean; offline: OfflineMembership | null }
   | { kind: "network_error"; detail?: string };
 
 /** Derive a stable string key from a view state — the signal that
@@ -199,10 +204,16 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
       } else if (statusCode === 503 && code === "treasury_unreachable") {
         // Spec §10 #4 — upstream-service recovery: automatic when the
         // connection restores; Refresh now has no lockout.
-        setView({ kind: "transport_unreachable", detail });
+        setView({
+          kind: "transport_unreachable",
+          detail,
+          answered: err?.body?.answered === true,
+          offline: err?.body?.offline ?? null,
+        });
       } else if (statusCode === 503) {
-        // no_local_token / no_treasury_key — local-side prerequisites.
-        setView({ kind: "infrastructure_error", detail });
+        // no_local_token / no_treasury_key — local-side prerequisites. Or a new
+        // node that BitCorn has no place for this hour (`waiting`).
+        setView({ kind: "infrastructure_error", detail, waiting: code === "sign_ups_full" });
       } else {
         setView({ kind: "network_error", detail });
       }
@@ -259,7 +270,7 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
     return (
       <HoldSpace>
         <ErrorPanel
-          message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
+          message={view.kind === "network_error" ? COPY.networkError : view.waiting ? COPY.signUpsFull : COPY.infraError}
           detail={view.detail}
           onRetry={fetchStatus}
           stateEnteredAt={stateEnteredAt}
@@ -270,7 +281,13 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
   if (view.kind === "transport_unreachable") {
     return (
       <HoldSpace>
-        <TransportUnreachablePanel detail={view.detail} onRetry={fetchStatus} stateEnteredAt={stateEnteredAt} />
+        <TransportUnreachablePanel
+          detail={view.detail}
+          answered={view.answered}
+          offline={view.offline}
+          onRetry={fetchStatus}
+          stateEnteredAt={stateEnteredAt}
+        />
       </HoldSpace>
     );
   }
@@ -355,7 +372,7 @@ function QrImage({ value, size = 176 }: { value: string; size?: number }) {
   return (
     <div className="sub-qr">
       {dataUrl
-        ? <img src={dataUrl} alt="Subscription deposit address QR code" width={size} height={size} />
+        ? <img src={dataUrl} alt="Membership deposit address QR code" width={size} height={size} />
         : <div className="sub-qr-placeholder" style={{ width: size, height: size }} />}
     </div>
   );
@@ -475,6 +492,7 @@ function ApplicablePanel({
   // G3 (ruled 2026-11-11): while payments are blocked, nothing asks for a
   // payment the node won't make; the button is disabled.
   const blocked = payBlocked(status);
+  const waiting = useContext(PendingContext) != null;
   const stay = connectionStaysOpen(status);
   const price = inline(status.price_sats);
   const period = status.period_days;
@@ -536,16 +554,19 @@ function ApplicablePanel({
       <div className="membership-action">
         {/* Ruled 2026-11-20 ("recs", 1): the dark primary button (Withdraw's
             "Review withdrawal") wherever renewing is due; paid up keeps the
-            outline, since renewing early is optional. */}
+            outline, since renewing early is optional, and so does a payment
+            on its way: nothing more is due. */}
         <button
-          className={`${shape === "paidUp" ? "sub-btn" : "btn btn-primary"} membership-button`}
+          className={`${shape === "paidUp" || waiting ? "sub-btn" : "btn btn-primary"} membership-button`}
           onClick={handlers.onRenew}
           disabled={blocked}
         >
-          {shape === "prepay" ? COPY.payButton : COPY.renewButton}
+          {waiting ? COPY.repeatButton : shape === "prepay" ? COPY.payButton : COPY.renewButton}
         </button>
         {!blocked && (
-          <p className="membership-button-line"><Sentence text={COPY.uses(price)} amounts={[price]} /></p>
+          <p className="membership-button-line">
+            {waiting ? COPY.repeatLine : <Sentence text={COPY.uses(price)} amounts={[price]} />}
+          </p>
         )}
       </div>
 
@@ -630,14 +651,6 @@ function DepositBlock({
   helper: string;
   fineprint: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = useCallback(() => {
-    void copyText(status.deposit_address).then((ok) => {
-      if (!ok) return;
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  }, [status.deposit_address]);
   // treasury-price-trust C15: no address, QR, URI or copy unless the status is
   // verified and the address is the pinned one. One S-state per panel screen
   // (accepted by Ethan 2026-11-11): the full S-state is the notice above the
@@ -645,13 +658,26 @@ function DepositBlock({
   if (!depositAddressDisplay(status).show) {
     return payBlocked(status) ? <p className="sub-deposit-helper">{COPY.addressHidden}</p> : null;
   }
+  return <AddressBlock address={status.deposit_address} sats={status.price_sats} helper={helper} fineprint={fineprint} />;
+}
+
+/** The address, its QR and its copy button. The caller has decided that it may show. */
+function AddressBlock({ address, sats, helper, fineprint }: { address: string; sats: number; helper: string; fineprint: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = useCallback(() => {
+    void copyText(address).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  }, [address]);
   return (
     <div className="sub-deposit">
       {/* The QR / BIP-21 amount is the sats, exactly. */}
-      <QrImage value={bip21Uri(status.deposit_address, status.price_sats)} />
+      <QrImage value={bip21Uri(address, sats)} />
       <div className="sub-deposit-right">
         <div className="sub-stat-label">{COPY.addressLabel}</div>
-        <code className="sub-deposit-address">{chunkAddress(status.deposit_address)}</code>
+        <code className="sub-deposit-address">{chunkAddress(address)}</code>
         <button className="sub-btn sub-deposit-copy" onClick={handleCopy}>
           {copied ? COPY.copied : COPY.copyAddress}
         </button>
@@ -946,18 +972,32 @@ function ErrorPanel({
 // when the tunnel reconnects.
 function TransportUnreachablePanel({
   detail,
+  answered,
+  offline,
   onRetry,
   stateEnteredAt,
 }: {
   detail?: string;
+  answered: boolean;
+  offline: OfflineMembership | null;
   onRetry: () => void;
   stateEnteredAt: number | null;
 }) {
   const duration = useLiveDuration(stateEnteredAt ?? Date.now());
   return (
     <section className="sub-panel">
-      <PanelHeader mark={{ kind: "dim-red", label: COPY.mark.unreachable }} />
-      <AlertBox variant="dim-red" icon="✕">{COPY.unreachable}</AlertBox>
+      {answered ? (
+        <>
+          <PanelHeader mark={{ kind: "gray-pulsing", label: COPY.mark.checking }} />
+          <AlertBox variant="dashed" icon="i">{COPY.checkingPayments}</AlertBox>
+        </>
+      ) : (
+        <>
+          <PanelHeader mark={{ kind: "dim-red", label: COPY.mark.unreachable }} />
+          <AlertBox variant="dim-red" icon="✕">{COPY.unreachable}</AlertBox>
+          {offline && <OfflineMembershipNote offline={offline} />}
+        </>
+      )}
       <div className="membership-action">
         <button className="sub-btn" onClick={onRetry}>{COPY.refreshNow} <span aria-hidden>→</span></button>
       </div>
@@ -969,4 +1009,46 @@ function TransportUnreachablePanel({
       </Rows>
     </section>
   );
+}
+
+/** What this node knows itself while BitCorn gives no answer. The address stays
+ *  behind the member's own "I haven't paid since": a payment from a wallet elsewhere
+ *  can't be seen from here, and nobody who has paid may be asked to pay again. */
+function OfflineMembershipNote({ offline }: { offline: OfflineMembership }) {
+  const [notPaid, setNotPaid] = useState(false);
+  switch (offline.state) {
+    case "paid_up":
+      return <p className="membership-lead">{COPY.offlinePaidUp(formatDate(offline.checked_at), formatDate(offline.paid_through))}</p>;
+    case "waiting": {
+      const amount = offline.amount_sats == null ? COPY.offlineAPayment : formatSats(offline.amount_sats);
+      const ago = formatDistanceStrict(offline.sent_at, Date.now(), { addSuffix: true, roundingMethod: "floor" });
+      return <p className="membership-lead">{offline.sent ? COPY.offlineSent(amount, ago) : COPY.offlineMaySent(amount, ago)}</p>;
+    }
+    case "ask":
+      return (
+        <>
+          <p className="membership-lead">{COPY.offlineDontRepeat}</p>
+          <p className="membership-lead">{COPY.offlineAsk(formatDate(offline.checked_at))}</p>
+        </>
+      );
+    case "renew":
+      return (
+        <>
+          <p className="membership-lead">{COPY.offlineDontRepeat}</p>
+          <p className="membership-lead">{COPY.offlineRenew(formatDate(offline.paid_through))}</p>
+          {notPaid ? (
+            <AddressBlock
+              address={offline.deposit_address}
+              sats={offline.price_sats}
+              helper={COPY.sendExactly(offline.price_sats, offline.period_days)}
+              fineprint={COPY.offlinePrice(formatDate(offline.checked_at))}
+            />
+          ) : (
+            <div className="membership-action">
+              <button className="sub-btn" onClick={() => setNotPaid(true)}>{COPY.offlineShow}</button>
+            </div>
+          )}
+        </>
+      );
+  }
 }

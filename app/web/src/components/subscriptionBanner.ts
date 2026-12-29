@@ -159,7 +159,7 @@ export function bannerFor(
       // Item 12: the dollar amount, with the sats beside it.
       const amount = renewalAmount(status.price_sats, usdRate);
       const context =
-        `Your subscription lapsed on ${lapsedOn}. Hosted services are ` +
+        `Your membership lapsed on ${lapsedOn}. Hosted services are ` +
         `paused; your channel and routing still work.`;
       return {
         render: true,
@@ -223,7 +223,7 @@ export function priceChangeBannerFor(cfg: AutoPayConfig | null): PriceChangeBann
     cfg.last_acknowledged_price != null ? fmtSats(cfg.last_acknowledged_price) : "a different amount";
   return {
     render: true,
-    headline: "Subscription price has changed",
+    headline: "Membership price has changed",
     body: `Your auto-pay will now charge ${fmtSats(cfg.current_price)}. Previously: ${prev}.`,
   };
 }
@@ -236,7 +236,11 @@ export function priceChangeBannerFor(cfg: AutoPayConfig | null): PriceChangeBann
 export function autoPayAlertContent(
   type: string,
   context?: Record<string, unknown> | null,
+  tries = 1,
 ): { headline: string; body: string } {
+  // "Nothing was sent" only where the API proved it. An alert stored before the
+  // API said so has no such field.
+  const nothingSent = context?.nothing_sent === true;
   switch (type) {
     case "AUTOPAY_SETTLEMENT_OVERDUE":
       return {
@@ -254,11 +258,11 @@ export function autoPayAlertContent(
       return context?.reason === "no_acknowledged_price"
         ? {
             headline: "Auto-pay needs you to accept the price",
-            body: "Auto-pay won't pay until you accept the subscription price. Pay from this node once, or accept the price shown.",
+            body: "Auto-pay won't pay until you accept the membership price. Pay from this node once, or accept the price shown.",
           }
         : {
             headline: "Auto-pay is paused: the price went up",
-            body: "Auto-pay won't pay the new subscription price until you accept it.",
+            body: "Auto-pay won't pay the new membership price until you accept it.",
           };
     // treasury-price-trust (spec §8): the S1–S6 draft copy, split at its
     // first sentence (paymentTrust.ts). DRAFT until the screenshot gate.
@@ -274,36 +278,89 @@ export function autoPayAlertContent(
         trust,
         trust.state === "S4_price_above_cap" ? renewalAmount(trust.price_sats, null).text : undefined,
       );
-      return { headline, body };
+      // This one can come right after a renewal went out.
+      return { headline, body: c.renewal_sent === true ? body.replace("Nothing has been", "Nothing more has been") : body };
     }
     case "AUTOPAY_INSUFFICIENT_FUNDS":
       return {
-        headline: "Auto-pay couldn't renew your subscription",
-        body: "Your node's on-chain balance is below the renewal amount plus fee.",
+        headline: "Auto-pay couldn't renew your membership",
+        body: shortOfBitcoin(context ?? {}, nothingSent, tries),
       };
     case "AUTOPAY_LND_UNAVAILABLE":
+      if (!nothingSent) return maybeSent(context);
       return {
         headline: "Auto-pay couldn't reach your node's wallet",
-        body: "Auto-pay will retry automatically once your wallet is reachable.",
+        body: `Nothing was sent. ${TRIES_AGAIN}`,
       };
     case "AUTOPAY_PAYMENT_FAILED":
+      if (!nothingSent) return maybeSent(context);
       return {
-        headline: "Auto-pay renewal failed to send",
-        body: "The renewal payment couldn't be broadcast.",
+        headline: "Auto-pay couldn't renew your membership",
+        body: `Nothing was sent. ${TRIES_AGAIN}`,
       };
+    // The fee is asked for before anything is sent, so this one never sends.
     case "AUTOPAY_FEE_ESTIMATE_FAILED":
       return {
         headline: "Auto-pay couldn't estimate the network fee",
-        body: "Auto-pay will retry automatically.",
+        body: `Nothing was sent. ${TRIES_AGAIN}`,
       };
-    case "AUTOPAY_SUCCEEDED":
+    // Sent, not yet counted: the treasury credits at the first confirmation.
+    case "AUTOPAY_SUCCEEDED": {
+      const price = sats(context, "price_sats");
       return {
-        headline: "Auto-pay renewed your subscription",
-        body: "Your subscription was renewed automatically.",
+        headline: "Auto-pay sent your renewal",
+        body: `Your node sent ${price != null ? fmtSats(price) : "the payment"}. It counts after its first confirmation, usually within an hour.`,
       };
+    }
     default:
       return { headline: "Auto-pay update", body: "" };
   }
+}
+
+const TRIES_AGAIN = "Auto-pay tries again every hour, and once a day after three tries.";
+
+function sats(context: Record<string, unknown> | null | undefined, key: string): number | null {
+  const v = context?.[key];
+  return typeof v === "number" ? v : null;
+}
+
+/** The API asked the wallet to send and does not know what came of it. */
+function maybeSent(context: Record<string, unknown> | null | undefined): { headline: string; body: string } {
+  const price = sats(context, "price_sats");
+  return {
+    headline: "Your renewal may have been sent",
+    body:
+      `Your node asked its wallet to send ${price != null ? fmtSats(price) : "the payment"} and didn't get a clear answer. ` +
+      "If it was sent, it counts once it's confirmed. Auto-pay won't send another while this is open.",
+  };
+}
+
+/** What is missing and what to do. The figures are the API's. There are none on
+ *  an older alert, or when LND refused a wallet that holds more than we'd ask. */
+function shortOfBitcoin(c: Record<string, unknown>, nothingSent: boolean, tries: number): string {
+  const daily = tries >= 3;
+  const opening = nothingSent ? "Nothing was sent. " : "";
+  const n = (v: number) => v.toLocaleString("en-US");
+  const [short, holds, price, fee] = ["shortfall_sats", "total_sats", "price_sats", "estimated_fee_sats"].map((k) => sats(c, k));
+  const reserve = sats(c, "reserve_sats") ?? 0;
+  if (short === 0) {
+    return `${opening}There's enough bitcoin in your node's wallet, but some of it isn't confirmed yet. Your node pays by itself once it is.`;
+  }
+  if (short == null || holds == null || price == null || fee == null) {
+    return (
+      `${opening}Your node's wallet doesn't have enough for the renewal, the network fee and what it must keep back. ` +
+      `Add bitcoin, and your node pays by itself.${daily ? " It also tries once a day." : ""}`
+    );
+  }
+  const needs =
+    reserve > 0
+      ? `${n(price)} for the renewal, about ${n(fee)} for the network fee, and ${n(reserve)} it must keep back for its connections`
+      : `${n(price)} for the renewal and about ${n(fee)} for the network fee`;
+  return (
+    `${opening}Your node's wallet is short by ${fmtSats(short)}: it holds ${n(holds)}, and it needs ${needs}. ` +
+    `Add at least ${fmtSats(short)}, and your node pays by itself once they confirm.${daily ? " Until then it tries once a day." : ""} ` +
+    "Or pay from another wallet, but don't do both."
+  );
 }
 
 /** Nav-badge severity contributed by auto-pay state: amber for a pending price

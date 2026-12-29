@@ -88,10 +88,19 @@ export function largestMultiplier(tiers: AutoBuyTier[]): number | null {
 // ── R16: the entitlement notice ─────────────────────────────────────────────
 
 /**
- * The membership-inactive title (Ethan's ruling, capture review item 6): the
- * same for every reason, on the page notice and the alert alike.
+ * Does this reason only say that the node's token is missing or out of date? Then
+ * nothing is known about the membership, and a due buy waits (Ethan, 2026-12-28).
  */
-export const MEMBERSHIP_INACTIVE_TITLE = "Auto-Buy paused: membership inactive";
+export function isMembershipUnconfirmed(reason: string | null | undefined): boolean {
+  return reason === "no_token" || reason === "expired";
+}
+
+/** The title for one of the gate's reasons, on the page notice and the alert alike. */
+export function membershipTitle(reason: string | null | undefined): string {
+  return isMembershipUnconfirmed(reason)
+    ? "Auto-Buy is waiting: membership not confirmed"
+    : "Auto-Buy paused: membership inactive";
+}
 
 /**
  * The membership-inactive body for one of the gate's reasons (Ethan's ruling,
@@ -103,10 +112,11 @@ export function membershipInactiveBody(reason: string | null | undefined): strin
     case "payment_scope":
       return "Pay the monthly membership and buys resume within a few hours.";
     case "no_token":
-      return "This node hasn't received its membership yet. A new node gets it shortly after it starts; " +
+      return "This node hasn't received its membership yet, and a buy that falls due waits for it. " +
+        "A new node gets it shortly after it starts; " +
         "if this stays, check the node's membership on the treasury.";
     case "expired":
-      return "This node couldn't renew its membership. It keeps trying; if this stays, check its connection to the treasury.";
+      return "This node couldn't renew its membership, and a buy that falls due waits for that. It keeps trying; if this stays, check its connection to the treasury.";
     default:
       return null;
   }
@@ -123,7 +133,7 @@ const MEMBERSHIP_INACTIVE_FALLBACK = "This node's membership is inactive, so sch
 export function entitlementNotice(e: AutoBuyEntitlement | null | undefined): { title: string; message: string } | null {
   if (!e || e.entitled) return null;
   return {
-    title: MEMBERSHIP_INACTIVE_TITLE,
+    title: membershipTitle(e.reason),
     message: membershipInactiveBody(e.reason) ?? MEMBERSHIP_INACTIVE_FALLBACK,
   };
 }
@@ -131,6 +141,11 @@ export function entitlementNotice(e: AutoBuyEntitlement | null | undefined): { t
 /** True when the status says this node's membership does not allow buying. */
 export function isMembershipInactive(e: AutoBuyEntitlement | null | undefined): boolean {
   return e != null && !e.entitled;
+}
+
+/** True when a due buy waits, because the node can't tell what its membership is. */
+export function waitsForMembership(e: AutoBuyEntitlement | null | undefined): boolean {
+  return e != null && !e.entitled && isMembershipUnconfirmed(e.reason);
 }
 
 // ── R4/R21: the cap warning ─────────────────────────────────────────────────
@@ -179,7 +194,11 @@ export function nextBuyLine(
   entitlement?: AutoBuyEntitlement | null,
   missingKeyFor: ExchangeName | null = null,
 ): string | null {
-  if (isMembershipInactive(entitlement)) return "Next buy: paused — membership inactive.";
+  if (isMembershipInactive(entitlement)) {
+    return waitsForMembership(entitlement)
+      ? "Next buy: waits until your membership is confirmed."
+      : "Next buy: paused — membership inactive.";
+  }
   if (missingKeyFor) return `Next buy: none until you connect ${missingKeyFor}.`;
   if (!model) return null;
   const { spot, ratio, multiplier, next_buy_usd } = model.today;
@@ -227,9 +246,11 @@ export function thisBuyCard(
  */
 export function runReasonText(code: string | null | undefined): { text: string; raw: string | null } {
   if (!code) return { text: "", raw: null };
-  if (code === "payment_scope" || code === "no_token" || code === "expired") {
-    return { text: "Membership inactive", raw: code };
-  }
+  if (code === "payment_scope") return { text: "Membership inactive", raw: code };
+  // Rows from before 2026-12-28, when such a buy was skipped.
+  if (isMembershipUnconfirmed(code)) return { text: "Membership not confirmed", raw: code };
+  if (code === "in_old_account") return { text: "In your old account", raw: code };
+  if (code === "not_placed_while_paused") return { text: "Never reached the exchange; not sent again because Auto-Buy was paused", raw: code };
   const single = /^single_buy_cap:[^>]*>(\d+(?:\.\d+)?)$/.exec(code);
   if (single) return { text: `Over the ${fmtUsd(Number(single[1]))} single-buy limit`, raw: code };
   // powerlaw-dca R40: a partial buy's row carries the amount ordered.

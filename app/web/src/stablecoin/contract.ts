@@ -1,8 +1,9 @@
 // SettlementRouter + USDC contract bindings shared by the rail's components.
 //
 // The SettlementRouter address is read at runtime from
-// /api/stablecoin/contract-state (the sync loop's cache); the USDC address
-// is chain-static (Circle's published deployments) so we hardcode by chain.
+// /api/stablecoin/contract-state (the sync loop's cache, filled by the Worker),
+// and a send goes ahead only when it is the one below (submitGuard.ts). The USDC
+// address is chain-static (Circle's published deployments) so we hardcode by chain.
 //
 // USDC reference: spec §0 T6 — Circle's native deployments on each BASE
 // chain. Sepolia: testnet USDC, mainnet: native USDC (not bridged).
@@ -26,6 +27,19 @@ export const USDC_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
 };
 
 /**
+ * BitCorn's own SettlementRouter, by chain ID: the contract a member approves for
+ * their USDC, so it comes with the release and not from the Worker. From the deploy
+ * records in bitcorn-stablecoin-rail/broadcast (mainnet run-1786139686617.json,
+ * Sepolia run-1779471399243.json). A chain without an entry isn't checked. A new
+ * contract needs a release that names it BEFORE the Worker does: older releases
+ * refuse to send from then on.
+ */
+export const ROUTER_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  84532: "0xF1Bc89974f8520b7f98e7cF0C689a7077aF04c78",
+  8453: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf",
+};
+
+/**
  * Minimal IERC20 ABI — only the read+write functions the rail calls
  * directly. balanceOf is informational (the backend has a cached balance
  * via /balance); approve + allowance support the two-step approve→settle
@@ -38,8 +52,9 @@ export const ERC20_ABI = parseAbi([
 ]);
 
 /**
- * Minimal SettlementRouter ABI — `settle(...)` for writes, `paused()` for
- * the post-revert reason classifier (revertClassifier.ts). Steady-state
+ * Minimal SettlementRouter ABI — `settle(...)` for writes, the three limit
+ * reads for the send's check before any wallet prompt (settleFlow.ts rule 1b),
+ * and `paused()` for the post-revert reason classifier (revertClassifier.ts). Steady-state
  * reads (feeBps, paused, feeRecipient) all go through the API container's
  * cache via /api/stablecoin/contract-state; the only reason to read
  * `paused()` directly is to attribute a *just-observed* revert at the
@@ -48,6 +63,9 @@ export const ERC20_ABI = parseAbi([
  */
 export const SETTLEMENT_ROUTER_ABI = parseAbi([
   "function settle(address recipient, uint256 amount, bytes32 tradeRef) external",
+  "function maxTxAmount() view returns (uint256)",
+  "function dailyVolumeCap() view returns (uint256)",
+  "function currentWindowVolume() view returns (uint256)",
   "function paused() view returns (bool)",
 ]);
 
@@ -85,6 +103,35 @@ export function formatUsdcExact(units: bigint): string {
   const whole = units / divisor;
   const frac = (units % divisor).toString().padStart(USDC_DECIMALS, "0").replace(/0+$/, "");
   return `${whole.toString()}.${frac.padEnd(2, "0")}`;
+}
+
+/** "1850.00" → "1,850.00": commas in the whole part of a formatted amount. */
+export function groupThousands(formatted: string): string {
+  const [whole, ...rest] = formatted.split(".");
+  return [whole.replace(/\B(?=(\d{3})+$)/g, ","), ...rest].join(".");
+}
+
+/** formatUsdcExact with commas: 1850375000n → "1,850.375". */
+export function formatUsdcGrouped(units: bigint): string {
+  return groupThousands(formatUsdcExact(units));
+}
+
+/** As dollars and cents: 1850375000n → "$1,850.37". Never more than there is, or than they get. A USDC is a dollar; where money goes to or comes from another place the page says USDC too. */
+export const dollars = (units: bigint): string => `$${groupThousands(formatUsdc(units))}`;
+/** The same for a fee: rounded up, so that it never looks smaller than it is. */
+export const feeInDollars = (units: bigint): string => dollars(units + 9_999n);
+/** To the last digit, for a payment's details: 1850375000n → "$1,850.375". */
+export const dollarsExact = (units: bigint): string => `$${formatUsdcGrouped(units)}`;
+export const isWholeCents = (units: bigint): boolean => units % 10_000n === 0n;
+
+/**
+ * What a member typed as an amount, without its thousands commas. Only commas
+ * in the right places go: "1,85" stays as typed, so parseUsdcAmount refuses it
+ * instead of reading it as 185.
+ */
+export function withoutThousandsCommas(typed: string): string {
+  const trimmed = typed.trim();
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(trimmed) ? trimmed.replace(/,/g, "") : trimmed;
 }
 
 /** A fee rate in basis points as a percent, to the basis point: 25 → "0.25", 30 → "0.3". */

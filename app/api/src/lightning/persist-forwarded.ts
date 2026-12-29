@@ -1,6 +1,23 @@
 import { db } from "../db";
 import { getLndForwards, isLndAvailable } from "./lnd";
 
+/** How far before the newest stored forward a round starts again: LND may write
+ *  one down a little late. What is read twice is stored once. */
+const OVERLAP_MS = 60 * 60 * 1000;
+
+/** What a round asks LND for: the whole history the first time, then only from
+ *  shortly before the newest forward stored. Pages come oldest first, so a round
+ *  that stops halfway leaves no gap. A date in the future (the clock was once
+ *  wrong) is not taken as the newest. */
+function whatIsNew(): { after: string; before: string } | undefined {
+  const now = Date.now();
+  const { newest } = db
+    .prepare("SELECT MAX(created_at) AS newest FROM payments_forwarded WHERE created_at <= ?")
+    .get(now) as { newest: number | null };
+  if (newest === null) return undefined;
+  return { after: new Date(newest - OVERLAP_MS).toISOString(), before: new Date(now).toISOString() };
+}
+
 /**
  * Syncs LND forwarding history into payments_forwarded.
  * Paginates through getForwards and inserts new rows (UNIQUE on
@@ -9,11 +26,12 @@ import { getLndForwards, isLndAvailable } from "./lnd";
 export async function syncForwardingHistory(): Promise<void> {
   if (!isLndAvailable()) return;
 
+  const range = whatIsNew();
   let token: string | undefined;
 
   do {
     // LND 0.20.0: limit cannot be passed alongside a pagination token
-    const page = await getLndForwards(token ? { token } : { limit: 100 });
+    const page = await getLndForwards(token ? { token } : { limit: 100, ...range });
     for (const f of page.forwards) {
       const createdAt = f.created_at
         ? new Date(f.created_at).getTime()

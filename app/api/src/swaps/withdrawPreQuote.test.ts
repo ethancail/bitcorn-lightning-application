@@ -23,6 +23,7 @@ const HUB = "02b759b1552f6471599420c9aa8b7fb52c0a343ecc8a06157b452b5a3b107a1bca"
 process.env.TREASURY_PUBKEY = HUB;
 const ME = "02" + "11".repeat(32);
 
+const lnd = vi.hoisted(() => ({ getLndChannels: vi.fn() }));
 const loop = vi.hoisted(() => ({
   getLoopOutQuote: vi.fn(async (amt: number) => ({
     swap_fee_sat: 500, prepay_amt_sat: 1_000, miner_fee: 3_000, total_cost_sats: 4_500,
@@ -38,6 +39,11 @@ vi.mock("../lightning/loop", async (importOriginal) => {
     getLoopOutQuote: loop.getLoopOutQuote,
   };
 });
+vi.mock("../lightning/lnd", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/lnd")>()),
+  ownsLndChainAddress: async () => true, // the node's own wallet
+  getLndChannels: lnd.getLndChannels,
+}));
 vi.mock("./loopProvider", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./loopProvider")>();
   return { ...actual, isLoopAvailable: vi.fn(async () => ({ available: true })) };
@@ -55,13 +61,13 @@ const { getMemberSwapLimits, checkMemberLoopOutPolicy } = await import("./swapPo
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
-function hubLocal(local: number) {
+function hubLocal(local: number, updatedAt = Date.now()) {
   db.prepare("DELETE FROM lnd_channels").run();
   db.prepare(`
     INSERT INTO lnd_channels (channel_id, peer_pubkey, capacity_sat, local_balance_sat, remote_balance_sat,
       active, private, updated_at, local_reserve_sat, remote_reserve_sat, is_initiator)
     VALUES ('800000x1x0', ?, 5000000, ?, ?, 1, 0, ?, 50000, 50000, 0)
-  `).run(HUB, local, 4_900_000 - local, Date.now());
+  `).run(HUB, local, 4_900_000 - local, updatedAt);
 }
 
 async function quote(amount: number): Promise<{ status: number; body: any }> {
@@ -82,6 +88,41 @@ const rows = () => (db.prepare("SELECT COUNT(*) AS n FROM swap_requests").get() 
 beforeEach(() => {
   db.prepare("DELETE FROM swap_requests").run();
   loop.getLoopOutQuote.mockClear();
+  lnd.getLndChannels.mockReset();
+});
+
+// Backlog 1ea1ac861f: a withdrawal was judged on stored figures of any age.
+describe("figures older than 5 minutes are read again first", () => {
+  const OLD = () => Date.now() - 6 * 60_000;
+  const now = (local: number) => ({ channels: [{
+    id: "800000x1x0", partner_public_key: HUB, capacity: 5_000_000, local_balance: local, remote_balance: 4_900_000 - local,
+    is_active: true, is_private: false, local_reserve: 50_000, remote_reserve: 50_000, is_partner_initiated: true, pending_payments: [],
+  }] });
+
+  it("refuses by the new figures, permits by the new figures, and leaves recent ones alone", async () => {
+    hubLocal(1_000_000, OLD());
+    lnd.getLndChannels.mockResolvedValue(now(200_000));
+    expect((await quote(250_000)).body).toMatchObject({ code: "insufficient_treasury_channel" });
+
+    hubLocal(200_000, OLD());
+    lnd.getLndChannels.mockResolvedValue(now(1_000_000));
+    const r = await quote(250_000);
+    expect(r.body.policy_check).toEqual({ ok: true });
+    expect(r.body.figures_from_ms).toBeUndefined();
+
+    lnd.getLndChannels.mockClear();
+    await quote(250_000);
+    expect(lnd.getLndChannels).not.toHaveBeenCalled();
+  });
+
+  it("LND can't be read: judged as before, and the answer says how old the figures are", async () => {
+    lnd.getLndChannels.mockRejectedValue(new Error("ETIMEDOUT"));
+    const from = OLD();
+    hubLocal(1_000_000, from);
+    expect(await quote(250_000)).toMatchObject({ status: 200, body: { policy_check: { ok: true }, figures_from_ms: from } });
+    hubLocal(200_000, from);
+    expect(await quote(250_000)).toMatchObject({ status: 429, body: { code: "insufficient_treasury_channel", figures_from_ms: from } });
+  });
 });
 
 describe("D1.9 — too little in the channel: refused before any quote", () => {

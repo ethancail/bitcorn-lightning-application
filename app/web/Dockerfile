@@ -40,6 +40,10 @@ COPY runtime/package.json runtime/package-lock.json ./runtime/
 RUN cd runtime && npm ci
 
 COPY --from=build /app/dist ./dist
+# serve's own settings, read from the folder it serves: no other website may show
+# the app inside its page. Umbrel opens it in a tab of its own
+# (getumbrel/umbrel, packages/ui/src/hooks/use-launch-app.ts).
+COPY runtime/serve.json ./dist/serve.json
 
 EXPOSE 3200
 

@@ -66,11 +66,11 @@ const USDC_DECIMALS = 6;
  * block in 2 s; Base now makes five a second (its Denim upgrade, 2026), and the
  * "24h" figure covered 2.4 hours. Never turn blocks into time here.
  *
- * What is timed is when THIS NODE INDEXED a settlement: a minute after it
- * happened while somebody looks, up to 11 while nobody does. /base/events returns no block time (see the note
- * in base/sync.ts on settled_at). So after the node was off, or on a first sync,
- * what it catches up on counts as new for a day: the figure can say too much
- * then, never too little. That is why the panel says "seen by this node since".
+ * It goes by when the settlement's block was made. Where that isn't known (stored
+ * before migration 105, or the Worker doesn't give it) it goes by when THIS NODE READ
+ * the settlement, which is later: after the node was off, or on a first sync, by days.
+ * The figure can say too much then, never too little. `untimed_count` says how many
+ * of the counted ones are such, and with any the panel says "seen by this node since".
  */
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -115,6 +115,7 @@ export function buildRailFeeRevenue(nowMs: number): RailFeeRevenueResponse {
         last_24h: {
             ...toTotals(window),
             from_at: fromAt,
+            untimed_count: window.untimedCount,
             from_block: window.firstBlock ?? toBlock,
             to_block: toBlock,
         },

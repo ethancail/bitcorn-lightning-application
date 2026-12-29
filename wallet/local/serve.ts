@@ -10,6 +10,7 @@ import path from "node:path";
 import { CHAIN_ID } from "../src/config.ts";
 import { isPrivateOrigin } from "../src/origin.ts";
 import { ROOT, startFork } from "./fork.ts";
+import { askTicket, MEMBER, treasury } from "./member.ts";
 import { loadSiwe } from "./siwe.ts";
 import { startSponsor } from "./sponsor.ts";
 import { RpcError, startWorker, type Rpc } from "./worker.ts";
@@ -47,10 +48,10 @@ export const chainAt = (url: string): Rpc => async (method, params) => {
 };
 
 /** The stand-in node: one member, one link message at a time, checked by the app's real code. */
-export async function serveNodePage(walletOrigin: string, rpcUrl: string) {
+export async function serveNodePage(walletOrigin: string, rpcUrl: string, ticket: (wallet: string | null) => Promise<{ ticket?: string }>) {
   const siwe = await loadSiwe();
   const page = await build({ entryPoints: [path.join(ROOT, "local/node-page/page.ts")], bundle: true, format: "iife", target: "es2022", write: false, logLevel: "error" });
-  const member = `02${"ab".repeat(32)}`;
+  const member = MEMBER;
   const nonces = new Map<string, string>();
   const server = http.createServer(async (req, res) => {
     const send = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -64,6 +65,7 @@ export async function serveNodePage(walletOrigin: string, rpcUrl: string) {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString());
+      if (req.url === "/api/ticket") return void send(200, { ticket: (await ticket(body.wallet)).ticket });
       if (req.url === "/api/challenge") {
         const [now, nonce] = [Date.now(), siwe.newNonce()];
         nonces.set(body.wallet_address, nonce);
@@ -73,7 +75,7 @@ export async function serveNodePage(walletOrigin: string, rpcUrl: string) {
       }
       const wallet = /0x[0-9a-fA-F]{40}/.exec(body.message)![0].toLowerCase();
       send(200, await siwe.verifySiwe({
-        message: body.message, signature: body.signature, expectedDomain: domain, expectedChainId: CHAIN_ID,
+        message: body.message, signature: body.signature, expectedDomain: domain, expectedUri: origin, expectedChainId: CHAIN_ID,
         expectedMemberPubkey: member, expectedWalletAddress: wallet, expectedNonce: nonces.get(wallet) ?? "", baseRpcUrl: rpcUrl,
       }));
     } catch (err) {
@@ -93,9 +95,10 @@ export async function serveAll({ sponsor = (x) => x, chain = (x) => x }: { spons
   const stop = async () => { for (const s of stops) await s(); };
   try {
     await fork.setFee(25);
-    const worker = await startWorker({ chain: chain(chainAt(fork.url)), sponsor: sponsor(await startSponsor(fork.url)) }, { https: { ...tls, port: PORTS.wallet } });
+    const treasurer = treasury();
+    const worker = await startWorker({ chain: chain(chainAt(fork.url)), sponsor: sponsor(await startSponsor(fork.url)) }, { bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey }, https: { ...tls, port: PORTS.wallet } });
     stops.push(worker.stop);
-    stops.push(await serveNodePage(`https://${host}:${PORTS.wallet}`, fork.url));
+    stops.push(await serveNodePage(`https://${host}:${PORTS.wallet}`, fork.url, (wallet) => askTicket(worker.mf.dispatchFetch.bind(worker.mf), wallet, treasurer.token())));
     return { fork, worker, tls, stop };
   } catch (err) {
     await stop();

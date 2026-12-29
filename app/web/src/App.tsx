@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserRouter, Routes, Route, Navigate, NavLink, Link, useNavigate, useSearchParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, NavLink, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import "./font.css"; // Z4: the font faces and tokens, self-hosted; before styles.css
 import "./styles.css";
 import bitcornLogo from "./assets/bitcorn-logo.svg";
@@ -34,18 +34,26 @@ import { classifyConfirmError } from "./components/actionConfirm/confirmErrors";
 import ProfilePanel from "./components/ProfilePanel";
 import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
+import { SET_ROLE_PATH } from "./components/firstRun/useChannelRole";
 import { Choice } from "./components/Choice";
+import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
+import { usableUsd } from "./components/amount/Amount";
 import { NoRateNote } from "./components/amount/NoRateNote";
 import {
   DEFAULT_FEE_OPTION,
   FEE_COPY,
   FEE_OPTION_LABEL,
+  chosenOption,
+  closePayer,
   feeOptions,
   isAboveCeiling,
   shownDataAgeMinutes,
   timeText,
+  typedFee,
+  type ChosenFee,
 } from "./components/fees/feeEstimatesDescriptor";
+import { TypedFeeRate } from "./components/fees/TypedFeeRate";
 import { isStaleAtConfirm, useFeeEstimates } from "./components/fees/useFeeEstimates";
 import LoadingSplash from "./components/shell/LoadingSplash";
 import ApiUnreachableScreen from "./components/shell/ApiUnreachableScreen";
@@ -61,7 +69,6 @@ import { useAutoPayConfig } from "./components/useAutoPayConfig";
 import SubscriptionPayments from "./pages/SubscriptionPayments";
 import Stablecoin, { TreasuryStablecoin } from "./pages/Stablecoin";
 import { RailScope } from "./stablecoin/RailScope";
-import { isStablecoinEntryHidden } from "./stablecoin/railAccess";
 import AdminMembers from "./pages/AdminMembers";
 import Liquidity from "./pages/Liquidity";
 import Daybreak from "./pages/Daybreak";
@@ -312,7 +319,7 @@ const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
 };
 
 const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
-  `Subscription status: ${severity === "blue" ? "activation pending" : "action needed"}`;
+  `Membership status: ${severity === "blue" ? "activation pending" : "action needed"}`;
 
 function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;
@@ -349,6 +356,17 @@ function menuMarkFor(autoBuy: AutoBuyAlertBadge, subscription: BadgeDescriptor =
 type NavItem = { to: string; icon: string; label: string };
 
 function SidebarLink({ item, onClose, children }: { item: NavItem; onClose: () => void; children?: React.ReactNode }) {
+  // Into a section of Settings, whose own link marks the page as the current one.
+  if (item.to.includes("?")) {
+    return (
+      <div className="sidebar-section">
+        <Link to={item.to} className="sidebar-item" onClick={onClose}>
+          <span className="icon">{item.icon}</span>
+          {item.label}
+        </Link>
+      </div>
+    );
+  }
   return (
     <div className="sidebar-section">
       <NavLink
@@ -498,41 +516,28 @@ function MemberSidebar({
   open,
   onClose,
   channelRole,
-  subStatus,
   autoBuyBadge,
   subscriptionBadge,
+  dollarWallet,
 }: {
   open: boolean;
   onClose: () => void;
-  channelRole: string;
-  subStatus: ReturnType<typeof useSubscriptionStatus>;
+  /** null: not read yet, or the read failed. Withdraw shows, so a way to the money is never lost to a failed read. */
+  channelRole: string | null;
   autoBuyBadge: AutoBuyAlertBadge;
   subscriptionBadge: BadgeDescriptor;
+  /** This node offers the BitCorn wallet. */
+  dollarWallet: boolean;
 }) {
-  const isMerchant = channelRole === "merchant";
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
   // (Knot 2, updated: "Withdraw" = farmer Loop Out; "Top Up" = merchant Loop In).
-  const liquidity: NavItem = isMerchant
-    ? { to: "/refill", icon: "↙", label: "Top Up" }
+  // No declared role: the menu asks for it (Ethan, 2026-12-28), and the
+  // dashboard's connection tile keeps the way to Withdraw.
+  const liquidity: NavItem =
+    channelRole === "merchant" ? { to: "/refill", icon: "↙", label: "Top Up" }
+    : channelRole === "unknown" ? { to: SET_ROLE_PATH, icon: "◈", label: "Set your role" }
     : { to: "/cashout", icon: "↗", label: "Withdraw" };
 
-  // ⚠ COSMETIC ONLY — THIS GATES NOTHING.
-  //
-  // Hiding the nav entry is tidiness, not enforcement. `/stablecoin` stays
-  // mounted as a route (see the Routes block below) and is directly navigable by
-  // URL, bookmark, or back button, so a gated member can always reach the page.
-  // The ONLY enforcement is the Worker's `full`-scope gate on
-  // /base/{contract-state,balance,events} — without it this line is decoration.
-  //
-  // The route is deliberately NOT gated alongside this. Redirecting a gated
-  // member to /dashboard would silently swallow the explanation: the Stablecoin
-  // page itself renders the "subscription required" notice (railGateNoticeFor),
-  // and a redirect would mean the one member who most needs that message is the
-  // only one who never sees it. Hide the entry, keep the door, explain inside.
-  //
-  // A `prepay` member keeps the entry: they can link a wallet while the
-  // membership payment confirms; sending stays gated (isStablecoinEntryHidden).
-  const stablecoinHidden = isStablecoinEntryHidden(subStatus);
   const navItems = [
     { to: "/dashboard", icon: "▤", label: "My Dashboard" },
     { to: "/charts", icon: "⟠", label: "Charts" },
@@ -543,9 +548,10 @@ function MemberSidebar({
     { to: "/channels", icon: "◈", label: "My Channels" },
     { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
     { to: "/payments", icon: "↗", label: "My Payments" },
-    // Fails OPEN while subStatus is still null (first 60s of the poll) so the
-    // entry never blinks out for a healthy paying member — railAccess.ts.
-    ...(stablecoinHidden ? [] : [{ to: "/stablecoin", icon: "◇", label: "Stablecoin" }]),
+    // Always there, a lapsed member included: the page tells them why sending is
+    // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
+    // the Worker's full-scope gate do.
+    { to: "/stablecoin", icon: "◇", label: dollarWallet ? "Dollar wallet" : "Stablecoin" },
   ];
 
   return (
@@ -563,7 +569,7 @@ function MemberSidebar({
 function MemberShell() {
   const [node, setNode] = useState<NodeInfo | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [channelRole, setChannelRole] = useState("unknown");
+  const [channelRole, setChannelRole] = useState<string | null>(null);
   const [bitcornName, setBitcornName] = useState<string | null>(null);
   const autoBuyBadge = useAutoBuyBadge();
   const subStatus = useSubscriptionStatus();
@@ -644,9 +650,9 @@ function MemberShell() {
           open={menuOpen}
           onClose={() => setMenuOpen(false)}
           channelRole={channelRole}
-          subStatus={subStatus}
           autoBuyBadge={autoBuyBadge}
           subscriptionBadge={subscriptionBadge}
+          dollarWallet={node?.dollar_wallet === true}
         />
         <main className="main-content">
           <Routes>
@@ -664,11 +670,8 @@ function MemberShell() {
             <Route path="/automatic-transfers" element={<AutomaticTransfers />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/subscription/payments" element={<SubscriptionPayments />} />
-            {/* Intentionally NOT gated — the nav entry above is hidden for a
-                gated member, but the route stays so a typed URL or bookmark
-                lands on the page's "subscription required" notice instead of a
-                silent redirect to /dashboard. Enforcement lives in the Worker's
-                full-scope gate, not here. */}
+            {/* Intentionally NOT gated: a lapsed member's page explains the lapse.
+                Enforcement lives in the Worker's full-scope gate, not here. */}
             <Route path="/stablecoin" element={<Stablecoin />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
@@ -697,8 +700,11 @@ const TEXT_SCALE_PRESETS = [
 const MEMBERSHIP_SECTION_ID = "settings-membership";
 
 function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
+  /** This node offers the BitCorn wallet: the page has another name in the menu then. */
+  const [dollarWallet, setDollarWallet] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
   // ?focus=membership: once the panel has loaded, scroll its section into view
   // and move keyboard focus to its heading. No highlight. Runs once per mount.
   const focusMembership = searchParams.get("focus") === "membership";
@@ -726,7 +732,9 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     api
       .getNode()
       .then((n) => {
-        if (!cancelled) setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        if (cancelled) return;
+        setAppVersion({ current: n.app_version ?? null, newer: n.app_update_version ?? null });
+        setDollarWallet(n.dollar_wallet === true);
       })
       .catch(() => {});
     return () => {
@@ -801,15 +809,16 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
       {!isTreasury && (
         <div className="panel" style={{ marginTop: 16 }}>
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">◇</span>Stablecoin Wallet</span>
+            <span className="panel-title"><span className="icon">◇</span>{dollarWallet ? "Dollar wallet" : "Stablecoin Wallet"}</span>
           </div>
           <div className="panel-body">
             <p style={{ color: "var(--text-2)", fontSize: "0.875rem", marginBottom: 12 }}>
-              Wallet setup now lives on the Stablecoin page, alongside the settlements it's
-              used for — connect, replace, or disconnect your BASE wallet there.
+              {dollarWallet
+                ? "Your wallet for paying and getting paid in dollars has its own page."
+                : "Wallet setup now lives on the Stablecoin page, alongside the settlements it's used for — connect, replace, or disconnect your BASE wallet there."}
             </p>
             <Link to="/stablecoin" className="btn btn-outline btn-sm">
-              Go to Stablecoin
+              {dollarWallet ? "Go to Dollar wallet" : "Go to Stablecoin"}
             </Link>
           </div>
         </div>
@@ -871,7 +880,7 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           so the label is unconditional (member: Channel Role; treasury: Fee Policy + Capital Guardrails). */}
       <div className="settings-section-label ops">[ Operations ]</div>
 
-      {!isTreasury && <ChannelRolePanel />}
+      {!isTreasury && <ChannelRolePanel landing={searchParams.get("focus") === "role" ? navigationKey : null} />}
 
       {isTreasury && <FeePolicyPanel />}
       {isTreasury && <CapitalPolicyPanel />}
@@ -915,7 +924,7 @@ const POLICY_FIELDS: PolicyField[] = [
   { key: "peer_cooldown_minutes", label: "Peer Cooldown", unit: "minutes", help: "Minimum wait between channel opens to the same peer", min: 0, step: 10 },
   { key: "max_expansions_per_day", label: "Max Opens Per Day", unit: "channels", help: "Maximum channel opens in a 24h window", min: 1, step: 1 },
   { key: "max_daily_deploy_sats", label: "Max Daily Deploy", unit: "sats", help: "Maximum sats deployed into channels per day", min: 100000, step: 100000 },
-  { key: "max_daily_loss_sats", label: "Max Daily Loss", unit: "sats", help: "Maximum sats in rebalance costs per day before automation pauses", min: 0, step: 1000 },
+  { key: "max_daily_loss_sats", label: "Max Daily Loss", unit: "sats", help: "The most to spend in 24 hours on swap fees and on opening and closing channels. A swap, an open or a close that would reach it is refused", min: 0, step: 1000 },
 ];
 
 // ─── PolicyCard ─────────────────────────────────────────────────
@@ -1006,6 +1015,8 @@ function FeePolicyPanel() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  // The last save didn't reach every channel: the same numbers may be saved again.
+  const [behind, setBehind] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -1040,13 +1051,22 @@ function FeePolicyPanel() {
     setSaving(true); setError(null); setSaved(false);
     try {
       const resp = await api.setFeePolicy(baseFee, feeRate);
-      const newBase = resp.base_fee_msat ?? baseFee;
-      const newRate = resp.fee_rate_ppm ?? feeRate;
+      const { base_fee_msat: newBase, fee_rate_ppm: newRate } = resp.policy;
       setBaseFee(newBase); setFeeRate(newRate);
       setLoadedBaseFee(newBase); setLoadedFeeRate(newRate);
-      setIsEditing(false); setFocusedField(null); setSaved(true);
+      setIsEditing(false); setFocusedField(null);
+      const n = resp.not_applied.length;
+      setBehind(n > 0);
+      if (n > 0) {
+        setError(
+          `Saved, but ${n} of your channels still ${n === 1 ? "has its" : "have their"} old fee, because your node couldn't ` +
+          `read or change ${n === 1 ? "it" : "them"}. To try again, press Edit, then Save Changes.`,
+        );
+        return;
+      }
+      setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch (e: any) { setError(e.message ?? "Failed to save"); }
+    } catch (e: any) { setBehind(true); setError(e.message ?? "Failed to save"); }
     finally { setSaving(false); }
   }
 
@@ -1119,7 +1139,6 @@ function FeePolicyPanel() {
               meta="Flat fee per routed payment"
               value={baseFee}
               unit="msat"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "base_fee_msat"}
               onEditRequest={startEdit}
@@ -1131,7 +1150,6 @@ function FeePolicyPanel() {
               meta={`Proportional fee per routed sat (${pctDisplay}%)`}
               value={feeRate}
               unit="ppm"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "fee_rate_ppm"}
               onEditRequest={startEdit}
@@ -1147,7 +1165,7 @@ function FeePolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || (dirtyCount === 0 && !behind)}>
                   {saving ? "Applying..." : "Save Changes"}
                 </button>
               </div>
@@ -1354,6 +1372,7 @@ function ChannelsPage() {
       local_balance_sat: number;
       remote_balance_sat: number;
       active: number;
+      is_initiator?: number | null;
     }>
   >([]);
   const [loading, setLoading] = useState(true);
@@ -1363,7 +1382,9 @@ function ChannelsPage() {
   const [nodeRole, setNodeRole] = useState<string | null>(null);
   const [closingChannel, setClosingChannel] = useState<string | null>(null);
   // openedAtMs: when the dialog opened, so only an answer fetched since is frozen.
-  const [closeConfirm, setCloseConfirm] = useState<{ channelId: string; peerName: string; capacity: number; openedAtMs: number } | null>(null);
+  const [closeConfirm, setCloseConfirm] = useState<{ channelId: string; peerName: string; capacity: number; openedAtMs: number; opener: number | null } | null>(null);
+  // The operator's word that the other side agreed to pay the closing fee.
+  const [closeAgreed, setCloseAgreed] = useState(false);
   // Typed challenge for the close. The existing dialog already carries the peer,
   // capacity and fee-rate picker, so only this gate was missing — and the
   // challenge logic is shared with the generic modal rather than re-derived.
@@ -1371,6 +1392,9 @@ function ChannelsPage() {
   // fee-estimates: the option is held by KEY (F3); its rate is live and is a
   // proposal to the peer (R2). The estimate is fetched while the dialog is open.
   const [closeFeeKey, setCloseFeeKey] = useState<FeeOptionKey>(DEFAULT_FEE_OPTION);
+  // With no estimate, the operator types a rate. Once they did, a late estimate
+  // doesn't take its place: the rate typed is the rate sent.
+  const [closeRateText, setCloseRateText] = useState("");
   const [closeNotice, setCloseNotice] = useState<string | null>(null);
   const closeFees = useFeeEstimates({ enabled: closeConfirm != null });
   // The figure is FROZEN when the dialog opens, like the modal's summary (Ethan,
@@ -1381,27 +1405,30 @@ function ChannelsPage() {
   // live read, so a later answer can still arrive.
   const [closeFrozen, setCloseFrozen] = useState<{ estimates: FeeEstimates; fetchedAtMs: number } | null>(null);
   const closeFresh = closeConfirm != null && closeFees.fetchedAtMs != null && closeFees.fetchedAtMs >= closeConfirm.openedAtMs;
-  const closeShown = closeFrozen
+  const closeShown = closeRateText !== "" ? null : closeFrozen
     ?? (closeFresh && closeFees.status === "ready" && closeFees.estimates
       ? { estimates: closeFees.estimates, fetchedAtMs: closeFees.fetchedAtMs! }
       : null);
   useEffect(() => {
     if (closeConfirm && !closeFrozen && closeShown) setCloseFrozen(closeShown);
   }, [closeConfirm, closeFrozen, closeShown]);
-  const closeStatus = closeShown ? "ready" : closeFresh ? closeFees.status : "loading";
+  const closeStatus = closeShown ? "ready" : closeRateText !== "" ? "unavailable" : closeFresh ? closeFees.status : "loading";
   const closeOptions = feeOptions(closeShown?.estimates ?? null);
-  const closeSelected = closeOptions?.find((o) => o.key === closeFeeKey) ?? null;
+  const closeOption = closeOptions?.find((o) => o.key === closeFeeKey) ?? null;
+  const closeSelected = closeOption ? chosenOption(closeOption) : typedFee(closeRateText);
   const closeFeeBlocked: string | null =
     closeStatus === "loading" ? null
-    : !closeSelected || !closeShown ? FEE_COPY.unavailable
-    : isAboveCeiling(closeShown.estimates, closeSelected) ? FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte)
+    : !closeSelected ? FEE_COPY.unavailable
+    : closeShown && closeOption && isAboveCeiling(closeShown.estimates, closeOption) ? FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte)
     : null;
   function resetCloseDialog() {
     setCloseConfirm(null);
     setCloseFrozen(null);
     setCloseFeeKey(DEFAULT_FEE_OPTION); // F3: the reset is to Economy, the key
+    setCloseRateText("");
     setCloseTyped("");
     setCloseNotice(null);
+    setCloseAgreed(false);
   }
   const [closeError, setCloseError] = useState<string | null>(null);
   const [closeResult, setCloseResult] = useState<{ channelId: string; txid: string | null } | null>(null);
@@ -1412,10 +1439,20 @@ function ChannelsPage() {
   // fixed 2,000,000 with 5,000,000 recommended. The treasury's branch is
   // unchanged. null: no figure (no rate yet) — no size claim.
   const [memberMinimum, setMemberMinimum] = useState<number | null>(null);
+  // The connection the advisor tells a farmer to withdraw from now, so this
+  // card and the dashboard's advice say the same. null: none, or not known.
+  const [withdrawFromId, setWithdrawFromId] = useState<string | null>(null);
   // The treasury's fee pickers show each fee in dollars over sats (Ethan's
   // ruling "fix the five" item 5, 2026-11-16). undefined while it loads; null
   // when the read failed — both show sats alone. Display only.
   const [feeRateInfo, setFeeRateInfo] = useState<ExchangeRate | null | undefined>(undefined);
+  const closePays = closeConfirm && closePayer({
+    opener: closeConfirm.opener,
+    name: closeConfirm.peerName,
+    sats: closeSelected?.cost_sats.close ?? null,
+    usdPerBtc: usableUsd(feeRateInfo),
+  });
+  const closeMayGo = closePays?.payer === "us" || (closePays?.payer === "them" && closeAgreed);
   useEffect(() => {
     if (nodeRole !== "treasury") return;
     api.getExchangeRate().then(setFeeRateInfo).catch(() => setFeeRateInfo(null));
@@ -1426,13 +1463,16 @@ function ChannelsPage() {
     transfersApi.getTransferSettings()
       .then((r) => setMemberMinimum(r.member[r.settings.strategy === "open" ? "open" : "save"]?.sats ?? null))
       .catch(() => setMemberMinimum(null));
+    api.getMemberLiquidityStatus()
+      .then((s) => setWithdrawFromId(s.recommendation?.withdrawNow ? s.classification?.channelId ?? null : null))
+      .catch(() => setWithdrawFromId(null));
   }, [nodeRole]);
 
   useEffect(() => {
     api.getNode().then((n) => setNodeRole(n.node_role)).catch(() => {});
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
       setChannels(ch);
@@ -1451,7 +1491,7 @@ function ChannelsPage() {
   function refreshChannels() {
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
       setChannels(ch); setContacts(ct);
@@ -1461,10 +1501,10 @@ function ChannelsPage() {
   }
 
   async function handleCloseChannel() {
-    if (!closeConfirm || !closeSelected || closeFeeBlocked) return;
+    if (!closeConfirm || !closeSelected || closeFeeBlocked || !closeMayGo) return;
     // O6 / P18: the shown estimate is over 10 min old (since the dialog fetched
     // it). Refresh, re-show, ask again: clear the typed word, send nothing.
-    if (isStaleAtConfirm(closeShown!.fetchedAtMs, Date.now())) {
+    if (closeShown && isStaleAtConfirm(closeShown.fetchedAtMs, Date.now())) {
       const next = await closeFees.refresh();
       setCloseFrozen(next.estimates ? { estimates: next.estimates, fetchedAtMs: next.fetchedAtMs } : null);
       setCloseTyped("");
@@ -1475,9 +1515,10 @@ function ChannelsPage() {
     setCloseError(null);
     const channelId = closeConfirm.channelId;
     const feeRate = closeSelected.rate; // the rate shown, proposed to the peer
+    const agreed = closePays?.payer === "them";
     resetCloseDialog();
     try {
-      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate });
+      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate, started_from: "channel_list", ...(agreed ? { member_agreed: true as const } : {}) });
       setCloseResult({ channelId, txid: res.closing_txid });
       setTimeout(refreshChannels, 3000);
     } catch (e: any) {
@@ -1487,6 +1528,7 @@ function ChannelsPage() {
       // LND refused the proposed rate as below this node's relay floor (D6
       // ruling, extended to the close by Ethan, 2026-11-18).
       if (!cf && e?.code === "fee_rate_below_network_minimum") { setCloseError(FEE_COPY.tooLowForNetwork); return; }
+      if (e?.code === "member_agreement_required") { setCloseError(e.detail); return; }
       setCloseError(cf ? cf.title + " \u2014 " + cf.detail : (e.message ?? "Failed to close channel"));
     } finally {
       setClosingChannel(null);
@@ -1509,10 +1551,10 @@ function ChannelsPage() {
                 {FEE_COPY.closeRateHeading}
               </div>
               {/* fee-estimates: live options, held by key (F3). A cooperative
-                  close's rate is a PROPOSAL to the peer (R2), so its cost reads
-                  "about $X proposed — the final fee is often higher" over
-                  "~N sats" (D3; ruling 4, 2026-11-18), rate × 192 vB
-                  (P14). No estimate → no figure, Close blocked (O7); above
+                  close's rate is a PROPOSAL to the peer (R2): the heading says so,
+                  and closePayer's line below the cards says that the final fee
+                  is often more (Ethan, 2026-12-28; it stood in each card). The
+                  cost is rate × 192 vB (P14). No estimate → no figure, Close blocked (O7); above
                   200 sat/vB → the figure, disabled, with the reason (P15). */}
               {closeOptions && closeShown ? (
                 <Choice<FeeOptionKey>
@@ -1525,13 +1567,13 @@ function ChannelsPage() {
                     label: FEE_OPTION_LABEL[opt.key],
                     description: `~${opt.rate} sat/vB`,
                     meta: timeText(opt),
-                    cost: <FeeCost sats={opt.cost_sats.close} rate={feeRateInfo} qualifier={FEE_COPY.closeCostQualifier} />,
+                    cost: <FeeCost sats={opt.cost_sats.close} rate={feeRateInfo} />,
                     disabled: isAboveCeiling(closeShown.estimates, opt),
                     disabledReason: FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte),
                   }))}
                 />
               ) : closeStatus === "unavailable" ? (
-                <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
+                <TypedFeeRate id="close-fee-typed" value={closeRateText} onChange={setCloseRateText} act="close" rate={feeRateInfo} />
               ) : null}
               {/* The costs above are in sats alone: say why, once. */}
               {closeOptions && closeShown && <NoRateNote rate={feeRateInfo} />}
@@ -1542,12 +1584,18 @@ function ChannelsPage() {
               {closeSelected && (
                 <div className="close-fee-summary" style={{ fontSize: "0.8125rem", marginTop: 8 }}>
                   {/* CONFIRM-RULING: the confirm summary's live-rate row. */}
-                  {summarizeCloseChannel({ channelId: closeConfirm.channelId, fee: { label: FEE_OPTION_LABEL[closeSelected.key], rate: closeSelected.rate } })
+                  {summarizeCloseChannel({ channelId: closeConfirm.channelId, fee: closeSelected })
                     .rows.filter((r) => r.label === "Fee rate proposed")
                     .map((r) => <span key={r.label}>{r.label}: {r.value}</span>)}
                 </div>
               )}
-              <div className="close-fee-payer" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 4 }}>{FEE_COPY.closePayer}</div>
+              {closePays && <div className="close-fee-payer" style={{ fontSize: "0.8125rem", marginTop: 8 }}>{closePays.text}</div>}
+              {closePays?.payer === "them" && (
+                <label className="close-fee-agreed" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.8125rem", marginTop: 8 }}>
+                  <input type="checkbox" checked={closeAgreed} onChange={(e) => setCloseAgreed(e.target.checked)} />
+                  <span>{FEE_COPY.closeAgreed(closeConfirm.peerName)}</span>
+                </label>
+              )}
               {closeFeeBlocked && closeFeeBlocked !== FEE_COPY.unavailable && (
                 <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 6 }}>{closeFeeBlocked}</div>
               )}
@@ -1573,7 +1621,7 @@ function ChannelsPage() {
                 className="btn btn-danger"
                 disabled={
                   !challengeSatisfied(summarizeCloseChannel({ channelId: closeConfirm.channelId }).challenge, closeTyped) ||
-                  closeStatus === "loading" || closeFeeBlocked != null
+                  closeStatus === "loading" || closeFeeBlocked != null || !closeMayGo
                 }
                 onClick={() => { void handleCloseChannel(); }}
               >
@@ -1727,7 +1775,7 @@ function ChannelsPage() {
             {c.active === 1 && closingChannel !== c.channel_id && closeResult?.channelId !== c.channel_id && (
               <button
                 className="btn btn-outline btn-sm"
-                onClick={() => setCloseConfirm({ channelId: c.channel_id, peerName: c.peerName, capacity: c.capacity_sat, openedAtMs: Date.now() })}
+                onClick={() => setCloseConfirm({ channelId: c.channel_id, peerName: c.peerName, capacity: c.capacity_sat, openedAtMs: Date.now(), opener: c.is_initiator ?? null })}
               >
                 {label ?? "Close"}
               </button>
@@ -2117,11 +2165,10 @@ function ChannelsPage() {
                           gap: 6,
                           cursor: "pointer",
                           fontSize: "0.75rem",
-                          color: "var(--yellow)",
                           fontFamily: "var(--mono)",
                         }}
                       >
-                        <span>⚠</span>
+                        <span style={{ color: "var(--yellow)" }}>⚠</span>
                         <span>Upgrade recommended → {upgradeSize.toLocaleString()} sats</span>
                         <span style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginLeft: 4 }}>
                           {isExpanded ? "▲" : "▼"}
@@ -2157,7 +2204,20 @@ function ChannelsPage() {
                               </div>
                               {/* member-first-run-ui slice 2: the upgrade form is
                                   gone until Ethan decides who pays; the flag stays. */}
-                              <div>Making your connection bigger is coming soon.</div>
+                              {withdrawFromId === c.channel_id ? (
+                                <>
+                                  <div>Withdraw to make room to receive more.</div>
+                                  <button
+                                    className="btn btn-outline alert-action"
+                                    style={{ alignSelf: "flex-start" }}
+                                    onClick={() => navigate("/cashout")}
+                                  >
+                                    Withdraw Earnings →
+                                  </button>
+                                </>
+                              ) : (
+                                <div>Making your connection bigger is coming soon.</div>
+                              )}
                             </>
                           )}
                         </div>
@@ -2174,6 +2234,7 @@ function ChannelsPage() {
 
       {/* Treasury: Open Channel panel */}
       {nodeRole === "treasury" && <TreasuryOpenChannelPanel contacts={contacts} rate={feeRateInfo} onChannelOpened={refreshChannels} />}
+      {nodeRole === "treasury" && <ClosedChannelsPanel contacts={contacts} refreshKey={channels} />}
 
       {/* RecommendedPeersPanel removed — hub-and-spoke model uses intentionally
          unbalanced merchant/farmer lanes; members don't need external peers */}
@@ -2185,7 +2246,7 @@ function ChannelsPage() {
 
 const TREASURY_CHANNEL_PRESETS = [1_000_000, 5_000_000, 10_000_000];
 
-function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
+function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
   contacts: Contact[];
   /** For the fee cards' dollars; undefined while loading, null when the read failed. */
   rate: ExchangeRate | null | undefined;
@@ -2203,16 +2264,23 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
   const [showForm, setShowForm] = useState(false);
   const [pending, setPending] = useState<PendingChannel[]>([]);
   const fees = useFeeEstimates({ enabled: showForm });
-  const openOptions = feeOptions(fees.estimates);
-  const openSelected = openOptions?.find((o) => o.key === feeKey) ?? null;
+  // As in the close dialog: a rate typed for want of an estimate stays.
+  const [rateText, setRateText] = useState("");
+  const openEstimates = rateText !== "" ? null : fees.estimates;
+  const openOptions = feeOptions(openEstimates);
+  const openOption = openOptions?.find((o) => o.key === feeKey) ?? null;
+  const openSelected = openOption ? chosenOption(openOption) : typedFee(rateText);
   const openFeeBlocked: string | null =
     fees.status === "loading" ? null
-    : !openSelected || !fees.estimates ? FEE_COPY.unavailable
-    : isAboveCeiling(fees.estimates, openSelected) ? FEE_COPY.aboveCeiling(fees.estimates.ceiling_sat_per_vbyte)
+    : !openSelected ? FEE_COPY.unavailable
+    : openEstimates && openOption && isAboveCeiling(openEstimates, openOption) ? FEE_COPY.aboveCeiling(openEstimates.ceiling_sat_per_vbyte)
     : null;
-  // The option the open summary showed, its rate, and when the panel fetched it.
-  const shownFee = useRef<{ key: FeeOptionKey; rate: number; fetchedAtMs: number | null } | null>(null);
+  // The option the open summary showed (null: a typed rate), its rate, and when
+  // the panel fetched it.
+  const shownFee = useRef<{ key: FeeOptionKey | null; rate: number; fetchedAtMs: number | null } | null>(null);
 
+  // To choose from: the address book, not every node that sent a name (id 0).
+  const contacts = named.filter((c) => c.id !== 0);
   const activePubkey = useManual ? manualPubkey.trim() : selectedPubkey;
   const selectedContact = contacts.find((c) => c.pubkey === selectedPubkey);
 
@@ -2227,11 +2295,11 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
   // Confirmation step for the treasury channel open (on-chain funding).
   const openConfirm = useActionConfirm();
 
-  function openSummary(opt: { key: FeeOptionKey; rate: number }) {
+  function openSummary(fee: ChosenFee) {
     return summarizeTreasuryOpenChannel({
       peerPubkey: activePubkey,
       capacitySats: capacity,
-      fee: { label: FEE_OPTION_LABEL[opt.key], rate: opt.rate },
+      fee,
     });
   }
 
@@ -2240,7 +2308,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
     if (capacity < 100_000) { setError("Minimum 100,000 sats"); return; }
     if (!openSelected || openFeeBlocked) return;
     setError(null);
-    shownFee.current = { key: openSelected.key, rate: openSelected.rate, fetchedAtMs: fees.fetchedAtMs };
+    shownFee.current = { key: openOption?.key ?? null, rate: openSelected.rate, fetchedAtMs: fees.fetchedAtMs };
     openConfirm.open(openSummary(openSelected));
   }
 
@@ -2251,7 +2319,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
     if (!shown) return;
     // O6 / P18: the shown estimate is over 10 min old (since the panel fetched
     // it). Refresh, re-show, ask again; send nothing now.
-    if (isStaleAtConfirm(shown.fetchedAtMs, Date.now())) {
+    if (shown.key !== null && isStaleAtConfirm(shown.fetchedAtMs, Date.now())) {
       const next = await fees.refresh();
       const fresh = feeOptions(next.estimates)?.find((o) => o.key === shown.key);
       if (!fresh || isAboveCeiling(next.estimates!, fresh)) {
@@ -2260,7 +2328,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
         return RESHOWN;
       }
       shownFee.current = { key: shown.key, rate: fresh.rate, fetchedAtMs: next.fetchedAtMs };
-      openConfirm.dispatch({ t: "reshow", summary: openSummary(fresh), notice: FEE_COPY.refreshed });
+      openConfirm.dispatch({ t: "reshow", summary: openSummary(chosenOption(fresh)), notice: FEE_COPY.refreshed });
       return RESHOWN;
     }
     setOpening(true);
@@ -2292,6 +2360,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
     setUseManual(false);
     setCapacity(5_000_000);
     setFeeKey(DEFAULT_FEE_OPTION); // F3: the reset is to Economy, the key
+    setRateText("");
     setResult(null);
     setError(null);
   }
@@ -2335,7 +2404,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
                     }}
                   >
                     <div>
-                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, contacts)}</div>
+                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
                       <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2360,7 +2429,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
                     }}
                   >
                     <div>
-                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, contacts)}</div>
+                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
                       <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2537,15 +2606,16 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
           </div>
 
           {/* Fee rate selector */}
-          <div>
+          <div className="open-channel-fee">
             <div className="form-label" id="treasury-open-fee-label">Confirmation Speed</div>
             {/* fee-estimates: live options, held by key (F3). Each card shows
                 its rate, "~N sat/vB", then its time, as the close dialog's do
                 (member-first-run-ui's review, ruling 2, 2026-11-18); the cost
                 is the live rate × 155 vB (P14), "about $0.59" over "~770 sats"
-                (FeeCost). No estimate → no figure, submit blocked (O7); above
+                (FeeCost). No estimate → a box to type the rate, submit blocked
+                until it holds one (O7); above
                 200 sat/vB → the figure, disabled, with the reason (P15). */}
-            {openOptions && fees.estimates ? (
+            {openOptions && openEstimates ? (
               <Choice<FeeOptionKey>
                 name="treasury-open-fee"
                 labelledBy="treasury-open-fee-label"
@@ -2557,15 +2627,16 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
                   description: `~${opt.rate} sat/vB`,
                   meta: timeText(opt),
                   cost: <FeeCost sats={opt.cost_sats.open} rate={rate} />,
-                  disabled: isAboveCeiling(fees.estimates!, opt),
-                  disabledReason: FEE_COPY.aboveCeiling(fees.estimates!.ceiling_sat_per_vbyte),
+                  disabled: isAboveCeiling(openEstimates, opt),
+                  disabledReason: FEE_COPY.aboveCeiling(openEstimates.ceiling_sat_per_vbyte),
                 }))}
               />
-            ) : fees.status === "unavailable" ? (
-              <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
+            ) : fees.status === "unavailable" || rateText !== "" ? (
+              <TypedFeeRate id="treasury-open-fee-typed" value={rateText} onChange={setRateText} act="open" rate={rate} />
             ) : null}
+            {openOptions && <NoRateNote rate={rate} />}
             {(() => {
-              const age = shownDataAgeMinutes(fees.estimates, fees.fetchedAtMs, Date.now());
+              const age = shownDataAgeMinutes(openEstimates, fees.fetchedAtMs, Date.now());
               return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
             })()}
             {openFeeBlocked && openFeeBlocked !== FEE_COPY.unavailable && (

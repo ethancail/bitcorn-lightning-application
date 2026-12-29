@@ -39,7 +39,7 @@ const NEW_TYPE = "CHANNEL_PEERS_UNCLASSIFIED";
 const HEADING = "Channel peers not tagged";
 const message = (n: number) =>
   `${n} channel peer(s) aren't tagged. Tag each one in Contacts as merchant, farmer or external, ` +
-  "so subscription billing and enforcement treat it correctly.";
+  "so membership billing and enforcement treat it correctly.";
 
 // LND reports keys lowercase.
 const PEER = "02" + "c7".repeat(32);

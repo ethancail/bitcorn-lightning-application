@@ -6,16 +6,21 @@
 // only changes the draft; "Save role" writes it, so moving through the options
 // never saves.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Choice } from "../Choice";
+import { useLanding } from "../useLanding";
 import { useChannelRole } from "./useChannelRole";
 
 type Role = "merchant" | "farmer";
 
-export default function ChannelRolePanel() {
+/** `landing`: set when "Set your role" brought the member here; a new value for each press. */
+export default function ChannelRolePanel({ landing = null }: { landing?: string | null }) {
   const { role, loading, saving, saveFailed, handleSetRole } = useChannelRole();
   const [draft, setDraft] = useState<Role | null>(null);
   useEffect(() => { setDraft(role === "unknown" ? null : role); }, [role]);
+
+  const panel = useRef<HTMLDivElement>(null);
+  useLanding(loading ? null : landing, panel, () => panel.current?.querySelector("input"));
 
   const roles: { value: Role; icon: string; label: string; desc: string }[] = [
     { value: "merchant", icon: "↗", label: "Merchant", desc: "You send payments through the hub — outbound capacity matters most" },
@@ -24,7 +29,7 @@ export default function ChannelRolePanel() {
   const unsaved = draft !== null && draft !== role;
 
   return (
-    <div className="panel ops" style={{ marginTop: 12 }}>
+    <div ref={panel} className="panel ops" style={{ marginTop: 12 }}>
       <div className="panel-header">
         <span className="panel-title" id="channel-role-title"><span className="icon" aria-hidden="true">◈</span>Channel Role</span>
         {role !== "unknown" && (

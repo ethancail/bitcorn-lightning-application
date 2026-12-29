@@ -138,10 +138,10 @@ const LOOP_IN_CEILING_FIELDS: Field[] = [
  * action-confirmation.coverage.test.ts, which re-derives this set from the
  * TypeScript AST and fails if it drifts from what is written here.
  *
- * TWO reachable routes are deliberately absent, and their absence is enforced
- * as EXEMPT_MUTATIONS entries rather than left implicit: /api/autobuy/execute-now
- * and /api/treasury/rebalance/loop-out/auto take NO consequential caller-supplied
- * parameter, so there is nothing to prove knowledge of. Ruled for both by
+ * ONE reachable route is deliberately absent, and its absence is enforced as an
+ * EXEMPT_MUTATIONS entry rather than left implicit: /api/autobuy/execute-now takes
+ * NO consequential caller-supplied parameter, so there is nothing to prove
+ * knowledge of. Ruled by
  * bitcorn-research/decisions/2026-11-10-treasury-price-trust-lnd-signed-status-
  * cap-address-pin-and-sibling-exemption-ground.md D8, which
  * decisions/2026-11-10-treasury-price-trust-no-parameter-outflow-routes-exempt-
@@ -183,6 +183,7 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
       { name: "is_force_close", from: "body", kind: "boolean", optional: true },
       { name: "fee_rate", from: "body", kind: "number", optional: true },
       { name: "dry_run", from: "body", kind: "boolean", optional: true },
+      { name: "member_agreed", from: "body", kind: "boolean", optional: true },
     ],
     note:
       "Closes channel_id. is_force_close is in the hash because it changes WHAT " +
@@ -192,7 +193,9 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
       "is the rate sent (fee-estimates O5). The table marks it optional because the " +
       "rule is conditional (F1, D1): the route requires it unless is_force_close is " +
       "true, refuses it when is_force_close is true, and does not require it on a " +
-      "dry_run preview.",
+      "dry_run preview. member_agreed is the operator's word that the other side " +
+      "agreed to pay the closing fee; the route requires it when LND says they opened " +
+      "the channel.",
   },
   {
     method: "POST",
@@ -291,7 +294,8 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
     ],
     note:
       "Selector echo plus destination: the amount comes from the stored quote, but " +
-      "destination_address is caller-supplied and is where the coins land. The quote's " +
+      "destination_address is caller-supplied and is where the coins land; the handler " +
+      "takes only one of the node's own wallet. The quote's " +
       "ceilings are echoed and hashed too (loop-fee-ceilings F4), and the handler refuses " +
       "any that differ from the stored quote.",
   },
@@ -365,10 +369,12 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   //    exemption inside the 2026-09-03 domain. (This comment used to cite a
   //    "decision 2026-08-18"; no vault record of it exists.) Pay-from-node's
   //    D4 (decisions/2026-11-05-pay-from-node-confirmation-by-echo-settlement-
-  //    guard-and-price-ceiling.md) left these two exactly as they are; pay-
-  //    from-node, once the third, left this group by its D1 and is in
-  //    CONFIRMED_ROUTES.
-  { method: "POST", match: { kind: "exact", url: "/api/treasury/rebalance/loop-out/auto" }, why: "group3-no-parameter" },
+  //    guard-and-price-ceiling.md) left this one as it is; pay-from-node, once
+  //    in this group, left it by its D1 and is in CONFIRMED_ROUTES. So did
+  //    the treasury's automatic Loop Out, whose route is gone.
+  //    execute-now does carry one field since 2026-12-28, expected_next_run_at: which
+  //    scheduled buy the press is for. It can only refuse (409), never choose what is
+  //    bought, so it isn't a consequential parameter and nothing changes here.
   { method: "POST", match: { kind: "exact", url: "/api/autobuy/execute-now" }, why: "group3-no-parameter" },
 
   // ── No outflow reachable: config, local state, quotes, reads-with-side-effects.
@@ -396,11 +402,16 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/challenge" }, why: "SIWE nonce" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet registration" },
   { method: "DELETE", match: { kind: "exact", url: "/api/stablecoin/wallet" }, why: "wallet removal" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/wallet/ticket" }, why: "who BitCorn pays a network fee for; only the wallet's own key moves money" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/note" }, why: "the member's own note, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/payments/ended" }, why: "how a payment ended, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/stablecoin/names" }, why: "the member's name for an address; the wallet's own window checks where money goes" },
+  { method: "DELETE", match: { kind: "prefix", url: "/api/stablecoin/names/" }, why: "removes such a name, no funds" },
+  { method: "POST", match: { kind: "exact", url: "/api/node/address" }, why: "a new address of this node's own wallet; no funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/coinbase/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/fee-policy" }, why: "fee policy" },
-  { method: "POST", match: { kind: "exact", url: "/api/treasury/fees/apply-dynamic" }, why: "fee policy" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/capital-policy" }, why: "policy config" },
   { method: "PATCH", match: { kind: "exact", url: "/api/liquidity/config" }, why: "config" },
   // Drive-mode P3 (R40(4)): automatic-transfer settings govern what an outflow

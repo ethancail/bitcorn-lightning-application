@@ -5,6 +5,7 @@ import {
   updateAlertOnSuccess,
   mergeContext,
   type ActiveAlertRow,
+  type AlertType,
   type FailureSignal,
   type SuccessKind,
 } from "./alerts";
@@ -166,6 +167,14 @@ export function clearAlerts(db: Database.Database, successKind: SuccessKind): vo
   } catch (err) {
     console.error("[autobuy-alerts] clearAlerts failed:", err instanceof Error ? err.message : err);
   }
+}
+
+/** When the open episode of an EPISODE_TYPES notice began, dismissed or not; null when none is open. */
+export function episodeSince(db: Database.Database, type: AlertType): number | null {
+  const row = db
+    .prepare(`SELECT MIN(created_at) AS since FROM autobuy_alerts WHERE type = ? AND resolved_at IS NULL`)
+    .get(type) as { since: number | null };
+  return row.since;
 }
 
 // ───────────────────────────────────────────────────────────────────────

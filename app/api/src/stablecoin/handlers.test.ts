@@ -49,6 +49,7 @@ function evt(over: Partial<SettlementEventRow> = {}): SettlementEventRow {
     trade_ref: "0x" + "d".repeat(64),
     settled_at: 1_784_900_000_000,
     discovered_at: 1_784_900_030_000,
+    block_made_at: null,
     ...over,
   };
 }

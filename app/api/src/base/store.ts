@@ -10,6 +10,7 @@
 
 import type Database from "better-sqlite3";
 import { db as defaultDb } from "../db";
+import { ENV } from "../config/env";
 import type {
     BaseContractStateCacheRow,
     BaseSyncCursorRow,
@@ -27,10 +28,15 @@ type Db = Database.Database;
 // member_base_wallet
 // -----------------------------------------------------------------------
 
+/**
+ * The linked wallets. One linked on another network than this node is on now
+ * (chain_id, migration 093) is not among them: nobody may be shown its address to
+ * pay to, or buy for. One whose network isn't known is.
+ */
 export function listActiveBaseWallets(database: Db = defaultDb): MemberBaseWalletRow[] {
     const rows = database
         .prepare(
-            `SELECT id, member_pubkey, wallet_address, registered_at, is_active
+            `SELECT *
              FROM member_base_wallet
              WHERE is_active = 1
              ORDER BY registered_at ASC`,
@@ -41,8 +47,9 @@ export function listActiveBaseWallets(database: Db = defaultDb): MemberBaseWalle
             wallet_address: string;
             registered_at: number;
             is_active: number;
+            chain_id?: number | null;
         }>;
-    return rows.map((r) => ({
+    return rows.filter((r) => r.chain_id == null || r.chain_id === ENV.baseChainId).map((r) => ({
         id: r.id,
         memberPubkey: r.member_pubkey,
         walletAddress: r.wallet_address.toLowerCase(),
@@ -331,6 +338,8 @@ export function upsertSettlementEvent(
         tradeRef: string;
         settledAt: number;
         discoveredAt: number;
+        /** When the network made its block, Unix ms. Null or left out: not known. */
+        blockMadeAt?: number | null;
     },
     database: Db = defaultDb,
 ): boolean {
@@ -338,8 +347,8 @@ export function upsertSettlementEvent(
         .prepare(
             `INSERT OR IGNORE INTO base_settlement_event
                  (block_number, tx_hash, log_index, sender_address, recipient_address,
-                  amount_units, fee_units, trade_ref, settled_at, discovered_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  amount_units, fee_units, trade_ref, settled_at, discovered_at, block_made_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
             event.blockNumber,
@@ -352,6 +361,7 @@ export function upsertSettlementEvent(
             event.tradeRef.toLowerCase(),
             event.settledAt,
             event.discoveredAt,
+            event.blockMadeAt ?? null,
         );
     return result.changes === 1;
 }
@@ -431,13 +441,14 @@ function isSamePayment(row: StoredSettlement, e: SettledEvent, source: SettledSo
  * drops a block and the transaction comes back in another one, its log index changes
  * too, and UNIQUE(tx_hash, log_index) would take it for a second payment. So a row that
  * is provably the same payment (isSamePayment) gets the new place, and keeps when it was
- * first seen (settled_at, discovered_at).
+ * first seen (settled_at, discovered_at). The time of its block (block_made_at) goes with
+ * the place: the new block's, or none.
  *
  * In doubt the row stays as it is and the payment gets one of its own: counting one
  * twice can be put right, a row overwritten by another payment can't. That makes two of
- * one payment when a row from before migration 095 had moved. The second reading marks
- * the old one (missing_since) when it comes to its block, unless the router was moved
- * before that. Returns how many were new.
+ * one payment when a row from before migration 095 had moved, or when it came back in
+ * another transaction. Whoever lists or adds up leaves the old one out
+ * (ONE_ROW_PER_PAYMENT). Returns how many were new.
  */
 function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: number, database: Db): number {
     const byTx = new Map<string, Map<number, SettledEvent>>();
@@ -453,8 +464,9 @@ function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: n
     const setLogIndex = database.prepare(`UPDATE base_settlement_event SET log_index = ? WHERE id = ?`);
     const correct = database.prepare(
         `UPDATE base_settlement_event
-         SET block_number = ?, log_index = ?, fee_units = ?, chain_id = ?, router_address = ?, missing_since = NULL
-         WHERE id = ?`,
+         SET block_made_at = COALESCE(@madeAt, CASE WHEN block_number = @block THEN block_made_at END),
+             block_number = @block, log_index = @logIndex, fee_units = @fee, chain_id = @chain, router_address = @router, missing_since = NULL
+         WHERE id = @id`,
     );
     const own = database.prepare(`UPDATE base_settlement_event SET chain_id = ?, router_address = ? WHERE tx_hash = ? AND log_index = ?`);
     const router = source.routerAddress.toLowerCase();
@@ -483,11 +495,10 @@ function storeSettledEvents(events: SettledEvent[], source: SettledSource, at: n
         for (const e of answer.values()) {
             const row = rowOf.get(e);
             if (row) {
-                correct.run(e.blockNumber, e.logIndex, e.feeUnits.toString(), source.chainId, router, row.id);
+                correct.run({ madeAt: e.blockMadeAt, block: e.blockNumber, logIndex: e.logIndex, fee: e.feeUnits.toString(), chain: source.chainId, router, id: row.id });
                 continue;
             }
-            // v1 limitation: /base/events doesn't return block.timestamp, so discovery
-            // time stands in for it. block_number is the definitive ordering anchor.
+            // settled_at has always been this moment, not the payment's: that is block_made_at.
             // INSERT OR IGNORE also passes over a row the table's CHECKs refuse: never silently.
             if (!upsertSettlementEvent({ ...e, settledAt: at, discoveredAt: at }, database)) {
                 throw new Error(`settlement ${tx} (log ${e.logIndex}) could not be stored`);
@@ -530,6 +541,39 @@ function markMissing(
             return { txHash: row.tx_hash, blockNumber: row.block_number, since: row.missing_since ?? at };
         });
 }
+
+/**
+ * How far from the old block a payment can come back: 83 minutes at five blocks a
+ * second. BitCorn's goes within two minutes, MetaMask's while it is still waiting.
+ */
+const COMES_BACK_WITHIN_BLOCKS = 25_000;
+
+/**
+ * For a query on `base_settlement_event e`: leaves out the old row of a payment that
+ * came back, so that one payment is listed and counted once. Only here: both rows stay
+ * stored, and the row that takes its place is always one that the chain has shown since.
+ *
+ * 1. The same transaction in another block. It is in one block only, so a row from
+ *    before migration 095 that this node has read again elsewhere is the old one.
+ * 2. Another transaction with the same words. That is one payment only if the second
+ *    reading didn't find the old one (missing_since) and the reference says so: before
+ *    v1.18.55 two payments with one note had one reference, and without a note it was
+ *    all zeros. So: a reference that no other found payment has, not zeros, read later
+ *    than the old one and near it. In doubt both stay.
+ */
+export const ONE_ROW_PER_PAYMENT = (() => {
+    const alike = `k.sender_address = e.sender_address AND k.recipient_address = e.recipient_address
+                   AND k.amount_units = e.amount_units AND k.trade_ref = e.trade_ref`;
+    return `NOT (e.chain_id IS NULL AND EXISTS (
+                SELECT 1 FROM base_settlement_event k
+                WHERE k.tx_hash = e.tx_hash AND k.block_number <> e.block_number AND k.chain_id IS NOT NULL AND ${alike}))
+            AND NOT (e.missing_since IS NOT NULL AND e.trade_ref <> '0x${"0".repeat(64)}' AND EXISTS (
+                SELECT 1 FROM base_settlement_event k
+                WHERE k.id > e.id AND k.missing_since IS NULL AND ${alike}
+                  AND k.chain_id = COALESCE(e.chain_id, k.chain_id) AND k.router_address = COALESCE(e.router_address, k.router_address)
+                  AND ABS(k.block_number - e.block_number) <= ${COMES_BACK_WITHIN_BLOCKS}
+                  AND 1 = (SELECT COUNT(*) FROM base_settlement_event o WHERE o.trade_ref = e.trade_ref AND o.missing_since IS NULL)))`;
+})();
 
 /** Count of rows in base_settlement_event. Used by tests + future admin endpoints. */
 export function countSettlementEvents(database: Db = defaultDb): number {
@@ -578,13 +622,16 @@ export interface SettlementFeeTotals {
     settlementCount: number;
     /** The oldest block counted; null when nothing was. */
     firstBlock: number | null;
+    /** How many of them have no block time (migration 105). */
+    untimedCount: number;
 }
 
 /**
- * Sum fees and gross across settlements, optionally restricted to
- * `settled_at >= sinceMs`: a time, never a number of blocks, because Base's
- * pace changes. settled_at is the moment this node indexed the settlement (the
- * v1 note in base/sync.ts).
+ * Sum fees and gross across settlements, optionally only those since `sinceMs`: a
+ * time, never a number of blocks, because Base's pace changes. It goes by when the
+ * payment's block was made, and where that isn't known by when this node read the
+ * payment, which is never earlier: such a one can count for too long, never too short.
+ * One payment counts once (ONE_ROW_PER_PAYMENT).
  *
  * ⚠ THE SUMMING IS DELIBERATELY IN JS, NOT SQL. Do NOT "optimize" this into
  * `SELECT SUM(fee_units) …`. `fee_units` and `amount_units` are TEXT columns
@@ -605,23 +652,25 @@ export function sumSettlementFees(
     const rows = (
         sinceMs == null
             ? database
-                  .prepare(`SELECT block_number, fee_units, amount_units FROM base_settlement_event`)
+                  .prepare(`SELECT block_number, block_made_at, fee_units, amount_units FROM base_settlement_event e WHERE ${ONE_ROW_PER_PAYMENT}`)
                   .all()
             : database
                   .prepare(
-                      `SELECT block_number, fee_units, amount_units FROM base_settlement_event
-                       WHERE settled_at >= ?`,
+                      `SELECT block_number, block_made_at, fee_units, amount_units FROM base_settlement_event e
+                       WHERE COALESCE(block_made_at, discovered_at) >= ? AND ${ONE_ROW_PER_PAYMENT}`,
                   )
                   .all(sinceMs)
-    ) as Array<{ block_number: number; fee_units: string; amount_units: string }>;
+    ) as Array<{ block_number: number; block_made_at: number | null; fee_units: string; amount_units: string }>;
 
     let feeUnits = 0n;
     let grossUnits = 0n;
     let firstBlock: number | null = null;
+    let untimedCount = 0;
     for (const r of rows) {
         if (firstBlock == null || r.block_number < firstBlock) firstBlock = r.block_number;
+        if (r.block_made_at == null) untimedCount += 1;
         feeUnits += BigInt(r.fee_units);
         grossUnits += BigInt(r.amount_units);
     }
-    return { feeUnits, grossUnits, settlementCount: rows.length, firstBlock };
+    return { feeUnits, grossUnits, settlementCount: rows.length, firstBlock, untimedCount };
 }

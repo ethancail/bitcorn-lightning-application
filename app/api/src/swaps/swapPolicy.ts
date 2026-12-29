@@ -15,7 +15,7 @@ import { capacityOf } from "../lightning/capacity";
 // (drive-mode P1 item 6). Defined in swapLimits.ts; exported here beside
 // the policy they mirror.
 export { getMemberSwapLimits } from "./swapLimits";
-import { loopInOnchainRule, onchainOverhead } from "./swapLimits";
+import { dailyLimitRefusal, loopInOnchainRule, onchainOverhead } from "./swapLimits";
 
 export type PolicyResult = { ok: true } | { ok: false; reason: string; code: string };
 
@@ -155,23 +155,8 @@ export async function checkMemberLoopOutPolicy(params: {
   }
 
   // ── 6. Daily withdrawal limit ─────────────────────────────────────────
-  const dayAgo = Date.now() - 86_400_000;
-  const dailyRow = db.prepare(`
-    SELECT COALESCE(SUM(amount_sat), 0) AS total
-    FROM swap_requests
-    WHERE node_pubkey = ? AND role = 'member' AND swap_type = 'loop_out'
-      AND status NOT IN ('failed', 'expired', 'blocked_policy')
-      AND created_at > ?
-      AND id != ?
-  `).get(nodePubkey, dayAgo, params.excludeSwapRequestId ?? "") as { total: number };
-
-  if (dailyRow.total + amountSat > ENV.memberMaxDailyWithdrawalSat) {
-    return {
-      ok: false,
-      reason: `Daily withdrawal limit exceeded (${ENV.memberMaxDailyWithdrawalSat.toLocaleString()} sats/day)`,
-      code: "daily_limit_exceeded",
-    };
-  }
+  const overDaily = dailyLimitRefusal(nodePubkey, "loop_out", amountSat, params.excludeSwapRequestId);
+  if (overDaily) return { ok: false, reason: overDaily, code: "daily_limit_exceeded" };
 
   console.log(
     `[swap-policy] member loop-out approved: ${amountSat} sats, ` +
@@ -307,10 +292,9 @@ export async function checkMemberLoopInPolicy(params: {
     return { ok: false, reason: "Unable to check on-chain balance", code: "balance_check_failed" };
   }
 
-  // Checks 4 + 5 only run pre-quote (phase 1). Post-quote (phase 2)
-  // happens after the swap_request row has been INSERTed, so re-running
-  // the daily-cap query would double-count the just-created row against
-  // its own amount. Phase 2 exists solely to validate the quoted fee.
+  // Checks 4 + 5 only run pre-quote (phase 1). Phase 2 exists solely to
+  // validate the quoted fee; the daily cap is checked again as the swap starts
+  // (startSwap, swapService.ts).
   if (quotedFeeSat === undefined) {
     // ── 4. Route probe (preflight) ──────────────────────────────────────
     const { probeRouteToLoopServer } = await import("../lightning/lnd");
@@ -324,22 +308,8 @@ export async function checkMemberLoopInPolicy(params: {
     }
 
     // ── 5. Daily refill cap ─────────────────────────────────────────────
-    const dayAgo = Date.now() - 86_400_000;
-    const dailyRow = db.prepare(`
-      SELECT COALESCE(SUM(amount_sat), 0) AS total
-      FROM swap_requests
-      WHERE node_pubkey = ? AND role = 'member' AND swap_type = 'loop_in'
-        AND status NOT IN ('failed', 'expired', 'blocked_policy')
-        AND created_at > ?
-    `).get(nodePubkey, dayAgo) as { total: number };
-
-    if (dailyRow.total + amountSat > ENV.memberMaxDailyRefillSat) {
-      return {
-        ok: false,
-        reason: `Daily refill limit exceeded (${ENV.memberMaxDailyRefillSat.toLocaleString()} sats/day)`,
-        code: "daily_limit_exceeded",
-      };
-    }
+    const overDaily = dailyLimitRefusal(nodePubkey, "loop_in", amountSat);
+    if (overDaily) return { ok: false, reason: overDaily, code: "daily_limit_exceeded" };
   } else {
     // ── 6. Fee cap (phase 2 only) ───────────────────────────────────────
     const feeLimit = Math.ceil(amountSat * ENV.loopMaxSwapFeePct / 100);

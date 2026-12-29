@@ -25,7 +25,10 @@
     "app/api/src/autoBuy/__fixtures__/powerLawGates.ts": [
       "app/api/src/db/migrations/039_subscription_local_token.sql",
       "app/api/src/db/migrations/040_subscription_local_token_payment_scope.sql",
-      "app/api/src/db/migrations/090_autobuy_runs_power_law.sql"
+      "app/api/src/db/migrations/090_autobuy_runs_power_law.sql",
+      "app/api/src/db/migrations/100_autobuy_sweeps_written_down.sql",
+      "app/api/src/db/migrations/101_autobuy_config_address_wallet.sql",
+      "app/api/src/db/migrations/102_autobuy_runs_account_key.sql"
     ],
     "app/api/src/autoBuy/alertStore.episode.test.ts": [
       "app/api/src/db/migrations/050_autobuy_alerts.sql"
@@ -65,6 +68,9 @@
       "app/api/src/db/migrations/084_autobuy_config_provider.sql",
       "app/api/src/db/migrations/085_autobuy_runs_provider.sql",
       "app/api/src/db/migrations/086_autobuy_sweeps_provider.sql"
+    ],
+    "app/api/src/autoBuy/scheduler.coinbaseUnknown.test.ts": [
+      "app/api/src/db/migrations/**"
     ],
     "app/api/src/autoBuy/scheduler.kraken.test.ts": [
       "app/api/src/db/migrations/**"
@@ -106,7 +112,8 @@
       "app/api/src/db/migrations/046_base_settlement_event.sql",
       "app/api/src/db/migrations/047_base_contract_state_cache.sql",
       "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql",
-      "app/api/src/db/migrations/095_base_sync_second_reading.sql"
+      "app/api/src/db/migrations/095_base_sync_second_reading.sql",
+      "app/api/src/db/migrations/105_base_settlement_block_time.sql"
     ],
     "app/api/src/base/sync.secondReading.test.ts": [
       "app/api/src/db/migrations/**"
@@ -118,7 +125,8 @@
       "app/api/src/db/migrations/046_base_settlement_event.sql",
       "app/api/src/db/migrations/047_base_contract_state_cache.sql",
       "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql",
-      "app/api/src/db/migrations/095_base_sync_second_reading.sql"
+      "app/api/src/db/migrations/095_base_sync_second_reading.sql",
+      "app/api/src/db/migrations/105_base_settlement_block_time.sql"
     ],
     "app/api/src/config/ports.listenHost.test.ts": [
       "app/api/src/index.ts"
@@ -144,6 +152,10 @@
     ],
     "app/api/src/db/migrate.ts": [
       "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/safeCopy.test.ts": [
+      "app/api/src/db/migrations/**",
+      "app/api/src/db/safeCopyChild.ts"
     ],
     "app/api/src/fees/feeEstimates.test.ts": [
       "cloudflare-worker/tests/fixtures/mempool-blocks-20261117T182010Z.json"
@@ -190,7 +202,9 @@
       "app/api/src/db/migrations/045_base_usdc_balance_cache.sql",
       "app/api/src/db/migrations/046_base_settlement_event.sql",
       "app/api/src/db/migrations/047_base_contract_state_cache.sql",
-      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql"
+      "app/api/src/db/migrations/053_base_sync_cursor_attempt_success.sql",
+      "app/api/src/db/migrations/095_base_sync_second_reading.sql",
+      "app/api/src/db/migrations/105_base_settlement_block_time.sql"
     ],
     "app/api/src/stablecoin/nonceStore.test.ts": [
       "app/api/src/db/migrations/043_member_base_wallet.sql",
@@ -211,12 +225,20 @@
     ],
     "app/api/src/subscription/detector.confirmationTime.test.ts": [],
     "app/api/src/subscription/keypairLog.network.test.ts": [],
+    "app/api/src/subscription/oldRefusedMarkers.test.ts": [
+      "app/api/src/db/migrations/052_subscription_autopay.sql",
+      "app/api/src/db/migrations/073_subscription_send_marker.sql"
+    ],
     "app/api/src/subscription/priceCap.test.ts": [
       "app/api/src/**",
       "docs/API.md"
     ],
     "app/api/src/subscription/revenueHandler.test.ts": [
       "app/api/src/db/migrations/036_member_subscription.sql"
+    ],
+    "app/api/src/subscription/setAside.test.ts": [
+      "app/api/src/db/migrations/036_member_subscription.sql",
+      "app/api/src/db/migrations/096_subscription_price_change.sql"
     ],
     "app/api/src/subscription/treasuryReadReplay.test.ts": [
       "scripts/treasury-read.sh"
@@ -245,6 +267,15 @@
     "app/web/src/autoBuy/noModelCopy.test.ts": [
       "app/api/src/autoBuy/powerLaw.ts",
       "app/web/src/**"
+    ],
+    "app/web/src/bitcorn-wallet/copy.test.ts": [
+      "wallet/client/node-client.ts",
+      "wallet/server/limits.ts",
+      "wallet/src/conversation.ts",
+      "wallet/src/names.ts",
+      "wallet/src/origin.ts",
+      "app/api/src/stablecoin/names.ts",
+      "app/web/src/bitcorn-wallet/**"
     ],
     "app/web/src/components/CornBitcoinChart.tsx": [
       "app/web/src/data/power-law-data.json"
@@ -313,6 +344,19 @@
     "app/web/src/testSetup/vitestRunGuards.test.ts": [
       "app/web/src/testSetup/vitestRunGuards.fixture.test.ts",
       "app/web/vitest.config.ts"
+    ],
+    "app/api/src/autoBuy/scheduler.withdrawalRecord.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.capitalPolicyZero.test.ts": [
+      "app/api/src/db/migrations/013_treasury_capital_policy.sql",
+      "app/api/src/db/migrations/107_capital_policy_no_zero_protection.sql"
+    ],
+    "app/api/src/db/migrate.failedWithdrawalNotices.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.autobuyWithdrawalChecks.test.ts": [
+      "app/api/src/db/migrations/**"
     ]
   }
 }

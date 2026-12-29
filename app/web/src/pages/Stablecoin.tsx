@@ -1,54 +1,72 @@
-// Stablecoin Settlements page — both shells: members, and the treasury since
-// 2026-12-21 (Ethan), so its operator can pay a member in USDC. This supersedes
-// §9.1's "not shown to the treasury operator UI shell".
+// Stablecoin page, both shells: members, and the treasury since 2026-12-21
+// (Ethan), so its operator can pay a member in USDC. This supersedes §9.1's "not
+// shown to the treasury operator UI shell".
 //
 // Spec: bitcorn-research/specs/2026-05-20-stablecoin-settlement-rail-v1.md §9.1
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md
 //
-// Four panels per §9.1:
-//   1. Wallet Status   — address + balance + "Manage in Settings" link
-//   2. Send USDC       — settlement form (collapsible)
-//   3. Recent Settlements — history list (or EmptyState)
-//   4. Contract Status — fee bps + paused + router address
+// A member with the BitCorn wallet, or with none on a node that offers it, has a page
+// of its own (components/WalletHome.tsx). It hangs on `bitcorn`, which is null where
+// the wallet is off, and on the treasury: then, and for a member linked with
+// MetaMask, the page is design A as below.
 //
-// Cross-cutting overlays:
-//   - StaleBanner       (spec amendment §7 — 3 / 15 min thresholds)
-//   - RailErrorBanner   (spec amendment §9 revised — the one reachable
-//                        backend-error state: the API container itself is
-//                        unreachable)
-//   - ColdStartSpinner  (spec amendment §10 — initial cold-start UX)
+// Design A, MetaMask only (Ethan, 2026-12-22). The member's money first, with
+// Send, Add USDC and Get paid; each of those opens in place. Then their
+// payments, their wallet on one line, and the fee and contract details folded
+// away. A new member gets numbered steps instead (GettingStarted.tsx).
+//
+// Members pay in USDC only (R-106): nothing here asks for ETH.
 //
 // Error model (§9 revised 2026-05-27, Path A): the page reads the API
 // container's local cache; the read endpoints never proxy to the Worker in
 // real time. So Worker degradation (JWT or RPC) surfaces only as §7
-// staleness (StaleBanner), NOT as a distinct error banner — the originally
-// prescribed auth_failure / upstream_rpc states are unreachable here and
-// were dropped. The single reachable error state is "the browser can't
-// reach the API at all" (all reads reject), which renders RailErrorBanner
-// and disables the Send form.
+// staleness (StaleBanner), NOT as a distinct error banner. The single
+// reachable error state is "the browser can't reach the API at all" (all reads
+// reject), which renders RailErrorBanner and turns sending off.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   stablecoinApi,
+  type AskedPayment,
   type BalanceResponse,
   type ContractStateResponse,
   type SyncCursorResponse,
   type WalletStatusResponse,
 } from "../stablecoin/client";
-import { api, type NodeInfo, type SubscriptionStatus } from "../api/client";
+import { api, type SubscriptionStatus } from "../api/client";
 import { useSubscriptionStatus } from "../components/useSubscriptionStatus";
 import { railGateNoticeFor } from "../stablecoin/railAccess";
-import RailErrorBanner from "../stablecoin/components/RailErrorBanner";
 import BuyOnBase from "../stablecoin/components/BuyOnBase";
+import GetPaid from "../stablecoin/components/GetPaid";
+import GettingStarted from "../stablecoin/components/GettingStarted";
+import LinkWalletStep from "../stablecoin/components/LinkWalletStep";
+import PaymentsList from "../stablecoin/components/PaymentsList";
+import RailErrorBanner from "../stablecoin/components/RailErrorBanner";
+import SettlementForm, { type SentPayment } from "../stablecoin/components/SettlementForm";
 import StaleBanner from "../stablecoin/components/StaleBanner";
-import SettlementForm from "../stablecoin/components/SettlementForm";
-import SettlementHistoryList from "../stablecoin/components/SettlementHistoryList";
-import WalletRegistrationPanel from "../stablecoin/components/WalletRegistrationPanel";
-import { basescanAddressUrl, formatFeeRatePct } from "../stablecoin/contract";
+import WalletLines from "../stablecoin/components/WalletLines";
+import WalletHome from "../stablecoin/components/WalletHome";
+import WalletTripPanel from "../stablecoin/components/WalletTripPanel";
+import { basescanTxUrl, formatUsdcGrouped, groupThousands } from "../stablecoin/contract";
+import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments";
+import type { Move } from "../stablecoin/moves";
+import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
+import { PENDING_CHANGED_EVENT, reconcileAgainstSettled } from "../stablecoin/pendingStore";
+import { useNames } from "../stablecoin/useNames";
+import { forgetListed, isFrom, tryToLookFor } from "../stablecoin/unclearTries";
+import { useUnclearTries } from "../stablecoin/useUnclearTries";
+import { usePayments, type Payments } from "../stablecoin/usePayments";
+import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
 
 const POLL_INTERVAL_MS = 15_000;
+
+type Task =
+  /** `to`: the address of the payment whose "Pay again" was clicked. */
+  | { kind: "send"; to: string | null }
+  | { kind: "add" }
+  | { kind: "getpaid" };
 
 /** The member shell's page: gated on this member's own subscription. */
 export default function Stablecoin() {
@@ -63,32 +81,28 @@ export default function Stablecoin() {
  * linked-wallet check and every other send check still apply (submitGuard.ts).
  */
 export function TreasuryStablecoin() {
-  return <StablecoinPage subStatus={null} />;
+  return <StablecoinPage subStatus={null} treasury />;
 }
 
 // Both shells wrap with RailScope (WagmiProvider + QueryClientProvider)
 // — see App.tsx note. This page assumes those providers are in scope.
-function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null }) {
+function StablecoinPage({ subStatus, treasury = false }: { subStatus: SubscriptionStatus | null; treasury?: boolean }) {
   const [walletStatus, setWalletStatus] = useState<WalletStatusResponse | null>(null);
+  const [walletReadFailed, setWalletReadFailed] = useState(false);
   const [balance, setBalance] = useState<BalanceResponse | null>(null);
   const [contractState, setContractState] = useState<ContractStateResponse | null>(null);
   const [cursor, setCursor] = useState<SyncCursorResponse | null>(null);
-  const [node, setNode] = useState<NodeInfo | null>(null);
+  const [memberPubkey, setMemberPubkey] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
-  const [errorDetail, setErrorDetail] = useState<string | undefined>();
   const [initialLoadDone, setInitialLoadDone] = useState(false);
-  const [showSendForm, setShowSendForm] = useState(false);
-  // P9: the send form starts open for a member with a wallet and no
-  // settlements yet. Decided once, on the first history load while sending is
-  // allowed: a prepay member who linked while the payment confirmed gets the
-  // open form once the membership turns current.
-  const sendFormDecidedRef = useRef(false);
+  const [task, setTask] = useState<Task | null>(null);
+  const [sent, setSent] = useState<SentPayment | null>(null);
 
   // Local node identity (member pubkey is the localStorage key namespace for
   // the Pending store, per architectural decision-1). Read on every poll until
   // it has a pubkey, not once: a page opened while the API restarts, or before
-  // the first LND sync (200 with no pubkey), used to lose the Send and Recent
-  // settlements panels for the whole visit.
+  // the first LND sync (200 with no pubkey), used to lose Send and the
+  // payments for the whole visit.
   const nodePubkeyRef = useRef<string | null>(null);
   const fetchNodeUntilKnown = useCallback(async () => {
     if (nodePubkeyRef.current) return;
@@ -96,7 +110,7 @@ function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null })
       const n = await api.getNode();
       if (n?.pubkey) {
         nodePubkeyRef.current = n.pubkey;
-        setNode(n);
+        setMemberPubkey(n.pubkey);
       }
     } catch {
       // Try again on the next poll.
@@ -120,18 +134,16 @@ function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null })
       // is the one reachable §9 error state ("Bitcorn is offline"). Worker
       // degradation never lands here — it leaves the API serving cached
       // 200s and surfaces as §7 staleness instead.
-      const err = errors[0].reason;
       setOffline(true);
-      setErrorDetail((err as { detail?: string; message?: string })?.detail ?? (err as { message?: string })?.message);
       setInitialLoadDone(true);
       return;
     }
 
     setOffline(false);
-    setErrorDetail(undefined);
 
     const [wResult, cResult, cursorResult] = results;
     if (wResult.status === "fulfilled") setWalletStatus(wResult.value);
+    setWalletReadFailed(wResult.status === "rejected");
     if (cResult.status === "fulfilled") setContractState(cResult.value);
     if (cursorResult.status === "fulfilled") setCursor((was) => ((wResult.status === "fulfilled" ? hasRegisteredWallet(wResult.value) : was) ? cursorResult.value : null)); // none without a wallet: StaleBanner.tsx
 
@@ -160,21 +172,39 @@ function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null })
     return () => clearInterval(id);
   }, [fetchAll]);
 
-  // Cross-page event: when the Settings page registers/unregisters a
-  // wallet, refresh immediately rather than waiting for the next 15s tick.
+  const walletAddress = hasRegisteredWallet(walletStatus) ? walletStatus!.wallet_address! : null;
+  const fromHere = usePayments({ memberPubkey, walletAddress, contractState });
+  const bitcorn = useBitcornWallet({ walletStatus, contractState, onLinked: () => void fetchAll(), rows: fromHere.view.kind === "loaded" ? fromHere.rows : null });
+  // On their way: from this browser, and those the node keeps for the BitCorn wallet.
+  // MetaMask's that may have gone. The linked wallet's own shows in the list if it did; the form tells of any other.
+  const tries = useUnclearTries(memberPubkey);
+  const maybeGone = walletAddress === null ? undefined : tryToLookFor(tries.filter((t) => isFrom(t, walletAddress)), null);
+  const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
+
+  // One that MetaMask may have sent, and that the node has: it went. It isn't in doubt any more, and still holds the same bill (twoWallets.ts).
+  // Nor is it "on its way" any more: the list has a line of its own for it.
+  // Only what the node has read from the network: these notes stop a second payment, and no word from the member's network may take one away.
+  const went = (bitcorn?.went ?? []).filter((p) => p.indexed);
+  const wentNow = useRef(went);
+  wentNow.current = went;
+  const wentKey = went.map((p) => `${p.trade_ref} ${p.tx_hash}`).join();
   useEffect(() => {
-    const onChange = () => void fetchAll();
-    window.addEventListener("bitcorn:stablecoin-wallet-changed", onChange);
-    return () => window.removeEventListener("bitcorn:stablecoin-wallet-changed", onChange);
-  }, [fetchAll]);
+    if (memberPubkey === null || wentNow.current.length === 0) return;
+    forgetListed(memberPubkey, wentNow.current.map((p) => p.trade_ref));
+    const { removed } = reconcileAgainstSettled(memberPubkey, new Set(wentNow.current.flatMap((p) => (p.tx_hash ? [p.tx_hash.toLowerCase()] : []))), new Set(wentNow.current.map((p) => p.trade_ref)));
+    if (removed > 0) window.dispatchEvent(new Event(PENDING_CHANGED_EVENT));
+  }, [memberPubkey, wentKey]);
 
-  const memberPubkey = node?.pubkey ?? null;
-  const hasWallet = hasRegisteredWallet(walletStatus);
-  const chainId = parseInt(import.meta.env.VITE_BASE_CHAIN_ID ?? "84532", 10);
+  // A task belongs to the wallet it was opened for.
+  useEffect(() => {
+    setTask(null);
+    setSent(null);
+  }, [walletAddress]);
 
-  // Subscription gate (railAccess.ts). Renders a "subscription required" notice
-  // in place of the staleness banner for a payment-scope tier, so a lapsed
-  // member is told the actual reason their data stopped moving.
+  // Subscription gate (railAccess.ts). Its notice takes the place of the
+  // staleness banner for a payment-scope tier: a gated member's Worker reads are
+  // refused, so the data is not late, the member is not entitled, and saying
+  // both would give two explanations for one cause.
   //
   // NOT a send-path gate, deliberately. The contract-state cache is never
   // cleared on lapse, so a member who was `current` when it was last written
@@ -182,267 +212,249 @@ function StablecoinPage({ subStatus }: { subStatus: SubscriptionStatus | null })
   // with the rail being non-custodial — their wallet talks to BASE directly and
   // Bitcorn was never in the path. What lapses is Bitcorn's view, not their
   // ability to move their own money.
-  const gateNotice = railGateNoticeFor(subStatus);
+  const gateNotice = railGateNoticeFor(subStatus, bitcorn === null ? null : bitcorn.linked ? "linked" : walletAddress === null ? "offered" : null);
 
-  return (
-    <div className="page stablecoin-page">
-      <header className="page-header">
-        <h1>Stablecoin Settlements</h1>
-        <p className="page-subtitle">
-          Non-custodial USDC settlements on BASE. Bitcorn observes; your wallet signs.
-        </p>
-      </header>
+  const feeBps = contractState?.current_fee_bps ?? null;
+  const balanceHuman = balance ? groupThousands(balance.balance_human) : null;
+  const startStep = initialLoadDone && walletStatus !== null
+    ? nextStartStep({
+        hasWallet: walletAddress !== null,
+        payments: payments.view.kind === "loaded" && bitcorn?.others.read !== false ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
+        balanceUnits: balance ? BigInt(balance.balance_units_raw) : null,
+        awaitingFirstSync: isAwaitingFirstSync(walletStatus),
+      })
+    : null;
+  const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render;
+  // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
+  const openTask = canAct ? task : null;
 
-      {offline && (
-        <RailErrorBanner detail={errorDetail} onRetry={() => void fetchAll()} />
-      )}
+  // While the wallet is open on something, or has just said what became of it, that is what this page is about.
+  const trip = bitcorn?.trip ?? null;
+  const names = useNames(bitcorn !== null && !bitcorn.linked && walletAddress !== null);
 
-      {/* Subscription gate notice — and the staleness banner's suppressor.
-          A gated member's Worker reads are refused 403, so the sync cursor
-          stops advancing and StaleBanner would shout "settlement data is
-          significantly out of date." That is a false diagnosis: the data
-          isn't stale, the member isn't entitled. Rendering both would offer
-          two contradictory explanations for one cause, so the gate notice
-          wins and the staleness banner stands down. */}
+  // Opening or closing a task replaces the button just used: focus goes to the
+  // task's title, or back to the page's.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const taskKind = openTask?.kind ?? null;
+  const lastTask = useRef(taskKind);
+  useEffect(() => {
+    if (lastTask.current === taskKind) return;
+    lastTask.current = taskKind;
+    const title = rootRef.current?.querySelector<HTMLElement>("[data-task-title]");
+    (title ?? rootRef.current?.querySelector<HTMLElement>("h1"))?.focus();
+  }, [taskKind]);
+
+  const onAskWallet = bitcorn && !offline ? (p: AskedPayment) => { bitcorn.start(askAgain(p)); } : undefined;
+  const onAskMove = bitcorn && !offline ? (m: Move) => { bitcorn.start(moveAgain(m)); } : undefined;
+  const inDoubt = bitcorn ? bitcorn.maybe.length + bitcorn.movesInDoubt.length : 0;
+  const close = () => setTask(null);
+  const addUsdc = () => setTask({ kind: "add" });
+  const sendTo = (to: string | null) => {
+    setSent(null);
+    setTask({ kind: "send", to });
+  };
+
+  const sentEntry = sent && payments.pending.find((p) => p.tx_hash === sent.txHash);
+
+  const notices = (
+    <>
+      {offline && <RailErrorBanner onRetry={() => void fetchAll()} />}
+
       {gateNotice.render ? (
-        <div className={`sub-alert ${gateNotice.variantClass} stablecoin-banner`}>
-          <span className="sub-alert-icon" aria-hidden>{gateNotice.icon}</span>
-          <div className="sub-alert-body">
-            <strong>{gateNotice.headline}</strong>{" "}
-            <span>{gateNotice.body}</span>
-            <div style={{ marginTop: 8 }}>
-              <Link to="/settings" className="btn btn-outline btn-sm">
-                Manage subscription
-              </Link>
-            </div>
+        <div className="alert-in amber" role="status">
+          <i aria-hidden>⚠</i>
+          <div>
+            {gateNotice.headline && <strong>{gateNotice.headline}</strong>}
+            {gateNotice.body}
+            <br />
+            <Link to="/settings" className="btn btn-primary">{gateNotice.action}</Link>
           </div>
         </div>
       ) : (
-        <StaleBanner cursor={cursor} />
+        !offline && <StaleBanner cursor={cursor} />
       )}
 
-      {/* ─── Wallet registration ──────────────────────────────────────
-          Registration lives HERE, on the page that needs it, not on
-          Settings. It is the one action every member must take before the
-          rail does anything, and it used to sit a navigation away behind a
-          "Connect a wallet in Settings" link — a dead end for anyone
-          following the v1.18.0 release notes, which tell members to open
-          Stablecoin and register a wallet.
+      {!initialLoadDone && <p className="hint" role="status">Loading…</p>}
+      {walletReadFailed && walletStatus === null && !offline && (
+        <div className="mark warn" role="status">
+          <i aria-hidden>⚠</i>
+          <span>
+            Couldn't read your wallet from your node.{" "}
+            <button type="button" className="txt" onClick={() => void fetchAll()}>Try again</button>
+          </span>
+        </div>
+      )}
+    </>
+  );
 
-          The panel owns every wallet state itself (loading / unregistered /
-          registered-with-Disconnect-and-Replace / fetch error), so it is
-          mounted unconditionally rather than only when unregistered — that
-          is also what keeps the registered-state management on this page
-          instead of bouncing back to Settings.
+  if (bitcorn && walletStatus && (bitcorn.linked || walletAddress === null)) {
+    return (
+      <WalletHome
+        key={walletAddress ?? ""} notices={notices} bitcorn={bitcorn} wallet={walletStatus} balance={balance} balanceNote={balanceNote(balance, 0n, isAwaitingFirstSync(walletStatus))}
+        contractState={contractState} cursor={cursor} memberPubkey={memberPubkey} subscriptionStatus={subStatus} payments={payments}
+        member={!gateNotice.render} offline={offline} onChanged={() => void fetchAll()}
+      />
+    );
+  }
 
-          Rendered as a top-level sibling, NOT nested inside a panel: it
-          renders its own `section.panel.ops`, and nesting would double the
-          border and padding.
-
-          The panel is NOT gated on this page's `initialLoadDone`: it fetches
-          /wallet itself and renders its own loading state, so gating it would
-          stack two spinners for one wait. The intro paragraph IS gated on it,
-          and that asymmetry is the point — `hasWallet` is false while the
-          page's first fetch is still in flight, so an ungated intro would
-          flash "Register a wallet to get started" at a member who already has
-          one. Same reasoning as the nav entry failing OPEN in App.tsx. It also
-          waits for the wallet read itself: if only that read failed, the
-          member may well have a wallet, and the panel shows the error. */}
-      {initialLoadDone && walletStatus !== null && !hasWallet && (
-        <p className="stablecoin-register-intro">
-          <strong>Register a wallet to get started.</strong> Stablecoin settlements need a
-          BASE wallet to send from and receive into. Choose one below — you'll be asked to
-          sign a message proving you control it. Nothing moves on-chain, and Bitcorn never
-          holds your funds.
+  return (
+    <div className="page stablecoin-page sc" ref={rootRef}>
+      <header>
+        <h1 tabIndex={-1}>Stablecoin</h1>
+        <p className="sc-sub">
+          {openTask?.kind === "send" && balanceHuman !== null
+            ? `You have ${balanceHuman} USDC`
+            : "Pay and get paid in USDC, a digital dollar."}
         </p>
-      )}
-      <WalletRegistrationPanel />
+      </header>
 
-      {/* ─── Panel 1: USDC balance ─────────────────────────────────────
-          Balance only. The address, its BaseScan link, and the manage
-          actions all live in the registration panel above now; keeping them
-          here as well would show the same address twice on one screen. The
-          "Manage wallet" link that used to close this panel pointed at
-          Settings, which after the move would have been a round trip back
-          to this page. */}
-      {hasWallet && (
-        <section className="panel ops">
-          <header className="panel-header">
-            <div className="panel-title">
-              <span className="icon">◇</span>
-              <h2>Balance</h2>
-            </div>
-          </header>
-          <div className="panel-body">
-            <div className="stablecoin-wallet-status">
-              <div className="stablecoin-wallet-row">
-                <div className="stablecoin-label">USDC BALANCE</div>
-                <div className="stablecoin-balance">
-                  {balance ? (
-                    <>
-                      <span>{balance.balance_human} USDC</span>
-                      <span className="stablecoin-balance-staleness">
-                        as of {Math.floor(balance.staleness_seconds)}s ago
-                      </span>
-                    </>
-                  ) : isAwaitingFirstSync(walletStatus) ? (
-                    // Registered very recently and the sync loop hasn't
-                    // populated the cache yet — the /balance endpoint is
-                    // returning 404 (balance_not_cached_yet) by design.
-                    // Give the user a concrete affordance ("we know about
-                    // it, it just isn't synced yet") instead of a bare "—"
-                    // that reads as "unavailable forever." (Item 31c)
-                    <>
-                      <span className="stablecoin-balance-syncing">Syncing…</span>
-                      <span className="stablecoin-balance-staleness">
-                        first balance read after registration
-                      </span>
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </div>
-              </div>
-            </div>
+      {notices}
+
+      {walletAddress !== null && openTask?.kind !== "send" && (
+        <section className="bal" aria-label="Balance">
+          <div className="hl hl-1">
+            <div className="hl-label">Your balance</div>
+            <div className="hl-value"><span className="hl-num">{balanceHuman ?? "—"}</span><span className="unit">USDC</span></div>
+            <div className="hl-sub">{balanceNote(balance, onItsWayUnits(payments.pending.filter((p) => !p.wallet || p.wallet === walletAddress.toLowerCase())), isAwaitingFirstSync(walletStatus))}</div>
           </div>
-        </section>
-      )}
-
-      {/* Buying is part of the rail, so it hides with Send while gated. */}
-      {hasWallet && !gateNotice.render && (
-        <BuyOnBase walletAddress={walletStatus!.wallet_address!} disabled={offline} />
-      )}
-
-      {/* ─── Panel 2: Send USDC ─────────────────────────────────────
-          Hidden entirely when gated, rather than rendered disabled. A greyed-out
-          money form sitting under a "subscription required" notice is two
-          statements of the same fact, and the weaker one invites the member to
-          fill it in and discover the refusal at the submit button. Hiding makes
-          the page state unambiguous: the notice says what's wrong, and there is
-          nothing here implying it might work.
-
-          The submit guard is NOT conditional on this — validateSettlementSubmit
-          checks entitlement regardless. The render state is the affordance; the
-          guard is the block. Hiding the panel must never be the only thing
-          stopping a submit. */}
-      {hasWallet && memberPubkey && !gateNotice.render && (
-        <section className="panel ops">
-          <header className="panel-header">
-            <div className="panel-title">
-              <span className="icon">→</span>
-              <h2>Send USDC</h2>
-            </div>
-            {!showSendForm && (
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => setShowSendForm(true)}
-                disabled={offline}
-              >
-                New settlement
-              </button>
-            )}
-          </header>
-          {showSendForm && (
-            <div className="panel-body">
-              <SettlementForm
-                contractState={contractState}
-                cursor={cursor}
-                memberPubkey={memberPubkey}
-                registeredWalletAddress={walletStatus!.wallet_address!}
-                subscriptionStatus={subStatus}
-                disabled={offline}
-                onSubmitted={() => void fetchAll()}
-                onClose={() => setShowSendForm(false)}
-              />
+          {canAct && openTask === null && startStep === null && (
+            <div className="acts three">
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => sendTo(null)} disabled={offline}>Send</button>
+              <button type="button" className="btn btn-outline btn-lg" onClick={addUsdc} disabled={offline}>Add USDC</button>
+              <button type="button" className="btn btn-outline btn-lg" onClick={() => setTask({ kind: "getpaid" })}>Get paid</button>
             </div>
           )}
         </section>
       )}
 
-      {/* ─── Panel 3: Recent Settlements / Empty State ─────────────── */}
-      {hasWallet && memberPubkey && (
+      {bitcorn && trip && <WalletTripPanel wallet={bitcorn} trip={trip} linkedAddress={walletAddress} names={names} />}
+
+      {openTask && walletAddress && memberPubkey ? (
         <section className="panel ops">
-          <header className="panel-header">
-            <div className="panel-title">
-              <span className="icon">≡</span>
-              <h2>Recent settlements</h2>
-            </div>
-          </header>
           <div className="panel-body">
-            {/* SettlementHistoryList owns the empty/loading/list decision
-                itself — it's the only component that knows BOTH the
-                confirmed-row count AND the localStorage Pending count.
-                The page used to branch on a confirmed-only count here,
-                which (a) hid Pending rows when there were no confirmed
-                settlements and (b) unmounted the list once empty, so it
-                stopped polling and never recovered when a settlement
-                later confirmed. Keeping it always-mounted fixes both. */}
-            <SettlementHistoryList
-              memberPubkey={memberPubkey}
-              walletAddress={walletStatus!.wallet_address!}
-              chainId={chainId}
-              contractState={contractState}
-              offline={offline}
-              // No Send button in the empty state while gated: the Send panel
-              // it opens is hidden then, so the button did nothing.
-              onSendClick={gateNotice.render ? undefined : () => setShowSendForm(true)}
-              onLoaded={(total) => {
-                if (sendFormDecidedRef.current || gateNotice.render) return;
-                sendFormDecidedRef.current = true;
-                if (total === 0) setShowSendForm(true);
-              }}
-            />
+            {openTask.kind === "send" && (
+              <SettlementForm
+                contractState={contractState}
+                cursor={cursor}
+                memberPubkey={memberPubkey}
+                registeredWalletAddress={walletAddress}
+                subscriptionStatus={subStatus}
+                balance={balanceHuman}
+                people={paidPeople(payments.rows)}
+                pending={payments.pending}
+                payAgainTo={openTask.to}
+                disabled={offline}
+                bitcorn={bitcorn}
+                onSent={(payment) => {
+                  setSent(payment);
+                  setTask(null);
+                  void fetchAll();
+                }}
+                onClose={close}
+                onAddUsdc={addUsdc}
+              />
+            )}
+            {openTask.kind === "add" && (
+              <BuyOnBase
+                walletAddress={walletAddress}
+                disabled={offline}
+                startNow
+                onClose={close}
+              />
+            )}
+            {openTask.kind === "getpaid" && <GetPaid walletAddress={walletAddress} feeBps={feeBps} testNetwork={walletStatus?.test_network} onClose={close} />}
           </div>
         </section>
+      ) : (
+        <>
+          {sentEntry && <SentPanel payment={sent} failed={sentEntry.status === "failed"} />}
+          {startStep !== null && (startStep === "link" || canAct) ? (
+            <GettingStarted
+              step={startStep}
+              linkWallet={<LinkWalletStep onLinked={() => void fetchAll()} />}
+              onAddUsdc={addUsdc}
+              onGetPaid={() => setTask({ kind: "getpaid" })}
+              disabled={offline}
+            />
+          ) : (
+            walletAddress !== null && (
+              <PaymentsList
+                payments={payments}
+                cursor={cursor}
+                feeBps={feeBps}
+                offline={offline}
+                onPayAgain={canAct && !offline ? sendTo : undefined}
+                bitcorn={bitcorn}
+                onAskWallet={onAskWallet}
+                onAskMove={onAskMove}
+                linkedAddress={walletAddress}
+                maybeGone={maybeGone}
+              />
+            )
+          )}
+          {/* No wallet is linked, or a new one: a payment from the one before that may have been sent isn't settled by that. */}
+          {startStep !== null && bitcorn && inDoubt > 0 && (
+            <PaymentsList payments={payments} cursor={cursor} feeBps={feeBps} offline={offline} bitcorn={bitcorn} onAskWallet={onAskWallet} onAskMove={onAskMove} linkedAddress={walletAddress} />
+          )}
+          {startStep === "link" && (
+            <p className="quiet">This is optional. Lightning payments and your membership work without it.</p>
+          )}
+        </>
       )}
 
-      {/* ─── Panel 4: Contract Status ──────────────────────────────── */}
-      {contractState && (
-        <section className="panel ops stablecoin-contract-strip">
-          <header className="panel-header">
-            <div className="panel-title">
-              <span className="icon">◌</span>
-              <h2>Contract Status</h2>
-            </div>
-          </header>
-          <div className="panel-body">
-            <div className="stablecoin-contract-row">
-              <div>
-                <div className="stablecoin-label">FEE RATE</div>
-                <div className="stablecoin-contract-value">
-                  {formatFeeRatePct(contractState.current_fee_bps)}%
-                  <span className="stablecoin-fee-rate"> ({contractState.current_fee_bps} bps)</span>
-                </div>
-              </div>
-              <div>
-                <div className="stablecoin-label">STATUS</div>
-                <div className="stablecoin-contract-value">
-                  {contractState.is_paused ? (
-                    <span className="badge badge-muted">Paused</span>
-                  ) : (
-                    <span className="badge badge-green">Active</span>
-                  )}
-                </div>
-              </div>
-              <div>
-                <div className="stablecoin-label">ROUTER</div>
-                <a
-                  className="stablecoin-row-link stablecoin-extlink"
-                  href={basescanAddressUrl(chainId, contractState.settlement_router_address)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="View on BaseScan"
-                >
-                  <code className="stablecoin-mini-address">
-                    {contractState.settlement_router_address.slice(0, 8)}…{contractState.settlement_router_address.slice(-6)}
-                  </code>
-                  <span className="stablecoin-extlink-icon" aria-hidden>↗</span>
-                </a>
-              </div>
-            </div>
-          </div>
-        </section>
+      {walletAddress !== null && (
+        <WalletLines
+          key={walletAddress}
+          wallet={walletStatus!}
+          contractState={contractState}
+          title={treasury ? "Treasury wallet" : "Your wallet"}
+          bitcorn={bitcorn}
+          member={!gateNotice.render}
+          onChanged={() => void fetchAll()}
+        />
       )}
     </div>
   );
+}
+
+/** The payment just sent, until it settles and its row says so. */
+function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean }) {
+  return (
+    <section className="panel ops">
+      <div className="panel-body" role="status">
+        <div className={failed ? "mark warn big" : "mark big"}>
+          <i aria-hidden>{failed ? "⚠" : "✓"}</i>
+          <span>
+            {failed
+              ? `The payment didn't go through. Your ${formatUsdcGrouped(payment.amountUnits)} USDC is still in your wallet.`
+              : `${formatUsdcGrouped(payment.amountUnits)} USDC is on its way. They'll receive ${formatUsdcGrouped(payment.recipientGets)} USDC.`}
+          </span>
+        </div>
+        {!failed && (
+          <p className="hint">
+            It usually goes through within a few minutes. You can close this page. If your payments still say "On its
+            way" after a few minutes, open Details before you send again.
+          </p>
+        )}
+        <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, payment.txHash)} target="_blank" rel="noopener noreferrer">
+          See it on BaseScan&nbsp;↗
+        </a>
+      </div>
+    </section>
+  );
+}
+
+function balanceNote(balance: BalanceResponse | null, onItsWay: bigint, awaitingFirstSync: boolean): string {
+  if (!balance) return awaitingFirstSync ? "Checking your balance…" : "We can't read your balance right now";
+  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is on its way out`;
+  const seconds = Math.max(0, Math.floor(balance.staleness_seconds));
+  if (seconds < 60) return `Updated ${plural(seconds, "second")} ago`;
+  if (seconds < 3600) return `Updated ${plural(Math.floor(seconds / 60), "minute")} ago`;
+  if (seconds < 86_400) return `Updated ${plural(Math.floor(seconds / 3600), "hour")} ago`;
+  const day = new Date(Date.now() - seconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `Last updated ${day}`;
+}
+
+function plural(n: number, unit: string): string {
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }

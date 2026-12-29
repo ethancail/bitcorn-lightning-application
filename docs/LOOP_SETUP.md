@@ -96,31 +96,12 @@ Treasury-side (all require treasury role):
 | GET | `/api/treasury/rebalance/loop-out/quote?amount_sats=N` | Cost breakdown |
 | GET | `/api/treasury/rebalance/loop-out/status` | Loop status + in-flight swaps |
 | POST | `/api/treasury/rebalance/loop-out` | Manual swap (`{ channel_id, amount_sats }`) |
-| POST | `/api/treasury/rebalance/loop-out/auto` | Auto-rebalance all critical channels |
 
 Member-side swaps are a separate family under `/api/swaps/loop-out` and
 `/api/swaps/loop-in` (quote + execute for each), served by `src/swaps/`. See
 `docs/API.md` for access rules. Treasury-initiated Loop In is deliberately not
 implemented — `/api/admin/swaps/loop-in` returns an explanation rather than a
 swap.
-
-## Automated scheduler (operator opt-in)
-
-Off by default, and not part of routine network operation. Steady-state
-rebalancing is member-driven; this scheduler exists for the treasury operator
-who wants to automate external-inbound maintenance (keeping the treasury
-reachable so member Loop In flows can succeed) or one-off edge-case recovery.
-
-```yaml
-environment:
-  REBALANCE_SCHEDULER_ENABLED: "true"
-  # Optional: log decisions without executing
-  # REBALANCE_SCHEDULER_DRY_RUN: "true"
-```
-
-Default interval is 60s (`REBALANCE_SCHEDULER_INTERVAL_MS`, default `60000`).
-It monitors in-flight swaps and initiates new Loop Outs for critical treasury
-channels.
 
 ## Environment variables
 
@@ -136,7 +117,6 @@ forward. That file is authoritative; this table is a copy and can drift.
 | `LOOP_MAX_SWAP_FEE_PCT` | `15` | Sanity check on a quote's **swap-fee component**, as a % of swap amount. Not a ceiling sent to loopd: `max_swap_fee` is the quoted swap fee |
 | `LOOP_ROUTING_FEE_CAP_PPM` | `10000` | Routing-fee cap (1%), applied separately to the swap payment and the prepay; sent as both routing ceilings, and the pre-initiation route probe refuses a route over it |
 | `LOOP_MINER_FEE_MARGIN_PCT` | `50` | Before initiation, a fresh quote's miner fee above the quoted one plus this % refuses the swap |
-| `LOOP_MIN_REBALANCE_SATS` | `50000` | Minimum swap amount in auto mode |
 | `SWAP_TREASURY_EGRESS_RESERVE_SAT` | `100000` | What the channel a treasury Loop Out leaves by must keep |
 | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | `2000000` | The most the treasury may loop out in 24 hours (ruled 2026-12-22). Never off: unset or empty gives the default, and a malformed value gives **0, not the default**, which refuses every treasury swap |
 | `LOOP_CONF_TARGET` | `6` | On-chain confirmation target, in blocks |
@@ -148,9 +128,8 @@ silently (`app/api/src/config/numberEnv.ts`). Plain digits only — no sign,
 exponent or separator. The ranges: `LOOP_GRPC_PORT` 1–65,535;
 `LOOP_MAX_SWAP_FEE_PCT` above 0 and at most 100, decimals allowed;
 `LOOP_ROUTING_FEE_CAP_PPM` 1–1,000,000; `LOOP_MINER_FEE_MARGIN_PCT` 0–100,
-decimals allowed; `LOOP_MIN_REBALANCE_SATS` 0 or more; `LOOP_CONF_TARGET` 2 or
-more (loopd refuses a lower target); `REBALANCE_SCHEDULER_INTERVAL_MS`
-1,000–2,147,483,647 (outside it Node would run the scheduler every 1 ms).
+decimals allowed; `LOOP_CONF_TARGET` 2 or
+more (loopd refuses a lower target).
 Before this, a malformed value became `NaN` and switched the check it fed off.
 
 **`LOOP_MAX_SWAP_FEE_PCT` is 15, and since loop-fee-ceilings it is only a
@@ -193,14 +172,11 @@ takes them from its own in-call quote and accepts no body overrides.
 
 **One execute per quote.** The member and admin paths claim a quote
 atomically (status `initiating`) before any loopd call, so a double-submit
-reaches loopd once. If the API crashes or restarts mid-initiation, the
-startup sweep marks a quote still `initiating` after 10 minutes as `failed`,
-`failure_reason: "interrupted"` — never released, since loopd may already
-have started the swap. **The sweep runs once, at startup only**, not on a
-timer: a quote orphaned without a restart stays `initiating` until the next
-restart, and one under 10 minutes old at a restart waits for the one after. ⚠ **A swap loopd started in that window is not
-tracked by Bitcorn** (no execution row exists for the poller to match). It
-still runs in loopd; check `loop listswaps` on the node.
+reaches loopd once. A start loopd didn't confirm (a late or lost answer, or the
+API stopping mid-initiation) is `failed` with `failure_reason`
+`outcome_unknown` or `interrupted`, never released, and is corrected when loopd
+lists a swap with its label, `bitcorn-<request id>` (`docs/API.md`, "A start
+Loop didn't confirm"). To look by hand: `loop listswaps` on the node.
 
 **What stays unbounded once a swap has started:** the Loop Out sweep follows
 the market, capped by loopd at 20% of the amount; the Loop In HTLC is
@@ -221,14 +197,13 @@ keeps its retries.
 ## Safety guardrails
 
 - **Every treasury Loop Out pays the treasury's own wallet**: the server makes
-  the address, on the manual button and the automatic paths alike. No request
+  the address, for the button and the API route alike. No request
   can name one.
-- **Daily loss cap** applies to every treasury Loop Out, manual and automatic,
-  over its fees: swap + miner, not the prepay. The check and the record are one
-  step (`chargeDailyLoss`, `src/utils/loss-cap.ts`). Auto mode halts the whole
-  run when the cap is reached.
-- **The other limits, the same for the button, the two API routes and the
-  scheduler** (`src/swaps/treasuryLoopOutGuards.ts`): the 50% rule below, an
+- **Daily loss cap** applies to every treasury Loop Out, whichever way it came,
+  over its fees: swap + miner, not the prepay. The network fees of channels the
+  treasury opens or closes count toward the same cap. The check and the record are one
+  step (`chargeDailyLoss`, `src/utils/loss-cap.ts`).
+- **The other limits, the same for the button and the API route** (`src/swaps/treasuryLoopOutGuards.ts`): the 50% rule below, an
   active channel, one running swap per channel, a floor of
   `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000 sats) left in the channel, and a
   daily amount limit of `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000 sats).
@@ -239,6 +214,8 @@ keeps its retries.
   double-issued. loopd says which swaps are running and which channels they may
   pay from, so a row left open in the database never blocks a channel. A failure
   loopd calls temporary still counts: it resumes that swap when it restarts.
+  A member's second withdrawal or top-up waits the same way, for a day at most
+  (`src/swaps/running.ts`).
 - **Auto mode skips a channel that fails a limit** and gives the reason in
   `skipped`. It swaps a channel down to half full in one go, so one that needs
   more than the daily amount limit is skipped every time.
@@ -256,7 +233,8 @@ Lightning payment the server takes up front (~30,000 sats on mainnet), and
 together with the swap invoice it pays for the on-chain HTLC: swap invoice +
 prepay − on-chain HTLC = the swap fee. So it is counted toward the amount
 withdrawn — neither an extra cost nor a hold returned later. If the swap fails
-after it starts, the prepay may not be refunded.
+after it starts, the prepay may not be refunded. The poller then asks LND whether
+it was paid and counts it as part of what the swap cost.
 
 Measured by Polar gate 1's L3 on loopserver v0.9.221-beta (regtest, not
 production): swap invoice 248,688 + prepay 1,337 − HTLC 250,000 = 25, the
@@ -271,14 +249,12 @@ docs/LOOP_SETUP.md` has it.)
   two routing ceilings, the prepay **excluded**; the withdrawal panel's prepay
   row reads "Prepay (part of your withdrawal)".
 
-⚠ **A quote's `total_cost_sats` / `total_fee_sat` INCLUDE the prepay.** The
-daily loss cap, the cost ledger and the rebalance execution row's `max_fee_sats`
-do not: they take swap + miner (`loopOutFeeSats`, `src/lightning/rebalance-loop.ts`).
-Rows written before 2026-12-22 counted it. The stored
-`quoted_fee_sat` does **not** for Loop Out — it is `swap_fee + miner_fee`
-(`src/swaps/swapService.ts`) — and for Loop In it is swap fee + HTLC fee.
-(This document previously said `quoted_fee_sat` included the prepay; for Loop
-Out it does not.)
+**No cost figure includes the prepay.** A Loop Out quote's `total_cost_sats` /
+`total_fee_sat`, the daily loss cap, the cost ledger, the execution row's
+`max_fee_sats` and the stored `quoted_fee_sat` are all swap fee + miner fee; for
+Loop In they are swap fee + HTLC fee. Quotes up to v1.18.55 added the prepay to
+their total, and the treasury's loss cap and cost rows counted it before
+2026-12-22.
 
 `max_prepay_amt` is the quoted prepay on every path (it used to be a flat
 `50_000` on member swaps). The loopd default is too low to leave unset; the

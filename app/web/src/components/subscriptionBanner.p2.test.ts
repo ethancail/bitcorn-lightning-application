@@ -71,7 +71,7 @@ describe("item 12: services paused carries the dollar amount", () => {
   it("with a rate: dollars, the sats beside them", () => {
     const d = bannerFor(status("worker_lapsed"), WORKER_UNTIL + DAY, RATE);
     expect(d.body).toBe(
-      `Your subscription lapsed on ${date(P)}. Hosted services are paused; your channel and routing still work. ` +
+      `Your membership lapsed on ${date(P)}. Hosted services are paused; your channel and routing still work. ` +
       "Renew for $30.00 (50,000 sats) to restore.",
     );
     expect(d.actionLabel).toBe("Renew $30.00");

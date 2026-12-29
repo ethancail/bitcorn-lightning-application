@@ -58,8 +58,8 @@ export const SEVERITY_BY_TYPE: Record<AutoPayAlertType, AutoPayAlertSeverity> = 
 };
 
 /** The four SEND-FAILURE types — the recoverable set that auto-clears on a
- *  subsequent successful pay, and the only types that feed the trigger's
- *  failure backoff and pause (autoPayTrigger.ts). AUTOPAY_SUCCEEDED is
+ *  subsequent successful pay or once the member is paid up, and the only types
+ *  that feed the trigger's wait between tries (autoPayTrigger.ts). AUTOPAY_SUCCEEDED is
  *  excluded, and so are the two guard types: they report a hold the marker or
  *  the ceiling already enforces, are raised once per cause, and resolve when
  *  their cause clears (pay-from-node spec §4.3, ruled 2026-11-05). */
@@ -148,6 +148,8 @@ export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType 
     case "status_incomplete":
     case "payment_in_flight":
     case "settlement_pending":
+    // Paid up between auto-pay's two looks at the status: nothing to tell.
+    case "nothing_due":
     case "pay_target_changed":
     case "repeat_unacknowledged":
       return null;

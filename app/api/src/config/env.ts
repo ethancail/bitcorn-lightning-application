@@ -4,6 +4,20 @@
 import { parseSyncTimingLevel } from "../lightning/syncTiming";
 import { closedLimitEnv, limitEnv, nonNegativeIntEnv, numberEnv, percentEnv, positiveIntEnv, timerMsEnv } from "./numberEnv";
 
+/** An https:// address with nothing after the host, or null. */
+function walletUrlEnv(name: string): string | null {
+    const raw = process.env[name]?.trim();
+    if (!raw) return null;
+    try {
+        const url = new URL(raw);
+        if (url.protocol === "https:" && (raw === url.origin || raw === `${url.origin}/`)) return url.origin;
+    } catch {
+        // Not an address at all.
+    }
+    console.warn(`[env] ${name} must be an https:// address with nothing after the host; the BitCorn wallet stays off`);
+    return null;
+}
+
 export const ENV = {
     // Set DEBUG=1 or DEBUG=true to enable verbose console output
     debug: process.env.DEBUG === "1" || process.env.DEBUG === "true",
@@ -37,18 +51,6 @@ export const ENV = {
     rateLimitSatsPerHour: positiveIntEnv("RATE_LIMIT_SATS_PER_HOUR", 200_000_000),
     // Max sats in a single payment
     rateLimitMaxSinglePayment: positiveIntEnv("RATE_LIMIT_MAX_SINGLE_PAYMENT", 50_000_000),
-
-    // --- Rebalance scheduler ---
-    // Set to "true" to enable the automated rebalance scheduler (default: off)
-    rebalanceSchedulerEnabled: process.env.REBALANCE_SCHEDULER_ENABLED === "true",
-    // Set to "true" to run the scheduler in dry-run mode (logs decisions, no LND calls)
-    rebalanceSchedulerDryRun: process.env.REBALANCE_SCHEDULER_DRY_RUN === "true",
-    // How often the scheduler ticks, in milliseconds (default: 60s).
-    // timerMsEnv: within [1000, 2147483647] — outside it Node runs the
-    // interval every 1 ms (numberEnv.ts).
-    rebalanceSchedulerIntervalMs: timerMsEnv("REBALANCE_SCHEDULER_INTERVAL_MS", 60_000),
-    // Minimum minutes between two successful automated rebalances (0: none)
-    rebalanceCooldownMinutes: nonNegativeIntEnv("REBALANCE_COOLDOWN_MINUTES", 30),
 
     // --- Loop (submarine swaps via Bitcorn's standalone loopd sidecar) ---
     // loopd runs as a dedicated service in Bitcorn's own compose, connected
@@ -84,8 +86,6 @@ export const ENV = {
     // (No miner-fee setting: max_miner_fee is the quoted miner fee on every
     // Loop path. The old fixed 20,000-sat miner-fee ceiling was deleted —
     // loop-fee-ceilings spec ruling 12.)
-    // Minimum sats to rebalance via Loop Out (default: 50,000; 0: Loop's terms alone)
-    loopMinRebalanceSats: nonNegativeIntEnv("LOOP_MIN_REBALANCE_SATS", 50_000),
     // On-chain confirmation target for the sweep transaction (default: 6 blocks).
     // At least 2: loopd refuses a lower target, and 0 on the wire means
     // loopd's own default.
@@ -141,6 +141,13 @@ export const ENV = {
     // set via docker-compose env when the rail ships to mainnet.
     baseRpcUrl: process.env.BASE_RPC_URL || "",
 
+    // --- The BitCorn wallet (stablecoin/bitcornWallet.ts) ---
+    // The address of its page: https://, and nothing after the host. Setting it
+    // offers the wallet to this node's member. Unset in every compose file: the
+    // Stablecoin page is then MetaMask only, and nothing mentions another wallet.
+    // Anything else than such an address counts as unset, and is logged.
+    bitcornWalletUrl: walletUrlEnv("BITCORN_WALLET_URL"),
+
     // --- Daybreak editor (treasury → Worker bearer secret, spec §3.4.5 R3) ---
     // Sent as `Authorization: Bearer` by the three /api/daybreak/editor*
     // proxies to the Worker's /daybreak/editor* routes, at COINBASE_WORKER_URL.
@@ -161,7 +168,7 @@ export const ENV = {
     // Max USD per single scheduled buy. Caps the result of
     // base_unit × multiplier. Row transitions to skipped_cap_hit on breach.
     autoBuyMaxSingleBuyUsd: limitEnv("AUTOBUY_MAX_SINGLE_BUY_USD", 1000, { integer: false }),
-    // Rolling 7-day cap on filled_usd across all completed runs.
+    // Rolling 7-day cap on filled, placed and held buys (autoBuy/caps.ts spentSince).
     autoBuyMax7dUsd: limitEnv("AUTOBUY_MAX_7D_USD", 2000, { integer: false }),
     // Rolling 30-day cap.
     autoBuyMax30dUsd: limitEnv("AUTOBUY_MAX_30D_USD", 5000, { integer: false }),
@@ -204,10 +211,11 @@ export const ENV = {
     // After a failure, don't re-attempt within this window (default 1h) — avoids
     // retry-spamming a broken/underfunded node every 60s tick.
     autoPayFailureBackoffMs: nonNegativeIntEnv("AUTOPAY_FAILURE_BACKOFF_MS", 3_600_000),
-    // Stop attempting for this lapse episode after K consecutive failures
-    // (mirrors AUTOBUY_FAILURE_PAUSE_THRESHOLD). A successful pay resets it.
-    // At least 1: 0 would pause on the first failure.
+    // From the K-th failure of one kind, auto-pay tries once per
+    // autoPayDailyRetryMs instead of once per backoff. At least 1.
     autoPayFailurePauseThreshold: positiveIntEnv("AUTOPAY_FAILURE_PAUSE_THRESHOLD", 3),
+    // The wait between tries once the threshold is reached (default a day).
+    autoPayDailyRetryMs: nonNegativeIntEnv("AUTOPAY_DAILY_RETRY_MS", 86_400_000),
 
     // --- Member swap / withdrawal limits ---
     // Minimum sats a member can withdraw via Loop Out (default: Loop minimum = 250,000)

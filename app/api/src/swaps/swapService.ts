@@ -17,9 +17,12 @@ import {
   type PricedLoopInQuote,
 } from "./loopProvider";
 import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
-import { loopCall } from "./loopCallError";
+import { loopCall, loopdRefused } from "./loopCallError";
+import { OUTCOME_UNKNOWN, swapLabel } from "./unconfirmed";
+import { assertNoneRunning, followed } from "./running";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
+import { dailyLimitRefusal } from "./swapLimits";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
 import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { chargeDailyLoss, DailyLossCapError, refundIfNotStarted } from "../utils/loss-cap";
@@ -170,7 +173,8 @@ export async function createLoopInQuote(params: {
  * on the row are not used. It also passes the treasury's limits here and is
  * charged to the daily loss record (Ethan's ruling, 2026-12-22).
  *
- * @param destinationAddress A member withdrawal's address, the member's choice.
+ * @param destinationAddress A member withdrawal's address. The route has asked LND
+ *   whether it is the node's own (refusedAddress, swapRoutes.ts).
  * @param echoed The execute request's body. Its ceilings (the quote response's
  *   `ceilings`, F4) must equal the stored quote's; the confirmation hash
  *   covers them too. Other keys in it are ignored.
@@ -195,9 +199,18 @@ async function startSwap(
   const req = getSwapRequest(swapRequestId);
   if (!req) throw new Error("Swap request not found");
 
+  // The treasury's Loop Out has its own rule, one per channel (treasuryLoopOutGuards.ts).
+  if (req.role !== "treasury" || req.swap_type !== "loop_out") {
+    const type = req.swap_type as "loop_out" | "loop_in";
+    assertNoneRunning(req.node_pubkey, type, swapRequestId);
+    // Quotes don't count toward the day's limit, so two could pass it together.
+    const overDaily = dailyLimitRefusal(req.node_pubkey, type, req.amount_sat, swapRequestId);
+    if (overDaily) throw new SwapRefusalError("daily_limit_exceeded", `${overDaily}. Nothing was sent.`);
+  }
+
   // THE CLAIM (Ethan's ruling on the double-initiation race). Atomically move
   // the row from an executable state to 'initiating', before any loopd call,
-  // and proceed only if exactly one row changed. The read above and this
+  // and proceed only if exactly one row changed. The reads above and this
   // UPDATE run with no await between them; the WHERE guards against any other
   // writer. A second execute of the same quote finds 'initiating' and is
   // refused, so loopd is reached once per quote.
@@ -318,9 +331,10 @@ async function startSwap(
         maxPrepay: updatedReq.quoted_prepay_sat!,
         confTarget: ENV.loopConfTarget,
         channelIds,
+        label: swapLabel(swapRequestId),
       }));
 
-      if (lossId !== null) linkCostToSwap(lossId, result.swapHash, updatedReq.quoted_prepay_sat!);
+      if (lossId !== null) linkCostToSwap(lossId, result.swapHash);
       db.prepare(`
         INSERT INTO swap_executions
           (id, swap_request_id, provider, provider_swap_id, status, started_at)
@@ -331,7 +345,7 @@ async function startSwap(
       recordSwapEvent(swapRequestId, "swap_initiated", { provider_swap_id: result.swapHash, server_message: result.serverMessage }, execId);
 
     } else if (updatedReq.swap_type === "loop_in") {
-      const result = await initiateLoopIn({
+      const result = await loopCall("loop_in", () => initiateLoopIn({
         amountSat: updatedReq.amount_sat,
         // The quoted swap fee alone, without the HTLC fee (ruling 10, D16), and
         // the quoted HTLC fee as the miner ceiling (F3). Non-null: rows
@@ -340,7 +354,8 @@ async function startSwap(
         maxMinerFee: updatedReq.quoted_miner_fee_sat!,
         confTarget: ENV.loopConfTarget,
         lastHop: loopInLastHop(), // the same last hop both quotes asked with (ruling l)
-      });
+        label: swapLabel(swapRequestId),
+      }));
 
       db.prepare(`
         INSERT INTO swap_executions
@@ -360,7 +375,9 @@ async function startSwap(
     }
   } catch (err: any) {
     if (lossId !== null) refundIfNotStarted(lossId, err);
-    updateSwapStatus(swapRequestId, "failed", err.message);
+    // Refused by loopd: failed, with its words. Anything else may have started,
+    // and the poller asks loopd (unconfirmed.ts).
+    updateSwapStatus(swapRequestId, "failed", loopdRefused(err) ? err.message : OUTCOME_UNKNOWN);
     recordSwapEvent(swapRequestId, "initiation_failed", { error: err.message });
     throw err;
   }
@@ -408,7 +425,10 @@ function refuser(swapRequestId: string) {
  *  same refusal the check gives. */
 function chargeTreasuryLoss(req: SwapRequest, channelId: string | null): number {
   try {
-    return chargeDailyLoss("loop_out", req.amount_sat, req.quoted_fee_sat ?? 0, channelId);
+    return chargeDailyLoss("loop_out", req.amount_sat, req.quoted_fee_sat ?? 0, channelId, {
+      label: swapLabel(req.id),
+      prepaySat: req.quoted_prepay_sat!,
+    });
   } catch (e) {
     if (e instanceof DailyLossCapError) throw refuser(req.id)("daily_loss_cap", e.message, {});
     throw e;
@@ -559,7 +579,7 @@ export function listSwapRequests(params: {
   swapType?: "loop_out" | "loop_in";
   /** Leave out quotes that were never started. */
   startedOnly?: boolean;
-  /** Only swaps under way: started and not finished. */
+  /** Only swaps under way: the ones the pages follow (running.ts). */
   runningOnly?: boolean;
   limit?: number;
 }): SwapRequest[] {
@@ -571,7 +591,7 @@ export function listSwapRequests(params: {
   // 'expired' is only ever set before the loopd call (the poller's quote
   // clean-up, initiateSwap's refusals), so no started swap carries it.
   if (params.startedOnly) sql += " AND status NOT IN ('quote_created', 'expired')";
-  if (params.runningOnly) sql += " AND status NOT IN ('quote_created', 'expired', 'completed', 'failed', 'blocked_policy')";
+  if (params.runningOnly) sql += ` AND ${followed(Date.now())}`;
   sql += " ORDER BY created_at DESC";
   if (params.limit) { sql += " LIMIT ?"; args.push(params.limit); }
   return db.prepare(sql).all(...args) as SwapRequest[];

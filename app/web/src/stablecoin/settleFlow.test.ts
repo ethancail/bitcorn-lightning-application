@@ -4,7 +4,10 @@
 // would revert, and a settle the page stopped waiting on is never lost or
 // doubled. And the sanctions check: only a clear answer opens a wallet prompt.
 // One refuse and one permit case per rule. "One request for both" catches a
-// payment sent twice, once in the batch and once step by step.
+// payment sent twice, once in the batch and once step by step. "A wallet with no
+// ETH" catches a member charged MetaMask's USDC fee twice, or left without the
+// USDC to pay it. "The contract's limits" catches a payment over a limit
+// reaching a wallet prompt.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -13,7 +16,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { BaseError, ContractFunctionRevertedError, parseAbi } from "viem";
 import {
+  GAS_TO_PAY_FOR,
   SETTLE_GAS_FLOOR,
+  WALLET_FEE_RESERVE_UNITS,
+  checkForBitcornWallet,
   createSettleRunner,
   type SettlePromptState,
   type SettleCalls,
@@ -22,7 +28,12 @@ import {
 import { aboutThisTry } from "./unclearTries";
 import type { EnsureChainResult } from "./walletChain";
 
-const REQ: SettleRequest = { amountUnits: 100_000_000n, chainLabel: "Base", walletName: "MetaMask" };
+const REQ: SettleRequest = {
+  amountUnits: 100_000_000n,
+  walletName: "MetaMask",
+  walletTakesFeeInUsdc: true,
+  walletFeeShown: true,
+};
 const APPROVE_HASH = ("0x" + "a".repeat(64)) as `0x${string}`;
 const SETTLE_HASH = ("0x" + "b".repeat(64)) as `0x${string}`;
 
@@ -46,6 +57,9 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
     checkEarlier: vi.fn().mockResolvedValue(null),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
+    readGasPrice: vi.fn().mockResolvedValue(10n ** 7n),
+    readPaymentLimit: vi.fn().mockResolvedValue(500_000_000_000n),
+    readLeftToday: vi.fn().mockResolvedValue(2_000_000_000_000n),
     ensureChain: vi.fn().mockResolvedValue({ kind: "on_chain" }),
     readAllowance: vi.fn().mockResolvedValue(REQ.amountUnits),
     // A wallet that cannot do both in one request, unless a test says so.
@@ -109,6 +123,17 @@ describe("one run at a time", () => {
   });
 });
 
+// catches: a listed address, or one nobody could check, let through to the BitCorn wallet; and a listed one offered "Try again"
+it("before the BitCorn wallet opens: only a clear answer goes on, and only an unanswered check is offered again", async () => {
+  const after = (screen: () => Promise<any>) => checkForBitcornWallet(100n, { screen, readUsdcBalance: async () => 100n, readPaymentLimit: async () => 100n, readLeftToday: async () => 100n });
+  expect(await after(async () => ({ result: "clear", listed: null }))).toBeNull();
+  const refused = await Promise.all([
+    after(async () => { throw new Error("no answer"); }), after(async () => ({ result: "unavailable", listed: null })),
+    after(async () => ({ result: "listed", listed: "recipient" })), after(async () => ({ result: "listed", listed: "own_wallet" })),
+  ]);
+  expect(refused.map((r) => r && [r.kind, r.fix])).toEqual([["refused", "try_again"], ["refused", "try_again"], ["refused", "change_address"], ["refused", undefined]]);
+});
+
 // The permit case is every "submitted" above and below: their calls() is clear.
 describe("sanctions, before any wallet prompt", () => {
   // Both payment paths. Catches a listed recipient reaching wallet_sendCalls, or
@@ -152,19 +177,90 @@ describe("funds, before any wallet prompt", () => {
     expectNoPrompt(c);
   });
 
-  it("refuses: no ETH for gas", async () => {
-    const c = calls({ readEthBalance: vi.fn().mockResolvedValue(0n) });
-    const out = await createSettleRunner().run(REQ, c);
-    expect(out.kind).toBe("refused");
-    expectNoPrompt(c);
-  });
-
   it("permits: balance reads that fail let the send through (fail open)", async () => {
     const c = calls({
       readUsdcBalance: vi.fn().mockRejectedValue(new Error("rpc down")),
       readEthBalance: vi.fn().mockRejectedValue(new Error("rpc down")),
     });
     expect(await createSettleRunner().run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+  });
+});
+
+// MetaMask then takes its fee in USDC, once for each confirmation.
+describe("a wallet with no ETH", () => {
+  const NEEDED = REQ.amountUnits + WALLET_FEE_RESERVE_UNITS;
+  const noEth = (over: Partial<SettleCalls> = {}) =>
+    calls({
+      readEthBalance: vi.fn().mockResolvedValue(0n),
+      readUsdcBalance: vi.fn().mockResolvedValue(NEEDED),
+      readBatchSupport: vi.fn().mockResolvedValue("supported"),
+      ...over,
+    });
+  const run = (c: SettleCalls, req: Partial<SettleRequest> = {}) =>
+    createSettleRunner({ open: false }).run({ ...REQ, ...req }, c);
+
+  it("permits: exactly the amount plus the reserve, as one request, even with the allowance in place", async () => {
+    const c = noEth();
+    expect(await run(c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
+    expect(c.sendBatch).toHaveBeenCalledTimes(1);
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["one unit short of the reserve", { readUsdcBalance: vi.fn().mockResolvedValue(NEEDED - 1n) }, {}],
+    ["a USDC balance that can't be read", { readUsdcBalance: vi.fn().mockRejectedValue(new Error("rpc down")) }, {}],
+    ["a wallet that can't take its fee in USDC", {}, { walletTakesFeeInUsdc: false }],
+    ["a wallet fee the page has not shown", {}, { walletFeeShown: false }],
+  ])("refuses, before any wallet prompt: %s", async (_name, over, req) => {
+    const c = noEth(over);
+    const out = await run(c, req);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expectNoPrompt(c);
+  });
+
+  // Catches: a crumb of ETH taken for enough, so that MetaMask's fee in USDC comes as a surprise, or is charged twice.
+  it("less ETH than a payment costs counts as none; just enough counts, and is asked nothing of", async () => {
+    const enough = GAS_TO_PAY_FOR * 10n ** 7n;
+    const less = noEth({ readEthBalance: vi.fn().mockResolvedValue(enough - 1n) });
+    expect(await run(less, { walletFeeShown: false })).toMatchObject({ kind: "refused", fix: "see_wallet_fee" });
+    expect(await run(less)).toMatchObject({ kind: "submitted" });
+    expect([less.sendBatch, less.approve, less.settle].map((f) => vi.mocked(f).mock.calls.length)).toEqual([1, 0, 0]);
+    const just = calls({ readEthBalance: vi.fn().mockResolvedValue(enough), readUsdcBalance: vi.fn().mockResolvedValue(REQ.amountUnits) });
+    expect(await run(just, { walletFeeShown: false })).toMatchObject({ kind: "submitted" });
+  });
+
+  // The permit cases for the two-step path, with some ETH, are in "one request for both".
+  it.each<[string, Partial<SettleCalls>]>([
+    ["the wallet can't do one request", { readBatchSupport: vi.fn().mockResolvedValue("unsupported") }],
+    ["the wallet refuses the one request", { sendBatch: vi.fn().mockRejectedValue(Object.assign(new Error("no"), { code: 5760 })) }],
+    ["the upgrade notice answers two steps", {
+      readBatchSupport: vi.fn().mockResolvedValue("ready"),
+      chooseUpgrade: vi.fn().mockResolvedValue("two_steps"),
+    }],
+  ])("refuses the two-step path: %s", async (_name, over) => {
+    const c = noEth(over);
+    const out = await run(c);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expect(c.approve).not.toHaveBeenCalled();
+    expect(c.settle).not.toHaveBeenCalled();
+  });
+});
+
+describe("the contract's limits, before any wallet prompt", () => {
+  it.each(["readPaymentLimit", "readLeftToday"] as const)("refuses: one unit over %s", async (limit) => {
+    const c = calls({ [limit]: vi.fn().mockResolvedValue(REQ.amountUnits - 1n) });
+    const out = await createSettleRunner().run(REQ, c);
+    expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
+    expectNoPrompt(c);
+  });
+
+  it.each([
+    ["an amount equal to both limits", () => Promise.resolve(REQ.amountUnits)],
+    ["limits that can't be read (the simulation still guards)", () => Promise.reject(new Error("rpc down"))],
+  ])("permits: %s", async (_name, read) => {
+    const c = calls({ readPaymentLimit: read, readLeftToday: read });
+    expect((await createSettleRunner().run(REQ, c)).kind).toBe("submitted");
   });
 });
 
@@ -360,6 +456,19 @@ describe("after the wallet was asked for the payment", () => {
       expect(c.onPaymentAsked).toHaveBeenCalledTimes(1);
       expect(vi.mocked(c.onPaymentEnd).mock.calls).toEqual([[end]]);
     }
+  });
+
+  // Catches: a payment that MetaMask's relayer may still have, cleared by the wallet's own count of transactions (unclearTries.ts), and so paid twice.
+  it("only a plain payment from a wallet that can't take its fee in USDC is one the wallet can only have sent itself", async () => {
+    const alone = async (walletTakesFeeInUsdc: boolean, over: Partial<SettleCalls> = {}) => {
+      const c = calls({ readEthBalance: vi.fn().mockResolvedValue(10n ** 18n), ...over }); // plenty of ETH
+      await createSettleRunner({ open: false }).run({ ...REQ, walletTakesFeeInUsdc }, c);
+      return vi.mocked(c.onPaymentAsked).mock.calls;
+    };
+    const inOneRequest = { readAllowance: vi.fn().mockResolvedValue(0n), readBatchSupport: vi.fn().mockResolvedValue("supported") };
+    expect(await alone(true)).toEqual([[false]]); // MetaMask, whatever its ETH
+    expect(await alone(false)).toEqual([[true]]);
+    expect(await alone(false, inOneRequest)).toEqual([[false]]);
   });
 
   it.each(ways)("permits: the member's own no is certain (%s)", async (_way, make) => {

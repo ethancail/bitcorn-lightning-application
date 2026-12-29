@@ -17,6 +17,7 @@ async function start(): Promise<void> {
   const { wallet } = await (await fetch("/api/config")).json();
   const client = createWalletClient({
     walletOrigin: wallet, back: "/",
+    ticket: async (ask) => (await post("/api/ticket", { wallet: ask.type === "open" ? ask.address ?? null : ask.address })).ticket,
     onSilence: (ask, maybeSent) => log(`SILENCE after ${ask.type}${maybeSent ? ", and it may have been sent" : ""}`),
     async onAnswer(a, ask) {
       if (a.type === "wallet") {
@@ -32,7 +33,7 @@ async function start(): Promise<void> {
         if (r.ok) save({ ...saved()!, linked: true });
         log(r.ok ? "LINKED" : `NOT LINKED ${r.reason} ${r.detail ?? ""}`);
       } else if (a.type === "sent") log(`SENT ${ask.type} ${a.txHash}`);
-      else log(`${a.type.toUpperCase()}${a.type === "failed" ? ` ${a.code}` : ""}`);
+      else if (a.type !== "went") log(`${a.type.toUpperCase()}${a.type === "failed" ? ` ${a.code}` : ""}`);
     },
   });
   const units = () => { const [w, f = ""] = $<HTMLInputElement>("amount").value.split("."); return BigInt(w + f.padEnd(6, "0")).toString(); };

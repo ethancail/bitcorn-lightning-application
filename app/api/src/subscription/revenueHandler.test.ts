@@ -212,7 +212,7 @@ describe("entitlement and member counts — paying = has actually paid", () => {
     const r = computeSubscriptionRevenueForTreasury(db, NOW);
     expect(r.totals.paying_member_count).toBe(1);
     expect(r.totals.active_paid_member_count).toBe(0);
-    expect(r.totals.member_count).toBe(1);
+    expect(r.totals.member_count).toBe(0);
     expect(r.totals.recurring_entitlement_sats).toBe(0);
   });
 
@@ -228,7 +228,7 @@ describe("entitlement and member counts — paying = has actually paid", () => {
     const r = computeSubscriptionRevenueForTreasury(db, NOW);
     expect(r.totals.paying_member_count).toBe(2);
     expect(r.totals.active_paid_member_count).toBe(1);
-    expect(r.totals.member_count).toBe(3);
+    expect(r.totals.member_count).toBe(2);
     expect(r.totals.recurring_entitlement_sats).toBe(50_000);
   });
 

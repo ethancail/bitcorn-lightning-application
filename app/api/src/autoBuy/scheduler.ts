@@ -1,22 +1,24 @@
 import type Database from "better-sqlite3";
-import { createLndChainAddress } from "../lightning/lnd";
+import { randomUUID } from "crypto";
+import { createLndChainAddress, getLndChainAddresses, getLndInfo, ownsLndChainAddress } from "../lightning/lnd";
+import { LND_ADDRESS_LIST_TIMEOUT_MS } from "../lightning/callDeadline";
 import * as caps from "./caps";
 // The scheduler reaches the exchange only through ./exchange (kraken-autobuy
 // spec §2), never through a provider's client.
 import * as exchange from "./exchange";
-import type { ErrorClass, ExchangeSession } from "./exchangeProvider";
+import type { ErrorClass, ExchangeFailure, ExchangeSession } from "./exchangeProvider";
 import {
   selectCurrency,
   currenciesCheckedFor,
   type CurrencyPreference,
 } from "./currency";
 import type { AlertType, FailureSignal } from "./alerts";
-import { raiseAlert as storeAlert, clearAlerts } from "./alertStore";
+import { raiseAlert as storeAlert, clearAlerts, episodeSince } from "./alertStore";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
-import { entitlementOf } from "./entitlement";
-import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
-import { decideFundedBuy, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
+import { entitlementOf, type Entitlement } from "./entitlement";
+import { fundsCoverage, intendedBuyUsd, isLowFunds, writeKrakenSnapshot, type BalanceSnapshot } from "./balanceSnapshot";
+import { decideFundedBuy, neededWithFeeRoom, orderableUsd, orderedUsdOf, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
 const TICK_INTERVAL_MS = 15 * 60 * 1000;
@@ -65,13 +67,22 @@ export async function runTick(db: Database.Database): Promise<void> {
     return;
   }
   tickInFlight = true;
-  snapshotWrittenThisTick = false;
+  balancesThisTick = null;
   try {
+    const wallet = await checkWallet(db);
     await stepEnqueueAndPlaceBuy(db);
+    await stepCheckAccount(db);
     await stepPollBuyPlaced(db);
     await stepAssignToSweep(db);
-    await stepRunSweep(db);
+    if (wallet === "unanswered") {
+      // Nothing is sent before LND has said whose wallet this is; the next tick asks again.
+      console.warn("[autobuy-scheduler] LND can't say yet whose the withdrawal address is; withdrawals wait for it");
+    } else {
+      await stepFinishWithdrawal(db);
+      await stepRunSweep(db);
+    }
     await stepPollWithdraws(db);
+    tellUncheckedWithdrawals(db);
     await stepBalanceSnapshotAndLowFunds(db);
   } finally {
     tickInFlight = false;
@@ -90,8 +101,13 @@ function openExchange(db: Database.Database): ExchangeSession | null {
   const opened = exchange.openSession(db);
   if (opened.kind === "ok") return opened.session;
   if (opened.kind === "corrupted") {
-    // credentials_corrupted — flag via paused_reason and return null
-    db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = 'credentials_corrupted' WHERE id = 1`).run();
+    // credentials_corrupted: paused, told, and null
+    pauseWithReason(db, "credentials_corrupted");
+    raiseAlert(db, {
+      type: "AUTOBUY_AUTH_FAILURE",
+      latestRunId: null,
+      context: { paused_reason: "credentials_corrupted", http_status: null, source: "stored_key", error: "credentials_corrupted" },
+    });
   }
   return null;
 }
@@ -114,6 +130,11 @@ function raiseAlert(db: Database.Database, signal: FailureSignal): void {
 
 function pauseWithReason(db: Database.Database, reason: string): void {
   db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = ? WHERE id = 1`).run(reason);
+}
+
+/** openExchange gave no session: there is no key, or it couldn't be decrypted, which it has already said. */
+function pauseWithoutKey(db: Database.Database): void {
+  if (readConfig(db).paused_reason !== "credentials_corrupted") pauseWithReason(db, "no_credentials");
 }
 
 // Route a placement/poll failure to the right alert type by the class the
@@ -145,11 +166,26 @@ function raiseOrderFailureAlert(
 }
 
 /**
- * Ruling S5 (kraken-autobuy P4c): on a provider whose policy says so (Kraken),
- * a failure that Coinbase's path leaves SILENT raises the alert its class
- * names. Coinbase's silent paths stay silent: callers check
- * policy.alertOnSilentPaths first. auth pauses (credentials_invalid) as the
- * buy path already does; anything else is the transient RATE_LIMITED warning.
+ * No answer on a path where nothing is bought or sent (ruling S5, kraken-autobuy P4c).
+ * A key that is refused is told on both exchanges (Coinbase since 2026-12-28, Ethan).
+ * A passing fault is told where the policy says so (Kraken); on Coinbase only once a
+ * withdrawal couldn't be checked for a day (tellUncheckedWithdrawals).
+ */
+function raiseNoAnswer(
+  db: Database.Database,
+  session: ExchangeSession,
+  f: ExchangeFailure,
+  source: string,
+  latestRunId: number | null = null,
+): void {
+  if (f.errorClass === "auth" || exchange.policy(session).alertOnSilentPaths) {
+    raiseSilentPathAlert(db, f.errorClass, f.httpStatus, f.detail, source, latestRunId);
+  }
+}
+
+/**
+ * The alert a failure's class names: auth pauses (credentials_invalid), as the buy path
+ * does, when Auto-Buy is on; anything else is the transient RATE_LIMITED warning. See raiseNoAnswer.
  */
 function raiseSilentPathAlert(
   db: Database.Database,
@@ -160,7 +196,9 @@ function raiseSilentPathAlert(
   latestRunId: number | null = null,
 ): void {
   if (cls === "auth") {
-    pauseWithReason(db, "credentials_invalid");
+    // A withdrawal is followed while paused, too: then the pause keeps what it names, or
+    // saving a new key would take away "your node has a new wallet".
+    if (readConfig(db).enabled) pauseWithReason(db, "credentials_invalid");
     raiseAlert(db, {
       type: "AUTOBUY_AUTH_FAILURE",
       latestRunId,
@@ -216,7 +254,11 @@ function readConfig(db: Database.Database) {
     frequency: string;
     currency_preference: string;
     withdraw_address: string;
+    /** Migration 101: the node whose wallet made withdraw_address; NULL until known. */
+    withdraw_address_pubkey?: string | null;
     withdraw_address_whitelisted_at: number | null;
+    /** Migration 112: 1 from an address refusal until the address is confirmed or Auto-Buy is turned on. */
+    withdrawals_wait?: number;
     sweep_day_of_week: number;
     consecutive_failures: number;
     paused_reason: string | null;
@@ -242,7 +284,8 @@ function providerOf(db: Database.Database): "coinbase" | "kraken" {
  * Kraken adapter finds the order instead of placing another. A scheduled buy's
  * slot is next_run_at, which advances only after the buy is recorded; a
  * catch-up's is its oldest claimed missed slot, claimed only after the buy.
- * Kraken's free-text form: ASCII, at most 18 characters. Coinbase ignores it.
+ * Kraken's free-text form: ASCII, at most 18 characters. Coinbase's adapter reads
+ * the slot back from it.
  */
 export function clientOrderIdFor(kind: "scheduled" | "catchup", slot: number): string {
   return `${kind === "scheduled" ? "bcab" : "bccu"}-${Math.floor(slot).toString(36)}`;
@@ -265,23 +308,24 @@ function computeIntendedBuy(baseUnit: number, multiplier: number): number {
 // ── The balance snapshot (kraken-autobuy P5; ruling S3) ────────────────────
 //
 // Every balance read the scheduler already makes goes through readBalances,
-// which persists the snapshot when the provider keeps one (policy
-// snapshotBalances: Kraken). The last step of a tick reads balances ONLY if no
-// read earlier in the tick wrote the snapshot, so a tick costs at most one
-// extra BalanceEx (about 4 an hour at the 15-minute tick). After a buy is
-// placed the snapshot is no longer current, so the flag is reset and the last
+// which keeps them for the tick, and persists them when the provider keeps a
+// snapshot (policy snapshotBalances: Kraken). The last step of a tick reads
+// balances ONLY if nothing earlier in the tick did, so a tick costs at most one
+// extra read (about 4 an hour at the 15-minute tick). After a buy is
+// placed they are no longer current, so they are dropped and the last
 // step reads again: the warning never counts money the buy just spent.
 
-let snapshotWrittenThisTick = false;
+let balancesThisTick: BalanceSnapshot | null = null;
 
 async function readBalances(
   db: Database.Database,
   session: ExchangeSession,
 ): Promise<Awaited<ReturnType<typeof exchange.getBalances>>> {
   const res = await exchange.getBalances(session);
-  if (res.ok && exchange.policy(session).snapshotBalances) {
-    writeKrakenSnapshot(db, res.balances, nowSec());
-    snapshotWrittenThisTick = true;
+  if (res.ok) {
+    const { usd, usdc, btc } = res.balances;
+    balancesThisTick = { usd_available: usd, usdc_available: usdc, btc_available: btc ?? 0, read_at: nowSec() };
+    if (exchange.policy(session).snapshotBalances) writeKrakenSnapshot(db, res.balances, balancesThisTick.read_at);
   }
   return res;
 }
@@ -291,18 +335,20 @@ async function readBalances(
 // ───────────────────────────────────────────────────────────────────────
 
 async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
+  // The member's catch-up is being weighed or sent: a buy now would be weighed against the
+  // same room under the limits. A due one waits for the next tick.
+  if (catchUpInFlight) return;
   const gate = caps.canSchedule(db);
   const limits = caps.checkLimits();
-  if (!limits.ok) {
-    // F47: a rejected limit pauses, buying nothing, with the setting's name as
-    // the reason. A held buy may have filled, so it is still looked up each
-    // tick under this pause (resolveHeldBuy places nothing now): the bitcoin
-    // it bought is recorded and swept, not stranded.
-    if (!gate.ok && gate.reason === limits.reason) pauseWithReason(db, limits.reason);
-    if (readConfig(db).paused_reason?.startsWith(caps.INVALID_LIMIT)) await reconcileHeldBuys(db);
+  if (!gate.ok) {
+    // Not enabled, paused, or over the failure threshold; or, F47, a rejected limit,
+    // which pauses with the setting's name as the reason. Nothing is bought. A held buy
+    // may have filled, so it is still looked up each tick (resolveHeldBuy places nothing
+    // now): the bitcoin it bought is recorded and swept, not stranded.
+    if (!limits.ok && gate.reason === limits.reason) pauseWithReason(db, limits.reason);
+    await reconcileHeldBuys(db);
     return;
   }
-  if (!gate.ok) return; // not enabled / paused / over failure threshold
 
   // kraken-unknown-outcome F-B: a buy whose outcome is unknown is looked up
   // FIRST, before every gate below. A gate that skipped here would advance the
@@ -329,8 +375,18 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // pending checks, so a tick with nothing due writes nothing.
   const nowMs = Date.now();
 
-  // Entitlement (R2, R18): a skip row, an alert, and the slot advances.
+  // Entitlement (R2, R18). A token that is missing or out of date says nothing about
+  // the membership (the node was off, or couldn't reach the treasury): the due buy
+  // stays PENDING, as without a price below, and is made once the token is back
+  // (Ethan, 2026-12-28). A lapsed member's token says so: a skip row, an alert, and
+  // the slot advances.
   const ent = entitlementOf(db, nowMs);
+  if (!ent.entitled && ent.reason !== "payment_scope") {
+    raiseMembershipUnconfirmed(db, ent, cfg.next_run_at);
+    console.warn(`[autobuy-scheduler] membership not confirmed (${ent.reason}); buy left pending`);
+    return;
+  }
+  clearAlerts(db, "membership_known");
   if (!ent.entitled) {
     const runId = insertSkippedRow(db, STATUS_NOT_ENTITLED, ent.reason, null, null);
     raiseAlert(db, {
@@ -391,9 +447,10 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   }
 
   // Need credentials to proceed — also do a balance check
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) {
-    pauseWithReason(db, "no_credentials");
+    pauseWithoutKey(db);
     return;
   }
 
@@ -487,32 +544,48 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const orderUsd = funded.usd; // never more than base × tier (R45)
 
   // All checks pass — place the buy in the selected currency.
-  // KNOWN GAP, Coinbase only (ruling 2026-12-14, decision 6: recorded, not
-  // fixed): Coinbase's adapter never reports an unknown outcome. A network
-  // error (status 0) or a 5xx on its buy is recorded below as failed_buy with
-  // no order id and the slot advances, so if Coinbase did take the order it is
-  // ORPHANED: never polled, never swept, its BTC left on Coinbase. It is not
-  // re-bought: the next buy is the next interval's. Kraken reconciles instead:
-  // an unknown outcome is held (below) and looked up first (reconcileHeldBuys).
-  const slot = cfg.next_run_at ?? now;
-  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
+  // The held row is written before the order leaves (as a withdrawal is), so an
+  // unknown outcome and a stop of the app are the same thing: the next tick looks
+  // the order up first, before every check (reconcileHeldBuys). A first buy has no
+  // slot yet, and gets one with it. The switch is read again in the same step, and once
+  // more directly before the order leaves: the exchange's answers can take a while, and a
+  // member who pressed Pause meanwhile buys nothing. The slot stays, as when Pause came
+  // before the round.
+  const slot = cfg.next_run_at || now;
+  cfg.next_run_at = slot;
+  const partial = funded.kind === "partial";
+  const runId = db.transaction(() => {
+    if (!caps.canSchedule(db).ok) return null;
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(slot);
+    return insertHeldRow(db, {
+      slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
+      errorCode: partial ? partialReasonCode(orderUsd) : null,
+      currenciesChecked, currency, keyReadAt,
+    });
+  }).immediate();
+  if (runId === null) {
+    console.log("[autobuy-scheduler] paused while the buy was being weighed; nothing bought");
+    return;
+  }
+  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot), () => caps.canSchedule(db).ok);
   if (!placed.ok) {
+    // Its outcome is known: the row it ends with is written below.
+    if (placed.delivery !== "unknown") dropWrittenBuy(db, runId);
+    if (placed.calledOff) {
+      console.log("[autobuy-scheduler] paused before the order left; nothing bought");
+      return;
+    }
     if (placed.belowMinimum) {
       skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail, orderUsd);
       return;
     }
     if (placed.delivery === "unknown") {
-      // The order may exist and the adapter's lookup did not find it (Kraken
-      // only). HOLD THE SLOT: no failed_buy row and next_run_at NOT advanced.
+      // The order may exist and the adapter's lookup did not find it.
+      // HOLD THE SLOT: no failed_buy row and next_run_at NOT advanced.
       // The held row (F-A) keeps this decision, so the next tick's lookup
       // (reconcileHeldBuys) records the order as it was placed, or re-places
       // it under the same client order id if it never existed. Amendment A:
       // this still counts as a failure, so repeated unknowns pause at the threshold.
-      insertHeldRow(db, {
-        slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
-        errorCode: funded.kind === "partial" ? partialReasonCode(orderUsd) : null,
-        currenciesChecked, currency,
-      });
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
         latestRunId: null,
@@ -522,28 +595,26 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       console.warn(`[autobuy-scheduler] buy outcome unknown; slot held for reconciliation: ${placed.detail}`);
       return;
     }
-    const runId = insertFailedBuyRow(db, placed.detail, mult, d, intendedUsd, null, currenciesChecked);
-    raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, runId, null);
+    const failedId = insertFailedBuyRow(db, placed.detail, mult, d, intendedUsd, null, currenciesChecked);
+    raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, failedId, null);
     caps.recordFailure(db);
     scheduleNext(db, cfg);
+    return;
+  }
+
+  // The same order twice, from two processes on one slot (an update's old
+  // container still stopping): one row, or its bitcoin would be swept twice.
+  if (recordedRunId(db, session.provider, placed.orderId) !== null) {
+    console.warn(`[autobuy-scheduler] order=${placed.orderId} is already recorded; no second row`);
+    dropWrittenBuy(db, runId);
+    advanceIfStillAt(db, cfg.next_run_at);
     return;
   }
 
   // R40, recording without a migration: intended_buy_usd stays base × tier; a
   // partial carries its ordered amount in error_code; filled_usd (at the poll)
   // is the actual.
-  const partial = funded.kind === "partial";
-  const runInfo = db.prepare(
-    `INSERT INTO autobuy_runs
-       (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, error_code, currencies_checked, currency_used, created_at, updated_at, provider,
-        ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    now, mult, cfg.base_unit_usd, intendedUsd,
-    placed.orderId, partial ? partialReasonCode(orderUsd) : null, currenciesChecked, currency, now, now, session.provider,
-    ...decisionValues(d),
-  );
+  recordWrittenAsPlaced(db, runId, placed.orderId, now);
   // Buy placed successfully — clear any active insufficient-funds / order-failed
   // alerts (spec §3). Auth / rate-limit already cleared via the api_ok above.
   // R48: a partial is a buy for this clear too.
@@ -554,7 +625,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     // which does not list this type anyway.
     raiseAlert(db, {
       type: "AUTOBUY_PARTIAL_BUY",
-      latestRunId: Number(runInfo.lastInsertRowid),
+      latestRunId: runId,
       context: {
         intended_buy_usd: intendedUsd,
         ordered_usd: orderUsd,
@@ -567,9 +638,18 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   } else {
     clearAlerts(db, "full_buy"); // R38: only a full buy ends the partial-buy alert
   }
-  snapshotWrittenThisTick = false; // the read above predates this buy (P5)
+  balancesThisTick = null; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
   console.log(`[autobuy-scheduler] placed ${partial ? "PARTIAL " : ""}buy order=${placed.orderId} ${currency.toLowerCase()}=${orderUsd}${partial ? ` of ${intendedUsd}` : ""} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+}
+
+/** A buy is due, and the node's token can't say what the membership is. One notice per outage. */
+function raiseMembershipUnconfirmed(db: Database.Database, ent: Extract<Entitlement, { entitled: false }>, dueAt: number | null): void {
+  raiseAlert(db, {
+    type: "AUTOBUY_MEMBERSHIP_UNCONFIRMED",
+    latestRunId: null,
+    context: { reason: ent.reason, expires_at: ent.expires_at, due_at: dueAt },
+  });
 }
 
 /**
@@ -666,7 +746,8 @@ function insertFailedBuyRow(
 /**
  * THE STATUS VALUE `buy_outcome_unknown` (kraken-unknown-outcome F-A, rulings
  * 2026-12-14): a buy whose order may exist on the exchange, sent but never
- * confirmed (the connection dropped and the adapter's lookup did not find it).
+ * confirmed (the connection dropped and the adapter's lookup did not find it, or the
+ * app stopped before the answer: the row is written before the order is sent).
  * A WIRE VALUE like the others: it reaches GET /status (`in_flight`, `recent`),
  * the history filter and the web StatusBadge.
  *
@@ -682,13 +763,24 @@ function insertFailedBuyRow(
  *
  * It is in flight: the provider switch refuses while one exists (the drain
  * guard), Execute Now refuses (prepareExecuteNow), and the buy step buys
- * nothing new until each is resolved (reconcileHeldBuys). It is NOT counted by
- * the rolling caps (decision 5 leaves that to its own slice).
+ * nothing new until each is resolved (reconcileHeldBuys). The rolling caps count
+ * it, for what was ordered (caps.ts spentSince).
  */
 export const STATUS_OUTCOME_UNKNOWN = "buy_outcome_unknown";
 
+/**
+ * A held buy closed without an answer (Ethan, 2026-12-28): the key was changed
+ * after the order was sent, and the new one doesn't find it. The order may be in
+ * the account the old key was for, so it is never placed again; the member is told
+ * to look there. Terminal, a wire value like the others, and never counted by the
+ * caps: nothing is known to have been spent.
+ */
+const STATUS_NOT_KNOWN = "buy_not_known";
+
 type HeldRow = {
   id: number;
+  created_at: number;
+  updated_at: number;
   scheduled_for: number;
   multiplier: number | null;
   intended_buy_usd: number;
@@ -707,9 +799,12 @@ function insertHeldRow(
     errorCode: string | null;
     currenciesChecked: string;
     currency: string;
+    /** When the key the order was sent with was read. It becomes created_at, which
+     *  resolveHeldBuy compares with the key's own connected_at: a key saved while
+     *  the order was on its way is a newer one. */
+    keyReadAt: number;
   },
 ): number {
-  const now = nowSec();
   const info = db.prepare(
     `INSERT INTO autobuy_runs
        (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
@@ -717,9 +812,23 @@ function insertHeldRow(
      VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     h.slot, h.multiplier, h.baseUnitUsd, h.intendedUsd, STATUS_OUTCOME_UNKNOWN, h.errorCode,
-    h.currenciesChecked, h.currency, now, now, providerOf(db), ...decisionValues(h.d),
+    h.currenciesChecked, h.currency, h.keyReadAt, nowSec(), providerOf(db), ...decisionValues(h.d),
   );
   return Number(info.lastInsertRowid);
+}
+
+/** The exchange took the order just sent: the row written for it is that buy, made now. */
+function recordWrittenAsPlaced(db: Database.Database, runId: number, orderId: string, now: number): void {
+  db.prepare(`UPDATE autobuy_runs SET status = 'buy_placed', coinbase_order_id = ?, scheduled_for = ?, updated_at = ? WHERE id = ?`)
+    .run(orderId, now, now, runId);
+}
+
+/** The order just sent bought nothing, or another row has it: the row written for it goes, and what it claimed is free again. */
+function dropWrittenBuy(db: Database.Database, runId: number): void {
+  db.transaction(() => {
+    db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = NULL WHERE claimed_by_run_id = ?`).run(runId);
+    db.prepare(`DELETE FROM autobuy_runs WHERE id = ? AND status = ?`).run(runId, STATUS_OUTCOME_UNKNOWN);
+  }).immediate();
 }
 
 /** Is any buy's outcome unknown? (Execute Now's refusal; GET /status.) */
@@ -733,12 +842,6 @@ function heldCatchUpSlot(db: Database.Database, runId: number): number | null {
   return row.slot;
 }
 
-/** The amount the held order was placed for: a partial's ordered amount, else base × tier. */
-function heldOrderedUsd(row: HeldRow): number {
-  const m = /^partial_funds:ordered=([0-9.]+)$/.exec(row.error_code ?? "");
-  return m ? Number(m[1]) : row.intended_buy_usd;
-}
-
 /**
  * F-B: look each held buy up, placing nothing, before any gate runs. Returns
  * true while any stays unresolved, and the buy step then buys nothing new.
@@ -748,47 +851,66 @@ function heldOrderedUsd(row: HeldRow): number {
  *                    resets (decision 4)
  *   not found      → re-placed under the SAME client order id at the ORIGINAL
  *                    amount and currency, after entitlement and the caps only;
- *                    while a limit is rejected (F47) it stays held instead
+ *                    while a limit is rejected (F47), or the membership isn't
+ *                    known (no token in date), it stays held instead
  *                    (decision 2: never re-sized, no price, tier, minimum or
  *                    funds gate). A gate that refuses settles the row as that
  *                    skip; the exchange's answer settles it as for any buy.
- *   lookup failed  → stays held: a failure counts, no failed_buy row, and the
- *                    next tick asks again (G3)
+ *   not found, and the key was connected after the order was sent
+ *                  → never placed again: closed as buy_not_known, with an alert.
+ *                    The order may be in the account the old key was for. A new
+ *                    key of the SAME account finds the order, which is recorded
+ *                    as above
+ *   not found, and Auto-Buy is off
+ *                  → not placed: closed once the order would be listed if it existed
+ *                    (LISTED_AFTER_SEC), so a member who paused isn't bound by it
+ *   lookup failed  → stays held, no failed_buy row, and the next tick asks again
+ *                    (G3), whichever key it is. It counts as a failure only when the
+ *                    key was refused: an outage of the exchange turns nothing off
  *
- * Only a provider whose policy has reconcileBuys holds buys (Kraken).
+ * Only a provider whose policy has reconcileBuys holds buys (both do).
  */
 async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   if (!exchange.activePolicy(db).reconcileBuys) return false;
   const held = db.prepare(
-    `SELECT id, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
+    `SELECT id, created_at, updated_at, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
        FROM autobuy_runs WHERE status = ? AND provider = ? ORDER BY id`,
   ).all(STATUS_OUTCOME_UNKNOWN, providerOf(db)) as HeldRow[];
   if (held.length === 0) return false;
 
+  const keySince = exchange.keyConnectedAt(db); // read with the session: the same key
   const session = openExchange(db);
   if (!session) {
-    pauseWithReason(db, "no_credentials");
+    if (readConfig(db).enabled) pauseWithoutKey(db); // an earlier pause keeps its reason
     return true;
   }
   let unresolved = false;
   for (const row of held) {
-    if (!(await resolveHeldBuy(db, session, row))) unresolved = true;
+    if (!(await resolveHeldBuy(db, session, row, keySince))) unresolved = true;
   }
   return unresolved;
 }
 
 /** One held buy. True when it is resolved, false when it stays held. */
-async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow): Promise<boolean> {
+async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, row: HeldRow, keySince: number | null): Promise<boolean> {
   const catchUpSlot = heldCatchUpSlot(db, row.id);
   const catchUp = catchUpSlot !== null;
   const clientOrderId = catchUp ? clientOrderIdFor("catchup", catchUpSlot) : clientOrderIdFor("scheduled", row.scheduled_for);
 
   const found = await exchange.findBuy(session, clientOrderId);
   if (!found.ok) {
+    const on = readConfig(db).enabled === 1; // a pause keeps its reason
     raiseSilentPathAlert(db, found.errorClass, found.httpStatus, found.detail, "order_lookup", row.id);
-    caps.recordFailure(db);
+    if (on && found.errorClass === "auth") caps.recordFailure(db);
     console.warn(`[autobuy-scheduler] held buy ${clientOrderId}: lookup failed, still held: ${found.detail}`);
     return false;
+  }
+  clearAlerts(db, "api_ok"); // the key works and the exchange answers
+  if (found.orderId && recordedRunId(db, session.provider, found.orderId) !== null) {
+    // Another process recorded it: this row must not count it a second time.
+    db.prepare(`UPDATE autobuy_runs SET status = 'failed_buy', error_code = 'order_already_recorded', updated_at = ? WHERE id = ?`).run(nowSec(), row.id);
+    if (!catchUp) advanceIfStillAt(db, row.scheduled_for);
+    return true;
   }
   if (found.orderId) {
     recordHeldAsPlaced(db, row, found.orderId, catchUp);
@@ -796,11 +918,34 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
     return true;
   }
 
+  // Not found with a key newer than the order. In doubt (the same second) too.
+  if (keySince === null || keySince >= row.created_at) {
+    closeNotKnown(db, row, catchUp);
+    console.warn(`[autobuy-scheduler] held buy ${clientOrderId} not found with the key connected since; closed as not known, not placed again`);
+    return true;
+  }
+
   // Not found, and a limit is rejected (F47): nothing may be placed, so it stays held.
   if (!caps.checkLimits().ok) return false;
 
+  // Not found, and Auto-Buy is off (also since this tick began): never placed now. Closed,
+  // or it would hold up a change of exchange, and be placed when Auto-Buy is turned on.
+  if (!caps.canSchedule(db).ok) {
+    if (nowSec() - row.updated_at < LISTED_AFTER_SEC) return false; // it may not be listed yet
+    settleHeld(db, row, catchUp, "failed_buy", "not_placed_while_paused");
+    clearAlerts(db, "unknown_closed");
+    console.log(`[autobuy-scheduler] held buy ${clientOrderId} never reached the exchange; closed, Auto-Buy is off`);
+    return true;
+  }
+
   // Not found: the order never reached the exchange. Entitlement and the caps only.
   const ent = entitlementOf(db, Date.now());
+  if (!ent.entitled && ent.reason !== "payment_scope") {
+    // Not known whether the membership is paid up: it stays held, and nothing failed.
+    raiseMembershipUnconfirmed(db, ent, row.scheduled_for);
+    return false;
+  }
+  clearAlerts(db, "membership_known");
   if (!ent.entitled) {
     settleHeld(db, row, catchUp, STATUS_NOT_ENTITLED, ent.reason);
     raiseAlert(db, {
@@ -813,21 +958,23 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   const multiplier = row.multiplier ?? 0;
   // The single-buy cap does not bind a confirmed catch-up (D4), as on its own path.
   const capCheck = catchUp ? { ok: true as const } : caps.checkSingleBuyCap(row.intended_buy_usd);
-  const cap = capCheck.ok ? caps.checkRollingCaps(db, row.intended_buy_usd) : capCheck;
+  const cap = capCheck.ok ? caps.checkRollingCaps(db, row.intended_buy_usd, row.id) : capCheck;
   if (!cap.ok) {
     settleHeld(db, row, catchUp, "skipped_cap_hit", cap.reason);
     raiseCapHitAlert(db, row.id, capCheck.ok ? "rolling" : "single", cap.reason, row.intended_buy_usd, multiplier);
     return true;
   }
 
-  const orderedUsd = heldOrderedUsd(row);
+  const orderedUsd = orderedUsdOf(row);
   const currency = (row.currency_used ?? "USD") as "USD" | "USDC";
-  const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId);
+  db.prepare(`UPDATE autobuy_runs SET updated_at = ? WHERE id = ?`).run(nowSec(), row.id); // sent (again) now
+  const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId, () => caps.canSchedule(db).ok);
   if (placed.ok) {
     recordHeldAsPlaced(db, row, placed.orderId, catchUp);
     console.log(`[autobuy-scheduler] held buy ${clientOrderId} not found; re-placed: order=${placed.orderId}`);
     return true;
   }
+  if (placed.calledOff) return false; // paused before it left: a later tick closes it, as above
   if (placed.belowMinimum) {
     settleHeld(db, row, catchUp, "skipped_below_minimum", `exchange_refused:${placed.detail}`.slice(0, 200));
     raiseAlert(db, {
@@ -849,7 +996,7 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   if (placed.delivery === "not_sent") {
     // Its own lookup failed before placing: nothing was sent, so it stays held.
     raiseSilentPathAlert(db, placed.errorClass, placed.httpStatus, placed.detail, "order_lookup", row.id);
-    caps.recordFailure(db);
+    if (placed.errorClass === "auth") caps.recordFailure(db);
     return false;
   }
   // The exchange refused it outright: a failed buy, as on the buy path.
@@ -859,13 +1006,41 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   return true;
 }
 
+/**
+ * Close a held buy that can't be known any more. A scheduled slot advances. A
+ * catch-up KEEPS its claimed intervals, unlike settleHeld: released, they would be
+ * offered again, and the order that covered them may have bought.
+ */
+function closeNotKnown(db: Database.Database, row: HeldRow, catchUp: boolean): void {
+  db.prepare(`UPDATE autobuy_runs SET status = ?, updated_at = ? WHERE id = ?`).run(STATUS_NOT_KNOWN, nowSec(), row.id);
+  if (!catchUp) scheduleNext(db, readConfig(db));
+  clearAlerts(db, "unknown_closed");
+  raiseAlert(db, {
+    type: "AUTOBUY_BUY_NOT_KNOWN",
+    latestRunId: row.id,
+    context: { ordered_usd: orderedUsdOf(row), sent_at: row.created_at },
+  });
+}
+
+/** The run that already carries this order, or null. */
+function recordedRunId(db: Database.Database, provider: string, orderId: string): number | null {
+  const row = db.prepare(`SELECT id FROM autobuy_runs WHERE provider = ? AND coinbase_order_id = ? LIMIT 1`).get(provider, orderId) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
+/** Move the schedule past `slot`, unless whoever recorded the slot's order did. */
+function advanceIfStillAt(db: Database.Database, slot: number | null): void {
+  const cfg = readConfig(db);
+  if (cfg.next_run_at === slot) scheduleNext(db, cfg);
+}
+
 /** A held buy whose order exists: buy_placed, recorded as it was placed. */
 function recordHeldAsPlaced(db: Database.Database, row: HeldRow, orderId: string, catchUp: boolean): void {
   const now = nowSec();
   db.prepare(`UPDATE autobuy_runs SET status = 'buy_placed', coinbase_order_id = ?, updated_at = ? WHERE id = ?`).run(orderId, now, row.id);
   caps.resetFailureCounter(db); // decision 4: a reconciled buy ends the unknown episode
   clearAlerts(db, "buy");
-  const orderedUsd = heldOrderedUsd(row);
+  const orderedUsd = orderedUsdOf(row);
   if (orderedUsd < row.intended_buy_usd) {
     // The ORIGINAL decision was a partial: the member is told now (the unknown
     // outcome raised nothing). The balance it was weighed against is not kept.
@@ -884,7 +1059,7 @@ function recordHeldAsPlaced(db: Database.Database, row: HeldRow, orderId: string
   } else {
     clearAlerts(db, "full_buy");
   }
-  snapshotWrittenThisTick = false; // the balance read before this predates the buy
+  balancesThisTick = null; // the balance read before this predates the buy
   if (!catchUp) scheduleNext(db, readConfig(db));
 }
 
@@ -911,24 +1086,40 @@ function settleHeld(
   }
 }
 
-export type ExecuteNowRefusal = "not_enabled" | "tick_in_flight" | "buy_outcome_unknown";
+export type ExecuteNowRefusal = "not_enabled" | "tick_in_flight" | "buy_outcome_unknown" | "schedule_moved";
 
 /**
  * POST /api/autobuy/execute-now's guard and cursor write (F-C). Refused while
- * Auto-Buy is not enabled, while a tick is running, or while a buy's outcome
- * is unknown; otherwise it moves next_run_at to now, which makes the scheduled
+ * Auto-Buy is not enabled, while a tick is running, while a buy's outcome is
+ * unknown, or when the buy it is for has moved; otherwise it moves next_run_at to now, which makes the scheduled
  * buy due, and the route then runs a tick. Moving the cursor while a buy is
  * held would key a NEW client order id, so the held order would never be
  * looked up and a second one would be placed (G1). Synchronous, so no tick can
  * start between this check and the route's runTick.
+ *
+ * `expected` is the next_run_at the page showed when the member pressed: the buy the
+ * press is for. Once that has moved, the buy was made (or the schedule changed), and a
+ * press whose first answer got lost would be a second buy (bug hunt 3, finding 3).
+ *
+ * A buy that is already due keeps its slot, for the same reason as a held one: its
+ * order may exist from a tick the app stopped in, and only the same id finds it.
  */
-export function prepareExecuteNow(db: Database.Database): ExecuteNowRefusal | null {
+export function prepareExecuteNow(db: Database.Database, expected: number | null): ExecuteNowRefusal | null {
   const cfg = readConfig(db);
   if (!cfg || cfg.enabled !== 1) return "not_enabled";
-  if (tickInFlight) return "tick_in_flight";
+  if (tickInFlight || catchUpInFlight) return "tick_in_flight";
   if (hasHeldBuy(db)) return "buy_outcome_unknown";
-  db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(nowSec());
+  if (cfg.next_run_at !== expected) return "schedule_moved";
+  const now = nowSec();
+  if (cfg.next_run_at === null || cfg.next_run_at > now) {
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(now);
+  }
   return null;
+}
+
+/** Is a tick running right now? GET /status says so: a page that lost Execute Now's answer waits for its end. */
+export function isTickInFlight(): boolean {
+  return tickInFlight;
 }
 
 /**
@@ -1188,7 +1379,10 @@ export type CatchUpRefusalCode =
    * held buy_outcome_unknown row), so nothing new is placed until the scheduler
    * resolves it. HTTP 409, like Execute Now's. No row, no alert.
    */
-  | "buy_outcome_unknown";
+  | "buy_outcome_unknown"
+  /** A tick is running and may be buying: both would be weighed against the same room under
+   *  the limits. HTTP 409, like Execute Now's. No row, no alert. */
+  | "tick_in_flight";
 
 /**
  * ⚠ THE STRUCTURED REFUSAL FIELDS BELOW ARE THE MEMBER-FACING NUMBERS.
@@ -1289,6 +1483,24 @@ export async function runCatchUp(
   db: Database.Database,
   expected: { intervals: number; usd: number },
 ): Promise<CatchUpResult> {
+  // Two at once (a double click) would weigh the same intervals and ask for the
+  // same order. The second is refused as while any buy's outcome is open.
+  if (catchUpInFlight) return { ok: false, code: "buy_outcome_unknown", reason: "a_catch_up_is_running" };
+  if (tickInFlight) return { ok: false, code: "tick_in_flight", reason: "a_tick_is_running" };
+  catchUpInFlight = true;
+  try {
+    return await placeCatchUp(db, expected);
+  } finally {
+    catchUpInFlight = false;
+  }
+}
+
+let catchUpInFlight = false;
+
+async function placeCatchUp(
+  db: Database.Database,
+  expected: { intervals: number; usd: number },
+): Promise<CatchUpResult> {
   const gate = caps.canSchedule(db);
   if (!gate.ok) return { ok: false, code: "not_schedulable", reason: gate.reason };
   // A catch-up placed now would be a second order beside one whose outcome is
@@ -1360,15 +1572,13 @@ export async function runCatchUp(
     };
   }
 
+  const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) return { ok: false, code: "no_credentials", reason: "no_credentials" };
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
-    // S5: Coinbase returns this refusal silently; Kraken also raises its alert.
-    if (exchange.policy(session).alertOnSilentPaths) {
-      raiseSilentPathAlert(db, balances.errorClass, balances.httpStatus, balances.detail, "catch_up_balance");
-    }
+    raiseNoAnswer(db, session, balances, "catch_up_balance");
     return { ok: false, code: "account_check_failed", reason: `http_${balances.httpStatus}` };
   }
 
@@ -1410,22 +1620,42 @@ export async function runCatchUp(
     };
   }
 
-  // missed is oldest first, and the oldest k are claimed only after this buy.
-  const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for));
+  // Written before the order leaves, as the scheduled buy is: a held row that claims
+  // exactly k intervals, OLDEST FIRST (its oldest is the order id's slot). The remainder
+  // stays unclaimed and keeps rendering in the block — partial-and-drop is the rejected
+  // alternative (D5 §8 leg 2), and dropping them here is what would implement it.
+  // The switch is read again in the same step, as for the scheduled buy.
+  const claim = (runId: number) => {
+    const stmt = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
+    for (const row of missed.slice(0, k)) stmt.run(runId, nowSec(), row.id);
+  };
+  const held = db.transaction(() => {
+    const still = caps.canSchedule(db);
+    if (!still.ok) return still;
+    const id = insertHeldRow(db, {
+      slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
+      errorCode: null, currenciesChecked, currency, keyReadAt,
+    });
+    claim(id);
+    return id;
+  }).immediate();
+  if (typeof held !== "number") return { ok: false, code: "not_schedulable", reason: held.reason };
+  const heldId = held;
+  let stopped: string | null = null;
+  const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for), () => {
+    const now = caps.canSchedule(db);
+    if (!now.ok) stopped = now.reason;
+    return now.ok;
+  });
+  if (!placed.ok && placed.delivery !== "unknown") dropWrittenBuy(db, heldId);
+  if (!placed.ok && placed.calledOff) return { ok: false, code: "not_schedulable", reason: stopped ?? "disabled" };
   if (!placed.ok && placed.belowMinimum) {
     return { ok: false, code: "below_minimum", reason: placed.detail.slice(0, 200) };
   }
   if (!placed.ok && placed.delivery === "unknown") {
-    // As the scheduled buy: no failed_buy row; a held row (F-A) claims the k
-    // intervals this order covers, so the scheduler's next tick looks it up by
-    // the same order id (its oldest claimed slot) and records it, or re-places
-    // it. It still counts as a failure (amendment A).
-    const heldId = insertHeldRow(db, {
-      slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
-      errorCode: null, currenciesChecked, currency,
-    });
-    const claimHeld = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
-    for (const row of missed.slice(0, k)) claimHeld.run(heldId, nowSec(), row.id);
+    // As the scheduled buy: no failed_buy row; the held row (F-A) stays, so the
+    // scheduler's next tick looks it up by the same order id (its oldest claimed
+    // slot) and records it, or re-places it. It still counts as a failure (amendment A).
     raiseAlert(db, {
       type: "AUTOBUY_ORDER_FAILED",
       latestRunId: null,
@@ -1444,25 +1674,18 @@ export async function runCatchUp(
   // ONE buy_placed row, entering the normal hold → sweep state machine exactly
   // as a scheduled buy does. scheduled_for is NOW, not a missed slot: this
   // order was placed now, and the missed slots keep their own rows.
-  const now = nowSec();
-  const info = db.prepare(
-    `INSERT INTO autobuy_runs
-       (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
-        ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    now, mult, cfg.base_unit_usd, total,
-    placed.orderId, currenciesChecked, currency, now, now, session.provider,
-    ...decisionValues(d),
-  );
-  const runId = Number(info.lastInsertRowid);
-
-  // Claim exactly k rows, OLDEST FIRST. The remainder stays unclaimed and keeps
-  // rendering in the block — partial-and-drop is the rejected alternative
-  // (D5 §8 leg 2), and dropping them here is what would implement it.
-  const claim = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
-  for (const row of missed.slice(0, k)) claim.run(runId, now, row.id);
+  // An order already in the history (an older version stopped before it claimed the
+  // intervals) keeps its row; only the claim is made up for.
+  // created_at stays when the key was read: one saved while the order was on its
+  // way is newer than the buy (IN_THIS_ACCOUNT).
+  const recorded = recordedRunId(db, session.provider, placed.orderId);
+  const runId = recorded ?? heldId;
+  if (recorded === null) {
+    recordWrittenAsPlaced(db, heldId, placed.orderId, nowSec());
+  } else {
+    dropWrittenBuy(db, heldId);
+    claim(recorded);
+  }
 
   clearAlerts(db, "buy");
   console.log(`[autobuy-catchup] placed ${k}x order=${placed.orderId} ${currency.toLowerCase()}=${total} remainder=${missed.length - k}`);
@@ -1479,6 +1702,106 @@ export async function runCatchUp(
 }
 
 // ───────────────────────────────────────────────────────────────────────
+// Whose buys they are: each belongs to the exchange account it was made in
+// ───────────────────────────────────────────────────────────────────────
+
+/**
+ * A buy newer than the key was made with it. One that isn't may be in another account:
+ * it counts only once that key has found it (account_key_since, stepCheckAccount). The
+ * same second is in doubt, so it is looked up. Without a key every buy counts, and the
+ * step that asked then pauses for the missing key.
+ */
+const IN_THIS_ACCOUNT = "(created_at > ? OR account_key_since = ?)";
+function thisAccount(db: Database.Database): [number, number] {
+  const keySince = exchange.keyConnectedAt(db) ?? -1;
+  return [keySince, keySince];
+}
+
+type EarlierBuy = {
+  id: number;
+  status: string;
+  coinbase_order_id: string;
+  created_at: number;
+  intended_buy_usd: number;
+  error_code: string | null;
+  filled_btc: number | null;
+};
+
+/** How old an order must be before "not in the list" means that it isn't there. */
+const LISTED_AFTER_SEC = 600;
+
+/**
+ * After a new key: look up each buy from before it, once, in the account the key opens.
+ *
+ *   found      → it is this account's (a new key of the same account), and goes on
+ *   not there  → it is in the account the earlier key was for, and so is its bitcoin.
+ *                Auto-Buy never withdraws it: this account would pay with other bitcoin,
+ *                or refuse. Closed, and the member is told
+ *   no answer  → neither polled nor withdrawn until a later tick knows
+ */
+async function stepCheckAccount(db: Database.Database): Promise<void> {
+  const keySince = exchange.keyConnectedAt(db);
+  if (keySince === null) return;
+  const rows = db.prepare(
+    `SELECT id, status, coinbase_order_id, created_at, intended_buy_usd, error_code, filled_btc FROM autobuy_runs
+      WHERE provider = ? AND status IN ('buy_placed', 'buy_filled', 'awaiting_withdraw_hold', 'sweep_assigned')
+        AND created_at <= ? AND account_key_since IS NOT ? AND coinbase_order_id IS NOT NULL
+      ORDER BY id LIMIT 50`,
+  ).all(providerOf(db), keySince, keySince) as EarlierBuy[];
+  if (rows.length === 0) return;
+  const session = openExchange(db);
+  if (!session) return;
+
+  const elsewhere: EarlierBuy[] = [];
+  for (const row of rows) {
+    const res = await exchange.hasOrder(session, row.coinbase_order_id);
+    if (!res.ok) {
+      console.warn(`[autobuy-scheduler] order=${row.coinbase_order_id} couldn't be looked up under the new key: ${res.detail}`);
+      raiseNoAnswer(db, session, res, "order_lookup", row.id);
+      break;
+    }
+    if (res.here) db.prepare(`UPDATE autobuy_runs SET account_key_since = ? WHERE id = ?`).run(keySince, row.id);
+    // An order this new may not be in the list yet: a later tick asks again.
+    else if (nowSec() - row.created_at >= LISTED_AFTER_SEC) elsewhere.push(row);
+  }
+  if (elsewhere.length === 0) return;
+
+  const now = nowSec();
+  db.transaction(() => {
+    const close = db.prepare(`UPDATE autobuy_runs SET status = ?, error_code = ?, updated_at = ? WHERE id = ?`);
+    const filled = elsewhere.filter((r) => r.filled_btc !== null);
+    for (const row of elsewhere) {
+      if (row.filled_btc !== null) {
+        close.run("failed_withdraw", "in_old_account", now, row.id);
+        continue;
+      }
+      // Whether it filled can't be read with this key: as a held buy the new key can't find.
+      close.run(STATUS_NOT_KNOWN, row.error_code, now, row.id);
+      raiseAlert(db, {
+        type: "AUTOBUY_BUY_NOT_KNOWN",
+        latestRunId: row.id,
+        context: { ordered_usd: orderedUsdOf(row), sent_at: row.created_at },
+      });
+    }
+    if (filled.length > 0) {
+      raiseAlert(db, {
+        type: "AUTOBUY_OLD_ACCOUNT_BTC",
+        latestRunId: filled[filled.length - 1].id,
+        context: {
+          btc_amount: roundBtc(filled.reduce((sum, r) => sum + r.filled_btc!, 0)),
+          buys: filled.length,
+          first_bought_at: filled[0].created_at,
+          last_bought_at: filled[filled.length - 1].created_at,
+        },
+      });
+    }
+  }).immediate();
+  console.warn(`[autobuy-scheduler] ${elsewhere.length} buy(s) are in the account of an earlier key; closed`);
+}
+
+const roundBtc = (n: number): number => Math.round(n * 1e8) / 1e8;
+
+// ───────────────────────────────────────────────────────────────────────
 // Step 2: Poll buy_placed → buy_filled or failed_buy
 // ───────────────────────────────────────────────────────────────────────
 
@@ -1486,13 +1809,14 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
   // Only the active provider's rows: a row is polled through the adapter that
   // placed it. The drain guard (POST /api/autobuy/provider) keeps the other
   // provider's set empty.
+  // And only those of the account the key opens (stepCheckAccount).
   const rows = db.prepare(
-    `SELECT id, coinbase_order_id FROM autobuy_runs WHERE status = 'buy_placed' AND provider = ? LIMIT 10`,
-  ).all(providerOf(db)) as Array<{ id: number; coinbase_order_id: string }>;
+    `SELECT id, coinbase_order_id FROM autobuy_runs WHERE status = 'buy_placed' AND provider = ? AND ${IN_THIS_ACCOUNT} LIMIT 10`,
+  ).all(providerOf(db), ...thisAccount(db)) as Array<{ id: number; coinbase_order_id: string }>;
   if (rows.length === 0) return;
 
   const session = openExchange(db);
-  if (!session) { pauseWithReason(db, "no_credentials"); return; }
+  if (!session) { pauseWithoutKey(db); return; }
 
   for (const row of rows) {
     const res = await exchange.getOrder(session, row.coinbase_order_id);
@@ -1507,10 +1831,7 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
         return;
       }
       console.warn(`[autobuy-scheduler] pollOrder failed order=${row.coinbase_order_id}: ${res.detail}`);
-      // S5: silent on Coinbase; Kraken raises it (the next tick still retries).
-      if (exchange.policy(session).alertOnSilentPaths) {
-        raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "order_poll", row.id);
-      }
+      raiseNoAnswer(db, session, res, "order_poll", row.id);
       continue; // next tick retries
     }
     // A successful poll proves the credentials are valid and the API reachable.
@@ -1541,6 +1862,9 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
          SET status = 'buy_filled', filled_btc = ?, filled_usd = ?, filled_at = ?, updated_at = ?
          WHERE id = ?`,
       ).run(filledBtc, filledUsd, filledAt, now, row.id);
+      // A buy that worked ends a row of failures. A pause stays: it names what to fix, and
+      // only the member turns Auto-Buy on again.
+      caps.resetFailureCounter(db);
       // Fill confirmed — clear any active insufficient-funds / order-failed alerts (spec §3).
       clearAlerts(db, "buy");
       console.log(`[autobuy-scheduler] filled order=${row.coinbase_order_id} btc=${filledBtc} usd=${filledUsd}`);
@@ -1550,6 +1874,13 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
          SET status = 'failed_buy', error_code = ?, updated_at = ?
          WHERE id = ?`,
       ).run(order.state, now, row.id);
+      // A catch-up that bought nothing gives its missed intervals back, as a held one does.
+      // A second later each: the order id comes from the oldest slot, and the next order for
+      // it must not be taken for this one. Only when nothing was surely bought.
+      if (order.filledBtc === 0) {
+        db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = NULL, scheduled_for = scheduled_for + 1, updated_at = ? WHERE claimed_by_run_id = ?`)
+          .run(now, row.id);
+      }
       caps.recordFailure(db);
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
@@ -1618,6 +1949,15 @@ async function stepAssignToSweep(db: Database.Database): Promise<void> {
 async function stepRunSweep(db: Database.Database): Promise<void> {
   const cfg = readConfig(db);
   if (!cfg.withdraw_address_whitelisted_at) return;
+  // The exchange refused the address: what comes free waits until the member has confirmed it
+  // (caps.addressConfirmed) or turned Auto-Buy on again (caps.turnOn), or it would be refused,
+  // and given up, week by week.
+  // Only while it is off: an older version turns Auto-Buy on without knowing of the wait, which
+  // then ends here (kept, the member's next pause would stop the withdrawals without a word).
+  if (cfg.withdrawals_wait) {
+    if (cfg.enabled !== 1) return;
+    db.prepare(`UPDATE autobuy_config SET withdrawals_wait = 0 WHERE id = 1`).run();
+  }
 
   const nowDate = new Date();
   const todayDow = nowDate.getUTCDay(); // 0=Sunday
@@ -1636,12 +1976,16 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   const provider = providerOf(db);
   const totalRow = db.prepare(
     `SELECT COALESCE(SUM(filled_btc), 0) AS total
-     FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ?`,
-  ).get(provider) as { total: number };
-  if (totalRow.total < SWEEP_MIN_BTC) return; // defer, retry next week
+     FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ? AND ${IN_THIS_ACCOUNT}`,
+  ).get(provider, ...thisAccount(db)) as { total: number };
+  if (totalRow.total < SWEEP_MIN_BTC) { // defer, retry next week
+    clearAlerts(db, "btc_wait_over");
+    clearAlerts(db, "hold_over");
+    return;
+  }
 
   const session = openExchange(db);
-  if (!session) { pauseWithReason(db, "no_credentials"); return; }
+  if (!session) { pauseWithoutKey(db); return; }
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
@@ -1664,9 +2008,11 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   // Sweep-path balance read ok — same aggressive api_ok clear as the buy path.
   clearAlerts(db, "api_ok");
   if (balances.balances.btc === null) {
+    raiseAlert(db, { type: "AUTOBUY_NO_BTC_ACCOUNT", latestRunId: null, context: { btc_amount: totalRow.total } });
     console.warn("[autobuy-scheduler] no BTC account found");
     return;
   }
+  clearAlerts(db, "btc_account_found");
 
   // STOP 1 (kraken-autobuy P4c): the exchange's own withdrawal minimum, read now.
   // Below it the sweep DEFERS, exactly as below SWEEP_MIN_BTC above; it never
@@ -1688,90 +2034,248 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
       });
       return;
     }
-    if (exchange.policy(session).alertOnSilentPaths) {
-      raiseSilentPathAlert(db, minimum.errorClass, minimum.httpStatus, minimum.detail, "withdrawal_minimum");
-    }
+    raiseNoAnswer(db, session, minimum, "withdrawal_minimum");
     return;
   }
   if (totalRow.total < minimum.minimumBtc) return; // defer
 
-  const withdrawResult = await exchange.withdraw(session, cfg.withdraw_address, totalRow.total);
-  const now = nowSec();
+  // Less bitcoin in the account than was bought (moved or sold by hand): nothing is sent,
+  // and the buys wait, once, until the next withdrawal day. Then they are given up, unsent:
+  // kept for good they would hold up every later buy, and a change of exchange.
+  // Judged from the balance just read, because Coinbase documents no id for such a refusal
+  // (coinbaseProvider NOT_THE_ADDRESS). Never asked in stepFinishWithdrawal: there a low
+  // balance can mean that the withdrawal went out.
+  const available = balances.balances.btc;
+  const short = exchange.policy(session).waitsForBtc && Number(totalRow.total.toFixed(8)) > available;
+  const shortSince = short ? episodeSince(db, "AUTOBUY_NOT_ENOUGH_BTC") : null;
+  if (short && (shortSince === null || shortSince >= todayStart)) {
+    raiseAlert(db, {
+      type: "AUTOBUY_NOT_ENOUGH_BTC",
+      latestRunId: null,
+      context: { btc_amount: roundBtc(totalRow.total), btc_available: available },
+    });
+    console.warn(`[autobuy-scheduler] ${totalRow.total} BTC due, ${available} at the exchange; nothing sent`);
+    return;
+  }
+  clearAlerts(db, "btc_wait_over");
 
-  if (!withdrawResult.ok && withdrawResult.delivery === "not_sent") {
+  // Written down before it is sent, with the runs it covers: a stop in between leaves
+  // the row 'sending', and stepFinishWithdrawal finds out what became of it.
+  const sweep = writeDownWithdrawal(db, provider, cfg.withdraw_address);
+  if (!sweep) return; // another process took these runs while this one was asking
+  if (short) {
+    recordWithdrawalFailed(db, sweep, "not_enough_bitcoin", `not enough bitcoin: ${available} BTC available`);
+    return;
+  }
+  const withdrawResult = await exchange.withdraw(session, sweep.to_address, sweep.btc_amount, sweep.idem);
+
+  if (withdrawResult.ok) {
+    recordWithdrawalSent(db, sweep, withdrawResult.withdrawalId, withdrawResult.parked === true);
+    return;
+  }
+  if (withdrawResult.delivery === "not_sent") {
     // Nothing reached the exchange's withdrawal call (Kraken: the fee quote
-    // failed). Nothing to record as failed: the rows stay sweep_assigned and
-    // no sweep row is written, so a later tick today retries.
+    // failed). Nothing to record as failed: the runs go back to sweep_assigned
+    // and the row goes, so a later tick today retries.
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE autobuy_runs SET status = 'sweep_assigned', withdraw_sweep_id = NULL, updated_at = ?
+          WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
+      ).run(nowSec(), sweep.id);
+      db.prepare(`DELETE FROM autobuy_sweeps WHERE id = ? AND status = 'sending'`).run(sweep.id);
+    }).immediate();
     raiseSilentPathAlert(db, withdrawResult.errorClass, withdrawResult.httpStatus, withdrawResult.detail, "fee_quote");
     return;
   }
 
-  if (!withdrawResult.ok) {
-    // Record a failed sweep row for audit + mark all assigned runs as failed_withdraw.
-    // The exchange adapter decides what an address refusal is (a 400 on Coinbase).
-    // An UNKNOWN outcome (Kraken, after its List check) ends the same way and is
-    // never re-sent: the runs leave sweep_assigned for good (spec §4).
-    const addressRejected = withdrawResult.errorClass === "withdraw_address_rejected";
-    const errorCode = addressRejected
-      ? "address_not_whitelisted"
-      : withdrawResult.delivery === "unknown" ? "withdraw_outcome_unknown" : `http_${withdrawResult.httpStatus}`;
-    // Capture which runs are affected before the UPDATE rewrites their status,
-    // so the critical alert can point at the latest affected run (spec §2 Sc.5).
-    const affected = db.prepare(
-      `SELECT MAX(id) AS id, MAX(filled_at) AS buy_completed_at
-       FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ?`,
-    ).get(provider) as { id: number | null; buy_completed_at: number | null };
-    const sweepInfo = db.prepare(
-      `INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, error_code, error_message, provider)
-       VALUES (?, ?, 'failed', ?, ?, ?)`,
-    ).run(now, totalRow.total, errorCode, withdrawResult.detail.slice(0, 500), provider);
-    db.prepare(
-      `UPDATE autobuy_runs
-       SET status = 'failed_withdraw', error_message = ?, updated_at = ?
-       WHERE status = 'sweep_assigned' AND provider = ?`,
-    ).run(withdrawResult.detail.slice(0, 500), now, provider);
-    if (addressRejected) {
-      pauseWithReason(db, "address_not_whitelisted");
-    }
-    caps.recordFailure(db);
-    raiseAlert(db, {
-      type: "AUTOBUY_SWEEP_FAILED",
-      latestRunId: affected?.id ?? null,
-      context: {
-        sweep_id: Number(sweepInfo.lastInsertRowid),
-        latest_run_id: affected?.id ?? null,
-        btc_amount: totalRow.total,
-        buy_completed_at: affected?.buy_completed_at ?? null,
-        error_code: errorCode,
-        error_message: withdrawResult.detail.slice(0, 500),
-      },
-    });
+  // Kraken won't release it yet, and nothing went out (krakenProvider.withdraw): the buys
+  // wait for the next withdrawal day, as often as it takes, and no failure is counted
+  // (Ethan, 2026-12-28; it narrows ruling G6 for this answer only). Only while the account
+  // has the bitcoin: with less than was bought it isn't a hold, and waiting wouldn't help.
+  if (withdrawResult.fundsShort && Number(sweep.btc_amount.toFixed(8)) <= available) {
+    recordWithdrawalOnHold(db, sweep, withdrawResult.detail);
     return;
   }
 
-  // Create the sweep row + link all sweep_assigned runs to it + transition them
-  // coinbase_tx_id holds the provider's withdrawal id (Kraken's too; D-P4-6).
-  // A withdrawal the exchange parked for approval gets its own sweep state
-  // (G1: a warning alert); the withdraw poll resolves it either way.
-  const sweepStatus = withdrawResult.parked ? "awaiting_approval" : "placed";
-  const sweepInsert = db.prepare(
-    `INSERT INTO autobuy_sweeps (swept_at, btc_amount, coinbase_tx_id, status, provider)
-     VALUES (?, ?, ?, ?, ?) RETURNING id`,
-  ).get(now, totalRow.total, withdrawResult.withdrawalId, sweepStatus, provider) as { id: number };
-  if (withdrawResult.parked) {
+  // The exchange adapter decides what an address refusal is.
+  // An UNKNOWN outcome (no answer; on Kraken, after its List check) ends the same
+  // way and is never re-sent: the runs leave sweep_assigned for good (spec §4).
+  const addressRejected = withdrawResult.errorClass === "withdraw_address_rejected";
+  const errorCode = addressRejected
+    ? "address_not_whitelisted"
+    : withdrawResult.fundsShort ? "not_enough_bitcoin"
+    : withdrawResult.delivery === "unknown" ? OUTCOME_UNKNOWN : withdrawResult.refusal ?? `http_${withdrawResult.httpStatus}`;
+  if (addressRejected) {
+    pauseWithReason(db, "address_not_whitelisted");
+    db.prepare(`UPDATE autobuy_config SET withdrawals_wait = 1 WHERE id = 1`).run();
+  }
+  recordWithdrawalFailed(db, sweep, errorCode, withdrawResult.detail);
+}
+
+/** A withdrawal's row in autobuy_sweeps, as much of it as these functions need. */
+type Sweep = { id: number; swept_at: number; btc_amount: number };
+const OUTCOME_UNKNOWN = "withdraw_outcome_unknown";
+
+/**
+ * Status 'sending': written down, its answer not recorded yet. The runs are tied to it
+ * and their amount is read in one step, so a buy that comes free meanwhile is never
+ * counted into it, and two processes (an update's old container still stopping) never
+ * send the same runs. Null when none is left to send.
+ */
+function writeDownWithdrawal(
+  db: Database.Database,
+  provider: "coinbase" | "kraken",
+  toAddress: string,
+): (Sweep & { idem: string; to_address: string }) | null {
+  const now = nowSec();
+  const idem = randomUUID();
+  return db.transaction(() => {
+    const { btcAmount } = db.prepare(
+      `SELECT SUM(filled_btc) AS btcAmount FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ? AND ${IN_THIS_ACCOUNT}`,
+    ).get(provider, ...thisAccount(db)) as { btcAmount: number | null };
+    if (!btcAmount) return null;
+    const id = Number(db.prepare(
+      `INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, provider, idem, to_address) VALUES (?, ?, 'sending', ?, ?, ?)`,
+    ).run(now, btcAmount, provider, idem, toAddress).lastInsertRowid);
+    db.prepare(
+      `UPDATE autobuy_runs SET status = 'withdraw_placed', withdraw_sweep_id = ?, updated_at = ?
+        WHERE status = 'sweep_assigned' AND provider = ? AND ${IN_THIS_ACCOUNT}`,
+    ).run(id, now, provider, ...thisAccount(db));
+    return { id, swept_at: now, btc_amount: btcAmount, idem, to_address: toAddress };
+  }).immediate();
+}
+
+/**
+ * The exchange has it. coinbase_tx_id holds the provider's withdrawal id (Kraken's too;
+ * D-P4-6). One the exchange parked for approval gets its own state (G1: a warning alert);
+ * the withdraw poll resolves it either way.
+ */
+function recordWithdrawalSent(db: Database.Database, sweep: Sweep, withdrawalId: string, parked: boolean): void {
+  db.transaction(() => {
+    db.prepare(`UPDATE autobuy_sweeps SET status = ?, coinbase_tx_id = ? WHERE id = ?`)
+      .run(parked ? "awaiting_approval" : "placed", withdrawalId, sweep.id);
+    clearAlerts(db, "hold_over");
+    if (parked) {
+      raiseAlert(db, {
+        type: "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL",
+        latestRunId: null,
+        context: { sweep_id: sweep.id, btc_amount: sweep.btc_amount, withdrawal_id: withdrawalId },
+      });
+    }
+  }).immediate();
+  console.log(`[autobuy-scheduler] sweep placed tx=${withdrawalId} btc=${sweep.btc_amount}`);
+}
+
+/**
+ * Refused by Kraken, for now. The runs are due again, and the row stays, 'on_hold': it is
+ * the record of the refusal, and it keeps this day from asking again.
+ */
+function recordWithdrawalOnHold(db: Database.Database, sweep: Sweep, detail: string): void {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE autobuy_runs SET status = 'sweep_assigned', withdraw_sweep_id = NULL, updated_at = ?
+        WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
+    ).run(nowSec(), sweep.id);
+    db.prepare(`UPDATE autobuy_sweeps SET status = 'on_hold', error_code = 'funds_on_hold', error_message = ? WHERE id = ?`)
+      .run(detail.slice(0, 500), sweep.id);
+    raiseAlert(db, { type: "AUTOBUY_WITHDRAWAL_ON_HOLD", latestRunId: null, context: { btc_amount: roundBtc(sweep.btc_amount) } });
+  }).immediate();
+  console.warn(`[autobuy-scheduler] sweep=${sweep.id} refused as still on hold; its buys wait for the next withdrawal day`);
+}
+
+/**
+ * A withdrawal that ended without its bitcoin arriving, or that nobody can follow any
+ * more: its runs leave the sweeps for good, and the member gets a notice of its own.
+ * `oldAccount`: it was sent from the account of an earlier key. That is no fault of the
+ * exchange, so it doesn't count toward the pause.
+ */
+function recordWithdrawalFailed(
+  db: Database.Database,
+  sweep: Sweep,
+  errorCode: string,
+  detail: string | null,
+  oldAccount = false,
+): void {
+  const message = detail === null ? null : detail.slice(0, 500);
+  db.transaction(() => {
+    // The notice points at the latest run it covers (spec §2 Sc.5).
+    const affected = db.prepare(
+      `SELECT MAX(id) AS id, MAX(filled_at) AS buy_completed_at
+         FROM autobuy_runs WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
+    ).get(sweep.id) as { id: number | null; buy_completed_at: number | null };
+    db.prepare(`UPDATE autobuy_sweeps SET status = 'failed', error_code = ?, error_message = ? WHERE id = ?`)
+      .run(errorCode, message, sweep.id);
+    db.prepare(
+      `UPDATE autobuy_runs SET status = 'failed_withdraw', error_message = ?, updated_at = ?
+        WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
+    ).run(message, nowSec(), sweep.id);
+    if (!oldAccount) caps.recordFailure(db);
+    clearAlerts(db, "hold_over");
     raiseAlert(db, {
-      type: "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL",
-      latestRunId: null,
-      context: { sweep_id: sweepInsert.id, btc_amount: totalRow.total, withdrawal_id: withdrawResult.withdrawalId },
+      type: "AUTOBUY_SWEEP_FAILED",
+      latestRunId: affected.id,
+      context: {
+        sweep_id: sweep.id,
+        latest_run_id: affected.id,
+        btc_amount: sweep.btc_amount,
+        sent_at: sweep.swept_at,
+        buy_completed_at: affected.buy_completed_at,
+        error_code: errorCode,
+        error_message: message,
+        ...(oldAccount ? { old_account: true } : {}),
+      },
     });
+  }).immediate();
+}
+
+/** The process that wrote a withdrawal down may still be asking (an update's old container). */
+const SENDING_SETTLES_SEC = 120;
+/** How long a withdrawal nobody can say anything about is asked after, before the member is told. */
+const FINISH_TRIES_SEC = 86400;
+
+/**
+ * A withdrawal still 'sending' from an earlier tick: the app stopped before its answer was
+ * written down. It is found, or on Coinbase sent again under the same `idem`, which makes
+ * no second one; it is never sent afresh. What can't be found out is told as unknown.
+ */
+async function stepFinishWithdrawal(db: Database.Database): Promise<void> {
+  const rows = db.prepare(
+    `SELECT id, swept_at, btc_amount, idem, to_address FROM autobuy_sweeps WHERE status = 'sending' AND provider = ? ORDER BY id`,
+  ).all(providerOf(db)) as Array<Sweep & { idem: string; to_address: string }>;
+  if (rows.length === 0) return;
+  const keySince = exchange.keyConnectedAt(db);
+  const unanswered = () => rows.forEach((r) => noteCheck(db, r.id, false));
+  const session = openExchange(db);
+  if (!session) { pauseWithoutKey(db); unanswered(); return; }
+  const balances = await readBalances(db, session); // it finds Coinbase's bitcoin account
+  if (!balances.ok) {
+    raiseNoAnswer(db, session, balances, "withdraw_poll");
+    unanswered();
+    return;
   }
 
-  db.prepare(
-    `UPDATE autobuy_runs
-     SET status = 'withdraw_placed', withdraw_sweep_id = ?, updated_at = ?
-     WHERE status = 'sweep_assigned' AND provider = ?`,
-  ).run(sweepInsert.id, now, provider);
-  console.log(`[autobuy-scheduler] sweep placed tx=${withdrawResult.withdrawalId} btc=${totalRow.total}`);
+  for (const sweep of rows) {
+    noteCheck(db, sweep.id, true); // from here on FINISH_TRIES_SEC is its limit
+    if (nowSec() - sweep.swept_at < SENDING_SETTLES_SEC) continue;
+    if (keySince !== null && keySince >= sweep.swept_at) {
+      recordWithdrawalFailed(db, sweep, OUTCOME_UNKNOWN, null, true);
+      continue;
+    }
+    const cfg = readConfig(db);
+    const res = await exchange.finishWithdraw(
+      session,
+      { toAddress: sweep.to_address, btcAmount: sweep.btc_amount, idem: sweep.idem, sentAt: sweep.swept_at },
+      cfg.withdraw_address_whitelisted_at !== null && cfg.withdraw_address === sweep.to_address,
+    );
+    if (res.ok) {
+      recordWithdrawalSent(db, sweep, res.withdrawalId, false);
+    } else if (res.delivery === "not_sent" && nowSec() - sweep.swept_at < FINISH_TRIES_SEC) {
+      console.warn(`[autobuy-scheduler] sweep=${sweep.id} was interrupted; its outcome couldn't be read yet: ${res.detail}`);
+      raiseNoAnswer(db, session, res, "withdraw_poll");
+    } else {
+      recordWithdrawalFailed(db, sweep, OUTCOME_UNKNOWN, res.detail);
+    }
+  }
 }
 
 // ───────────────────────────────────────────────────────────────────────
@@ -1780,41 +2284,51 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
 
 async function stepPollWithdraws(db: Database.Database): Promise<void> {
   const sweeps = db.prepare(
-    `SELECT id, coinbase_tx_id, status FROM autobuy_sweeps
+    `SELECT id, swept_at, btc_amount, coinbase_tx_id, status FROM autobuy_sweeps
       WHERE status IN ('placed', 'awaiting_approval') AND provider = ? LIMIT 5`,
-  ).all(providerOf(db)) as Array<{ id: number; coinbase_tx_id: string; status: string }>;
+  ).all(providerOf(db)) as Array<Sweep & { coinbase_tx_id: string; status: string }>;
   if (sweeps.length === 0) return;
+  const keySince = exchange.keyConnectedAt(db);
 
-  // Each early return below is SILENT on Coinbase (pinned, ruling S5); on Kraken
-  // it raises the alert its cause names.
+  const unanswered = () => sweeps.forEach((s) => noteCheck(db, s.id, false));
   const session = openExchange(db);
   if (!session) {
-    if (exchange.activePolicy(db).alertOnSilentPaths) {
-      const reason = readConfig(db).paused_reason === "credentials_corrupted" ? "credentials_corrupted" : "no_credentials";
-      pauseWithReason(db, reason);
+    unanswered();
+    // No key at all: the member took it out. Coinbase's wait for the day's notice.
+    if (exchange.activePolicy(db).alertOnSilentPaths && readConfig(db).paused_reason !== "credentials_corrupted") {
+      pauseWithReason(db, "no_credentials");
       raiseAlert(db, {
         type: "AUTOBUY_AUTH_FAILURE",
         latestRunId: null,
-        context: { paused_reason: reason, http_status: null, source: "withdraw_poll", error: reason },
+        context: { paused_reason: "no_credentials", http_status: null, source: "withdraw_poll", error: "no_credentials" },
       });
     }
     return;
   }
-  const alertSilent = exchange.policy(session).alertOnSilentPaths;
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
-    if (alertSilent) raiseSilentPathAlert(db, balances.errorClass, balances.httpStatus, balances.detail, "withdraw_poll");
+    raiseNoAnswer(db, session, balances, "withdraw_poll");
+    unanswered();
     return;
   }
-  if (balances.balances.btc === null) return;
+  if (balances.balances.btc === null) { unanswered(); return; }
 
   for (const sweep of sweeps) {
     const res = await exchange.getWithdrawal(session, sweep.coinbase_tx_id);
+    if ((res.ok ? res.withdrawal : res).notFound && keySince !== null && keySince >= sweep.swept_at) {
+      // Sent with an earlier key, from an account this one doesn't open: it can't be
+      // followed any more, and only the member can look there.
+      recordWithdrawalFailed(db, sweep, OUTCOME_UNKNOWN, null, true);
+      if (sweep.status === "awaiting_approval") clearAlerts(db, "approval_decided");
+      continue;
+    }
+    noteCheck(db, sweep.id, res.ok);
     if (!res.ok) {
-      if (alertSilent) raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "withdraw_poll");
+      raiseNoAnswer(db, session, res, "withdraw_poll");
       continue; // retry next tick
     }
+    clearAlerts(db, "api_ok"); // the key works and the exchange answers
 
     const now = nowSec();
     const w = res.withdrawal;
@@ -1828,44 +2342,48 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
          WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
       ).run(w.txHash, now, sweep.id);
       caps.resetFailureCounter(db);
-      // Sweep confirmed — clear any active sweep-failed alert (spec §3), and an
-      // awaiting-approval alert if this withdrawal was parked.
+      // Sweep confirmed — clear an awaiting-approval alert if this withdrawal was
+      // parked. An earlier failed one keeps its notice: its bitcoin is still there.
       clearAlerts(db, "sweep");
       console.log(`[autobuy-scheduler] sweep confirmed sweep=${sweep.id} txid=${w.txHash ?? "<pending>"}`);
-    } else if (w.state === "failed" || w.state === "cancelled") {
-      const sweepRow = db.prepare(
-        `SELECT btc_amount FROM autobuy_sweeps WHERE id = ?`,
-      ).get(sweep.id) as { btc_amount: number } | undefined;
-      const affected = db.prepare(
-        `SELECT MAX(id) AS id, MAX(filled_at) AS buy_completed_at
-         FROM autobuy_runs WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
-      ).get(sweep.id) as { id: number | null; buy_completed_at: number | null };
-      db.prepare(
-        `UPDATE autobuy_sweeps SET status = 'failed', error_code = ? WHERE id = ?`,
-      ).run(w.state, sweep.id);
-      db.prepare(
-        `UPDATE autobuy_runs
-         SET status = 'failed_withdraw', updated_at = ?
-         WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
-      ).run(now, sweep.id);
-      caps.recordFailure(db);
+    } else if (w.state === "failed" || w.state === "cancelled" || w.state === "expired") {
       // A parked withdrawal that was refused: the approval is decided.
       if (sweep.status === "awaiting_approval") clearAlerts(db, "approval_decided");
-      raiseAlert(db, {
-        type: "AUTOBUY_SWEEP_FAILED",
-        latestRunId: affected?.id ?? null,
-        context: {
-          sweep_id: sweep.id,
-          latest_run_id: affected?.id ?? null,
-          btc_amount: sweepRow?.btc_amount ?? null,
-          buy_completed_at: affected?.buy_completed_at ?? null,
-          error_code: w.state,
-          error_message: null,
-        },
-      });
+      recordWithdrawalFailed(db, sweep, w.state, null);
     }
     // "pending" → leave as-is
   }
+}
+
+/** Did the exchange say anything about this withdrawal just now? Keeps when it first didn't. */
+function noteCheck(db: Database.Database, sweepId: number, answered: boolean): void {
+  db.prepare(
+    `UPDATE autobuy_sweeps SET check_failing_since = CASE WHEN ? THEN NULL ELSE COALESCE(check_failing_since, ?) END WHERE id = ?`,
+  ).run(answered ? 1 : 0, nowSec(), sweepId);
+}
+
+/** How long a withdrawal goes unchecked before the member is told. */
+const UNCHECKED_TOLD_AFTER_SEC = 86400;
+
+/**
+ * A withdrawal the exchange has said nothing about for a day, whatever the reason: one
+ * notice until it answers again. Not on Kraken, where each failed look is told at once.
+ */
+function tellUncheckedWithdrawals(db: Database.Database): void {
+  if (exchange.activePolicy(db).alertOnSilentPaths) return;
+  const oldest = db.prepare(
+    `SELECT id, swept_at, btc_amount, check_failing_since AS since FROM autobuy_sweeps
+      WHERE status IN ('sending', 'placed', 'awaiting_approval') AND provider = ? AND check_failing_since <= ? ORDER BY id LIMIT 1`,
+  ).get(providerOf(db), nowSec() - UNCHECKED_TOLD_AFTER_SEC) as (Sweep & { since: number }) | undefined;
+  if (!oldest) {
+    clearAlerts(db, "withdrawal_checked");
+    return;
+  }
+  raiseAlert(db, {
+    type: "AUTOBUY_WITHDRAWAL_UNCHECKED",
+    latestRunId: null,
+    context: { sweep_id: oldest.id, btc_amount: oldest.btc_amount, sent_at: oldest.swept_at, since: oldest.since },
+  });
 }
 
 // ───────────────────────────────────────────────────────────────────────
@@ -1873,40 +2391,36 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
 // ───────────────────────────────────────────────────────────────────────
 
 /**
- * While Auto-Buy is ENABLED on a provider that keeps a snapshot (Kraken), make
- * sure this tick has a fresh one (reusing any read the tick already made), then
- * evaluate the low-funds warning (E3/G3): it fires before a buy is due, when
- * the snapshot's USD covers fewer than 2 next buys at the CURRENT multiplier.
- * Raised once per episode (D-P5-4); cleared by funds_ok when 2+ are covered
- * (D-P5-3). A stale or missing snapshot, no usable spot price, or a tier that buys nothing, neither
- * raises nor clears (D-P5-5). Coinbase: nothing here runs (S3, Coinbase unchanged).
+ * While Auto-Buy is ENABLED, make sure this tick has read the balances (reusing any read
+ * it already made; Kraken's are stored for the page), then evaluate the low-funds warning
+ * (E3/G3; Coinbase since 2026-12-28): it fires before a buy is due, when what the next
+ * buys may draw from covers fewer than 2 of them at the CURRENT multiplier. Raised once
+ * per episode (D-P5-4), which a dismissal doesn't end; cleared by funds_ok when 2+ are
+ * covered (D-P5-3). A failed read, no usable spot price, or a tier that buys nothing,
+ * neither raises nor clears (D-P5-5).
  */
 async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<void> {
   const cfg = readConfig(db);
   if (!cfg.enabled) return;
-  if (!exchange.activePolicy(db).snapshotBalances) return;
 
-  if (!snapshotWrittenThisTick) {
+  if (!balancesThisTick) {
     const session = openExchange(db);
     if (!session) return;
     const res = await readBalances(db, session);
     if (!res.ok) {
-      raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "balance_snapshot");
+      raiseNoAnswer(db, session, res, "balance_snapshot");
       return;
     }
   }
 
   const d = currentDecision();
   if (!d) return; // no usable spot price, no current tier: no verdict
-  const multiplier = d.multiplier;
-  const coverage = fundsCoverage(readKrakenSnapshot(db), cfg.base_unit_usd, multiplier, nowSec());
-  // DEFENSIVE (Ethan's ruling on L5): from a tick, the snapshot read here is
-  // always fresh. It was written in this tick, by an earlier step or by the
-  // read just above, and a failed read returned before reaching this line. So
-  // the stale check here, and the one inside isLowFunds, cannot fire on the
-  // scheduler path; they guard a future caller. L5 tests the real behaviour:
-  // no warning when the read fails.
-  if (!coverage || coverage.stale || coverage.buys_covered === null) return;
+  const usdcBuys = exchange.activePolicy(db).usdcBuys;
+  const coverage = fundsCoverage(
+    balancesThisTick, cfg.base_unit_usd, d.multiplier, nowSec(),
+    (usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference,
+  );
+  if (!coverage || coverage.buys_covered === null) return;
 
   if (isLowFunds(coverage)) {
     const active = db.prepare(
@@ -1919,6 +2433,7 @@ async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<vo
       context: {
         currency: coverage.currency,
         usd_available: coverage.usd_available,
+        ...(usdcBuys ? { usdc_available: balancesThisTick?.usdc_available } : {}),
         next_buy_usd: coverage.next_buy_usd,
         buys_covered: coverage.buys_covered,
         multiplier: coverage.multiplier,
@@ -1938,13 +2453,79 @@ async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<vo
 export async function ensureWithdrawAddress(db: Database.Database): Promise<string> {
   const cfg = readConfig(db);
   if (cfg.withdraw_address) return cfg.withdraw_address;
+  // Not known now: the next tick learns it (checkWallet).
+  const pubkey = await getLndInfo().then((i) => i.public_key ?? null, () => null);
   const { address } = await createLndChainAddress();
   // Conditional write — if another caller beat us to it, keep theirs.
   db.prepare(
     `UPDATE autobuy_config
-     SET withdraw_address = ?
+     SET withdraw_address = ?, withdraw_address_pubkey = ?
      WHERE id = 1 AND (withdraw_address IS NULL OR withdraw_address = '')`,
-  ).run(address);
+  ).run(address, pubkey);
   const after = db.prepare(`SELECT withdraw_address FROM autobuy_config WHERE id = 1`).get() as { withdraw_address: string };
   return after.withdraw_address;
+}
+
+/**
+ * Is the withdrawal address still this node's own? Asked of LND at every tick, before
+ * anything is sent (bug hunt 2, finding 4).
+ *
+ *   ours        the node is the one that made it, or there is no address yet
+ *   changed     it isn't: Auto-Buy stops, and the address goes with every approval of it
+ *   unanswered  LND can't say yet whose it is: nothing is sent this tick
+ *
+ * The same node isn't proof: a wallet restored from its words keeps the node's identity, but
+ * finds only the addresses that were used (Polar gate, 2026-12-29). So the address itself is
+ * asked about at every tick: LND signs with its key → the wallet's own. LND can't → the
+ * address is looked up in the wallet's whole list: there → its own; not there, or no address
+ * there at all → the wallet is new, or was restored. An LND that answers neither (before
+ * 0.16, an error, a list too long for the deadline) leaves it as it was, with a line in the
+ * log, and the next tick asks again: a node isn't stopped for that. An address from before
+ * migration 101 has no node saved with it, and gets it here.
+ *
+ * "Not there" is proof only once LND is synced. A wallet lists every address it made, from
+ * the same database that stored it before handing it out (LND 0.18.0 to 0.21.8 read:
+ * BtcWallet.ListAddresses, btcwallet NewAddress). But one being restored from its words
+ * finds its addresses again block by block, and LND answers while that runs, with
+ * synced_to_chain false until it is done (BtcWallet.IsSynced).
+ */
+async function checkWallet(db: Database.Database): Promise<"ours" | "changed" | "unanswered"> {
+  const cfg = readConfig(db);
+  if (!cfg?.withdraw_address) return "ours";
+  let info: Awaited<ReturnType<typeof getLndInfo>> | undefined; // read before the list: "synced" must hold for it
+  try { info = await getLndInfo(); } catch { /* unanswered */ }
+  const pubkey = info?.public_key;
+  if (!pubkey) return "unanswered";
+  if (!cfg.withdraw_address_pubkey || cfg.withdraw_address_pubkey === pubkey) {
+    // LND signs with its own address at once, however many it has; the list is only read
+    // when it couldn't.
+    const own = (await ownsLndChainAddress(cfg.withdraw_address))
+      ? [cfg.withdraw_address]
+      : await getLndChainAddresses(LND_ADDRESS_LIST_TIMEOUT_MS).catch((err: unknown) => {
+          console.warn("[autobuy-scheduler] LND couldn't say whether the withdrawal address is its own; going on as before:", err);
+          return null;
+        });
+    if (own === null) return "ours";
+    if (own.includes(cfg.withdraw_address)) {
+      db.prepare(`UPDATE autobuy_config SET withdraw_address_pubkey = ? WHERE id = 1 AND withdraw_address = ?`).run(pubkey, cfg.withdraw_address);
+      return "ours";
+    }
+    if (!info?.synced_to_chain) return "unanswered";
+  }
+
+  // A node that never set Auto-Buy up has an address too (GET /status makes one): it
+  // only gets a new one, with nothing to tell.
+  const inUse = cfg.enabled === 1 || cfg.withdraw_address_whitelisted_at !== null;
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE autobuy_config SET withdraw_address = '', withdraw_address_pubkey = NULL, withdraw_address_whitelisted_at = NULL WHERE id = 1`,
+    ).run();
+    db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = NULL, withdraw_address_id = NULL WHERE id = 1`).run();
+    if (inUse) {
+      pauseWithReason(db, "wallet_changed");
+      raiseAlert(db, { type: "AUTOBUY_WALLET_CHANGED", latestRunId: null, context: { old_address: cfg.withdraw_address } });
+    }
+  }).immediate();
+  console.warn("[autobuy-scheduler] the withdrawal address is another wallet's; dropped");
+  return "changed";
 }

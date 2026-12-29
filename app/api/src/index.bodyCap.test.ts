@@ -11,7 +11,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { PassThrough } from "stream";
-import type http from "http";
+import http from "http";
+import type { AddressInfo } from "net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-body-cap-test-"));
@@ -81,4 +82,30 @@ describe("an exempt route's body is capped at 1 MiB before dispatch", () => {
     expect(r.status).toBe(200);
     expect(contactCount()).toBe(1);
   });
+});
+
+// Catches: the refusal lost with the connection. The fake request above cannot
+// see that: its reply does not travel over the socket the body came in on.
+it("over a real connection, a sender far past the cap still reads the 413", async () => {
+  const server = http.createServer(handleRequest);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const got = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1", port: (server.address() as AddressInfo).port,
+        method: "POST", path: "/api/contacts", headers: { "content-type": "application/json" },
+      }, (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      });
+      req.on("error", reject);
+      req.end(Buffer.alloc(8 * CAP, " "));
+    });
+    expect(got).toEqual({ status: 413, body: JSON.stringify({ error: "body_too_large" }) });
+    expect(contactCount()).toBe(0);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

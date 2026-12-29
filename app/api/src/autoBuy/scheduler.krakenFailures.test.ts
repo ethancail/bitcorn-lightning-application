@@ -37,6 +37,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,
@@ -44,7 +45,7 @@ vi.mock("./coinbaseClient", () => ({
   pollWithdraw: stubs.pollWithdraw,
 }));
 vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==" }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })), getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
@@ -274,7 +275,7 @@ describe("unknown outcomes", () => {
     expect(count("POST /0/private/AddOrder")).toBe(3);
     await tickAt(T0 + 3 * 900);
     expect(count("POST /0/private/AddOrder")).toBe(3);
-    expect(runs().map((r) => r.status)).toEqual(["buy_outcome_unknown"]); // one held buy, every retry under its id
+    expect(runs()).toMatchObject([{ status: "failed_buy", error_code: "not_placed_while_paused" }]); // one row, every retry under its id
   });
 
   it("F5 an unknown withdrawal (create 502, not listed) ends failed_withdraw/withdraw_outcome_unknown with SWEEP_FAILED, and is NEVER re-sent", async () => {
@@ -303,6 +304,68 @@ describe("unknown outcomes", () => {
     delete overrides[`GET /funding/v1/fees/${METHOD_ID}`];
     await tickAt(T0 + 900);
     expect(sweeps()).toMatchObject([{ status: "placed" }]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Kraken's answer when the money is still on hold, seen live on 2026-12-03 (E10 step 4).
+// Catches: bitcoin given up that only had to wait, and bitcoin sent twice after waiting.
+describe("the money is still on hold at Kraken (Ethan, 2026-12-28; it narrows G6)", () => {
+  const CREATE = "POST /funding/v1/withdrawals";
+  const WEEK = 7 * 86400;
+  const refusal = (name: string) => () => json({ type: `tag:kraken.com,2025:${name}`, title: name, status: 400 }, 400);
+  const notices = () => alerts().filter((a) => a.type === "AUTOBUY_WITHDRAWAL_ON_HOLD");
+  beforeEach(() => {
+    sweepDayOnly();
+    seedAssigned(0.001);
+    overrides[CREATE] = refusal("InsufficientFunds");
+  });
+
+  it("H1 the buys wait: asked once that day, no failure; the next withdrawal day it is sent, once, and the notice ends", async () => {
+    for (const t of [T0, T0 + 900, T0 + 86400]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(runs()).toMatchObject([{ status: "sweep_assigned" }]);
+    expect(config()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 0 });
+    expect(notices()).toMatchObject([{ status: "active", severity: "warning", context: { btc_amount: 0.001 } }]);
+    expect(active("AUTOBUY_SWEEP_FAILED")).toEqual([]);
+
+    delete overrides[CREATE];
+    for (const t of [T0 + WEEK, T0 + WEEK + 900, T0 + 2 * WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(2); // the refused one, and the one Kraken took
+    expect(runs()).toMatchObject([{ status: "withdraw_placed" }]);
+    expect(notices()).toMatchObject([{ status: "resolved" }]);
+  });
+
+  it("H2 still on hold a week later: it waits on, and a dismissed notice stays away", async () => {
+    await tickAt(T0);
+    db.prepare("UPDATE autobuy_alerts SET status = 'dismissed'").run();
+    await tickAt(T0 + WEEK);
+    expect(runs()).toMatchObject([{ status: "sweep_assigned" }]);
+    expect(notices()).toMatchObject([{ status: "dismissed" }]);
+  });
+
+  it("H3 Kraken's list has the withdrawal all the same: it went out, and is never sent again", async () => {
+    overrides["GET /funding/v1/withdrawals"] = () => json({ withdrawals: [{
+      withdrawal_id: WD_ID, status: "pending", address_id: ADDRESS_ID, create_time: new Date(T0 * 1000).toISOString(),
+      amount: { asset: {}, amount: "0.000985" }, fee: { asset: {}, amount: "0.000015" },
+    }] });
+    for (const t of [T0, T0 + WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(sweeps()).toMatchObject([{ status: "placed", coinbase_tx_id: WD_ID }]);
+    expect(notices()).toEqual([]);
+  });
+
+  it.each([
+    ["the list can't be read, so it isn't proved that nothing went out", () => { overrides["GET /funding/v1/withdrawals"] = () => json({}, 503); }, "http_400"],
+    ["the account has less than was bought: moved, not on hold", () => { overrides["POST /0/private/BalanceEx"] = () => ok0({ XXBT: { balance: "0.0005", hold_trade: "0" } }); }, "not_enough_bitcoin"],
+    ["any other refusal", () => { overrides[CREATE] = refusal("InvalidAmount"); }, "http_400"],
+  ])("H4 %s: given up and told, as before, and never sent again", async (_n, set, error_code) => {
+    set();
+    for (const t of [T0, T0 + WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(runs()).toMatchObject([{ status: "failed_withdraw" }]);
+    expect(active("AUTOBUY_SWEEP_FAILED")).toMatchObject([{ context: { error_code } }]);
+    expect(notices()).toEqual([]);
   });
 });
 
@@ -391,7 +454,7 @@ describe("S5 — the Kraken path alerts where Coinbase's is silent", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe("S5 — Coinbase's silent paths stay silent (pinned)", () => {
+describe("S5 — Coinbase's quiet paths: a passing fault raises nothing, a refused key does (Ethan, 2026-12-28)", () => {
   beforeEach(() => {
     db.prepare(`UPDATE autobuy_config SET provider = 'coinbase', next_run_at = ? WHERE id = 1`).run(T0 + 365 * 86400);
     db.prepare(`INSERT INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at) VALUES (1, 'k', x'00', x'00', 1)`).run();
@@ -400,10 +463,9 @@ describe("S5 — Coinbase's silent paths stay silent (pinned)", () => {
   it("F9a a Coinbase order-poll failure raises nothing", async () => {
     db.prepare(`INSERT INTO autobuy_runs (scheduled_for, status, coinbase_order_id, created_at, updated_at, provider) VALUES (?, 'buy_placed', 'cb-1', ?, ?, 'coinbase')`).run(T0, T0, T0);
     stubs.pollOrder.mockImplementation(async () => ({ ok: false, status: 503, error: "unavailable" }));
-    // The other Coinbase calls record and refuse instead of throwing (P6, P7's
-    // tightening, as S4): a Kraken-only step that wrongly ran on Coinbase then
-    // fails the `not.toHaveBeenCalled()` below cleanly, not by an exception.
-    const others = [stubs.listAccounts, stubs.placeMarketBuy, stubs.placeWithdraw, stubs.pollWithdraw];
+    // The balance read for the low-funds warning fails too: also a passing fault.
+    stubs.listAccounts.mockImplementation(async () => ({ ok: false, status: 503, error: "unavailable" }));
+    const others = [stubs.placeMarketBuy, stubs.placeWithdraw, stubs.pollWithdraw];
     for (const s of others) s.mockImplementation(async () => ({ ok: false, status: 503, error: "coinbase stub: not expected to be called" }));
     await tickAt(T0);
     expect(stubs.pollOrder).toHaveBeenCalledTimes(1);
@@ -411,12 +473,13 @@ describe("S5 — Coinbase's silent paths stay silent (pinned)", () => {
     expect(alerts()).toEqual([]);
   });
 
-  it("F9b a Coinbase withdraw poll whose balance read is refused (401) raises nothing and does not pause", async () => {
+  it("F9b a Coinbase withdraw poll whose balance read is refused (401) → paused credentials_invalid + AUTH_FAILURE, worded as Coinbase's", async () => {
     db.prepare(`INSERT INTO autobuy_sweeps (swept_at, btc_amount, coinbase_tx_id, status, provider) VALUES (?, 0.001, 'cb-tx', 'placed', 'coinbase')`).run(T0 - 3600);
     stubs.listAccounts.mockImplementation(async () => ({ ok: false, status: 401, error: "unauthorized" }));
     await tickAt(T0);
     expect(stubs.listAccounts).toHaveBeenCalledTimes(1);
-    expect(alerts()).toEqual([]);
-    expect(config()).toMatchObject({ enabled: 1, paused_reason: null });
+    expect(active("AUTOBUY_AUTH_FAILURE")).toHaveLength(1);
+    expect(active("AUTOBUY_AUTH_FAILURE")[0].context).not.toHaveProperty("provider");
+    expect(config()).toMatchObject({ enabled: 0, paused_reason: "credentials_invalid" });
   });
 });

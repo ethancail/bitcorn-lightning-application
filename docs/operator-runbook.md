@@ -2,6 +2,8 @@
 
 Operational procedures for treasury operators running BitCorn Lightning installations. Sections are appended as new operator concerns surface in releases; each section is self-contained and references its design source. Operator-facing procedures that span the application + Worker + Cloudflare surfaces live here; per-feature operator setup (e.g., Coinbase Auto-Buy wiring) continues to live in its own dedicated guide under `docs/`.
 
+**Member records lost or damaged?** Follow [RESTORE_TREASURY.md](RESTORE_TREASURY.md). Never uninstall the app.
+
 ---
 
 ## Cloudflare Tunnel — Production Operation (Stage 4 / v1.16.0+)
@@ -183,7 +185,7 @@ Watch for `[SUBSCRIPTION_KEYPAIR_SYNC] in sync` in the treasury logs (this is th
 This is the critical end-to-end test that earlier verification gates can't catch — see the "Verification-discovers-bugs" two-gate policy in `BITCORN_CONTEXT.md` §4. Confirm a real member node on a different tailnet can reach the treasury:
 
 - Have a test member node on a different Tailscale network than the treasury (or any non-treasury network position — a cloud VM works too).
-- Confirm the member's Subscription panel renders the actual current tier (not "couldn't reach the treasury" — see Troubleshooting → "Members on different tailnets can't reach the treasury" if it does).
+- Confirm the member's Membership panel renders the actual current tier (not "couldn't reach the treasury" — see Troubleshooting → "Members on different tailnets can't reach the treasury" if it does).
 - Tail the member's logs and confirm `workerFetch` calls succeed with 200 responses, and `tokenRefresh` completes successfully.
 
 If this works, Phase 4 is live. The remaining cleanup (stopping any Phase 1 ephemeral tunnel you had running) is covered in the Migration section.
@@ -422,18 +424,78 @@ curl -sS -X POST http://localhost:3101/lnd/sync \
 
 curl -sS -X POST http://localhost:3101/api/admin/subscription/acknowledge-first-run \
   -H 'Content-Type: application/json'
-
-curl -sS -X POST http://localhost:3101/api/treasury/rebalance/loop-out/auto \
-  -H 'Content-Type: application/json'
 ```
 
 Two `curl` habits now fail: `curl -X POST <url>` alone sends no Content-Type, and `curl -d '…' <url>` alone sends `application/x-www-form-urlencoded`. Add the header to both.
 
-**Cross-site browser writes are refused** with **403 `{"error":"cross_site_refused"}`**: a write whose `Origin` header names anything other than a private address, `localhost` or a `.local` name. `curl` and server-to-server calls send no `Origin` and are unaffected; so is the dashboard, which is served from a private address. If the dashboard's writes start failing with 403 after you reach it through a new hostname (for example a Tailscale MagicDNS `*.ts.net` name), that hostname is not private — use the node's IP or `umbrel.local` instead. Writes from such a hostname already failed the CORS preflight before this change.
+**Cross-site browser writes are refused** with **403 `{"error":"cross_site_refused"}`**: a write whose `Origin` header names another address than the one the node was called at, or one that is not a private address, `localhost` or a `.local` name. `curl` and server-to-server calls send no `Origin` and are unaffected; so is the dashboard, which calls the node at the address it was opened at. If the dashboard's writes start failing with 403 after you reach it through a new hostname (for example a Tailscale MagicDNS `*.ts.net` name), that hostname is not private — use the node's IP or `umbrel.local` instead. Writes from such a hostname already failed the CORS preflight before this change.
 
 **By such a hostname, reads are refused too**, in every release after v1.18.50: anything but the three member paths, asked for by a name that is not an IP address, `localhost` or `.local`, gets **421 `{"error":"host_not_served"}`**. That includes `curl` from a script. Use the node's IP or `umbrel.local`.
 
-Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for private origins.
+Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for the node's own page.
+
+---
+
+## A new member can't get in
+
+The treasury lets in a limited number of nodes an hour that it has never seen
+(`app/api/src/subscription/signUpLimit.ts`). Somebody who comes when the places are used up
+reads on their Membership panel that BitCorn is taking on a lot of new members, and their node
+asks again every 10 minutes. The treasury's log says
+`a new node was told to wait: this hour's sign-ups are used up`, and its dashboard shows
+"New members had to wait" for a day.
+
+To let one person in at once, however many others are asking: add their Node ID to **Contacts**
+on the treasury. Their node gets in the next time it asks.
+
+## Counting a payment by hand
+
+**Applies from:** the first release with migration 096. **Where:** the treasury's Umbrel, in an SSH shell.
+
+The treasury alert **"Membership payment not counted"** means bitcoin arrived at a member's address, but less than the price. The member got no time for it and hasn't been told. A payment at the old price counts by itself for 48 hours after a raise, so what is left is a late one, a wrong amount, or one from before this version.
+
+**1. See what is waiting.** This changes nothing.
+
+```bash
+C="sudo docker exec bitcorn-lightning-node_api_1 node dist/cli/count-payment.js"
+$C
+```
+
+Each payment has a number, `<txid>:<vout>`, then the amount, the member and the date.
+
+**2. Look at one.** Check the name and the amount: a counted payment can't be taken back. This changes nothing either, and says how many days the amount buys at today's price.
+
+```bash
+$C <txid>:<vout>
+```
+
+**3. Decide.** Count it, with the number of days you want to give (1 to 366):
+
+```bash
+$C <txid>:<vout> --days 30
+```
+
+The days run from when the payment confirmed, or from the end of what the member has already paid for. It answers with the new date. If that date has passed too, the member is still lapsed.
+
+Or leave it uncounted, if you settled it another way:
+
+```bash
+$C <txid>:<vout> --leave
+```
+
+Either way the alert ends. A payment you left can still be counted later. Running a command twice, or while the treasury is scanning, does no harm: a payment counts once.
+
+**Then tell the member.** Nothing in the app does.
+
+## A counted payment is gone
+
+**Applies from:** the first release with migration 108.
+
+A membership payment counts at its first confirmation. Now and then the network drops the newest block or two for others, and a payment in one can drop out with it. The treasury looks for each new payment at every block until it has 6 confirmations. The alert **"A counted membership payment is gone"** means that it wasn't there at two blocks in a row. The member keeps the membership time.
+
+1. **Wait an hour.** Most such payments confirm again by themselves, and the alert ends.
+2. **Still there? Look the transaction up** on mempool.space; its number is in the alert's data (`GET /api/treasury/alerts`, `data.payments[].outpoint`, the part before the colon). "Unconfirmed" means it is waiting again. "Not found", or replaced by another, means that the bitcoin went elsewhere.
+3. **Then ask the member to pay again, or leave it.** At stake is what that one payment bought. A new payment counts by itself and adds its own days to those already given. No command takes the time back; the alert ends when it has passed.
 
 ---
 

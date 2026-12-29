@@ -147,11 +147,17 @@ describe("a member node refuses every treasury route", () => {
 
 // Catches: the membership refusal reaching the member as a server fault (500),
 // because the dispatcher matches the error's words and missed these two routes.
-describe("Loop In on a node that is not an active member", () => {
+describe("Loop In on a node that is not an active member, or is the treasury", () => {
   const LOOP_IN = ["/api/swaps/loop-in/quote", "/api/swaps/loop-in"];
 
   it("answers 403 on the quote and on execute (refuse)", async () => {
     setRole("node", "unsynced");
+    for (const url of LOOP_IN) expect(await call("POST", url), url).toBe(403);
+  });
+
+  // Catches: Top Up run on the treasury, where the member's daily limit counts nothing.
+  it("answers 403 on the treasury, on the quote and on execute (refuse)", async () => {
+    setRole("treasury");
     for (const url of LOOP_IN) expect(await call("POST", url), url).toBe(403);
   });
 

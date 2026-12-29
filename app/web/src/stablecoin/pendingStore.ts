@@ -4,7 +4,8 @@
 // for cross-session visibility. The frontend is the source of truth for
 // "is this settlement Pending?" until one of three exits resolves it:
 //   (a) the corresponding Settled event appears in /settlements (match by
-//       tx_hash) — entry deleted, list shows the now-Confirmed row;
+//       tx_hash, or by trade_ref: a payment that the member sped up in the
+//       wallet settles in another transaction) — entry deleted, list shows the now-Confirmed row;
 //   (b) eth_getTransactionReceipt returns status=0 (reverted) — entry's
 //       status moves to "failed" and the user sees Dismiss;
 //   (c) user manually dismisses.
@@ -57,6 +58,16 @@ export interface PendingEntry {
   /** Populated when status flips to "failed" — surfaced in the row's
    *  "Failed: <reason>" copy. */
   revert_reason?: string;
+  /** The account that sent it, in small letters: another one can be linked since. Missing on an entry from before this was kept. */
+  wallet?: string;
+  /** The payment's own, whichever transaction it settles in. Missing on an entry from before this was kept. */
+  trade_ref?: `0x${string}`;
+  /** From the node's list and not this browser's (useBitcornWallet.ts): it goes when the node has indexed it. */
+  onNode?: true;
+  /** Of one on the node: the member's note. */
+  note?: string | null;
+  /** Of one on the node: somebody told it that this went, and this browser doesn't know that by itself. Any device on the member's network can say that. */
+  told?: true;
 }
 
 function keyFor(memberPubkey: string): string {
@@ -130,17 +141,18 @@ export function markPendingFailed(
 }
 
 /**
- * Garbage-collect entries whose tx_hash matches any settled event already
+ * Garbage-collect entries whose tx_hash or trade_ref matches any settled event already
  * surfaced by /settlements. Called by the polling loop on each refresh —
  * the spec amendment's exit (a) condition.
  */
 export function reconcileAgainstSettled(
   memberPubkey: string,
   settledTxHashes: ReadonlySet<string>,
+  settledRefs: ReadonlySet<string> = new Set(),
 ): { removed: number } {
   const entries = getPendingEntries(memberPubkey);
   const survivors = entries.filter(
-    (e) => !settledTxHashes.has(e.tx_hash.toLowerCase()),
+    (e) => !settledTxHashes.has(e.tx_hash.toLowerCase()) && !(e.trade_ref && settledRefs.has(e.trade_ref)),
   );
   if (survivors.length === entries.length) return { removed: 0 };
   save(keyFor(memberPubkey), JSON.stringify(survivors));

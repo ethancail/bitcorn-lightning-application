@@ -7,6 +7,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 
+/** Settings, landing on the role panel. */
+export const SET_ROLE_PATH = "/settings?focus=role";
+
 export function useChannelRole() {
   const [role, setRole] = useState<"unknown" | "merchant" | "farmer">("unknown");
   const [loading, setLoading] = useState(true);

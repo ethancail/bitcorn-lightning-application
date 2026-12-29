@@ -38,8 +38,10 @@ import {
   type Contact,
   type LanePurpose,
   type MemberRevenueRow,
+  type MemberStanding,
   type PublicAliasRefreshResult,
   type SubscriptionStateKey,
+  findContact,
 } from "../api/client";
 import { Pill, stateToPill } from "../components/Pill";
 import ErrorState from "../components/ErrorState";
@@ -52,11 +54,10 @@ import { paidThroughNote } from "../components/paidThroughNote";
  *  pubkey string) — here the admin view renders the truncated pubkey
  *  itself in a secondary line, so we want to know "is there a name"
  *  separately rather than collapsing both states into one string.
- *  Case-insensitive: contacts store the pubkey as entered, so an
- *  uppercase-entered contact would silently miss on exact match. */
+ *  findContact() ignores case and, among case twins, picks the row the
+ *  API uses. */
 function findContactName(pubkey: string, contacts: Contact[]): string | undefined {
-  const needle = pubkey.toLowerCase();
-  return contacts.find((c) => c.pubkey.toLowerCase() === needle)?.name;
+  return findContact(pubkey, contacts)?.name;
 }
 
 // ACCEPTED COPY — Ethan, a direct yes, 2026-09-28 (D4 spec §5). Centralized
@@ -272,6 +273,13 @@ const STATE_SEVERITY: Record<SubscriptionStateKey, number> = {
   external_peer: 8,
   no_channel: 9,
 };
+
+/** The page's lists, in order. Only the first is counted. */
+const GROUPS: ReadonlyArray<{ standing: MemberStanding; title: string; note?: string }> = [
+  { standing: "member", title: "Members" },
+  { standing: "stopped", title: "Stopped paying", note: "Not counted as members. Their payments stay on record." },
+  { standing: "other", title: "Not members", note: "Nodes that never paid, and other connections such as ACINQ." },
+];
 
 type SortColumn =
   | "pubkey"
@@ -536,19 +544,27 @@ function AdminMembersBody({
         }}
       />
       {response.members.length === 0 ? (
-        <EmptyPanel message="No members yet. The treasury has no channel peers and no subscription enrollments." />
+        <EmptyPanel message="No members yet. The treasury has no channel peers and no membership enrollments." />
       ) : sorted.length === 0 ? (
         <EmptyPanel message="No members match the active filters." />
       ) : (
-        <MembersTable
-          rows={sorted}
-          contacts={contacts}
-          revenue={revenue}
-          aliases={aliases}
-          privateNames={privateNames}
-          sort={sort}
-          setSort={setSort}
-        />
+        GROUPS.map(({ standing, title, note }) => {
+          const rows = sorted.filter((r) => r.standing === standing);
+          return rows.length === 0 ? null : (
+            <MembersTable
+              key={standing}
+              title={title}
+              note={note}
+              rows={rows}
+              contacts={contacts}
+              revenue={revenue}
+              aliases={aliases}
+              privateNames={privateNames}
+              sort={sort}
+              setSort={setSort}
+            />
+          );
+        })
       )}
     </>
   );
@@ -816,6 +832,8 @@ function FilterDropdown<T extends string>({
 }
 
 function MembersTable({
+  title,
+  note,
   rows,
   contacts,
   revenue,
@@ -824,6 +842,8 @@ function MembersTable({
   sort,
   setSort,
 }: {
+  title: string;
+  note?: string;
   rows: AdminMembersRow[];
   contacts: Contact[] | null;
   revenue: Map<string, MemberRevenueRow>;
@@ -841,6 +861,12 @@ function MembersTable({
   };
   return (
     <section className="sub-panel">
+      <div className="sub-panel-header">
+        <div className="sub-panel-title">
+          <h2>{title} ({rows.length})</h2>
+        </div>
+        {note && <span className="sub-muted">{note}</span>}
+      </div>
       <table className="admin-members-table">
         <thead>
           <tr>

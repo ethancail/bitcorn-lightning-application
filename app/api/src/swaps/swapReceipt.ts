@@ -6,7 +6,9 @@
  * `provider_update` event (swapPoller.ts): cost_server (the swap service's
  * fee), cost_onchain (the Bitcoin network fee) and cost_offchain (Lightning
  * routing). The poller sets actual_fee_sat to their sum at completion, so the
- * receipt's total is that same sum, read from the same event.
+ * receipt's total is that same sum, read from the same event. A Top Up's
+ * cost_onchain is the fee of the node's own transaction when LND has it
+ * (swapPoller.ts, topUpNetworkFee); loopd's own figure is a little under it.
  *
  * Read-only. Null unless the swap completed AND a completed provider_update
  * carries the costs: a row from before the poller wrote them has a fee and no
@@ -43,6 +45,17 @@ export function receiptFor(
     if (!parts.every((p) => typeof p === "number" && Number.isFinite(p))) return null;
     const [swap_fee_sat, network_fee_sat, routing_fee_sat] = parts as number[];
     return { total_sat: swap_fee_sat + network_fee_sat + routing_fee_sat, swap_fee_sat, network_fee_sat, routing_fee_sat };
+  }
+  return null;
+}
+
+/** What a failed withdrawal lost of its prepay, as LND told the poller: 0 when
+ *  it was not paid. Null when that isn't known, or doesn't apply. */
+export function lostPrepayOf(events: Array<{ event_type: string; event_json: string }>): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].event_type !== "provider_update") continue;
+    const lost = JSON.parse(events[i].event_json).lost_prepay_sat;
+    return typeof lost === "number" ? lost : null;
   }
   return null;
 }

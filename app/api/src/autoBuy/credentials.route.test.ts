@@ -53,6 +53,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
   pollOrder: stubs.pollOrder,
@@ -223,6 +224,13 @@ describe("C · POST /api/autobuy/credentials", () => {
     });
   }
 
+  it("C6b a key with the markers that can't sign (cut short, or Ed25519: the client throws) -> 400 invalid_private_key_format; nothing stored", async () => {
+    stubs.listAccounts.mockRejectedValue(new Error("error:1E08010C:DECODER routines::unsupported"));
+    const res = await postCreds({ key_name: KEY_NAME, private_key: PEM });
+    expect(res).toMatchObject({ status: 400, body: { error: "invalid_private_key_format" } });
+    expect(credRow()).toBeUndefined();
+  });
+
   it("C6 a private key without the PEM markers -> 400 invalid_private_key_format; no live call", async () => {
     const res = await postCreds({ key_name: KEY_NAME, private_key: "MHcCAQEEI-no-markers" });
     expect(res).toMatchObject({ status: 400, body: { error: "invalid_private_key_format" } });
@@ -375,6 +383,15 @@ describe("C · gates", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/autobuy/enable — the counter's route reset (S6, index.ts /enable)
 // ─────────────────────────────────────────────────────────────────────────────
+describe("C · PATCH /api/autobuy/config, the address confirmed again after a refusal", () => {
+  it("C17b ends the wait and the pause for the address; Auto-Buy stays off", async () => {
+    setConfig({ enabled: 0, withdrawals_wait: 1, paused_reason: "address_not_whitelisted" });
+    expect((await call("PATCH", "/api/autobuy/config", { whitelist_confirmed: true })).status).toBe(200);
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: null });
+    expect(db.prepare("SELECT withdrawals_wait AS w FROM autobuy_config").get()).toEqual({ w: 0 });
+  });
+});
+
 describe("C · POST /api/autobuy/enable", () => {
   it("C18 no credentials -> 400 no_credentials; config unchanged", async () => {
     setConfig({ enabled: 0, paused_reason: "no_credentials", consecutive_failures: 2 });

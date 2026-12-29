@@ -18,14 +18,14 @@ import { autoPayAlertContent } from "./subscriptionBanner";
 
 const S = {
   S1: "Payments are paused. Your node can't confirm this price came from BitCorn, so it won't pay it. Nothing has been sent. If this doesn't clear, contact BitCorn.",
-  S2: "Payments are blocked. The subscription details your node received failed a security check. Nothing has been sent. Don't pay from another wallet. Contact BitCorn.",
+  S2: "Payments are blocked. The membership details your node received failed a security check. Nothing has been sent. Don't pay from another wallet. Contact BitCorn.",
   S3k: "Payments are paused. Your app needs an update before it can pay. Update BitCorn Lightning in the Umbrel App Store.",
   S3l: "Your node's Lightning service isn't responding, so payments are paused. It usually comes back within a few minutes; if it's still down in an hour, restart the Lightning app, then restart BitCorn Lightning.",
   S4: (p: string) =>
-    `Payments are paused. The subscription price, ${p}, is above the limit built into this app. Nothing has been sent. Contact BitCorn.`,
+    `Payments are paused. The membership price, ${p}, is above the limit built into this app. Nothing has been sent. Contact BitCorn.`,
   S5: "Payments are paused. The price your node received doesn't look right, so it won't pay it. Nothing has been sent. Contact BitCorn.",
   S6: (a: string, b: string) =>
-    `Your subscription payment address has changed, from ${a} to ${b}. Your node won't send to a new address until you confirm it on the node itself. Nothing has been sent. Don't pay until you've checked with BitCorn, from this node or any other wallet. Contact BitCorn and we'll help you confirm the new address.`,
+    `Your membership payment address has changed, from ${a} to ${b}. Your node won't send to a new address until you confirm it on the node itself. Nothing has been sent. Don't pay until you've checked with BitCorn, from this node or any other wallet. Contact BitCorn and we'll help you confirm the new address.`,
 };
 const PINNED = "bc1qpinnedaddress000000000000aaaa";
 const STATED = "bc1qstatedaddress000000000000bbbb";
@@ -99,7 +99,7 @@ describe("the API's refusals → S1–S6 (quote and send)", () => {
     expect(payErrorMessage("status_unverified", "x", { reason: "invalid" })).toBe(S.S2);
     expect(payErrorMessage("price_above_cap", "x", { price_sats: 70_000 })).toBe(S.S4("70,000 sats"));
     expect(payErrorMessage("price_not_integer", "x", {})).toBe(S.S5);
-    expect(payErrorMessage("insufficient_funds")).toMatch(/^Not enough on-chain balance/);
+    expect(payErrorMessage("insufficient_funds")).toMatch(/doesn't have enough/);
   });
 });
 
@@ -112,7 +112,7 @@ describe("auto-pay: the alert copy, the section's state, the opt-in", () => {
     expect(
       autoPayAlertContent("AUTOPAY_PAY_TARGET_REFUSED", { reason: "deposit_address_changed", pinned_address: PINNED, stated_address: STATED }),
     ).toEqual({
-      headline: `Your subscription payment address has changed, from ${shortAddress(PINNED)} to ${shortAddress(STATED)}.`,
+      headline: `Your membership payment address has changed, from ${shortAddress(PINNED)} to ${shortAddress(STATED)}.`,
       body: "Your node won't send to a new address until you confirm it on the node itself. Nothing has been sent. Don't pay until you've checked with BitCorn, from this node or any other wallet. Contact BitCorn and we'll help you confirm the new address.",
     });
   });

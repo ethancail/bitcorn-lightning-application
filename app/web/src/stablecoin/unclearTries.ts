@@ -77,6 +77,9 @@ export interface UnclearTry {
   /** This page's other transactions from that wallet since then: approvals, and other
    *  payments. They count too, and aren't this payment. */
   own?: Hex[];
+  /** The wallet can only have sent it itself: it was asked for as a plain transaction, of a wallet that can't take its fee in USDC.
+   *  Missing for anything else, and on an entry from before this was kept: then the count proves nothing (sentNothing). */
+  alone?: true;
   /** The notes under which the member said that it is another payment than this. */
   others?: string[];
   asked_at: number;
@@ -140,14 +143,16 @@ export function triesOf(memberPubkey: string, p: Payment): UnclearTry[] {
 
 /** This payment's reference: the one it was tried with when that try may have gone, else a new
  *  one. Never one of a try with another note: that may be another invoice, and what is known of
- *  the one would then be taken for the other. */
-export function refFor(memberPubkey: string, p: Payment): Hex {
+ *  the one would then be taken for the other. `words`: what a new one is made from. None where
+ *  the BitCorn wallet is on, since the words then stay on the node (tradeRef.ts). */
+export function refFor(memberPubkey: string, p: Payment, words = p.note): Hex {
   const same = triesOf(memberPubkey, p).find((t) => t.note === p.note.trim());
-  return same ? same.ref : newTradeRef(p.note);
+  return same ? same.ref : newTradeRef(words);
 }
 
 /** Just before the wallet is asked for the payment itself. Returns the try's id.
- *  `approval`: this payment's own, which a count read just after it may lack. */
+ *  `approval`: this payment's own, which a count read just after it may lack.
+ *  `alone`: see UnclearTry. */
 export function tryAsked(
   memberPubkey: string,
   ref: Hex,
@@ -155,6 +160,7 @@ export function tryAsked(
   wallet: string,
   count?: number,
   approval?: Hex,
+  alone = false,
 ): string {
   const id = newTradeRef();
   const recipient = p.recipient.toLowerCase();
@@ -174,6 +180,7 @@ export function tryAsked(
       from: wallet.toLowerCase(),
       count,
       own: approval && [approval],
+      ...(alone ? { alone } : {}),
       // Another payment than those, so those are another than this.
       others: tries
         .filter((t) => t.recipient === recipient && t.units === units && t.others?.includes(note))
@@ -435,6 +442,13 @@ async function lookOf(reads: EarlierReads): Promise<{ look: number; block: numbe
  * smart account counts too. So no code, and the same count, is proof. With code,
  * somebody else can send for it; with a higher count, it did something, maybe this.
  *
+ * All of that holds only for a payment the wallet sends itself (`alone`). MetaMask has a relayer of its own, and gives it any
+ * payment whose network fee it takes in USDC or pays itself, also from an account with ETH, and often one that it upgrades on
+ * the way (its delegation-7702-publish.ts; seen on Base Sepolia, 2026-12-28). The relayer sends that from its own account and
+ * can still have it when MetaMask has reported an error. The page isn't told which way a payment went. So nothing asked of
+ * MetaMask, or of any wallet that can take its fee in USDC, is ever cleared by the count, and nor is one request for both
+ * steps of any wallet: the member is asked.
+ *
  * Unless this page did it: a wallet numbers its transactions in order and uses each
  * number once, so when the page's own have every number since, there is none left for
  * this payment. Null: one of those can't be read.
@@ -444,7 +458,7 @@ async function sentNothing(
   payer: { count: number; hasCode: boolean },
   reads: EarlierReads,
 ): Promise<boolean | null> {
-  if (payer.hasCode || t.count === undefined || payer.count < t.count) return false;
+  if (!t.alone || payer.hasCode || t.count === undefined || payer.count < t.count) return false;
   const own = t.own ?? [];
   const since = payer.count - t.count;
   if (since === 0) return true;
@@ -539,5 +553,5 @@ export function aboutThisTry(message: string): string {
     .replace(/\bnothing was sent\b/g, "this try sent nothing")
     // Said after an approval too, and that was sent.
     .replace(/\bit was not sent\b/g, "this try sent no USDC")
-    .replace(/^The settlement didn't go through\b/, "This try failed");
+    .replace(/^The payment didn't go through\b/, "This try failed");
 }

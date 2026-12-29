@@ -130,7 +130,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  db.exec("DELETE FROM contacts; DELETE FROM lnd_channels;");
+  db.exec("DELETE FROM contacts; DELETE FROM lnd_channels; DELETE FROM member_private_name; DELETE FROM peer_public_alias;");
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -459,5 +459,38 @@ describe("DW-17: a parameter that fails to URL-decode gets 404, and the API keep
 
     expect((await del(LOWER)).status).toBe(200);
     expect(rows()).toEqual([]);
+  });
+});
+
+// Catches the wrong name on a member where only one fits: the operator's label
+// comes first, then the name the member set, then their public one (Ethan, 2026-12-28).
+describe("GET /api/contacts?named=1 — one name per peer", () => {
+  const key = (byte: string) => "02" + byte.repeat(32);
+  const memberSet = (pubkey: string, name: string) =>
+    db.prepare("INSERT INTO member_private_name (pubkey, name, signed_at, received_at) VALUES (?, ?, 1, 1)").run(pubkey, name);
+  const publicName = (pubkey: string, alias: string) =>
+    db.prepare(
+      "INSERT INTO peer_public_alias (pubkey, outcome, alias, outcome_at, last_attempt_at, last_attempt_ok) VALUES (?, 'alias', ?, 1, 1, 1)",
+    ).run(pubkey, alias);
+
+  it("label, then member-set, then public; an imported name nobody touched is only a public one", async () => {
+    const [labelled, setByMember, publicOnly, imported, renamed] = ["a1", "a2", "a3", "a4", "a5"].map(key);
+    seedContact(labelled.toUpperCase(), "manual", "Label", "farmer");
+    for (const p of [labelled, setByMember, imported, renamed]) memberSet(p, "Set by member");
+    for (const p of [labelled, setByMember, publicOnly]) publicName(p, "Public");
+    seedContact(imported, "auto", "Public once", "merchant");
+    const id = seedContact(renamed, "auto", "Renamed by operator", null);
+    db.prepare("UPDATE contacts SET updated_at = 5 WHERE id = ?").run(id);
+
+    const named = (await call("GET", "/api/contacts?named=1")).body as Array<{ id: number; pubkey: string; name: string; tags: string[] }>;
+    const nameOf = (p: string) => named.filter((c) => c.pubkey.toLowerCase() === p).map((c) => c.name);
+    expect([labelled, setByMember, publicOnly, imported, renamed].map(nameOf)).toEqual([
+      ["Label"], ["Set by member"], ["Public"], ["Set by member"], ["Renamed by operator"],
+    ]);
+    expect(named.find((c) => c.pubkey === imported)!.tags).toEqual(["merchant"]);
+
+    // The address book itself: its own rows and names, nobody added.
+    const book = (await call("GET", "/api/contacts")).body as Array<{ name: string }>;
+    expect(book.map((c) => c.name)).toEqual(["Label", "Public once", "Renamed by operator"]);
   });
 });

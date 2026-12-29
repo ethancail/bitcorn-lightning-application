@@ -19,6 +19,7 @@ import os from "os";
 import path from "path";
 import type Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeToken } from "./__fixtures__/token";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-name-carrier-test-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -78,10 +79,8 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-const TOKEN = () => {
-  const now = Math.floor(Date.now() / 1000);
-  return { jwt: "h.p.s", scope: "full", issued_at_sec: now, expires_at_sec: now + 86400 };
-};
+const GOOD = await makeToken({ sub: MEMBER, scope: "full" });
+const TOKEN = () => ({ ...GOOD });
 
 function asNode(pubkey: string, role: "member" | "treasury"): void {
   lnd.localPubkey = pubkey;
@@ -129,7 +128,7 @@ describe("P1 ⚠ PERMITTING CONTROL (member half) — no stored name", () => {
     const body = onlyRequest();
     expect(Object.keys(body)).toEqual(["challenge", "signature"]);
     expect(body.challenge).toMatch(new RegExp(`^bitcorn:token-request:${MEMBER}:\\d+$`));
-    expect(storedJwt()).toBe("h.p.s");
+    expect(storedJwt()).toBe(GOOD.jwt);
     expect(statusRow()).toBeUndefined();
   });
 });
@@ -153,7 +152,7 @@ describe("§4 — a stored name travels under a second signature", () => {
     const r = await refreshLocalToken();
     expect(r.ok).toBe(true);
     expect(Object.keys(onlyRequest())).toEqual(["challenge", "signature"]);
-    expect(storedJwt()).toBe("h.p.s");
+    expect(storedJwt()).toBe(GOOD.jwt);
     expect(statusRow()).toBeUndefined();
   });
 });
