@@ -27,6 +27,7 @@ vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: price.get }));
 vi.mock("./credentials", () => ({ decrypt: () => h.pem }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(), getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => [] }));
 
+import { ENV } from "../config/env";
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
 
@@ -154,6 +155,20 @@ describe("a buy whose answer didn't arrive", () => {
     await tickAt(T0 + TICK);
     expect(book.map((o) => o.client_order_id)).toEqual([clientOrderIdFor("scheduled", SLOT)]);
     expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+  });
+
+  it("placed again under a 7 day limit that has room for it once: the held buy isn't counted against itself", async () => {
+    const cap = ENV.autoBuyMax7dUsd;
+    ENV.autoBuyMax7dUsd = 150;
+    try {
+      next = { taken: false, answer: "lost" };
+      await tickAt(T0);
+      next = { taken: true, answer: "normal" };
+      await tickAt(T0 + TICK);
+      expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+    } finally {
+      ENV.autoBuyMax7dUsd = cap;
+    }
   });
 
   it("the lookup fails too: nothing is bought until it works", async () => {

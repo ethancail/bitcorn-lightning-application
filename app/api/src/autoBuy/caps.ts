@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { ENV } from "../config/env";
+import { orderedUsdOf } from "./partialBuy";
 
 export type CapResult = { ok: true } | { ok: false; reason: string };
 
@@ -68,34 +69,38 @@ export function checkSingleBuyCap(intendedUsd: number): CapResult {
 }
 
 /**
- * Is the rolling 7-day + 30-day filled spend under the cap if we add this
- * intended amount? Sums filled_usd from rows in states that represent actual
- * spend (buy_filled and later; skipped_* and failed_* don't count per spec §5.2).
+ * What the last `days` days count toward a rolling cap, on both exchanges together:
+ *   · a filled buy: what it cost (filled_usd), from when it filled;
+ *   · a buy that is placed or held (sent, and not known to be filled or refused yet):
+ *     what was ordered, from when that was written down. Without it a second buy could
+ *     pass a cap while the first is on its way (Ethan's ruling 5, 2026-12-14).
+ * skipped_*, failed_* and buy_not_known count nothing. `exceptRunId` leaves out the
+ * held buy that is itself being checked.
  */
-export function checkRollingCaps(db: Database.Database, intendedUsd: number): CapResult {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const countedStates = ["buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed", "withdraw_confirmed"];
-  const placeholders = countedStates.map(() => "?").join(",");
-
-  const cap7 = safeCap(ENV.autoBuyMax7dUsd);
-  const row7 = db.prepare(
+function spentSince(db: Database.Database, days: number, exceptRunId = -1): number {
+  const since = Math.floor(Date.now() / 1000) - days * 86400;
+  const filled = db.prepare(
     `SELECT COALESCE(SUM(filled_usd), 0) AS total
      FROM autobuy_runs
-     WHERE status IN (${placeholders}) AND filled_at >= ?`,
-  ).get(...countedStates, nowSec - 7 * 86400) as { total: number };
-  if (row7.total + intendedUsd > cap7) {
-    return { ok: false, reason: `7d_cap:${(row7.total + intendedUsd).toFixed(2)}>${cap7}` };
-  }
+     WHERE status IN ('buy_filled', 'awaiting_withdraw_hold', 'sweep_assigned', 'withdraw_placed', 'withdraw_confirmed')
+       AND filled_at >= ?`,
+  ).get(since) as { total: number };
+  const open = db.prepare(
+    `SELECT error_code, intended_buy_usd FROM autobuy_runs
+     WHERE status IN ('buy_placed', 'buy_outcome_unknown') AND updated_at >= ? AND id <> ?`,
+  ).all(since, exceptRunId) as Array<{ error_code: string | null; intended_buy_usd: number }>;
+  return open.reduce((sum, row) => sum + orderedUsdOf(row), filled.total);
+}
+
+/** Do both rolling caps have room for this amount? */
+export function checkRollingCaps(db: Database.Database, intendedUsd: number, exceptRunId?: number): CapResult {
+  const cap7 = safeCap(ENV.autoBuyMax7dUsd);
+  const total7 = spentSince(db, 7, exceptRunId) + intendedUsd;
+  if (total7 > cap7) return { ok: false, reason: `7d_cap:${total7.toFixed(2)}>${cap7}` };
 
   const cap30 = safeCap(ENV.autoBuyMax30dUsd);
-  const row30 = db.prepare(
-    `SELECT COALESCE(SUM(filled_usd), 0) AS total
-     FROM autobuy_runs
-     WHERE status IN (${placeholders}) AND filled_at >= ?`,
-  ).get(...countedStates, nowSec - 30 * 86400) as { total: number };
-  if (row30.total + intendedUsd > cap30) {
-    return { ok: false, reason: `30d_cap:${(row30.total + intendedUsd).toFixed(2)}>${cap30}` };
-  }
+  const total30 = spentSince(db, 30, exceptRunId) + intendedUsd;
+  if (total30 > cap30) return { ok: false, reason: `30d_cap:${total30.toFixed(2)}>${cap30}` };
 
   return { ok: true };
 }
@@ -112,29 +117,16 @@ export type WindowHeadroom = { cap: number; spent: number; headroom: number };
  * (decisions/2026-09-14-partial-catchup-with-remainder-retained.md, D5). That
  * question cannot be asked of a boolean.
  *
- * Sums the same counted states over the same windows as checkRollingCaps, so
- * the two cannot disagree about what has been spent.
+ * Counts as checkRollingCaps does (spentSince), so the two cannot disagree about
+ * what has been spent.
  *
  * `cap` and `headroom` are always finite: a rejected cap is 0, with no room.
  */
 export function rollingHeadroom(db: Database.Database): { d7: WindowHeadroom; d30: WindowHeadroom } {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const countedStates = ["buy_filled", "awaiting_withdraw_hold", "sweep_assigned", "withdraw_placed", "withdraw_confirmed"];
-  const placeholders = countedStates.map(() => "?").join(",");
-
-  const spentIn = (windowDays: number): number => {
-    const row = db.prepare(
-      `SELECT COALESCE(SUM(filled_usd), 0) AS total
-       FROM autobuy_runs
-       WHERE status IN (${placeholders}) AND filled_at >= ?`,
-    ).get(...countedStates, nowSec - windowDays * 86400) as { total: number };
-    return row.total;
-  };
-
   const cap7 = safeCap(ENV.autoBuyMax7dUsd);
-  const spent7 = spentIn(7);
+  const spent7 = spentSince(db, 7);
   const cap30 = safeCap(ENV.autoBuyMax30dUsd);
-  const spent30 = spentIn(30);
+  const spent30 = spentSince(db, 30);
 
   return {
     d7: { cap: cap7, spent: spent7, headroom: Math.max(0, cap7 - spent7) },

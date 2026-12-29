@@ -17,7 +17,7 @@ import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf, type Entitlement } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
-import { decideFundedBuy, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
+import { decideFundedBuy, neededWithFeeRoom, orderableUsd, orderedUsdOf, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
 const TICK_INTERVAL_MS = 15 * 60 * 1000;
@@ -723,8 +723,8 @@ function insertFailedBuyRow(
  *
  * It is in flight: the provider switch refuses while one exists (the drain
  * guard), Execute Now refuses (prepareExecuteNow), and the buy step buys
- * nothing new until each is resolved (reconcileHeldBuys). It is NOT counted by
- * the rolling caps (decision 5 leaves that to its own slice).
+ * nothing new until each is resolved (reconcileHeldBuys). The rolling caps count
+ * it, for what was ordered (caps.ts spentSince).
  */
 export const STATUS_OUTCOME_UNKNOWN = "buy_outcome_unknown";
 
@@ -785,12 +785,6 @@ export function hasHeldBuy(db: Database.Database): boolean {
 function heldCatchUpSlot(db: Database.Database, runId: number): number | null {
   const row = db.prepare(`SELECT MIN(scheduled_for) AS slot FROM autobuy_runs WHERE claimed_by_run_id = ?`).get(runId) as { slot: number | null };
   return row.slot;
-}
-
-/** The amount the held order was placed for: a partial's ordered amount, else base × tier. */
-function heldOrderedUsd(row: Pick<HeldRow, "error_code" | "intended_buy_usd">): number {
-  const m = /^partial_funds:ordered=([0-9.]+)$/.exec(row.error_code ?? "");
-  return m ? Number(m[1]) : row.intended_buy_usd;
 }
 
 /**
@@ -893,14 +887,14 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   const multiplier = row.multiplier ?? 0;
   // The single-buy cap does not bind a confirmed catch-up (D4), as on its own path.
   const capCheck = catchUp ? { ok: true as const } : caps.checkSingleBuyCap(row.intended_buy_usd);
-  const cap = capCheck.ok ? caps.checkRollingCaps(db, row.intended_buy_usd) : capCheck;
+  const cap = capCheck.ok ? caps.checkRollingCaps(db, row.intended_buy_usd, row.id) : capCheck;
   if (!cap.ok) {
     settleHeld(db, row, catchUp, "skipped_cap_hit", cap.reason);
     raiseCapHitAlert(db, row.id, capCheck.ok ? "rolling" : "single", cap.reason, row.intended_buy_usd, multiplier);
     return true;
   }
 
-  const orderedUsd = heldOrderedUsd(row);
+  const orderedUsd = orderedUsdOf(row);
   const currency = (row.currency_used ?? "USD") as "USD" | "USDC";
   const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId);
   if (placed.ok) {
@@ -951,7 +945,7 @@ function closeNotKnown(db: Database.Database, row: HeldRow, catchUp: boolean): v
   raiseAlert(db, {
     type: "AUTOBUY_BUY_NOT_KNOWN",
     latestRunId: row.id,
-    context: { ordered_usd: heldOrderedUsd(row), sent_at: row.created_at },
+    context: { ordered_usd: orderedUsdOf(row), sent_at: row.created_at },
   });
 }
 
@@ -973,7 +967,7 @@ function recordHeldAsPlaced(db: Database.Database, row: HeldRow, orderId: string
   db.prepare(`UPDATE autobuy_runs SET status = 'buy_placed', coinbase_order_id = ?, updated_at = ? WHERE id = ?`).run(orderId, now, row.id);
   caps.resetFailureCounter(db); // decision 4: a reconciled buy ends the unknown episode
   clearAlerts(db, "buy");
-  const orderedUsd = heldOrderedUsd(row);
+  const orderedUsd = orderedUsdOf(row);
   if (orderedUsd < row.intended_buy_usd) {
     // The ORIGINAL decision was a partial: the member is told now (the unknown
     // outcome raised nothing). The balance it was weighed against is not kept.
@@ -1702,7 +1696,7 @@ async function stepCheckAccount(db: Database.Database): Promise<void> {
       raiseAlert(db, {
         type: "AUTOBUY_BUY_NOT_KNOWN",
         latestRunId: row.id,
-        context: { ordered_usd: heldOrderedUsd(row), sent_at: row.created_at },
+        context: { ordered_usd: orderedUsdOf(row), sent_at: row.created_at },
       });
     }
     if (filled.length > 0) {

@@ -50,6 +50,12 @@ export function shortUsd(intendedUsd: number, orderedUsd: number): number {
   return Math.round((intendedUsd - orderedUsd) * 100) / 100;
 }
 
+/** What a run's order was placed for: a partial's own amount (scheduler.ts partialReasonCode), else base × tier. */
+export function orderedUsdOf(row: { error_code: string | null; intended_buy_usd: number }): number {
+  const m = /^partial_funds:ordered=([0-9.]+)$/.exec(row.error_code ?? "");
+  return m ? Number(m[1]) : row.intended_buy_usd;
+}
+
 /** The currencies a preference allows, preferred first. */
 function allowedCurrencies(preference: CurrencyPreference): Currency[] {
   switch (preference) {
