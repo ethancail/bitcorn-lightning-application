@@ -173,7 +173,7 @@ async function createWithWords(w: Page): Promise<void> {
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
   await w.click("#words-done");
-  for (const id of ["word-a", "word-b"]) await w.fill(`#${id}`, words[Number(/(\d+)/.exec(await w.locator(`label[for=${id}]`).innerText())![1]) - 1]);
+  await w.fill("#recovery-words", words.join(" "));
   await w.click("#check");
   await w.click("#make-passkey");
 }
@@ -503,6 +503,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await p.locator(".wline summary", { hasText: "Your wallet" }).click(SOON);
   await picture(p, "desktop-8-manage");
   const opened = await popup(p, () => button(p, "Open my wallet").click(), keys);
+  await opened.w.click("#find");
   await trip(p, "opened");
   show("opened: the wallet says this device has the linked one", (await text(p)).includes("opens on this device"));
   await opened.w.close();
@@ -585,6 +586,7 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await back.w.close();
   await dismiss(p);
   const after3 = await popup(p, async () => { await p.locator(".wline summary", { hasText: "Your wallet" }).click(); await button(p, "Open my wallet").click(); }, keys);
+  await after3.w.click("#find");
   await trip(p, "opened");
   show("and it isn't told a second time", !/came over|brought/i.test(await after3.w.locator("main").innerText()));
   await after3.w.close();

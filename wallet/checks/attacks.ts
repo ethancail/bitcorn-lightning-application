@@ -197,7 +197,7 @@ async function world() {
     await p.click("#backup-words");
     const words = await p.locator("#words li").allInnerTexts();
     await p.click("#words-done");
-    for (const id of ["word-a", "word-b"]) await p.fill(`#${id}`, words[Number(/(\d+)/.exec(await p.locator(`label[for=${id}]`).innerText())![1]) - 1]);
+    await p.fill("#recovery-words", words.join(" "));
     await p.click("#check");
     await p.click("#make-passkey");
     await p.waitForURL(`${NODE}/stablecoin`);

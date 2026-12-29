@@ -78,10 +78,7 @@ async function createWithWords(w: Page): Promise<string> {
   const words = await w.locator("#words li").allInnerTexts();
   await shot(w, "03-words");
   await w.click("#words-done");
-  for (const id of ["word-a", "word-b"]) {
-    const n = Number(/(\d+)/.exec(await w.locator(`label[for=${id}]`).innerText())![1]);
-    await w.fill(`#${id}`, words[n - 1]);
-  }
+  await w.fill("#recovery-words", words.join(" "));
   await shot(w, "04-check-words");
   await w.click("#check");
   await shot(w, "05-passkey");
@@ -214,6 +211,51 @@ try {
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
     show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
     await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
+
+    {
+      // The node says "opens on this device" to a wallet that opened, and to nothing less.
+      const { credentials: now } = await third.cdp.send("WebAuthn.getCredentials", { authenticatorId: third.id });
+      const answers = async () => (await page.locator("#log").innerText()).split("\n").filter((x) => x.startsWith("WALLET")).length;
+      const before = await answers();
+      const gone = await reopen(page, "#open", []);
+      await gone.w.click("#find", { timeout: 20_000 });
+      await gone.w.locator(".problem:not(:empty)").waitFor({ timeout: 70_000 });
+      show("its passkey is gone from this device: the node isn't told that the wallet opens here, and the way back in is on that screen", (await answers()) === before && await gone.w.locator("#recover").isVisible());
+      await Promise.all([gone.w.waitForEvent("close"), gone.w.click("#cancel")]);
+
+      // The 12 words, checked on the wallet's own page. And a second wallet doesn't put the first one out of sight.
+      const again = await reopen(page, "#link", now);
+      await again.w.click("#other");
+      await createWithWords(again.w);
+      await title(again.w, "Last step");
+      const { credentials: both } = await again.cdp.send("WebAuthn.getCredentials", { authenticatorId: again.id });
+      await again.w.close();
+      const alone = await context.newPage();
+      watch(alone);
+      const s = await simulator(alone);
+      for (const credential of both.filter((c) => now.some((x) => x.credentialId === c.credentialId))) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
+      await alone.goto(WALLET);
+      const ofHere = async () => (await alone.locator(".address").first().getAttribute("aria-label")) as Address;
+      await alone.locator("#other").waitFor();
+      const newest = await ofHere();
+      await alone.click("#check-words");
+      await alone.fill("#recovery-words", words);
+      await alone.click("#words-check");
+      await title(alone, "These aren't this wallet's words");
+      const named = await ofHere();
+      await alone.click("#close");
+      await alone.click("#other");
+      await alone.click("#find");
+      if (await alone.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await alone.click("#it-was-me");
+      await alone.locator("#check-words").waitFor();
+      const first = await ofHere();
+      await alone.click("#check-words");
+      await alone.fill("#recovery-words", words);
+      await alone.click("#words-check");
+      await title(alone, "Your 12 words are right");
+      show("two wallets in one browser: the first one can be opened from the newer one's page; and its 12 words are right for it, and wrong for the other", newest !== me && first === me && named === me, `${newest}, then ${first}`);
+      await alone.close();
+    }
 
     // A page on a public address
     const stranger = await context.newPage();

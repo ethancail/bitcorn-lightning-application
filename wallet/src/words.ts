@@ -21,13 +21,18 @@ export const T = {
   leavingTitle: "Going back to your BitCorn page", leaving: "If it doesn't open, your node may be off.",
   waitingTitle: "Waiting for your node", waiting: "Your BitCorn page should show up here in a moment.", openHere: "Open my wallet here instead",
   createTitle: "Create your BitCorn wallet",
-  create: `You'll open it with ${UNLOCK}. Only you can: BitCorn can't open it or move your money.`,
+  create: `You'll open it with ${UNLOCK}. BitCorn can't open it or move your money.`,
   haveOne: "I already have one", lostPhone: "I lost my phone",
   /** Wherever the word is on a screen, this is too. */
   passkeyIs: "A passkey is how one device opens your wallet: your face, a fingerprint or its PIN.",
   almostTitle: "Almost done", almost: "Your wallet is ready. Your node is about to ask you to link it.",
   openTitle: "Open your BitCorn wallet", openText: `Unlock it with ${UNLOCK}.`, openButton: "Open my wallet",
   useTitle: "Use this wallet?", useText: "Your node's page will see this wallet's address. This moves no money.", useButton: "Use this wallet", useOther: "Use a different wallet",
+  /** This browser remembers one, and the network doesn't show it. Why, nobody can say. */
+  notShown: "The network doesn't show the wallet this browser remembers. That changes nothing in it. If you've used it before, wait a few minutes and try again. If it was never finished, go on below.",
+  openOther: "Open another wallet", openOtherText: "If your device shows more than one, look at the names: each has the start and the end of its wallet's address, and the day it was set up.",
+  /** Under a failed unlock, above the two buttons it names. */
+  cantUnlock: (way: "words" | "device") => `If it keeps failing, this device may have lost what opens your wallet. Then use another device you set up, or tap “I lost my phone” and use your ${way === "words" ? "12 words" : "second device"}.`,
 
   // Recovery, set up first
   choose: "First, a way back in. If you lose this device, it's the only way to get your money back. BitCorn can't do it for you.",
@@ -36,10 +41,13 @@ export const T = {
   wordsTitle: "Your recovery words",
   words1: "Write these 12 words on paper, in order. Anyone who has them can take your money, so don't photograph them or save them on a device.",
   /** Also what "Show me the words again" leads to: so never "these words are new" here, or someone could cross out the right paper. */
-  words2: "BitCorn doesn't keep these words and can't replace them. Next we'll ask you for two of them, to check. Stay here until your wallet is ready. If you leave and have to start over, you'll get 12 new words: cross these out and write down the new ones.",
+  words2: "BitCorn doesn't keep these words and can't replace them. Next we'll ask you to type them from your paper, to check. Stay here until your wallet is ready. If you leave and have to start over, you'll get 12 new words: cross these out and write down the new ones.",
+  wordsNode: (host: string) => `Once your wallet is made, your node never needs these words. If you ever have to type them again, open ${host} yourself first, not through your node.`,
   wordsDone: "I've written them down",
-  checkTitle: "Check your words", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
-  passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.", passkeyButton: "Set it up",
+  checkTitle: "Check your words", checkAll: "Type all 12 from your paper, in order, with a space between them. A mistake is easy to put right now, and not once you've lost your phone.",
+  checkTwo: "Check only two now, the rest later", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
+  passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.",
+  sharedAccount: "Do you share your Apple or Google account with somebody? Then their devices may be able to open your wallet too.", passkeyButton: "Set it up",
   secondTitle: "Now your second device", second: "Your phone or computer will ask where to save it. Pick another phone or a security key, not this device.", secondButton: "Set up my second device",
   settingUp: "Setting up your wallet…", settingUpText: "This takes a few seconds. BitCorn pays for it.",
   readyTitle: "Your wallet is ready",
@@ -49,6 +57,8 @@ export const T = {
   recoverTitle: "Get back into your wallet", recover: "Use what you set up when you made the wallet.",
   recoverWords: "Use my 12 words", recoverDevice: "Use another device I set up",
   typeTitle: "Type your 12 words", type: "In order, with a space between them. Only ever type them on this page.",
+  /** Only in a window or tab that a node's page opened. */
+  typeNode: (host: string) => `Your node never needs these words, only this page does. To be sure that this is the right page, open ${host} yourself and tap “I lost my phone” there.`,
   replaceTitle: "Set up this device",
   /** What a recovery turns off, by kind, before anyone makes or approves anything. `by`: what the member opened it with. */
   turnsOff: (by: "words" | "passkey", passkeys: number, other: number, twoDevices: boolean) => [
@@ -86,6 +96,22 @@ export const T = {
   changed: (on: number, off: number) => `Since you last opened it in this browser, ${waysChanged(on, off)}.`,
   changedText: "Did you set up another device, or get back in after losing one? If not, someone else may be able to open this wallet and take your money.",
   changedMe: "Yes, that was me", changedNotMe: "No, that wasn't me", otherPasskey: "Use another device or key",
+
+  // Are the 12 words on the paper the right ones? On the wallet's own page, for as long as the wallet is there
+  checkMine: "Check my 12 words", checkMineText: "This only tells you if they're right. It opens nothing, changes nothing and moves no money.", checkThem: "Check them",
+  notChecked: "This browser hasn't checked all 12 of your words yet. A mistake on your paper would show only when you need it.",
+  wordsRight: "Your 12 words are right", wordsRightText: "They open this wallet, also on another device. Put the paper back somewhere safe, away from this device.",
+  wordsWrong: "These aren't this wallet's words",
+  wordsLook: "Look for a word you misread, or two in the wrong order. If you started over while making a wallet, you may have another paper: try that one too.",
+  wordsOther: "They're good words, but they open another BitCorn wallet:",
+  wrongEmpty: "Don't put money in this wallet before you've found the right words. If you can't find them, make a new wallet from your node.",
+  wrongMoney: "Nothing has changed and no money has moved. But if you lose this device, this paper won't get you back to the money in this wallet. If you can't find the right words, make a new wallet from your node soon, check its 12 words, and move all your money there.",
+  /** Under the word that isn't one: a slip of the finger, or it stands on the paper like that. */
+  paperWrong: "If that's what your paper says, the paper is wrong.",
+  // Asked once, before a wallet that is there already is linked
+  paperTitle: "Do you have this wallet's 12 words?",
+  paper: "They're your way back to your money if you lose this device. If you started over while making a wallet, the paper you kept may be for another one.",
+  paperWhere: (host: string) => `Check it before you put money in: open ${host} yourself, not through your node, and tap “Check my 12 words”. You can go on here first.`,
 
   // Linking
   linkTitle: "Last step: link your wallet to your BitCorn page",
@@ -178,6 +204,8 @@ export const T = {
   // On its own, with no node page
   homeTitle: "Your BitCorn wallet", homeIntro: "Open your wallet to see your money or move it out. To make a new wallet, start from your BitCorn node.",
   balance: "Your money", held: `Held as USDC, a digital dollar, on ${BASE}.`, address: "Your wallet's address", copy: "Copy the address", copied: "Copied",
+  /** As on the app's Get paid. */
+  onlyUsdc: `Whoever sends money here must send ${MAINNET_ON ? "USDC" : "test USDC"} on ${BASE}. With another coin or network, the money could be lost.`,
   sendOut: "Move money out", sendWhere: "To", sendHint: `The address starts with 0x. For a Coinbase account, use its USDC address on ${BASE}.`, amount: "How much?", all: "All of it", review: "Check it",
   sentHome: "Back to my wallet",
   lastSent: "Last sent from this browser", lastSentText: (amount: string, to: string) => `${amount} to ${to.slice(0, 6)}…${to.slice(-4)}`,
