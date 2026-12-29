@@ -23,13 +23,13 @@ import { getNodeInfo } from "../api/read";
 import { getMemberProfile } from "../profile/profileStore";
 import { fetchLocalSubscriptionStatus } from "./memberStatusClient";
 import {
+  checkWallet,
   executePayFromNode,
   isSendInFlight,
   parseCreditState,
   parseStatusForPayment,
   payTargetRefusal,
   readWalletForPayment,
-  walletShortfall,
 } from "./payFromNode";
 import { failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
 import {
@@ -81,7 +81,7 @@ async function walletHasEnoughNow(alert: AutoPayAlertView, priceSats: number): P
   const before = alert.context?.balance_sats;
   if (typeof before !== "number") return false;
   const wallet = await readWalletForPayment();
-  if (!wallet.ok || walletShortfall(wallet.funds, priceSats, wallet.estimatedFeeSats) != null) return false;
+  if (!wallet.ok || checkWallet(wallet, priceSats).shortfall_sats != null) return false;
   return alert.context?.refused_by !== "lnd" || wallet.funds.confirmed_sats > before;
 }
 
@@ -333,9 +333,9 @@ export async function runOnce(): Promise<void> {
         refused_by:
           result.code !== "insufficient_funds" || result.may_have_been_sent
             ? null
-            : result.shortfall_sats != null
-              ? "check"
-              : "lnd",
+            : result.refused_by_lnd
+              ? "lnd"
+              : "check",
       },
     });
   } catch (err: any) {

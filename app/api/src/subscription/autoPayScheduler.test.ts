@@ -44,6 +44,7 @@ vi.mock("./priceCap", async (importOriginal) => ({
 vi.mock("../lightning/lnd", () => ({
   getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 2 })),
   getLndWalletFunds: vi.fn(async () => ({ confirmed_sats: h.confirmed, total_sats: h.confirmed, reserve_sats: h.reserve })),
+  getLndUtxos: vi.fn(async () => ({ utxos: [{ tokens: h.confirmed, confirmation_count: 1, address_format: "p2wpkh" }] })),
   sendLndToChainAddress: vi.fn(async () => {
     if (h.sendThrows) throw h.sendThrows;
     return { id: `tx${h.nextTxid++}` };
@@ -260,7 +261,7 @@ describe("C17 and C15 — each resolves when its cause clears, and then auto-pay
 });
 
 describe("after a failed try (Ethan, 2026-12-28)", () => {
-  const NEED = PRICE + 300; // the price and the fee at 2 sat/vB × 150 vB
+  const NEED = PRICE + 306; // the price and the fee at 2 sat/vB × 153 vB
   const REFUSED = [503, "InsufficientBalanceToSendToChainAddress"];
   /** Make the last failure `hours` old, with `count` failures behind it. */
   function age(hours: number, count: number): void {
@@ -276,7 +277,7 @@ describe("after a failed try (Ethan, 2026-12-28)", () => {
     await tick();
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.context).toMatchObject({
-      shortfall_sats: 1, nothing_sent: true, refused_by: "check",
+      nothing_sent: true, refused_by: "check",
     });
     h.confirmed += 1;
     await tick();

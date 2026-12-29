@@ -48,6 +48,12 @@
 
 import { SUBSCRIPTION_PRICE_CAP_SATS, checkSubscriptionPrice } from "./priceCap";
 import { LndFilesMissingError } from "../lightning/lndPaths";
+import {
+  PAYMENT_FIXED_VB,
+  estimateSpendFeeSats,
+  feeForAllAndOneMoreSats,
+  type WalletCoin,
+} from "../fees/feeEstimates";
 import { RECOVERABLE_LAPSED } from "./autoPayTrigger";
 import type { NothingSentProof } from "./sendMarker";
 
@@ -170,25 +176,6 @@ export function parseCreditState(body: unknown): {
   };
 }
 
-// ─── Fee estimation (pure) ──────────────────────────────────────────────────
-
-// Conservative vsize for one on-chain spend. A 1-input / 2-output
-// native-segwit (P2WPKH) transaction is ~141 vBytes; 150 rounds up so
-// the preview never under-quotes. This is a PREVIEW estimate only — the
-// actual fee is whatever LND attaches at broadcast for the 6-block
-// target. Precision doesn't matter here: subscription grace tiers sit
-// at +7 / +30 / +60 days from paid_through (independent thresholds, not
-// additive), so the longest runway is day-scale and next-block fees are
-// waste. Revisit a fast-fee option only if Stage 6 close_due production
-// data shows aborts missed due to slow confirmation.
-export const ESTIMATED_TX_VBYTES = 150;
-
-/** Pure: rate (sats/vByte) → estimated total fee (sats), rounded up. */
-export function estimateFeeSats(tokensPerVbyte: number): number {
-  if (!Number.isFinite(tokensPerVbyte) || tokensPerVbyte <= 0) return 0;
-  return Math.ceil(tokensPerVbyte * ESTIMATED_TX_VBYTES);
-}
-
 // ─── LND error classification (pure) ────────────────────────────────────────
 
 /** Extract a human-readable detail string from an ln-service error.
@@ -306,16 +293,43 @@ export interface WalletFunds {
   reserve_sats: number;
 }
 
+/** What one look at the wallet found, and the rate a payment now would use. */
+export interface WalletForPayment {
+  funds: WalletFunds;
+  coins: readonly WalletCoin[];
+  satPerVbyte: number;
+}
+
+/** The fee to reckon with and what is missing for it; null: nothing is. */
+export interface PaymentCheck {
+  fee_sats: number;
+  shortfall_sats: number | null;
+}
+
+/** What to ask the member to add: enough for every coin the wallet holds and the
+ *  one that will arrive, so that adding exactly this pays. */
+export function amountToAdd(wallet: WalletForPayment, priceSats: number): PaymentCheck & { shortfall_sats: number } {
+  const fee_sats = feeForAllAndOneMoreSats(wallet.coins, wallet.satPerVbyte);
+  return { fee_sats, shortfall_sats: priceSats + fee_sats + wallet.funds.reserve_sats - wallet.funds.total_sats };
+}
+
 /**
- * Null when the wallet covers the price and the fee and still holds what LND
- * keeps back; else the sats missing. 0 means nothing is missing but too little
- * is confirmed yet. LND weighs its reserve against confirmed and unconfirmed
- * bitcoin together, and spends only confirmed.
+ * Will LND make this payment? It pays for the size of the coins it picks, spends
+ * only confirmed ones, and weighs its reserve against confirmed and unconfirmed
+ * bitcoin together. shortfall 0 means nothing is missing but too little is
+ * confirmed yet; more than 0 is amountToAdd's.
  */
-export function walletShortfall(funds: WalletFunds, priceSats: number, feeSats: number): number | null {
-  const missing = priceSats + feeSats + funds.reserve_sats - funds.total_sats;
-  if (missing > 0) return missing;
-  return funds.confirmed_sats < priceSats + feeSats ? 0 : null;
+export function checkWallet(wallet: WalletForPayment, priceSats: number): PaymentCheck {
+  const { funds, coins, satPerVbyte } = wallet;
+  const feeOver = (spendable: readonly WalletCoin[]): number | null => {
+    const fee = estimateSpendFeeSats(spendable, priceSats, satPerVbyte, PAYMENT_FIXED_VB);
+    return fee != null && funds.total_sats >= priceSats + Math.ceil(fee) + funds.reserve_sats ? Math.ceil(fee) : null;
+  };
+  const now = feeOver(coins);
+  if (now != null) return { fee_sats: now, shortfall_sats: null };
+  const once = feeOver(coins.map((c) => ({ ...c, confirmation_count: 1 })));
+  if (once != null) return { fee_sats: once, shortfall_sats: 0 };
+  return amountToAdd(wallet, priceSats);
 }
 
 // ─── In-flight guard ────────────────────────────────────────────────────────
@@ -495,9 +509,11 @@ export interface ExecutePayFromNodeFailure {
   /** Confirmed and unconfirmed bitcoin, and what LND keeps back. */
   total_sats?: number;
   reserve_sats?: number;
-  /** insufficient_funds from our own check: what is missing (walletShortfall).
-   *  Absent when LND itself refused: how much it wanted is not known. */
+  /** insufficient_funds: what is missing (checkWallet). Absent when LND refused
+   *  a wallet that holds more than even amountToAdd asks for. */
   shortfall_sats?: number;
+  /** insufficient_funds came from LND, after our own check had passed. */
+  refused_by_lnd?: true;
   /** The send was asked for and its outcome is not known: the marker stays.
    *  Absent on every other failure, which sent nothing. */
   may_have_been_sent?: true;
@@ -549,26 +565,27 @@ function summarize(m: {
 }
 
 type WalletReading =
-  | { ok: true; funds: WalletFunds; estimatedFeeSats: number }
-  | { ok: false; code: PayFromNodeError; detail: string; estimated_fee_sats?: number };
+  | ({ ok: true } & WalletForPayment)
+  | { ok: false; code: PayFromNodeError; detail: string };
 
-/** The fee estimate and the wallet's bitcoin, for the check before a send and
- *  for auto-pay's "is there enough now?". getLndChainFeeRate throws on LND-down;
+/** The fee rate of the payment (6 blocks, as the send asks) and the wallet's
+ *  bitcoin, for the quote, for the check before a send and for auto-pay's "is
+ *  there enough now?": all three put it through checkWallet. getLndChainFeeRate throws on LND-down;
  *  classifyFeeRateError separates that (lnd_unavailable) from a genuine
  *  estimation failure (fee_estimate_failed). Never throws. */
 export async function readWalletForPayment(): Promise<WalletReading> {
-  const { getLndChainFeeRate, getLndWalletFunds } = await import("../lightning/lnd");
-  let estimatedFeeSats: number;
+  const { getLndChainFeeRate, getLndUtxos, getLndWalletFunds } = await import("../lightning/lnd");
+  let satPerVbyte: number;
   try {
-    const { tokens_per_vbyte } = await getLndChainFeeRate(6);
-    estimatedFeeSats = estimateFeeSats(tokens_per_vbyte);
+    satPerVbyte = (await getLndChainFeeRate(6)).tokens_per_vbyte;
   } catch (err) {
     return { ok: false, ...classifyFeeRateError(err) };
   }
   try {
-    return { ok: true, funds: await getLndWalletFunds(), estimatedFeeSats };
+    const [funds, { utxos }] = await Promise.all([getLndWalletFunds(), getLndUtxos()]);
+    return { ok: true, funds, coins: utxos, satPerVbyte };
   } catch (err) {
-    return { ok: false, ...classifySendError(err), estimated_fee_sats: estimatedFeeSats };
+    return { ok: false, ...classifySendError(err) };
   }
 }
 
@@ -745,7 +762,8 @@ export async function executePayFromNode(
     // Avoids attempting (and re-attempting) a send that can't succeed.
     const wallet = await readWalletForPayment();
     if (!wallet.ok) return { ...wallet, price_sats };
-    const { funds, estimatedFeeSats } = wallet;
+    const { funds } = wallet;
+    const { fee_sats: estimatedFeeSats, shortfall_sats: shortfall } = checkWallet(wallet, price_sats);
     const figures = {
       price_sats,
       balance_sats: funds.confirmed_sats,
@@ -753,7 +771,6 @@ export async function executePayFromNode(
       reserve_sats: funds.reserve_sats,
       estimated_fee_sats: estimatedFeeSats,
     };
-    const shortfall = walletShortfall(funds, price_sats, estimatedFeeSats);
     if (shortfall != null) {
       return {
         ok: false,
@@ -797,8 +814,8 @@ export async function executePayFromNode(
       return id;
     })();
 
-    // Broadcast. LND can still refuse for want of bitcoin: many small coins
-    // cost more in fees than our estimate. That is proof nothing was sent, and
+    // Broadcast. LND can still refuse for want of bitcoin: the rate or the
+    // coins changed since our look. That is proof nothing was sent, and
     // releases the marker; an error that proves nothing keeps it.
     let txid: string;
     try {
@@ -813,7 +830,19 @@ export async function executePayFromNode(
         // The marker stays and holds auto-pay: the safe direction.
         console.error("[subscription] pay-from-node: could not release the marker:", releaseErr);
       }
-      return { ok: false, code, detail, ...figures };
+      if (code !== "insufficient_funds") return { ok: false, code, detail, ...figures };
+      const ask = amountToAdd(wallet, price_sats);
+      return {
+        ok: false,
+        code,
+        detail,
+        ...figures,
+        refused_by_lnd: true,
+        // Nothing honest to ask for when the wallet holds more than that already.
+        ...(ask.shortfall_sats > 0
+          ? { shortfall_sats: ask.shortfall_sats, estimated_fee_sats: ask.fee_sats }
+          : {}),
+      };
     }
     try {
       setMarkerTxid(db, markerId, txid);
