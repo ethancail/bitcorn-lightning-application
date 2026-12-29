@@ -77,7 +77,7 @@ function loopedOutTodaySat(): number {
 /** The Loop Outs loopd may still pay for. loopd is asked, not our rows: those of
  *  rebalance-loop.ts are never closed, and a start loopd did not answer has no
  *  swap id. */
-async function runningLoopOuts() {
+export async function runningLoopOuts() {
   return (await listLoopSwaps()).filter((swap) => swap.type === "LOOP_OUT" && loopSwapMayBeRunning(swap));
 }
 
