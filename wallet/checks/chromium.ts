@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Address, Hex } from "viem";
+import { english, generateMnemonic } from "viem/accounts";
 import { MAINNET_ON, storeName, USDC, usdcAbi } from "../src/config.ts";
 import { PORTS, serveAll, WALLET_HOST } from "../local/serve.ts";
 
@@ -297,6 +298,39 @@ try {
       await title(hidden.w, "Approve this payment");
       show("the linked wallet isn't on the network for a while: nobody is told to make a new one, and Try again goes on once it is", !/new one|finished/.test(calm), calm);
       await closes(hidden.w, "#cancel");
+
+      // The same on the wallet's own page, which the window sends people to for their words: in this browser, and on a new phone, where nobody can know it.
+      await seenBy("0x");
+      const newPhone = await browser.newContext({ viewport: { width: 420, height: 800 } });
+      const told: string[] = [];
+      for (const where of [context, newPhone]) {
+        const own = await where.newPage();
+        watch(own);
+        const s = await simulator(own);
+        for (const credential of kept) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
+        await own.goto(WALLET);
+        /** Why it said no, by the code it logs. */
+        const no = async (css: string) => { const [line] = await Promise.all([own.waitForEvent("console", (m) => m.text().startsWith("[wallet] ")), own.click(css)]); return line.text().split(" ")[1]; };
+        const which = where === context ? "remembered" : "new";
+        told.push(await no("#find"));
+        await shot(own, `23-own-page-${which}-passkey`);
+        await own.click("#recover");
+        await own.click("#recover-words");
+        await own.fill("#recovery-words", generateMnemonic(english));
+        told.push(await no("#words-open"));
+        await own.fill("#recovery-words", words);
+        told.push(await no("#words-open"));
+        await shot(own, `23-own-page-${which}-words`);
+        if (where === newPhone) {
+          await seenBy(bytes);
+          await own.click("#words-open");
+          await title(own, "Set up this device");
+        }
+        await own.close();
+      }
+      await newPhone.close();
+      show("on the wallet's own page too: where this browser remembers the wallet, its own passkey and words aren't called wrong, and other words are; and on a new phone the same words go on once the network shows it",
+        told.join() === "wallet_not_shown,words_unknown,wallet_not_shown,wallet_unfinished,words_unknown,words_unknown", told.join(", "));
 
       // A new phone or computer: this browser knows nothing, and the old phone, by its QR code, or a security key opens the wallet.
       for (const transport of ["hybrid", "usb"] as const) {

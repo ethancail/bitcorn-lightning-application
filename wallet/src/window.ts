@@ -158,6 +158,9 @@ function remembered(): Wallet | null {
   }
 }
 
+/** The wallet to expect: the one asked for, or else the one remembered here, which was on the network before. It refuses no other: only `only` does. */
+const expected = (wanted: Address | undefined): Address | undefined => wanted ?? remembered()?.address;
+
 /** The keys each wallet had when it was last opened here. */
 const SEEN = "bitcorn-wallet-keys";
 const seen = (): Record<Address, Hex[]> => { try { return JSON.parse(localStorage.getItem(SEEN)!) ?? {}; } catch { return {}; } };
@@ -238,7 +241,7 @@ const otherWays = (asker: Asker, wallet: Wallet, goBack: () => void, then: Then)
 function chooser(asker: Asker, wanted: Address | undefined, then: Then, more: { notShown?: Address; back?: () => void } = {}): void {
   const arrive: Then = async (w) => { remember(w); await then(w); };
   const open = (label: string, look: "main" | "quiet") => button("find", label, async () => {
-    const w = only(wanted)(await openWithPasskey(client, wanted).catch((err) => {
+    const w = only(wanted)(await openWithPasskey(client, expected(wanted)).catch((err) => {
       // The browser doesn't say which: cancelled, or nothing saved here to open it with. Only this button is for someone who may be on a new device.
       const f = asFailure(err);
       throw f.code === "passkey_cancelled" ? new Failure("passkey_not_opened", { cause: err }) : f;
@@ -398,13 +401,13 @@ function recover(asker: Asker, goBack: () => void, wanted: Address | undefined, 
       const { field, row } = wordsField(T.type);
       show(T.typeTitle, asker.page !== null && p(T.typeNode(location.host)), row,
         button("words-open", T.next, async () => {
-          const opened = right(await openWithWords(client, field.value, wanted));
+          const opened = right(await openWithWords(client, field.value, expected(wanted)));
           noteWords(opened.address, "right"); // all 12 typed, and they opened it: no better check of the paper than that
           field.value = "";
           await replacePasskey(asker, opened, then);
         }), back);
     }),
-    button("recover-device", T.recoverDevice, async () => replacePasskey(asker, right(await openWithPasskey(client, wanted)), then), { look: "plain" }), back);
+    button("recover-device", T.recoverDevice, async () => replacePasskey(asker, right(await openWithPasskey(client, expected(wanted))), then), { look: "plain" }), back);
 }
 
 /**

@@ -54,7 +54,7 @@ try {
   const key = mnemonicToAccount(words.join(" "));
   // The wallet's address isn't the words' own: the factory works it out from them.
   const wallet = await client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getAddress", args: [[pad(key.address)], 0n] });
-  if (!(await client.getCode({ address: wallet }))) stop("These words don't open a BitCorn wallet on this network. Nothing was sent. Check the spelling and the order, or try another paper.");
+  if (!(await client.getCode({ address: wallet }))) stop("The network doesn't show a wallet that these words open. Nothing was sent. Check the spelling and the order. If they match your paper, the network may not be showing your wallet right now: try again in a few minutes. If that doesn't help, this paper may be for another wallet.");
   if (!(await client.readContract({ address: wallet, abi: walletAbi, functionName: "isOwnerAddress", args: [key.address] }))) stop(`These words made the wallet ${wallet}, but they were taken off it and don't open it any more. Nothing was sent.`);
 
   const usdc = USDC[id];

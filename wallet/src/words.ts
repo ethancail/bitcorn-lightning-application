@@ -263,14 +263,15 @@ export const FAILURES: Record<FailureCode, Said> = {
   passkey_same_device: aside("That device is already set up for this wallet.", "Pick a different device or a security key."),
   passkey_wrong_type: aside("This wallet can't be set up on this device.", "Use your phone or a security key instead."),
   passkey_unknown: no("What you used doesn't open this wallet.", `${PICK_ANOTHER} If not, use another device you set up, or your 12 words.`),
-  wallet_unfinished: no("The network doesn't show a finished wallet for this device.", `${PICK_ANOTHER} If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one.`),
+  wallet_unfinished: no("The network doesn't show a finished wallet for this device.", `${PICK_ANOTHER} If you finished making yours, the network may not be showing it right now: try again in a few minutes. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one.`),
   /** One that is linked, or was used here before. Why it isn't shown nobody can say, and never that it was never finished. */
   wallet_not_shown: no("We can't see your wallet on the network right now, and that changes nothing in it.", later),
   wrong_wallet: no("That's another wallet, not the one linked to your node.", "Try again, and pick the other one on the list or use your other words."),
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),
   words_typo: aside("Those aren't 12 recovery words. One may be misspelled or missing.", "Check each word against your paper."),
-  words_unknown: aside("These words don't open a BitCorn wallet.", "Check the spelling and the order. Or this paper is for another wallet."),
+  /** On a new phone nobody can tell a wrong paper from a network that is behind, so it says both, and the waiting first: whoever has the right paper must not go looking for another. */
+  words_unknown: aside("The network doesn't show a wallet that these words open.", "Check the spelling and the order. If they match your paper, the network may not be showing your wallet right now: try again in a few minutes. If that doesn't help, this paper may be for another wallet."),
   keys_left: no("This device opens your wallet now, but a key you didn't just make was added to this wallet at the same time, and it still opens it.", "Tap Try again now to turn that one off too."),
   setup_failed: aside("We couldn't finish setting up your wallet.", "Try again. If it keeps happening, call BitCorn."),
   setup_unsure: { what: "The network hasn't answered yet, so the setup may still be on its way.", sent: "none", next: "Wait a minute, then try again. It picks up where it left off." },
