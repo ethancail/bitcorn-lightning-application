@@ -130,6 +130,13 @@ describe("autoPayAlertContent — what a member is told about a failed or held p
     }
   });
 
+  it("waiting for a fee: nothing was sent, no bitcoin is asked for, and paying elsewhere comes with how not to pay twice", () => {
+    const { body } = autoPayAlertContent("AUTOPAY_FEE_ESTIMATE_FAILED", { nothing_sent: true });
+    expect(body).toMatch(/^Nothing was sent\./);
+    expect(body).not.toMatch(/add (at least|bitcoin)|\d/i);
+    expect(body).toMatch(/another wallet.*turn auto-pay off first/);
+  });
+
   it('a refused price or address right after a renewal went out never says that nothing was sent', () => {
     for (const reason of ["price_above_cap", "price_not_integer", "deposit_address_changed"]) {
       const said = (renewal_sent: boolean) => autoPayAlertContent("AUTOPAY_PAY_TARGET_REFUSED", { reason, renewal_sent }).body;

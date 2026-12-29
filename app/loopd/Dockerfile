@@ -95,16 +95,30 @@
 #     gh release download v0.33.0-beta --repo lightninglabs/loop \
 #       --pattern 'manifest-v0.33.0-beta.txt' -D .
 #
-# The digests are pinned HERE rather than fetched at build time on purpose:
-# manifest-<v>.txt ships from the same host as the tarball, so fetching it
-# proves transit integrity and nothing about authenticity. A digest committed to
-# this repo makes the repo the trust anchor and the build reproducible.
-# (The release also publishes manifest-<v>.txt.sig, a detached Lightning Labs
-# signature. Verifying it against a pinned key would be strictly stronger; it
-# needs gpg in the build and a key-rotation story, so it is a separate arc.)
+# The digests are pinned HERE rather than fetched at build time on purpose: a
+# digest committed to this repo makes the build reproducible.
 ARG LOOP_VERSION=v0.33.0-beta
 ARG LOOP_SHA256_AMD64=cf391bdd923d0ab8edbc89b8e593789bc5aebe936cd5e71ffb83fcd25f6a35a4
 ARG LOOP_SHA256_ARM64=ec5b7e207f75275ab2cedcbf7015274b4f2c034f2b0767b8437a2cb8782aa82c
+
+# ── Who signed it ────────────────────────────────────────────────────────────
+# A pinned digest says the bytes are the ones we pinned, not whose they are. So
+# the build also takes the release's list of digests (manifest-<v>.txt), checks
+# its signature (manifest-<v>.txt.sig) against the key in this folder, and wants
+# our pinned digest on that list. It matters when the version is bumped: release
+# files swapped on GitHub would otherwise be pinned as if they were genuine.
+#
+# loop-release-key.gpg is the key of Alex Bosworth, who signs Loop's releases.
+# The fingerprint was read on 2026-12-29 at two places that don't depend on each
+# other: Loop's repository at tag v0.33.0-beta (release.Dockerfile:8 and
+# docs/release.md:89) and the key server keys.openpgp.org. The build never
+# fetches a key.
+#
+# IF A BUMP FAILS ON THE SIGNATURE, don't take a new key from the release page.
+# Find its fingerprint at two such places first, then change the file and the
+# line below together. The key's expiry (2027-11-17) breaks no build: gpgv does
+# not look at it.
+ARG LOOP_SIGNER_FPR=DE23E73BFA8A0AD5587D2FCDE80D2F3F311FD87E
 
 # ── Base image, PINNED BY DIGEST ─────────────────────────────────────────────
 # NOT `debian:12-slim`. A Debian tag move would ship different bytes under an
@@ -142,6 +156,7 @@ FROM --platform=${BUILDPLATFORM} ${BASE_IMAGE} AS fetch
 ARG LOOP_VERSION
 ARG LOOP_SHA256_AMD64
 ARG LOOP_SHA256_ARM64
+ARG LOOP_SIGNER_FPR
 # Supplied by BuildKit. Describes the build TARGET, not this stage's platform —
 # which is precisely why a $BUILDPLATFORM stage can still select correctly.
 ARG TARGETARCH
@@ -151,6 +166,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /fetch
+
+COPY loop-release-key.gpg /loop-release-key.gpg
 
 # ⚠ FAIL-CLOSED, AND THE ORDER IS LOAD-BEARING.
 #   set -eu       any failing command aborts the build; an unset ARG aborts
@@ -162,6 +179,9 @@ WORKDIR /fetch
 #                 that follows them, and it exits 1 itself.)
 #   curl -f       a 404 is an error, not an empty file that "fails" the checksum
 #                 by luck.
+#   gpgv          a bare statement (the base image has gpgv). It fails on a wrong
+#                 signature or an unknown key; a missing one is curl's 404. The
+#                 VALIDSIG check then holds the key FILE to LOOP_SIGNER_FPR.
 #   sha256sum -c  a bare statement. Not `|| warn`, not piped into anything, so
 #                 its non-zero exit reaches set -e.
 #   e_machine     the checksum proves you got the bytes upstream published; it
@@ -187,7 +207,21 @@ RUN set -eu; \
     esac; \
     DIR="loop-linux-${TARGETARCH}-${LOOP_VERSION}"; \
     TARBALL="${DIR}.tar.gz"; \
-    URL="https://github.com/lightninglabs/loop/releases/download/${LOOP_VERSION}/${TARBALL}"; \
+    RELEASE="https://github.com/lightninglabs/loop/releases/download/${LOOP_VERSION}"; \
+    MANIFEST="manifest-${LOOP_VERSION}.txt"; \
+    echo "Fetching ${RELEASE}/${MANIFEST} and its signature"; \
+    curl -fsSL --retry 3 --retry-delay 2 -o "$MANIFEST" "${RELEASE}/${MANIFEST}"; \
+    curl -fsSL --retry 3 --retry-delay 2 -o "${MANIFEST}.sig" "${RELEASE}/${MANIFEST}.sig"; \
+    gpgv --status-fd 1 --keyring /loop-release-key.gpg "${MANIFEST}.sig" "$MANIFEST" > gpgv.status; \
+    if ! grep -q "^\[GNUPG:\] VALIDSIG ${LOOP_SIGNER_FPR} " gpgv.status; then \
+      echo "FATAL: ${MANIFEST} is not signed by ${LOOP_SIGNER_FPR}." >&2; \
+      exit 1; \
+    fi; \
+    if ! grep -qxF "${SHA256}  ${TARBALL}" "$MANIFEST"; then \
+      echo "FATAL: the pinned digest of ${TARBALL} is not on the signed list ${MANIFEST}." >&2; \
+      exit 1; \
+    fi; \
+    URL="${RELEASE}/${TARBALL}"; \
     echo "Fetching ${URL}"; \
     curl -fsSL --retry 3 --retry-delay 2 -o "$TARBALL" "$URL"; \
     printf '%s  %s\n' "$SHA256" "$TARBALL" > "${TARBALL}.sha256"; \

@@ -56,7 +56,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { isLndAvailable, getLndInfo, getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
+import { isLndAvailable, getLndInfo, getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -83,6 +83,7 @@ import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
+import { runningLoopOuts } from "./swaps/treasuryLoopOutGuards";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { openAndRecord, openingCutOff, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
@@ -205,7 +206,8 @@ import {
   refreshLocalToken,
 } from "./subscription/tokenRefresh";
 import { workerFetch, WorkerFetchError } from "./lib/workerFetch";
-import { readFeeEstimates, SIZE_VB, WORKER_FEES_TIMEOUT_MS } from "./fees/feeEstimates";
+import { SIZE_VB } from "./fees/feeEstimates";
+import { readNodeFeeEstimates } from "./fees/paymentFeeRate";
 import { checkFeeRate, isFeeRateTooLowRefusal, FEE_RATE_BELOW_NETWORK_MINIMUM } from "./fees/feeRateRule";
 import { lookupNodeAlias } from "./lightning/nodeAlias";
 import {
@@ -1362,8 +1364,9 @@ async function dispatchRequest(
   // re-derives both (treasury price_sats + the member's own deposit_address),
   // refuses a mismatch, and sends only its own values — so this can only
   // ever send the subscription price to the member's own address. The quote
-  // endpoint is separate from status because the fee estimate is
-  // member-local LND truth the treasury can't compute.
+  // endpoint is separate from status because the fee depends on this node's own
+  // coins. It also echoes the fee and its rate: the payment goes out at the rate
+  // that was shown, unless the fee has moved too far since (fee_changed).
 
   // GET quote — preview the fee for the pay-from-node confirm step.
   // (More specific path than the POST below; method differs anyway.)
@@ -1383,14 +1386,17 @@ async function dispatchRequest(
       }
       const wallet = await readWalletForPayment();
       if (!wallet.ok) {
-        res.writeHead(errorHttpStatus("fee_estimate_failed"), { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "fee_estimate_failed", detail: wallet.detail }));
+        res.writeHead(errorHttpStatus(wallet.code), { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: wallet.code, detail: wallet.detail }));
         return;
       }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         amount_sats: status.target.price_sats,
         deposit_address: status.target.deposit_address,
+        // The rate the payment will go out at, and the fee at that rate. The
+        // POST echoes both.
+        fee_rate: wallet.rate,
         estimated_fee_sats: checkWallet(wallet, status.target.price_sats).fee_sats,
       }));
     } catch (err: any) {
@@ -1445,13 +1451,22 @@ async function dispatchRequest(
     }
     const amount = parsed.amount_sats;
     const address = parsed.deposit_address;
+    const feeRate = checkFeeRate(parsed.fee_rate, "required");
+    const fee = parsed.estimated_fee_sats;
     // E3 (treasury-price-trust spec §5): the echoed amount must be a whole
-    // number of sats.
-    if (typeof amount !== "number" || !Number.isSafeInteger(amount) || typeof address !== "string" || address.length === 0) {
+    // number of sats. So must the fee.
+    if (
+      typeof amount !== "number" || !Number.isSafeInteger(amount) ||
+      typeof address !== "string" || address.length === 0 ||
+      !feeRate.ok || feeRate.rate === undefined ||
+      typeof fee !== "number" || !Number.isSafeInteger(fee) || fee <= 0
+    ) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         error: "invalid_request",
-        detail: "amount_sats (a whole number of sats) and deposit_address (a non-empty string) are required",
+        detail:
+          "amount_sats, estimated_fee_sats (whole numbers of sats), fee_rate (a whole number of sat/vB up to the " +
+          "ceiling) and deposit_address (a non-empty string) are required",
       }));
       return;
     }
@@ -1459,7 +1474,7 @@ async function dispatchRequest(
       const result = await executePayFromNode({
         origin: "manual",
         memberPubkey: node.pubkey,
-        expected: { amount_sats: amount, deposit_address: address },
+        expected: { amount_sats: amount, deposit_address: address, fee_rate: feeRate.rate, estimated_fee_sats: fee },
         repeatAcknowledged: parsed.repeat_acknowledged === true,
         priceAcknowledged: parsed.price_acknowledged === true,
       });
@@ -2026,11 +2041,7 @@ async function dispatchRequest(
   // Worker is stale and LND is flat at 25 or errors (O7, P6). Read-only; it
   // moves nothing. Always 200: "unavailable" is an answer, not a failure.
   if (req.method === "GET" && req.url === "/api/fee-estimates") {
-    const estimates = await readFeeEstimates({
-      fetchWorkerFees: () =>
-        workerFetch("/fees", { signal: AbortSignal.timeout(WORKER_FEES_TIMEOUT_MS) }),
-      getChainFeeRate: (target) => getLndChainFeeRate(target),
-    });
+    const estimates = await readNodeFeeEstimates();
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(estimates));
     return;
@@ -3040,9 +3051,8 @@ async function dispatchRequest(
       assertTreasury(node?.node_role);
       const loop = await isLoopAvailable();
       const executions = getRebalanceExecutions(100);
-      const inFlight = executions.filter(
-        (e) => e.type === "loop_out" && (e.status === "requested" || e.status === "submitted")
-      );
+      // Asked of Loop: our rows are never closed. null when Loop doesn't answer.
+      const inFlight = loop.available ? await runningLoopOuts().then((s) => s.length, () => null) : null;
       const since24h = Date.now() - 24 * 60 * 60 * 1000;
       const completedToday = executions.filter(
         (e) => e.type === "loop_out" && e.status === "succeeded" && e.created_at >= since24h
@@ -3056,7 +3066,7 @@ async function dispatchRequest(
       res.end(JSON.stringify({
         loop_available: loop.available,
         loop_version: loop.version ?? null,
-        in_flight_swaps: inFlight.length,
+        in_flight_swaps: inFlight,
         completed_today: completedToday.length,
         total_cost_today_sats: totalCostToday,
         daily_loss_cap_remaining_sats: Math.max(0, policy.max_daily_loss_sats - dailyLoss),

@@ -250,7 +250,7 @@ export function autoPayLabel(type: string): string {
     case "AUTOPAY_PAYMENT_FAILED":
       return "Payment failed";
     case "AUTOPAY_FEE_ESTIMATE_FAILED":
-      return "Fee estimate failed";
+      return "Waiting for a network fee";
     // pay-from-node, 2026-11-05; approved at G3, 2026-11-06 (ruling R6).
     case "AUTOPAY_SETTLEMENT_OVERDUE":
       return "Held: earlier payment not credited";

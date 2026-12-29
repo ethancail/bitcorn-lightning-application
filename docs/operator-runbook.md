@@ -487,6 +487,29 @@ Either way the alert ends. A payment you left can still be counted later. Runnin
 
 **Then tell the member.** Nothing in the app does.
 
+## Putting a missing member back
+
+**Applies from:** the first release with `put-back-member.js`. **For the helper, not for the reader of the restore guide.** Tried on test records only so far, not on an Umbrel.
+
+After the treasury's records were restored ([RESTORE_TREASURY.md](RESTORE_TREASURY.md)), a member who joined after the copy is missing, and so is what they paid. This gives the treasury their address back, and the treasury counts the payment itself, once and with the right date. Never write a date by hand: the payment would be added to it. **Best before step 9 of the guide,** while members are kept out: after it, the member's node is given a new address.
+
+**1. Get their node ID and their own payment address.** The address is in the list from step 7 of the guide, and in the member's wallet as the one they paid to. **Ask the member how much they paid and when**: with a wrong address, one member gets another's payment, or yours.
+
+**2. Look.** This changes nothing. Compare the amounts and dates it shows with what the member said.
+
+```bash
+P="sudo docker exec bitcorn-lightning-node_api_1 node dist/cli/put-back-member.js"
+$P <node ID> <address>
+```
+
+**3. Do it,** and after a minute run step 2 again: it then says until when they are paid.
+
+```bash
+$P <node ID> <address> --put-back
+```
+
+It refuses an address the treasury's wallet didn't make, one that belongs to another member, one with no confirmed payment, and a member whose payments are in the records already. If money has arrived at a newer address of the same member, or another member's payment isn't counted yet, it says so and does nothing.
+
 ## A counted payment is gone
 
 **Applies from:** the first release with migration 108.
