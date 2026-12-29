@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "crypto";
 import { createLndChainAddress, getLndChainAddresses, getLndInfo } from "../lightning/lnd";
+import { LND_GOSSIP_CALL_TIMEOUT_MS } from "../lightning/callDeadline";
 import * as caps from "./caps";
 // The scheduler reaches the exchange only through ./exchange (kraken-autobuy
 // spec §2), never through a provider's client.
@@ -75,7 +76,7 @@ export async function runTick(db: Database.Database): Promise<void> {
     await stepAssignToSweep(db);
     if (wallet === "unanswered") {
       // Nothing is sent before LND has said whose wallet this is; the next tick asks again.
-      console.warn("[autobuy-scheduler] LND didn't answer; withdrawals wait for it");
+      console.warn("[autobuy-scheduler] LND can't say yet whose the withdrawal address is; withdrawals wait for it");
     } else {
       await stepFinishWithdrawal(db);
       await stepRunSweep(db);
@@ -2310,27 +2311,36 @@ export async function ensureWithdrawAddress(db: Database.Database): Promise<stri
  *
  *   ours        the node is the one that made it, or there is no address yet
  *   changed     it isn't: Auto-Buy stops, and the address goes with every approval of it
- *   unanswered  LND didn't say who the node is: nothing is sent this tick
+ *   unanswered  LND can't say yet whose it is: nothing is sent this tick
  *
  * An address from before migration 101 has no node saved with it. The node learns it by
- * looking the address up among its wallet's own: there → saved; not there → the wallet
- * was changed before the update. An LND that can't list them (before 0.16) leaves it as
- * it was, and the next tick asks again: an existing node isn't stopped for that.
+ * looking the address up among its wallet's own: there → saved; not there, or no address
+ * there at all → the wallet was changed before the update. An LND that can't list them
+ * (before 0.16, or an error) leaves it as it was, and the next tick asks again: an
+ * existing node isn't stopped for that.
+ *
+ * "Not there" is proof only once LND is synced. A wallet lists every address it made, from
+ * the same database that stored it before handing it out (LND 0.18.0 to 0.21.8 read:
+ * BtcWallet.ListAddresses, btcwallet NewAddress). But one being restored from its words
+ * finds its addresses again block by block, and LND answers while that runs, with
+ * synced_to_chain false until it is done (BtcWallet.IsSynced).
  */
 async function checkWallet(db: Database.Database): Promise<"ours" | "changed" | "unanswered"> {
   const cfg = readConfig(db);
   if (!cfg?.withdraw_address) return "ours";
-  let pubkey: string | undefined;
-  try { pubkey = (await getLndInfo()).public_key; } catch { /* unanswered */ }
+  let info: Awaited<ReturnType<typeof getLndInfo>> | undefined; // read before the list: "synced" must hold for it
+  try { info = await getLndInfo(); } catch { /* unanswered */ }
+  const pubkey = info?.public_key;
   if (!pubkey) return "unanswered";
   if (cfg.withdraw_address_pubkey === pubkey) return "ours";
   if (!cfg.withdraw_address_pubkey) {
-    const own = await getLndChainAddresses().catch((): string[] => []);
-    if (own.length === 0) return "ours";
+    const own = await getLndChainAddresses(LND_GOSSIP_CALL_TIMEOUT_MS).catch(() => null); // LND reads its whole list
+    if (own === null) return "ours";
     if (own.includes(cfg.withdraw_address)) {
       db.prepare(`UPDATE autobuy_config SET withdraw_address_pubkey = ? WHERE id = 1 AND withdraw_address = ?`).run(pubkey, cfg.withdraw_address);
       return "ours";
     }
+    if (!info?.synced_to_chain) return "unanswered";
   }
 
   // A node that never set Auto-Buy up has an address too (GET /status makes one): it

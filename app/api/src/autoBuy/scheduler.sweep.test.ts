@@ -63,7 +63,7 @@ vi.mock("./coinbaseClient", () => ({
   pollWithdraw: stubs.pollWithdraw,
 }));
 vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => [] }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
