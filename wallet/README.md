@@ -44,6 +44,7 @@ Run one of these at a time: each builds `dist/` anew.
 | `server/membership.ts` | whether a membership token is one BitCorn pays for |
 | `server/record.ts` | what the network's own record says became of an operation, and what it takes to say that one never ran |
 | `client/node-client.ts` | the node page's side. The app has a copy of it, and of `src/conversation.ts`, `src/origin.ts` and `src/names.ts`, in `app/web/src/bitcorn-wallet/`: its image is built from `app/web` alone. The API has one of `src/names.ts`. A test there fails when they differ. **This is the source** |
+| `way-out/` | getting the money out with the 12 words when none of BitCorn's pages is there any more: the steps, and a script that uses nothing of ours |
 | `local/` | a local network copy, a **mock** sponsor, a stand-in node page, and the real app for `checks/app.ts` |
 
 ## How a wallet is made
@@ -59,6 +60,10 @@ or two passkeys with the starting key gone. The chain can't show whether a devic
 A member whose key is on the wallet can always send their own money out, whole or not. The passkey itself says which kind it belongs to, so a starting key never passes for a way back in.
 If making it stops halfway, "Try again" finishes it in one step. If the member left, the page says the wallet was never finished, and a new one can be made.
 
+**The 12 words are checked** when the wallet is made: all of them, or two of them for whoever puts the rest off. The wallet's own page has "Check my 12 words", which says right or wrong and changes nothing. A wallet with words that is there already, and about which this browser hasn't asked yet, is asked about once before it is linked; the member is sent to that page for it and can go on.
+
+**Two wallets in one browser:** the wallet's own page opens the last one used there, and "Open another wallet" opens any other the device has.
+
 **Getting back in** puts a new passkey on and takes every other key off, all but the one approving it and the 12 words, in one step. The new one has to
 unlock once first. Every passkey is its own entry on a device, so making one never writes over another. This browser remembers which keys a wallet had
 when it was last opened here, and tells the member when they have changed.
@@ -73,7 +78,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 
 | Ask | Fields | Answers |
 |---|---|---|
-| `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
+| `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}`. With an `address` only after this device has unlocked it, so the page may say that it opens there |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
 | `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `alike?` (one like it that the node has, `{amount, at, read}`), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
 | `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
@@ -142,7 +147,7 @@ The app must:
 
 ### Turned off while there is money in the wallet
 
-Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's page. It doesn't touch the money: that is on the network, and only the member's own keys move it. **Tell members before it is turned off,** because the node's page then offers MetaMask only and says nothing of this wallet.
+Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's page. It doesn't touch the money: that is on the network, and only the member's own keys move it. The node's page then offers MetaMask only, and tells a member whose last linked wallet is a BitCorn wallet to go to the wallet's own page. **Tell members before it is turned off all the same:** that note is gone once another wallet is linked, and it can't tell of a wallet that was replaced before.
 
 **To move it out,** on the device and in the browser where the member uses the wallet:
 
@@ -150,11 +155,12 @@ Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's pag
 2. It shows the money. Tap "Move money out", paste the address (for Coinbase its USDC address **on Base**), then "All of it".
 3. Check the address, and approve. No fee: BitCorn still covers the network's, also without a membership (`withoutTicket` in `server/limits.ts`: 10 a day for a member, and 2 for each wallet whatever the others used).
 
+- **If it shows another wallet of theirs:** "Open another wallet", at the bottom of that page.
 - **On another device,** or when that one is lost: the same page, "I lost my phone", and the 12 words or the second device.
 - **What doesn't work any more:** paying through BitCorn, making a new wallet, and bringing money in from MetaMask. Those need a ticket from the node.
 - **What still comes in** to the wallet's address is the member's, and shows on that page. So whoever pays them should get the new address.
 - **A payment that was in doubt** is no longer on the node's page. The wallet's own page looks it up when it is opened in the browser that sent it.
-- **If this page is gone too:** the 12 words open the wallet with other software that knows Coinbase's Smart Wallet v1.1. A wallet with a second device and no words has nothing else (SECURITY.md, "Known gaps"). **So this page has to stay up for as long as any member has money in such a wallet,** whatever the switch says.
+- **If this page is gone too:** the 12 words still get the money out, with a little ETH and the script in [way-out/](way-out/README.md). Typed into MetaMask they show $0, because the wallet has an address of its own. A wallet with a second device and no words has nothing else (SECURITY.md, "Known gaps"). **So this page has to stay up for as long as any member has money in such a wallet,** whatever the switch says.
 
 Turned on again, everything is where it was: the link, the payments and their notes.
 

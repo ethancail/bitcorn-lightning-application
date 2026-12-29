@@ -21,7 +21,8 @@ const stop = (text) => { throw new Stop(text); };
 
 let hidden = false;
 const screen = new Writable({ write(chunk, _, done) { if (!hidden) process.stdout.write(chunk); done(); } });
-const rl = createInterface({ input: process.stdin, output: screen, terminal: Boolean(process.stdin.isTTY) });
+// No history: the Up key at the next question would bring the 12 words back, onto the screen.
+const rl = createInterface({ input: process.stdin, output: screen, terminal: Boolean(process.stdin.isTTY), historySize: 0 });
 const lines = rl[Symbol.asyncIterator]();
 const ask = async (question, secret = false) => {
   process.stdout.write(question);
