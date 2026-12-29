@@ -44,7 +44,7 @@ vi.mock("./btcUsdSpot", async (importActual) => ({
   fetchBtcUsdSpotCents: async () => null,
 }));
 // Payments LND's wallet has spent are another file's; its own reads would blur `reads`.
-vi.mock("./spentDeposits", () => ({ findSpentDeposits: async () => [], markDepositsSeen: () => {} }));
+vi.mock("./spentDeposits", () => ({ findSpentDeposits: async () => [], markDepositsSeen: () => {}, seenHeight: () => null }));
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-in-chain-"));
 process.env.DB_DIR = TMP;

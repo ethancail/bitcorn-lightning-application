@@ -377,7 +377,9 @@ safe copies.
 
 **`SAFE_COPY_REFUSED`** — `warning`, as soon as a copy fails its check ("The member records may
 be damaged") or holds fewer members or payments than the last good one ("Member records may be
-missing"). No 3 hours and no quiet minutes after a start, and it is remembered across restarts
+missing"), or when no older copy can be read and nothing says what they held ("The safe copies
+can't be read"; `problem` is `copies_unreadable`). One older copy that can't be read, with a newer
+good one in place, is told as past only. No 3 hours and no quiet minutes after a start, and it is remembered across restarts
 (`db-copy/refused.json`). It stands until a newer good copy is in place, in the place of
 `SAFE_COPY_OLD`, whose fact it states too; after that it is told as past, under another heading,
 until 24 hours after the refusal. `data`: `{ problem, refused_at, put_right, last_copy_at }`.

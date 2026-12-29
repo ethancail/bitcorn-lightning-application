@@ -49,7 +49,7 @@ import {
 } from "./creditWaitAlert";
 import { hasLookedForPayments, recordScanFinished } from "./firstLook";
 import { lookForCountedPayments, watchCountedPayment } from "./paymentInChain";
-import { findSpentDeposits, markDepositsSeen } from "./spentDeposits";
+import { findSpentDeposits, markDepositsSeen, seenHeight } from "./spentDeposits";
 
 export interface ScanSummary {
   skipped_reason?: "first_run_not_acknowledged" | "lnd_unavailable" | "scan_in_flight";
@@ -182,7 +182,9 @@ async function runScan(): Promise<ScanSummary> {
   }
   summary.utxos_scanned = utxos.length;
 
-  // Step 3: build the (deposit_address → member_pubkey) lookup once.
+  // Step 3: build the (deposit_address → member_pubkey) lookup once. The mark is
+  // read first (markDepositsSeen).
+  const seenBefore = seenHeight();
   const addressToMember = new Map<string, string>();
   const addressRows = db
     .prepare("SELECT deposit_address, member_pubkey FROM subscription")
@@ -314,7 +316,7 @@ async function runScan(): Promise<ScanSummary> {
     });
   }
   setUncreditedSnapshot({ as_of: Date.now(), entries });
-  if (syncedHeight !== null && lookedForSpent && entries.length === 0) markDepositsSeen(syncedHeight);
+  if (syncedHeight !== null && lookedForSpent && entries.length === 0) markDepositsSeen(syncedHeight, seenBefore);
   for (const outpoint of [...uncreditedWarnLog.keys()]) {
     const why = left.get(outpoint);
     if (!why || why.cause === "held_behind") uncreditedWarnLog.delete(outpoint);
