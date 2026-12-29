@@ -49,7 +49,9 @@ export type AlertType =
    *  nothing is sent there any more, and Auto-Buy has stopped. */
   | "AUTOBUY_WALLET_CHANGED"
   /** Coinbase has said nothing about a withdrawal for a day. */
-  | "AUTOBUY_WITHDRAWAL_UNCHECKED";
+  | "AUTOBUY_WITHDRAWAL_UNCHECKED"
+  /** Kraken won't release the bitcoin yet: its buys wait for the next withdrawal day. */
+  | "AUTOBUY_WITHDRAWAL_ON_HOLD";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -82,6 +84,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "warning",
   AUTOBUY_WALLET_CHANGED: "critical",
   AUTOBUY_WITHDRAWAL_UNCHECKED: "warning",
+  AUTOBUY_WITHDRAWAL_ON_HOLD: "warning",
 };
 
 /**
@@ -103,7 +106,7 @@ export const ONE_EACH_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
  */
 export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
   "AUTOBUY_PRICE_UNAVAILABLE", "AUTOBUY_MEMBERSHIP_UNCONFIRMED", "AUTOBUY_NO_BTC_ACCOUNT",
-  "AUTOBUY_NOT_ENOUGH_BTC", "AUTOBUY_WITHDRAWAL_UNCHECKED",
+  "AUTOBUY_NOT_ENOUGH_BTC", "AUTOBUY_WITHDRAWAL_UNCHECKED", "AUTOBUY_WITHDRAWAL_ON_HOLD",
   // A withdrawal under way asks every 15 minutes, also while paused (2026-12-28).
   "AUTOBUY_AUTH_FAILURE",
   // Evaluated every 15 minutes: a dismissed one came back at the next.
@@ -175,6 +178,8 @@ export type SuccessKind =
   | "btc_account_found"
   /** No withdrawal waits for bitcoin any more: it is there, or was given up, or nothing is due. */
   | "btc_wait_over"
+  /** No withdrawal waits for Kraken to release it: it went out, was given up, or nothing is due. */
+  | "hold_over"
   /** No withdrawal has gone without an answer for a day any more. */
   | "withdrawal_checked"
   /** The member turned Auto-Buy on again. */
@@ -287,6 +292,7 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   membership_known: ["AUTOBUY_MEMBERSHIP_UNCONFIRMED"],
   btc_account_found: ["AUTOBUY_NO_BTC_ACCOUNT"],
   btc_wait_over: ["AUTOBUY_NOT_ENOUGH_BTC"],
+  hold_over: ["AUTOBUY_WITHDRAWAL_ON_HOLD"],
   withdrawal_checked: ["AUTOBUY_WITHDRAWAL_UNCHECKED"],
   // Not "paused: key refused" any more; if the key is still refused, it is told afresh.
   enabled: ["AUTOBUY_WALLET_CHANGED", "AUTOBUY_AUTH_FAILURE"],

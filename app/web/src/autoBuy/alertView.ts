@@ -270,6 +270,16 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
           icon,
         };
       }
+      if (kraken && ctxStr(ctx, "error_code") === "not_enough_bitcoin") {
+        // Part of it isn't there: not "safe on Kraken".
+        return {
+          title: "Withdrawal given up: not enough bitcoin on Kraken",
+          message:
+            `Kraken didn't send ${amtBtc} to your node${on}: your account has less than that. ` +
+            `Auto-Buy won't try again for this bitcoin. If some of it is still on Kraken, withdraw it yourself to your node's saved address.` + STAYS,
+          icon,
+        };
+      }
       if (kraken) {
         // G6: the BTC did not leave Kraken; say so, and how to move it by hand.
         return {
@@ -486,6 +496,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         icon,
       };
     }
+    case "AUTOBUY_WITHDRAWAL_ON_HOLD":
+      return {
+        title: `Withdrawal waits: your bitcoin is still on hold at ${ex}`,
+        message:
+          `${amtBtc} that Auto-Buy bought is due to go to your node, but ${ex} doesn't release it yet. ` +
+          `Usually the bank deposit it was bought with is still on hold there. ` +
+          `Nothing was sent, and the bitcoin is still on ${ex}. ` +
+          `Auto-Buy tries again on the next withdrawal day; you don't need to do anything. ` +
+          `If this lasts longer than two weeks, ask ${ex} what holds it.`,
+        icon,
+      };
     case "AUTOBUY_WALLET_CHANGED":
       return {
         title: "Auto-Buy stopped: your node has a new Lightning wallet",

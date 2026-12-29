@@ -1907,6 +1907,7 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   ).get(provider, ...thisAccount(db)) as { total: number };
   if (totalRow.total < SWEEP_MIN_BTC) { // defer, retry next week
     clearAlerts(db, "btc_wait_over");
+    clearAlerts(db, "hold_over");
     return;
   }
 
@@ -2014,12 +2015,22 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
     return;
   }
 
+  // Kraken won't release it yet, and nothing went out (krakenProvider.withdraw): the buys
+  // wait for the next withdrawal day, as often as it takes, and no failure is counted
+  // (Ethan, 2026-12-28; it narrows ruling G6 for this answer only). Only while the account
+  // has the bitcoin: with less than was bought it isn't a hold, and waiting wouldn't help.
+  if (withdrawResult.fundsShort && Number(sweep.btc_amount.toFixed(8)) <= available) {
+    recordWithdrawalOnHold(db, sweep, withdrawResult.detail);
+    return;
+  }
+
   // The exchange adapter decides what an address refusal is.
   // An UNKNOWN outcome (no answer; on Kraken, after its List check) ends the same
   // way and is never re-sent: the runs leave sweep_assigned for good (spec §4).
   const addressRejected = withdrawResult.errorClass === "withdraw_address_rejected";
   const errorCode = addressRejected
     ? "address_not_whitelisted"
+    : withdrawResult.fundsShort ? "not_enough_bitcoin"
     : withdrawResult.delivery === "unknown" ? OUTCOME_UNKNOWN : withdrawResult.refusal ?? `http_${withdrawResult.httpStatus}`;
   if (addressRejected) pauseWithReason(db, "address_not_whitelisted");
   recordWithdrawalFailed(db, sweep, errorCode, withdrawResult.detail);
@@ -2067,6 +2078,7 @@ function recordWithdrawalSent(db: Database.Database, sweep: Sweep, withdrawalId:
   db.transaction(() => {
     db.prepare(`UPDATE autobuy_sweeps SET status = ?, coinbase_tx_id = ? WHERE id = ?`)
       .run(parked ? "awaiting_approval" : "placed", withdrawalId, sweep.id);
+    clearAlerts(db, "hold_over");
     if (parked) {
       raiseAlert(db, {
         type: "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL",
@@ -2076,6 +2088,23 @@ function recordWithdrawalSent(db: Database.Database, sweep: Sweep, withdrawalId:
     }
   }).immediate();
   console.log(`[autobuy-scheduler] sweep placed tx=${withdrawalId} btc=${sweep.btc_amount}`);
+}
+
+/**
+ * Refused by Kraken, for now. The runs are due again, and the row stays, 'on_hold': it is
+ * the record of the refusal, and it keeps this day from asking again.
+ */
+function recordWithdrawalOnHold(db: Database.Database, sweep: Sweep, detail: string): void {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE autobuy_runs SET status = 'sweep_assigned', withdraw_sweep_id = NULL, updated_at = ?
+        WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
+    ).run(nowSec(), sweep.id);
+    db.prepare(`UPDATE autobuy_sweeps SET status = 'on_hold', error_code = 'funds_on_hold', error_message = ? WHERE id = ?`)
+      .run(detail.slice(0, 500), sweep.id);
+    raiseAlert(db, { type: "AUTOBUY_WITHDRAWAL_ON_HOLD", latestRunId: null, context: { btc_amount: roundBtc(sweep.btc_amount) } });
+  }).immediate();
+  console.warn(`[autobuy-scheduler] sweep=${sweep.id} refused as still on hold; its buys wait for the next withdrawal day`);
 }
 
 /**
@@ -2105,6 +2134,7 @@ function recordWithdrawalFailed(
         WHERE withdraw_sweep_id = ? AND status = 'withdraw_placed'`,
     ).run(message, nowSec(), sweep.id);
     if (!oldAccount) caps.recordFailure(db);
+    clearAlerts(db, "hold_over");
     raiseAlert(db, {
       type: "AUTOBUY_SWEEP_FAILED",
       latestRunId: affected.id,

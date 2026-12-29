@@ -33,6 +33,7 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "Membership not confirmed",
   AUTOBUY_WALLET_CHANGED: "New Lightning wallet",
   AUTOBUY_WITHDRAWAL_UNCHECKED: "Withdrawal not checked",
+  AUTOBUY_WITHDRAWAL_ON_HOLD: "Withdrawal on hold",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {

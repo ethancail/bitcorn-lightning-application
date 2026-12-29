@@ -49,6 +49,8 @@ export interface ExchangeFailure {
   refusal?: string;
   /** Set when the account doesn't know the withdrawal asked for (getWithdrawal). */
   notFound?: boolean;
+  /** Kraken, withdraw: refused as more than can be withdrawn now, and its list shows that none was made. */
+  fundsShort?: boolean;
 }
 
 export type ExchangeResult<T> = ({ ok: true } & T) | ExchangeFailure;
@@ -112,7 +114,7 @@ export interface ExchangeSession {
  *                       Each adapter records its figure and source.
  *   waitsForBtc         a withdrawal of more bitcoin than the account has available
  *                       isn't sent, and its buys wait for the next withdrawal day
- *                       (Kraken: no; it refuses, and nothing is retried, ruling G6)
+ *                       (Kraken: no; it is asked, and says so itself: fundsShort)
  */
 export interface ProviderPolicy {
   alertOnSilentPaths: boolean;

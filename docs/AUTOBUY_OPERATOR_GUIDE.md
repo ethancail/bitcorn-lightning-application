@@ -202,6 +202,8 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 | History says "waiting: withdrawals paused" | Withdrawals are paused (or the exchange was switched), so no sweep date can be promised | Resolve the pause; the BTC goes to your node on the next sweep day after |
 | "Auto-Buy paused: Kraken key refused" | Key deleted, changed, or used by another app | Create a new key and connect it |
 | "Paused: exchange switched" | The exchange was switched | Set up the new exchange, then turn Auto-Buy back on |
+| "Withdrawal waits: your bitcoin is still on hold at Kraken" | Kraken doesn't release the bitcoin yet, usually because the deposit it was bought with is still on hold. Nothing was sent | Nothing. Auto-Buy tries again on each withdrawal day. If it lasts longer than two weeks, ask Kraken what holds it (an open order or a loan can, too) |
+| "Withdrawal given up: not enough bitcoin on Kraken" | The account has less bitcoin than Auto-Buy bought, for example because some was moved by hand | Nothing, if you moved it. Otherwise withdraw what is left to your node's saved address yourself |
 | "Withdrawal failed: your BTC is safe on Kraken" | Kraken didn't send the sweep (for example, a review hold) | Withdraw by hand in Kraken to your node's saved address; Auto-Buy won't retry it |
 | "Withdrawal outcome unknown" | Kraken didn't confirm the sweep | Check Withdrawals in Kraken **before** withdrawing anything by hand |
 

@@ -308,6 +308,68 @@ describe("unknown outcomes", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Kraken's answer when the money is still on hold, seen live on 2026-12-03 (E10 step 4).
+// Catches: bitcoin given up that only had to wait, and bitcoin sent twice after waiting.
+describe("the money is still on hold at Kraken (Ethan, 2026-12-28; it narrows G6)", () => {
+  const CREATE = "POST /funding/v1/withdrawals";
+  const WEEK = 7 * 86400;
+  const refusal = (name: string) => () => json({ type: `tag:kraken.com,2025:${name}`, title: name, status: 400 }, 400);
+  const notices = () => alerts().filter((a) => a.type === "AUTOBUY_WITHDRAWAL_ON_HOLD");
+  beforeEach(() => {
+    sweepDayOnly();
+    seedAssigned(0.001);
+    overrides[CREATE] = refusal("InsufficientFunds");
+  });
+
+  it("H1 the buys wait: asked once that day, no failure; the next withdrawal day it is sent, once, and the notice ends", async () => {
+    for (const t of [T0, T0 + 900, T0 + 86400]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(runs()).toMatchObject([{ status: "sweep_assigned" }]);
+    expect(config()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 0 });
+    expect(notices()).toMatchObject([{ status: "active", severity: "warning", context: { btc_amount: 0.001 } }]);
+    expect(active("AUTOBUY_SWEEP_FAILED")).toEqual([]);
+
+    delete overrides[CREATE];
+    for (const t of [T0 + WEEK, T0 + WEEK + 900, T0 + 2 * WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(2); // the refused one, and the one Kraken took
+    expect(runs()).toMatchObject([{ status: "withdraw_placed" }]);
+    expect(notices()).toMatchObject([{ status: "resolved" }]);
+  });
+
+  it("H2 still on hold a week later: it waits on, and a dismissed notice stays away", async () => {
+    await tickAt(T0);
+    db.prepare("UPDATE autobuy_alerts SET status = 'dismissed'").run();
+    await tickAt(T0 + WEEK);
+    expect(runs()).toMatchObject([{ status: "sweep_assigned" }]);
+    expect(notices()).toMatchObject([{ status: "dismissed" }]);
+  });
+
+  it("H3 Kraken's list has the withdrawal all the same: it went out, and is never sent again", async () => {
+    overrides["GET /funding/v1/withdrawals"] = () => json({ withdrawals: [{
+      withdrawal_id: WD_ID, status: "pending", address_id: ADDRESS_ID, create_time: new Date(T0 * 1000).toISOString(),
+      amount: { asset: {}, amount: "0.000985" }, fee: { asset: {}, amount: "0.000015" },
+    }] });
+    for (const t of [T0, T0 + WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(sweeps()).toMatchObject([{ status: "placed", coinbase_tx_id: WD_ID }]);
+    expect(notices()).toEqual([]);
+  });
+
+  it.each([
+    ["the list can't be read, so it isn't proved that nothing went out", () => { overrides["GET /funding/v1/withdrawals"] = () => json({}, 503); }, "http_400"],
+    ["the account has less than was bought: moved, not on hold", () => { overrides["POST /0/private/BalanceEx"] = () => ok0({ XXBT: { balance: "0.0005", hold_trade: "0" } }); }, "not_enough_bitcoin"],
+    ["any other refusal", () => { overrides[CREATE] = refusal("InvalidAmount"); }, "http_400"],
+  ])("H4 %s: given up and told, as before, and never sent again", async (_n, set, error_code) => {
+    set();
+    for (const t of [T0, T0 + WEEK]) await tickAt(t);
+    expect(count(CREATE)).toBe(1);
+    expect(runs()).toMatchObject([{ status: "failed_withdraw" }]);
+    expect(active("AUTOBUY_SWEEP_FAILED")).toMatchObject([{ context: { error_code } }]);
+    expect(notices()).toEqual([]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 describe("approval_request_id (G1)", () => {
   beforeEach(() => {
     sweepDayOnly();
