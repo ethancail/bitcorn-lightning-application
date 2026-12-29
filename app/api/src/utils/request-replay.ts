@@ -44,18 +44,25 @@ const READ_PATH = [
   "wrap",
 ] as const;
 
-/** Collect the full request body. Resolves to an empty Buffer for no body. */
+/**
+ * Collect the full request body. Resolves to an empty Buffer for no body.
+ *
+ * Over the limit it rejects at once, keeps nothing, and lets the rest of the
+ * body run off. Destroying the request here instead closed the connection the
+ * caller's 413 goes out on. A sender that never stops is cut off by the
+ * server's own requestTimeout (Node's default, 5 minutes).
+ */
 export function readRawBody(req: http.IncomingMessage, limitBytes = 1_048_576): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (c: Buffer) => {
       size += c.length;
       // A body this large is not a legitimate request to any route here; refuse
       // rather than buffer without bound.
       if (size > limitBytes) {
+        chunks = [];
         reject(new Error("body_too_large"));
-        req.destroy();
         return;
       }
       chunks.push(c);
