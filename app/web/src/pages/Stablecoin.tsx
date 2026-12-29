@@ -216,7 +216,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
   const feeBps = contractState?.current_fee_bps ?? null;
   const balanceHuman = balance ? groupThousands(balance.balance_human) : null;
-  const startStep = initialLoadDone && walletStatus !== null
+  /** The node offered the BitCorn wallet once and doesn't any more: only its own page opens it. Until another one is linked, nothing here may lead money into it or say that one is ready for use. */
+  const turnedOff = bitcorn === null && walletStatus?.wallet_kind === "bitcorn";
+  const startStep = initialLoadDone && walletStatus !== null && !(turnedOff && walletAddress !== null)
     ? nextStartStep({
         hasWallet: walletAddress !== null,
         payments: payments.view.kind === "loaded" && bitcorn?.others.read !== false ? payments.rows.length + payments.pending.length + (bitcorn?.maybe.length ?? 0) + (bitcorn?.went.length ?? 0) + (maybeGone ? 1 : 0) : null,
@@ -224,7 +226,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
         awaitingFirstSync: isAwaitingFirstSync(walletStatus),
       })
     : null;
-  const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render;
+  const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render && !turnedOff;
   // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
   const openTask = canAct ? task : null;
 
@@ -310,8 +312,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
       {notices}
 
-      {/* The node offered the BitCorn wallet once and doesn't any more: only its own page opens it. */}
-      {bitcorn === null && walletStatus?.wallet_kind === "bitcorn" && <WalletElsewhere linked={walletAddress !== null} />}
+      {turnedOff && <WalletElsewhere linked={walletAddress !== null} />}
 
       {walletAddress !== null && openTask?.kind !== "send" && (
         <section className="bal" aria-label="Balance">
@@ -371,7 +372,12 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
       ) : (
         <>
           {sentEntry && <SentPanel payment={sent} failed={sentEntry.status === "failed"} />}
-          {startStep !== null && (startStep === "link" || canAct) ? (
+          {turnedOff && startStep === "link" ? (
+            // Without the steps, and still with the way to another wallet: nothing else on this page has one while none is linked.
+            <section className="panel ops">
+              <div className="panel-body"><LinkWalletStep onLinked={() => void fetchAll()} /></div>
+            </section>
+          ) : startStep !== null && (startStep === "link" || canAct) ? (
             <GettingStarted
               step={startStep}
               linkWallet={<LinkWalletStep onLinked={() => void fetchAll()} />}
