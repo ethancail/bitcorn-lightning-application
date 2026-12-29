@@ -253,11 +253,12 @@ describe("unclassified mutations go through the guard too", () => {
 });
 
 // ─── The two bodiless capital routes, by name ───────────────────────────────
-// Each moves funds, takes no parameter, and is exempt from confirmation — so
-// before this guard a bodiless text/plain POST from any site ran it.
-const CAPITAL: Array<[url: string, counter: "autobuyTick" | "autoLoopOut"]> = [
-  ["/api/autobuy/execute-now", "autobuyTick"],
-  ["/api/treasury/rebalance/loop-out/auto", "autoLoopOut"],
+// Each moves funds, takes no parameter it acts on, and is exempt from confirmation —
+// so before this guard a bodiless text/plain POST from any site ran it. The body is
+// what the permitting control sends (execute-now: the scheduled buy it is for).
+const CAPITAL: Array<[url: string, counter: "autobuyTick" | "autoLoopOut", body: string | undefined]> = [
+  ["/api/autobuy/execute-now", "autobuyTick", '{"expected_next_run_at":null}'],
+  ["/api/treasury/rebalance/loop-out/auto", "autoLoopOut", undefined],
 ];
 
 // ─── pay-from-node: confirmed by echo, no longer bodiless (2026-11-05 D1) ───
@@ -306,7 +307,7 @@ describe("POST /api/subscription/pay-from-node", () => {
   });
 });
 
-describe.each(CAPITAL)("POST %s", (url, counter) => {
+describe.each(CAPITAL)("POST %s", (url, counter, body) => {
   it("bodiless text/plain is refused and the primitive never runs", async () => {
     const r = await call("POST", url, { "content-type": "text/plain" });
     expect(r.status).toBe(415);
@@ -320,10 +321,10 @@ describe.each(CAPITAL)("POST %s", (url, counter) => {
     expect(probe[counter]).toBe(0);
   });
 
-  it("bodiless application/json reaches the primitive (permitting control: the counter can see a run)", async () => {
+  it("application/json reaches the primitive (permitting control: the counter can see a run)", async () => {
     // execute-now refuses (409) unless Auto-Buy is enabled (kraken-unknown-outcome F-C).
     db.prepare(`UPDATE autobuy_config SET enabled = 1 WHERE id = 1`).run();
-    const r = await call("POST", url, { "content-type": "application/json" });
+    const r = await call("POST", url, { "content-type": "application/json" }, body);
     expect(r.status).toBe(200);
     expect(probe[counter]).toBe(1);
   });

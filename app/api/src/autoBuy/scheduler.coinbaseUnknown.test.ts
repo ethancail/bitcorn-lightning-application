@@ -181,6 +181,34 @@ describe("after a restart, or beside another process", () => {
     expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
   });
 
+  it("the same for a member's very first buy, which has no scheduled time yet", async () => {
+    db.prepare("UPDATE autobuy_config SET next_run_at = NULL").run();
+    let atTheStop: Buffer | null = null; // the database as the order leaves
+    vi.stubGlobal("fetch", ((real: typeof fetch) => async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") atTheStop ??= db.serialize();
+      return real(url, init);
+    })(fetch));
+    await tickAt(T0);
+    db.close();
+    db = new Database(atTheStop!);
+    await tickAt(T0 + TICK);
+    expect(book).toHaveLength(1);
+    expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+  });
+
+  it("the membership isn't known when a held buy could be placed again: it stays held, and is placed when it is", async () => {
+    next = { taken: false, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    db.prepare("DELETE FROM subscription_local_token").run();
+    await tickAt(T0 + TICK);
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+    seedToken(db, { scope: "full", expiresAtMs: (T0 + 400 * 86400) * 1000 });
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toHaveLength(1);
+    expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+  });
+
   it("and if it can't be looked up then, the slot is held: neither bought again nor skipped", async () => {
     book = [order()];
     listBroken = true;

@@ -15,7 +15,7 @@ import type { AlertType, FailureSignal } from "./alerts";
 import { raiseAlert as storeAlert, clearAlerts } from "./alertStore";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
-import { entitlementOf } from "./entitlement";
+import { entitlementOf, type Entitlement } from "./entitlement";
 import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
 import { decideFundedBuy, neededWithFeeRoom, orderableUsd, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
@@ -341,8 +341,18 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // pending checks, so a tick with nothing due writes nothing.
   const nowMs = Date.now();
 
-  // Entitlement (R2, R18): a skip row, an alert, and the slot advances.
+  // Entitlement (R2, R18). A token that is missing or out of date says nothing about
+  // the membership (the node was off, or couldn't reach the treasury): the due buy
+  // stays PENDING, as without a price below, and is made once the token is back
+  // (Ethan, 2026-12-28). A lapsed member's token says so: a skip row, an alert, and
+  // the slot advances.
   const ent = entitlementOf(db, nowMs);
+  if (!ent.entitled && ent.reason !== "payment_scope") {
+    raiseMembershipUnconfirmed(db, ent, cfg.next_run_at);
+    console.warn(`[autobuy-scheduler] membership not confirmed (${ent.reason}); buy left pending`);
+    return;
+  }
+  clearAlerts(db, "membership_known");
   if (!ent.entitled) {
     const runId = insertSkippedRow(db, STATUS_NOT_ENTITLED, ent.reason, null, null);
     raiseAlert(db, {
@@ -502,7 +512,13 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // All checks pass — place the buy in the selected currency.
   // An unknown outcome is held (below) and looked up first at the next tick
   // (reconcileHeldBuys), on both exchanges (Coinbase since 2026-12-28).
-  const slot = cfg.next_run_at ?? now;
+  // A first buy has no slot yet: it is written down before the order leaves, so that
+  // after a stop the same order id is asked for again.
+  if (!cfg.next_run_at) {
+    cfg.next_run_at = now;
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(now);
+  }
+  const slot = cfg.next_run_at;
   const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
   if (!placed.ok) {
     if (placed.belowMinimum) {
@@ -586,6 +602,15 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   snapshotWrittenThisTick = false; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
   console.log(`[autobuy-scheduler] placed ${partial ? "PARTIAL " : ""}buy order=${placed.orderId} ${currency.toLowerCase()}=${orderUsd}${partial ? ` of ${intendedUsd}` : ""} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
+}
+
+/** A buy is due, and the node's token can't say what the membership is. One notice per outage. */
+function raiseMembershipUnconfirmed(db: Database.Database, ent: Extract<Entitlement, { entitled: false }>, dueAt: number | null): void {
+  raiseAlert(db, {
+    type: "AUTOBUY_MEMBERSHIP_UNCONFIRMED",
+    latestRunId: null,
+    context: { reason: ent.reason, expires_at: ent.expires_at, due_at: dueAt },
+  });
 }
 
 /**
@@ -777,7 +802,8 @@ function heldOrderedUsd(row: Pick<HeldRow, "error_code" | "intended_buy_usd">): 
  *                    resets (decision 4)
  *   not found      → re-placed under the SAME client order id at the ORIGINAL
  *                    amount and currency, after entitlement and the caps only;
- *                    while a limit is rejected (F47) it stays held instead
+ *                    while a limit is rejected (F47), or the membership isn't
+ *                    known (no token in date), it stays held instead
  *                    (decision 2: never re-sized, no price, tier, minimum or
  *                    funds gate). A gate that refuses settles the row as that
  *                    skip; the exchange's answer settles it as for any buy.
@@ -849,6 +875,12 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
 
   // Not found: the order never reached the exchange. Entitlement and the caps only.
   const ent = entitlementOf(db, Date.now());
+  if (!ent.entitled && ent.reason !== "payment_scope") {
+    // Not known whether the membership is paid up: it stays held, and nothing failed.
+    raiseMembershipUnconfirmed(db, ent, row.scheduled_for);
+    return false;
+  }
+  clearAlerts(db, "membership_known");
   if (!ent.entitled) {
     settleHeld(db, row, catchUp, STATUS_NOT_ENTITLED, ent.reason);
     raiseAlert(db, {
@@ -987,24 +1019,40 @@ function settleHeld(
   }
 }
 
-export type ExecuteNowRefusal = "not_enabled" | "tick_in_flight" | "buy_outcome_unknown";
+export type ExecuteNowRefusal = "not_enabled" | "tick_in_flight" | "buy_outcome_unknown" | "schedule_moved";
 
 /**
  * POST /api/autobuy/execute-now's guard and cursor write (F-C). Refused while
- * Auto-Buy is not enabled, while a tick is running, or while a buy's outcome
- * is unknown; otherwise it moves next_run_at to now, which makes the scheduled
+ * Auto-Buy is not enabled, while a tick is running, while a buy's outcome is
+ * unknown, or when the buy it is for has moved; otherwise it moves next_run_at to now, which makes the scheduled
  * buy due, and the route then runs a tick. Moving the cursor while a buy is
  * held would key a NEW client order id, so the held order would never be
  * looked up and a second one would be placed (G1). Synchronous, so no tick can
  * start between this check and the route's runTick.
+ *
+ * `expected` is the next_run_at the page showed when the member pressed: the buy the
+ * press is for. Once that has moved, the buy was made (or the schedule changed), and a
+ * press whose first answer got lost would be a second buy (bug hunt 3, finding 3).
+ *
+ * A buy that is already due keeps its slot, for the same reason as a held one: its
+ * order may exist from a tick the app stopped in, and only the same id finds it.
  */
-export function prepareExecuteNow(db: Database.Database): ExecuteNowRefusal | null {
+export function prepareExecuteNow(db: Database.Database, expected: number | null): ExecuteNowRefusal | null {
   const cfg = readConfig(db);
   if (!cfg || cfg.enabled !== 1) return "not_enabled";
   if (tickInFlight) return "tick_in_flight";
   if (hasHeldBuy(db)) return "buy_outcome_unknown";
-  db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(nowSec());
+  if (cfg.next_run_at !== expected) return "schedule_moved";
+  const now = nowSec();
+  if (cfg.next_run_at === null || cfg.next_run_at > now) {
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(now);
+  }
   return null;
+}
+
+/** Is a tick running right now? GET /status says so: a page that lost Execute Now's answer waits for its end. */
+export function isTickInFlight(): boolean {
+  return tickInFlight;
 }
 
 /**
@@ -1540,6 +1588,8 @@ async function placeCatchUp(
   // order was placed now, and the missed slots keep their own rows.
   // An order already in the history (the app stopped before it claimed the
   // intervals) keeps its row; only the claim is made up for.
+  // created_at is when the key was read, as on a held row: one saved while the order
+  // was on its way is newer than the buy (IN_THIS_ACCOUNT).
   const now = nowSec();
   const runId = recordedRunId(db, session.provider, placed.orderId) ?? Number(db.prepare(
     `INSERT INTO autobuy_runs
@@ -1549,7 +1599,7 @@ async function placeCatchUp(
      VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     now, mult, cfg.base_unit_usd, total,
-    placed.orderId, currenciesChecked, currency, now, now, session.provider,
+    placed.orderId, currenciesChecked, currency, keyReadAt, now, session.provider,
     ...decisionValues(d),
   ).lastInsertRowid);
 

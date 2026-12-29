@@ -618,7 +618,11 @@ describe("status · a computeMissedSummary failure is distinguishable from an em
 // gate (a skip row and an alert) and the spot gate (pending, an alert, no row).
 // ─────────────────────────────────────────────────────────────────────────────
 describe("execute-now · the entitlement and spot gates apply", () => {
-  const execNow = () => call("POST", "/api/autobuy/execute-now", undefined);
+  const execNow = () => {
+    const n = Math.floor(Date.now() / 1000) + 3600; // the next scheduled buy; reset() leaves a long overdue one
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(n);
+    return call("POST", "/api/autobuy/execute-now", { expected_next_run_at: n });
+  };
   const allRuns = () => db.prepare(`SELECT * FROM autobuy_runs ORDER BY id`).all() as any[];
   const alertsOf = (type: string) => db.prepare(`SELECT * FROM autobuy_alerts WHERE type = ?`).all(type) as any[];
 

@@ -51,6 +51,7 @@ import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let runTick: (db: Database.Database) => Promise<void>;
+let clientOrderIdFor: typeof import("./scheduler").clientOrderIdFor;
 let db: Database.Database;
 
 const PRICE = 400_000;
@@ -119,13 +120,15 @@ async function kraken(c: Call): Promise<Response> {
 }
 
 const addOrders = () => calls.filter((c) => c.path === "/0/private/AddOrder").length;
+/** Execute Now as the page sends it: for the scheduled buy it shows. */
+const execute = (expected: number | null = nextRunAt()) => call("POST", "/api/autobuy/execute-now", { expected_next_run_at: expected });
 const nextRunAt = () => (db.prepare(`SELECT next_run_at FROM autobuy_config WHERE id = 1`).get() as { next_run_at: number }).next_run_at;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   ({ handleRequest } = await import("../index"));
-  ({ runTick } = await import("./scheduler"));
+  ({ runTick, clientOrderIdFor } = await import("./scheduler"));
   ({ db } = await import("../db"));
   const { runMigrations } = await import("../db/migrate");
   runMigrations();
@@ -182,7 +185,7 @@ describe("POST /api/autobuy/execute-now", () => {
     expect(nextRunAt()).toBe(SLOT);
 
     vi.setSystemTime((T0 + 30) * 1000);
-    const r = await call("POST", "/api/autobuy/execute-now");
+    const r = await execute();
     expect(r).toEqual({ status: 409, body: { error: "buy_outcome_unknown" } });
     expect(addOrders()).toBe(1);
     expect(book).toHaveLength(1);
@@ -191,7 +194,7 @@ describe("POST /api/autobuy/execute-now", () => {
 
   it("X2 while Auto-Buy is not enabled it is refused (409) and the cursor is not moved", async () => {
     db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = 'consecutive_failures', next_run_at = ? WHERE id = 1`).run(T0 + 86400);
-    const r = await call("POST", "/api/autobuy/execute-now");
+    const r = await execute();
     expect(r).toEqual({ status: 409, body: { error: "not_enabled" } });
     expect(nextRunAt()).toBe(T0 + 86400);
   });
@@ -202,7 +205,7 @@ describe("POST /api/autobuy/execute-now", () => {
     balanceGate = new Promise<void>((r) => { release = r; });
     const tick = runTick(db);
     await vi.waitFor(() => expect(calls.some((c) => c.path === "/0/private/BalanceEx")).toBe(true));
-    const r = await call("POST", "/api/autobuy/execute-now");
+    const r = await execute();
     release();
     await tick;
     expect(r).toEqual({ status: 409, body: { error: "tick_in_flight" } });
@@ -212,10 +215,44 @@ describe("POST /api/autobuy/execute-now", () => {
 
   it("X4 control: enabled, nothing held, no tick running: it buys now, once", async () => {
     db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(T0 + 86400);
-    const r = await call("POST", "/api/autobuy/execute-now");
+    const r = await execute();
     expect(r).toEqual({ status: 200, body: { ok: true } });
     expect(addOrders()).toBe(1);
     expect(nextRunAt()).toBeGreaterThan(T0);
+  });
+
+  // Bug hunt 3, finding 3: the answer to the first press never reached the page.
+  it("X5 pressed again for the same scheduled buy: refused (409), one order", async () => {
+    const shown = T0 + 86400;
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(shown);
+    await execute(shown);
+    vi.setSystemTime((T0 + 30) * 1000);
+    const after = nextRunAt();
+    expect(await execute(shown)).toEqual({ status: 409, body: { error: "schedule_moved" } });
+    expect(addOrders()).toBe(1);
+    expect(nextRunAt()).toBe(after);
+  });
+
+  it("X6 a press that doesn't say which buy it is for is refused (400): a page from before the update", async () => {
+    expect(await call("POST", "/api/autobuy/execute-now")).toEqual({ status: 400, body: { error: "scheduled_buy_required" } });
+    expect(addOrders()).toBe(0);
+  });
+
+  it("X7 a buy that is already due keeps its slot, so an order the app stopped in the middle of is found, not placed again", async () => {
+    book.push({ txid: "OTX1AA-AAAAA-AAAAAA", clOrdId: clientOrderIdFor("scheduled", SLOT), cost: 100, listedAt: 0 });
+    await execute(SLOT);
+    expect(addOrders()).toBe(0);
+    expect(book).toHaveLength(1);
+  });
+
+  it("X8 the status says while a tick is running, so the page can wait for its end", async () => {
+    let release!: () => void;
+    balanceGate = new Promise<void>((r) => { release = r; });
+    const tick = runTick(db);
+    expect((await call("GET", "/api/autobuy/status")).body.config.tick_in_flight).toBe(true);
+    release();
+    await tick;
+    expect((await call("GET", "/api/autobuy/status")).body.config.tick_in_flight).toBe(false);
   });
 });
 

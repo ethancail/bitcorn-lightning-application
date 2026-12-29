@@ -426,7 +426,7 @@ describe("controls", () => {
     addOrderMode = "hang";
     await tickAt(T0);
     addOrderMode = "fill";
-    db.prepare(`DELETE FROM subscription_local_token`).run();
+    seedToken(db, { scope: "payment", expiresAtMs: (T0 + 86400) * 1000 }); // lapsed; an absent token only waits
     await tickAt(T0 + 900);
     expect(count("POST /0/private/AddOrder")).toBe(1);
     expect(buys().map((r) => r.status)).toEqual(["skipped_not_entitled"]);
