@@ -21,6 +21,7 @@ import {
   getRouteToDestination,
   createChainAddress,
   getChainAddresses,
+  signChainAddressMessage,
   getUtxos,
   signMessage,
   verifyMessage,
@@ -676,6 +677,28 @@ export async function getLndChainAddresses(timeoutMs = LND_FAST_CALL_TIMEOUT_MS)
     timeoutMs,
   );
   return addresses.map((a) => a.address);
+}
+
+/**
+ * Does the node's own wallet hold this address's key? LND signs a fixed text with it
+ * (walletrpc SignMessageWithAddr, LND 0.16 and later): one lookup, as quick with 50,000
+ * addresses as with one, where the list above takes LND about 0.8 ms for each. A
+ * signature is proof. `false` proves nothing: not its address, or LND couldn't say.
+ * Nothing is sent, and the text starts with LND's "Bitcoin Signed Message:", so the
+ * signature is good for nothing else.
+ */
+export async function ownsLndChainAddress(address: string): Promise<boolean> {
+  try {
+    const { lnd } = getLndClient();
+    await withDeadline(
+      "ownsLndChainAddress",
+      () => signChainAddressMessage({ lnd, address, message: "Is this address my own?" }),
+      LND_FAST_CALL_TIMEOUT_MS,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

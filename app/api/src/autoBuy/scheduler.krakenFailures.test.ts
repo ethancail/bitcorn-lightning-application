@@ -45,7 +45,7 @@ vi.mock("./coinbaseClient", () => ({
   pollWithdraw: stubs.pollWithdraw,
 }));
 vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==" }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })), getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })), getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";

@@ -84,6 +84,15 @@ export const LND_FAST_CALL_TIMEOUT_MS = 3_000;
 export const LND_GOSSIP_CALL_TIMEOUT_MS = 10_000;
 
 /**
+ * Deadline for Auto-Buy's one read of the wallet's whole address list (checkWallet).
+ * MEASURED on the OptiPlex, 2026-12-29: 5,002 addresses took LND 3.9 s, about 0.8 ms each;
+ * 30 s is some 37,000 there, or 6,000 on a node six times slower. Read only when LND
+ * couldn't sign with the address (ownsLndChainAddress), so not on a healthy node, and a
+ * scheduler tick, one every 15 minutes, may wait that long.
+ */
+export const LND_ADDRESS_LIST_TIMEOUT_MS = 30_000;
+
+/**
  * Deadline for fetching one whole block (`getLndBlock`).
  *
  * ⚠ ARGUED, NOT DERIVED — the same status as LND_GOSSIP_CALL_TIMEOUT_MS. The

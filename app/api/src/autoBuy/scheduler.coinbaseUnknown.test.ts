@@ -25,7 +25,7 @@ h.pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ t
 const price = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: price.get }));
 vi.mock("./credentials", () => ({ decrypt: () => h.pem }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(), getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(), getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { ENV } from "../config/env";
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
