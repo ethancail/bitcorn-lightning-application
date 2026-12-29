@@ -577,8 +577,9 @@ export type ExecutePayFromNodeResult =
  * Who is sending, tagged by origin and REQUIRED, so no caller can drop the
  * echo by omission (spec §2.3).
  *  - manual: the route. `expected` is the echo of what the member was shown,
- *    the fee and its rate included; the two flags are the member's deliberate acknowledgements, each read
- *    only when literally `true` in the confirmed body.
+ *    the fee and its rate included; the two flags are the member's deliberate
+ *    acknowledgements, each read only when literally `true` in the confirmed
+ *    body.
  *  - auto: the scheduler. No echo and no acknowledgement: auto-pay never pays
  *    twice and never pays above the acknowledged price (R3, D3).
  */
