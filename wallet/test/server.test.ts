@@ -217,6 +217,20 @@ test("sends on only an operation it agreed to pay for, exactly as agreed", async
   assert.equal(await outcome("/sponsor/send", { ...later, signature: "0x1234" }), "paid");
 });
 
+// catches: a stranger having our Base node asked without end about one operation, by sending it with false signatures; a neighbour's true one turned away because of that; and one
+// that went called "nothing was sent" once it was brought to us too often, so that it is paid again
+test("one operation is brought to the Base node only so many times, whatever its signature, and past that nobody is told that nothing was sent", async () => {
+  const most = LIMITS.triesPerOperation;
+  const bring = async (op: object, signature: Hex) => { const all = []; for (let i = 0; i < most + 2; i++) all.push(await outcome("/sponsor/send", { ...op, signature }, { ip: "41.0.113.1" })); return all; };
+  const { body: { op } } = await ask(sending(walletAddress(starter())));
+  const { body: { op: honest } } = await ask(sending(walletAddress(starter())));
+  chainAsked = [];
+  assert.deepEqual(await bring(op, FALSE), [...Array(most).fill("not_allowed"), "send_unsure", "send_unsure"]);
+  assert.equal(chainAsked.length, 3 * most);
+  const said = await bring(honest, "0x1234");
+  assert.deepEqual([said[0], said.at(-1), said.filter((x) => x !== "paid" && x !== "send_unsure")], ["paid", "send_unsure", []]);
+});
+
 test("only a no about the operation itself counts as not sent; anything else is not known", async () => {
   const answers = async (error: Error) => {
     const { body: { op } } = await ask(making());

@@ -79,6 +79,11 @@ export const LIMITS = {
   again: 600,
   /** How often one operation we agreed to may be handed to the bundler. Counted for the operation: nobody else can use it up. */
   sendsPerOperation: 3,
+  /**
+   * How often in an hour one operation we agreed to may be brought to us to be sent, whatever its signature: each time costs 3 calls to the Base node, before anybody knows whether
+   * the wallet's own key signed it. Counted for the operation and not for the connection, so no neighbour can use it up. A window brings each one once.
+   */
+  triesPerOperation: 10,
   /** Everyone together, in gwei. Separate pots, so that a rush of one thing can't stop another, and nobody without a ticket can fill what members with one are paid from. */
   total: { create: 4_000_000, member: 11_000_000, recover: 4_000_000, out: 4_000_000 } satisfies Record<Pot, number>,
   /** The most one operation may cost, in gwei. The window holds to it too, whatever the server says. Above it the network is unusually expensive, and we wait. No more than one share of the smallest pot. */

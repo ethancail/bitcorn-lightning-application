@@ -224,6 +224,8 @@ export async function send(body: unknown, s: Services): Promise<{ hash: Hex }> {
   allowed(op);
   const hash = hashOf(op);
   if (!(await s.ledger.isAgreed(hash))) throw new No(403, "not_allowed");
+  // Before the Base node is asked anything. Never "nothing was sent": one of those before may have been the real one, and may have gone.
+  if (!(await s.reads.count("sends", 1, [[hash, LIMITS.triesPerOperation]]))) throw new No(502, "send_unsure");
   try {
     // Its owner can point a wallet at another contract at any time, so look again. All of it before it counts for that wallet.
     if (op.initCode === "0x") await Promise.all([assertGenuine(op.sender, s), assertSigned(op, hash, s)]);
