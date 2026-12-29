@@ -75,8 +75,8 @@ import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { knownPeerNames } from "./utils/peer-name";
-import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
-import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
+import { normalizeAlias, validateAliasFormat, lndDefaultAlias } from "./profile/aliasValidation";
+import { getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
 import { normalizeBitcornName, validateBitcornName } from "./profile/nameValidation";
 import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
@@ -1650,11 +1650,9 @@ async function dispatchRequest(
           return;
         }
         const normalized = normalizeAlias(parsed.alias);
-        // Generic rejection for ALL set-path failures (format + blocklist) so
-        // the blocklist is never explained (Gate-1 decision 3).
-        const fmt = validateAliasFormat(normalized);
-        const blocked = fmt.valid && isAliasBlocked(normalized, getBlockedAliasList());
-        if (!fmt.valid || blocked) {
+        // No blocked names here: that list is the treasury's, checked where members
+        // send it their names (subscription/memberName.ts).
+        if (!validateAliasFormat(normalized).valid) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "alias_not_available", detail: "This alias is not available, please choose another" }));
           return;
