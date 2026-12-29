@@ -15,6 +15,7 @@ import { channelPeerName } from "../utils/peer-name";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
 import { listSetAsidePayments, setAsideAlert } from "../subscription/setAside";
+import { signUpsFullAlert } from "../subscription/signUpLimit";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
 import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
 
@@ -26,8 +27,8 @@ export type TreasuryAlert = {
    * The plain-language heading the dashboard prints. SET WHERE EACH ALERT IS
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
    * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
-   * db/safeCopy.ts, in subscription/creditWaitAlert.ts and in
-   * subscription/setAside.ts — never
+   * db/safeCopy.ts, in subscription/creditWaitAlert.ts, in
+   * subscription/setAside.ts and in subscription/signUpLimit.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -159,6 +160,11 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // SQLite only. Stays until each is counted or left (cli/count-payment.ts).
   const setAside = setAsideAlert(listSetAsidePayments(), now);
   if (setAside) alerts.push(setAside);
+
+  // --- New members turned away because the hour's places were used up ---
+  // In memory (signUpLimit.ts); one a day at most.
+  const signUpsFull = signUpsFullAlert(now);
+  if (signUpsFull) alerts.push(signUpsFull);
 
   // --- The database's safe copy ---
   // The last copy was refused (damaged, or fewer records), told at once; or the

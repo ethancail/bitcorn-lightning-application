@@ -337,7 +337,7 @@ Computed on read — nothing is persisted. Each entry is
 `heading` is the plain-language title the Dashboard prints (e.g. "Daily loss limit
 reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
 `channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`, `subscription/setAside.ts`,
-`lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts` — and the Dashboard falls back to
+`subscription/signUpLimit.ts`, `lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts` — and the Dashboard falls back to
 "Treasury alert" without it; it never derives a heading from `type`.
 
 Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
@@ -346,7 +346,7 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
-`SUBSCRIPTION_PAYMENT_SET_ASIDE` ·
+`SUBSCRIPTION_PAYMENT_SET_ASIDE` · `SIGN_UPS_FULL` ·
 `LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED`
 
 **`SAFE_COPY_OLD`** ("No recent safe copy of the member records") — `warning` when the
@@ -391,6 +391,12 @@ counts for it (`docs/DATABASE.md`, `subscription_price_change`). It gave no memb
 `data.payments[]`: `{ outpoint, member, amount_sats, confirmed_at, price_sats }`. Read from the
 database, so a restart keeps it. It ends when the operator counts the payment or leaves it:
 operator-runbook.md § Counting a payment by hand. That is a command, not a route.
+
+**`SIGN_UPS_FULL`** ("New members had to wait") — `warning` for 24 hours from the first new node
+turned away because the hour's places were used up (`subscription/signUpLimit.ts`); a node held
+back only because its own internet connection had its share does not raise it. One a day at
+most. `data`: `{ per_hour }`. In memory, so a restart ends it, and the next node turned away
+starts a new one. What to do: operator-runbook.md § A new member can't get in.
 
 `LND_FAULT` and `ONCHAIN_RESERVE_CHECK_SKIPPED` are emitted when the on-chain reserve check cannot complete. Before they
 existed, an LND fault made `ONCHAIN_RESERVE_BREACHED` / `_NEAR` silently vanish,

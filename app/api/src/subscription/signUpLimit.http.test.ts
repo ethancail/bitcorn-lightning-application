@@ -1,7 +1,8 @@
 // guards: trust, integrity
 // The hourly limit on new members at POST /api/subscription/token.
 // catches: more new members than the hour has places for, and a member, a known node
-// or one from another internet connection being held up when the places are gone.
+// or one from another internet connection being held up when the places are gone;
+// a treasury never told, or told about it for good.
 
 import fs from "fs";
 import os from "os";
@@ -94,6 +95,26 @@ it("meanwhile a member, a node with a connection and one in Contacts get their t
 
   db.prepare("UPDATE subscription SET created_at = created_at - 3600000").run();
   expect((await ask(newcomer)).status).toBe(200);
+});
+
+it("the treasury is told once a day that the hour was full, and not when one connection had its share", async () => {
+  const start = Date.now() + 100 * 86_400_000; // clear of the tests above
+  vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  try {
+    const told = () => limit.signUpsFullAlert(Date.now())?.at ?? null;
+    for (let i = 0; i <= limit.NEW_MEMBERS_PER_NETWORK; i++) await ask(newKey(), "203.0.113.50");
+    expect(told()).toBeNull();
+    while (count("subscription") < limit.NEW_MEMBERS_PER_HOUR) await ask(newKey());
+    await ask(newKey());
+    expect(told()).toBe(start);
+    vi.setSystemTime(start + 60_000);
+    await ask(newKey());
+    expect(told()).toBe(start); // the same notice, not a second
+    vi.setSystemTime(start + 86_400_000);
+    expect(told()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("one internet connection gets only its share of the places", async () => {

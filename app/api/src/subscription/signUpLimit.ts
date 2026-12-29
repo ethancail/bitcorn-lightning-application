@@ -17,6 +17,7 @@
 // are in memory only: no internet address is stored.
 
 import net from "net";
+import type { TreasuryAlert } from "../api/treasury-alerts";
 import { db } from "../db";
 
 export const NEW_MEMBERS_PER_HOUR = 20;
@@ -31,6 +32,26 @@ export class SignUpsFullError extends Error {
     super("The treasury has let in as many new members as it does in an hour. Ask again later.");
     this.name = "SignUpsFullError";
   }
+}
+
+const DAY_MS = 24 * HOUR_MS;
+/** When the notice below last began. In memory: after a restart the next node
+ *  turned away begins one. */
+let fullSince = 0;
+
+/** One notice a day at most, for a day from the first node turned away because the hour was full. */
+export function signUpsFullAlert(nowMs: number): TreasuryAlert | null {
+  if (nowMs - fullSince >= DAY_MS) return null;
+  return {
+    type: "SIGN_UPS_FULL",
+    heading: "New members had to wait",
+    severity: "warning",
+    message:
+      `More than ${NEW_MEMBERS_PER_HOUR} new nodes asked to join within an hour, so some have to wait and ask again by themselves; ` +
+      "to let somebody in at once, add their Node ID in Contacts.",
+    data: { per_hour: NEW_MEMBERS_PER_HOUR },
+    at: fullSince,
+  };
 }
 
 let underWay = 0;
@@ -62,7 +83,10 @@ export async function withinSignUpLimit<T>(pubkey: string, ip: string | null, si
 
   const since = Date.now() - HOUR_MS;
   const { n } = db.prepare("SELECT COUNT(*) AS n FROM subscription WHERE created_at > ?").get(since) as { n: number };
-  if (n + underWay >= NEW_MEMBERS_PER_HOUR) throw new SignUpsFullError();
+  if (n + underWay >= NEW_MEMBERS_PER_HOUR) {
+    if (Date.now() - fullSince >= DAY_MS) fullSince = Date.now();
+    throw new SignUpsFullError();
+  }
 
   for (const [network, times] of admittedAt) {
     if (times.every((t) => t <= since)) admittedAt.delete(network);
