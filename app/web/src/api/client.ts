@@ -1400,6 +1400,9 @@ export type SwapQuoteResponse = {
    */
   miner_fee_margin_pct?: number;
   policy_check: { ok: true } | { ok: false; reason: string; code: string };
+  /** Withdrawals: the connection's figures were old and couldn't be read again, so
+   *  the check went by those of this time. Absent otherwise. */
+  figures_from_ms?: number;
 };
 
 export type SwapCeilings = {
