@@ -1,12 +1,14 @@
 // guards: trust
 // Catches: a sign-in accepted when another node signed it, or when the challenge is malformed; and a good
-// sign-in called invalid, with internal text in the answer, because the treasury's own LND was down.
+// sign-in called invalid, with internal text in the answer, because the treasury's own LND was down;
+// a copied sign-in that works again; and a node refused because it asked twice in one second.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const lnd = vi.hoisted(() => ({ signedBy: "", fails: null as unknown }));
+const lnd = vi.hoisted(() => ({ signedBy: "", fails: null as unknown, meanwhile: null as null | (() => void) }));
 vi.mock("../lightning/lnd", () => ({
   lndVerifyMessage: async () => {
+    lnd.meanwhile?.();
     if (lnd.fails) throw lnd.fails;
     return lnd.signedBy;
   },
@@ -21,6 +23,7 @@ const challenge = (pubkey = MEMBER) => `bitcorn:token-request:${pubkey}:${Math.f
 beforeEach(() => {
   lnd.signedBy = MEMBER;
   lnd.fails = null;
+  lnd.meanwhile = null;
 });
 
 describe("verifyChallengeSignature", () => {
@@ -59,5 +62,56 @@ describe("verifyChallengeSignature", () => {
   ])("does not blame the signature when the treasury's LND is %s", async (_why, error) => {
     lnd.fails = error;
     await expect(verifyChallengeSignature(challenge(), "sig")).rejects.toBe(error);
+  });
+});
+
+describe("each signed request counts once", () => {
+  let start = Date.now();
+  const at = (seconds: number) => vi.setSystemTime(start + seconds * 1000);
+  const refused = (reason: string) => ({ reason });
+  beforeEach(() => {
+    start += 86_400_000; // clear of the requests before
+    vi.useFakeTimers({ now: start, toFake: ["Date"] });
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it("the same one is refused for as long as it could still pass; a node that asks twice in a second is not", async () => {
+    const first = challenge();
+    await verifyChallengeSignature(first, "sig");
+    at(1); // the same second's second request: the same text, so the same signature
+    await expect(verifyChallengeSignature(first, "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
+    for (const s of [10, 60]) {
+      at(s);
+      await expect(verifyChallengeSignature(first, "sig")).rejects.toMatchObject(refused("already_used"));
+      await expect(verifyChallengeSignature(challenge(), "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
+    }
+    at(61);
+    await expect(verifyChallengeSignature(first, "sig")).rejects.toMatchObject(refused("timestamp_out_of_window"));
+  });
+
+  it("a copy sent in the last second is refused though LND takes three to check it", async () => {
+    const first = challenge();
+    await verifyChallengeSignature(first, "sig");
+    at(60);
+    lnd.meanwhile = () => at(63);
+    await expect(verifyChallengeSignature(first, "sig")).rejects.toMatchObject(refused("already_used"));
+  });
+
+  it("a request that failed the check uses nothing up", async () => {
+    const first = challenge();
+    lnd.signedBy = OTHER_NODE;
+    await expect(verifyChallengeSignature(first, "sig")).rejects.toMatchObject(refused("claimed_pubkey_mismatch"));
+    lnd.signedBy = MEMBER;
+    at(30);
+    await expect(verifyChallengeSignature(first, "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
+  });
+
+  it("none from the future, but for clocks a few seconds apart", async () => {
+    at(30);
+    const ahead = challenge();
+    at(0);
+    await expect(verifyChallengeSignature(ahead, "sig")).rejects.toMatchObject(refused("timestamp_out_of_window"));
+    at(27);
+    await expect(verifyChallengeSignature(ahead, "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
   });
 });

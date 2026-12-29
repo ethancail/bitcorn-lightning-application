@@ -25,13 +25,20 @@
 // - The challenge string must match the format exactly.
 // - The pubkey embedded in the challenge must equal the pubkey
 //   returned by verifyMessage.
-// - The timestamp must be within ±CHALLENGE_SKEW_SEC of now.
+// - The timestamp must be at most CHALLENGE_MAX_AGE_SEC old, and not in the
+//   future (CLOCK_ALLOWANCE_SEC: two clocks are never quite equal).
+// - Each challenge is accepted once (useOnce).
 
 import { lndVerifyMessage } from "../lightning/lnd";
 import { lndFaultDetail } from "../lightning/lndHealth";
 import { CHALLENGE_PREFIX } from "./challengeGrammar";
 
-const CHALLENGE_SKEW_SEC = 60;
+const CHALLENGE_MAX_AGE_SEC = 60;
+const CLOCK_ALLOWANCE_SEC = 10;
+/** A node that asks twice in one second (every version up to 1.18.55 can) signs
+ *  the same text both times, so the second request can't be told from a copy. It
+ *  is let through this long. */
+const SAME_REQUEST_MS = 5_000;
 
 export interface ChallengeVerificationResult {
   verified_pubkey: string;
@@ -46,6 +53,7 @@ export class ChallengeAuthError extends Error {
       | "malformed_challenge"
       | "claimed_pubkey_mismatch"
       | "timestamp_out_of_window"
+      | "already_used"
       | "signature_invalid",
   ) {
     super(message);
@@ -102,13 +110,33 @@ function assertTimestampInWindow(
   timestamp_sec: number,
   nowSec: number = Math.floor(Date.now() / 1000),
 ): void {
-  const skew = Math.abs(nowSec - timestamp_sec);
-  if (skew > CHALLENGE_SKEW_SEC) {
+  const age = nowSec - timestamp_sec;
+  if (age > CHALLENGE_MAX_AGE_SEC || age < -CLOCK_ALLOWANCE_SEC) {
     throw new ChallengeAuthError(
-      `challenge timestamp is outside the ±${CHALLENGE_SKEW_SEC}s window ` +
-        `(skew=${skew}s)`,
+      age > 0
+        ? `challenge timestamp is ${age}s old; at most ${CHALLENGE_MAX_AGE_SEC}s is accepted`
+        : `challenge timestamp is ${-age}s in the future; check both nodes' clocks`,
       "timestamp_out_of_window",
     );
+  }
+}
+
+/** Accepted challenges, with when each was first used. Kept for twice the age that
+ *  can pass, because the age is checked before LND answers and this after. In
+ *  memory: after a restart a copy could pass once more, for the rest of its minute. */
+const used = new Map<string, { timestamp_sec: number; firstUsedMs: number }>();
+
+function useOnce({ claimed_pubkey, timestamp_sec }: ParsedChallenge): void {
+  const nowMs = Date.now();
+  for (const [k, u] of used) {
+    if (nowMs / 1000 - u.timestamp_sec > 2 * CHALLENGE_MAX_AGE_SEC) used.delete(k);
+  }
+  // Not the text as sent, which can be of any length (zeros before the number).
+  const key = `${claimed_pubkey}:${timestamp_sec}`;
+  const before = used.get(key);
+  if (!before) used.set(key, { timestamp_sec, firstUsedMs: nowMs });
+  else if (nowMs - before.firstUsedMs > SAME_REQUEST_MS) {
+    throw new ChallengeAuthError("this signed request was used before; sign a new one", "already_used");
   }
 }
 
@@ -150,6 +178,8 @@ export async function verifyChallengeSignature(
     );
   }
 
+  // Last, so that only the node's own signature uses a challenge up.
+  useOnce(parsed);
   return { verified_pubkey: signedBy.toLowerCase(), timestamp_sec: parsed.timestamp_sec };
 }
 
