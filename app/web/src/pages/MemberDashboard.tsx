@@ -38,7 +38,7 @@ import {
 function statusBadge(s: string) {
   switch (s) {
     case "active_member":
-      return { text: "Active Member", cls: "badge-green" };
+      return { text: "Connected", cls: "badge-green" };
     case "treasury_channel_inactive":
       return { text: "Channel Inactive", cls: "badge-amber" };
     case "no_treasury_channel":
@@ -778,7 +778,7 @@ export default function MemberDashboard() {
           );
         })()}
 
-        {/* ── Your node: the detail behind the headline. The membership badge
+        {/* ── Your node: the detail behind the headline. The connection badge
             (it used to be its own row) sits in this tile's header. ── */}
         <div className="panel fade-in">
           <div className="panel-header">
@@ -786,7 +786,7 @@ export default function MemberDashboard() {
             {loading ? (
               <div className="loading-shimmer" style={{ height: 18, width: 100 }} />
             ) : (
-              <span className={`badge ${badge.cls}`} aria-label={`Membership status: ${badge.text}`}>{badge.text}</span>
+              <span className={`badge ${badge.cls}`} aria-label={`Connection to BitCorn: ${badge.text}`}>{badge.text}</span>
             )}
           </div>
           <div className="panel-body stack">
