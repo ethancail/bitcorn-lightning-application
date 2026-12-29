@@ -25,7 +25,10 @@
     "app/api/src/autoBuy/__fixtures__/powerLawGates.ts": [
       "app/api/src/db/migrations/039_subscription_local_token.sql",
       "app/api/src/db/migrations/040_subscription_local_token_payment_scope.sql",
-      "app/api/src/db/migrations/090_autobuy_runs_power_law.sql"
+      "app/api/src/db/migrations/090_autobuy_runs_power_law.sql",
+      "app/api/src/db/migrations/100_autobuy_sweeps_written_down.sql",
+      "app/api/src/db/migrations/101_autobuy_config_address_wallet.sql",
+      "app/api/src/db/migrations/102_autobuy_runs_account_key.sql"
     ],
     "app/api/src/autoBuy/alertStore.episode.test.ts": [
       "app/api/src/db/migrations/050_autobuy_alerts.sql"
@@ -337,6 +340,12 @@
     "app/web/src/testSetup/vitestRunGuards.test.ts": [
       "app/web/src/testSetup/vitestRunGuards.fixture.test.ts",
       "app/web/vitest.config.ts"
+    ],
+    "app/api/src/autoBuy/scheduler.withdrawalRecord.test.ts": [
+      "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.failedWithdrawalNotices.test.ts": [
+      "app/api/src/db/migrations/**"
     ]
   }
 }

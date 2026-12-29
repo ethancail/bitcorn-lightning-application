@@ -19,6 +19,9 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/lightning/rebalance-loop.ts` | Loop Out rebalance execution + auto-select + monitoring |
 | `src/lightning/rebalance-scheduler.ts` | Scheduled Loop Out rebalance loop |
 | `src/lightning/network-payments.ts` | Network payment business logic (create invoice, pay, history with `fee_state`, settlement sync); the pay pre-check against room to send; the read-only route query that explains a fee refusal; the already-paid / in-flight refusal; `reconcilePendingSends`, which settles pending sends against LND's `getPayment` on the sync tick; `reconcilePendingReceives`, which settles or expires pending receives against LND's `getInvoice` on the same tick |
+| `src/autoBuy/scheduler.ts` | Auto-Buy's 15-minute tick: whose wallet the withdrawal address is (`checkWallet`), the due buy, whose account each buy is in (`stepCheckAccount`), the fills, a withdrawal the app stopped in (`stepFinishWithdrawal`), the weekly withdrawal, and its end |
+| `src/autoBuy/exchange.ts`, `coinbaseProvider.ts`, `krakenProvider.ts` | One door to both exchanges, and what differs between them: account and order lookups, repeat protection, status words |
+| `src/autoBuy/alerts.ts` | Pure: when an Auto-Buy notice is new, repeated or over; `ONE_EACH_TYPES` are never merged and end only with the member |
 | `src/swaps/effectiveLimits.ts` | Pure: the stricter of env limits and loopd's terms, per direction (used by the advisor and `swapLimits.ts`) |
 | `src/swaps/swapLimits.ts` | `GET /api/swaps/limits`: effective limits, daily remaining, Withdraw's `available_now_sats` and `always_stays` (what a withdrawal never takes, with its parts), Top Up's on-chain rule (`loopInOnchainRule`) |
 | `src/swaps/swapReceipt.ts` | Pure: a completed swap's fee receipt (`receipt` on `GET /api/swaps/:id`) from the poller's stored loopd costs; no migration |

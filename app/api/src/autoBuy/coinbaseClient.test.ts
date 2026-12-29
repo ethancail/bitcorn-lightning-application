@@ -82,11 +82,27 @@ describe("A · request shapes", () => {
     await listAccounts(creds);
 
     const [url, init] = onlyCall();
-    expect(url).toBe("https://api.coinbase.com/api/v3/brokerage/accounts");
+    expect(url).toBe("https://api.coinbase.com/api/v3/brokerage/accounts?limit=250");
     expect(init.method).toBe("GET");
     expect(init.body).toBeUndefined();
     expect(Object.keys(init.headers)).toEqual(["Authorization"]);
     expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("A1b listAccounts follows the pages to the end; a page that fails, or pages without end, are a failure, never a shorter list", async () => {
+    const page = (n: number, more: boolean) => new Response(JSON.stringify({ accounts: [{ uuid: `u${n}`, currency: `C${n}` }], has_next: more, cursor: `c${n}` }));
+    fetchMock.mockImplementationOnce(async () => page(1, true)).mockImplementationOnce(async () => page(2, false));
+    const both = await listAccounts(creds);
+    expect(both.ok && both.data.accounts.map((a) => a.uuid)).toEqual(["u1", "u2"]);
+    expect(String(fetchMock.mock.calls[1][0])).toContain("cursor=c1");
+
+    fetchMock.mockImplementationOnce(async () => page(1, true)).mockImplementationOnce(async () => new Response("busy", { status: 503 }));
+    expect(await listAccounts(creds)).toMatchObject({ ok: false, status: 503 });
+
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async () => page(1, true));
+    expect(await listAccounts(creds)).toMatchObject({ ok: false });
+    expect(fetchMock.mock.calls.length).toBeLessThan(100);
   });
 
   it("A2 placeMarketBuy: POST /api/v3/brokerage/orders, product BTC-USD for USD and BTC-USDC for USDC, side BUY, Content-Type sent", async () => {
@@ -296,9 +312,9 @@ describe("A · status handling", () => {
     expect(await listAccounts(creds)).toEqual({ ok: false, status: 401, error: "Unauthorized" });
   });
 
-  it("A18 empty 2xx -> {ok:true, status, data: undefined}", async () => {
+  it("A18 an empty 2xx isn't an account list: a failure, never no accounts", async () => {
     respond(200, "");
-    expect(await listAccounts(creds)).toEqual({ ok: true, status: 200, data: undefined });
+    expect(await listAccounts(creds)).toMatchObject({ ok: false, status: 200 });
   });
 
   // REFUTED reading (P0 Phase 1 plan): "pollOrder returns order: undefined on an

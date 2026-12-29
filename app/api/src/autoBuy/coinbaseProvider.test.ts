@@ -181,15 +181,20 @@ describe("E · status words", () => {
     it(`E9 order ${raw} -> ${state}, rawStatus kept`, async () => {
       stubs.pollOrder.mockResolvedValue({
         ok: true,
-        order: { order_id: "ord-1", status: raw, filled_size: "0.002", filled_value: "150", filled_at: "2026-09-17T12:00:00Z" },
+        order: { order_id: "ord-1", status: raw, filled_size: state === "filled" ? "0.002" : "0", filled_value: state === "filled" ? "150" : "0", filled_at: "2026-09-17T12:00:00Z" },
       });
       const r = await cb.getOrder(open(), "ord-1");
       expect(r).toEqual({
         ok: true,
-        order: { state, rawStatus: raw, filledBtc: 0.002, filledUsd: 150, filledAt: Date.parse("2026-09-17T12:00:00Z") / 1000 },
+        order: { state, rawStatus: raw, filledBtc: state === "filled" ? 0.002 : 0, filledUsd: state === "filled" ? 150 : 0, filledAt: Date.parse("2026-09-17T12:00:00Z") / 1000 },
       });
     });
   }
+
+  it("E9b filled in part, then cancelled: a fill of that part, as on Kraken, so its bitcoin is withdrawn and counted", async () => {
+    stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "ord-1", status: "CANCELLED", filled_size: "0.0012", filled_value: "60" } });
+    expect(await cb.getOrder(open(), "ord-1")).toMatchObject({ ok: true, order: { state: "filled", filledBtc: 0.0012, filledUsd: 60 } });
+  });
 
   it("E10 no fill time -> filledAt null; unparseable figures -> NaN, left for the scheduler", async () => {
     stubs.pollOrder.mockResolvedValue({
@@ -243,11 +248,24 @@ describe("E · the BTC account, per session", () => {
     await cb.getBalances(s);
     stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "tx-1" });
     stubs.pollWithdraw.mockResolvedValue({ ok: true, withdraw: { transaction_id: "tx-1", status: "pending" } });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual({ ok: true, withdrawalId: "tx-1" });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "idem-1")).toEqual({ ok: true, withdrawalId: "tx-1" });
     await cb.getWithdrawal(s, "tx-1");
     expect(stubs.listAccounts).toHaveBeenCalledTimes(1);
-    expect(stubs.placeWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "bc1qdest", 0.001);
+    expect(stubs.placeWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "bc1qdest", 0.001, "idem-1");
     expect(stubs.pollWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "tx-1");
+  });
+
+  it("E14b a vault listed first is never the account; a withdrawal an older version asked of it is still found there", async () => {
+    const acct = (uuid: string, type: string) => ({ uuid, name: uuid, currency: "BTC", type, available_balance: { value: "1", currency: "BTC" } });
+    stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [acct("vault", "ACCOUNT_TYPE_VAULT"), acct("main", "ACCOUNT_TYPE_CRYPTO")] } });
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "tx-1" });
+    stubs.pollWithdraw.mockImplementation(async (_c: unknown, id: string) =>
+      id === "vault" ? { ok: true, withdraw: { transaction_id: "tx-0", status: "canceled" } } : { ok: false, status: 404, error: "not_found" });
+    const s = open();
+    await cb.getBalances(s);
+    await cb.withdraw(s, "bc1qdest", 0.001, "idem-1");
+    expect(stubs.placeWithdraw.mock.calls[0][1]).toBe("main");
+    expect(await cb.getWithdrawal(s, "tx-0")).toMatchObject({ ok: true, withdrawal: { state: "cancelled" } });
   });
 
   it("E15 a second session learns nothing from the first", async () => {

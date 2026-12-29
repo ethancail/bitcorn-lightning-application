@@ -139,16 +139,59 @@ describe("the entitlement gate (R2, R17, R18)", () => {
     expect(runs()).toMatchObject([{ status: "buy_placed" }]);
   });
 
+  // 2026-12-28: a paid-up member whose node was off read "membership inactive" and lost the buy.
   it.each([
     ["E2 no token", () => db.prepare(`DELETE FROM subscription_local_token`).run(), "no_token"],
-    ["E2b a payment-scope token", () => seedToken(db, { scope: "payment", expiresAtMs: NOW * 1000 + 7_200_000 }), "payment_scope"],
     ["E2c an expired token", () => seedToken(db, { scope: "full", expiresAtMs: NOW * 1000 - 1 }), "expired"],
     ["E2d a full-scope token with 59 s left", () => seedToken(db, { scope: "full", expiresAtMs: NOW * 1000 + 59_000 }), "expired"],
-  ])("%s: a skipped_not_entitled row, one alert, the slot advances, no exchange call, no price read", async (_n, arrange, reason) => {
+  ])("%s: the due buy waits, with one alert, and is made once when the token is back", async (_n, arrange, reason) => {
     seedConfig();
+    const slot = cursor();
     arrange();
     await runTick(db);
-    expect(runs()).toMatchObject([{ status: "skipped_not_entitled", error_code: reason, multiplier: null, decision_price_usd: null }]);
+    await runTick(db);
+    expect(runs()).toEqual([]);
+    expect(cursor()).toBe(slot);
+    expect(exchangeCalls()).toBe(0);
+    const waiting = alerts("AUTOBUY_MEMBERSHIP_UNCONFIRMED");
+    expect(waiting).toMatchObject([{ status: "active" }]);
+    expect(JSON.parse(waiting[0].context_json)).toMatchObject({ reason, due_at: slot });
+
+    seedFullToken(db, NOW * 1000);
+    await runTick(db);
+    await runTick(db);
+    expect(runs()).toMatchObject([{ status: "buy_placed" }]);
+    expect(alerts("AUTOBUY_MEMBERSHIP_UNCONFIRMED")[0].status).toBe("resolved");
+  });
+
+  it("E2e a buy that waits past its own next slot is made once, and the slot it passed over is offered as missed", async () => {
+    seedConfig();
+    const slot = cursor();
+    db.prepare(`DELETE FROM subscription_local_token`).run();
+    await runTick(db);
+    const later = NOW + WEEK + 3600;
+    vi.setSystemTime(later * 1000);
+    seedFullToken(db, later * 1000);
+    await runTick(db);
+    expect(runs().map((r) => [r.status, r.scheduled_for])).toEqual([["buy_placed", later], ["skipped_missed_interval", slot + WEEK]]);
+    expect(cursor()).toBe(later + WEEK);
+  });
+
+  it("E2f a buy that waited for a member who turns out to have lapsed is skipped", async () => {
+    seedConfig();
+    db.prepare(`DELETE FROM subscription_local_token`).run();
+    await runTick(db);
+    seedToken(db, { scope: "payment", expiresAtMs: NOW * 1000 + 7_200_000 });
+    await runTick(db);
+    expect(runs().map((r) => r.status)).toEqual(["skipped_not_entitled"]);
+    expect(alerts("AUTOBUY_MEMBERSHIP_UNCONFIRMED")[0].status).toBe("resolved");
+  });
+
+  it("E2b a payment-scope token (lapsed): a skipped_not_entitled row, one alert, the slot advances, no exchange call, no price read", async () => {
+    seedConfig();
+    seedToken(db, { scope: "payment", expiresAtMs: NOW * 1000 + 7_200_000 });
+    await runTick(db);
+    expect(runs()).toMatchObject([{ status: "skipped_not_entitled", error_code: "payment_scope", multiplier: null, decision_price_usd: null }]);
     expect(alerts("AUTOBUY_NOT_ENTITLED")).toMatchObject([{ status: "active", latest_run_id: runs()[0].id }]);
     expect(cursor()).toBe(NOW + WEEK); // the clamp: max(stored, now) + one interval
     expect(exchangeCalls()).toBe(0);

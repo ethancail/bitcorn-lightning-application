@@ -14,6 +14,8 @@ export interface CoinbaseAccount {
   uuid: string;
   name: string;
   currency: string;
+  /** ACCOUNT_TYPE_CRYPTO, _FIAT, _VAULT, …; the documentation doesn't call it required. */
+  type?: string;
   available_balance: { value: string; currency: string };
 }
 
@@ -35,7 +37,8 @@ export interface PlaceWithdrawResult {
 
 export interface PolledWithdraw {
   transaction_id: string;
-  status: "pending" | "completed" | "failed" | "cancelled";
+  /** Coinbase's own word, unvalidated: `canceled`, one l. */
+  status: string;
   network_tx_hash?: string;
 }
 
@@ -121,13 +124,36 @@ async function coinbaseRequest<T>(
 // Operations used by the scheduler
 // ───────────────────────────────────────────────────────────────────────
 
+/** Accounts per page (Coinbase's most; it sends 49 unasked), and how many pages are read. */
+const ACCOUNT_PAGE = 250;
+const MAX_ACCOUNT_PAGES = 20;
+
 /**
- * Verify credentials work. Returns the full account list on success.
- * Called from POST /api/autobuy/credentials/verify and from the scheduler
- * before each buy to fetch USD + BTC account UUIDs and balances.
+ * Every account the key can see, one per currency, page by page: "If has_next is true,
+ * additional pages of accounts are available to be fetched"
+ * (https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/rest-api/accounts/list-accounts,
+ * read 2026-12-28). A list that can't be read to its end is a failure: a missing account
+ * would read as an empty one.
+ * Called from the credential routes and from the scheduler, for the balances and the
+ * bitcoin account's UUID.
  */
-export async function listAccounts(creds: CoinbaseCredentials) {
-  return coinbaseRequest<{ accounts: CoinbaseAccount[] }>(creds, "GET", "/api/v3/brokerage/accounts");
+export async function listAccounts(
+  creds: CoinbaseCredentials,
+): Promise<{ ok: true; status: number; data: { accounts: CoinbaseAccount[] } } | { ok: false; status: number; error: string }> {
+  const accounts: CoinbaseAccount[] = [];
+  const query = new URLSearchParams({ limit: String(ACCOUNT_PAGE) });
+  for (let page = 0; page < MAX_ACCOUNT_PAGES; page++) {
+    const res = await coinbaseRequest<{ accounts?: CoinbaseAccount[]; has_next?: boolean; cursor?: string }>(
+      creds, "GET", "/api/v3/brokerage/accounts", undefined, `?${query}`,
+    );
+    if (!res.ok) return res;
+    if (!Array.isArray(res.data?.accounts)) return { ok: false, status: res.status, error: "account_list_unreadable" };
+    accounts.push(...res.data.accounts);
+    if (res.data.has_next !== true) return { ok: true, status: res.status, data: { accounts } };
+    if (!res.data.cursor) return { ok: false, status: res.status, error: "account_list_unreadable" };
+    query.set("cursor", res.data.cursor);
+  }
+  return { ok: false, status: 200, error: "account_list_too_long" };
 }
 
 /**
@@ -230,6 +256,25 @@ export async function findOrderByClientId(
 }
 
 /**
+ * Does the key's account hold this order? Asked of the list, filtered by `order_ids`
+ * (same page, read 2026-12-28), because an empty list is an answer; what Coinbase says
+ * to another account's order id on the single-order call is not documented.
+ */
+export async function hasOrder(
+  creds: CoinbaseCredentials,
+  orderId: string,
+): Promise<{ ok: true; here: boolean } | { ok: false; status: number; error: string }> {
+  const res = await coinbaseRequest<{ orders?: Array<{ order_id?: string }>; proof_token_required?: boolean }>(
+    creds, "GET", "/api/v3/brokerage/orders/historical/batch", undefined, `?${new URLSearchParams({ order_ids: orderId })}`,
+  );
+  if (!res.ok) return res;
+  if (!Array.isArray(res.data?.orders) || res.data.proof_token_required === true) {
+    return { ok: false, status: res.status, error: "order_list_unreadable" };
+  }
+  return { ok: true, here: res.data.orders.some((o) => o.order_id === orderId) };
+}
+
+/**
  * Place a market BUY order for the given quote amount (quote_size), spending
  * the named currency. `currency` selects the product_id through productIdFor
  * (currency.ts) — "USD" → "BTC-USD", "USDC" → "BTC-USDC" — and is chosen
@@ -290,18 +335,25 @@ export async function pollOrder(
  * Withdraw BTC from the Coinbase BTC account to an on-chain address. Uses
  * the /v2 transactions endpoint with type=send. The BTC account UUID comes
  * from listAccounts() output.
+ *
+ * `idem` is Coinbase's repeat protection: "If a previous transaction with the same idem
+ * parameter exists for this sender, that previous transaction is returned and a new one
+ * is not created. … Must be a valid UUID and lowercased"
+ * (https://docs.cdp.coinbase.com/coinbase-app/track-apis/transactions, read 2026-12-28).
  */
 export async function placeWithdraw(
   creds: CoinbaseCredentials,
   btcAccountId: string,
   toAddress: string,
   btcAmount: number,
+  idem: string,
 ): Promise<{ ok: true; transaction_id: string } | OutflowFailure> {
   const body = {
     type: "send",
     to: toAddress,
     amount: btcAmount.toFixed(8),
     currency: "BTC",
+    idem,
   };
   const res = await coinbaseRequest<{ data?: { id?: string } }>(
     creds,
@@ -332,7 +384,7 @@ export async function pollWithdraw(
   if (!res.ok) return res;
   const normalized: PolledWithdraw = {
     transaction_id: res.data.data.id,
-    status: res.data.data.status as PolledWithdraw["status"],
+    status: res.data.data.status,
     network_tx_hash: res.data.data.network?.hash,
   };
   return { ok: true, withdraw: normalized };

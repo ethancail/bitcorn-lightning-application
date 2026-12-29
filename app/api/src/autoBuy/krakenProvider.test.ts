@@ -299,12 +299,12 @@ describe("KD · withdrawal", () => {
     expect(calls[1].search).toBe("?cursor=C2");
     routes[LIST] = () => json({ withdrawals: [w("FTc-3", "failed")] });
     expect(await kraken.getWithdrawal(session(), "FTc-3")).toMatchObject({ ok: true, withdrawal: { state: "failed" } });
-    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
+    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null, notFound: true } });
   });
 
   it("KD7 getWithdrawal: the live empty listing {} (E10) → pending; a malformed listing → failure, NEVER pending", async () => {
     routes[LIST] = () => json({});
-    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null } });
+    expect(await kraken.getWithdrawal(session(), "FTzz-9")).toEqual({ ok: true, withdrawal: { state: "pending", txHash: null, notFound: true } });
     routes[LIST] = () => json({ next_cursor: "C" });
     const r = await kraken.getWithdrawal(session(), "FTzz-9");
     expect(r).toMatchObject({ ok: false });

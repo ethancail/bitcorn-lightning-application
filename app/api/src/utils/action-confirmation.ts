@@ -372,6 +372,9 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   //    from-node, once the third, left this group by its D1 and is in
   //    CONFIRMED_ROUTES.
   { method: "POST", match: { kind: "exact", url: "/api/treasury/rebalance/loop-out/auto" }, why: "group3-no-parameter" },
+  //    execute-now does carry one field since 2026-12-28, expected_next_run_at: which
+  //    scheduled buy the press is for. It can only refuse (409), never choose what is
+  //    bought, so it isn't a consequential parameter and nothing changes here.
   { method: "POST", match: { kind: "exact", url: "/api/autobuy/execute-now" }, why: "group3-no-parameter" },
 
   // ── No outflow reachable: config, local state, quotes, reads-with-side-effects.

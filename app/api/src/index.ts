@@ -83,7 +83,7 @@ import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy } from "./autoBuy/scheduler";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
 import {
@@ -91,6 +91,7 @@ import {
   fairValueUsd, tierForRatio, usableSpotUsd,
 } from "./autoBuy/powerLaw";
 import {
+  clearAlerts,
   getActiveAlerts,
   getAlertHistory,
   getBadgeCount,
@@ -4416,6 +4417,7 @@ async function dispatchRequest(
       db.prepare(
         `UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`,
       ).run();
+      clearAlerts(db, "enabled"); // "Auto-Buy has stopped" is no longer so
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, enabled: true }));
     } catch (err: any) {
@@ -4433,8 +4435,8 @@ async function dispatchRequest(
   // row is finished by the adapter that started it. In flight = a run that is
   // buy_placed, buy_filled, awaiting_withdraw_hold, sweep_assigned,
   // withdraw_placed or buy_outcome_unknown (its order may exist on the current
-  // exchange: kraken-unknown-outcome, 2026-12-14), or a sweep that is placed or
-  // awaiting_approval (D-P4-4).
+  // exchange: kraken-unknown-outcome, 2026-12-14), or a sweep that is sending (its
+  // answer isn't written down yet), placed or awaiting_approval (D-P4-4).
   //
   // A switch PAUSES Auto-Buy and clears withdraw_address_whitelisted_at: the
   // address stays, but its approval on the old exchange says nothing about the
@@ -4470,7 +4472,7 @@ async function dispatchRequest(
           `SELECT
              (SELECT COUNT(*) FROM autobuy_runs WHERE status IN
                 ('buy_placed','buy_filled','awaiting_withdraw_hold','sweep_assigned','withdraw_placed','buy_outcome_unknown')) AS runs,
-             (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('placed','awaiting_approval')) AS sweeps`,
+             (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('sending','placed','awaiting_approval')) AS sweeps`,
         ).get() as { runs: number; sweeps: number };
         if (inFlight.runs > 0 || inFlight.sweeps > 0) {
           res.writeHead(409, { "Content-Type": "application/json" });
@@ -4534,21 +4536,37 @@ async function dispatchRequest(
     // buy's outcome is unknown, and in each case the cursor is left alone:
     // moving it while a buy is held keyed a new client order id, so the held
     // order was never looked up and a second was placed (G1).
-    try {
-      const refusal = prepareExecuteNow(db);
-      if (refusal) {
-        res.writeHead(409, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: refusal }));
-        return;
+    //
+    // The body says which scheduled buy the press is for: expected_next_run_at, as the
+    // page showed it (null before the first buy). Refused once that has moved, so a
+    // press repeated after a lost answer buys nothing (bug hunt 3, finding 3). It can
+    // only refuse, never choose what is bought, so the route stays unconfirmed.
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", async () => {
+      try {
+        const expected = (() => { try { return JSON.parse(body || "{}")?.expected_next_run_at; } catch { return undefined; } })();
+        if (expected !== null && !Number.isInteger(expected)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          // For a page from before the update, which shows this as it stands.
+          res.end(JSON.stringify({ error: "scheduled_buy_required", detail: "Reload this page, then press Execute Now again. Nothing was bought." }));
+          return;
+        }
+        const refusal = prepareExecuteNow(db, expected);
+        if (refusal) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: refusal }));
+          return;
+        }
+        await runTick(db);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err: any) {
+        console.error("[autobuy-execute-now]", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
       }
-      await runTick(db);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err: any) {
-      console.error("[autobuy-execute-now]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
+    });
     return;
   }
 
@@ -5084,6 +5102,8 @@ async function dispatchRequest(
           failure_pause_threshold: ENV.autoBuyFailurePauseThreshold,
           // F-G: a buy's outcome is unknown and is being looked up.
           buy_outcome_unknown: hasHeldBuy(db),
+          // A tick is running: after a lost answer the page waits for its end.
+          tick_in_flight: isTickInFlight(),
           paused_reason: cfg.paused_reason,
           last_run_at: cfg.last_run_at,
           next_run_at: cfg.next_run_at,

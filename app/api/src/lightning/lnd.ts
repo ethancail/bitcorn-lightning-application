@@ -20,6 +20,7 @@ import {
   createInvoice,
   getRouteToDestination,
   createChainAddress,
+  getChainAddresses,
   getUtxos,
   signMessage,
   verifyMessage,
@@ -657,6 +658,21 @@ export async function createLndChainAddress(): Promise<{ address: string }> {
     () => createChainAddress({ lnd, format: "p2wpkh" }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
+}
+
+/**
+ * Every address the node's own wallet has made, used or not (walletrpc ListAddresses:
+ * "every created address for an account", LND 0.16 and later). Auto-Buy asks whether
+ * its withdrawal address is still the wallet's.
+ */
+export async function getLndChainAddresses(): Promise<string[]> {
+  const { lnd } = getLndClient();
+  const { addresses } = await withDeadline(
+    "getLndChainAddresses",
+    () => getChainAddresses({ lnd }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+  return addresses.map((a) => a.address);
 }
 
 /**

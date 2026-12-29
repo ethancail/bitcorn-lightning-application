@@ -64,7 +64,7 @@ vi.mock("./coinbaseClient", () => ({
   pollWithdraw: stubs.pollWithdraw,
 }));
 vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => [] }));
 
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
@@ -125,7 +125,7 @@ function seed(over: Record<string, unknown> = {}, opts: { creds?: boolean } = {}
     db.prepare(
       `INSERT OR REPLACE INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at)
        VALUES (1, 'stub-key', ?, ?, ?)`,
-    ).run(Buffer.from("x"), Buffer.from("y"), now - WEEK);
+    ).run(Buffer.from("x"), Buffer.from("y"), now - WEEK - DAY); // before every buy here
   }
 }
 
@@ -424,12 +424,15 @@ describe("B · sweep gates", () => {
     expect(run(id).status).toBe("sweep_assigned");
   });
 
-  it("B19 no BTC account -> silent: no alert, no sweep row, no pause (S5, :1026-1030)", async () => {
+  it("B19 no BTC account (a vault isn't one) -> nothing sent, no sweep row, no pause; one notice, which a dismissal ends until an account is found", async () => {
     seed();
     const id = assigned(0.001);
-    stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [ACCOUNTS.data.accounts[0]] } });
+    stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [ACCOUNTS.data.accounts[0], { ...ACCOUNTS.data.accounts[1], type: "ACCOUNT_TYPE_VAULT" }] } });
     await sched.runTick(db);
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
+    expect(alerts()).toMatchObject([{ type: "AUTOBUY_NO_BTC_ACCOUNT", context: { btc_amount: 0.001 } }]);
+    db.prepare("UPDATE autobuy_alerts SET status = 'dismissed'").run();
+    await sched.runTick(db);
     expect(alerts()).toHaveLength(0);
     expect(sweeps()).toHaveLength(0);
     expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 0 });
@@ -509,6 +512,7 @@ describe("B · a failed withdrawal", () => {
       sweep_id: s.id,
       latest_run_id: r2,
       btc_amount: s.btc_amount,
+      sent_at: SUNDAY,
       buy_completed_at: nowSec() - 4 * DAY,
       error_code: "address_not_whitelisted",
       error_message: "e".repeat(500),
@@ -555,7 +559,7 @@ describe("B · the withdraw poll", () => {
   describe("on a Thursday (no sweep step)", () => {
     beforeEach(() => at(THURSDAY));
 
-    it("B28 completed -> sweep confirmed + txid; runs withdraw_confirmed + txid; counter RESET to 0; SWEEP_FAILED resolved", async () => {
+    it("B28 completed -> sweep confirmed + txid; runs withdraw_confirmed + txid; counter RESET to 0; an earlier SWEEP_FAILED stays", async () => {
       seed({ consecutive_failures: 2 });
       insertActiveAlert("AUTOBUY_SWEEP_FAILED");
       const { sweepId, runIds } = placedSweep("cb-tx-9");
@@ -566,8 +570,7 @@ describe("B · the withdraw poll", () => {
       expect(sweep(sweepId)).toMatchObject({ status: "confirmed", withdraw_txid: "chain-txid" });
       for (const id of runIds) expect(run(id)).toMatchObject({ status: "withdraw_confirmed", withdraw_txid: "chain-txid" });
       expect(cfg().consecutive_failures).toBe(0);
-      expect(alerts()).toHaveLength(0);
-      expect(alerts("resolved").map((a) => a.type)).toEqual(["AUTOBUY_SWEEP_FAILED"]);
+      expect(alerts().map((a) => a.type)).toEqual(["AUTOBUY_SWEEP_FAILED"]);
     });
 
     it("B29 completed with no network hash -> NULL txids", async () => {
@@ -595,6 +598,7 @@ describe("B · the withdraw poll", () => {
           sweep_id: sweepId,
           latest_run_id: runIds[1],
           btc_amount: sweep(sweepId).btc_amount,
+          sent_at: sweep(sweepId).swept_at,
           buy_completed_at: run(runIds[1]).filled_at,
           error_code: status,
           error_message: null,

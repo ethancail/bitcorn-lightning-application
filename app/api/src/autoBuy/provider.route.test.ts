@@ -104,7 +104,7 @@ describe("POST /api/autobuy/provider — the switch and the drain guard", () => 
     expect(config()).toMatchObject({ provider: "coinbase", enabled: 1 });
   });
 
-  it.each(["placed", "awaiting_approval"])("P4 a sweep in %s refuses the switch (409)", async (status) => {
+  it.each(["sending", "placed", "awaiting_approval"])("P4 a sweep in %s refuses the switch (409)", async (status) => {
     db.prepare(`INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, provider) VALUES (1, 0.001, ?, 'coinbase')`).run(status);
     expect(await call("POST", "/api/autobuy/provider", { provider: "kraken" })).toEqual({
       status: 409, body: { error: "provider_switch_in_flight", in_flight_runs: 0, in_flight_sweeps: 1 },

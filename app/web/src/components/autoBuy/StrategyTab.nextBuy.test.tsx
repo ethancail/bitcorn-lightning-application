@@ -107,10 +107,17 @@ describe("the next-buy line before the chosen exchange has a key", () => {
 
 // Ethan's ruling, capture review item 3: an inactive membership pauses the line.
 describe("the next-buy line when the membership is inactive (capture review item 3)", () => {
-  const LAPSED = { ...STATUS, entitlement: { entitled: false, reason: "expired", scope: "full", expires_at: 1 } } as unknown as AutoBuyStatus;
+  const LAPSED = { ...STATUS, entitlement: { entitled: false, reason: "payment_scope", scope: "payment", expires_at: 1 } } as unknown as AutoBuyStatus;
 
   it("not entitled: paused — membership inactive", async () => {
     expect(await render(model({}), LAPSED)).toBe("Next buy: paused — membership inactive.");
+  });
+
+  it("a token out of date says nothing about the membership: the buy waits, and nobody paid up reads that it is inactive", async () => {
+    const unread = { ...STATUS, entitlement: { entitled: false, reason: "expired", scope: "full", expires_at: 1 } } as unknown as AutoBuyStatus;
+    const line = await render(model({}), unread);
+    expect(line).toMatch(/waits/);
+    expect(line).not.toMatch(/inactive|paused/);
   });
 
   it("not entitled wins over the 0× tier and over a missing model", async () => {

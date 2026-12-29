@@ -18,7 +18,9 @@
  * NO NETWORK CALL. It reads the scheduler's injected `db` synchronously and
  * never refreshes the token: tokenRefresh.ts's own timer does that (boot,
  * then every 12 hours). A lapse is therefore seen at the next refresh, and a
- * token that cannot be refreshed stops buys once it expires (24 hours).
+ * token that cannot be refreshed stops buys once it expires (24 hours): they wait
+ * until it is back. Only a payment-scope token, which says that the membership
+ * lapsed, skips a buy (scheduler.ts, 2026-12-28).
  *
  * The predicate matches getCachedTokenIfFresh(60) (subscription/tokenRefresh.ts),
  * which reads the module-global db instead of an injected one.

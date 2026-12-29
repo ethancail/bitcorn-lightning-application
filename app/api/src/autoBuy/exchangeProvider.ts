@@ -45,6 +45,8 @@ export interface ExchangeFailure {
   belowMinimum?: boolean;
   /** Set when the exchange lists no BTC withdrawal method for the account (Kraken): the sweep pauses Auto-Buy. */
   noWithdrawMethods?: boolean;
+  /** Set when the account doesn't know the withdrawal asked for (getWithdrawal). */
+  notFound?: boolean;
 }
 
 export type ExchangeResult<T> = ({ ok: true } & T) | ExchangeFailure;
@@ -69,11 +71,23 @@ export interface OrderReport {
   filledAt: number | null;
 }
 
-export type WithdrawalState = "pending" | "completed" | "failed" | "cancelled";
+export type WithdrawalState = "pending" | "completed" | "failed" | "cancelled" | "expired";
 
 export interface WithdrawalReport {
   state: WithdrawalState;
   txHash: string | null;
+  /** The account's list was read to its end and doesn't have it. It reads "pending": it may be too new. */
+  notFound?: boolean;
+}
+
+/** A withdrawal as it was written down before it was sent. */
+export interface WrittenWithdrawal {
+  toAddress: string;
+  btcAmount: number;
+  /** A lowercase UUIDv4, the same on every try. */
+  idem: string;
+  /** Unix seconds: when it was written down, just before it was sent. */
+  sentAt: number;
 }
 
 /** An adapter's per-use handle: its credentials and anything it learned during the session. Opaque to the scheduler. */
@@ -128,8 +142,22 @@ export interface ExchangeProvider {
    * none does. Only a provider whose policy has reconcileBuys is asked.
    */
   findBuy(s: ExchangeSession, clientOrderId: string): Promise<ExchangeResult<{ orderId: string | null }>>;
-  /** `parked`: the exchange accepted the withdrawal but holds it for approval (Kraken's approval_request_id). */
-  withdraw(s: ExchangeSession, toAddress: string, btcAmount: number): Promise<ExchangeResult<{ withdrawalId: string; parked?: boolean }>>;
+  /** Does this session's account hold the order? Places nothing. */
+  hasOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ here: boolean }>>;
+  /**
+   * `parked`: the exchange accepted the withdrawal but holds it for approval (Kraken's
+   * approval_request_id). `idem` protects against a repeat where the exchange offers
+   * that (Coinbase); Kraken ignores it.
+   */
+  withdraw(s: ExchangeSession, toAddress: string, btcAmount: number, idem: string): Promise<ExchangeResult<{ withdrawalId: string; parked?: boolean }>>;
+  /**
+   * A withdrawal that was written down, and whose answer was never recorded (the app
+   * stopped in between). Never makes a second one: Coinbase is sent the same `idem`
+   * again, only while `mayResend`; Kraken's list is read. A failure's `delivery`:
+   *   unknown   it can't be told whether it was sent; don't ask again
+   *   not_sent  nothing could be learnt now; ask again later
+   */
+  finishWithdraw(s: ExchangeSession, w: WrittenWithdrawal, mayResend: boolean): Promise<ExchangeResult<{ withdrawalId: string }>>;
   getWithdrawal(s: ExchangeSession, withdrawalId: string): Promise<ExchangeResult<{ withdrawal: WithdrawalReport }>>;
   /** The smallest sweep the exchange will send, in BTC (STOP 1). */
   withdrawalMinimumBtc(s: ExchangeSession): Promise<ExchangeResult<{ minimumBtc: number }>>;

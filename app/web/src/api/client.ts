@@ -365,8 +365,11 @@ export const api = {
   pauseAutoBuy: () =>
     apiFetch<{ ok: true; enabled: false }>("/api/autobuy/pause", { method: "POST" }),
 
-  executeAutoBuyNow: () =>
-    apiFetch<{ ok: true }>("/api/autobuy/execute-now", { method: "POST" }),
+  // For the scheduled buy the member was shown (config.next_run_at, null before the first
+  // one). Refused with 409 schedule_moved once that has moved, so a press repeated after
+  // a lost answer buys nothing.
+  executeAutoBuyNow: (expected_next_run_at: number | null) =>
+    apiFetch<{ ok: true }>("/api/autobuy/execute-now", { method: "POST", body: JSON.stringify({ expected_next_run_at }) }),
 
   // Buys the passed-over intervals the member confirmed, as ONE market order.
   //
@@ -1554,6 +1557,8 @@ export type AutoBuyConfig = {
    * Auto-Buy looks it up before it buys again. Execute Now is refused meanwhile.
    */
   buy_outcome_unknown?: boolean;
+  /** A tick is running on the node right now. */
+  tick_in_flight?: boolean;
   paused_reason: string | null;
   last_run_at: number | null;
   next_run_at: number | null;
@@ -1782,7 +1787,11 @@ export type AutoBuyAlertType =
   | "AUTOBUY_PARTIAL_BUY"
   // Kraken lists no BTC withdrawal method for the account (sweep paused)
   | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
-  | "AUTOBUY_BUY_NOT_KNOWN";
+  | "AUTOBUY_BUY_NOT_KNOWN"
+  | "AUTOBUY_OLD_ACCOUNT_BTC"
+  | "AUTOBUY_NO_BTC_ACCOUNT"
+  | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
+  | "AUTOBUY_WALLET_CHANGED";
 
 export type AutoBuyAlert = {
   id: number;

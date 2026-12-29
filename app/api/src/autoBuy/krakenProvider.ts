@@ -29,6 +29,7 @@ import type {
   QuoteCurrency,
   WithdrawalReport,
   WithdrawalState,
+  WrittenWithdrawal,
 } from "./exchangeProvider";
 
 // The Kraken adapter (kraken-autobuy spec §3 P4, P4a): the ExchangeProvider
@@ -234,6 +235,21 @@ export async function findBuy(s: ExchangeSession, clientOrderId: string): Promis
   return { ok: true, orderId: res.order ? res.order.txid : null };
 }
 
+/**
+ * Is the order in the key's account? QueryOrders returns "Orders keyed by txid"
+ * (https://docs.kraken.com/api-reference/account-data/query-orders-info, read
+ * 2026-12-28); one it doesn't return isn't there. What Kraken answers for another
+ * account's txid is not documented, so its two "no such order" codes count as that too.
+ */
+export async function hasOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ here: boolean }>> {
+  const res = await krakenQueryOrder(asKraken(s).auth, orderId);
+  if (res.ok) return { ok: true, here: res.order !== null };
+  if (res.kind === "api_error" && res.errors.some((e) => startsWithAny(e, ["EOrder:Unknown order", "EOrder:Invalid order"]))) {
+    return { ok: true, here: false };
+  }
+  return fail(res);
+}
+
 function orderStateOf(o: KrakenOrder): OrderState {
   // A closed, cancelled or expired market order that executed anything bought
   // that BTC: report the fill, so it is held and swept, never stranded.
@@ -317,6 +333,30 @@ export async function withdraw(
   return fail(created, { delivery: "unknown" });
 }
 
+/**
+ * Kraken's create call has no repeat protection (its request has no such field, and a
+ * fee token "can be used on multiple withdrawals"), so nothing is sent again: List
+ * Funding Withdrawals, newest first, is read back to the time it was written down
+ * (https://docs.kraken.com/api-reference/funding-beta/create-funding-withdrawal and
+ * …/list-funding-withdrawals, read 2026-12-28). Not there means unknown, not "never
+ * sent": one that waits for approval may not be listed.
+ */
+export async function finishWithdraw(s: ExchangeSession, w: WrittenWithdrawal): Promise<ExchangeResult<{ withdrawalId: string }>> {
+  const { auth, addressId } = asKraken(s);
+  const unknown = (detail: string): ExchangeFailure => ({ ok: false, errorClass: "other", httpStatus: 200, detail, delivery: "unknown" });
+  if (!addressId) return unknown("kraken_withdraw_address_unresolved");
+  let cursor: string | undefined;
+  for (let page = 0; page < WITHDRAWAL_LIST_PAGES; page++) {
+    const res = await krakenListWithdrawals(auth, cursor ? { cursor } : {});
+    if (!res.ok) return fail(res, { delivery: "not_sent" });
+    const hit = res.withdrawals.find((x) => sameWithdrawal(x, addressId, w.btcAmount, w.sentAt * 1000));
+    if (hit) return { ok: true, withdrawalId: hit.withdrawalId };
+    if (!res.nextCursor) break;
+    cursor = res.nextCursor;
+  }
+  return unknown("not_in_kraken_withdrawals");
+}
+
 function withdrawalStateOf(status: string): WithdrawalState {
   // List Funding Withdrawals: pending | success | failed. Anything else polls again.
   return status === "success" ? "completed" : status === "failed" ? "failed" : "pending";
@@ -336,7 +376,7 @@ export async function getWithdrawal(
     if (!res.ok) return fail(res);
     const hit = res.withdrawals.find((w) => w.withdrawalId === withdrawalId);
     if (hit) return { ok: true, withdrawal: { state: withdrawalStateOf(hit.status), txHash: hit.txHash } };
-    if (!res.nextCursor) break;
+    if (!res.nextCursor) return { ok: true, withdrawal: { state: "pending", txHash: null, notFound: true } };
     cursor = res.nextCursor;
   }
   return { ok: true, withdrawal: { state: "pending", txHash: null } };
