@@ -650,7 +650,7 @@ and releases the quote:
 | `daily_loss_cap` | Fees (swap + miner, never the prepay) in 24 hours | capital policy `max_daily_loss_sats` |
 | `channel_floor` | What the channel must keep after the swap and its highest fees | `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000) |
 | `channel_half_capacity` | At most half the channel's size in one swap | — |
-| `swap_in_flight` | One swap at a time per channel, while loopd may still pay from that channel | — |
+| `swap_in_flight` | One swap at a time per channel, while loopd may still pay from that channel. Also on every channel, for an hour, while a Loop Out isn't confirmed: Loop's answer was lost, or the API stopped before it | — |
 | `channel_unavailable` | The channel is active on this node | — |
 | `daily_amount_limit` | Sats looped out in 24 hours, a start loopd did not answer included | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000; never off) |
 

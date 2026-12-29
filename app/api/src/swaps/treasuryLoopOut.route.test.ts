@@ -357,6 +357,7 @@ describe("the daily amount limit", () => {
     s.loopOut.mockRejectedValueOnce(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 4 }));
     await execute(await quote(250_000, BIG));
     s.loopOut.mockClear();
+    db.prepare("UPDATE treasury_rebalance_costs SET created_at = created_at - 3600000").run(); // until then it is refused as unconfirmed
     await expectRefused(250_000, "daily_amount_limit", BIG);
   });
 });
@@ -411,6 +412,26 @@ describe("a channel is busy only while loopd may still pay from it", () => {
   ])("refused: %s", async (_name, state, channels, failure) => {
     inLoopd(state, channels, failure);
     await expectRefused(250_000, "swap_in_flight", BIG);
+  });
+
+  it.each([
+    ["the button", async () => { await execute(await quote(250_000, BIG)); }],
+    ["the API route", async () => { await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 250_000 }); }],
+  ])("%s lost Loop's answer, and Loop doesn't list the swap: nothing more starts for an hour, on any channel; then it does", async (_name, start) => {
+    s.channels.push(channel("800000x3x0", 4_000_000, 3_500_000));
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("timeout"), { code: 4 }));
+    await start();
+    s.loopOut.mockClear();
+    await expectRefused(250_000, "swap_in_flight", "800000x3x0");
+    db.prepare("UPDATE treasury_rebalance_costs SET created_at = created_at - 3600000").run();
+    await expectStarted(250_000, "800000x3x0");
+  });
+
+  it("Loop refused the last one: the next starts at once", async () => {
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("amount too low"), { code: 2 }));
+    await execute(await quote(250_000, BIG));
+    s.loopOut.mockClear();
+    await expectStarted(250_000, BIG);
   });
 
   it("the API route starts again although an old row was left \"submitted\"", async () => {
