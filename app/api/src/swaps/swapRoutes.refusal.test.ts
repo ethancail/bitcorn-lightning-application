@@ -44,6 +44,9 @@ vi.mock("../api/read", () => ({ getNodeInfo: stubs.getNodeInfo }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
 vi.mock("../utils/role", () => ({ assertTreasury: vi.fn() }));
 vi.mock("../lightning/lnd", () => ({ getLndChainAddresses: async () => ["bc1qx"] }));
+// No stored connection, so no old figures to read again (withdrawPreQuote.test.ts has those).
+vi.mock("../lightning/hubChannel", () => ({ getHubChannelForDisplay: () => null }));
+vi.mock("../lightning/persist-channels", () => ({ persistChannels: vi.fn() }));
 vi.mock("../utils/btc-address", () => ({ validateOnchainAddress: () => ({ ok: true }) }));
 
 import {

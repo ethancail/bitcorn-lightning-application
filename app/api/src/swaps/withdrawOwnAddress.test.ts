@@ -34,6 +34,9 @@ vi.mock("./running", () => ({ assertNoneRunning: vi.fn() }));
 vi.mock("../api/read", () => ({ getNodeInfo: () => ({ pubkey: MEMBER, node_role: "member", membership_status: "active" }) }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
 vi.mock("../lightning/lnd", () => ({ getLndChainAddresses: stubs.getLndChainAddresses }));
+// No stored connection, so no old figures to read again (withdrawPreQuote.test.ts has those).
+vi.mock("../lightning/hubChannel", () => ({ getHubChannelForDisplay: () => null }));
+vi.mock("../lightning/persist-channels", () => ({ persistChannels: vi.fn() }));
 
 import { handleMemberLoopOut, handleMemberLoopOutQuote } from "./swapRoutes";
 
