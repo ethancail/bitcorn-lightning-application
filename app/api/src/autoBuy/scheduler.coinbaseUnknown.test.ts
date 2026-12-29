@@ -308,6 +308,24 @@ describe("Buy missed intervals, pressed twice at once", () => {
     expect(buys()).toMatchObject([{ status: "buy_placed", coinbase_order_id: "o-1" }]);
   });
 
+  it("with Execute Now's round in the same second, either one first: together they stay under the 7 day limit", async () => {
+    const cap = ENV.autoBuyMax7dUsd;
+    ENV.autoBuyMax7dUsd = 250;
+    try {
+      for (const catchUpFirst of [false, true]) {
+        db.prepare("DELETE FROM autobuy_runs").run();
+        book = [];
+        missedIntervals();
+        db.prepare("UPDATE autobuy_config SET next_run_at = ?").run(T0);
+        const starts = [() => runTick(db), () => runCatchUp(db, { intervals: 2, usd: 200 })];
+        await Promise.all((catchUpFirst ? starts.reverse() : starts).map((go) => go()));
+        expect(book.map((o) => o.usd)).toEqual([catchUpFirst ? 200 : 100]);
+      }
+    } finally {
+      ENV.autoBuyMax7dUsd = cap;
+    }
+  });
+
   it("the answer lost: one held row, and the next tick records the one order", async () => {
     missedIntervals();
     next = { taken: true, answer: "lost" };

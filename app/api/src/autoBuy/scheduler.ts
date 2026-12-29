@@ -335,6 +335,9 @@ async function readBalances(
 // ───────────────────────────────────────────────────────────────────────
 
 async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
+  // The member's catch-up is being weighed or sent: a buy now would be weighed against the
+  // same room under the limits. A due one waits for the next tick.
+  if (catchUpInFlight) return;
   const gate = caps.canSchedule(db);
   const limits = caps.checkLimits();
   if (!gate.ok) {
@@ -1083,7 +1086,7 @@ export type ExecuteNowRefusal = "not_enabled" | "tick_in_flight" | "buy_outcome_
 export function prepareExecuteNow(db: Database.Database, expected: number | null): ExecuteNowRefusal | null {
   const cfg = readConfig(db);
   if (!cfg || cfg.enabled !== 1) return "not_enabled";
-  if (tickInFlight) return "tick_in_flight";
+  if (tickInFlight || catchUpInFlight) return "tick_in_flight";
   if (hasHeldBuy(db)) return "buy_outcome_unknown";
   if (cfg.next_run_at !== expected) return "schedule_moved";
   const now = nowSec();
@@ -1355,7 +1358,10 @@ export type CatchUpRefusalCode =
    * held buy_outcome_unknown row), so nothing new is placed until the scheduler
    * resolves it. HTTP 409, like Execute Now's. No row, no alert.
    */
-  | "buy_outcome_unknown";
+  | "buy_outcome_unknown"
+  /** A tick is running and may be buying: both would be weighed against the same room under
+   *  the limits. HTTP 409, like Execute Now's. No row, no alert. */
+  | "tick_in_flight";
 
 /**
  * ⚠ THE STRUCTURED REFUSAL FIELDS BELOW ARE THE MEMBER-FACING NUMBERS.
@@ -1459,6 +1465,7 @@ export async function runCatchUp(
   // Two at once (a double click) would weigh the same intervals and ask for the
   // same order. The second is refused as while any buy's outcome is open.
   if (catchUpInFlight) return { ok: false, code: "buy_outcome_unknown", reason: "a_catch_up_is_running" };
+  if (tickInFlight) return { ok: false, code: "tick_in_flight", reason: "a_tick_is_running" };
   catchUpInFlight = true;
   try {
     return await placeCatchUp(db, expected);

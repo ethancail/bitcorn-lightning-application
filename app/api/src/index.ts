@@ -4710,7 +4710,7 @@ async function dispatchRequest(
         // misdescribe it. 503 for a dependency that is simply not answering.
         // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
-          result.code === "amount_changed" || result.code === "buy_outcome_unknown" ? 409
+          result.code === "amount_changed" || result.code === "buy_outcome_unknown" || result.code === "tick_in_flight" ? 409
           : result.code === "not_entitled" ? 403
           : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502

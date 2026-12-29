@@ -67,6 +67,12 @@ function heldBuyCopy(exchange: ExchangeName): { title: string; detail: string } 
   };
 }
 
+/** The catch-up refused because Auto-Buy is running a tick just now, as Execute Now is. */
+const TICK_RUNNING = {
+  title: "Not placed: Auto-Buy is running right now.",
+  detail: "Nothing was bought; try again in a moment.",
+};
+
 /** Why "Buy missed intervals" is disabled while a buy is held; Execute Now's reason. */
 const HELD_BUY_REASON = "A buy's outcome is being checked first";
 
@@ -206,6 +212,7 @@ function catchUpRefusalMessage(
     const h = heldBuyCopy(ctx.exchange);
     return `${h.title} ${h.detail}`;
   }
+  if (code === "tick_in_flight") return `${TICK_RUNNING.title} ${TICK_RUNNING.detail}`;
 
   // GEN — including an `insufficient_funds` that arrives WITHOUT `funds`, which
   // an older API would send. The frame is accepted copy and stays the fallback
@@ -370,7 +377,7 @@ function MissedBuysBlock({
             const cls = classifyConfirmError(err);
             const body = (err as { body?: Parameters<typeof catchUpRefusalMessage>[0] })?.body ?? null;
             setToast({
-              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" ? "refusal" : "error",
+              kind: body?.error === "order_outcome_unknown" || body?.error === "buy_outcome_unknown" || body?.error === "tick_in_flight" ? "refusal" : "error",
               // A confirmation-gate failure with no route-level code is the
               // gate's own refusal — render its classified detail rather than
               // a frame carrying a code the member cannot act on.
@@ -391,8 +398,9 @@ function MissedBuysBlock({
             // No "Try again": an immediate retry is refused the same way.
             // Follow-up d: nothing was placed, so the Amount row and the
             // "One market buy…" line are hidden under this refusal.
-            if (body?.error === "buy_outcome_unknown" && err && typeof err === "object") {
-              throw withConfirmView(err, { kind: "other", ...heldBuyCopy(exchange), heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
+            if ((body?.error === "buy_outcome_unknown" || body?.error === "tick_in_flight") && err && typeof err === "object") {
+              const copy = body.error === "tick_in_flight" ? TICK_RUNNING : heldBuyCopy(exchange);
+              throw withConfirmView(err, { kind: "other", ...copy, heading: "Missed intervals not bought", tone: "refusal", hideSummary: true, retryable: false, isBug: false });
             }
             throw err;
           }
