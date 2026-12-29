@@ -39,7 +39,7 @@ const TICK = 900;
 const PRICE = 400_000; // tier 1
 
 type Answer = "normal" | "empty" | "lost" | "502";
-type Order = { order_id: string; client_order_id: string; usd: number; listedAt: number };
+type Order = { order_id: string; client_order_id: string; usd: number; listedAt: number; cancelled?: boolean };
 let db: Database.Database;
 let book: Order[];
 let sends: number;
@@ -49,6 +49,8 @@ let next: { taken: boolean; answer: Answer };
 let listBroken: boolean;
 /** USD in the account before the buys. */
 let funds: number;
+/** The next orders end like this instead of being filled. */
+let unfilled: boolean;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function answered(body: unknown): Response {
@@ -72,7 +74,7 @@ function coinbase(method: string, u: URL, body: any): Response {
     if (!order && next.taken) {
       order = {
         order_id: `o-${book.length + 1}`, client_order_id: body.client_order_id,
-        usd: Number(body.order_configuration.market_market_ioc.quote_size), listedAt: Date.now() + 60_000,
+        usd: Number(body.order_configuration.market_market_ioc.quote_size), listedAt: Date.now() + 60_000, cancelled: unfilled,
       };
       book.push(order);
     }
@@ -84,6 +86,7 @@ function coinbase(method: string, u: URL, body: any): Response {
   }
   if (p.startsWith("/api/v3/brokerage/orders/historical/")) {
     const o = book.find((x) => x.order_id === p.split("/").pop())!;
+    if (o.cancelled) return json({ order: { order_id: o.order_id, status: "CANCELLED", filled_size: "0", filled_value: "0" } });
     return json({ order: { order_id: o.order_id, status: "FILLED", filled_size: String(o.usd / PRICE), filled_value: String(o.usd), filled_at: new Date().toISOString() } });
   }
   if (method === "POST" && p === "/v2/accounts/u-BTC/transactions") {
@@ -112,7 +115,7 @@ beforeEach(() => {
       if (!/duplicate column|already exists/.test(e.message)) throw e;
     }
   }
-  book = []; sends = 0; calls = []; listBroken = false; funds = 1000;
+  book = []; sends = 0; calls = []; listBroken = false; funds = 1000; unfilled = false;
   next = { taken: true, answer: "normal" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
@@ -330,6 +333,20 @@ describe("Buy missed intervals, pressed twice at once", () => {
     expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
     expect(book).toHaveLength(1);
     expect(buys()).toMatchObject([{ status: "buy_placed", coinbase_order_id: "o-1" }]);
+  });
+
+  it("an order that ended without buying gives the intervals back, and buying them again is a new order", async () => {
+    missedIntervals();
+    unfilled = true;
+    await runCatchUp(db, { intervals: 2, usd: 200 });
+    await tickAt(T0 + TICK);
+    expect(buys()).toMatchObject([{ status: "failed_buy", error_code: "cancelled" }]);
+    unfilled = false;
+    book[0].usd = 0; // nothing was spent
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: true, order_id: "o-2" });
+    await tickAt(T0 + 2 * TICK);
+    expect(buys()).toMatchObject([{ status: "failed_buy" }, { status: "awaiting_withdraw_hold", coinbase_order_id: "o-2" }]);
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ code: "nothing_to_claim" });
   });
 
   it("with Execute Now's round in the same second, either one first: together they stay under the 7 day limit", async () => {

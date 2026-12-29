@@ -1850,6 +1850,13 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
          SET status = 'failed_buy', error_code = ?, updated_at = ?
          WHERE id = ?`,
       ).run(order.state, now, row.id);
+      // A catch-up that bought nothing gives its missed intervals back, as a held one does.
+      // A second later each: the order id comes from the oldest slot, and the next order for
+      // it must not be taken for this one. Only when nothing was surely bought.
+      if (order.filledBtc === 0) {
+        db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = NULL, scheduled_for = scheduled_for + 1, updated_at = ? WHERE claimed_by_run_id = ?`)
+          .run(now, row.id);
+      }
       caps.recordFailure(db);
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
