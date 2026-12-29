@@ -60,7 +60,7 @@
 
 import type { LndFaultKind, LndHealthReport } from "../lightning/lndHealth";
 import type { AlertSeverity, TreasuryAlert } from "./treasury-alerts";
-import type { CertInspection } from "../lightning/certExpiry";
+import { CERT_RESTART_STEPS, type CertInspection } from "../lightning/certExpiry";
 
 /** Alert type emitted when at least one scope reports a non-ok kind. */
 export const LND_FAULT_ALERT = "LND_FAULT";
@@ -148,7 +148,7 @@ function certEscalation(
     note:
       ` — NOT TRANSIENT: LND's TLS certificate EXPIRED on ${on} ` +
       `(${days} day${days === 1 ? "" : "s"} ago), so this will not clear on its own. ` +
-      `Restart the Lightning app so LND issues a new certificate, then restart BitCorn.`,
+      `Restart ${CERT_RESTART_STEPS}`,
   };
 }
 

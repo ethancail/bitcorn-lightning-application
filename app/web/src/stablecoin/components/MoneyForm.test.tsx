@@ -1,7 +1,8 @@
 // guards: money
 // catches: a bill that MetaMask may have paid paid once more with the BitCorn wallet, which knows nothing of MetaMask's payments and whose amount for the
 // same bill is another one; also when MetaMask was asked in another tab after this form was drawn, and once it is known that the first payment went; the
-// member's "another payment" about one bill taken for the next one; a bill called paid that was only sent, and so never paid; a list that was never read taken for an empty one; and "nothing was sent" said beside a payment that may have gone.
+// member's "another payment" about one bill taken for the next one; a bill called paid that was only sent, and so never paid; a list that was never read taken for an empty one; "nothing was sent" said beside a payment that may have gone; and
+// a bill that this same wallet paid from the member's other browser paid again without a word, on this form or in the wallet's window.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,13 +27,13 @@ beforeEach(async () => {
   await open();
 });
 /** `went`: what the node says another wallet has paid. */
-const open = async (went: object[] = [], pending: object[] = [], others: object = { read: true, fails: 0 }) => {
+const open = async (went: object[] = [], pending: object[] = [], others: object = { read: true, fails: 0 }, rows: object[] = []) => {
   root = createRoot(page);
   await act(async () => root.render(
     <MoneyForm
       out={false} to={{ address: DAVE, name: null }} memberPubkey={ME} walletAddress={WALLET} cursor={null} subscriptionStatus={null} balanceUnits={null} disabled={false}
       contractState={{ settlement_router_address: "0x" + "2".repeat(40), current_fee_bps: 25, is_paused: false } as never} names={{ loaded: true, list: [], of: () => null } as never}
-      bitcorn={{ trip: null, inDoubt: [], movesInDoubt: [], moves: [], went, others, readOthers } as never} movesInDoubt={[]} people={[]} pending={pending as never} readBalance={async () => null} timeOf={() => undefined} onClose={() => {}} onAddMoney={() => {}}
+      bitcorn={{ trip: null, inDoubt: [], movesInDoubt: [], moves: [], went, others, readOthers } as never} movesInDoubt={[]} people={[]} rows={rows as never} pending={pending as never} readBalance={async () => null} timeOf={() => undefined} onClose={() => {}} onAddMoney={() => {}}
     />,
   ));
 };
@@ -127,4 +128,26 @@ it("one that may have gone: 'another payment' lets the next bill go no further t
   await openAgain();
   await type("100");
   expect(page.querySelector("[data-earlier]")).not.toBeNull();
+});
+
+it("paid by this same wallet in another browser: told of, here and to the wallet's window, by what the node has read or was only told; and never in the way of paying, nor there for a weekly bill", async () => {
+  const DAY = 86_400_000, now = Date.now();
+  const read = (days: number) => ({ direction: "sent", trade_ref: "0x" + "d".repeat(64), tx_hash: "0x" + "f".repeat(64), block_number: 7, recipient_address: DAVE, amount_units_raw: "100260000", note: "bill 10", discovered_at: now - days * DAY });
+  const told = { tx_hash: "0x" + "f".repeat(64), submitted_at: now, recipient_address: DAVE, amount_human: "100.26", amount_units_raw: "100260000", rpc_url: null, status: "submitted", onNode: true, told: true, note: "bill 10" };
+  for (const [pending, rows, says, alike] of [
+    [[], [read(1)], /already paid \$100\.26.*bill 10.*it went/, { amount: "100260000", at: now - DAY, read: true }],
+    [[told], [], /was told that you sent \$100\.26.*bill 10.*isn't confirmed yet/, { amount: "100260000", at: now, read: false }],
+    [[], [read(4)], null, undefined],
+  ] as const) {
+    await openAgain([], [...pending], undefined, [...rows]);
+    await type("100");
+    const warning = page.querySelector("[data-paid-before]")?.textContent;
+    if (says) expect(warning).toMatch(says);
+    else expect(warning).toBeUndefined();
+    await press("Pay $100.26");
+    expect((settle.submit.mock.lastCall as unknown as [{ alike?: object }])[0].alike).toEqual(alike);
+  }
+  expect(settle.submit).toHaveBeenCalledTimes(3);
+  await type("250");
+  expect(page.querySelector("[data-paid-before]")).toBeNull();
 });

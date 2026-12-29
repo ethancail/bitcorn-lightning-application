@@ -8,16 +8,24 @@ export const VERSION = "bitcorn-wallet/1";
 
 /** Why there is no ticket, when that isn't about the membership: nobody could be asked, or this wallet isn't the one linked to the node any more. */
 export type NoTicket = "unchecked" | "other_wallet";
+/**
+ * A payment like this one that the member's node has in its list, made in another browser perhaps. It is the node's word, and any device on the member's network can put words in its
+ * mouth: so it is only ever one more warning, it has no text of the node's own, and what this browser remembers itself comes before it. `read`: the node has read it from the network, and
+ * wasn't only told of it. `at`: Unix ms.
+ */
+export interface Alike { amount: string; at: number; read: boolean }
+/** Money that left from this browser before, and that the network has confirmed: a payment by its `tradeRef`, a send or a collect by the `id` it was asked with. */
+export interface Went { ref: string; txHash?: Hex }
 export type Request =
   | { type: "open"; id: string; address?: Address; ticket?: string; noTicket?: NoTicket }
   | { type: "link"; id: string; address: Address; message: string; linked?: Address }
-  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
+  | { type: "pay"; id: string; address: Address; recipient: Address; amount: string; tradeRef: Hex; /** The how-manieth time this page asks for this very payment: 1, 2 and so on. */ nth?: number; name?: string; alike?: Alike; ticket?: string; noTicket?: NoTicket }
   /** A send and a collect are told by their `id`: asked for again with the same one, it is the same money, and `nth` counts that. `name`: what the member's node calls the recipient. Only shown, as the node's word, and compared with what this browser remembers. */
   | { type: "send"; id: string; address: Address; recipient: Address; amount: string; nth?: number; name?: string; ticket?: string; noTicket?: NoTicket }
   /** Bring the member's own USDC over from MetaMask. How much, and from which account, is between the member and this window: MetaMask is asked here, never on the node's page. */
   | { type: "collect"; id: string; address: Address; nth?: number; ticket?: string; noTicket?: NoTicket };
 
-export type Answer =
+export type Answer = (
   | { type: "wallet"; address: Address }
   | { type: "linked"; message: string; signature: Hex }
   /** For a payment, a send or a collect, first of all: nothing of it has left from this browser so far. Until this comes, nobody knows. Another window can still send the same payment later. */
@@ -41,16 +49,31 @@ export type Answer =
    */
   | { type: "failed"; code: string; upTo?: number; all?: true; noMemory?: true }
   | { type: "cancelled"; upTo?: number; all?: true; noMemory?: true }
-  | { type: "busy" };
+  /** News, and no end of anything: the member has just been told in this window that these went. Only in a window. In one tab they come with the answer (`went`, below). */
+  | { type: "went" }
+  | { type: "busy" }
+) & {
+  /**
+   * What the member was told here of earlier payments from this wallet: they went. The page may be in doubt about one of them, and would say so right after the window has said
+   * otherwise. It says nothing about the request that this answers.
+   */
+  went?: Went[];
+};
 
 const KEYS: Record<Request["type"], { need: string[]; may: string[] }> = {
   open: { need: ["id"], may: ["address", "ticket", "noTicket"] },
   link: { need: ["id", "address", "message"], may: ["linked"] },
-  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "name", "ticket", "noTicket"] },
+  pay: { need: ["id", "address", "recipient", "amount", "tradeRef"], may: ["nth", "name", "alike", "ticket", "noTicket"] },
   send: { need: ["id", "address", "recipient", "amount"], may: ["nth", "name", "ticket", "noTicket"] },
   collect: { need: ["id", "address"], may: ["nth", "ticket", "noTicket"] },
 };
 const address = (x: unknown) => typeof x === "string" && isAddress(x, { strict: false });
+const isAmount = (x: unknown) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x); // millionths of a USDC
+const isAlike = (x: unknown): boolean => {
+  if (typeof x !== "object" || x === null || Object.keys(x).sort().join() !== "amount,at,read") return false;
+  const { amount, at, read } = x as Record<string, unknown>;
+  return isAmount(amount) && Number.isSafeInteger(at) && (at as number) > 0 && (at as number) < 8.64e15 && typeof read === "boolean";
+};
 const VALID: Record<string, (x: unknown) => boolean> = {
   id: (x) => typeof x === "string" && /^[\w-]{1,64}$/.test(x),
   address, recipient: address,
@@ -59,7 +82,8 @@ const VALID: Record<string, (x: unknown) => boolean> = {
   noTicket: (x) => x === "unchecked" || x === "other_wallet", // it only picks what is said
   name: isName,
   message: (x) => typeof x === "string" && x.length <= 2000,
-  amount: (x) => typeof x === "string" && /^[1-9]\d{0,17}$/.test(x), // millionths of a USDC
+  amount: isAmount,
+  alike: isAlike,
   tradeRef: (x) => isHex(x) && size(x) === 32,
   nth: (x) => Number.isSafeInteger(x) && (x as number) > 0,
 };

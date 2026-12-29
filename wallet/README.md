@@ -75,7 +75,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 |---|---|---|
 | `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}` |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
-| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
+| `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `alike?` (one like it that the node has, `{amount, at, read}`), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
 | `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
 | `collect` | `address`, `nth?`, `ticket?` or `noTicket?` | the same as `pay`, or `arrived {userOpHash}`: it is in the wallet by USDC's own word, and the transaction isn't known yet. The member brings their own USDC over from MetaMask; how much, and from which account, the page is never told |
 
@@ -90,6 +90,8 @@ Both carry `all` when this browser knows what became of every one of those reque
 Both carry `noMemory` when the page had asked for this before and this browser doesn't know what came of that (`nth` above 1, and its stored data cleared, or that window never loaded), or when that data was cleared while this window was open. Then they speak for this one request, and an earlier one may have gone.
 Every answer and every silence comes with the id of the request it is about.
 **The window itself warns of the same money to the same address,** for three days, on its approve screen (`doubled` in `src/money.ts`). It needs nothing from the page for that, and the page can't turn it off.
+**It remembers only its own browser. So the page may add `alike`:** a payment like this one from the same wallet, made in the member's other browser, by the node's list. `read` is true when the node has read it from the network, false when it was only told. The window shows it as the node's word ("Your node says that you already paid …"), only where it remembers none itself, and changes nothing else: not the button, not what is signed. Only figures get through, no text of the page's. The app sends it for three days too (`paidBefore` in `twoWallets.ts`).
+**`went`: what the window has just told the member of earlier ones.** When it says that an earlier payment or send from this wallet went, the page gets `[{ref, txHash?}]`, the newest 20: a payment by its `tradeRef`, a send or a collect by its request's `id`. In a window it comes at once, as an answer of the type `went` that ends nothing; in one tab with the answer that does. Without it the page went on saying that it couldn't tell. It says nothing about the request it came with.
 `unsure` carries `noMemory`, and no hash, when this very request was open here before and this browser doesn't know what came of it: Safari posted it again after its data was cleared. Then it may have gone, and asking again tells nobody more.
 Any of them can also answer `cancelled {upTo?, all?, noMemory?}`, `failed {code, upTo?, all?, noMemory?}` or `busy`. Amounts are whole millionths of a USDC, as text.
 
@@ -137,6 +139,24 @@ The app must:
    could have a wallet replaced unasked, and the window can't tell: it goes by what the page says. The window can stay open for a while, so the node has to check, when the link arrives, that the wallet the member was asked about is still the linked one.
 9. **Get a ticket for each request that BitCorn pays for,** from its own node, and keep the membership token off the page.
 10. **Let its page post a form to the wallet.** If the page ever gets a content security policy with `form-action`, the wallet's address has to be in it.
+
+### Turned off while there is money in the wallet
+
+Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's page. It doesn't touch the money: that is on the network, and only the member's own keys move it. **Tell members before it is turned off,** because the node's page then offers MetaMask only and says nothing of this wallet.
+
+**To move it out,** on the device and in the browser where the member uses the wallet:
+
+1. Open `https://wallet.bitcornlightning.com` itself, typed in and not through the node. Tap "Open my wallet", with the face, finger or PIN as ever.
+2. It shows the money. Tap "Move money out", paste the address (for Coinbase its USDC address **on Base**), then "All of it".
+3. Check the address, and approve. No fee: BitCorn still covers the network's, also without a membership (`withoutTicket` in `server/limits.ts`: 10 a day for a member, and 2 for each wallet whatever the others used).
+
+- **On another device,** or when that one is lost: the same page, "I lost my phone", and the 12 words or the second device.
+- **What doesn't work any more:** paying through BitCorn, making a new wallet, and bringing money in from MetaMask. Those need a ticket from the node.
+- **What still comes in** to the wallet's address is the member's, and shows on that page. So whoever pays them should get the new address.
+- **A payment that was in doubt** is no longer on the node's page. The wallet's own page looks it up when it is opened in the browser that sent it.
+- **If this page is gone too:** the 12 words open the wallet with other software that knows Coinbase's Smart Wallet v1.1. A wallet with a second device and no words has nothing else (SECURITY.md, "Known gaps"). **So this page has to stay up for as long as any member has money in such a wallet,** whatever the switch says.
+
+Turned on again, everything is where it was: the link, the payments and their notes.
 
 ### Where the app keeps them
 

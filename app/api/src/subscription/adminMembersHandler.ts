@@ -105,11 +105,9 @@ interface LastPaymentRow {
  * (persist-channels.ts binds partner_public_key verbatim) and
  * `contacts` stores as-entered. Both `contacts.pubkey` and
  * `lnd_channels.peer_pubkey` are binary-collated TEXT, so case decides
- * whether a lookup matches at all — and classifyLanePurpose does not
- * lowercase (lanePurpose.ts:40,42) while it GATES subscription scope.
- * Emitting the canonical lowercase form keeps this endpoint's lane
- * classification identical to the one every other subscription-scope
- * consumer computes (statusHandler.ts:97,144).
+ * whether a direct comparison matches at all, and whether the UNION
+ * below sees one member or two. The lane does not depend on it:
+ * classifyLanePurpose ignores case (lanePurpose.ts).
  *
  * UNION, not UNION ALL: it dedupes, so a member holding both a channel
  * and a subscription row yields exactly one roster row.

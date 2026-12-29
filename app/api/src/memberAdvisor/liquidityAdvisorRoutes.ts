@@ -11,7 +11,7 @@ import {
   type ChannelRole,
 } from "./channelClassifier";
 import { checkLoopAvailability, type LoopAvailability } from "./loopAvailability";
-import { computeRecommendation, type LiquidityRecommendation } from "./recommendationEngine";
+import { computeRecommendation, isFilling, type LiquidityRecommendation } from "./recommendationEngine";
 import { loopAlertsFor, type LoopAlerts } from "./loopAlert";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -39,6 +39,23 @@ export interface LiquidityStatusResponse {
 
 export interface LiquidityHistoryResponse {
   history: ChannelClassification[];
+}
+
+// ─── Can this member withdraw now? ───────────────────────────────────────────
+
+/** The Withdraw page's own answer (its balance, Loop's least amount, the daily
+ *  limit and today's fee), so the advice never sends a member to a page that
+ *  says nothing can move. false when it can't be read. */
+async function canWithdrawNow(): Promise<boolean> {
+  try {
+    // Loaded here, as loopAvailability.ts does: the advisor's module does not
+    // pull in the Lightning clients.
+    const [{ getNodeInfo }, { getSwapOptions }] = await Promise.all([import("../api/read"), import("../swaps/swapOptions")]);
+    const node = getNodeInfo();
+    return node != null && (await getSwapOptions("loop_out", node.pubkey)).state === "ok";
+  } catch {
+    return false;
+  }
 }
 
 // ─── Route handlers ──────────────────────────────────────────────────────────
@@ -70,7 +87,15 @@ export async function getLiquidityStatus(): Promise<LiquidityStatusResponse> {
     };
   }
 
-  const recommendation = computeRecommendation(classification, loopAvailability);
+  let recommendation = computeRecommendation(classification, loopAvailability);
+  // Asked only where the answer changes the text: it costs a Loop quote (cached
+  // about a minute), and this endpoint is polled.
+  if (
+    recommendation.action === "channel_upgrade" && channelRole === "farmer" &&
+    isFilling(classification) && loopAvailability.loopOutAvailable && (await canWithdrawNow())
+  ) {
+    recommendation = computeRecommendation(classification, loopAvailability, true);
+  }
 
   return {
     channelRole,

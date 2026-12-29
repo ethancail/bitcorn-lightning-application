@@ -17,6 +17,7 @@
 //
 // A BILL THAT ANOTHER WALLET PAID, OR MAY HAVE, ISN'T PAID HERE until the member says
 // that it didn't go, or that this is another one (twoWallets.ts). This wallet can't know of it.
+// One that this same wallet paid, in another browser perhaps, is only told of, here and to the wallet's window.
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import { getAddress } from "viem";
@@ -24,13 +25,13 @@ import type { SubscriptionStatus } from "../../api/client";
 import { cleanName, nameKey } from "../../bitcorn-wallet/src/names.ts";
 import { hasNoCapitals, hasTypo, isAllCapitals, shortAddress, TYPO, typedAddress, withCapitals } from "../address";
 import { AMOUNT_TYPED, billFor, mostTheyCanGet, toDeliver } from "../amountTyped";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import type { ContractStateResponse, SettlementRow, SyncCursorResponse } from "../client";
 import { dollars, feeInDollars, formatFeeRatePct, formatUsdc, formatUsdcExact, formatUsdcGrouped, isWholeCents, parseUsdcAmount, withoutThousandsCommas } from "../contract";
 import { whoToOffer, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isAddressLike } from "../submitGuard";
 import { newTradeRef } from "../tradeRef";
-import { elsewhere, heldByMetaMask, heldElsewhere, LOOKED } from "../twoWallets";
+import { elsewhere, heldByMetaMask, heldElsewhere, lastAt, LOOKED, paidBefore } from "../twoWallets";
 import { aboutThisTry, saidNo, saidYes, tryToLookFor, unclearTries } from "../unclearTries";
 import { BUSY, useBitcornSettle } from "../useBitcornSettle";
 import { dayAndTime, dayOf } from "../useBlockTimes";
@@ -40,7 +41,7 @@ import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { isLive } from "../walletTrips";
 import AddressInFours from "./AddressInFours";
-import EarlierTry, { nameOf, OthersNotRead, PaidElsewhere } from "./EarlierTry";
+import EarlierTry, { nameOf, OthersNotRead, PaidBefore, PaidElsewhere } from "./EarlierTry";
 import SupportText from "./SupportText";
 
 /** The checks wait until the member has stopped typing. */
@@ -77,6 +78,8 @@ interface Props {
   /** Moves out to these addresses, in small letters, that may have gone. */
   movesInDoubt: { address: string | null; units: string | null }[];
   people: PaidPerson[];
+  /** The linked wallet's payments that the node has read, or null when it doesn't give them. */
+  rows: readonly SettlementRow[] | null;
   pending: PendingEntry[];
   names: Names;
   /** Whom to pay, when a payment's "Pay again" was tapped. */
@@ -187,7 +190,7 @@ export default function MoneyForm(props: Props) {
   );
 }
 
-function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, timeOf, movesInDoubt, people, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
+function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, timeOf, movesInDoubt, people, rows, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
   const to = who.address;
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState<string | null>(null);
@@ -259,6 +262,8 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
   const byAnother = isBill ? heldElsewhere(known, thisBill, others)?.on : undefined;
   const notRead = isBill && !byAnother && !bitcorn.others.read && !others.has(LOOKED);
   const held = byAnother || notRead ? undefined : byMetaMask[0];
+  // And this wallet itself, from any browser. That is only told of.
+  const already = isBill ? paidBefore({ rows: rows ?? [], pending, moves: bitcorn.moves, timeOf }, thisBill, walletAddress) : [];
   const otherTries = held !== undefined && byMetaMask.some((t) => t.ref !== held.ref);
 
   // One payment, one reference: the same for as long as it is the same payment.
@@ -278,7 +283,9 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
     if (!settle.ready) return;
     const payment = `${to.toLowerCase()} ${units}`;
     if (refFor.current?.payment !== payment) refFor.current = { payment, tradeRef: newTradeRef() };
-    void settle.submit({ recipient: to, amount: plain, reference: note ?? "", walletFeeShown: false, tradeRef: refFor.current.tradeRef });
+    // For the wallet's window, which knows of this browser's own only. What was moved out it knows by itself.
+    const alike = already.find((p) => !p.moved && lastAt(p) !== null);
+    void settle.submit({ recipient: to, amount: plain, reference: note ?? "", walletFeeShown: false, tradeRef: refFor.current.tradeRef, ...(alike ? { alike: { amount: String(alike.units), at: lastAt(alike)!, read: alike.state === "went" } } : {}) });
   }
 
   // It was open on something else when they tapped, and isn't any more.
@@ -386,6 +393,8 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
           onSaidAnother={() => isAnother(held.ref)}
         />
       )}
+      {already.length > 0 && <PaidBefore payments={already} />}
+      {isBill && rows === null && !disabled && <Problem>We can't read your earlier payments right now, so we can't tell if you've paid this already.</Problem>}
       {off && <Problem>{off}</Problem>}
       {problem && !(free && problem === BUSY) && <Problem>{say(problem)}</Problem>}
       {refused && (

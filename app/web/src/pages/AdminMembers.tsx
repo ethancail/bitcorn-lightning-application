@@ -40,6 +40,7 @@ import {
   type MemberRevenueRow,
   type PublicAliasRefreshResult,
   type SubscriptionStateKey,
+  findContact,
 } from "../api/client";
 import { Pill, stateToPill } from "../components/Pill";
 import ErrorState from "../components/ErrorState";
@@ -52,11 +53,10 @@ import { paidThroughNote } from "../components/paidThroughNote";
  *  pubkey string) — here the admin view renders the truncated pubkey
  *  itself in a secondary line, so we want to know "is there a name"
  *  separately rather than collapsing both states into one string.
- *  Case-insensitive: contacts store the pubkey as entered, so an
- *  uppercase-entered contact would silently miss on exact match. */
+ *  findContact() ignores case and, among case twins, picks the row the
+ *  API uses. */
 function findContactName(pubkey: string, contacts: Contact[]): string | undefined {
-  const needle = pubkey.toLowerCase();
-  return contacts.find((c) => c.pubkey.toLowerCase() === needle)?.name;
+  return findContact(pubkey, contacts)?.name;
 }
 
 // ACCEPTED COPY — Ethan, a direct yes, 2026-09-28 (D4 spec §5). Centralized
