@@ -259,6 +259,8 @@ function chooser(asker: Asker, wanted: Address | undefined, then: Then, more: { 
 }
 
 // ── Making one: the way back in comes first ────────────────────────────────
+/** Nor by "select all": not every browser leaves out what can't be selected. */
+document.addEventListener("copy", (e) => { if (document.querySelector("#words")) e.preventDefault(); });
 function showWords(asker: Asker, words: string, then: Then): void {
   show(T.wordsTitle, p(T.words1), el("ol", { id: "words", class: "words" }, ...words.split(" ").map((w) => el("li", {}, w))), hint(T.words2), hint(T.wordsNode(location.host)),
     button("words-done", T.wordsDone, () => checkWords(asker, words, then)), cancel(asker));
@@ -273,7 +275,10 @@ function wordsField(label: string) {
 /** All 12 from the paper, while a mistake on it can still be put right: these words are on no screen again once the wallet is made. Whoever doesn't want to now checks two of them. */
 function checkWords(asker: Asker, words: string, then: Then): void {
   const { field, row } = wordsField(T.checkAll);
-  show(T.checkTitle, row,
+  const said = el("p", { class: "hint", role: "status" });
+  // Only here: what is pasted says nothing about the paper. Where a member gets back in, any way of putting the words in is good.
+  for (const way of ["paste", "drop"]) field.addEventListener(way, (e) => { e.preventDefault(); said.textContent = T.noPaste; });
+  show(T.checkTitle, row, said,
     button("check", T.next, () => {
       if (keyFromWords(field.value).address !== mnemonicToAccount(words).address) throw new Failure("wrong_word");
       firstPasskey(asker, words, then, "right");

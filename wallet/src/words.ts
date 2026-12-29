@@ -47,6 +47,7 @@ export const T = {
   wordsNode: (host: string) => `Once your wallet is made, your node never needs these words. If you ever have to type them again, open ${host} yourself first, not through your node.`,
   wordsDone: "I've written them down",
   checkTitle: "Check your words", checkAll: "Type all 12 from your paper, in order, with a space between them. A mistake is easy to put right now, and not once you've lost your phone.",
+  noPaste: "Pasting is off here, because this checks your paper. Type the words from it.",
   checkTwo: "Check only two now, the rest later", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
   passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.",
   sharedAccount: "Do you share your Apple or Google account with somebody? Then their devices may be able to open your wallet too.", passkeyButton: "Set it up",
