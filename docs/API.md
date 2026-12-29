@@ -731,7 +731,10 @@ cover confirmed, exempt and unclassified routes alike:
 A write that passes both checks and is classified (confirmed or exempt) then has
 its body read once, capped at **1 MiB: over it, 413 `{ "error": "body_too_large" }`**
 and no handler runs. No route takes a larger body; the Daybreak editor's proxy
-caps its own at 32 KiB.
+caps its own at 32 KiB. A body that is not JSON, or is JSON but not an object
+(`null`, a bare number or string), is 400 `{ "error": "invalid_json", "detail":
+"This request couldn't be read, so nothing was done." }`, on every route, and no
+handler runs. An empty body passes on to the route.
 
 Why: CORS stops a page reading a reply, not the request running. A browser sends
 a `text/plain`, form-encoded, multipart or untyped `POST` cross-site *without* a

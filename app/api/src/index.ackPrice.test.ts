@@ -108,17 +108,17 @@ describe("C11 — the shown price must be the current price", () => {
 });
 
 describe("C12 — the body must carry a finite positive price", () => {
-  for (const [label, raw] of [
+  for (const [label, raw, code = "invalid_request"] of [
     ["no body", ""],
     ["no price_sats", "{}"],
     ["a string", JSON.stringify({ price_sats: "50000" })],
     ["zero", JSON.stringify({ price_sats: 0 })],
-    ["not JSON", "price=50000"],
+    ["not JSON", "price=50000", "invalid_json"],
   ] as const) {
-    it(`${label} → 400 invalid_request, nothing recorded`, async () => {
+    it(`${label} → 400, nothing recorded`, async () => {
       const r = await post(raw);
       expect(r.status).toBe(400);
-      expect(r.body?.error).toBe("invalid_request");
+      expect(r.body?.error).toBe(code);
       expect(stored()).toBe(40_000);
     });
   }

@@ -612,23 +612,27 @@ async function gateRequest(
     return;
   }
 
+  // ONE CHECK FOR A BROKEN BODY, ahead of every route. Each route parses the body
+  // inside the same try as its work, so a body that is not JSON, or is a bare
+  // `null`, came back as the node's own failure: a 500 with JavaScript's error
+  // text. An empty body passes: many routes take none.
+  let parsedBody: unknown = null;
+  if (raw.length > 0) {
+    try {
+      parsedBody = JSON.parse(raw.toString("utf8"));
+    } catch { /* refused below */ }
+    if (parsedBody === null || typeof parsedBody !== "object") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "invalid_json", detail: "This request couldn't be read, so nothing was done." }));
+      return;
+    }
+  }
+
   const replayable = withReplayableBody(req, raw, (err) => answerThrown(req, res, err));
 
   if (verdict === "exempt") return dispatchRequest(replayable, res);
 
   const route = findConfirmedRoute(method, url)!;
-
-  let parsedBody: unknown = null;
-  if (raw.length > 0) {
-    try {
-      parsedBody = JSON.parse(raw.toString("utf8"));
-    } catch {
-      // Leave it null: deriveConfirmation reports not_an_object, which surfaces
-      // as confirmation_required. The route's own parser reports the malformed
-      // body if the caller retries with a valid confirmation.
-      parsedBody = null;
-    }
-  }
 
   const refusedField = findRefusedField(route, parsedBody);
   if (refusedField) {
