@@ -3,7 +3,7 @@ import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from 
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
-import { askingLoop, isOver, memberSwapBadge, notFinished } from "../components/swapStatus";
+import { askingLoop, isOver, memberSwapBadge, notFinished, swapTime } from "../components/swapStatus";
 import { loopOutReceivedSats } from "../components/quoteSides";
 // The pure challenge helpers, not the generic modal: this page has its own
 // dialog, and the typed-amount logic stays in one place.
@@ -59,12 +59,6 @@ export function statusText(status: string, failureReason: string | null, asking 
     case "failed": return `Swap failed${failureReason ? `: ${failureReason}` : ""}`;
     default: return status;
   }
-}
-
-function formatDate(epoch: number): string {
-  if (!epoch) return "\u2014";
-  const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 // ─── Channel Picker ─────────────────────────────────────────────────────────
@@ -554,7 +548,7 @@ function SwapHistory() {
                   const tb = typeBadge(s.swap_type);
                   return (
                     <tr key={s.id}>
-                      <td>{formatDate(s.created_at)}</td>
+                      <td>{swapTime(s.created_at)}</td>
                       <td><span className={`badge ${tb.cls}`}>{tb.label}</span></td>
                       <td className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
                       <td><span className={`badge ${sb.cls}`}>{sb.label}</span></td>

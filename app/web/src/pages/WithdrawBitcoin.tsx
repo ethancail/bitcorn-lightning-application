@@ -17,7 +17,7 @@ import { formatUsd } from "../components/amount/amountDescriptor";
 import { Choice } from "../components/Choice";
 import { AMOUNT_PRESETS, WITHDRAW_COPY as COPY } from "../components/withdraw/withdrawDescriptor";
 import { inlineAmount } from "../components/amount/inlineAmount";
-import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge } from "../components/swapStatus";
+import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge, swapTime } from "../components/swapStatus";
 import { loopOutReceivedSats } from "../components/quoteSides";
 import { runningSwap, startOutcome } from "../components/startOutcome";
 import { loopFailureSentence } from "../components/loopFailureCopy";
@@ -162,12 +162,6 @@ function FeeReceipt({ receipt, usdCents }: { receipt: SwapReceipt; usdCents: num
       </details>
     </div>
   );
-}
-
-function formatDate(epoch: number): string {
-  if (!epoch) return "—";
-  const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 export default function WithdrawBitcoin() {
@@ -1085,7 +1079,7 @@ export default function WithdrawBitcoin() {
                           onClick={() => handleExpandSwap(s.id)}
                           style={{ cursor: "pointer", background: isExpanded ? "color-mix(in srgb, var(--amber) 6%, transparent)" : undefined }}
                         >
-                          <td className="td-primary">{formatDate(s.created_at)}</td>
+                          <td className="td-primary">{swapTime(s.created_at)}</td>
                           <td data-label="Amount" className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
                           <td data-label="Status"><span className={`badge ${badge.cls}`}>{badge.label}</span></td>
                           <td data-label="Fee" className="td-num td-mono col-secondary">
@@ -1142,11 +1136,11 @@ export default function WithdrawBitcoin() {
                                       )}
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Created:</span>{" "}
-                                        {formatDate(expandedDetail.swap_request.created_at)}
+                                        {swapTime(expandedDetail.swap_request.created_at)}
                                       </div>
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Updated:</span>{" "}
-                                        {formatDate(expandedDetail.swap_request.updated_at)}
+                                        {swapTime(expandedDetail.swap_request.updated_at)}
                                       </div>
                                       {expandedDetail.swap_request.destination_address && (
                                         <div style={{ gridColumn: "1 / -1" }}>
