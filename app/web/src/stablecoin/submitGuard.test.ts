@@ -242,8 +242,8 @@ describe("validateSettlementSubmit — guard ORDER", () => {
       [{ routerAddress: undefined }, /Contract state not loaded yet/],
       [{ isPaused: true }, /Settlements are paused/],
       [{ recipient: "nope" }, /Recipient must be a 0x address/],
-      [{ amount: "0" }, /Amount must be a positive USDC value/],
-      [{ amount: "abc" }, /Amount must be a positive USDC value/],
+      [{ amount: "0" }, /Type the amount in numbers only/],
+      [{ amount: "abc" }, /Type the amount in numbers only/],
       [{ hasPublicClient: false }, /Wallet RPC not available/],
     ];
     for (const [spoil, expected] of cases) {

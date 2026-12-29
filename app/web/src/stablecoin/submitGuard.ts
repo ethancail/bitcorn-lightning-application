@@ -209,7 +209,7 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   if (amountUnits === null || amountUnits === 0n) {
     return {
       ok: false,
-      message: "Amount must be a positive USDC value (up to 6 decimals).",
+      message: "Type the amount in numbers only, like 25 or 25.50.",
     };
   }
   if (!input.hasPublicClient) {
