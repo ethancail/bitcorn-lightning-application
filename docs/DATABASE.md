@@ -97,6 +97,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `101_autobuy_config_address_wallet.sql` | `autobuy_config.withdraw_address_pubkey`: the node whose wallet made `withdraw_address`. NULL until known; a node from before learns it at its first tick, from its wallet's own address list |
 | `102_autobuy_runs_account_key.sql` | `autobuy_runs.account_key_since`: the `connected_at` of the newer key whose account was found to hold this buy. NULL when never asked |
 | `103_autobuy_failed_withdrawal_notices.sql` | Data only: every `failed` sweep that no open or dismissed `AUTOBUY_SWEEP_FAILED` notice names gets one of its own, and open ones get their sweep's date and exchange |
+| `105_base_settlement_block_time.sql` | Stablecoin rail: `base_settlement_event.block_made_at`, when the network made the payment's block, Unix ms, from the Worker's `/base/events`. NULL: not known, as for every row stored before it; the second reading (095) fills it in for a row it reads again. `settled_at` and `discovered_at` both stay when this node read the payment. An older version on this database ignores it |
 | `084_autobuy_config_provider.sql` | Kraken auto-buy P2: `autobuy_config.provider` — `'coinbase'` or `'kraken'`, NOT NULL DEFAULT `'coinbase'` (existing rows read `'coinbase'`) |
 | `085_autobuy_runs_provider.sql` | Kraken auto-buy P2: `autobuy_runs.provider`, same shape. The API reports each run's `hold_ends_at` from it (`autoBuy/hold.ts`) |
 | `086_autobuy_sweeps_provider.sql` | Kraken auto-buy P2: `autobuy_sweeps.provider`, same shape |

@@ -12,7 +12,7 @@ const migrate = (...files: string[]) => {
 };
 vi.mock("../db", () => ({ db: memDb }));
 
-type Log = { block_number: number; tx_hash: string; log_index: number; decoded: Record<string, string> };
+type Log = { block_number: number; tx_hash: string; log_index: number; block_timestamp?: unknown; decoded: Record<string, string> };
 const ROUTER = "0x" + "a1".repeat(20);
 const chain = { id: 84532, router: ROUTER, deployBlock: 1_000_000, tip: 1_050_000, logs: [] as Log[] };
 /** What the node that answers the search says, when that isn't what is on the chain. */
@@ -75,7 +75,7 @@ afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
 });
-const updated = () => migrate("095_base_sync_second_reading.sql");
+const updated = () => migrate("095_base_sync_second_reading.sql", "105_base_settlement_block_time.sql");
 
 // Catches: a payment missing from the list for good, because the Base node that
 // answered the search was a little behind; and a promise made before it is found.
@@ -117,6 +117,48 @@ it("a payment that comes back in another block is still one row, at its new bloc
     expect(rows()).toEqual(moved);
     await minutes(65);
     expect(rows()).toEqual(moved);
+});
+
+const madeAt = () => (memDb.prepare("SELECT block_made_at FROM base_settlement_event ORDER BY tx_hash").all() as Array<{ block_made_at: number | null }>).map((r) => r.block_made_at);
+
+// Catches: a payment dated by when this node read it, or by the block it was in before, as if that were its time.
+it("a payment has the time of the block it is in now, and none while the Worker doesn't give it", async () => {
+    updated();
+    await minutes(1);
+    const block = chain.tip + 200;
+    const at = 1_799_990_000;
+    chain.logs = [payment(1, block, 4)]; // a Worker from before this
+    await minutes(1);
+    expect(madeAt()).toEqual([null]);
+
+    // The second reading fills it in, and an answer without one takes nothing away.
+    chain.logs = [{ ...payment(1, block, 4), block_timestamp: at }];
+    await minutes(65);
+    expect(madeAt()).toEqual([at * 1000]);
+    const read = (log: Log) => {
+        chain.logs = [log];
+        memDb.exec("UPDATE base_sync_cursor SET complete_to_block = 1000000");
+        return minutes(10);
+    };
+    await read(payment(1, block, 4));
+    expect(madeAt()).toEqual([at * 1000]);
+
+    // In another block, that one's time or none.
+    await read(payment(1, block - 9, 4));
+    expect(rows()).toMatchObject([{ block: block - 9 }]);
+    expect(madeAt()).toEqual([null]);
+    await read({ ...payment(1, block - 9, 4), block_timestamp: at - 2 });
+    expect(madeAt()).toEqual([(at - 2) * 1000]);
+});
+
+// Catches: milliseconds or rubbish from the Worker stored as a payment's time.
+it("what can't be a time in seconds is stored as none, and the payment all the same", async () => {
+    updated();
+    await minutes(1);
+    const odd = [1_799_990_000_000, "1799990000", 0, -5, 1.5, null, 1_799_990_000];
+    chain.logs = odd.map((block_timestamp, i) => ({ ...payment(i + 1, chain.tip + 200, i), block_timestamp }));
+    await minutes(1);
+    expect(madeAt()).toEqual([null, null, null, null, null, null, 1_799_990_000_000]);
 });
 
 // Catches: a true payment overwritten, and gone for good, by another one of the same

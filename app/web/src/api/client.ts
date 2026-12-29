@@ -1015,8 +1015,10 @@ export type RailFeeTotals = {
 };
 
 export type RailFeeWindowTotals = RailFeeTotals & {
-  /** Where the window starts, in ms. It counts what the node indexed since then. */
+  /** Where the window starts, in ms. It goes by when a payment's block was made. */
   from_at: number;
+  /** How many of these have no block time on the node. Those count by when it read them. */
+  untimed_count: number;
   /** The oldest block counted and the last synced one. Information only. */
   from_block: number;
   to_block: number;

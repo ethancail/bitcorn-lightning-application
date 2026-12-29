@@ -66,7 +66,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
   const [task, setTask] = useState<Task | null>(null);
   const address = bitcorn.linked ? wallet.wallet_address! : null;
   const { trip } = bitcorn;
-  const timeOf = useBlockTimes(address === null ? [] : payments.rows.map((r) => r.block_number));
+  const timeOf = useBlockTimes(address === null ? [] : payments.rows);
 
   // What has gone, and what came in: from the node's list, settled ones too (another browser may have paid since this page read the balance), from
   // what this browser moved, and the one the wallet has just told of. So the figure never says other than the list under it.

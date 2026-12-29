@@ -129,6 +129,8 @@ export async function ethChainId(env: Env): Promise<string> {
 export interface RpcLog {
   blockNumber: string;
   blockHash: string;
+  /** The block's time in Unix seconds, hex. Base's nodes send it with each log; another provider's may not. */
+  blockTimestamp?: string | null;
   transactionHash: string;
   transactionIndex: string;
   logIndex: string;

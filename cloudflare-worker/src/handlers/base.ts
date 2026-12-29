@@ -407,6 +407,7 @@ interface EventsRequest {
  *         block_number: ...,
  *         tx_hash: "0x...",
  *         log_index: ...,
+ *         block_timestamp: ...,   // when the block was made, Unix seconds; null when the provider doesn't say
  *         decoded: { sender, recipient, trade_ref, amount, fee }   // event-shape-specific
  *       }, ...
  *     ],
@@ -562,8 +563,15 @@ function decodeLog(spec: EventSpec, log: RpcLog): unknown {
     block_number: Number(BigInt(log.blockNumber)),
     tx_hash: log.transactionHash,
     log_index: Number(BigInt(log.logIndex)),
+    block_timestamp: blockTime(log),
     decoded,
   };
+}
+
+/** When the log's block was made, or null. From the same answer: never a request more for each block. */
+function blockTime(log: RpcLog): number | null {
+  const t = log.blockTimestamp;
+  return typeof t === "string" && /^0x[0-9a-f]+$/i.test(t) && Number(t) > 0 ? Number(t) : null;
 }
 
 // -----------------------------------------------------------------------

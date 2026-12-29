@@ -68,7 +68,7 @@ export interface Elsewhere {
   wallet: string | null;
   /** When it was asked for the first time; null when that isn't known. */
   at: number | null;
-  /** When the node read it. */
+  /** On the network by then: the time of its block, or, while that isn't known, when the node read it. */
   seenAt?: number | null;
   note: string | null;
   txHash: Hex | null;

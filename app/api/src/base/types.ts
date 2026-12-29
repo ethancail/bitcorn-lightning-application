@@ -57,6 +57,8 @@ export interface SettledEvent {
     amountUnits: bigint;
     feeUnits: bigint;
     tradeRef: string;
+    /** When the network made its block, Unix ms (migration 105). Null: the Worker didn't say. */
+    blockMadeAt: number | null;
 }
 
 /** A stored settlement that the second reading didn't find. */
@@ -129,6 +131,8 @@ export interface DecodedLog {
     block_number: number;
     tx_hash: string;
     log_index: number;
+    /** Unix seconds. Null: its provider doesn't say. Missing: a Worker from before it. */
+    block_timestamp?: number | null;
     decoded: Record<string, string | number | boolean>;
 }
 
