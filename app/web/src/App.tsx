@@ -2563,7 +2563,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
           </div>
 
           {/* Fee rate selector */}
-          <div>
+          <div className="open-channel-fee">
             <div className="form-label" id="treasury-open-fee-label">Confirmation Speed</div>
             {/* fee-estimates: live options, held by key (F3). Each card shows
                 its rate, "~N sat/vB", then its time, as the close dialog's do
@@ -2590,6 +2590,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
             ) : fees.status === "unavailable" ? (
               <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
             ) : null}
+            {openOptions && <NoRateNote rate={rate} />}
             {(() => {
               const age = shownDataAgeMinutes(fees.estimates, fees.fetchedAtMs, Date.now());
               return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
