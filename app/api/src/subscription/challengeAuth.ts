@@ -25,8 +25,10 @@
 // - The challenge string must match the format exactly.
 // - The pubkey embedded in the challenge must equal the pubkey
 //   returned by verifyMessage.
-// - The timestamp must be at most CHALLENGE_MAX_AGE_SEC old, and not in the
-//   future (CLOCK_ALLOWANCE_SEC: two clocks are never quite equal).
+// - The timestamp must be at most CHALLENGE_MAX_AGE_SEC old, and at most
+//   CLOCK_ALLOWANCE_SEC ahead. A member whose clock runs a little fast must not
+//   lose their pass, and a request from the future gains nothing: useOnce
+//   remembers it for as long as it would be accepted.
 // - Each challenge is accepted once (useOnce).
 
 import { lndVerifyMessage } from "../lightning/lnd";
@@ -34,7 +36,7 @@ import { lndFaultDetail } from "../lightning/lndHealth";
 import { CHALLENGE_PREFIX } from "./challengeGrammar";
 
 const CHALLENGE_MAX_AGE_SEC = 60;
-const CLOCK_ALLOWANCE_SEC = 10;
+const CLOCK_ALLOWANCE_SEC = 60;
 /** A node that asks twice in one second (every version up to 1.18.55 can) signs
  *  the same text both times, so the second request can't be told from a copy. It
  *  is let through this long. */

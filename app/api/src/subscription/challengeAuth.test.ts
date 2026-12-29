@@ -106,12 +106,16 @@ describe("each signed request counts once", () => {
     await expect(verifyChallengeSignature(first, "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
   });
 
-  it("none from the future, but for clocks a few seconds apart", async () => {
-    at(30);
+  it("a clock that runs a little fast is let in, once; one further ahead is not", async () => {
+    at(50);
     const ahead = challenge();
     at(0);
-    await expect(verifyChallengeSignature(ahead, "sig")).rejects.toMatchObject(refused("timestamp_out_of_window"));
-    at(27);
     await expect(verifyChallengeSignature(ahead, "sig")).resolves.toMatchObject({ verified_pubkey: MEMBER });
+    at(100); // still young enough by its own date
+    await expect(verifyChallengeSignature(ahead, "sig")).rejects.toMatchObject(refused("already_used"));
+    at(200);
+    const tooFar = challenge();
+    at(130);
+    await expect(verifyChallengeSignature(tooFar, "sig")).rejects.toMatchObject(refused("timestamp_out_of_window"));
   });
 });
