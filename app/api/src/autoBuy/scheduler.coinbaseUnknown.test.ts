@@ -51,8 +51,9 @@ let listBroken: boolean;
 let funds: number;
 /** The next orders end like this instead of being filled. */
 let unfilled: boolean;
-/** Runs while Coinbase is asked for the balance, once. */
+/** Runs while Coinbase is asked for the balance, or for its list of orders, once. */
 let whileWeighed: (() => void) | null;
+let whileLookedUp: (() => void) | null;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function answered(body: unknown): Response {
@@ -85,6 +86,9 @@ function coinbase(method: string, u: URL, body: any): Response {
     return answered({ success: true, success_response: { order_id: order?.order_id } });
   }
   if (p === "/api/v3/brokerage/orders/historical/batch") {
+    const during = whileLookedUp;
+    whileLookedUp = null;
+    during?.();
     if (listBroken) return new Response("busy", { status: 503 });
     return json({ orders: book.filter((o) => Date.now() >= o.listedAt), has_next: false });
   }
@@ -119,7 +123,7 @@ beforeEach(() => {
       if (!/duplicate column|already exists/.test(e.message)) throw e;
     }
   }
-  book = []; sends = 0; calls = []; listBroken = false; funds = 1000; unfilled = false; whileWeighed = null;
+  book = []; sends = 0; calls = []; listBroken = false; funds = 1000; unfilled = false; whileWeighed = whileLookedUp = null;
   next = { taken: true, answer: "normal" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
@@ -393,24 +397,46 @@ describe("Buy missed intervals, pressed twice at once", () => {
   });
 });
 
-describe("the member presses Pause while a buy is being weighed", () => {
-  it("the scheduled buy isn't placed, and is made once Auto-Buy is on again", async () => {
-    whileWeighed = pause;
-    await tickAt(T0);
-    expect(posts()).toBe(0);
-    expect(runs()).toEqual([]);
-    expect(nextRunAt()).toBe(SLOT);
-    db.prepare("UPDATE autobuy_config SET enabled = 1, paused_reason = NULL").run();
-    await tickAt(T0 + TICK);
-    expect(book).toHaveLength(1);
-  });
+describe("the member presses Pause before the order has left", () => {
+  const pauseWhile = (asked: string) => { if (asked === "the balance") whileWeighed = pause; else whileLookedUp = pause; };
+  const turnOn = () => db.prepare("UPDATE autobuy_config SET enabled = 1, paused_reason = NULL").run();
 
-  it("nor are the missed intervals: refused, and they stay offered", async () => {
-    missedIntervals();
-    whileWeighed = pause;
-    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: false, code: "not_schedulable" });
-    expect(posts()).toBe(0);
-    expect(db.prepare("SELECT COUNT(*) AS n FROM autobuy_runs WHERE status = 'skipped_missed_interval' AND claimed_by_run_id IS NULL").get()).toEqual({ n: 2 });
+  for (const asked of ["the balance", "the list of orders"]) {
+    it(`while ${asked} is asked for: the scheduled buy isn't placed, and is made once Auto-Buy is on again`, async () => {
+      pauseWhile(asked);
+      await tickAt(T0);
+      expect(posts()).toBe(0);
+      expect(runs()).toEqual([]);
+      expect(nextRunAt()).toBe(SLOT);
+      expect(activeAlerts()).toEqual([]);
+      turnOn();
+      await tickAt(T0 + TICK);
+      expect(book).toHaveLength(1);
+    });
+
+    it(`while ${asked} is asked for: nor are the missed intervals; refused, and they stay offered`, async () => {
+      missedIntervals();
+      pauseWhile(asked);
+      expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: false, code: "not_schedulable" });
+      expect(posts()).toBe(0);
+      expect(runs()).toHaveLength(2);
+      expect(db.prepare("SELECT COUNT(*) AS n FROM autobuy_runs WHERE claimed_by_run_id IS NULL").get()).toEqual({ n: 2 });
+    });
+  }
+
+  it("while a held buy is about to be placed again: not placed, closed later, and nothing counted as failed", async () => {
+    next = { taken: false, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    const before = db.prepare("SELECT consecutive_failures AS n FROM autobuy_config").get();
+    whileLookedUp = () => { whileLookedUp = pause; }; // the first look finds nothing; Pause comes during the second
+    await tickAt(T0 + TICK);
+    expect(book).toEqual([]);
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+    expect(db.prepare("SELECT consecutive_failures AS n FROM autobuy_config").get()).toEqual(before);
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toEqual([]);
+    expect(runs()).toMatchObject([{ status: "failed_buy", error_code: "not_placed_while_paused" }]);
   });
 });
 

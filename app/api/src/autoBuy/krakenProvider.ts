@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { decrypt } from "./credentials";
 import { krakenNonceSource } from "./krakenNonce";
 import {
+  CALLED_OFF,
   KRAKEN_BALANCE_KEYS,
   krakenCreateWithdrawal,
   krakenFindOrderByClOrdId,
@@ -203,7 +204,8 @@ export async function buy(
   s: ExchangeSession,
   quoteUsd: number,
   currency: QuoteCurrency,
-  clientOrderId?: string,
+  clientOrderId: string | undefined,
+  stillOn: () => boolean,
 ): Promise<ExchangeResult<{ orderId: string }>> {
   const { auth } = asKraken(s);
   if (currency !== "USD") return localFail(`kraken_usd_only: ${currency} buys are not supported (E9)`, "not_sent");
@@ -213,8 +215,9 @@ export async function buy(
   if (!before.ok) return fail(before, { delivery: "not_sent" });
   if (before.order) return { ok: true, orderId: before.order.txid };
 
-  const placed = await krakenPlaceMarketBuy(auth, { quoteUsd, clOrdId: clientOrderId });
+  const placed = await krakenPlaceMarketBuy(auth, { quoteUsd, clOrdId: clientOrderId }, stillOn);
   if (placed.ok) return { ok: true, orderId: placed.txids[0] };
+  if (placed.kind === "local_error" && placed.detail === CALLED_OFF) return { ...localFail(CALLED_OFF, "not_sent"), calledOff: true };
   if (!ambiguous(placed)) {
     const belowMinimum = placed.kind === "api_error" && placed.errors.some((e) => startsWithAny(e, BELOW_MINIMUM_CODES));
     return fail(placed, { belowMinimum });

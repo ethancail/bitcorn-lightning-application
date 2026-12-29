@@ -64,11 +64,12 @@ export async function buy(
   s: ExchangeSession,
   quoteUsd: number,
   currency: QuoteCurrency,
-  clientOrderId?: string,
+  clientOrderId: string | undefined,
+  stillOn: () => boolean,
 ): Promise<ExchangeResult<{ orderId: string }>> {
   return s.provider === "kraken"
-    ? kraken.buy(s, quoteUsd, currency, clientOrderId)
-    : coinbase.buy(s, quoteUsd, currency, clientOrderId);
+    ? kraken.buy(s, quoteUsd, currency, clientOrderId, stillOn)
+    : coinbase.buy(s, quoteUsd, currency, clientOrderId, stillOn);
 }
 
 export async function getOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ order: OrderReport }>> {

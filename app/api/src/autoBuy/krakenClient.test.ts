@@ -169,7 +169,7 @@ describe("R · request shapes", () => {
 
   it("R2 AddOrder (real): a USD market buy, volume in quote currency (viqc), cl_ord_id, NO price, NO validate", async () => {
     responder = () => ok0({ descr: { order: "buy 25.00 XBTUSD @ market" }, txid: [TXID] });
-    await krakenPlaceMarketBuy(auth, BUY);
+    await krakenPlaceMarketBuy(auth, BUY, () => true);
     expect(calls[0].url).toBe(`${API}/0/private/AddOrder`);
     privateHeaders(calls[0]);
     expect(calls[0].body).toBe(`nonce=${T}&ordertype=market&type=buy&pair=XBTUSD&volume=25.00&oflags=viqc&cl_ord_id=bc-42-tx5kq0`);
@@ -274,7 +274,7 @@ describe("R · request shapes", () => {
 // Every /0 function, with a response that would otherwise parse.
 const ZERO_CASES: Array<{ name: string; call: () => Promise<{ ok: boolean }>; result: unknown }> = [
   { name: "BalanceEx", call: () => krakenGetBalances(auth), result: { ZUSD: { balance: "10", hold_trade: "0" } } },
-  { name: "AddOrder", call: () => krakenPlaceMarketBuy(auth, BUY), result: { descr: { order: "x" }, txid: [TXID] } },
+  { name: "AddOrder", call: () => krakenPlaceMarketBuy(auth, BUY, () => true), result: { descr: { order: "x" }, txid: [TXID] } },
   { name: "AddOrder validate", call: () => krakenValidateMarketBuy(auth, BUY), result: { descr: { order: "x" } } },
   { name: "QueryOrders", call: () => krakenQueryOrder(auth, TXID), result: { [TXID]: ORDER } },
   { name: "OpenOrders/ClosedOrders", call: () => krakenFindOrderByClOrdId(auth, "bc-42-tx5kq0"), result: { open: { [TXID]: ORDER } } },
@@ -307,7 +307,7 @@ describe("E · the /0 error array and transport failures", () => {
 
   it("E1c AddOrder's error typed as an array of arrays (the spec's quirk) is flattened and still fails", async () => {
     responder = () => json({ error: [["EOrder:Order minimum not met"]], result: {} });
-    expect(await krakenPlaceMarketBuy(auth, BUY)).toMatchObject({ ok: false, kind: "api_error", errors: ["EOrder:Order minimum not met"] });
+    expect(await krakenPlaceMarketBuy(auth, BUY, () => true)).toMatchObject({ ok: false, kind: "api_error", errors: ["EOrder:Order minimum not met"] });
   });
 
   it("E2 a non-200 with an E entry is api_error (status kept); a non-200 without one is http_error", async () => {
@@ -326,7 +326,7 @@ describe("E · the /0 error array and transport failures", () => {
 
   it("E3b a malformed field in a 200 is bad_response naming it", async () => {
     responder = () => ok0({ descr: {}, txid: [] });
-    expect(await krakenPlaceMarketBuy(auth, BUY)).toMatchObject({ ok: false, kind: "bad_response", detail: "missing or malformed: txid" });
+    expect(await krakenPlaceMarketBuy(auth, BUY, () => true)).toMatchObject({ ok: false, kind: "bad_response", detail: "missing or malformed: txid" });
     responder = () => json({ error: "EGeneral:x" });
     expect(await krakenGetBalances(auth)).toMatchObject({ ok: false, kind: "bad_response", detail: "error field is not an array" });
   });
@@ -334,7 +334,7 @@ describe("E · the /0 error array and transport failures", () => {
   it("E4 no response within the timeout → timeout, and the queue moves on", async () => {
     vi.useFakeTimers();
     responder = (c) => new Promise((_, reject) => c.signal!.addEventListener("abort", () => reject(c.signal!.reason)));
-    const p = krakenPlaceMarketBuy(auth, BUY);
+    const p = krakenPlaceMarketBuy(auth, BUY, () => true);
     await vi.advanceTimersByTimeAsync(KRAKEN_REQUEST_TIMEOUT_MS);
     expect(await p).toEqual({ ok: false, kind: "timeout", timeoutMs: KRAKEN_REQUEST_TIMEOUT_MS });
     vi.useRealTimers();
@@ -344,7 +344,7 @@ describe("E · the /0 error array and transport failures", () => {
 
   it("E4b a network error whose message mentions 'abort' is network, NOT timeout (P0 finding 9)", async () => {
     responder = () => { throw Object.assign(new Error("The operation was aborted by the peer"), { name: "AbortError" }); };
-    expect(await krakenPlaceMarketBuy(auth, BUY)).toEqual({ ok: false, kind: "network", detail: "The operation was aborted by the peer" });
+    expect(await krakenPlaceMarketBuy(auth, BUY, () => true)).toEqual({ ok: false, kind: "network", detail: "The operation was aborted by the peer" });
   });
 
   it("E5 Funding: a non-2xx carries its JSON body as http_error (shape undocumented)", async () => {
@@ -360,16 +360,16 @@ describe("E · the /0 error array and transport failures", () => {
 
   it("E7 a failing nonce store: local_error, and nothing is sent", async () => {
     auth = { ...auth, nonce: createNonceSource({ load: () => null, save: () => { throw new Error("SQLITE_FULL"); } }, () => T) };
-    expect(await krakenPlaceMarketBuy(auth, BUY)).toEqual({ ok: false, kind: "local_error", detail: "SQLITE_FULL" });
+    expect(await krakenPlaceMarketBuy(auth, BUY, () => true)).toEqual({ ok: false, kind: "local_error", detail: "SQLITE_FULL" });
     expect(calls).toHaveLength(0);
   });
 
   it("E8 invalid arguments are refused before sending (invalid_request), consuming no nonce", async () => {
     const refused = [
-      await krakenPlaceMarketBuy(auth, { quoteUsd: 0, clOrdId: "ok" }),
-      await krakenPlaceMarketBuy(auth, { quoteUsd: 0.001, clOrdId: "ok" }), // rounds to 0.00
-      await krakenPlaceMarketBuy(auth, { quoteUsd: NaN, clOrdId: "ok" }),
-      await krakenPlaceMarketBuy(auth, { quoteUsd: 25, clOrdId: "this-id-is-19-chars" }),
+      await krakenPlaceMarketBuy(auth, { quoteUsd: 0, clOrdId: "ok" }, () => true),
+      await krakenPlaceMarketBuy(auth, { quoteUsd: 0.001, clOrdId: "ok" }, () => true), // rounds to 0.00
+      await krakenPlaceMarketBuy(auth, { quoteUsd: NaN, clOrdId: "ok" }, () => true),
+      await krakenPlaceMarketBuy(auth, { quoteUsd: 25, clOrdId: "this-id-is-19-chars" }, () => true),
       await krakenValidateMarketBuy(auth, { quoteUsd: 25, clOrdId: "has space" }),
       await krakenQueryOrder(auth, "../x"),
       await krakenListAddresses(auth, "../../0/private/Withdraw"),
@@ -405,7 +405,7 @@ describe("P · parsing the documented responses", () => {
 
   it("P2 AddOrder: the txids and the description", async () => {
     responder = () => ok0({ descr: { order: "buy 25.00 XBTUSD @ market" }, txid: [TXID] });
-    expect(await krakenPlaceMarketBuy(auth, BUY)).toEqual({ ok: true, warnings: [], txids: [TXID], description: "buy 25.00 XBTUSD @ market" });
+    expect(await krakenPlaceMarketBuy(auth, BUY, () => true)).toEqual({ ok: true, warnings: [], txids: [TXID], description: "buy 25.00 XBTUSD @ market" });
   });
 
   it("P3 QueryOrders: the order's fields; an absent txid is order: null", async () => {

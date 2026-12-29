@@ -101,7 +101,7 @@ describe("E · openSession", () => {
     expect(stubs.decrypt).toHaveBeenCalledWith({ ciphertext: Buffer.from("ct"), nonce: Buffer.from("nonce") });
     expect(stubs.listAccounts).not.toHaveBeenCalled();
     stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "ord-1" });
-    expect(await cb.buy(s, 10, "USD", "bcab-1")).toEqual({ ok: true, orderId: "ord-1" });
+    expect(await cb.buy(s, 10, "USD", "bcab-1", () => true)).toEqual({ ok: true, orderId: "ord-1" });
     expect(stubs.placeMarketBuy.mock.calls[0][0]).toEqual(CREDS);
   });
 });
@@ -143,7 +143,7 @@ describe("E · classification, per operation", () => {
       const s = open();
       const expected = { ok: false, errorClass: cls, httpStatus: status, detail: `e-${status}` };
       expect(await cb.getBalances(s)).toEqual(expected);
-      expect(await cb.buy(s, 10, "USD", "bcab-1")).toEqual(expected);
+      expect(await cb.buy(s, 10, "USD", "bcab-1", () => true)).toEqual(expected);
       expect(await cb.getOrder(s, "ord-1")).toEqual(expected);
     });
   }

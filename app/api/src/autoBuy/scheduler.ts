@@ -547,9 +547,10 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // The held row is written before the order leaves (as a withdrawal is), so an
   // unknown outcome and a stop of the app are the same thing: the next tick looks
   // the order up first, before every check (reconcileHeldBuys). A first buy has no
-  // slot yet, and gets one with it. The switch is read again in the same step: the
-  // exchange's answers can take a while, and a member who pressed Pause meanwhile
-  // buys nothing. The slot stays, as when Pause came before the round.
+  // slot yet, and gets one with it. The switch is read again in the same step, and once
+  // more directly before the order leaves: the exchange's answers can take a while, and a
+  // member who pressed Pause meanwhile buys nothing. The slot stays, as when Pause came
+  // before the round.
   const slot = cfg.next_run_at || now;
   cfg.next_run_at = slot;
   const partial = funded.kind === "partial";
@@ -566,10 +567,14 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     console.log("[autobuy-scheduler] paused while the buy was being weighed; nothing bought");
     return;
   }
-  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
+  const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot), () => caps.canSchedule(db).ok);
   if (!placed.ok) {
     // Its outcome is known: the row it ends with is written below.
     if (placed.delivery !== "unknown") dropWrittenBuy(db, runId);
+    if (placed.calledOff) {
+      console.log("[autobuy-scheduler] paused before the order left; nothing bought");
+      return;
+    }
     if (placed.belowMinimum) {
       skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail, orderUsd);
       return;
@@ -963,12 +968,13 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   const orderedUsd = orderedUsdOf(row);
   const currency = (row.currency_used ?? "USD") as "USD" | "USDC";
   db.prepare(`UPDATE autobuy_runs SET updated_at = ? WHERE id = ?`).run(nowSec(), row.id); // sent (again) now
-  const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId);
+  const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId, () => caps.canSchedule(db).ok);
   if (placed.ok) {
     recordHeldAsPlaced(db, row, placed.orderId, catchUp);
     console.log(`[autobuy-scheduler] held buy ${clientOrderId} not found; re-placed: order=${placed.orderId}`);
     return true;
   }
+  if (placed.calledOff) return false; // paused before it left: a later tick closes it, as above
   if (placed.belowMinimum) {
     settleHeld(db, row, catchUp, "skipped_below_minimum", `exchange_refused:${placed.detail}`.slice(0, 200));
     raiseAlert(db, {
@@ -1635,8 +1641,14 @@ async function placeCatchUp(
   }).immediate();
   if (typeof held !== "number") return { ok: false, code: "not_schedulable", reason: held.reason };
   const heldId = held;
-  const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for));
+  let stopped: string | null = null;
+  const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for), () => {
+    const now = caps.canSchedule(db);
+    if (!now.ok) stopped = now.reason;
+    return now.ok;
+  });
   if (!placed.ok && placed.delivery !== "unknown") dropWrittenBuy(db, heldId);
+  if (!placed.ok && placed.calledOff) return { ok: false, code: "not_schedulable", reason: stopped ?? "disabled" };
   if (!placed.ok && placed.belowMinimum) {
     return { ok: false, code: "below_minimum", reason: placed.detail.slice(0, 200) };
   }

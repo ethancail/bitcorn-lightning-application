@@ -41,6 +41,8 @@ export interface ExchangeFailure {
    *   unknown   the outflow call may have taken effect, and a lookup did not find it
    */
   delivery?: "not_sent" | "unknown";
+  /** Set when a buy wasn't sent because it was no longer wanted (`stillOn`). With delivery not_sent. */
+  calledOff?: boolean;
   /** Set when the exchange refused a buy for being below its minimum (Kraken; P4c skips it, STOP 2). */
   belowMinimum?: boolean;
   /** Set when the exchange lists no BTC withdrawal method for the account (Kraken): the sweep pauses Auto-Buy. */
@@ -136,13 +138,16 @@ export interface ExchangeProvider {
   getBalances(s: ExchangeSession): Promise<ExchangeResult<{ balances: Balances }>>;
   /**
    * `clientOrderId` identifies the buy for reconciliation after an unknown
-   * outcome (Kraken's cl_ord_id, Coinbase's client_order_id).
+   * outcome (Kraken's cl_ord_id, Coinbase's client_order_id). `stillOn` is asked directly
+   * before the order leaves, after everything the exchange was asked first: false, and
+   * nothing is sent (calledOff). An order that is already there is returned all the same.
    */
   buy(
     s: ExchangeSession,
     quoteUsd: number,
     currency: QuoteCurrency,
-    clientOrderId?: string,
+    clientOrderId: string | undefined,
+    stillOn: () => boolean,
   ): Promise<ExchangeResult<{ orderId: string }>>;
   getOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ order: OrderReport }>>;
   /**

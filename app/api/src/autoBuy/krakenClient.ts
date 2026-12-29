@@ -156,15 +156,20 @@ function parseEnvelope(raw: Raw): KrakenResult<{ result: Record<string, unknown>
   return { ok: true, warnings: errors, result: result as Record<string, unknown>, status: raw.status };
 }
 
+/** `stillOn` said no at this call's turn, so it wasn't sent. */
+export const CALLED_OFF = "called_off";
+
 /** A signed /0/private call. The nonce is the first body field. */
 async function privateCall(
   auth: KrakenAuth,
   method: string,
   params: Array<[string, string]>,
+  stillOn?: () => boolean,
 ): Promise<KrakenResult<{ result: Record<string, unknown>; status: number }>> {
   const path = `/0/private/${method}`;
   try {
     return await auth.nonce.run(async (nonce) => {
+      if (stillOn && !stillOn()) return { ok: false, kind: "local_error", detail: CALLED_OFF };
       const body = new URLSearchParams([["nonce", nonce], ...params]).toString();
       const raw = await send(`${BASE_URL}${path}`, {
         method: "POST",
@@ -348,10 +353,12 @@ function marketBuyParams(input: MarketBuyInput): Array<[string, string]> | Krake
 export async function krakenPlaceMarketBuy(
   auth: KrakenAuth,
   input: MarketBuyInput,
+  /** Asked at this call's turn: private calls wait for each other, so a while can pass before it. */
+  stillOn: () => boolean,
 ): Promise<KrakenResult<{ txids: string[]; description: string | null }>> {
   const params = marketBuyParams(input);
   if (!Array.isArray(params)) return params;
-  const r = await privateCall(auth, "AddOrder", params);
+  const r = await privateCall(auth, "AddOrder", params, stillOn);
   return parsed(r, statusOf(r), ({ result }) => {
     const txid = result.txid;
     if (!Array.isArray(txid) || txid.length === 0 || !txid.every((t) => typeof t === "string")) throw new Bad("txid");

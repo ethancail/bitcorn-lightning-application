@@ -121,7 +121,8 @@ export async function buy(
   s: ExchangeSession,
   quoteUsd: number,
   currency: QuoteCurrency,
-  clientOrderId?: string,
+  clientOrderId: string | undefined,
+  stillOn: () => boolean,
 ): Promise<ExchangeResult<{ orderId: string }>> {
   if (!clientOrderId) {
     return { ok: false, errorClass: "other", httpStatus: 0, detail: "coinbase_client_order_id_required", delivery: "not_sent" };
@@ -129,6 +130,7 @@ export async function buy(
   const before = await findBuy(s, clientOrderId);
   if (!before.ok) return { ...before, delivery: "unknown" };
   if (before.orderId) return { ok: true, orderId: before.orderId };
+  if (!stillOn()) return { ok: false, errorClass: "other", httpStatus: 0, detail: "called_off", delivery: "not_sent", calledOff: true };
 
   const res = await placeMarketBuy(asCoinbase(s).creds, quoteUsd, currency, clientOrderId);
   if (res.ok) return { ok: true, orderId: res.order_id };
