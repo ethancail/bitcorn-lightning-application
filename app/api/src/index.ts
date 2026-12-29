@@ -4,7 +4,7 @@ import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
-import { syncLndState } from "./lightning/sync";
+import { syncLndState, syncLndStateFromNow } from "./lightning/sync";
 import { payInvoice } from "./lightning/pay";
 import { getHubChannelForDisplay } from "./lightning/hubChannel";
 import { capacityOf } from "./lightning/capacity";
@@ -54,7 +54,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
+import { isLndAvailable, getLndInfo, getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -323,9 +323,11 @@ export function bootSideEffects(): void {
   sweepChallenges();
   setInterval(sweepChallenges, 60 * 60 * 1000).unref();
 
-  persistNodeInfo().catch(err => {
-    console.warn("[lnd] unable to persist node info:", err.message);
-  });
+  if (isLndAvailable()) {
+    getLndInfo().then((info) => persistNodeInfo(info)).catch(err => {
+      console.warn("[lnd] unable to persist node info:", err.message);
+    });
+  }
 
   (async () => {
     try {
@@ -689,7 +691,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/lnd/sync") {
     try {
-      const result = await syncLndState();
+      const result = await syncLndStateFromNow();
 
       if (!result.ok) {
         res.writeHead(503, { "Content-Type": "application/json" });

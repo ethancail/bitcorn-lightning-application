@@ -7,7 +7,7 @@
 // LND_GOSSIP_CALL_TIMEOUT_MS, which says so in its own docblock. This is what
 // replaces the argument with a distribution.
 //
-// The specific question it exists to answer: the sync tick makes six guaranteed
+// The specific question it exists to answer: the sync tick makes four guaranteed
 // sequential LND calls plus one per page of forwarding history, so a 3s per-call
 // deadline bounds each call but leaves the TICK able to exceed its own 15s
 // period. Whether that matters — and what a per-tick budget should be — needs
@@ -71,9 +71,8 @@ export type CallSample = { label: string; ms: number };
  * should be logged. Separated from the emitting so the shape is testable
  * without capturing console.
  *
- * ⚠ THE PER-STEP NUMBERS ARE STEPS, NOT PURE LND TIME. persistPeers and
- * persistChannels each make one LND call and then write SQLite, so their
- * samples include the DB work. That is deliberate — the question a per-tick
+ * ⚠ THE PER-STEP NUMBERS ARE STEPS, NOT PURE LND TIME. persistPeers makes one
+ * LND call and then writes SQLite, so its sample includes the DB work. That is deliberate — the question a per-tick
  * budget has to answer is how long the TICK takes — but it means these are an
  * upper bound on LND latency, not a measurement of it.
  */

@@ -35,10 +35,10 @@
 // ⚠ COMPOSITION — A PER-CALL DEADLINE IS NOT A PER-OPERATION BOUND. Applying
 // this to N sequential calls makes the operation FINITE, not bounded by one
 // deadline: it bounds each call, so the operation is bounded by N × deadline.
-// The 15s sync tick makes six guaranteed sequential calls plus one per page of
+// The 15s sync tick makes four guaranteed sequential calls plus one per page of
 // forwarding history, so at 3s each it is finite but can still exceed its own
-// 15s period. That is strictly better than today — the pile-up becomes
-// ⌈tick/15s⌉ concurrent runs instead of unbounded accumulation — but it is NOT
+// 15s period. A second tick never starts beside it (sync.ts), so a slow LND
+// makes the next one late instead of piling them up. That lateness is NOT
 // solved. A per-tick budget is deliberately deferred; lightning/syncTiming.ts
 // exists to make that budget DERIVABLE from measurement instead of argued.
 

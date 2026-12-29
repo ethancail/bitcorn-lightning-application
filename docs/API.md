@@ -31,7 +31,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | Liveness and DB check |
-| POST | `/lnd/sync` | Trigger full LND sync |
+| POST | `/lnd/sync` | Trigger full LND sync. One round runs at a time: if one is running, this waits for it and then runs its own |
 | GET | `/api/node` | Current node info (`node_role`, `membership_status`, etc.). Also `app_version`: this node's BitCorn Lightning release, baked into the API image by CI as `APP_VERSION` (`null` on a local build); and `app_update_version`: the newer release's version when the Worker's `/app-release` reports one above `app_version`, else `null` (see § App release). Settings shows both, in both shells. `dollar_wallet: true` is there only on a member's node that offers the BitCorn wallet: the menu then says "Dollar wallet" instead of "Stablecoin" |
 | GET | `/api/node/balances` | Total / on-chain / lightning balances. `lightning_sats` and `total_sats` count ACTIVE channels only (the treasury dashboard reads them); `lightning_inactive_sats` is the local balance in inactive channels, which the member dashboard adds to its Total (drive-mode P3, `api/nodeBalances.ts`). On any node but the treasury also `member_total_sats`, all of the member's bitcoin with what is on its way, `on_the_way_sats`, and its parts `on_the_way` (`unconfirmed`, `opening`, `closing`, `top_up`, `withdrawal`; § Bitcoin on its way). All three are null when LND can't give them, and the rest still answers |
 | GET | `/api/node/preflight` | Pre-flight check array (e.g. `keysend_enabled`) |

@@ -34,7 +34,7 @@ vi.mock("./lnd", async (importOriginal) => {
     }),
   };
 });
-vi.mock("./persist", () => ({ persistNodeInfo: vi.fn(async (_has: boolean, status: string) => { scene.status.push(status); }) }));
+vi.mock("./persist", () => ({ persistNodeInfo: vi.fn(async (_info: unknown, _has: boolean, status: string) => { scene.status.push(status); }) }));
 vi.mock("./persist-channels", async () => {
   const { db } = await import("../db");
   return {

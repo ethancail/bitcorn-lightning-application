@@ -39,7 +39,7 @@ Economic truth > vanity metrics. Do not optimize for channel count, node size, o
 
 ## Sync-Driven State
 
-A sync loop runs every 15s (`src/lightning/sync.ts`), pulling LND state into SQLite. The database is the source of truth for metrics, guardrails, and membership. Live LND calls are only used for critical operations (payments, channel opens, apply fee policy).
+A sync loop runs every 15s (`src/lightning/sync.ts`), pulling LND state into SQLite. One round runs at a time: a timer that fires while one runs starts no second, so a slow LND makes the next round late, not doubled. Wallet info, peers and channels are each read once per round. The database is the source of truth for metrics, guardrails, and membership. Live LND calls are only used for critical operations (payments, channel opens, apply fee policy).
 
 The sync loop:
 1. Fetches LND wallet info, peers, channels

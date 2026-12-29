@@ -1,16 +1,15 @@
 import { db } from "../db";
-import { getLndInfo, isLndAvailable } from "./lnd";
+import type { getLndInfo } from "./lnd";
 import { ENV } from "../config/env";
 import type { NodeRole } from "../types/node";
 
+/** `info` is what the caller read from LND: a sync round reads it once. */
 export async function persistNodeInfo(
+  info: Awaited<ReturnType<typeof getLndInfo>>,
   hasTreasuryChannel: boolean = false,
   membershipStatus: string = "unsynced",
   nodeRole: NodeRole = "external"
 ) {
-  if (!isLndAvailable()) return;
-
-  const info = await getLndInfo();
   const now = Date.now();
 
   db.prepare(`
