@@ -76,7 +76,7 @@ beforeEach(() => {
   stub.getAutoPayHistory.mockResolvedValue([]);
   stub.getExchangeRate.mockResolvedValue({ usd: USD, source: "coinbase", fetched_at: NOW - 60_000, age_ms: 60_000, state: "fresh" });
   stub.getPayFromNodePending.mockResolvedValue({ pending: null });
-  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, estimated_fee_sats: 1_234 });
+  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);

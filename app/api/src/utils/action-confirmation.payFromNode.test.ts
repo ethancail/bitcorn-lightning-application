@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { deriveConfirmation, findConfirmedRoute, verifyConfirmation } from "./action-confirmation";
 
 const URL = "/api/subscription/pay-from-node";
-const ECHO = { amount_sats: 50_000, deposit_address: "bcrt1qdeposit" };
+const ECHO = { amount_sats: 50_000, deposit_address: "bcrt1qdeposit", fee_rate: 2, estimated_fee_sats: 306 };
 
 function confirmationFor(body: Record<string, unknown>): string {
   const route = findConfirmedRoute("POST", URL);
@@ -40,6 +40,12 @@ describe("C6c — the acknowledgements are bound by the hash", () => {
       ok: false,
       error: "confirmation_mismatch",
     });
+  });
+
+  it("the fee is bound: another rate is refused, and so is a page from before the update, which names none", () => {
+    expect(verify({ ...ECHO, fee_rate: 20 }, confirmationFor(ECHO))).toMatchObject({ error: "confirmation_mismatch" });
+    const { fee_rate: _rate, estimated_fee_sats: _fee, ...old } = ECHO;
+    expect(verify(old, confirmationFor(ECHO))).toMatchObject({ ok: false, status: 400 });
   });
 
   it("permitting control: the body it was computed for verifies", () => {

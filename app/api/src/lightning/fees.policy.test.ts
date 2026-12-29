@@ -21,6 +21,8 @@ vi.mock("./lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lnd")>()),
   getLndClient: () => ({ lnd: {} }),
 }));
+// What the save writes down per channel: fees.newChannels.test.ts, over a real database.
+vi.mock("../api/treasury-fee-policy", () => ({ markChannelHasFeePolicy: () => {} }));
 
 const { applyTreasuryFeePolicy } = await import("./fees");
 beforeEach(() => {

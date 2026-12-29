@@ -52,6 +52,12 @@ describe("payModalMachine", () => {
     const marker = { created_at: 1, amount_sats: 50_000, txid: "abc" };
     const sending: PayModalState = { step: "sending" };
 
+    it("fee_changed → back to confirm, marked; an accepted price stays accepted, since the price didn't move", () => {
+      const s = reducePayModal({ ...sending, acks: { repeat: true, price: true } }, { t: "fee_changed" });
+      expect(s).toEqual({ step: "confirm", feeChanged: true, acks: { repeat: true, price: true } });
+      expect(reducePayModal({ step: "chooser" }, { t: "fee_changed" })).toEqual({ step: "chooser" });
+    });
+
     it("repeat_unacknowledged → repeat_ack naming the earlier payment; acknowledging re-arms sending with repeat", () => {
       const s = reducePayModal(sending, { t: "refused_repeat", marker });
       expect(s).toEqual({ step: "repeat_ack", marker });

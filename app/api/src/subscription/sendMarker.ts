@@ -80,7 +80,7 @@ export function setMarkerTxid(db: Database.Database, id: number, txid: string): 
 export type NothingSentProof =
   /** LND's cert or macaroon file was missing, so no call was made. */
   | "not_called"
-  /** LND gave one of its two exact refusals from before it signs or sends. */
+  /** LND gave one of its exact refusals from before it signs or sends. */
   | "refused_by_lnd";
 
 /** End a marker whose payment provably was not sent. The row stays, with the
