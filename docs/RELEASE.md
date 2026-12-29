@@ -674,26 +674,14 @@ content can change under a node on any container recreate — including during a
 unrelated release. **Prevents:** attributing a tunnel regression to your release
 when the tunnel image changed underneath it.
 
-### `scripts/init-secrets.sh` does nothing — do not add it to a checklist
-It generates `db.key`, `jwt.key`, `hmac.key` under `/data/secrets`. **All three are
-read nowhere in the repo**, and the script is **invoked nowhere** — not by compose,
-by any Dockerfile, by CI, or by any npm script. It also carries a `TODO` at the top
-("Generate and store required secrets"), which makes it read like pending work
-rather than dead code. It is dead code.
-
-Secrets that actually exist at runtime are written lazily by the API, on first need,
-mode `0600` under a `0700` directory:
+### Secrets and migrations need no step
+The API makes its secrets itself, on first need, mode `0600` under a `0700` directory:
 - `app/api/src/subscription/treasuryKeypair.ts` — Ed25519 signing key
 - `app/api/src/autoBuy/credentials.ts` — auto-buy master key
 
-**Prevents:** adding a "run init-secrets" step to a release or recovery checklist
-and believing the node is provisioned because it printed success.
-
-### `scripts/migrate.sh` is never invoked
-It exists; the only reference anywhere is prose in `scripts/README.md`. Migrations
-run via `runMigrations()` when the API starts (step 9). **Prevents:** a manual
-migration step in a release checklist that does nothing, or worse, is expected to
-have done something.
+Migrations run when the API starts (`runMigrations()`, step 9). The two scripts that
+looked like steps for this, `init-secrets.sh` and `migrate.sh`, were run by nothing and
+are gone.
 
 ---
 
