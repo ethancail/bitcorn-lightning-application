@@ -245,11 +245,9 @@ COPY --from=fetch /out/loop  /usr/local/bin/loop
 # March standalone-loopd branch bound (d874a72, df71d92). Documentation only;
 # EXPOSE publishes nothing by itself.
 #
-# NOTE FOR THE COMPOSE SWAP (next arc, not this one): the API currently expects
-# litd's unified endpoint, LOOP_GRPC_PORT=8443 (app/api/src/config/env.ts:64),
-# along with /loop-data/.lit/tls.cert and /loop-data/.loop/mainnet/loop.macaroon.
-# Standalone loopd serves gRPC on 11010, so the port and both paths move
-# together or Loop stays down.
+# The API calls the gRPC port: LOOP_GRPC_PORT, 11010 by default
+# (app/api/src/config/env.ts) and in bitcorn-lightning-node/docker-compose.yml,
+# where loopd's --rpclisten names it too. They move together or Loop stays down.
 EXPOSE 11010 8081
 
 # NO ENTRYPOINT, ON PURPOSE. compose's `command:` replaces CMD wholesale, so
