@@ -8,6 +8,7 @@ import os from "os";
 import path from "path";
 import type Database from "better-sqlite3";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { makeToken } from "./__fixtures__/token";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-treasury-away-"));
 const TREASURY = "02" + "11".repeat(32);
@@ -36,7 +37,7 @@ let refresh: typeof import("./tokenRefresh");
 let status: typeof import("./memberStatusClient");
 let db: Database.Database;
 
-const GOOD = { status: 200, body: { jwt: "h.p.s", scope: "payment", issued_at_sec: 1, expires_at_sec: 4_000_000_000 } };
+const GOOD = { status: 200, body: await makeToken({ sub: MEMBER, exp: 4_000_000_000 }) };
 const DAY = 24 * 60 * 60 * 1000;
 
 beforeAll(async () => {

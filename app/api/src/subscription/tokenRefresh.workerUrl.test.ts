@@ -11,6 +11,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeToken } from "./__fixtures__/token";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-worker-url-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -39,8 +40,7 @@ beforeAll(async () => {
     if (url.endsWith("/treasury-info")) {
       return new Response(JSON.stringify({ api_url: net.workerApiUrl, subscription_public_key: null }), { status: 200 });
     }
-    const now = Math.floor(Date.now() / 1000);
-    return new Response(JSON.stringify({ jwt: "h.p.s", scope: "payment", issued_at_sec: now, expires_at_sec: now + 86400 }), { status: 200 });
+    return new Response(JSON.stringify(await makeToken({ sub: MEMBER })), { status: 200 });
   });
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const { runMigrations } = await import("../db/migrate");
