@@ -132,7 +132,8 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // per-peer checks EASIER to pass. Same shape as ONCHAIN_RESERVE_CHECK_SKIPPED
   // below: the point is that a guardrail reading zeros should not be
   // indistinguishable from one that passed.
-  const staleness = channelDataStalenessAlert({ ...readChannelDataAges(), nowMs: now });
+  const dataAges = readChannelDataAges();
+  const staleness = channelDataStalenessAlert({ ...dataAges, nowMs: now });
   if (staleness) alerts.push(staleness);
 
   // --- Channel gate (membership-gating T5, R5/R6, item 4) ---
@@ -334,6 +335,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
         ...lndFaultAlerts(report, now, {
           minOnchainReserveSats: policy.min_onchain_reserve_sats,
           certExpiry: readLocalCertExpiry(now),
+          lastReadAt: dataAges.nodeInfoUpdatedAt,
         }),
       );
     } catch (probeErr: any) {

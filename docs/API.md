@@ -433,17 +433,13 @@ distinguish a narrowed credential from a broken one). `data.kinds` lists the dis
 fault kinds and `data.scopes` carries the full per-scope report **including the healthy
 scopes**, so a partial fault stays legible. Severity is the worst among faulted scopes:
 `auth` / `permission` / `files_absent` → `critical`; `malformed` / `connectivity` →
-`warning`. That single severity is a display priority forced by the alert shape — no
+`warning`; `unresponsive` → `warning`, and `critical` once the last full reading of LND
+(`lnd_node_info.updated_at`) is 5 minutes old. That single severity is a display priority forced by the alert shape — no
 kind is collapsed.
 
-⚠ A **wedged-but-connected** LND surfaces as `connectivity`/`warning`, which
-under-weights it: a permanently wedged LND is as serious as a broken credential. The
-distinction is readable in `data.scopes[].detail` (`ETIMEDOUT` for wedged,
-`ECONNREFUSED` for refused). The remedy is a distinct seventh fault kind, deferred.
-
-⚠ The probe is deadline-bound (3s), but `getLndChainBalance()` — the reserve call
-itself, which runs *before* this path — still carries no deadline, so a wedged LND can
-still hang this endpoint. Pre-existing, not addressed by these alert types.
+`unresponsive` is an LND that is there but doesn't answer (it needs a restart by hand);
+`connectivity` is one that isn't there, or is starting (it comes back by itself). Both the
+probe and the reserve call before it are bound at 3s, so neither hangs this endpoint.
 
 **`CHANNEL_PEERS_UNCLASSIFIED`** — every peer in `lnd_channels`, whatever its `active`
 value, that the server classifier (`classifyLanePurpose`) calls `unclassified`. Such a
@@ -475,7 +471,7 @@ absence is deliberate: the dangerous state is PARTIAL (`onchain:read` alive,
 number and one silently-frozen one. Any rollup hides exactly that case, so a consumer
 computes its own.
 
-Each scope reports one `kind` — `ok` · `files_absent` · `connectivity` · `auth` ·
+Each scope reports one `kind` — `ok` · `files_absent` · `connectivity` · `unresponsive` · `auth` ·
 `permission` · `malformed` — plus the raw gRPC `code` and `detail`, which are
 preserved rather than discarded so an unrecognised fault stays diagnosable. On LND
 0.20.0-beta every credential fault arrives as gRPC 2 UNKNOWN, so `auth` and
@@ -483,9 +479,8 @@ preserved rather than discarded so an unrecognised fault stays diagnosable. On L
 
 Each probe is bound by a 3s deadline (`lightning/lndProbeRoute.ts`). Without it a
 wedged-but-connected LND would hang the request, since neither the LND client nor the
-classifier carries a timeout. A timed-out probe reports `connectivity` with
-`ETIMEDOUT` in `detail` — no seventh kind — so a caller distinguishing "wedged" from
-"refused" must read `detail`, not `kind`.
+classifier carries a timeout. A timed-out probe reports `unresponsive`, with
+`ETIMEDOUT` in `detail`; a refused or unreachable port fails sooner and is `connectivity`.
 
 ```
 GET /api/node/lnd-probe

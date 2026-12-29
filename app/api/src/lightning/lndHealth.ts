@@ -46,6 +46,9 @@ export type LndFaultKind =
   | "ok"
   | "files_absent"
   | "connectivity"
+  /** There, but silent: a call ran into our own deadline. Not something that
+   *  heals by itself, as a restart (connectivity) does. */
+  | "unresponsive"
   | "auth"
   | "permission"
   | "malformed";
@@ -178,6 +181,11 @@ export function grpcStatusCode(err: unknown): number | null {
 /** The app's own pre-flight failures (getLndClient in lnd.ts). Checked FIRST. */
 const APP_OWN_RE = /LND files not available|Failed to initialize LND client/i;
 
+/** Our own deadline ran out (withProbeTimeout, withDeadline). An LND that isn't
+ *  there never gets that far: gRPC reports a refused or unreachable port itself,
+ *  within the 3 seconds. A socket's own "connect ETIMEDOUT" is not this. */
+const UNRESPONSIVE_RE = /ETIMEDOUT: .+ exceeded \d+ms deadline/;
+
 /** Transport-level failure signatures, and LND answering (gRPC 2) that it is still starting. */
 const CONNECTIVITY_RE =
   /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|FailedToConnect|No connection established|\b14 UNAVAILABLE\b|UNAVAILABLE|in the process of starting up/i;
@@ -243,6 +251,7 @@ export function classifyLndError(err: unknown): LndFaultKind {
 
   // 3. Text signatures, most-specific first.
   if (APP_OWN_RE.test(detail)) return "connectivity";
+  if (UNRESPONSIVE_RE.test(detail)) return "unresponsive";
   if (CONNECTIVITY_RE.test(detail)) return "connectivity";
   if (PERMISSION_RE.test(detail)) return "permission";
   if (AUTH_RE.test(detail)) return "auth";
@@ -284,7 +293,7 @@ export interface LndHealthReport {
   /**
    * Whether tls.cert AND the macaroon are present on disk. Deliberately a
    * SEPARATE field from the per-scope kinds: files_absent is a filesystem
-   * fact, the other five kinds are credential facts, and they can disagree —
+   * fact, the other kinds are credential facts, and they can disagree —
    * the lndClient singleton (getLndClient in lnd.ts) means a deleted macaroon file
    * can coexist with a cached client that still works.
    */

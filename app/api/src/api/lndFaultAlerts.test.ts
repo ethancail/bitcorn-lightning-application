@@ -199,7 +199,7 @@ describe("the partial case stays visible on the alert", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("severity mapping", () => {
-  it("maps the six kinds as decided", () => {
+  it("maps each kind as decided", () => {
     expect(SEVERITY_BY_KIND).toEqual({
       ok: null,
       auth: "critical",
@@ -207,6 +207,7 @@ describe("severity mapping", () => {
       files_absent: "critical",
       malformed: "warning",
       connectivity: "warning",
+      unresponsive: "warning",
     });
   });
 
@@ -368,5 +369,22 @@ describe("PAIR 3 — an expired cert makes a connectivity fault critical", () =>
     }).find((a) => a.type === LND_FAULT_ALERT)!;
     // null = "we looked and could not read it"; undefined = "we did not look".
     expect((unreadable.data as Record<string, unknown>).cert_expiry).toBeNull();
+  });
+});
+
+describe("an LND that doesn't answer turns critical once it lasts", () => {
+  const SILENT = throws(new Error("ETIMEDOUT: onchain:read probe exceeded 3000ms deadline"));
+  const severityAfter = async (fault: () => Promise<never>, lastReadAt: number | null) =>
+    lndFaultAlerts(await reportFrom({ onchain: fault }), NOW, { ...OPTS, lastReadAt })
+      .find((a) => a.type === LND_FAULT_ALERT)!.severity;
+
+  it("a warning at first, critical after five minutes, a warning when there is no last reading", async () => {
+    expect(await severityAfter(SILENT, NOW - 299_000)).toBe("warning");
+    expect(await severityAfter(SILENT, NOW - 300_000)).toBe("critical");
+    expect(await severityAfter(SILENT, null)).toBe("warning");
+  });
+
+  it("an LND that isn't there stays a warning however long", async () => {
+    expect(await severityAfter(throws(CONNECTIVITY_FAULT), NOW - 3_600_000)).toBe("warning");
   });
 });

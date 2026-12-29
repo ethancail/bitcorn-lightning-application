@@ -24,9 +24,9 @@
 //       That is the more dangerous of the two, so it gets its own alert type
 //       rather than being folded into the fault alert.
 //
-// ─── SEVERITY, AND WHY THESE SIX MAP THE WAY THEY DO ────────────────────────
+// ─── SEVERITY, AND WHY THESE KINDS MAP THE WAY THEY DO ────────────────────────
 //
-// The six kinds are not equally actionable at 2am, which is the only time the
+// The kinds are not equally actionable at 2am, which is the only time the
 // mapping matters.
 //
 //   auth / permission / files_absent -> CRITICAL. None self-heal. A rejected,
@@ -42,15 +42,10 @@
 //     themselves.
 //   ok -> no alert.
 //
-// ⚠ KNOWN UNDER-WEIGHTING, RECORDED DELIBERATELY. A WEDGED-but-connected LND
-// also surfaces as `connectivity` — that is the documented cost of bounding the
-// probe by a deadline instead of adding a seventh kind (see
-// lightning/lndProbeRoute.ts). A permanently wedged LND is as serious as a
-// broken credential, and this mapping calls it a warning. The remedy is the
-// SEVENTH KIND deliberately deferred from this arc, not a severity escalation
-// that would also fire on every container bounce — alert fatigue on a surface
-// with exactly one human consumer is the worse failure. The distinction remains
-// readable in `detail`, which carries ETIMEDOUT for the wedged case.
+//   unresponsive -> WARNING, and CRITICAL once BitCorn hasn't had a full reading
+//     from LND for UNRESPONSIVE_CRITICAL_MS. LND is there but silent. A busy
+//     moment passes; one that lasts needs a restart by hand, unlike the restart
+//     that connectivity stands for (see silenceEscalation).
 //
 // ⚠ `info` IS NOT USED, AND THAT IS NOT AN OVERSIGHT.
 // app/web/src/pages/Dashboard.tsx renders only `critical` and `warning`
@@ -81,7 +76,12 @@ export const SEVERITY_BY_KIND: Record<LndFaultKind, AlertSeverity | null> = {
   files_absent: "critical",
   malformed: "warning",
   connectivity: "warning",
+  unresponsive: "warning",
 };
+
+/** LND silent this long is no busy moment. The same 5 minutes after which
+ *  channel data counts as stale (base/staleness.ts). */
+export const UNRESPONSIVE_CRITICAL_MS = 5 * 60_000;
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = {
   info: 0,
@@ -153,6 +153,29 @@ function certEscalation(
 }
 
 /**
+ * Pure. What to add when LND is there but doesn't answer. `lastReadAt` is the end
+ * of the last sync round that read LND (lnd_node_info.updated_at): stored, so it
+ * counts on through a restart of BitCorn. Never read yet: no time to go by, so
+ * it stays a warning.
+ */
+function silenceEscalation(
+  kinds: LndFaultKind[],
+  lastReadAt: number | null | undefined,
+  nowMs: number,
+): { severity: AlertSeverity; note: string } | null {
+  if (!kinds.includes("unresponsive")) return null;
+  const there = ". Lightning is running but doesn't answer.";
+  const silentMs = lastReadAt == null ? 0 : nowMs - lastReadAt;
+  if (silentMs < UNRESPONSIVE_CRITICAL_MS) return { severity: "warning", note: there };
+  return {
+    severity: "critical",
+    note:
+      `${there} BitCorn last read it ${Math.floor(silentMs / 60_000)} minutes ago. ` +
+      `Restart the Lightning app, then restart BitCorn.`,
+  };
+}
+
+/**
  * Pure. Build the alerts for a reserve check that could not run.
  *
  * Called ONLY from treasury-alerts.ts's reserve catch site, so the skipped
@@ -180,6 +203,8 @@ export function lndFaultAlerts(
      * classifier.
      */
     certExpiry?: CertInspection | null;
+    /** When a sync round last read LND in full; see silenceEscalation. */
+    lastReadAt?: number | null;
   },
 ): TreasuryAlert[] {
   const faulted = report.scopes.filter((s) => s.kind !== "ok");
@@ -209,7 +234,7 @@ export function lndFaultAlerts(
   // ── The fault itself, carrying the KIND per scope. ──
   if (faulted.length > 0) {
     const base = worstSeverity(faulted.map((s) => s.kind));
-    const escalation = certEscalation(kinds, opts.certExpiry);
+    const escalation = certEscalation(kinds, opts.certExpiry) ?? silenceEscalation(kinds, opts.lastReadAt, nowMs);
     // max(), not override: an `auth` fault is already critical and must not be
     // walked back by a cert that happens to be fine.
     const severity =
