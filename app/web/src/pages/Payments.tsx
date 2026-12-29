@@ -26,6 +26,9 @@ export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
   const [payments, setPayments] = useState<NetworkPayment[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  // For the payment about to be made: the address book alone. A node chooses its
+  // other names itself, so they must not say who gets the money.
+  const [ownContacts, setOwnContacts] = useState<Contact[]>([]);
   const [rate, setRate] = useState<number | null>(null);
   // The rate's state, for its note (drive-mode P1 item 3).
   const [rateInfo, setRateInfo] = useState<ExchangeRate | null>(null);
@@ -50,6 +53,7 @@ export default function Payments({ title }: { title: string }) {
   useEffect(() => {
     Promise.all([
       api.getContacts("named").then(setContacts).catch(() => {}),
+      api.getContacts().then(setOwnContacts).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));
@@ -106,7 +110,7 @@ export default function Payments({ title }: { title: string }) {
               {tab === "request" ? (
                 <RequestPaymentForm rate={rate} onCreated={loadPayments} />
               ) : (
-                <PayInvoiceForm rate={rate} contacts={contacts} onPaid={loadPayments} />
+                <PayInvoiceForm rate={rate} contacts={ownContacts} onPaid={loadPayments} />
               )}
             </div>
           </div>
