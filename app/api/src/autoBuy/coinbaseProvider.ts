@@ -51,6 +51,8 @@ interface CoinbaseSession extends ExchangeSession {
    * step makes exactly the listAccounts calls it made before the adapter existed.
    */
   btcAccountId: string | null;
+  /** Bitcoin vaults, only to follow a withdrawal that a version before 2026-12-28 asked of one. */
+  btcVaultIds: string[];
 }
 
 function asCoinbase(s: ExchangeSession): CoinbaseSession {
@@ -82,6 +84,7 @@ export function openSession(db: Database.Database): OpenSessionResult {
     provider: "coinbase",
     creds: { keyName: row.key_name, privateKeyPem },
     btcAccountId: null,
+    btcVaultIds: [],
   };
   return { kind: "ok", session };
 }
@@ -94,6 +97,7 @@ export async function getBalances(s: ExchangeSession): Promise<ExchangeResult<{ 
   const accounts = res.data.accounts.filter((a) => a.type !== "ACCOUNT_TYPE_VAULT");
   const btcAcct = accounts.find((a) => a.currency === "BTC");
   session.btcAccountId = btcAcct ? btcAcct.uuid : null;
+  session.btcVaultIds = res.data.accounts.filter((a) => a.currency === "BTC" && !accounts.includes(a)).map((a) => a.uuid);
   return {
     ok: true,
     balances: {
@@ -244,7 +248,11 @@ export async function getWithdrawal(
   if (session.btcAccountId === null) {
     return { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
   }
-  const res = await pollWithdraw(session.creds, session.btcAccountId, withdrawalId);
+  let res = await pollWithdraw(session.creds, session.btcAccountId, withdrawalId);
+  for (const vault of session.btcVaultIds) {
+    if (res.ok || res.status !== 404) break;
+    res = await pollWithdraw(session.creds, vault, withdrawalId);
+  }
   if (!res.ok) return { ...fail(res.status, res.error), notFound: res.status === 404 };
   return {
     ok: true,

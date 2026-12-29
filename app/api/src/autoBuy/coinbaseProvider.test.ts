@@ -255,6 +255,19 @@ describe("E · the BTC account, per session", () => {
     expect(stubs.pollWithdraw).toHaveBeenCalledWith(CREDS, "btc-uuid", "tx-1");
   });
 
+  it("E14b a vault listed first is never the account; a withdrawal an older version asked of it is still found there", async () => {
+    const acct = (uuid: string, type: string) => ({ uuid, name: uuid, currency: "BTC", type, available_balance: { value: "1", currency: "BTC" } });
+    stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [acct("vault", "ACCOUNT_TYPE_VAULT"), acct("main", "ACCOUNT_TYPE_CRYPTO")] } });
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "tx-1" });
+    stubs.pollWithdraw.mockImplementation(async (_c: unknown, id: string) =>
+      id === "vault" ? { ok: true, withdraw: { transaction_id: "tx-0", status: "canceled" } } : { ok: false, status: 404, error: "not_found" });
+    const s = open();
+    await cb.getBalances(s);
+    await cb.withdraw(s, "bc1qdest", 0.001, "idem-1");
+    expect(stubs.placeWithdraw.mock.calls[0][1]).toBe("main");
+    expect(await cb.getWithdrawal(s, "tx-0")).toMatchObject({ ok: true, withdrawal: { state: "cancelled" } });
+  });
+
   it("E15 a second session learns nothing from the first", async () => {
     await cb.getBalances(open());
     const second = open();
