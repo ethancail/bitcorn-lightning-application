@@ -272,11 +272,12 @@ import {
 import { computePaymentHistoryForPubkey } from "./subscription/paymentsHandler";
 import {
   deriveLocalMemberStatus,
-  estimateFeeSats,
+  checkWallet,
   errorHttpStatus,
   executePayFromNode,
   parseStatusForPayment,
   payTargetRefusal,
+  readWalletForPayment,
 } from "./subscription/payFromNode";
 import { pendingPaymentOf } from "./subscription/pendingPayment";
 import { computeMembersListForTreasury } from "./subscription/adminMembersHandler";
@@ -1364,20 +1365,17 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: code, ...rest }));
         return;
       }
-      let rate: { tokens_per_vbyte: number };
-      try {
-        rate = await getLndChainFeeRate(6);
-      } catch (err: any) {
-        const detail = err?.message ?? String(err);
+      const wallet = await readWalletForPayment();
+      if (!wallet.ok) {
         res.writeHead(errorHttpStatus("fee_estimate_failed"), { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "fee_estimate_failed", detail }));
+        res.end(JSON.stringify({ error: "fee_estimate_failed", detail: wallet.detail }));
         return;
       }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         amount_sats: status.target.price_sats,
         deposit_address: status.target.deposit_address,
-        estimated_fee_sats: estimateFeeSats(rate.tokens_per_vbyte),
+        estimated_fee_sats: checkWallet(wallet, status.target.price_sats).fee_sats,
       }));
     } catch (err: any) {
       console.error("[subscription] pay-from-node quote failed:", err);

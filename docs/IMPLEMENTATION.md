@@ -43,6 +43,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/subscription/confirmationTime.ts` | recredit-check: a deposit output's confirmation time (confirming block's header nTime) via tip → windowed `getChainTransactions` → header by hash (`getBlock` fallback), cached by hash; the detector credits from it, never the wall clock |
 | `src/subscription/creditWaitAlert.ts` | recredit-check: the detector's uncredited-output snapshot and the pure `SUBSCRIPTION_PAYMENT_UNCREDITED` producer `getTreasuryAlerts()` calls |
 | `src/subscription/creditPayment.ts` | The one writer of an on-chain credit (ledger row, `paid_through`, tier), in one locked transaction: the scan and `count-payment` run in two processes |
+| `src/subscription/paymentInChain.ts` | Looks once per new block whether a payment counted lately is still in the chain, and the treasury alert when it is gone |
 | `src/subscription/setAside.ts`, `src/cli/count-payment.ts` | Payments set aside below the price: the treasury alert, and the operator's command that counts one or leaves it |
 | `src/subscription/firstLook.ts` | Whether the treasury may tell a member about its payments yet: 503 until the detector has scanned once with LND synced, so a restart on older records charges nobody twice |
 | `src/db/safeCopy.ts` / `safeCopyChild.ts` | Treasury only: the hourly checked copy of the database in `/data/db-copy`, newest two kept, and its `SAFE_COPY_OLD` and `SAFE_COPY_REFUSED` alerts; the child process copies and checks |

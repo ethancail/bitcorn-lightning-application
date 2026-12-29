@@ -23,15 +23,16 @@ import { getNodeInfo } from "../api/read";
 import { getMemberProfile } from "../profile/profileStore";
 import { fetchLocalSubscriptionStatus } from "./memberStatusClient";
 import {
+  checkWallet,
   executePayFromNode,
   isSendInFlight,
   parseCreditState,
   parseStatusForPayment,
   payTargetRefusal,
   readWalletForPayment,
-  walletShortfall,
+  type PayTargetRefusal,
 } from "./payFromNode";
-import { failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
+import { RECOVERABLE_LAPSED, failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
 import {
   classifyAutoPayError,
   currentPriceCauseKey,
@@ -81,8 +82,48 @@ async function walletHasEnoughNow(alert: AutoPayAlertView, priceSats: number): P
   const before = alert.context?.balance_sats;
   if (typeof before !== "number") return false;
   const wallet = await readWalletForPayment();
-  if (!wallet.ok || walletShortfall(wallet.funds, priceSats, wallet.estimatedFeeSats) != null) return false;
+  if (!wallet.ok || checkWallet(wallet, priceSats).shortfall_sats != null) return false;
   return alert.context?.refused_by !== "lnd" || wallet.funds.confirmed_sats > before;
+}
+
+/** The treasury's price or address is one this node won't pay. */
+function warnPayTarget(
+  memberPubkey: string,
+  r: {
+    code: PayTargetRefusal["code"];
+    detail: string;
+    price_sats?: number;
+    pinned_address?: string | null;
+    stated_address?: string;
+  },
+): void {
+  // The notice says "Nothing has been sent" unless a renewal just was.
+  const renewalSent =
+    listActiveMarkers(db, memberPubkey).length > 0 ||
+    getActiveAlerts(db, memberPubkey).some((a) => a.type === "AUTOPAY_SUCCEEDED");
+  recordCauseAlert(db, memberPubkey, {
+    type: "AUTOPAY_PAY_TARGET_REFUSED",
+    causeKey: payTargetCauseKey(r.code, r),
+    context: {
+      error_code: r.code,
+      detail: r.detail,
+      reason: r.code,
+      price_sats: r.price_sats ?? null,
+      pinned_address: r.pinned_address ?? null,
+      stated_address: r.stated_address ?? null,
+      renewal_sent: renewalSent,
+    },
+  });
+}
+
+/** The price is above the one the member accepted, or none ever was. */
+function warnPrice(memberPubkey: string, priceSats: number, acknowledged: number | null): void {
+  const reason: PriceAlertReason = acknowledged == null ? "no_acknowledged_price" : "price_above_acknowledged";
+  recordCauseAlert(db, memberPubkey, {
+    type: "AUTOPAY_PRICE_NOT_ACKNOWLEDGED",
+    causeKey: priceCauseKey(reason, priceSats, acknowledged),
+    context: { reason, price_sats: priceSats, acknowledged_price_sats: acknowledged },
+  });
 }
 
 /** One scheduler tick. Exported so the tests can drive a tick directly. */
@@ -148,9 +189,9 @@ export async function runOnce(): Promise<void> {
     const tier: AutoPayTier =
       status.applicable === true ? (status.current_tier as AutoPayTier) : null;
 
-    // The pay-target alert resolves when its cause no longer holds on a
-    // verified status: the price is integer and capped, and the address is
-    // the pin (spec §5, §6.3).
+    // The pay-target alert is raised as soon as its cause holds on a verified
+    // status, and resolves when it no longer does: the price is integer and
+    // capped, and the address is the pin (spec §5, §6.3).
     const liveTarget = status.applicable === true ? parseStatusForPayment(status) : null;
     const liveRefusal = liveTarget
       ? payTargetRefusal(
@@ -178,16 +219,25 @@ export async function runOnce(): Promise<void> {
       new Set(listActiveMarkers(db, memberPubkey).map((m) => overdueCauseKey(m.id))),
     );
     if (status.applicable === true && typeof status.price_sats === "number") {
-      const liveKey = currentPriceCauseKey(
-        status.price_sats,
-        profile?.last_acknowledged_price ?? null,
-      );
+      const acknowledged = profile?.last_acknowledged_price ?? null;
+      const liveKey = currentPriceCauseKey(status.price_sats, acknowledged);
       resolveClearedCauseAlerts(
         db,
         memberPubkey,
         "AUTOPAY_PRICE_NOT_ACKNOWLEDGED",
         new Set(liveKey ? [liveKey] : []),
       );
+      // Warn at once, not when the wait after a payment ends. A try that fails
+      // on the same cause adds no second row. A new price before the renewal is
+      // due has its own banner, with the button that accepts it (priceChange.ts).
+      if (autoPayEnabled && liveRefusal) {
+        // An unpinned address is the first one seen, not a changed one.
+        if (liveRefusal.code !== "deposit_address_changed" || liveRefusal.pinned_address != null) {
+          warnPayTarget(memberPubkey, liveRefusal);
+        }
+      } else if (autoPayEnabled && liveKey && tier != null && RECOVERABLE_LAPSED.has(tier)) {
+        warnPrice(memberPubkey, status.price_sats, acknowledged);
+      }
     }
 
     // Paid up, however it was paid: the failed tries are over.
@@ -266,20 +316,7 @@ export async function runOnce(): Promise<void> {
       return;
     }
     if (alertType === "AUTOPAY_PRICE_NOT_ACKNOWLEDGED" && result.price_sats != null) {
-      const reason: PriceAlertReason =
-        result.code === "price_unacknowledged" ? "no_acknowledged_price" : "price_above_acknowledged";
-      const acknowledged = result.acknowledged_price_sats ?? null;
-      recordCauseAlert(db, memberPubkey, {
-        type: alertType,
-        causeKey: priceCauseKey(reason, result.price_sats, acknowledged),
-        context: {
-          error_code: result.code,
-          detail: result.detail,
-          reason,
-          price_sats: result.price_sats,
-          acknowledged_price_sats: acknowledged,
-        },
-      });
+      warnPrice(memberPubkey, result.price_sats, result.acknowledged_price_sats ?? null);
       return;
     }
     // treasury-price-trust: one alert per cause, never fed to the backoff.
@@ -302,18 +339,7 @@ export async function runOnce(): Promise<void> {
         result.code === "price_not_integer" ||
         result.code === "deposit_address_changed")
     ) {
-      recordCauseAlert(db, memberPubkey, {
-        type: alertType,
-        causeKey: payTargetCauseKey(result.code, result),
-        context: {
-          error_code: result.code,
-          detail: result.detail,
-          reason: result.code,
-          price_sats: result.price_sats ?? null,
-          pinned_address: result.pinned_address ?? null,
-          stated_address: result.stated_address ?? null,
-        },
-      });
+      warnPayTarget(memberPubkey, { ...result, code: result.code });
       return;
     }
     recordAutoPayFailure(db, memberPubkey, {
@@ -333,9 +359,9 @@ export async function runOnce(): Promise<void> {
         refused_by:
           result.code !== "insufficient_funds" || result.may_have_been_sent
             ? null
-            : result.shortfall_sats != null
-              ? "check"
-              : "lnd",
+            : result.refused_by_lnd
+              ? "lnd"
+              : "check",
       },
     });
   } catch (err: any) {

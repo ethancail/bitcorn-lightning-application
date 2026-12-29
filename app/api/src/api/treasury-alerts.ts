@@ -14,6 +14,7 @@ import { channelPeerName } from "../utils/peer-name";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
 import { listSetAsidePayments, setAsideAlert } from "../subscription/setAside";
+import { paymentGoneAlert } from "../subscription/paymentInChain";
 import { signUpsFullAlert } from "../subscription/signUpLimit";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
 import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
@@ -27,7 +28,8 @@ export type TreasuryAlert = {
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
    * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
    * db/safeCopy.ts, in subscription/creditWaitAlert.ts, in
-   * subscription/setAside.ts and in subscription/signUpLimit.ts — never
+   * subscription/setAside.ts, in subscription/paymentInChain.ts and in
+   * subscription/signUpLimit.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -160,6 +162,11 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // SQLite only. Stays until each is counted or left (cli/count-payment.ts).
   const setAside = setAsideAlert(listSetAsidePayments(), now);
   if (setAside) alerts.push(setAside);
+
+  // --- A counted membership payment that dropped out of the chain ---
+  // SQLite only; the scan looks (paymentInChain.ts). Stands until it is back.
+  const paymentGone = paymentGoneAlert(now);
+  if (paymentGone) alerts.push(paymentGone);
 
   // --- New members turned away because the hour's places were used up ---
   // In memory (signUpLimit.ts); one a day at most.

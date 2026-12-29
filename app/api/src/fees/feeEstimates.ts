@@ -35,29 +35,59 @@ export const OPTION_TIME_MINUTES: Record<OptionKey, { min: number; max: number }
 /** P14 (b): estimated sizes, worded "about". */
 export const SIZE_VB = { open: 155, close: 192 } as const;
 
-/** One coin's size as an input, by address type. SIZE_VB.open has one p2tr coin. */
-const INPUT_VB: Record<string, number> = { p2tr: 58, p2wpkh: 68, np2wpkh: 91 };
-const LARGEST_INPUT_VB = 91;
+/** One coin's size as an input, by address type, as LND counts it (btcwallet txsizes). */
+const INPUT_VB: Record<string, number> = { p2tr: 57.75, p2wpkh: 68.25, np2wpkh: 91.25 };
+const LARGEST_INPUT_VB = 91.25;
+const inputVb = (addressFormat: string) => INPUT_VB[addressFormat] ?? LARGEST_INPUT_VB;
+
+/** Everything but the coins, change included. SIZE_VB.open has one p2tr coin; a
+ *  payment to a membership address (p2wpkh) is 12 vB smaller. */
+const OPEN_FIXED_VB = 97.25;
+export const PAYMENT_FIXED_VB = 85.5;
+
+export interface WalletCoin {
+  tokens: number;
+  confirmation_count: number;
+  address_format: string;
+}
 
 /**
- * What opening a channel will cost in network fees at `ratePerVbyte`, over the
+ * What sending `amountSats` will cost in network fees at `ratePerVbyte`, over the
  * coins LND will spend: confirmed ones, largest first (its default). null when
- * they don't cover the channel and the fee.
+ * they don't cover the amount and the fee.
  */
-export function estimateOpenFeeSats(
-  coins: ReadonlyArray<{ tokens: number; confirmation_count: number; address_format: string }>,
-  capacitySats: number,
+export function estimateSpendFeeSats(
+  coins: readonly WalletCoin[],
+  amountSats: number,
   ratePerVbyte: number,
+  fixedVb: number,
 ): number | null {
-  let vbytes = SIZE_VB.open - INPUT_VB.p2tr;
+  let vbytes = fixedVb;
   let collected = 0;
   const spendable = coins.filter((c) => c.confirmation_count >= 1).sort((a, b) => b.tokens - a.tokens);
   for (const coin of spendable) {
-    vbytes += INPUT_VB[coin.address_format] ?? LARGEST_INPUT_VB;
+    vbytes += inputVb(coin.address_format);
     collected += coin.tokens;
-    if (collected >= capacitySats + vbytes * ratePerVbyte) return vbytes * ratePerVbyte;
+    const fee = Math.floor(vbytes) * ratePerVbyte;
+    if (collected >= amountSats + fee) return fee;
   }
   return null;
+}
+
+/** estimateSpendFeeSats for opening a channel. */
+export function estimateOpenFeeSats(
+  coins: readonly WalletCoin[],
+  capacitySats: number,
+  ratePerVbyte: number,
+): number | null {
+  return estimateSpendFeeSats(coins, capacitySats, ratePerVbyte, OPEN_FIXED_VB);
+}
+
+/** The fee of a payment that spends every one of these coins and one more, of the
+ *  largest kind: enough whichever coins LND picks once more bitcoin has arrived. */
+export function feeForAllAndOneMoreSats(coins: readonly WalletCoin[], ratePerVbyte: number): number {
+  const vbytes = coins.reduce((n, c) => n + inputVb(c.address_format), PAYMENT_FIXED_VB + LARGEST_INPUT_VB);
+  return Math.ceil(Math.ceil(vbytes) * ratePerVbyte);
 }
 
 /** O7: LND's silent fallback figure. The check may only REMOVE a number. */

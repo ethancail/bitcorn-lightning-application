@@ -67,6 +67,10 @@ export const MEMBERSHIP_COPY = {
 
   renewButton: "Renew from your node",
   payButton: "Pay from your node",
+  /** While a payment waits (PendingNotice). The button's words are the pay
+   *  modal's own for a repeat. NOT RULED. */
+  repeatButton: "Send another payment",
+  repeatLine: "Only if the last one doesn't arrive. If both do, both count.",
   /** R3, under the button. Hidden while payments are blocked: it describes a
    *  payment the node won't make (NOT RULED: the G3 rule, applied here). */
   uses: (amount: string) => `Uses ${amount} of your node's bitcoin, plus a small network fee.`,

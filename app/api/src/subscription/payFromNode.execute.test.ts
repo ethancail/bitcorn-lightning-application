@@ -29,8 +29,37 @@ const h = vi.hoisted(() => ({
   feeThrows: null as unknown,
   balanceThrows: null as unknown,
   sendThrows: null as unknown,
+  rate: 2,
+  /** The wallet's coins; null: one p2wpkh coin of `balance`, one unconfirmed of `unconfirmed`. */
+  coins: null as Coin[] | null,
   nextTxid: 1,
 }));
+type Coin = { tokens: number; confirmation_count: number; address_format: string };
+const coin = (tokens: number, address_format = "p2wpkh", confirmation_count = 1): Coin =>
+  ({ tokens, address_format, confirmation_count });
+const coins = (): Coin[] =>
+  h.coins ?? [coin(h.balance), ...(h.unconfirmed ? [coin(h.unconfirmed, "p2wpkh", 0)] : [])];
+const sum = (cs: Coin[]) => cs.reduce((n, c) => n + c.tokens, 0);
+
+/** LND's own choice of coins and its two refusals, sized as btcwallet does
+ *  (txsizes.EstimateVirtualSize: p2wpkh payment, p2tr change). */
+function askLnd(tokens: number): void {
+  const picked: Coin[] = [];
+  const left = coins().filter((c) => c.confirmation_count > 0).sort((a, b) => b.tokens - a.tokens);
+  let fee = 0;
+  while (picked.length === 0 || sum(picked) < tokens + fee) {
+    const next = left.shift();
+    if (!next) throw [503, "InsufficientBalanceToSendToChainAddress"];
+    picked.push(next);
+    const witness = 3 + picked.reduce((n, c) => n + (c.address_format === "p2tr" ? 67 : 109), 0);
+    fee = h.rate * (8 + 2 + 41 * picked.length + 31 + 43 + Math.floor((witness + 3) / 4));
+  }
+  if (sum(coins()) - tokens - fee < h.reserve) throw [500, "UnexpectedSendCoinsError", { err: { code: 2, details: RESERVE } }];
+}
+// LND's whole text (lnwallet ErrReservedValueInvalidated), as ln-service passes it on.
+const RESERVE =
+  "reserved wallet balance invalidated: transaction would leave insufficient funds for " +
+  "fee bumping anchor channel closings (see debug log for details)";
 
 vi.mock("./memberStatusClient", () => ({
   fetchLocalSubscriptionStatus: async () =>
@@ -50,14 +79,17 @@ vi.mock("./priceCap", async (importOriginal) => ({
 vi.mock("../lightning/lnd", () => ({
   getLndChainFeeRate: vi.fn(async () => {
     if (h.feeThrows) throw h.feeThrows;
-    return { tokens_per_vbyte: 2 };
+    return { tokens_per_vbyte: h.rate };
   }),
   getLndWalletFunds: vi.fn(async () => {
     if (h.balanceThrows) throw h.balanceThrows;
-    return { confirmed_sats: h.balance, total_sats: h.balance + h.unconfirmed, reserve_sats: h.reserve };
+    const all = coins();
+    return { confirmed_sats: sum(all.filter((c) => c.confirmation_count > 0)), total_sats: sum(all), reserve_sats: h.reserve };
   }),
+  getLndUtxos: vi.fn(async () => ({ utxos: coins() })),
   sendLndToChainAddress: vi.fn(async () => {
     if (h.sendThrows) throw h.sendThrows;
+    askLnd(PRICE);
     return { id: `tx${h.nextTxid++}` };
   }),
 }));
@@ -110,6 +142,8 @@ beforeEach(() => {
   h.feeThrows = null;
   h.balanceThrows = null;
   h.sendThrows = null;
+  h.rate = 2;
+  h.coins = null;
   h.nextTxid = 1;
   vi.mocked(lnd.sendLndToChainAddress).mockClear();
   // Default: the member has acknowledged the current price.
@@ -354,10 +388,6 @@ describe("C13 — a refusal before the send leaves no marker; an unclear send ke
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
   });
 
-  // LND's whole text (lnwallet ErrReservedValueInvalidated), as ln-service passes it on.
-  const RESERVE =
-    "reserved wallet balance invalidated: transaction would leave insufficient funds for " +
-    "fee bumping anchor channel closings (see debug log for details)";
   const lndAnswer = (code: number, details: string) => [500, "UnexpectedSendCoinsError", { err: { code, details } }];
 
   it.each([
@@ -397,12 +427,12 @@ describe("C13 — a refusal before the send leaves no marker; an unclear send ke
 });
 
 describe("the wallet must cover the price, the fee and what LND keeps back", () => {
-  const FEE = 300; // 2 sat/vB × 150 vB
+  const FEE = 306; // 2 sat/vB × 153 vB, one p2wpkh coin
 
-  it("one sat short of all three refuses before any marker and names the sat; the exact sum sends", async () => {
+  it("one sat short of all three refuses before any marker; the exact sum sends", async () => {
     h.reserve = 20_000;
     h.balance = PRICE + FEE + 20_000 - 1;
-    expect(await auto()).toMatchObject({ code: "insufficient_funds", shortfall_sats: 1, reserve_sats: 20_000 });
+    expect(await auto()).toMatchObject({ code: "insufficient_funds", reserve_sats: 20_000 });
     expect(active()).toHaveLength(0);
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     h.balance += 1;
@@ -416,8 +446,38 @@ describe("the wallet must cover the price, the fee and what LND keeps back", () 
     expect(await auto()).toMatchObject({ ok: true });
     db.prepare("DELETE FROM subscription_send_marker").run();
     h.balance -= 1;
-    h.unconfirmed += 1;
+    h.unconfirmed += 200;
     expect(await auto()).toMatchObject({ code: "insufficient_funds", shortfall_sats: 0 });
+  });
+
+  // The gate of 2026-12-28: a member added exactly what the notice named, twice, and LND refused.
+  it.each([
+    ["one coin, 4 sat/vB", 4, [coin(52_636)]],
+    ["one coin, 25 sat/vB", 25, [coin(52_636)]],
+    ["the change of an earlier payment beside it", 25, [coin(30_000, "p2tr"), coin(22_000)]],
+    ["many small coins", 25, Array.from({ length: 9 }, () => coin(6_000))],
+  ])("adding exactly the amount named pays, whatever kind of coin arrives: %s", async (_name, rate, held) => {
+    h.reserve = 20_000;
+    h.rate = rate;
+    for (const kind of ["p2wpkh", "p2tr"]) {
+      db.prepare("DELETE FROM subscription_send_marker").run();
+      h.coins = held;
+      const r = await auto();
+      expect(r).toMatchObject({ code: "insufficient_funds" });
+      const f = r as { shortfall_sats: number; estimated_fee_sats: number };
+      expect(f.shortfall_sats).toBe(PRICE + f.estimated_fee_sats + 20_000 - sum(held));
+      h.coins = [...held, coin(f.shortfall_sats, kind)];
+      expect(await auto()).toMatchObject({ ok: true });
+    }
+  });
+
+  it("LND refuses although our check passed: an amount is still named, and it is LND's refusal", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE + 20_000;
+    h.sendThrows = [500, "UnexpectedSendCoinsError", { err: { code: 2, details: RESERVE } }];
+    const r = await auto();
+    expect(r).toMatchObject({ code: "insufficient_funds", refused_by_lnd: true });
+    expect((r as { shortfall_sats: number }).shortfall_sats).toBeGreaterThan(0);
   });
 });
 

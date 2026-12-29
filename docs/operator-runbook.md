@@ -490,6 +490,16 @@ Either way the alert ends. A payment you left can still be counted later. Runnin
 
 **Then tell the member.** Nothing in the app does.
 
+## A counted payment is gone
+
+**Applies from:** the first release with migration 108.
+
+A membership payment counts at its first confirmation. Now and then the network drops the newest block or two for others, and a payment in one can drop out with it. The treasury looks for each new payment at every block until it has 6 confirmations. The alert **"A counted membership payment is gone"** means that it wasn't there at two blocks in a row. The member keeps the membership time.
+
+1. **Wait an hour.** Most such payments confirm again by themselves, and the alert ends.
+2. **Still there? Look the transaction up** on mempool.space; its number is in the alert's data (`GET /api/treasury/alerts`, `data.payments[].outpoint`, the part before the colon). "Unconfirmed" means it is waiting again. "Not found", or replaced by another, means that the bitcoin went elsewhere.
+3. **Then ask the member to pay again, or leave it.** At stake is what that one payment bought. A new payment counts by itself and adds its own days to those already given. No command takes the time back; the alert ends when it has passed.
+
 ---
 
 ## Sync Timing Lines in the API Log

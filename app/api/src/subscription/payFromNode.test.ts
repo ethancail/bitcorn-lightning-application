@@ -3,8 +3,6 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   parseStatusForPayment,
   parseCreditState,
-  estimateFeeSats,
-  ESTIMATED_TX_VBYTES,
   classifySendError,
   classifyFeeRateError,
   errorHttpStatus,
@@ -78,25 +76,6 @@ describe("parseStatusForPayment — amount + destination derivation", () => {
   });
 });
 
-describe("estimateFeeSats — fee preview from a per-vByte rate", () => {
-  it("multiplies the rate by the conservative vsize and rounds up", () => {
-    expect(estimateFeeSats(1)).toBe(ESTIMATED_TX_VBYTES);
-    expect(estimateFeeSats(10)).toBe(10 * ESTIMATED_TX_VBYTES);
-  });
-
-  it("rounds fractional rates up so the preview never under-quotes", () => {
-    expect(estimateFeeSats(1.5)).toBe(Math.ceil(1.5 * ESTIMATED_TX_VBYTES));
-    expect(estimateFeeSats(2.3)).toBe(Math.ceil(2.3 * ESTIMATED_TX_VBYTES));
-  });
-
-  it("returns 0 for non-positive or non-finite rates", () => {
-    expect(estimateFeeSats(0)).toBe(0);
-    expect(estimateFeeSats(-5)).toBe(0);
-    expect(estimateFeeSats(NaN)).toBe(0);
-    expect(estimateFeeSats(Infinity)).toBe(0);
-  });
-});
-
 describe("classifySendError — LND send error → app error code", () => {
   it("recognizes insufficient balance variants", () => {
     expect(classifySendError([503, "InsufficientBalance"]).code).toBe("insufficient_funds");
@@ -109,6 +88,13 @@ describe("classifySendError — LND send error → app error code", () => {
     expect(classifySendError(new Error("LND files not available: missing TLS cert")).code).toBe("lnd_unavailable");
     expect(classifySendError("14 UNAVAILABLE: No connection established").code).toBe("lnd_unavailable");
     expect(classifySendError(new Error("connect ECONNREFUSED 127.0.0.1:10009")).code).toBe("lnd_unavailable");
+  });
+
+  it("reads LND's error code before its words", () => {
+    const lnd = (code: number, details: string) => classifySendError([500, "UnexpectedSendCoinsError", { err: { code, details } }]).code;
+    expect(lnd(14, "insufficient resources")).toBe("lnd_unavailable");
+    expect(lnd(2, "insufficient fee, rejecting replacement")).toBe("send_failed");
+    expect(lnd(2, "publish failed: peer UNAVAILABLE")).toBe("send_failed");
   });
 
   it("falls back to send_failed for unrecognized errors, preserving detail", () => {

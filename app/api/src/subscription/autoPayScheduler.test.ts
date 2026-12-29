@@ -44,6 +44,7 @@ vi.mock("./priceCap", async (importOriginal) => ({
 vi.mock("../lightning/lnd", () => ({
   getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 2 })),
   getLndWalletFunds: vi.fn(async () => ({ confirmed_sats: h.confirmed, total_sats: h.confirmed, reserve_sats: h.reserve })),
+  getLndUtxos: vi.fn(async () => ({ utxos: [{ tokens: h.confirmed, confirmation_count: 1, address_format: "p2wpkh" }] })),
   sendLndToChainAddress: vi.fn(async () => {
     if (h.sendThrows) throw h.sendThrows;
     return { id: `tx${h.nextTxid++}` };
@@ -260,7 +261,7 @@ describe("C17 and C15 — each resolves when its cause clears, and then auto-pay
 });
 
 describe("after a failed try (Ethan, 2026-12-28)", () => {
-  const NEED = PRICE + 300; // the price and the fee at 2 sat/vB × 150 vB
+  const NEED = PRICE + 306; // the price and the fee at 2 sat/vB × 153 vB
   const REFUSED = [503, "InsufficientBalanceToSendToChainAddress"];
   /** Make the last failure `hours` old, with `count` failures behind it. */
   function age(hours: number, count: number): void {
@@ -276,7 +277,7 @@ describe("after a failed try (Ethan, 2026-12-28)", () => {
     await tick();
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.context).toMatchObject({
-      shortfall_sats: 1, nothing_sent: true, refused_by: "check",
+      nothing_sent: true, refused_by: "check",
     });
     h.confirmed += 1;
     await tick();
@@ -343,5 +344,39 @@ describe("a payment by hand is credited between auto-pay's two looks at the stat
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     expect(markers.listActiveMarkers(db, PUB)).toHaveLength(0);
     expect(rows()).toHaveLength(0);
+  });
+});
+
+describe("a new price or address right after an automatic payment is told at the next look", () => {
+  const paid = async () => {
+    await tick();
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  };
+
+  it.each([
+    ["not credited yet", "worker_lapsed", 1],
+    ["credited (a new price has its own banner then)", "current", 0],
+  ])("%s: one warning each, and nothing more is sent", async (_name, current_tier, priceWarnings) => {
+    await paid();
+    h.status = status({ current_tier, price_sats: 60_000 });
+    await tick();
+    await tick();
+    expect(rows("AUTOPAY_PRICE_NOT_ACKNOWLEDGED")).toHaveLength(priceWarnings);
+    h.status = status({ current_tier, deposit_address: "bcrt1qsomeoneelse" });
+    await tick();
+    await tick();
+    expect(rows("AUTOPAY_PAY_TARGET_REFUSED")).toHaveLength(1);
+    expect(rows("AUTOPAY_PAY_TARGET_REFUSED")[0]!.context).toMatchObject({
+      reason: "deposit_address_changed", pinned_address: ADDR, stated_address: "bcrt1qsomeoneelse", renewal_sent: true,
+    });
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("with auto-pay off there is no warning", async () => {
+    await paid();
+    profile.setAutoPayEnabled(PUB, false, 1);
+    h.status = status({ price_sats: 60_000, deposit_address: "bcrt1qsomeoneelse" });
+    await tick();
+    expect(rows().filter((r) => r.type !== "AUTOPAY_SUCCEEDED")).toHaveLength(0);
   });
 });

@@ -57,7 +57,7 @@ import {
 import { Amount, usableUsd } from "./amount/Amount";
 import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
-import { payErrorMessage } from "./subscriptionPayMessages";
+import { payErrorMessage, payMayBeOut } from "./subscriptionPayMessages";
 import { depositAddressDisplay, trustCopy, trustStateOfRefusal, type TrustState } from "./paymentTrust";
 
 // This modal's wording for a missing confirmation (G3 ruling R8).
@@ -239,10 +239,13 @@ export default function PayFromNodeModal({
           dispatch({ t: "error", message: payErrorMessage("pay_target_changed"), code: "pay_target_changed" });
         }
       } else {
+        const mayBeOut = payMayBeOut(e);
         dispatch({
           t: "error",
-          message: payErrorMessage(e?.code, e?.detail, e?.body),
-          code: b.may_have_been_sent === true ? "may_have_been_sent" : e?.code,
+          message: payErrorMessage(e?.code, e?.detail, mayBeOut ? { ...b, may_have_been_sent: true } : e?.body),
+          code: mayBeOut ? "may_have_been_sent" : e?.code,
+          // LND's own words, one tap away. The S1–S6 states say it all themselves.
+          detail: trustStateOfRefusal(e?.code, e?.body) ? undefined : e?.detail ?? e?.message,
         });
       }
     }
@@ -508,7 +511,15 @@ export default function PayFromNodeModal({
             <div className="dialog-title">{state.code === "may_have_been_sent" ? "Payment not confirmed" : "Payment failed"}</div>
             <div className="sub-alert sub-alert-dim-red" style={{ marginBottom: 16 }}>
               <span className="sub-alert-icon" aria-hidden>✕</span>
-              <div className="sub-alert-body">{state.message}</div>
+              <div className="sub-alert-body">
+                {state.message}
+                {state.detail && (
+                  <details style={{ fontSize: "0.75rem", marginTop: 6 }}>
+                    <summary style={{ cursor: "pointer", userSelect: "none" }}>Details</summary>
+                    <div style={{ marginTop: 6, fontFamily: "var(--mono)", overflowWrap: "anywhere" }}>{state.detail}</div>
+                  </details>
+                )}
+              </div>
             </div>
             <div className="dialog-actions">
               <button className="btn btn-outline" onClick={onClose}>Close</button>

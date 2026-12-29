@@ -278,7 +278,8 @@ export function autoPayAlertContent(
         trust,
         trust.state === "S4_price_above_cap" ? renewalAmount(trust.price_sats, null).text : undefined,
       );
-      return { headline, body };
+      // This one can come right after a renewal went out.
+      return { headline, body: c.renewal_sent === true ? body.replace("Nothing has been", "Nothing more has been") : body };
     }
     case "AUTOPAY_INSUFFICIENT_FUNDS":
       return {
@@ -334,8 +335,8 @@ function maybeSent(context: Record<string, unknown> | null | undefined): { headl
   };
 }
 
-/** What is missing and what to do. The figures are the API's own check's; when
- *  LND refused, or the alert is older than the figures, there are none. */
+/** What is missing and what to do. The figures are the API's. There are none on
+ *  an older alert, or when LND refused a wallet that holds more than we'd ask. */
 function shortOfBitcoin(c: Record<string, unknown>, nothingSent: boolean, tries: number): string {
   const daily = tries >= 3;
   const opening = nothingSent ? "Nothing was sent. " : "";
