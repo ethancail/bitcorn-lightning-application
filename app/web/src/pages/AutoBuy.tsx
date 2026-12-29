@@ -95,7 +95,7 @@ export default function AutoBuy() {
   // Capture review item 5: an alert that repeats a notice on screen is not
   // shown twice. It stays in the Alerts tab, and in the tab's badge count.
   const bannerAlerts = alerts.filter((a) =>
-    !(a.type === "AUTOBUY_NOT_ENTITLED" && entitlementBanner) &&
+    !((a.type === "AUTOBUY_NOT_ENTITLED" || a.type === "AUTOBUY_MEMBERSHIP_UNCONFIRMED") && entitlementBanner) &&
     !(a.type === "AUTOBUY_PRICE_UNAVAILABLE" && priceBannerShown && priceBanner?.kind === "price"));
 
   return (

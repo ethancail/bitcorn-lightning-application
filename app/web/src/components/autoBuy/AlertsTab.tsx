@@ -14,7 +14,7 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_AUTH_FAILURE: "Auth failure",
   AUTOBUY_RATE_LIMITED: "Rate limited",
   AUTOBUY_ORDER_FAILED: "Order failed",
-  AUTOBUY_SWEEP_FAILED: "Sweep failed",
+  AUTOBUY_SWEEP_FAILED: "Withdrawal failed",
   // powerlaw-dca (R25: draft labels for Ethan's review).
   AUTOBUY_NOT_ENTITLED: "Membership inactive",
   AUTOBUY_PRICE_UNAVAILABLE: "Price unavailable",
@@ -27,6 +27,10 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL: "Withdrawal needs approval",
   AUTOBUY_LOW_FUNDS: "Low funds",
   AUTOBUY_BUY_NOT_KNOWN: "Buy not known",
+  AUTOBUY_OLD_ACCOUNT_BTC: "In old account",
+  AUTOBUY_NO_BTC_ACCOUNT: "No bitcoin account",
+  AUTOBUY_MEMBERSHIP_UNCONFIRMED: "Membership not confirmed",
+  AUTOBUY_WALLET_CHANGED: "New Lightning wallet",
 };
 
 function fmtTs(epochSec: number | null | undefined): string {

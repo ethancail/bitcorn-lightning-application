@@ -8,7 +8,7 @@
 
 import type { AutoBuyAlert } from "../api/client";
 import { exchangeName } from "./exchangeCopy";
-import { MEMBERSHIP_INACTIVE_TITLE, membershipInactiveBody } from "./modelView";
+import { membershipInactiveBody, membershipTitle } from "./modelView";
 
 export type BadgeSeverity = "warning" | "critical" | null;
 
@@ -55,6 +55,14 @@ function fmtUsd2(n: number | null): string {
   return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** "Dec 21, 2026", local. */
+function fmtDay(sec: number): string {
+  return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** The end of a notice only the member can end. */
+const STAYS = " This notice stays until you dismiss it.";
+
 // ── deriveBadge ───────────────────────────────────────────────────────────
 
 /**
@@ -85,6 +93,37 @@ export function orderActiveAlerts(alerts: AutoBuyAlert[]): AutoBuyAlert[] {
     if (bySeverity !== 0) return bySeverity;
     return (b.updated_at ?? 0) - (a.updated_at ?? 0);
   });
+}
+
+// ── foldNotices ─────────────────────────────────────────────────────────────
+
+/** Of these, each failure is a notice of its own, and only the member ends it: they can pile up. */
+const PILING: Record<string, { one: string; many: string }> = {
+  AUTOBUY_SWEEP_FAILED: { one: "withdrawal", many: "withdrawals" },
+  AUTOBUY_BUY_NOT_KNOWN: { one: "buy", many: "buys" },
+  AUTOBUY_OLD_ACCOUNT_BTC: { one: "old account", many: "old accounts" },
+};
+
+/**
+ * What the page shows of `ordered` (orderActiveAlerts' order): the newest of each piling
+ * type in full, and behind it how many older ones wait, with their bitcoin in all.
+ * `older` is null on an alert that hides nothing.
+ */
+export function foldNotices(ordered: AutoBuyAlert[]): Array<{ alert: AutoBuyAlert; older: { alerts: AutoBuyAlert[]; label: string } | null }> {
+  const shown: Array<{ alert: AutoBuyAlert; older: { alerts: AutoBuyAlert[]; label: string } | null }> = [];
+  for (const alert of ordered) {
+    const words = PILING[alert.type];
+    const first = words && shown.find((s) => s.alert.type === alert.type);
+    if (!first) {
+      shown.push({ alert, older: null });
+      continue;
+    }
+    const alerts = [...(first.older?.alerts ?? []), alert];
+    const btc = alerts.reduce((sum, a) => sum + (ctxNum(a.context ?? null, "btc_amount") ?? 0), 0);
+    const amount = btc > 0 ? ` (${Number(btc.toFixed(8))} BTC)` : "";
+    first.older = { alerts, label: `${alerts.length} more ${alerts.length === 1 ? words.one : words.many} to check${amount}` };
+  }
+  return shown;
 }
 
 // ── summarizeAlert ──────────────────────────────────────────────────────────
@@ -190,15 +229,27 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       };
     }
     case "AUTOBUY_SWEEP_FAILED": {
+      // Each has its own date: the day it was sent. Older notices only have their own.
+      const on = ` on ${fmtDay(ctxNum(ctx, "sent_at") ?? alert.created_at)}`;
+      if (ctx?.old_account === true) {
+        return {
+          title: "Check your old account for a withdrawal",
+          message:
+            `The key you connected since can't see the withdrawal of ${amtBtc}${on}, so Auto-Buy can't follow it and won't send it again. ` +
+            `Look in the ${ex} account your old key was for. If it's listed there, it's on its way or has arrived. ` +
+            `If not, the bitcoin is still in that account; send it to your node's address yourself.` + STAYS,
+          icon,
+        };
+      }
       const err = ctxStr(ctx, "error_code") ?? ctxStr(ctx, "error_message") ?? "unknown error";
       if (kraken && ctxStr(ctx, "error_code") === "withdraw_outcome_unknown") {
         // D-P6-3: the BTC may already be on its way, so never "withdraw it yourself" first.
         return {
           title: "Withdrawal outcome unknown",
           message:
-            `Kraken didn't confirm whether ${amtBtc} was sent to your node, and Auto-Buy won't send it again. ` +
+            `Kraken didn't confirm whether ${amtBtc} was sent to your node${on}, and Auto-Buy won't send it again. ` +
             `Check Withdrawals in Kraken. If it's listed, it's on its way. ` +
-            `If not, the BTC is still on Kraken; withdraw it yourself to your node's saved address.`,
+            `If not, the BTC is still on Kraken; withdraw it yourself to your node's saved address.` + STAYS,
           icon,
         };
       }
@@ -207,10 +258,10 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         return {
           title: "Withdrawal failed: your BTC is safe on Kraken",
           message:
-            `${btc != null ? amtBtc : "The BTC"} was bought but Kraken didn't send it to your node (${err}). ` +
+            `${btc != null ? amtBtc : "The BTC"} was bought but Kraken didn't send it to your node${on} (${err}). ` +
             `For example, Kraken may be holding the funds for review. ` +
             `To move it yourself, in Kraken go to Withdraw → Bitcoin, pick your node's saved address, and withdraw ${amtBtc}. ` +
-            `Auto-Buy won't retry this withdrawal.`,
+            `Auto-Buy won't retry this withdrawal.` + STAYS,
           icon,
         };
       }
@@ -220,17 +271,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         return {
           title: "Withdrawal outcome unknown",
           message:
-            `Coinbase didn't confirm whether ${amt} was sent to your node, and Auto-Buy won't send it again. ` +
+            `Coinbase didn't confirm whether ${amt} was sent to your node${on}, and Auto-Buy won't send it again. ` +
             `Check your Bitcoin transactions in Coinbase. If it's listed, it's on its way. ` +
-            `If not, the bitcoin is still at Coinbase; send it to your node's address yourself.`,
+            `If not, the bitcoin is still at Coinbase; send it to your node's address yourself.` + STAYS,
           icon,
         };
       }
       return {
-        title: "Sweep failed — BTC held on Coinbase",
+        title: "Withdrawal failed: your bitcoin is still at Coinbase",
         message:
-          `${amt} was bought but not swept to your node (${err}). Your value is ` +
-          `sitting on the exchange — investigate promptly.`,
+          `Coinbase didn't send ${amt} to your node${on} (${err}), and Auto-Buy won't try this withdrawal again. ` +
+          `In Coinbase, send it to your node's address yourself.` + STAYS,
         icon,
       };
     }
@@ -283,8 +334,16 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
     case "AUTOBUY_NOT_ENTITLED":
       // Capture review item 6: the page notice's own title and body.
       return {
-        title: MEMBERSHIP_INACTIVE_TITLE,
+        title: membershipTitle(ctxStr(ctx, "reason")),
         message: membershipInactiveBody(ctxStr(ctx, "reason")) ?? "This node's membership is inactive, so a scheduled buy was skipped.",
+        icon,
+      };
+    case "AUTOBUY_MEMBERSHIP_UNCONFIRMED":
+      return {
+        title: "Buy waiting: membership not confirmed",
+        message:
+          `A scheduled buy is due, but this node ${ctxStr(ctx, "reason") === "no_token" ? "hasn't received its membership yet" : "couldn't renew its membership"}. ` +
+          `The buy waits, and is made once that has worked.`,
         icon,
       };
     case "AUTOBUY_PRICE_UNAVAILABLE": {
@@ -333,7 +392,7 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
     case "AUTOBUY_BUY_NOT_KNOWN": {
       const usd = ctxNum(ctx, "ordered_usd");
       const sent = ctxNum(ctx, "sent_at");
-      const on = sent != null ? ` on ${new Date(sent * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "";
+      const on = sent != null ? ` on ${fmtDay(sent)}` : "";
       return {
         title: "Check your old account for a buy",
         message:
@@ -344,6 +403,40 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
         icon,
       };
     }
+    case "AUTOBUY_OLD_ACCOUNT_BTC": {
+      const first = ctxNum(ctx, "first_bought_at");
+      const last = ctxNum(ctx, "last_bought_at");
+      const when = first == null || last == null ? ""
+        : fmtDay(first) === fmtDay(last) ? ` on ${fmtDay(first)}`
+        : ` between ${fmtDay(first)} and ${fmtDay(last)}`;
+      return {
+        title: "Bitcoin left in your old account",
+        message:
+          `${btc != null ? amtBtc : "Bitcoin"} that Auto-Buy bought${when} is in the ${ex} account your old key was for. ` +
+          `The key you connected since opens another account, so Auto-Buy can't withdraw it. ` +
+          `Send it from the old account to your node's address yourself.` + STAYS,
+        icon,
+      };
+    }
+    case "AUTOBUY_NO_BTC_ACCOUNT":
+      return {
+        title: `No bitcoin account found at ${ex}`,
+        message:
+          `${ex} shows your key no bitcoin account other than a vault, so ${amtBtc} wasn't sent to your node. It is still at ${ex}. ` +
+          `Check in ${ex} that your key is for the portfolio that holds your bitcoin. ` +
+          `Auto-Buy tries again on each withdrawal day.`,
+        icon,
+      };
+    case "AUTOBUY_WALLET_CHANGED":
+      return {
+        title: "Auto-Buy stopped: your node has a new Lightning wallet",
+        message:
+          `Its withdrawal address belonged to the old wallet, so nothing more is sent there. ` +
+          `To start again, set up the new address on the DCA Strategy tab and turn Auto-Buy back on. ` +
+          `Also remove the old address at ${ex}. ` +
+          `Bitcoin sent to the old address earlier is in the old wallet; only that wallet's recovery words reach it.`,
+        icon,
+      };
     case "AUTOBUY_WITHDRAWALS_UNAVAILABLE":
       // The sweep found no BTC withdrawal method on the account (Ethan,
       // 2026-12-09: pause). Consent text: nothing was sent; the BTC stays put.

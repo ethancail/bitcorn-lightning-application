@@ -16,7 +16,7 @@ import React from "react";
 import type { AutoBuyStatus } from "../../api/client";
 
 const stub = vi.hoisted(() => ({
-  executeAutoBuyNow: vi.fn(async () => ({ ok: true as const })),
+  executeAutoBuyNow: vi.fn(async (_shown: number | null) => ({ ok: true as const })),
   getAutoBuyStatus: vi.fn(),
   getAutoBuyHistory: vi.fn(async () => ({ rows: [], total: 0, limit: 25, offset: 0 })),
   getAutoBuyCredentialsStatus: vi.fn(async () => null),
@@ -86,9 +86,9 @@ describe("Execute Now's confirm text", () => {
     expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
   });
 
-  it("accepted: the request is sent once (permitting control)", async () => {
+  it("accepted: the request is sent once, for the scheduled buy the page shows (permitting control)", async () => {
     await pressExecuteNow(true);
-    expect(stub.executeAutoBuyNow).toHaveBeenCalledTimes(1);
+    expect(stub.executeAutoBuyNow.mock.calls).toEqual([[status.config!.next_run_at]]);
   });
 });
 
@@ -121,5 +121,43 @@ describe("what Execute Now did", () => {
 
   it("a placed buy: its amount (permitting control)", async () => {
     expect(await outcome(withRuns({ ...OLD_BUY, id: 8 }, OLD_BUY))).toContain("Order placed for $100.00.");
+  });
+});
+
+// Catches: a second buy. The node bought, its answer never reached the page, and the
+// button worked again at once (bug hunt 3, finding 3).
+describe("the answer to Execute Now never arrives", () => {
+  const OLD_BUY = { id: 7, status: "buy_placed", intended_buy_usd: 100, error_code: null };
+  const read = (over: object, ...recent: object[]) => ({ ...status, config: { ...status.config, ...over }, recent }) as unknown as AutoBuyStatus;
+  const button = () => Array.from(document.body.querySelectorAll("button")).find((b) => /Execute Now|…/.test(b.textContent ?? ""))!;
+  const next = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    stub.executeAutoBuyNow.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("the button stays locked until the node can be read and has finished, and then the page says what was bought", async () => {
+    stub.getAutoBuyStatus
+      .mockResolvedValueOnce(read({}, OLD_BUY))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(read({ tick_in_flight: true, next_run_at: NOW }, OLD_BUY))
+      .mockResolvedValueOnce(read({ next_run_at: NOW + 7 * 86400 }, { ...OLD_BUY, id: 8 }, OLD_BUY));
+    await pressExecuteNow(true);
+    expect(button().disabled).toBe(true);
+    await next();
+    expect(button().disabled).toBe(true);
+    await next();
+    expect(button().disabled).toBe(false);
+    expect(host.textContent).toContain("Order placed for $100.00.");
+  });
+
+  it("the press never reached the node: says that nothing was bought", async () => {
+    stub.getAutoBuyStatus.mockResolvedValue(read({}, OLD_BUY));
+    await pressExecuteNow(true);
+    expect(button().disabled).toBe(false);
+    expect(host.textContent).toContain("Nothing was bought");
+    expect(host.textContent).not.toContain("tries again");
   });
 });
