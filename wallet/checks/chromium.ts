@@ -7,7 +7,7 @@ import { chromium, type CDPSession, type Page } from "playwright-core";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { MAINNET_ON, storeName, USDC, usdcAbi } from "../src/config.ts";
 import { PORTS, serveAll, WALLET_HOST } from "../local/serve.ts";
 
@@ -42,7 +42,7 @@ const watch = (p: Page) => {
   p.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) problems.push(m.text()); });
   p.on("pageerror", (e) => problems.push(String(e)));
 };
-async function key(cdp: CDPSession, transport: "internal" | "usb"): Promise<string> {
+async function key(cdp: CDPSession, transport: "internal" | "usb" | "hybrid"): Promise<string> {
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: { protocol: "ctap2", transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
@@ -72,12 +72,33 @@ async function reopen(page: Page, id: string, passkeys: any[]) {
   for (const credential of passkeys) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
   return { w, ...s };
 }
-async function createWithWords(w: Page): Promise<string> {
+/** `lazy`: as somebody who would rather copy than write. */
+async function createWithWords(w: Page, lazy?: () => Promise<void>): Promise<string> {
   await shot(w, "01-create");
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
   await shot(w, "03-words");
-  await w.click("#words-done");
+  if (lazy) {
+    await w.evaluate(() => navigator.clipboard.writeText("something else"));
+    await w.locator("#words").selectText();
+    await w.keyboard.press("Control+C");
+    await w.keyboard.press("Control+A");
+    await w.keyboard.press("Control+C");
+    await w.click("#words-done");
+    // The page may not read the clipboard, and what is pasted says what was on it.
+    await w.evaluate(() => { document.body.dataset.pasted = ""; addEventListener("paste", (e) => { document.body.dataset.pasted += `${e.clipboardData!.getData("text")}|`; }, true); });
+    await w.focus("#recovery-words");
+    await w.keyboard.press("Control+V");
+    await w.evaluate((x) => navigator.clipboard.writeText(x), words.join(" "));
+    await w.keyboard.press("Control+V");
+    const tried = await w.evaluate(() => document.body.dataset.pasted);
+    const pasted = await w.locator("#recovery-words").inputValue();
+    await shot(w, "04-no-pasting");
+    await w.locator("#recovery-words").pressSequentially(words.slice(0, 2).join(" "));
+    show("the 12 words can't be copied from the screen, nor pasted into their check; typed they go in", tried === `something else|${words.join(" ")}|` && pasted === "" && (await w.locator("#recovery-words").inputValue()) === words.slice(0, 2).join(" ") && await w.locator("#two-only").isVisible(), `${tried?.split("|")[0]}, ${pasted.length}`);
+    await w.evaluate(() => navigator.clipboard.writeText(""));
+    await lazy();
+  } else await w.click("#words-done");
   await w.fill("#recovery-words", words.join(" "));
   await shot(w, "04-check-words");
   await w.click("#check");
@@ -101,7 +122,8 @@ try {
   watch(w);
   const sim = await simulator(w);
   await title(w, "Create your BitCorn wallet");
-  const words = await createWithWords(w);
+  await context.grantPermissions(["clipboard-write"], { origin: WALLET });
+  const words = await createWithWords(w, () => context.clearPermissions());
   await title(w, "Last step: link your wallet");
   show("the window names the page that asked", (await w.locator("#asker").innerText()).endsWith(NODE));
   await shot(w, "07-link");
@@ -205,6 +227,7 @@ try {
     await shot(third.w, "17-back-in");
     await third.w.click("#ready");
     await title(third.w, "Your wallet is ready"); // linked already, so that is all
+    show("whoever got back in by typing the 12 words has checked them", (await third.w.evaluate(() => localStorage.getItem("bitcorn-wallet-words")))?.includes(`"${me}":"right"`) === true);
     seller = await holds(SELLER);
     await page.click("#pay");
     await third.w.click("#approve");
@@ -255,6 +278,66 @@ try {
       await title(alone, "Your 12 words are right");
       show("two wallets in one browser: the first one can be opened from the newer one's page; and its 12 words are right for it, and wrong for the other", newest !== me && first === me && named === me, `${newest}, then ${first}`);
       await alone.close();
+
+      // Linked, with money in it, and our Base node doesn't show it for a while.
+      const seenBy = async (bytes: Hex) => app.fork.client.request({ method: "anvil_setCode" as never, params: [me, bytes] as never });
+      const bytes = (await app.fork.client.getCode({ address: me }))!;
+      await page.evaluate((address) => localStorage.setItem("node", JSON.stringify({ address, linked: true })), me);
+      await open(page, NODE);
+      await seenBy("0x");
+      const hidden = await reopen(page, "#pay", kept);
+      if (await hidden.w.locator("#find").waitFor({ timeout: 3000 }).then(() => true, () => false)) await hidden.w.click("#find");
+      const calm = await problem(hidden.w, "can't see your wallet");
+      await shot(hidden.w, "23-not-shown");
+      await seenBy(bytes);
+      await hidden.w.locator("#retry, #find").first().click();
+      if (await hidden.w.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await hidden.w.click("#it-was-me");
+      await title(hidden.w, "Approve this payment");
+      show("the linked wallet isn't on the network for a while: nobody is told to make a new one, and Try again goes on once it is", !/new one|finished/.test(calm), calm);
+      await Promise.all([hidden.w.waitForEvent("close"), hidden.w.click("#cancel")]);
+
+      // A new phone or computer: this browser knows nothing, and the old phone, by its QR code, or a security key opens the wallet.
+      for (const transport of ["hybrid", "usb"] as const) {
+        const fresh = await browser.newContext({ viewport: { width: 420, height: 800 } });
+        const node = await fresh.newPage();
+        watch(node);
+        await open(node, NODE);
+        await node.evaluate((address) => localStorage.setItem("node", JSON.stringify({ address, linked: true })), me);
+        await open(node, NODE);
+        const [w] = await Promise.all([node.waitForEvent("popup"), node.click("#open")]);
+        watch(w);
+        const cdp = await fresh.newCDPSession(w);
+        await cdp.send("WebAuthn.enable");
+        const old = await key(cdp, transport);
+        await cdp.send("WebAuthn.addCredential", { authenticatorId: old, credential: kept[0] });
+        const at = (id: string, enabled: boolean) => cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: id, enabled });
+        await w.click("#find");
+        await title(w, "Opened with your other device or key");
+        await shot(w, `24-opened-by-${transport}`);
+        const heard = await node.locator("#log").innerText();
+        if (transport === "usb") {
+          await Promise.all([w.waitForEvent("close"), w.click("#close")]);
+          await logged(node, "CANCELLED");
+          show("a security key opened it: that is said as the way in it is, and the node isn't told that it opens on this device", heard === "" && !(await node.locator("#log").innerText()).includes("WALLET"), heard);
+        } else {
+          await w.click("#set-up-here");
+          await title(w, "Set up this device");
+          const own = await key(cdp, "internal");
+          await at(old, false);
+          await w.click("#make-passkey");
+          await w.click("#try-passkey");
+          await title(w, "Now approve it");
+          await at(own, false);
+          await at(old, true);
+          await w.click("#approve");
+          await title(w, "You're back in");
+          await w.click("#ready");
+          await title(w, "Your wallet is ready");
+          await logged(node, `WALLET ${me}`);
+          show("the old phone opened it for a new one: the node isn't told that it opens here, until this device is set up and has unlocked it", heard === "", heard);
+        }
+        await fresh.close();
+      }
     }
 
     // A page on a public address

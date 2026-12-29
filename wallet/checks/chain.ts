@@ -3,7 +3,7 @@
 //   node checks/chain.ts        (needs Foundry)
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { createPublicClient, createWalletClient, domainSeparator, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
+import { createPublicClient, createWalletClient, domainSeparator, encodeFunctionData, http, pad, parseAbi, parseEther, toHex, type Address } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { assertWhole, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
 import { CHAIN_ID, FACTORY, NETWORK, networkFor, USDC, usdcAbi } from "../src/config.ts";
@@ -160,6 +160,12 @@ try {
   latest = await withPasskey(address, only);
   const other = await code(openWithWords(client, generateMnemonic(english)));
   show("other words open nothing", other === "words_unknown", other);
+  const bytes = (await client.getCode({ address }))!;
+  const shows = (as: string) => client.request({ method: "anvil_setCode" as never, params: [address, as] as never });
+  await shows("0x");
+  const unseen = [await code(openWithWords(client, words, address)), await code(openWithWords(client, generateMnemonic(english), address)), await code(assertWhole(client, latest))].join();
+  await shows(bytes);
+  show("a linked wallet that the network doesn't show for a while: its own words are never called wrong, nor the wallet unfinished", unseen === "wallet_not_shown,words_unknown,wallet_not_shown", unseen);
 
   // Out with the 12 words and nothing of ours: the script a member would run when no page and no server of BitCorn's is there any more. It asks only the network.
   const wayOut = async (...typed: string[]) => {
@@ -173,12 +179,17 @@ try {
   const [inIt, atOut] = [await usdc(address), await usdc(SELLER)];
   const noEth = await wayOut(words, SELLER, "YES");
   const unmoved = (await usdc(address)) === inIt;
-  await client.request({ method: "anvil_setBalance" as never, params: [starter.address, toHex(200_000_000_000_000n)] as never });
+  // Exactly what it asked for has arrived, and the price has gone up by a tenth meanwhile.
+  await client.request({ method: "anvil_setBalance" as never, params: [starter.address, toHex(parseEther(/Send ([\d.]+) ETH/.exec(noEth)?.[1] ?? "0"))] as never });
+  await client.request({ method: "anvil_setNextBlockBaseFeePerGas" as never, params: [toHex(((await client.getBlock()).baseFeePerGas! * 11n) / 10n)] as never });
+  await client.request({ method: "evm_mine" as never });
+  const list = words.split(" ");
+  const slip = await wayOut(["bild", ...list.slice(1)].join(" "), SELLER, "YES");
   const [strange, unsure, home] = [await wayOut(generateMnemonic(english), SELLER, "YES"), await wayOut(words, SELLER, "yes"), await wayOut(words, address, "YES")];
   const still = (await usdc(address)) === inIt;
-  const out = await wayOut(words, SELLER, "YES");
-  show("without us: the script says what ETH is missing and where, stops on other words, on anything but YES and on the wallet's own address, and then moves all of it out",
-    unmoved && still && noEth.includes(starter.address) && [noEth, strange, unsure, home].every((x) => x.includes("Nothing was sent")) && out.includes("Done.") && inIt > 0n && (await usdc(address)) === 0n && (await usdc(SELLER)) - atOut === inIt
+  const out = await wayOut(list.map((x, i) => `${i + 1}. ${x},`).join(" "), SELLER, "YES"); // as they stand on the paper
+  show("without us: the script says what ETH is missing and where, stops on other words, on anything but YES and on the wallet's own address, names a word that isn't one, and with the ETH it asked for moves all of it out, though the price went up",
+    unmoved && still && noEth.includes(starter.address) && slip.includes("word 1, “bild”") && slip.includes("Nothing was sent") && [noEth, strange, unsure, home].every((x) => x.includes("Nothing was sent")) && out.includes("Done.") && inIt > 0n && (await usdc(address)) === 0n && (await usdc(SELLER)) - atOut === inIt
       && ![noEth, strange, unsure, home, out].some((x) => x.includes(words.split(" ").slice(0, 3).join(" "))), out.trim().split("\n").at(-1));
   await fork.giveUsdc(address, inIt);
 

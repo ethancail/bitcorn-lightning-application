@@ -176,6 +176,35 @@ try {
     show("a member with the setting on who pays with MetaMask: a reference of its own, not one made from the note, which stays on the node",
       kept.note === "corn" && kept.state === "noted" && said.includes(kept.trade_ref.slice(2)) && !said.includes(keccak256(stringToHex("corn")).slice(2)), kept.trade_ref);
   } finally { m.stop(); }
+  // A member linked a BitCorn wallet, and the setting is gone since. The page says not to use that address, so nothing else on it may lead money there.
+  const left = await serveMember(net, webs.is, { pubkey: MEMBER, page: 8776, api: 8777, wallet: null });
+  try {
+    const gone: Address = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65";
+    await left.api.order("rows", { sql: `INSERT INTO member_base_wallet (member_pubkey, wallet_address, registered_at, is_active, kind, chain_id) VALUES ('${MEMBER}', '${gone.toLowerCase()}', ${Date.now()}, 1, 'bitcorn', ${CHAIN_ID}) RETURNING 1` });
+    const c = await browser.newContext({ viewport: { width: 390, height: 780 } });
+    await c.addInitScript((base) => { (window as any).__API_BASE__ = base; localStorage.setItem("bitcorn_setup_done", "1"); }, left.apiBase);
+    await c.route("**/api/subscription/status", (r) => r.fulfill({ headers: { "access-control-allow-origin": left.page }, json: { applicable: false, reason: "no_channel" } }));
+    const look = async (name: string) => {
+      const p = await c.newPage();
+      await p.goto(`${left.page}/stablecoin`);
+      await p.locator("[data-wallet-elsewhere]").waitFor();
+      await p.waitForTimeout(1500); // whatever is offered is there by then
+      await p.screenshot({ path: path.join(ROOT, `.run/off-${name}.png`), fullPage: true });
+      const [said, buttons] = [(await p.locator(".stablecoin-page").innerText()).replaceAll(/\s+/g, " "), (await p.locator(".stablecoin-page button").allInnerTexts()).join(" | ")];
+      await p.close();
+      return { said, offers: /\b(Send|Add USDC|Get paid|Pay again)\b/.test(buttons) || /steps to/.test(said), buttons };
+    };
+    await net.fork.giveUsdc(gone, 20_000_000n);
+    await left.sync();
+    const full = await look("with-money");
+    await net.fork.giveUsdc(gone, 0n);
+    await left.sync();
+    const empty = await look("empty");
+    await left.api.order("rows", { sql: "UPDATE member_base_wallet SET is_active = 0 RETURNING 1" });
+    const none = await look("unlinked");
+    show("turned off since, with a BitCorn wallet linked: the balance and the list stay, and nothing offers its address or a next step, also once it is empty", full.said.includes("20.00") && !full.offers && !empty.offers && [full, empty].every((x) => /payments/i.test(x.said)), `${full.buttons} // ${empty.buttons} // ${empty.said.slice(0, 700)}`);
+    show("and unlinked: no steps either, and still a way to link another one", !none.offers && none.buttons.includes("Link MetaMask"), none.buttons);
+  } finally { left.stop(); }
 } catch (err) {
   show("ran to the end", false, String(err).split("\n").slice(0, 6).join(" "));
   for (const c of browser.contexts()) for (const p of c.pages()) console.log(`     ${p.url()} => ${(await p.locator("body").innerText().catch(() => "")).slice(0, 900).replaceAll("\n", " | ")}`);
