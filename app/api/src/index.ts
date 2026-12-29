@@ -2575,7 +2575,7 @@ async function dispatchRequest(
 
           // Capital guardrails (policy limits) — enforce before any LND call
           try {
-            await assertCanExpand(peerPubkey, capacitySats);
+            await assertCanExpand(peerPubkey, capacitySats, feeRate ?? null);
           } catch (err: any) {
             const isGuardrail = err instanceof CapitalGuardrailError;
             const statusCode = isGuardrail ? 429 : 500;

@@ -35,6 +35,31 @@ export const OPTION_TIME_MINUTES: Record<OptionKey, { min: number; max: number }
 /** P14 (b): estimated sizes, worded "about". */
 export const SIZE_VB = { open: 155, close: 192 } as const;
 
+/** One coin's size as an input, by address type. SIZE_VB.open has one p2tr coin. */
+const INPUT_VB: Record<string, number> = { p2tr: 58, p2wpkh: 68, np2wpkh: 91 };
+const LARGEST_INPUT_VB = 91;
+
+/**
+ * What opening a channel will cost in network fees at `ratePerVbyte`, over the
+ * coins LND will spend: confirmed ones, largest first (its default). null when
+ * they don't cover the channel and the fee.
+ */
+export function estimateOpenFeeSats(
+  coins: ReadonlyArray<{ tokens: number; confirmation_count: number; address_format: string }>,
+  capacitySats: number,
+  ratePerVbyte: number,
+): number | null {
+  let vbytes = SIZE_VB.open - INPUT_VB.p2tr;
+  let collected = 0;
+  const spendable = coins.filter((c) => c.confirmation_count >= 1).sort((a, b) => b.tokens - a.tokens);
+  for (const coin of spendable) {
+    vbytes += INPUT_VB[coin.address_format] ?? LARGEST_INPUT_VB;
+    collected += coin.tokens;
+    if (collected >= capacitySats + vbytes * ratePerVbyte) return vbytes * ratePerVbyte;
+  }
+  return null;
+}
+
 /** O7: LND's silent fallback figure. The check may only REMOVE a number. */
 const LND_FALLBACK_SIGNATURE = 25;
 

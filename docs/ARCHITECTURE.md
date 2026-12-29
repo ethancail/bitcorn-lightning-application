@@ -83,7 +83,7 @@ See `docs/DATABASE.md` for the full migration and table list.
 ## Capital Guardrails
 
 Before any channel open, `src/utils/capital-guardrails.ts` checks:
-- Minimum on-chain reserve
+- Minimum on-chain reserve, after the channel's amount and its network fee. The fee is estimated from the chosen rate and the coins LND will spend (`estimateOpenFeeSats`); an open whose fee can't be estimated is refused. A preview (`dry_run`) that names no rate leaves the fee out
 - Max deploy ratio
 - Max pending opens
 - Per-peer capacity cap

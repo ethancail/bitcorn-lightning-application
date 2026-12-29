@@ -493,7 +493,7 @@ mechanism, not introduced here.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, is_private? }`) |
+| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, fee_rate, is_private?, dry_run? }`). The capital limits come first (`docs/ARCHITECTURE.md` § Capital Guardrails): a breach is `429 { error }`, and the reserve counts the network fee at `fee_rate` |
 
 **Rotation (closing a channel that doesn't earn)**
 
