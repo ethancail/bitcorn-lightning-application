@@ -38,6 +38,7 @@ import {
   type Contact,
   type LanePurpose,
   type MemberRevenueRow,
+  type MemberStanding,
   type PublicAliasRefreshResult,
   type SubscriptionStateKey,
   findContact,
@@ -272,6 +273,13 @@ const STATE_SEVERITY: Record<SubscriptionStateKey, number> = {
   external_peer: 8,
   no_channel: 9,
 };
+
+/** The page's lists, in order. Only the first is counted. */
+const GROUPS: ReadonlyArray<{ standing: MemberStanding; title: string; note?: string }> = [
+  { standing: "member", title: "Members" },
+  { standing: "stopped", title: "Stopped paying", note: "Not counted as members. Their payments stay on record." },
+  { standing: "other", title: "Not members", note: "Nodes that never paid, and other connections such as ACINQ." },
+];
 
 type SortColumn =
   | "pubkey"
@@ -540,15 +548,23 @@ function AdminMembersBody({
       ) : sorted.length === 0 ? (
         <EmptyPanel message="No members match the active filters." />
       ) : (
-        <MembersTable
-          rows={sorted}
-          contacts={contacts}
-          revenue={revenue}
-          aliases={aliases}
-          privateNames={privateNames}
-          sort={sort}
-          setSort={setSort}
-        />
+        GROUPS.map(({ standing, title, note }) => {
+          const rows = sorted.filter((r) => r.standing === standing);
+          return rows.length === 0 ? null : (
+            <MembersTable
+              key={standing}
+              title={title}
+              note={note}
+              rows={rows}
+              contacts={contacts}
+              revenue={revenue}
+              aliases={aliases}
+              privateNames={privateNames}
+              sort={sort}
+              setSort={setSort}
+            />
+          );
+        })
       )}
     </>
   );
@@ -816,6 +832,8 @@ function FilterDropdown<T extends string>({
 }
 
 function MembersTable({
+  title,
+  note,
   rows,
   contacts,
   revenue,
@@ -824,6 +842,8 @@ function MembersTable({
   sort,
   setSort,
 }: {
+  title: string;
+  note?: string;
   rows: AdminMembersRow[];
   contacts: Contact[] | null;
   revenue: Map<string, MemberRevenueRow>;
@@ -841,6 +861,12 @@ function MembersTable({
   };
   return (
     <section className="sub-panel">
+      <div className="sub-panel-header">
+        <div className="sub-panel-title">
+          <h2>{title} ({rows.length})</h2>
+        </div>
+        {note && <span className="sub-muted">{note}</span>}
+      </div>
       <table className="admin-members-table">
         <thead>
           <tr>

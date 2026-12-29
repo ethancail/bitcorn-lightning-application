@@ -285,35 +285,35 @@ it("shows the amount of the newest onchain payment", () => {
   expect(rowFor(computeMembersListForTreasury().members, CHANNELLESS)!.last_payment_amount_sats).toBe(70_000);
 });
 
-// ─── Totals change meaning: roster-wide, not channel-wide ─────────
+// ─── Who counts as a member ───────────────────────────────────────
+//
+// Somebody is a member as long as they pay, with or without a channel (Ethan,
+// R-56 and 2026-12-28). Catches ACINQ, a member who stopped paying or a node
+// that never paid in the total, and a total that differs from the revenue panel's.
 
-describe("totals — roster-wide, which is a deliberate meaning change", () => {
-  it("total_members counts subscription-only rows alongside channel peers", () => {
-    seedChannel(CHANNELLED, "111:1:0");
+describe("the total counts members only", () => {
+  const ACINQ = "03864ef025fde8fb587d989186ce6a4a186895ee44a926bfc370e2c366597a3f8f";
+
+  it("those who pay count, channel or not; ACINQ and those who stopped or never paid don't", async () => {
+    const { computeSubscriptionRevenueForTreasury } = await import("./revenueHandler");
+    const STOPPED = ["worker_lapsed", "routing_lapsed", "close_due"].map((tier, i) => [`02${`d${i}`.repeat(32)}`, tier]);
     seedSubscription(CHANNELLESS, "current");
     seedChannel(BOTH, "222:1:0");
-    seedSubscription(BOTH, "prepay");
+    seedSubscription(BOTH, "current");
+    for (const [pubkey, tier] of STOPPED) seedSubscription(pubkey, tier);
+    seedPayment(STOPPED[0][0], 50_000);
+    seedSubscription(CHANNELLED, "prepay");
+    seedChannel(ACINQ, "333:1:0");
 
-    const result = computeMembersListForTreasury();
+    const { members, totals } = computeMembersListForTreasury();
+    const standing = (pubkey: string) => rowFor(members, pubkey)!.standing;
+    expect([CHANNELLESS, BOTH].map(standing)).toEqual(["member", "member"]);
+    expect(STOPPED.map(([pubkey]) => standing(pubkey))).toEqual(["stopped", "stopped", "stopped"]);
+    expect([CHANNELLED, ACINQ].map(standing)).toEqual(["other", "other"]);
+    expect(rowFor(members, STOPPED[0][0])!.last_payment_amount_sats).toBe(50_000); // the history stays
 
-    // 3 distinct pubkeys: one channel-only, one subscription-only, one both.
-    expect(result.totals.total_members).toBe(3);
-    expect(result.members).toHaveLength(3);
-    expect(new Set(result.members.map((m) => m.member_pubkey))).toEqual(
-      new Set([CHANNELLED, CHANNELLESS, BOTH]),
-    );
-  });
-
-  it("by_state counts the subscription-only row in its tier bucket", () => {
-    seedSubscription(CHANNELLESS, "close_due");
-    seedChannel(CHANNELLED, "111:1:0");
-
-    const result = computeMembersListForTreasury();
-
-    expect(result.totals.by_state.close_due).toBe(1);
-    expect(result.totals.by_state.unclassified).toBe(1); // the bare channel peer
-    // Full taxonomy still present and summing to the roster size.
-    const summed = Object.values(result.totals.by_state).reduce((a, b) => a + b, 0);
-    expect(summed).toBe(result.totals.total_members);
+    expect(totals.total_members).toBe(2);
+    expect(computeSubscriptionRevenueForTreasury(db, NOW).totals.member_count).toBe(2);
+    expect(Object.values(totals.by_state).reduce((a, b) => a + b, 0)).toBe(members.length);
   });
 });

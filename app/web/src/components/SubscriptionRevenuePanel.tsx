@@ -8,9 +8,9 @@
 // entitlement projection (ACTIVE paying members × policy price;
 // lapsed once-paid members drop out of the basis) next to what
 // actually confirmed inside the window — plus all-time earnings and
-// the paying/enrolled member count. "Paying" = has actually paid (≥1
-// confirmed on-chain payment; see revenueHandler.ts), NOT tier
-// 'current' — founding-member credited rows, which never paid on chain, don't count. Below it, the top earners by
+// how many of the members have paid. A member is whoever the Members page
+// counts; "paying" = of those, ≥1 confirmed on-chain payment (see
+// revenueHandler.ts), so a founding member credited time isn't. Below it, the top earners by
 // all-time revenue, named via the case-normalized contacts join in
 // subscriptionRevenueView.ts. "View all" lands on /admin/members,
 // which carries the full per-member breakdown.
@@ -137,10 +137,10 @@ function RevenueBody({
         <div className="stat-card" style={{ flex: "1 1 150px" }}>
           <div className="stat-label">Paying Members</div>
           <div className="stat-value" style={{ fontSize: "1.125rem" }}>
-            {totals.paying_member_count}
+            {totals.active_paid_member_count}
           </div>
           <div className="stat-sub">
-            of {totals.member_count} enrolled · ≥1 confirmed payment
+            of {totals.member_count} member{totals.member_count === 1 ? "" : "s"} · ≥1 confirmed payment
           </div>
         </div>
       </div>

@@ -20,13 +20,14 @@
 // onboarding window. Counting them inflated the count and the
 // entitlement projection.
 // The flip side — a lapsed member who paid once stays "paying" forever
-// — is right for the "N of M" card but ratcheted the entitlement
-// projection up as members churned. The entitlement basis is therefore
+// — ratcheted the entitlement projection up as members churned. The entitlement basis is therefore
 // the narrower ACTIVE-paid count: paying ∩ current_tier = 'current'
 // (the persisted tier from tierDispatch.ts; 'current' spans paid-up
 // and worker-grace, and its never-paid contaminant — founding-member
-// credited rows — is removed by the paying intersection). member_count is all
-// subscription rows (enrolled members), giving the widget's "N of M".
+// credited rows — is removed by the paying intersection). member_count is
+// everybody who is a member now, with a channel or without: tier 'current', the
+// rule the Members page counts by (memberStanding, adminMembersHandler.ts). The
+// two numbers must stay equal. The widget's "N of M" is active-paid of these.
 //
 // Like autoPayAlertStore.ts, functions take the DB connection as a
 // parameter (plus a clock) so tests can run against an in-memory
@@ -64,6 +65,7 @@ export interface SubscriptionRevenueResponse {
     /** Paying members whose current_tier is 'current' — the entitlement
      *  basis. Excludes lapsed once-paid members. */
     active_paid_member_count: number;
+    /** Everybody who is a member now: the Members page's total. */
     member_count: number;
   };
   /** Sorted by total_sats DESC. */
@@ -159,7 +161,7 @@ export function computeSubscriptionRevenueForTreasury(
   const counts = db
     .prepare(
       `SELECT
-         (SELECT COUNT(*) FROM subscription) AS member_count,
+         (SELECT COUNT(*) FROM subscription WHERE current_tier = 'current') AS member_count,
          (SELECT COUNT(DISTINCT member_pubkey)
             FROM subscription_payment
            WHERE kind = 'onchain' AND confirmed_at IS NOT NULL)
