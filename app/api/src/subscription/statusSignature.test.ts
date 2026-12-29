@@ -365,9 +365,9 @@ describe("the member's status proxy (spec §4 R3)", () => {
 
   it("a treasury non-2xx is forwarded as before, status and body", async () => {
     h.upstream.status = 401;
-    h.upstream.body = { error: "expired" };
+    h.upstream.body = { error: "bad_signature" };
     const r = await call({});
     expect(r.status).toBe(401);
-    expect(parseStatusBytes(r.bytes)).toEqual({ error: "expired" });
+    expect(parseStatusBytes(r.bytes)).toEqual({ error: "bad_signature" });
   });
 });

@@ -269,6 +269,8 @@ import {
 import {
   computeSubscriptionStatusForPubkey,
   mapJwtErrorToFastPath,
+  OWN_TOKEN_RAN_OUT_BODY,
+  saysTokenRanOut,
 } from "./subscription/statusHandler";
 import { computePaymentHistoryForPubkey } from "./subscription/paymentsHandler";
 import {
@@ -1080,6 +1082,7 @@ async function dispatchRequest(
       const ownPubkey = await ownNodePubkey();
       let expectedMember: string | null = ownPubkey;
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           expectedMember = (await verifyEntitlementToken(bearer)).sub.toLowerCase();
@@ -1146,6 +1149,11 @@ async function dispatchRequest(
           // A treasury non-2xx: its status and body, forwarded as before. The one
           // code this proxy uses too is marked as the treasury's own.
           const body = parseStatusBytes(fetched.bytes) ?? {};
+          if (usesOwnToken && saysTokenRanOut(fetched.httpStatus, body)) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(OWN_TOKEN_RAN_OUT_BODY));
+            return;
+          }
           res.writeHead(fetched.httpStatus, { "Content-Type": "application/json" });
           res.end(JSON.stringify(body.error === "treasury_unreachable" ? { ...body, answered: true } : body));
           return;
@@ -1271,6 +1279,7 @@ async function dispatchRequest(
         return;
       }
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           await verifyEntitlementToken(bearer);
@@ -1328,8 +1337,9 @@ async function dispatchRequest(
         return;
       }
       const treasuryBody = await treasuryRes.json().catch(() => ({}));
-      res.writeHead(treasuryRes.status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(treasuryBody));
+      const ranOut = usesOwnToken && saysTokenRanOut(treasuryRes.status, treasuryBody);
+      res.writeHead(ranOut ? 503 : treasuryRes.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(ranOut ? OWN_TOKEN_RAN_OUT_BODY : treasuryBody));
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });

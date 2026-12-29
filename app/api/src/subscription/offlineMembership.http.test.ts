@@ -2,7 +2,8 @@
 // What a member's node says about its own membership while BitCorn is away,
 // through the real status route, the real verifying fetch and a treasury on a
 // real socket.
-// catches: somebody who has paid, or may have, being shown where to pay again.
+// catches: somebody who has paid, or may have, being shown where to pay again; and
+// a node that was off for a day showing an error because its own token ran out.
 
 import fs from "fs";
 import http from "http";
@@ -219,5 +220,29 @@ describe("the kept answer", () => {
     answer = says({ applicable: false, reason: "no_channel" });
     await ask();
     expect(kept()).toEqual([]);
+  });
+});
+
+describe("BitCorn refuses the token", () => {
+  const refuses = (error: string) => sends(401, JSON.stringify({ error, detail: "JWT" }));
+  const paymentsCode = async (bearer?: string) =>
+    (await fetch(`${memberUrl}/api/subscription/payments`, { headers: bearer ? { Authorization: `Bearer ${bearer}` } : {} })).status;
+
+  it("this node's own has run out: it isn't connected yet, which is no error", async () => {
+    answer = refuses("expired");
+    const r = await ask();
+    expect(r.code).toBe(503);
+    expect(r.body.error).toBe("treasury_unreachable");
+    expect(r.body.answered).toBeUndefined(); // not "checking for payments"
+    expect(await paymentsCode()).toBe(503);
+  });
+
+  it("any other refusal, or of somebody else's token, is passed on", async () => {
+    answer = refuses("bad_signature");
+    expect((await ask()).code).toBe(401);
+    expect(await paymentsCode()).toBe(401);
+    answer = refuses("expired");
+    expect((await ask(h.OTHER)).code).toBe(401);
+    expect(await paymentsCode(h.OTHER)).toBe(401);
   });
 });
