@@ -2780,8 +2780,12 @@ async function dispatchRequest(
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
           const roiPpm = candidate?.roi_ppm ?? 0;
+          // The channel list says so in the body; for the record only, so it is
+          // not part of the confirmation and changes nothing about the close.
+          const why = parsed.started_from !== "channel_list" ? candidate?.reason ?? "manual rotation"
+            : "started from the channel list" + (candidate ? `; also a rotation candidate: ${candidate.reason}` : "");
           const reason =
-            (candidate?.reason ?? "manual rotation") +
+            why +
             (otherSidePays && !isDryRun ? "; operator confirmed the member agreed to the closing fee" : "");
 
           // Daily loss cap check (skip for dry runs)

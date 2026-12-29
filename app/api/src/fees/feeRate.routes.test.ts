@@ -437,6 +437,16 @@ describe("a close the other side pays for needs the operator's word that they ag
     expect(row).toMatchObject({ reason: expect.not.stringMatching(/agreed/) });
   });
 
+  it("the record tells a close from the channel list from a rotation, for the same channel", async () => {
+    const { db } = await import("../db");
+    const reason = () => (db.prepare("SELECT reason FROM treasury_rotation_executions ORDER BY id DESC LIMIT 1").get() as { reason: string }).reason;
+    await close();
+    const rotation = reason();
+    await close({ started_from: "channel_list" });
+    expect(reason()).toMatch(/channel list/);
+    expect(rotation).not.toMatch(/channel list/);
+  });
+
   it("the word is part of what is confirmed: a confirmation made without it doesn't fit a request with it", () => {
     const value = (body: Record<string, unknown>) => {
       const d = deriveConfirmation(routeFor(ROTATION), { url: ROTATION, body });
