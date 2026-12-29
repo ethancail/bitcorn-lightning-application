@@ -148,7 +148,7 @@ beforeEach(() => {
   ln.calls = [];
   ln.livePeers = [];
   roleState.node = { node_role: "treasury" };
-  db.exec("DELETE FROM contacts; DELETE FROM lnd_channels;");
+  db.exec("DELETE FROM contacts; DELETE FROM lnd_channels; DELETE FROM subscription_payment; DELETE FROM subscription;");
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -279,5 +279,23 @@ describe("POST /api/contacts/sync-peers — case-insensitive duplicate check (DW
     // Anti-vacuity: the peer with no contact IS inserted, so a sync that
     // inserts nothing cannot pass.
     expect(contactRows().map((r) => r.pubkey)).toEqual([TWIN.toUpperCase(), REAL].sort());
+  });
+});
+
+describe("POST /api/contacts/sync-peers — members without a connection", () => {
+  it("a member who has paid gets a contact; a sign-up that never paid isn't even looked up", async () => {
+    const [PAID, LAPSED, SIGNED_UP] = [pk("c1"), pk("c2"), pk("c3")];
+    const row = db.prepare(
+      `INSERT INTO subscription (member_pubkey, deposit_address, derivation_path, paid_through, created_at, current_tier)
+       VALUES (?, ?, 'p', 0, 0, ?)`,
+    );
+    row.run(PAID, "addr1", "current");
+    row.run(LAPSED, "addr2", "close_due");
+    row.run(SIGNED_UP, "addr3", "prepay");
+    for (const key of [PAID, LAPSED, SIGNED_UP]) ln.scripts.set(key, resolves(`Farm ${key.slice(2, 4)}`));
+
+    await syncPeers();
+    expect(contactRows().map((r) => r.name)).toEqual(["Farm c1", "Farm c2"]);
+    expect(ln.calls).not.toContain(SIGNED_UP);
   });
 });
