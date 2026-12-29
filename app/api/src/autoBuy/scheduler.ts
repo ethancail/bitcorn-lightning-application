@@ -2450,12 +2450,14 @@ export async function ensureWithdrawAddress(db: Database.Database): Promise<stri
  *   changed     it isn't: Auto-Buy stops, and the address goes with every approval of it
  *   unanswered  LND can't say yet whose it is: nothing is sent this tick
  *
- * An address from before migration 101 has no node saved with it. The node learns it, once:
- * LND signs with the address's key → its own, saved. LND can't → the address is looked up
- * in the wallet's whole list: there → saved; not there, or no address there at all → the
- * wallet was changed before the update. An LND that answers neither (before 0.16, an error,
- * a list too long for the deadline) leaves it as it was, with a line in the log, and the
- * next tick asks again: an existing node isn't stopped for that.
+ * The same node isn't proof: a wallet restored from its words keeps the node's identity, but
+ * finds only the addresses that were used (Polar gate, 2026-12-29). So the address itself is
+ * asked about at every tick: LND signs with its key → the wallet's own. LND can't → the
+ * address is looked up in the wallet's whole list: there → its own; not there, or no address
+ * there at all → the wallet is new, or was restored. An LND that answers neither (before
+ * 0.16, an error, a list too long for the deadline) leaves it as it was, with a line in the
+ * log, and the next tick asks again: a node isn't stopped for that. An address from before
+ * migration 101 has no node saved with it, and gets it here.
  *
  * "Not there" is proof only once LND is synced. A wallet lists every address it made, from
  * the same database that stored it before handing it out (LND 0.18.0 to 0.21.8 read:
@@ -2470,8 +2472,7 @@ async function checkWallet(db: Database.Database): Promise<"ours" | "changed" | 
   try { info = await getLndInfo(); } catch { /* unanswered */ }
   const pubkey = info?.public_key;
   if (!pubkey) return "unanswered";
-  if (cfg.withdraw_address_pubkey === pubkey) return "ours";
-  if (!cfg.withdraw_address_pubkey) {
+  if (!cfg.withdraw_address_pubkey || cfg.withdraw_address_pubkey === pubkey) {
     // LND signs with its own address at once, however many it has; the list is only read
     // when it couldn't.
     const own = (await ownsLndChainAddress(cfg.withdraw_address))

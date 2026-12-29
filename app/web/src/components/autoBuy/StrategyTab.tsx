@@ -770,7 +770,7 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   consecutive_failures:    { title: "Auto-paused after 3 failures", body: "Review the purchase history for error messages, then re-enable." },
   // Ruling C1 (P6 capture review): a switch of exchange pauses Auto-Buy.
   // The node has another Lightning wallet than the one the address came from.
-  wallet_changed:          { title: "Paused: new Lightning wallet", body: "The withdrawal address belonged to your node's old wallet. Set up the new address below, then turn Auto-Buy back on." },
+  wallet_changed:          { title: "Paused: withdrawal address not in your node's wallet", body: "Your node's wallet is new, or was restored from its recovery words, and doesn't have the withdrawal address any more. Set up the address now shown below, then turn Auto-Buy back on." },
   provider_changed:        { title: "Paused: exchange switched",   body: "Auto-Buy pauses when you switch exchanges. Check the new exchange's setup below, then turn Auto-Buy back on." },
 };
 
