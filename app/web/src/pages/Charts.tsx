@@ -11,8 +11,8 @@ import { powerLawSeries } from "../components/powerLawLines";
 
 type Period = "1Y" | "5Y" | "All" | "2042";
 type MAPeriod = "1M" | "1Y" | "5Y" | "10Y";
-type CBPeriod = "1M" | "1Y" | "5Y" | "10Y";
-type CMAPeriod = "1M" | "1Y" | "5Y" | "10Y";
+type CBPeriod = "1Y" | "5Y" | "10Y";
+type CMAPeriod = "1Y" | "5Y" | "10Y";
 
 type CoinbaseSpotResponse = {
   data: { amount: string };
@@ -22,8 +22,9 @@ type CoinbaseSpotResponse = {
 
 const PERIODS: Period[] = ["1Y", "5Y", "All", "2042"];
 const MA_PERIODS: MAPeriod[] = ["1M", "1Y", "5Y", "10Y"];
-const CB_PERIODS: CBPeriod[] = ["1M", "1Y", "5Y", "10Y"];
-const CMA_PERIODS: CMAPeriod[] = ["1M", "1Y", "5Y", "10Y"];
+// No "1M" for corn: the USDA publishes a month's price weeks after it ends.
+const CB_PERIODS: CBPeriod[] = ["1Y", "5Y", "10Y"];
+const CMA_PERIODS: CMAPeriod[] = ["1Y", "5Y", "10Y"];
 
 const COINBASE_SPOT = "https://api.coinbase.com/v2/prices/BTC-USD/spot";
 const COINBASE_HISTORIC = "https://api.coinbase.com/v2/prices/BTC-USD/historic?period=year";

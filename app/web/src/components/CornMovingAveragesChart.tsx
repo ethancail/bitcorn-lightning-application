@@ -18,7 +18,7 @@ import { interpolateCornPrices } from "./CornBitcoinChart";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
-type CMAPeriod = "1M" | "1Y" | "5Y" | "10Y";
+type CMAPeriod = "1Y" | "5Y" | "10Y";
 
 type ChartPoint = {
   date: string;
@@ -68,9 +68,6 @@ function getDateRange(period: CMAPeriod): { start: string; end: string } {
   const todayStr = today.toISOString().slice(0, 10);
   const start = new Date(today);
   switch (period) {
-    case "1M":
-      start.setDate(start.getDate() - 30);
-      break;
     case "1Y":
       start.setFullYear(start.getFullYear() - 1);
       break;
@@ -198,14 +195,7 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     const last = chartData[chartData.length - 1].ts;
     const ticks: number[] = [];
 
-    if (period === "1M") {
-      const d = new Date(first);
-      d.setDate(d.getDate() + (7 - d.getDay()) % 7);
-      while (d.getTime() <= last) {
-        ticks.push(d.getTime());
-        d.setDate(d.getDate() + 7);
-      }
-    } else if (period === "1Y") {
+    if (period === "1Y") {
       const d = new Date(first);
       d.setDate(1);
       d.setMonth(d.getMonth() + 1);
@@ -260,9 +250,6 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
           ticks={xTicks}
           tickFormatter={(ts: number) => {
             const d = new Date(ts);
-            if (period === "1M") {
-              return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-            }
             if (period === "1Y") {
               return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
             }
