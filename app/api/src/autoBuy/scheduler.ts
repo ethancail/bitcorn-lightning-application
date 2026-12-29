@@ -1921,7 +1921,12 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   // The exchange refused the address: what comes free waits until the member has confirmed it
   // (caps.addressConfirmed) or turned Auto-Buy on again (caps.turnOn), or it would be refused,
   // and given up, week by week.
-  if (cfg.withdrawals_wait) return;
+  // Only while it is off: an older version turns Auto-Buy on without knowing of the wait, which
+  // then ends here (kept, the member's next pause would stop the withdrawals without a word).
+  if (cfg.withdrawals_wait) {
+    if (cfg.enabled !== 1) return;
+    db.prepare(`UPDATE autobuy_config SET withdrawals_wait = 0 WHERE id = 1`).run();
+  }
 
   const nowDate = new Date();
   const todayDow = nowDate.getUTCDay(); // 0=Sunday

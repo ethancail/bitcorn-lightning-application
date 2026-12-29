@@ -578,6 +578,18 @@ describe("B · a failed withdrawal", () => {
     expect(cfg()).toMatchObject({ enabled: 0, paused_reason: null });
   });
 
+  it("B23e Auto-Buy is on and the wait is still set (an older version turned it on): withdrawals go on, also after a later pause", async () => {
+    seed({ withdrawals_wait: 1, next_run_at: nowSec() + 9 * WEEK });
+    const first = assigned(0.001);
+    await sched.runTick(db);
+    expect(run(first).status).toBe("withdraw_placed");
+    db.prepare("UPDATE autobuy_config SET enabled = 0, paused_reason = 'user_paused'").run();
+    const later = assigned(0.002);
+    at(nowSec() + WEEK);
+    await sched.runTick(db);
+    expect(run(later).status).toBe("withdraw_placed");
+  });
+
   it("B26 a 400 as the third failure in a row -> the pause still names the address, not the count", async () => {
     seed({ consecutive_failures: 2 });
     assigned(0.001);
