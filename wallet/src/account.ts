@@ -2,7 +2,7 @@
 // member's passkey is one key on it and their recovery (12 words, or a second passkey) is
 // another. No key is ever kept by this page or sent anywhere.
 import {
-  bytesToHex, concatHex, getAddress, hexToBytes, pad, size, slice, stringToBytes, toHex,
+  bytesToHex, concatHex, getAddress, hexToBytes, isAddressEqual, pad, size, slice, stringToBytes, toHex,
   type Address, type Hex, type LocalAccount, type PublicClient, type Transport,
 } from "viem";
 import { createWebAuthnCredential, getUserOperationHash, toCoinbaseSmartAccount, toWebAuthnAccount, type UserOperation, type WebAuthnAccount } from "viem/account-abstraction";
@@ -75,8 +75,11 @@ export function checked(passkey: WebAuthnAccount): WebAuthnAccount {
   };
 }
 
-/** Open the wallet a passkey belongs to, from the passkey alone. */
-export async function openWithPasskey(client: Client): Promise<Wallet> {
+/** A wallet that somebody has used or linked was on the network: then not seeing it says something about our Base node, and nothing about the wallet. */
+const notThere = (address: Address, known?: Address) => new Failure(known && isAddressEqual(address, known) ? "wallet_not_shown" : "wallet_unfinished");
+
+/** Open the wallet a passkey belongs to, from the passkey alone. `known`: the one it should be, which was on the network before. */
+export async function openWithPasskey(client: Client, known?: Address): Promise<Wallet> {
   // No id: the device offers every passkey it has for this site.
   const anyPasskey = checked(toWebAuthnAccount({ credential: { id: undefined as never, publicKey: "0x" } }));
   const signed = await signAnything(anyPasskey);
@@ -88,7 +91,7 @@ export async function openWithPasskey(client: Client): Promise<Wallet> {
   const owners = await readOwners(client, address);
   // Not on the network, or there with only the key it started from: its making was interrupted.
   const passkeys = owners?.filter((o) => size(o.owner) === 64);
-  if (!passkeys?.length) throw new Failure("wallet_unfinished");
+  if (!passkeys?.length) throw notThere(address, known);
   // A passkey doesn't say its public key when it signs, so see which key on the wallet the signature fits.
   const publicKey = await madeBy(signed, passkeys.map((o) => o.owner));
   const mine = passkeys.find((o) => o.owner === publicKey);
@@ -108,11 +111,14 @@ export function keyFromWords(typed: string): LocalAccount {
   return mnemonicToAccount(words.join(" "));
 }
 
-/** The wallet the words open. The words alone are enough: they give its address too. */
-export async function openWithWords(client: Client, typed: string): Promise<Wallet> {
+/** The wallet the words open. The words alone are enough: they give its address too. `known`: as for a passkey. */
+export async function openWithWords(client: Client, typed: string, known?: Address): Promise<Wallet> {
   const signer = keyFromWords(typed);
   const address = walletAddress(signer.address);
-  const mine = (await readOwners(client, address))?.find((o) => o.owner.toLowerCase() === pad(signer.address).toLowerCase());
+  const owners = await readOwners(client, address);
+  // The right words. Whoever is told that they open nothing looks for another paper.
+  if (!owners && known && isAddressEqual(address, known)) throw notThere(address, known);
+  const mine = owners?.find((o) => o.owner.toLowerCase() === pad(signer.address).toLowerCase());
   if (!mine) throw new Failure("words_unknown");
   return { address, signer, ownerIndex: Number(mine.index), way: "words" };
 }
@@ -150,10 +156,10 @@ export const toRemove = (owners: KeyOnWallet[], by: Wallet): KeyOnWallet[] =>
 export const keyChanges = (before: Hex[], now: Hex[]) =>
   ({ on: now.filter((k) => !before.includes(k)).length, off: before.filter((k) => !now.includes(k)).length });
 
-/** Every key on the wallet, this one among them. That is all it takes for a member to send their own money out. */
+/** Every key on the wallet, this one among them. That is all it takes for a member to send their own money out. Whoever has a `Wallet` has seen it on the network before. */
 export async function readKeys(client: Client, wallet: Wallet): Promise<KeyOnWallet[]> {
   const owners = await readOwners(client, wallet.address);
-  if (!owners) throw new Failure("wallet_unfinished");
+  if (!owners) throw notThere(wallet.address, wallet.address);
   const mine = wallet.signer.type === "webAuthn" ? wallet.signer.publicKey : pad(wallet.signer.address);
   if (!owners.some((o) => Number(o.index) === wallet.ownerIndex && o.owner.toLowerCase() === mine.toLowerCase())) throw new Failure("passkey_unknown");
   return owners;

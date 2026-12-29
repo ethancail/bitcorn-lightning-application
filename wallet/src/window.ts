@@ -187,8 +187,14 @@ async function withWallet(asker: Asker, wanted: Address | undefined, then: Then,
     await openedAgain(asker, known, () => (unlock ? choose() : wanted || !asker.page ? then(known) : offerKnown(asker, known, then)), then);
   } catch (err) {
     const { code } = asFailure(err);
-    // The network doesn't show it: never finished, or our node is behind. Any other wallet will do here, so the member goes on, and this one stays remembered.
-    if (code === "wallet_unfinished" && !wanted) return chooser(asker, wanted, then, { notShown: known.address });
+    // The network doesn't show it: our node is behind, or all of it was undone. Where any other wallet will do, the member goes on, and this one stays remembered.
+    if (code === "wallet_not_shown" && !wanted) return chooser(asker, wanted, then, { notShown: known.address });
+    // The one linked to the node: there is nothing to do but to wait, and nothing to make anew.
+    if (code === "wallet_not_shown") {
+      report(asFailure(err));
+      return show(T.homeTitle, problem(code), button("retry", T.again, () => withWallet(asker, wanted, then, unlock)),
+        button("leave", leaveLabel(asker), () => leave(asker, { type: "failed", code }), { look: "plain" }));
+    }
     if (code !== "passkey_unknown") throw err;
     // Its passkey was turned off since, from another device. This browser forgets it, says so, and the member picks again.
     localStorage.removeItem(STORE);
@@ -208,13 +214,13 @@ function tellChanges(asker: Asker, at: Address, owners: KeyOnWallet[], next: () 
   // Both in the same look, so that habit picks neither.
   show(T.changedTitle(on), p(T.changed(on, off)), p(T.changedText),
     button("it-was-me", T.changedMe, () => { see(at, owners); return next(); }, { look: "plain", slow: true }),
-    button("not-me", T.changedNotMe, () => recover(asker, () => tellChanges(asker, at, owners, next, then), only(at), then), { look: "plain" }),
+    button("not-me", T.changedNotMe, () => recover(asker, () => tellChanges(asker, at, owners, next, then), at, then), { look: "plain" }),
     asker.page !== null && cancel(asker));
 }
 
 /** For a device that hasn't the passkey this browser remembers, but has another one that opens the same wallet. */
 const another = (at: Address, then: Then) => button("other-passkey", T.otherPasskey, async () => {
-  const w = only(at)(await openWithPasskey(client));
+  const w = only(at)(await openWithPasskey(client, at));
   remember(w);
   await then(w);
 }, { look: "plain" });
@@ -227,21 +233,20 @@ function offerKnown(asker: Asker, known: Wallet, then: Then): void {
 
 /** Under an unlock that failed: the other ways to this same wallet. This device may have lost what opens it, and then no trying again helps. */
 const otherWays = (asker: Asker, wallet: Wallet, goBack: () => void, then: Then) => [p(T.cantUnlock(wallet.way)), another(wallet.address, then),
-  button("recover", T.lostPhone, () => recover(asker, goBack, only(wallet.address), then), { look: "plain" })];
+  button("recover", T.lostPhone, () => recover(asker, goBack, wallet.address, then), { look: "plain" })];
 
 /** `notShown`: the wallet this browser remembers, when the network doesn't show it. `back`: to the wallet that is open, on the wallet's own page. */
 function chooser(asker: Asker, wanted: Address | undefined, then: Then, more: { notShown?: Address; back?: () => void } = {}): void {
-  const right = only(wanted);
   const arrive: Then = async (w) => { remember(w); await then(w); };
   const open = (label: string, look: "main" | "quiet") => button("find", label, async () => {
-    const w = right(await openWithPasskey(client).catch((err) => {
+    const w = only(wanted)(await openWithPasskey(client, wanted).catch((err) => {
       // The browser doesn't say which: cancelled, or nothing saved here to open it with. Only this button is for someone who may be on a new device.
       const f = asFailure(err);
       throw f.code === "passkey_cancelled" ? new Failure("passkey_not_opened", { cause: err }) : f;
     }));
     await openedAgain(asker, w, () => arrive(w), arrive);
   }, { look });
-  const lost = button("recover", T.lostPhone, () => recover(asker, () => chooser(asker, wanted, then, more), right, arrive), { look: asker.page && !wanted ? "quiet" : "plain" });
+  const lost = button("recover", T.lostPhone, () => recover(asker, () => chooser(asker, wanted, then, more), wanted, arrive), { look: asker.page && !wanted ? "quiet" : "plain" });
   const missing = more.notShown ? [mark(false, T.notShown), address(more.notShown), button("retry", T.again, () => withWallet(asker, wanted, then), { look: "plain" })] : [];
   // Only a node can ask for a new wallet, and only when it has none linked.
   if (asker.page && !wanted) {
@@ -385,20 +390,21 @@ async function send(op: WireOperation, sent: Sent): Promise<void> {
 }
 
 // ── Getting back in ────────────────────────────────────────────────────────
-/** `right` refuses a wallet other than the one asked for, before anything on it is changed. */
-function recover(asker: Asker, goBack: () => void, right: (w: Wallet) => Wallet, then: Then): void {
+/** `wanted`: the wallet asked for. Any other is refused before anything on it is changed. */
+function recover(asker: Asker, goBack: () => void, wanted: Address | undefined, then: Then): void {
+  const right = only(wanted);
   const back = button("recover-back", T.cancel, goBack, { look: "quiet" });
   show(T.recoverTitle, p(T.recover),
     button("recover-words", T.recoverWords, () => {
       const { field, row } = wordsField(T.type);
       show(T.typeTitle, asker.page !== null && p(T.typeNode(location.host)), row,
         button("words-open", T.next, async () => {
-          const opened = right(await openWithWords(client, field.value));
+          const opened = right(await openWithWords(client, field.value, wanted));
           field.value = "";
           await replacePasskey(asker, opened, then);
         }), back);
     }),
-    button("recover-device", T.recoverDevice, async () => replacePasskey(asker, right(await openWithPasskey(client)), then), { look: "plain" }), back);
+    button("recover-device", T.recoverDevice, async () => replacePasskey(asker, right(await openWithPasskey(client, wanted)), then), { look: "plain" }), back);
 }
 
 /**
@@ -818,21 +824,22 @@ async function balance(wallet: Wallet): Promise<void> {
   busy(T.homeTitle);
   try {
     const [has, owners] = await Promise.all([readBalance(client, wallet.address), readOwners(client, wallet.address)]);
+    if (!owners) throw new Failure("wallet_not_shown"); // it was there a moment ago. Never "no way back in", or "0 passkeys"
     const last = lastSent(localStorage, wallet.address);
     // Of this wallet alone: the list has every wallet's of this browser.
     const open = unsettled(localStorage).filter((r) => isAddressEqual(r.sender, wallet.address));
     const copied = el("p", { class: "hint", role: "status" });
     // Only while they still open it: then there is something to check.
-    const words = wallet.way === "words" && countKeys(owners ?? [], wallet.address).starter;
+    const words = wallet.way === "words" && countKeys(owners, wallet.address).starter;
     show(T.homeTitle, ...open.flatMap((r) => [mark(false, (r.auth ? T.earlierIn : T.earlier).unsure(dollars(BigInt(r.amount)))), address(getAddress(r.recipient))]),
       open.length > 0 && button("check-again", T.checkAgain, onItsOwn, { look: "plain" }), amounts([T.balance, dollars(has)]), exactly(has), hint(T.held), labelled(T.address, address(wallet.address)),
       button("copy", T.copy, async () => { await navigator.clipboard.writeText(wallet.address); copied.textContent = T.copied; }, { look: "plain" }), copied, hint(T.onlyUsdc),
       last !== undefined && labelled(T.lastSent, T.lastSentText(dollars(BigInt(last.amount)), getAddress(last.recipient))),
-      keysOf(owners ?? [], wallet), hint(`${T.passkeyIs} ${T.keysHint}`), !isWhole(owners ?? [], wallet.address, wallet.way) && p(T.noWayBack),
+      keysOf(owners, wallet), hint(`${T.passkeyIs} ${T.keysHint}`), !isWhole(owners, wallet.address, wallet.way) && p(T.noWayBack),
       words && wordsAsked()[wallet.address] !== "right" && mark(false, T.notChecked),
       button("send-out", T.sendOut, () => sendForm(wallet, has)),
       words && button("check-words", T.checkMine, () => checkMine(wallet, has), { look: "plain" }),
-      button("recover", T.lostPhone, () => recover(nobody, home, (w) => w, balance), { look: "quiet" }),
+      button("recover", T.lostPhone, () => recover(nobody, home, undefined, balance), { look: "quiet" }),
       button("other", T.openOther, () => chooser(nobody, undefined, balance, { back: home }), { look: "quiet" }));
   } catch (err) {
     show(T.homeTitle, problem(asFailure(err).code), button("retry", T.again, () => balance(wallet)));

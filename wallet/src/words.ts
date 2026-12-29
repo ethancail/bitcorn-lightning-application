@@ -264,6 +264,8 @@ export const FAILURES: Record<FailureCode, Said> = {
   passkey_wrong_type: aside("This wallet can't be set up on this device.", "Use your phone or a security key instead."),
   passkey_unknown: no("What you used doesn't open this wallet.", `${PICK_ANOTHER} If not, use another device you set up, or your 12 words.`),
   wallet_unfinished: no("The network doesn't show a finished wallet for this device.", `${PICK_ANOTHER} If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one.`),
+  /** One that is linked, or was used here before. Why it isn't shown nobody can say, and never that it was never finished. */
+  wallet_not_shown: no("We can't see your wallet on the network right now, and that changes nothing in it.", later),
   wrong_wallet: no("That opens a different wallet from the one linked to your node.", "Try your other device or your other words."),
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),
