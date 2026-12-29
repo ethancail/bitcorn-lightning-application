@@ -83,7 +83,8 @@ function RateLines() {
 const PendingContext = createContext<PendingView | null>(null);
 
 /** "Payment sent, waiting for confirmation": only when it applies, directly
- *  above the button. The button stays — the pay modal's repeat step already
+ *  above the button. The button stays, quiet and in other words: it is also the
+ *  way to send again when a payment got stuck, and the pay modal's repeat step
  *  guards a second send. */
 function PendingNotice() {
   const view = useContext(PendingContext);
@@ -491,6 +492,7 @@ function ApplicablePanel({
   // G3 (ruled 2026-11-11): while payments are blocked, nothing asks for a
   // payment the node won't make; the button is disabled.
   const blocked = payBlocked(status);
+  const waiting = useContext(PendingContext) != null;
   const stay = connectionStaysOpen(status);
   const price = inline(status.price_sats);
   const period = status.period_days;
@@ -552,16 +554,19 @@ function ApplicablePanel({
       <div className="membership-action">
         {/* Ruled 2026-11-20 ("recs", 1): the dark primary button (Withdraw's
             "Review withdrawal") wherever renewing is due; paid up keeps the
-            outline, since renewing early is optional. */}
+            outline, since renewing early is optional, and so does a payment
+            on its way: nothing more is due. */}
         <button
-          className={`${shape === "paidUp" ? "sub-btn" : "btn btn-primary"} membership-button`}
+          className={`${shape === "paidUp" || waiting ? "sub-btn" : "btn btn-primary"} membership-button`}
           onClick={handlers.onRenew}
           disabled={blocked}
         >
-          {shape === "prepay" ? COPY.payButton : COPY.renewButton}
+          {waiting ? COPY.repeatButton : shape === "prepay" ? COPY.payButton : COPY.renewButton}
         </button>
         {!blocked && (
-          <p className="membership-button-line"><Sentence text={COPY.uses(price)} amounts={[price]} /></p>
+          <p className="membership-button-line">
+            {waiting ? COPY.repeatLine : <Sentence text={COPY.uses(price)} amounts={[price]} />}
+          </p>
         )}
       </div>
 
