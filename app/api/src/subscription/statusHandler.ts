@@ -26,8 +26,8 @@
 // an out-of-band token re-issuance (spec §6.5).
 
 import { db } from "../db";
-import { getSubscriptionPolicy } from "./policy";
-import { classifyLanePurpose } from "./lanePurpose";
+import { getSubscriptionPolicy, type SubscriptionPolicy } from "./policy";
+import { classifyLanePurpose, type LanePurpose } from "./lanePurpose";
 import { JwtVerificationError } from "./jwtVerify";
 import { openChannelVerdict } from "../lightning/channelAcceptor";
 import { CLOSE_ENFORCEMENT, type CloseEnforcement } from "./tier3Scheduler";
@@ -94,7 +94,7 @@ export type SubscriptionStatusResponse =
 
 // ─── Treasury-side computation (Cases A-E) ────────────────────────
 
-interface SubscriptionRow {
+export interface SubscriptionRow {
   member_pubkey: string;
   deposit_address: string;
   paid_through: number;
@@ -104,7 +104,7 @@ interface SubscriptionRow {
   current_tier: string;
 }
 
-interface ChannelRow {
+export interface ChannelRow {
   channel_id: string;
   first_seen_at: number | null;
   updated_at: number;
@@ -121,27 +121,55 @@ export function computeSubscriptionStatusForPubkey(
 ): SubscriptionStatusResponse {
   const pubkey = memberPubkey.toLowerCase();
   return {
-    ...computeStatusCase(pubkey),
+    ...computeStatusCase(pubkey, ONE_MEMBER),
     open_channel_allowed: openChannelVerdict(pubkey),
   };
 }
 
-function computeStatusCase(
+/** What Cases A-E are decided from. One member's status reads each when it needs
+ *  it; the Members page has read them all for everybody (adminMembersHandler.ts). */
+export interface StatusReads {
+  subscription(pubkey: string): SubscriptionRow | undefined;
+  policy(): SubscriptionPolicy;
+  /** The member's oldest channel. */
+  channel(pubkey: string): ChannelRow | undefined;
+  lane(pubkey: string): LanePurpose;
+}
+
+const ONE_MEMBER: StatusReads = {
+  subscription: (pubkey) =>
+    db
+      .prepare(
+        `SELECT member_pubkey, deposit_address, paid_through, created_at,
+                last_payment_txid, last_payment_at, current_tier
+         FROM subscription WHERE member_pubkey = ?`,
+      )
+      .get(pubkey) as SubscriptionRow | undefined,
+  policy: getSubscriptionPolicy,
+  channel: (pubkey) =>
+    db
+      .prepare(
+        `SELECT channel_id, first_seen_at, updated_at
+         FROM lnd_channels WHERE peer_pubkey = ?
+         ORDER BY first_seen_at ASC NULLS LAST
+         LIMIT 1`,
+      )
+      .get(pubkey) as ChannelRow | undefined,
+  lane: classifyLanePurpose,
+};
+
+/** Cases A-E for a lowercase pubkey. */
+export function computeStatusCase(
   pubkey: string,
+  reads: StatusReads,
 ):
   | Omit<SubscriptionStatusApplicable, "open_channel_allowed">
   | Omit<SubscriptionStatusNotApplicable, "open_channel_allowed"> {
 
   // Case A — subscription row exists.
-  const row = db
-    .prepare(
-      `SELECT member_pubkey, deposit_address, paid_through, created_at,
-              last_payment_txid, last_payment_at, current_tier
-       FROM subscription WHERE member_pubkey = ?`,
-    )
-    .get(pubkey) as SubscriptionRow | undefined;
+  const row = reads.subscription(pubkey);
   if (row) {
-    const policy = getSubscriptionPolicy();
+    const policy = reads.policy();
     return {
       applicable: true,
       member_pubkey: row.member_pubkey,
@@ -163,14 +191,7 @@ function computeStatusCase(
   }
 
   // No row — discriminate Cases B/C/D/E by channel + lane state.
-  const channel = db
-    .prepare(
-      `SELECT channel_id, first_seen_at, updated_at
-       FROM lnd_channels WHERE peer_pubkey = ?
-       ORDER BY first_seen_at ASC NULLS LAST
-       LIMIT 1`,
-    )
-    .get(pubkey) as ChannelRow | undefined;
+  const channel = reads.channel(pubkey);
 
   // Case E — no channel at all.
   if (!channel) {
@@ -178,7 +199,7 @@ function computeStatusCase(
   }
 
   // Case B — channel exists but lane purpose excludes this peer.
-  const lane = classifyLanePurpose(pubkey);
+  const lane = reads.lane(pubkey);
   if (lane === "external_peer") {
     return { applicable: false, reason: "external_peer" };
   }

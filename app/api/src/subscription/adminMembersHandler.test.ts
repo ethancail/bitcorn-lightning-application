@@ -17,7 +17,7 @@
 // real migration chain, then pull the modules in via dynamic import
 // once env is set.
 
-import { afterAll, describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -248,6 +248,41 @@ describe("case normalization — the roster agrees with the subscription-scope p
     // a member entered in mixed case is classified, and so in scope.
     expect(row!.lane_purpose).toBe("merchant_lane");
   });
+});
+
+// ─── One read for everybody ───────────────────────────────────────
+//
+// The API answers nobody while the list is made, so its cost must not grow by a
+// query per member. Also catches a list that shows an older payment's amount.
+
+it("reads the database as often for forty members as for one", () => {
+  const prepare = vi.spyOn(db, "prepare");
+  const queriesFor = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      const pubkey = "02" + (n * 100 + i).toString(16).padEnd(64, "0");
+      seedSubscription(pubkey);
+      seedChannel(`03${pubkey.slice(2)}`, `${n}:${i}:0`);
+    }
+    prepare.mockClear();
+    const members = computeMembersListForTreasury().members.length;
+    return { members, queries: prepare.mock.calls.length };
+  };
+  try {
+    const one = queriesFor(1);
+    const many = queriesFor(40);
+    expect([one.members, many.members]).toEqual([2, 82]);
+    expect(many.queries).toBe(one.queries);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it("shows the amount of the newest onchain payment", () => {
+  seedSubscription(CHANNELLESS);
+  seedPayment(CHANNELLESS, 70_000);
+  db.prepare("UPDATE subscription_payment SET received_at = received_at + 1000").run();
+  seedPayment(CHANNELLESS, 50_000);
+  expect(rowFor(computeMembersListForTreasury().members, CHANNELLESS)!.last_payment_amount_sats).toBe(70_000);
 });
 
 // ─── Totals change meaning: roster-wide, not channel-wide ─────────

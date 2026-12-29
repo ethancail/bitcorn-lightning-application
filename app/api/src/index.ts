@@ -191,6 +191,7 @@ import {
 import { verifyChallengeSignature, ChallengeAuthError, type ChallengeVerificationResult } from "./subscription/challengeAuth";
 import { processMemberName, listPrivateNames, getTreasuryNameStatus } from "./subscription/memberName";
 import { issueTokenForPubkey } from "./subscription/tokenIssuance";
+import { SIGN_UPS_FULL, SignUpsFullError } from "./subscription/signUpLimit";
 import { getTreasuryPublicKeyForCloudflare } from "./subscription/treasuryKeypair";
 import {
   startTokenRefreshScheduler,
@@ -875,21 +876,30 @@ async function dispatchRequest(
           }
           throw err;
         }
+        // First the token: a newcomer refused by the sign-up limit leaves nothing
+        // behind, no name either.
+        const cfIp = req.headers["cf-connecting-ip"];
+        const result = await issueTokenForPubkey(verified.verified_pubkey, typeof cfIp === "string" ? cfIp : null);
         // The member's Bitcorn-level name, under its own signature (D8; spec
         // 2026-09-25-member-name-signed-transport §5). Never throws, and the
-        // mint below reads only the verified pubkey — so a bad, blocked or
+        // mint above read only the verified pubkey — so a bad, blocked or
         // rejected name can never cost the member their token. `undefined`
         // (an internal error) omits name_status from the 200.
         const nameStatus = await processMemberName(
           { challenge: parsed.challenge, name: parsed.name, name_signature: parsed.name_signature },
           verified,
         );
-        const result = await issueTokenForPubkey(verified.verified_pubkey);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(
           nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
         ));
       } catch (err: any) {
+        if (err instanceof SignUpsFullError) {
+          console.warn("[subscription] a new node was told to wait: this hour's sign-ups are used up");
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: SIGN_UPS_FULL, detail: err.message }));
+          return;
+        }
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "token_issuance_failed" }));

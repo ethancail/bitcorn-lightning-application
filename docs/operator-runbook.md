@@ -439,6 +439,17 @@ Why: a web page on any site could otherwise make your browser send a `text/plain
 
 ---
 
+## A new member can't get in
+
+The treasury lets in a limited number of nodes an hour that it has never seen
+(`app/api/src/subscription/signUpLimit.ts`). Somebody who comes when the places are used up
+reads on their Membership panel that BitCorn is taking on a lot of new members, and their node
+asks again every 10 minutes. The treasury's log says
+`a new node was told to wait: this hour's sign-ups are used up`.
+
+To let one person in at once, however many others are asking: add their Node ID to **Contacts**
+on the treasury. Their node gets in the next time it asks.
+
 ## Counting a payment by hand
 
 **Applies from:** the first release with migration 096. **Where:** the treasury's Umbrel, in an SSH shell.
