@@ -102,6 +102,13 @@ const TREASURY_USES_SWAP_OPERATIONS = {
   detail: "The treasury's Loop Out runs from Swap Operations and pays only the treasury's own wallet.",
 };
 
+/** The treasury doesn't Loop In (v1.7.1), and the member's daily limit counts
+ *  none of its swaps, so Top Up is closed on it. */
+const TREASURY_DOES_NOT_TOP_UP = {
+  error: "treasury_does_not_top_up",
+  detail: "Top Up is for members' nodes. The treasury gets room to receive with Loop Out, from Swap Operations.",
+};
+
 // ─── Member endpoints ────────────────────────────────────────────────────
 
 export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): Promise<void> {
@@ -235,7 +242,8 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
 export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_DOES_NOT_TOP_UP);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const amountSat = Number(body.amount_sat);
@@ -261,7 +269,7 @@ export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): P
   try {
     created = await createLoopInQuote({
       nodePubkey: node.pubkey,
-      role: node.node_role === "treasury" ? "treasury" : "member",
+      role: "member",
       amountSat,
     });
   } catch (e) {
@@ -294,7 +302,8 @@ export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): P
 export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_DOES_NOT_TOP_UP);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const swapRequestId = body.swap_request_id as string;

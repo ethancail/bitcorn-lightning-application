@@ -728,7 +728,7 @@ end to end, farmers get a normal update prompt, and the fleet converges on one
 known build. Slower, but it is the only route with every past release behind it —
 `docs/release-history.md` has the run tally and the version → commit mapping.
 
-### The untested downgrade, if you cannot wait
+### The untested downgrade, if you cannot wait (to v1.18.9 or later only)
 
 Sketch only. Read every line before running any of it.
 
@@ -749,12 +749,11 @@ sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node
 `grep -c 'image: ghcr.io' docker-compose.yml` before assuming the three above are
 all of them.
 
-⚠ **The `loopd` line only swaps cleanly back to v1.18.9 or later.** Earlier
-releases ran Lightning Terminal in that service slot — same service *name*, a
-completely different command list and a required `LIT_PASSWORD` — so a target
-below v1.18.9 is **not** an image-tag swap at all; it is a whole-service-block
-restore. The identical service name makes two incompatible configurations look
-interchangeable. Do not `sed` your way across that boundary.
+⚠ **Below v1.18.9 there is no way back, only a new release.** Never run the lines
+above with a target below v1.18.9: ship the forward fix. Up to v1.18.8 the service
+named `loopd` ran Lightning Terminal, with another command list, a required
+`LIT_PASSWORD` and `LOOP_GRPC_PORT` 8443. The name is the same, so a changed image
+tag looks right and leaves a node that is half one release and half the other.
 
 ### ⚠ Genuinely unknown — do not guess at these
 

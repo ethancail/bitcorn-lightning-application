@@ -114,3 +114,10 @@ function humanize(status: string): string {
   const words = (status ?? "").replace(/_/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/** A swap's created_at or updated_at, as these pages show it. Milliseconds: the
+ *  node has written nothing else since its first swap (swaps/swapService.ts). */
+export function swapTime(ms: number): string {
+  if (!ms) return "—";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}

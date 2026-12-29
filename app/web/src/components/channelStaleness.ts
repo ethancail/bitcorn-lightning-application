@@ -31,6 +31,8 @@
 
 import { ageLabel } from "./freshness";
 
+// "never_synced" can't reach this page: a channel's row always has the time it was
+// written (lnd_channels.updated_at is NOT NULL), so it gets no words of its own.
 export type ChannelStaleness = "fresh" | "stale" | "very_stale" | "never_synced";
 
 export interface ChannelFreshnessInput {
@@ -58,17 +60,6 @@ export function channelStalenessNotice(
   if (!freshness) return null;
 
   const { staleness, updated_at_ms } = freshness;
-
-  // Never written: a fresh install, not a broken node. Kept distinct from
-  // very_stale so the two do not read the same.
-  if (staleness === "never_synced") {
-    return {
-      severity: "warning",
-      text:
-        "These figures haven't synced from your node yet. " +
-        "They'll fill in once your node finishes starting up.",
-    };
-  }
 
   const aged = staleness === "stale" || staleness === "very_stale";
   if (!aged && lndLiveReadOk) return null;

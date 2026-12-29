@@ -88,7 +88,7 @@ async function runRound(): Promise<SyncResult> {
     const treasuryPubkey = ENV.treasuryPubkey;
 
     const hasTreasuryChannel = channels.some(
-      c => c.partner_public_key === treasuryPubkey
+      c => !!treasuryPubkey && c.partner_public_key === treasuryPubkey
     );
     // Drive-mode P3 (R39; plan item 5): "active" follows the hub rule over the
     // channels persistChannels just wrote — any ACTIVE treasury channel, the

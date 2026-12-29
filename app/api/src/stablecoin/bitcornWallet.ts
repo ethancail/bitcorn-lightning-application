@@ -18,7 +18,7 @@ import { createPublicClient, http, size, type Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
-import { getSyncPlace, listActiveBaseWallets } from "../base/store";
+import { getSyncPlace, listActiveBaseWallets, ONE_ROW_PER_PAYMENT } from "../base/store";
 import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
 import { resolveSiweChain, siweRpcUrl } from "./siwe";
 import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse, WentPayment } from "./types";
@@ -320,7 +320,7 @@ function wentElsewhere(): WentPayment[] {
                 CASE WHEN p.state IS NULL OR p.state = 'noted' THEN 'other' ELSE 'bitcorn' END AS by, 1 AS indexed, e.block_number AS place
          FROM base_settlement_event e LEFT JOIN stablecoin_payment p ON p.trade_ref = e.trade_ref AND p.wallet_address = e.sender_address AND p.chain_id = @chain
          WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND MAX(COALESCE(p.asked_at, 0), e.discovered_at) > @since
-             AND (e.chain_id IS NULL OR e.chain_id = @chain)
+             AND (e.chain_id IS NULL OR e.chain_id = @chain) AND ${ONE_ROW_PER_PAYMENT}
          UNION ALL
          SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, NULL, p.tx_hash, 'bitcorn', 0, -1
          FROM stablecoin_payment p
