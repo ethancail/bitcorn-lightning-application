@@ -140,7 +140,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied
-- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
+- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed). On a member's node: each opening of their connection to the treasury, written before it starts (`lightning/memberOpening.ts`)
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
 - `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled; chain_txid while the network fee of a channel open or close is an estimate)

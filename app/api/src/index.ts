@@ -84,6 +84,7 @@ import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
+import { openAndRecord, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
@@ -3637,16 +3638,30 @@ async function dispatchRequest(
           return;
         }
 
-        // Connect to peer first if socket address provided
-        if (partnerSocket) {
-          await connectToPeer(hubPubkey, partnerSocket);
+        // One at a time: LND lists an opening only once the other side has agreed.
+        // No await between this look and the note openAndRecord writes.
+        if (openingUnfinished(hubPubkey)) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_open_unfinished" }));
+          return;
         }
 
-        const result = await openTreasuryChannel(hubPubkey, capacitySats, {
-          isPrivate: false,
-          partnerSocket,
-          chainFeeTokensPerVbyte: feeRate,
+        const result = await openAndRecord(hubPubkey, capacitySats, async () => {
+          // Connect to peer first if socket address provided
+          if (partnerSocket) {
+            await connectToPeer(hubPubkey, partnerSocket);
+          }
+          return openTreasuryChannel(hubPubkey, capacitySats, {
+            isPrivate: false,
+            partnerSocket,
+            chainFeeTokensPerVbyte: feeRate,
+          });
         });
+        if (result === STILL_OPENING) {
+          res.writeHead(504, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_open_unanswered" }));
+          return;
+        }
 
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, funding_txid: result.transaction_id ?? null }));
