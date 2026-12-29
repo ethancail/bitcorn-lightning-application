@@ -432,12 +432,9 @@ function WalletElsewhere({ linked }: { linked: boolean }) {
     <div className="alert-in amber" role="status" data-wallet-elsewhere>
       <i aria-hidden>⚠</i>
       <div>
-        <strong>{linked ? "This is your BitCorn wallet, and this page can't open it any more." : "You had a BitCorn wallet here, and this page can't open it any more."}</strong>{" "}
-        Any money in it is still yours. To move it out, open{" "}
-        <a className="txt" href={`https://${WALLET_HOST}`} target="_blank" rel="noopener noreferrer">{WALLET_HOST}&nbsp;↗</a>{" "}
-        in the browser where you used it. Tap “Open my wallet” if it asks, then “Move money out”. BitCorn covers the network fee. On another device, tap “I lost my phone” there.
-        <br />
-        {linked && "Don't have anyone pay you at this address any more. "}This note goes away once you link another wallet here, so move the money first.
+        <strong>This page can't open your BitCorn wallet any more.</strong>{" "}
+        Your money is still yours. Move it out at{" "}
+        <a className="txt" href={`https://${WALLET_HOST}`} target="_blank" rel="noopener noreferrer">{WALLET_HOST}&nbsp;↗</a>: tap “Move money out”. It's free. Do that before you link another wallet{linked && ", and don't have anyone pay you here"}.
       </div>
     </div>
   );

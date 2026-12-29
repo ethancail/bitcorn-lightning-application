@@ -31,7 +31,7 @@ export const T = {
   awayTitle: "Opened with your other device or key", away: "That works whenever you have it with you, so keep it. This device may not open your wallet by itself yet. If you want it to, set it up here.",
   useTitle: "Use this wallet?", useText: "Your node's page will see this wallet's address. This moves no money.", useButton: "Use this wallet", useOther: "Use a different wallet",
   /** This browser remembers one, and the network doesn't show it. Why, nobody can say. */
-  notShown: "The network doesn't show the wallet this browser remembers. That changes nothing in it. If you've used it before, wait a few minutes and try again. If it was never finished, go on below.",
+  notShown: "We can't see your last wallet on the network right now, and that changes nothing in it. Try again in a few minutes. Make a new one only if you never finished that one.",
   openOther: "Open another wallet", openOtherText: "If your device shows more than one, look at the names: each has the start and the end of its wallet's address, and the day it was set up.",
   /** Under a failed unlock, above the two buttons it names. */
   cantUnlock: (way: "words" | "device") => `If it keeps failing, this device may have lost what opens your wallet. Then use another device you set up, or tap “I lost my phone” and use your ${way === "words" ? "12 words" : "second device"}.`,
@@ -61,7 +61,7 @@ export const T = {
   recoverWords: "Use my 12 words", recoverDevice: "Use another device I set up",
   typeTitle: "Type your 12 words", type: "In order, with a space between them. Only ever type them on this page.",
   /** Only in a window or tab that a node's page opened. */
-  typeNode: (host: string) => `Your node never needs these words, only this page does. To be sure that this is the right page, open ${host} yourself and tap “I lost my phone” there.`,
+  typeNode: (host: string) => `Safer: close this, open ${host} yourself, and tap “I lost my phone” there.`,
   replaceTitle: "Set up this device",
   /** What a recovery turns off, by kind, before anyone makes or approves anything. `by`: what the member opened it with. */
   turnsOff: (by: "words" | "passkey", passkeys: number, other: number, twoDevices: boolean) => [
@@ -266,7 +266,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   wallet_unfinished: no("The network doesn't show a finished wallet for this device.", `${PICK_ANOTHER} If you just made it, wait a minute and try again. If you stopped before it was ready, start again from your node and create a new one. Keep what your phone has saved for this one.`),
   /** One that is linked, or was used here before. Why it isn't shown nobody can say, and never that it was never finished. */
   wallet_not_shown: no("We can't see your wallet on the network right now, and that changes nothing in it.", later),
-  wrong_wallet: no("That opens a different wallet from the one linked to your node.", "Try your other device or your other words."),
+  wrong_wallet: no("That's another wallet, not the one linked to your node.", "Try again, and pick the other one on the list or use your other words."),
   recovery_missing: no("This wallet has no way back in, so it can't be linked or used for BitCorn payments.", "You can still send your money out: open the wallet's own page. Then create a new wallet from your node."),
   wrong_word: aside("Those don't match.", "Check your paper. If you started over, you got new words: tap “Show me the words again” and check all 12."),
   words_typo: aside("Those aren't 12 recovery words. One may be misspelled or missing.", "Check each word against your paper."),
