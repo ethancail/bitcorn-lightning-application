@@ -23,9 +23,8 @@ on:
     paths:
       - "app/api/**"
       - "app/web/**"
-      # A new image whose path is absent from this filter never rebuilds,
-      # silently, forever. Tested programmatically against the literal patterns
-      # in this block rather than eyeballed — see the build-loopd job below.
+      # A push that changes only paths absent from this filter does not run this
+      # workflow, silently. Nothing checks this list: add a new image's path here.
       - "app/loopd/**"
       - "bitcorn-lightning-node/umbrel-app.yml"
       - ".github/workflows/docker-publish.yml"
