@@ -128,8 +128,8 @@ type PendingChannel = Awaited<ReturnType<typeof getLndPendingChannels>>["pending
 /**
  * After a failed open or close: take the charge back only when LND says nothing
  * started. A call can fail after LND has sent the transaction (a lost
- * connection), so LND's pending channels are asked for `ours`. One found keeps
- * the charge; so does an LND that does not answer.
+ * connection), so `txidIfStarted` looks for this one among LND's pending
+ * channels. Found, it keeps the charge; so does an LND that does not answer.
  */
 export async function refundChannelFeeIfNotStarted(
   costId: number,
