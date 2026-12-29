@@ -386,8 +386,10 @@ jobs:
   #
   # TAG SCHEME — DECIDED, and it is not the obvious one. This image is tagged
   # with the BITCORN app version, as build-api and build-web above are. There is deliberately NO
-  # loop-version tag; the shipped loopd version lives in the image's
-  # org.opencontainers.image.version LABEL only.
+  # loop-version tag; the shipped loopd version lives in the image's LABELS:
+  # org.opencontainers.image.version, and biz.bitcorn.loop.upstream (its release
+  # page). Older images (1.18.55 is one) carry it in the second only:
+  # metadata-action's labels replaced the Dockerfile's version label.
   #
   # The consequence to know before "fixing" this: the rebuild trigger is A
   # BITCORN RELEASE, not a change to app/loopd/**. A PR into main that changes
@@ -471,6 +473,18 @@ jobs:
           labels: |
             biz.bitcorn.source=${{ steps.image.outputs.source }}
 
+      # From the Dockerfile's own ARG, so that the version is written in one place.
+      - name: Read the Loop version from app/loopd/Dockerfile
+        if: steps.image.outputs.build == 'true'
+        id: loop
+        run: |
+          LOOP_VERSION=$(sed -n 's/^ARG LOOP_VERSION=//p' app/loopd/Dockerfile)
+          if [ -z "$LOOP_VERSION" ]; then
+            echo "::error::Could not read ARG LOOP_VERSION from app/loopd/Dockerfile."
+            exit 1
+          fi
+          echo "version=$LOOP_VERSION" >> "$GITHUB_OUTPUT"
+
       # ⚠ A GREEN RUN HERE IS NOT EVIDENCE THAT THE arm64 IMAGE CONTAINS AN
       # arm64 BINARY. `platforms:` is a request, and upstream's broken image
       # proves a build can satisfy it and still be wrong. The real checks are
@@ -485,7 +499,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # The last of two equal labels wins, so this replaces the app version that metadata-action writes.
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.version=${{ steps.loop.outputs.version }}
 
   # ── THE GATE. The ruleset on main requires this job BY NAME ───────────────
   # Renaming it is a two-part change: here and in ruleset 20756755.
