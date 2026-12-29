@@ -14,16 +14,22 @@
 //
 // The frontend mirrors these rules in bitcornNameInputState.ts (web side).
 
-// ⚠ A SEPARATE constant from the alias's ALLOWED_ALIAS_RE, even though the
-// value is currently identical. ⚠ THE ':' EXCLUSION IS PERMANENT AND
-// LOAD-BEARING. It began as a time-bound ruling (§5.2 of the 2026-09-23 spec:
-// "until the signed transport exists"). The transport now exists (D8), and its
-// name signature is `bitcorn:member-name:<challenge>:<name>` — unambiguous
-// ONLY because the name has no ':', so the last colon always separates
-// challenge from name (subscription/challengeGrammar.ts). Admitting ':' here
-// would break that format. Importing the alias regex by reference would still
-// make widening one silently widen the other, hence the separate constant.
-const BITCORN_NAME_ALLOWED_RE = /^[A-Za-z0-9 .\-_'!?]+$/;
+// ⚠ A SEPARATE constant from the alias's ALLOWED_ALIAS_RE: a name may also hold
+// & , / ( ) ("Smith & Sons", Ethan 2026-12-28), the public alias may not. The
+// pages show a name as text, SQL binds it, and one command prints it
+// (cli/count-payment.ts); it goes into no log line, file, URL or shell. So none
+// of the five opens anything.
+//
+// ⚠ THE ':' EXCLUSION IS PERMANENT AND LOAD-BEARING. It began as a time-bound
+// ruling (§5.2 of the 2026-09-23 spec: "until the signed transport exists"). The
+// transport now exists (D8), and its name signature is
+// `bitcorn:member-name:<challenge>:<name>` — unambiguous ONLY because the name
+// has no ':', so the last colon always separates challenge from name
+// (subscription/challengeGrammar.ts). Admitting ':' here would break that format.
+//
+// ⚠ A treasury older than this refuses a name with one of the five ("rejected");
+// it takes the name at a later token refresh, once it is updated.
+const BITCORN_NAME_ALLOWED_RE = /^[A-Za-z0-9 .\-_'!?&,/()]+$/;
 
 // Characters, not bytes: the charset is ASCII-only, so they are equal here.
 export const BITCORN_NAME_MAX_CHARS = 64;
@@ -51,7 +57,7 @@ export function validateBitcornName(name: string): BitcornNameResult {
   if (!BITCORN_NAME_ALLOWED_RE.test(name)) {
     return {
       valid: false,
-      error: "Name may contain only letters, numbers, spaces, and . - _ ' ! ?",
+      error: "Name may contain only letters, numbers, spaces, and . - _ ' ! ? & , / ( )",
     };
   }
   if (/^\s|\s$/.test(name)) {

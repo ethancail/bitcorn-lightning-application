@@ -59,7 +59,7 @@ export const BITCORN_NAME_PLACEHOLDER = 'e.g. "Cedar Creek Grain"';
 // 2026-09-28) — long enough for the save's token refresh to round-trip.
 export const NAME_STATUS_RECHECK_MS = 5_000;
 
-type Status = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
+type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
 export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const [current, setCurrent] = useState<BitcornName | null>(null);
@@ -106,7 +106,7 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
       // The member top bar re-reads the name on this event (App.tsx).
       window.dispatchEvent(new CustomEvent("bitcorn:name-changed"));
       await load();
-      setStatus({ kind: "idle" });
+      setStatus({ kind: "saved" });
       if (recheck.current) clearTimeout(recheck.current);
       recheck.current = setTimeout(() => {
         recheck.current = null;
@@ -157,7 +157,10 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
             value={input}
             placeholder={BITCORN_NAME_PLACEHOLDER}
             disabled={inFlight || loadFailed}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (status.kind === "saved") setStatus({ kind: "idle" });
+            }}
             style={{
               width: "100%",
               padding: "8px 10px",
@@ -183,7 +186,7 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <button
             onClick={onSave}
             disabled={inFlight || loadFailed || !inputState.valid || !dirty}
@@ -191,6 +194,10 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
           >
             {inFlight ? "Saving…" : BITCORN_NAME_SAVE_LABEL}
           </button>
+          {/* Not beside BitCorn's refusal of the same name, which comes seconds later. */}
+          {status.kind === "saved" && current?.treasury_name_status !== "rejected" && (
+            <span role="status" style={{ color: "var(--green)", fontSize: "0.8125rem" }}>Saved</span>
+          )}
         </div>
 
         {status.kind === "error" && (
