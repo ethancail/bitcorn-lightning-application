@@ -310,6 +310,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
       {notices}
 
+      {/* The node offered the BitCorn wallet once and doesn't any more: only its own page opens it. */}
+      {bitcorn === null && walletStatus?.wallet_kind === "bitcorn" && <WalletElsewhere linked={walletAddress !== null} />}
+
       {walletAddress !== null && openTask?.kind !== "send" && (
         <section className="bal" aria-label="Balance">
           <div className="hl hl-1">
@@ -416,6 +419,25 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
     </div>
   );
 }
+
+/** For a member whose BitCorn wallet this node doesn't offer any more. The money in it is theirs, and this page can't move it. */
+function WalletElsewhere({ linked }: { linked: boolean }) {
+  return (
+    <div className="alert-in amber" role="status" data-wallet-elsewhere>
+      <i aria-hidden>⚠</i>
+      <div>
+        <strong>{linked ? "This is your BitCorn wallet, and this page can't open it any more." : "You had a BitCorn wallet here, and this page can't open it any more."}</strong>{" "}
+        Any money in it is still yours. To move it out, open{" "}
+        <a className="txt" href={`https://${WALLET_HOST}`} target="_blank" rel="noopener noreferrer">{WALLET_HOST}&nbsp;↗</a>{" "}
+        in the browser where you used it. Tap “Open my wallet” if it asks, then “Move money out”. BitCorn covers the network fee. On another device, tap “I lost my phone” there.
+        <br />
+        {linked && "Don't have anyone pay you at this address any more. "}This note goes away once you link another wallet here, so move the money first.
+      </div>
+    </div>
+  );
+}
+/** Where every BitCorn wallet lives. This node's own setting for it is gone. */
+const WALLET_HOST = "wallet.bitcornlightning.com";
 
 /** The payment just sent, until it settles and its row says so. */
 function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean }) {

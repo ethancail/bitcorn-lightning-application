@@ -137,7 +137,8 @@ export default function WalletLines({
                     Lost a device? Your wallet has its own page, with your money and the way back in. It works without your node:{" "}
                     <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>
                   </p>
-                  <p>Another BitCorn wallet of yours? Open it at that same address and move the money to this wallet's address.</p>
+                  <p>Another BitCorn wallet of yours? Copy this wallet's address below, then open that same page. If it shows this wallet, tap “Open another wallet” there. Then move the money to the address you copied.</p>
+                  <p>This page never needs your 12 words. If you ever have to type them, open {new URL(bitcorn.url).host} yourself first, not through this page. There you can also check that the words on your paper are right.</p>
                   {names && <SavedNames names={names} />}
                 </>
               )}

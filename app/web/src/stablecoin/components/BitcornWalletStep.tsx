@@ -59,7 +59,7 @@ export default function BitcornWalletStep({
     <>
       <p>Pay and get paid in dollars, straight from this page. You open your wallet with your face, a fingerprint or a PIN.</p>
       <ul className="ticks">
-        <li>Only you can open it. BitCorn can't, and never holds your money.</li>
+        <li>BitCorn can't open it, and never holds your money.</li>
         <li>It's free to make, and there's no app to install.</li>
         {feePct !== null && <li>BitCorn's fee is {feePct}%. {AMOUNT_TYPED === "what_you_pay" ? "It comes out of what the other person gets." : "It goes on top of what you pay someone."}</li>}
       </ul>
