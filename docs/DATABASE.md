@@ -21,7 +21,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `013_treasury_capital_policy.sql` | Single-row capital guardrail policy |
 | `014_rebalance_costs.sql` | Rebalance cost ledger (circular, loop_out, loop_in, manual) |
 | `015_treasury_rebalance_executions.sql` | Audit log for rebalance runs |
-| `016_channel_fee_log.sql` | Per-channel fee adjustment history (target/applied rates, classification snapshot) |
+| `016_channel_fee_log.sql` | Per-channel fee adjustment history (target/applied rates, classification snapshot). Written only by a route that is gone, so nothing writes or reads it now |
 | `017_rotation_executions.sql` | Channel rotation audit log (capacity, ROI, reason, outcome) |
 | `018_add_loss_cap.sql` | Adds `max_daily_loss_sats` column to `treasury_capital_policy` |
 | `019_coinbase_onramp_sessions.sql` | Coinbase Onramp sessions table — **no longer written** (code-audit-2 S7: the stored URL carried the session token and nothing read it); rows written before the change remain |

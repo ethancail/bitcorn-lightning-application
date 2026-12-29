@@ -49,7 +49,7 @@ const WRAPPER_LAYER = "lightning/lnd.ts";
 const EXPECTED_BYPASS: Record<string, { bounded: number; held: number }> = {
   "index.ts": { bounded: 1, held: 0 }, // /api/pay decode
   "lightning/nodeAlias.ts": { bounded: 1, held: 0 }, // getNode — shared by sync-peers + the public-alias refresh
-  "lightning/fees.ts": { bounded: 4, held: 0 }, // 2x updateRoutingFees, getChannels, getChannel
+  "lightning/fees.ts": { bounded: 3, held: 0 }, // updateRoutingFees, getChannels, getChannel
   "lightning/network-payments.ts": { bounded: 3, held: 0 }, // 2x decodePaymentRequest, getRouteToDestination (drive-mode P1 item 4's read-only fee-refusal query, R18(8))
   "lightning/pay.ts": { bounded: 0, held: 1 }, // payViaPaymentRequest — HELD
   // subscribeToOpenRequests — a long-lived stream, not a request. It returns an
