@@ -140,7 +140,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied
-- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed). On a member's node: each opening of their connection to the treasury, written before it starts (`lightning/memberOpening.ts`)
+- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
 - `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled; chain_txid while the network fee of a channel open or close is an estimate)
@@ -190,6 +190,8 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 ⚠ **Changing the price.** There is no screen for it: `UPDATE subscription_policy SET price_sats = … WHERE id = 1`, or a migration. Read the number twice: a price counts from the next scan, 15 seconds later, so 5 instead of 50000 would give a payment made then hundreds of years. Corrected within the hour, the wrong price never counts for a payment after the correction.
 
 All timestamps are stored as milliseconds unless noted in a migration.
+
+A member's node writes each opening of its own connection to the treasury to `treasury_expansion_executions` too, before it starts (`src/lightning/memberOpening.ts`).
 
 ## Querying the DB on Umbrel
 
