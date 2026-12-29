@@ -1125,7 +1125,7 @@ export type NetworkPayment = {
   settled_at: number | null;
   /** Drive-mode P1 item 5: what fee_sats means for this row, derived on the
    *  server from status (0 alone is ambiguous). */
-  fee_state: "paid" | "zero" | "pending" | "failed" | "none";
+  fee_state: "paid" | "under_one" | "zero" | "pending" | "failed" | "none";
 };
 
 export type InvoiceResult = {
@@ -1153,6 +1153,8 @@ export type PaymentResult = {
   payment_hash: string;
   amount_sats: number;
   fee_sats: number;
+  /** The exact fee in thousandths of a sat, on a payment that went through. */
+  fee_msats?: number;
   amount_usd: number | null;
   destination: string;
   memo: string | null;

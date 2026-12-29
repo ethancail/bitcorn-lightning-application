@@ -136,7 +136,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 - `payments_inbound` — confirmed inbound invoices
 - `payments_outbound` — outbound attempts (pay endpoint + network pay; used for rate limiting)
 - `payments_forwarded` — forwarding history for routing revenue
-- `network_payments` — invoice-based payment records (direction, status, USD conversion, counterparty, memo; `max_fee_sats` since 063). The USD amount is stored only when the cached rate is fresh
+- `network_payments` — invoice-based payment records (direction, status, USD conversion, counterparty, memo; `max_fee_sats` since 063; `fee_msats`, the exact fee of a send, since 111, null on older rows: totals add up `fee_sats`). The USD amount is stored only when the cached rate is fresh
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied

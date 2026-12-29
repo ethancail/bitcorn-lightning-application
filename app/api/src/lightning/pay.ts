@@ -39,7 +39,8 @@ export async function payInvoice(paymentRequest: string, amountMtokens: string) 
   return {
     id: result.id,
     tokens: result.tokens,
-    fee: result.fee,
+    fee: result.fee, // whole sats, rounded down
+    fee_mtokens: result.fee_mtokens,
     confirmed_at: result.confirmed_at,
   };
 }
