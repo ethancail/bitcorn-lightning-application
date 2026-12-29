@@ -38,6 +38,10 @@ vi.mock("../lightning/loop", async (importOriginal) => {
     getLoopOutQuote: loop.getLoopOutQuote,
   };
 });
+vi.mock("../lightning/lnd", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/lnd")>()),
+  getLndChainAddresses: async () => ["bcrt1qtest"], // the node's own wallet
+}));
 vi.mock("./loopProvider", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./loopProvider")>();
   return { ...actual, isLoopAvailable: vi.fn(async () => ({ available: true })) };

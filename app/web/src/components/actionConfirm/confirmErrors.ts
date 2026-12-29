@@ -131,7 +131,8 @@ export const MISMATCH_NEXT_STEP =
  * the sentence alone. Each arrives as { error: <code>, detail: <plain sentence> }:
  * the refusals before a swap starts as 409 (loop-fee-ceilings); the member Loop
  * Out routes' Loop failures as 503 loop_unavailable and 502 loop_failed
- * (loop-out-errors R1, R9).
+ * (loop-out-errors R1, R9); and their two about the address, 400 address_not_own
+ * and 503 address_unchecked.
  */
 export const SWAP_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "requote_required",
@@ -146,6 +147,8 @@ export const SWAP_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "quote_expired",
   "loop_unavailable",
   "loop_failed",
+  "address_not_own",
+  "address_unchecked",
 ]);
 
 /**
