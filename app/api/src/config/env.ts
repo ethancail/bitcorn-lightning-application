@@ -182,7 +182,7 @@ export const ENV = {
     // Max USD per single scheduled buy. Caps the result of
     // base_unit × multiplier. Row transitions to skipped_cap_hit on breach.
     autoBuyMaxSingleBuyUsd: limitEnv("AUTOBUY_MAX_SINGLE_BUY_USD", 1000, { integer: false }),
-    // Rolling 7-day cap on filled_usd across all completed runs.
+    // Rolling 7-day cap on filled, placed and held buys (autoBuy/caps.ts spentSince).
     autoBuyMax7dUsd: limitEnv("AUTOBUY_MAX_7D_USD", 2000, { integer: false }),
     // Rolling 30-day cap.
     autoBuyMax30dUsd: limitEnv("AUTOBUY_MAX_30D_USD", 5000, { integer: false }),

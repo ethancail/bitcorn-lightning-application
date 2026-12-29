@@ -42,6 +42,15 @@ describe("summarizeAlert — the money sentences", () => {
     expect(s.message).toContain("0.0123 BTC");
     expect(s.message).toContain("address_not_whitelisted");
   });
+  it("not enough bitcoin: waiting says that nothing was sent and what is there; given up never says that it is still at Coinbase", () => {
+    const waits = summarizeAlert(alert({ type: "AUTOBUY_NOT_ENOUGH_BTC", context: { btc_amount: 0.05, btc_available: 0.0000005 } }));
+    expect(waits.message).toContain("0.05 BTC");
+    expect(waits.message).toContain("only 0.0000005 BTC");
+    expect(waits.message).toContain("Nothing was sent");
+    const givenUp = summarizeAlert(alert({ type: "AUTOBUY_SWEEP_FAILED", context: { btc_amount: 0.05, error_code: "not_enough_bitcoin" } }));
+    expect(givenUp.title).not.toContain("still at Coinbase");
+    expect(givenUp.message).toContain("0.05 BTC");
+  });
   it("each failed withdrawal says its own day, the day it was sent", () => {
     const day = (sec: number) => new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
     const [a, b] = [1_894_017_600, 1_894_017_600 + 7 * 86400].map((sent_at) =>

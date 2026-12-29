@@ -27,7 +27,8 @@ export interface PolledOrder {
   order_id: string;
   status: "OPEN" | "FILLED" | "CANCELLED" | "EXPIRED" | "FAILED" | "PENDING";
   filled_size: string;      // BTC amount
-  filled_value: string;     // USD value
+  filled_value: string;     // USD value, without the fee
+  total_fees?: string;
   filled_at?: string;
 }
 
@@ -322,12 +323,13 @@ export async function pollOrder(
   creds: CoinbaseCredentials,
   orderId: string,
 ): Promise<{ ok: true; order: PolledOrder } | { ok: false; status: number; error: string }> {
-  const res = await coinbaseRequest<{ order: PolledOrder }>(
+  const res = await coinbaseRequest<{ order?: PolledOrder }>(
     creds,
     "GET",
     `/api/v3/brokerage/orders/historical/${encodeURIComponent(orderId)}`,
   );
   if (!res.ok) return res;
+  if (!res.data?.order) return { ok: false, status: res.status, error: "no_order_in_response" };
   return { ok: true, order: res.data.order };
 }
 
@@ -375,13 +377,14 @@ export async function pollWithdraw(
   transactionId: string,
 ): Promise<{ ok: true; withdraw: PolledWithdraw } | { ok: false; status: number; error: string }> {
   const res = await coinbaseRequest<{
-    data: { id: string; status: string; network?: { hash?: string } };
+    data?: { id: string; status: string; network?: { hash?: string } };
   }>(
     creds,
     "GET",
     `/v2/accounts/${encodeURIComponent(btcAccountId)}/transactions/${encodeURIComponent(transactionId)}`,
   );
   if (!res.ok) return res;
+  if (!res.data?.data) return { ok: false, status: res.status, error: "no_transaction_in_response" };
   const normalized: PolledWithdraw = {
     transaction_id: res.data.data.id,
     status: res.data.data.status,

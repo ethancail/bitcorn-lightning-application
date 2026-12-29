@@ -382,17 +382,28 @@ export async function getWithdrawal(
   return { ok: true, withdrawal: { state: "pending", txHash: null } };
 }
 
-/** STOP 1: the larger of the sweep floor and the withdraw method's minimum_amount, read now. */
+const METHOD_LIST_PAGES = 20;
+
+/** STOP 1: the larger of the sweep floor and the withdraw method's minimum_amount, read now, from every page of the list. */
 export async function withdrawalMinimumBtc(s: ExchangeSession): Promise<ExchangeResult<{ minimumBtc: number }>> {
   const { auth, methodId } = asKraken(s);
   if (!methodId) return localFail("kraken_withdraw_address_unresolved", "not_sent");
-  const res = await krakenListWithdrawMethods(auth);
-  if (!res.ok) return fail(res);
-  // No method at all: the account can't withdraw bitcoin. Never a minimum.
-  if (res.methods.length === 0) return { ok: false, errorClass: "other", httpStatus: 200, detail: "kraken_no_withdraw_methods", noWithdrawMethods: true };
-  const method = res.methods.find((m) => m.methodId === methodId);
-  if (!method) return { ok: false, errorClass: "other", httpStatus: 200, detail: `kraken_withdraw_method_not_listed: ${methodId}` };
-  return { ok: true, minimumBtc: Math.max(SWEEP_FLOOR_BTC, method.minimumAmount ?? 0) };
+  let cursor: string | undefined;
+  let listed = 0;
+  for (let page = 0; page < METHOD_LIST_PAGES; page++) {
+    const res = await krakenListWithdrawMethods(auth, cursor);
+    if (!res.ok) return fail(res);
+    const method = res.methods.find((m) => m.methodId === methodId);
+    if (method) return { ok: true, minimumBtc: Math.max(SWEEP_FLOOR_BTC, method.minimumAmount ?? 0) };
+    listed += res.methods.length;
+    if (!res.nextCursor) {
+      // No method at all: the account can't withdraw bitcoin. Never a minimum.
+      if (listed === 0) return { ok: false, errorClass: "other", httpStatus: 200, detail: "kraken_no_withdraw_methods", noWithdrawMethods: true };
+      return { ok: false, errorClass: "other", httpStatus: 200, detail: `kraken_withdraw_method_not_listed: ${methodId}` };
+    }
+    cursor = res.nextCursor;
+  }
+  return { ok: false, errorClass: "other", httpStatus: 200, detail: "kraken_withdraw_method_list_too_long" };
 }
 
 /** STOP 2: the larger of the pair's costmin (USD) and ordermin (BTC) at `priceUsd`. Public data, unsigned. */
@@ -422,5 +433,5 @@ const KRAKEN_BUY_FEE_ROOM = 0.008;
 
 /** Kraken alerts where Coinbase is silent (S5), buys USD only (E9), reconciles buys by cl_ord_id, and keeps a balance snapshot (S3). */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: KRAKEN_BUY_FEE_ROOM };
+  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: KRAKEN_BUY_FEE_ROOM, waitsForBtc: false };
 }

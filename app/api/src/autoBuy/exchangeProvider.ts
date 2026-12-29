@@ -45,6 +45,8 @@ export interface ExchangeFailure {
   belowMinimum?: boolean;
   /** Set when the exchange lists no BTC withdrawal method for the account (Kraken): the sweep pauses Auto-Buy. */
   noWithdrawMethods?: boolean;
+  /** The exchange's own id for a refusal it documents, where the scheduler records it (Coinbase, withdraw). */
+  refusal?: string;
   /** Set when the account doesn't know the withdrawal asked for (getWithdrawal). */
   notFound?: boolean;
 }
@@ -66,6 +68,7 @@ export interface OrderReport {
   rawStatus: string;
   /** NaN when the exchange's figure does not parse; the scheduler decides what that means. */
   filledBtc: number;
+  /** What the buy cost, the exchange's fee included. */
   filledUsd: number;
   /** Unix seconds, or null when the exchange gave no parseable fill time. */
   filledAt: number | null;
@@ -107,6 +110,9 @@ export interface ExchangeSession {
  *                       (powerlaw-dca R35, R49): the fee when it is charged on top
  *                       of the order, 0 when it comes out of the quote amount.
  *                       Each adapter records its figure and source.
+ *   waitsForBtc         a withdrawal of more bitcoin than the account has available
+ *                       isn't sent, and its buys wait for the next withdrawal day
+ *                       (Kraken: no; it refuses, and nothing is retried, ruling G6)
  */
 export interface ProviderPolicy {
   alertOnSilentPaths: boolean;
@@ -114,6 +120,7 @@ export interface ProviderPolicy {
   reconcileBuys: boolean;
   snapshotBalances: boolean;
   buyFeeRoom: number;
+  waitsForBtc: boolean;
 }
 
 export type OpenSessionResult =

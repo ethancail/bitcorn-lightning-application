@@ -95,7 +95,7 @@ The first five rails are **code defaults, not configurable on a node**. `app/api
 | Rail | Name in `env.ts` | Effect |
 |---|---|---|
 | Single buy | `AUTOBUY_MAX_SINGLE_BUY_USD` | `skipped_cap_hit` if intended > this |
-| Rolling 7d | `AUTOBUY_MAX_7D_USD` | sums `filled_usd` across counted states |
+| Rolling 7d | `AUTOBUY_MAX_7D_USD` | sums what the counted buys cost, or were ordered for |
 | Rolling 30d | `AUTOBUY_MAX_30D_USD` | same |
 | Base unit config max | `AUTOBUY_BASE_UNIT_MAX_USD` | UI PATCH /config rejects higher |
 | Consecutive failures | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` | auto-pauses, requires operator re-enable |
@@ -103,7 +103,7 @@ The first five rails are **code defaults, not configurable on a node**. `app/api
 
 **Kill switch: shipped ON, and `.env` cannot change it.** `bitcorn-lightning-node/docker-compose.yml` sets `AUTOBUY_ENABLED: "true"` as a literal, not a `${VAR:-}` interpolation, so the env-level gate is always open on a node, and editing `.env` neither turns it off nor on. What decides whether the scheduler buys is the in-app flag: **Enable** and **Pause** in the master control on the Auto-Buy page's DCA Strategy tab.
 
-Counted states (for rolling cap SUM): `buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`. **`buy_placed` is NOT counted** — known limitation noted in [I3 from the scheduler review](docs/superpowers/plans/2026-04-20-coinbase-autobuy-plan-2a-executor-backend.md), a stranded buy_placed row represents real Coinbase spend that slips past caps.
+Counted by the rolling caps, on both exchanges together (`caps.ts`, `spentSince`): a filled buy (`buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`) for its `filled_usd`, from `filled_at`; and since 2026-12-28 a buy that is placed or held (`buy_placed`, `buy_outcome_unknown`) for what was ordered, from its `updated_at`. `failed_*`, `skipped_*` and `buy_not_known` count nothing.
 
 ### State machine states
 
@@ -212,7 +212,7 @@ sudo docker logs -f bitcorn-lightning-node_api_1 | grep autobuy
 Queue of likely-next-things in rough priority order:
 
 1. **USD balance runway banner** (proposed, not built). Ships as v1.13.8 after smoke test. Add USD balance to `/api/autobuy/status` response (already fetched in `listAccounts` calls), compute runway = `balance / (base_unit × buys_per_week / 7)`. UI banners at <7 days (amber) / <1 day (red). ~50 lines. Lets operator know when to manually top up.
-2. **Known scheduler issue I3**: stranded `buy_placed` rows don't count against rolling caps. Real Coinbase spend slipping past caps. Fix would require polling historical orders by `client_order_id` prefix to reconcile. Not urgent but documented.
+2. ~~**Known scheduler issue I3**: stranded `buy_placed` rows don't count against rolling caps.~~ They do since 2026-12-28.
 3. **Path B — free-data DCA composite**: if the operator's weekly manual-entry burden needs to go away without paying for Glassnode, delete the manual-input pipeline + the 8 stub adapters that read it. Re-weight the 3 computed adapters (stockToFlow 0.12, ma200w 0.10, piCycle 0.07 → renormalized to sum to 1). Net: flat-3-input composite, zero ongoing cost. Trade-off: methodology consistency drops from 8 SAGE inputs to 3, which the SAGE designer is on record against.
 4. **Full Glassnode revival**: if/when boss approves $13k/yr, restore the 8 Glassnode adapters (in git history on Plan 1-rev's parent commits, specifically before `38c69e...` deleted them). Revert Plan 1-rev. Budget: ~4 hours work to resurrect.
 

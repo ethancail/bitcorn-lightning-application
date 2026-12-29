@@ -29,6 +29,7 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_BUY_NOT_KNOWN: "Buy not known",
   AUTOBUY_OLD_ACCOUNT_BTC: "In old account",
   AUTOBUY_NO_BTC_ACCOUNT: "No bitcoin account",
+  AUTOBUY_NOT_ENOUGH_BTC: "Not enough bitcoin",
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "Membership not confirmed",
   AUTOBUY_WALLET_CHANGED: "New Lightning wallet",
 };

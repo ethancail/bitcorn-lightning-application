@@ -91,12 +91,13 @@ Click **Save Strategy**.
 | `failed_buy` row in history | Missing Trade permission | Check permissions |
 | "Partial buy" alert, "bought $X of $Y; $Z short" | The balance covered only part of the buy (fee room included) | Deposit USD (or USDC) via coinbase.com |
 | **LOW FUNDS** row and "insufficient funds" alert | Not even the exchange's minimum was affordable | Deposit USD (or USDC) via coinbase.com |
-| `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active | Re-verify Step 3, wait the hold. Auto-Buy doesn't send that bitcoin again: send it from Coinbase to your node's address yourself, then dismiss its notice |
+| `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active; or what the notice names (your two-factor limit, an identity check) | Re-verify Step 3, wait the hold, or do what Coinbase asks. Auto-Buy doesn't send that bitcoin again: send it from Coinbase to your node's address yourself, then dismiss its notice |
 | "Withdrawal failed" or "Withdrawal outcome unknown" notices that stay | Each failed withdrawal keeps its own notice, with its amount and date, until you dismiss it. A later good withdrawal doesn't move that bitcoin | Look in Coinbase first; send what is still there to your node's address yourself, then dismiss the notice |
+| "Withdrawal waits: not enough bitcoin at Coinbase" | The Coinbase account has less bitcoin than Auto-Buy bought, for example because some was moved or sold by hand. Nothing was sent | Nothing, if you moved it yourself. Otherwise look in Coinbase where it went. If it is still short on the next withdrawal day, Auto-Buy gives these buys up and tells you |
 | "No bitcoin account found at Coinbase" | The key sees no bitcoin account other than a vault | Check in Coinbase that the key is for the portfolio that holds your bitcoin |
 | "Bitcoin left in your old account" or "Check your old account …" | You connected a key of another Coinbase account while buys or a withdrawal of the old one were under way | Look in the old account, and send the bitcoin to your node's address yourself |
 | "Auto-Buy stopped: your node has a new Lightning wallet" | The withdrawal address belonged to the node's old wallet | Do Step 3 again with the new address, remove the old one at the exchange, and turn Auto-Buy back on |
-| `paused_reason: no_credentials` | DB row missing or `master.key` rotated | Re-paste the CDP JSON |
+| `paused_reason: no_credentials` or `credentials_corrupted` | DB row missing; or the stored key can't be decrypted (`master.key` rotated) | Re-paste the CDP JSON |
 | Scheduler auto-paused after repeated fails (the master control names the threshold, 3 by default) | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` tripped | Diagnose underlying error, re-enable |
 | `paused_reason=invalid_limit:<NAME>` | That limit was set to zero, a negative or something that is not a plain number. It is never read as "no limit", so nothing is bought; bitcoin already bought is still sent to your node. Can't happen on a stock node, which sets none of them | Correct or remove the value, restart the app, click **Enable** |
 

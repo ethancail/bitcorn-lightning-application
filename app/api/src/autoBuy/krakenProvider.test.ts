@@ -371,6 +371,21 @@ describe("KE · minimums and policy", () => {
     expect(await kraken.withdrawalMinimumBtc(session())).toEqual({ ok: true, minimumBtc: 0.0001 });
   });
 
+  // catches: withdrawals that never start, or a pause for "no method", because the method is on a later page
+  it("KE1c every page of the method list is read, an empty one too; a list that never ends is a failure, not \"no method\"", async () => {
+    const other = { method_id: OTHER_METHOD, minimum_amount: "0.5", fees: {} };
+    routes["GET /funding/v1/methods/withdraw"] = (c) => json(
+      c.search.includes("cursor=P3") ? { methods: [{ method_id: METHOD_ID, minimum_amount: "0.000218", fees: {} }] }
+      : c.search.includes("cursor=P2") ? { methods: [other], next_cursor: "P3" }
+      : { methods: [], next_cursor: "P2" });
+    expect(await kraken.withdrawalMinimumBtc(session())).toEqual({ ok: true, minimumBtc: 0.000218 });
+
+    routes["GET /funding/v1/methods/withdraw"] = () => json({ methods: [], next_cursor: "AGAIN" });
+    const endless = await kraken.withdrawalMinimumBtc(session());
+    expect(endless).toMatchObject({ ok: false });
+    expect(endless).not.toHaveProperty("noWithdrawMethods");
+  });
+
   it("KE2 STOP 2: the larger of costmin and ordermin × price (public AssetPairs)", async () => {
     routes["GET /0/public/AssetPairs"] = () => ok0({ XXBTZUSD: { altname: "XBTUSD", ordermin: "0.0001", costmin: "0.5" } });
     expect(await kraken.buyMinimumUsd(session(), 100_000)).toEqual({ ok: true, minimumUsd: 10 });
@@ -378,7 +393,7 @@ describe("KE · minimums and policy", () => {
   });
 
   it("KE3 policy: Kraken alerts on Coinbase's silent paths, buys USD only, reconciles buys, keeps a balance snapshot (P5)", () => {
-    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: 0.008 });
+    expect(kraken.policy(session())).toEqual({ alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: 0.008, waitsForBtc: false });
   });
 });
 

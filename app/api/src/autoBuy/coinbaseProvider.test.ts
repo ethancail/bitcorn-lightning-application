@@ -159,6 +159,25 @@ describe("E · classification, per operation", () => {
     expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ errorClass: "auth", httpStatus: 401 });
   });
 
+  // catches: a two-factor or identity refusal taken for the allow list, and an unknown one not taken seriously
+  it("E7b an id Coinbase documents as something else isn't an address refusal; any other 400 still counts as one", async () => {
+    const s = open();
+    await cb.getBalances(s);
+    const refused = async (error: string) => {
+      stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 400, error });
+      return cb.withdraw(s, "bc1qdest", 0.001, "idem");
+    };
+    const body = (id: string) => JSON.stringify({ errors: [{ id, message: "m" }] });
+    for (const id of ["two_factor_required", "param_required", "personal_details_required", "identity_verification_required", "jumio_verification_required", "jumio_face_match_verification_required", "unverified_email"]) {
+      expect(await refused(body(id))).toMatchObject({ errorClass: "other", refusal: id });
+    }
+    for (const error of [body("validation_error"), body("invalid_request"), body("something_new"), "[]", "null", "not json"]) {
+      const r = await refused(error);
+      expect(r).toMatchObject({ errorClass: "withdraw_address_rejected" });
+      expect(r).not.toHaveProperty("refusal");
+    }
+  });
+
   it("E8 a 400 on a withdrawal POLL is other, not an address refusal", async () => {
     const s = open();
     await cb.getBalances(s);
@@ -194,6 +213,14 @@ describe("E · status words", () => {
   it("E9b filled in part, then cancelled: a fill of that part, as on Kraken, so its bitcoin is withdrawn and counted", async () => {
     stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "ord-1", status: "CANCELLED", filled_size: "0.0012", filled_value: "60" } });
     expect(await cb.getOrder(open(), "ord-1")).toMatchObject({ ok: true, order: { state: "filled", filledBtc: 0.0012, filledUsd: 60 } });
+  });
+
+  // catches: the limits counting less than left the account; a fill lost because its fee can't be read
+  it.each([["0.60", 50], [undefined, 49.4], ["", 49.4], ["x", 49.4]])("E9c what a buy cost includes the fee Coinbase took (total_fees %s)", async (total_fees, cost) => {
+    stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "ord-1", status: "FILLED", filled_size: "0.001", filled_value: "49.40", total_fees } });
+    const r = await cb.getOrder(open(), "ord-1");
+    if (!r.ok) throw new Error("expected ok");
+    expect(r.order.filledUsd).toBeCloseTo(cost as number, 9);
   });
 
   it("E10 no fill time -> filledAt null; unparseable figures -> NaN, left for the scheduler", async () => {
