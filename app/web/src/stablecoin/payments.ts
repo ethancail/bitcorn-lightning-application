@@ -9,9 +9,9 @@ export interface PaidPerson {
   /** Lower case. */
   address: string;
   times: number;
-  /** What left the last time, BitCorn's fee in it: what is typed on MetaMask's form. */
+  /** What left the last time, BitCorn's fee in it. */
   lastUnits: bigint;
-  /** What they got of it: what is typed with the BitCorn wallet. */
+  /** What they got of it: what is typed the next time (amountTyped.ts). */
   lastGot: bigint;
   /** The block of the last one: useBlockTimes.ts knows its day. */
   lastBlock: number;

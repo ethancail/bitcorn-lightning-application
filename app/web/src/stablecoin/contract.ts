@@ -54,6 +54,7 @@ export const ERC20_ABI = parseAbi([
 /**
  * Minimal SettlementRouter ABI — `settle(...)` for writes, the three limit
  * reads for the send's check before any wallet prompt (settleFlow.ts rule 1b),
+ * `feeBps()` for the same (rule 0e: the cache can be minutes old),
  * and `paused()` for the post-revert reason classifier (revertClassifier.ts). Steady-state
  * reads (feeBps, paused, feeRecipient) all go through the API container's
  * cache via /api/stablecoin/contract-state; the only reason to read
@@ -66,6 +67,7 @@ export const SETTLEMENT_ROUTER_ABI = parseAbi([
   "function maxTxAmount() view returns (uint256)",
   "function dailyVolumeCap() view returns (uint256)",
   "function currentWindowVolume() view returns (uint256)",
+  "function feeBps() view returns (uint16)",
   "function paused() view returns (bool)",
 ]);
 

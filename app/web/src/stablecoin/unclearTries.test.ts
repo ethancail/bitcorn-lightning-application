@@ -7,8 +7,9 @@
 // from a wallet that isn't linked now, or one the node's list lacks for good, taken
 // for one that didn't go; the member asked when only a read failed, or when only the
 // page's own approval was sent since; a corrected note paid a second time; one of
-// two equal invoices taken for the other; and one that MetaMask's relayer still sends
-// paid again, because the wallet itself had sent nothing.
+// two equal invoices taken for the other; one that MetaMask's relayer still sends
+// paid again, because the wallet itself had sent nothing; and a bill tried before the fee went on
+// top, or before the fee changed, paid again because its amount is another one now.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettlementRow, SyncCursorResponse } from "./client";
@@ -328,7 +329,7 @@ it("the same amount to the same address is held whatever the note, unless the me
   const ref = attempt(seven, "unclear");
   const check = (p: typeof PAY, n = node([])) => checkEarlier(ME, p, WALLET, triesOf(ME, p), n);
   for (const p of [eight, { ...PAY, note: "" }]) expect(await check(p)).toMatchObject({ kind: "wait" });
-  saidAnother(ME, ref, " Invoice 8");
+  saidAnother(ME, ref, { ...eight, note: " Invoice 8" });
   expect(await check(eight)).toBeNull();
   expect(await check(seven)).toMatchObject({ kind: "wait" });
   // The other one ends unclear too: neither holds the other, each holds itself.
@@ -354,10 +355,38 @@ it("what is known of one invoice says nothing of another of the same amount to t
   }
   // Invoice 8 didn't go, and is put away. Invoice 9 is another payment. Then Invoice 8 again, and that one may have gone.
   const ninth = attempt(nine, "unclear");
-  saidAnother(ME, ninth, "Invoice 8");
+  saidAnother(ME, ninth, eight);
   attempt(eight, "unclear");
   later(MIN);
   expect(await checkEarlier(ME, eight, WALLET, triesOf(ME, eight), node([]))).toMatchObject({ kind: "wait", on: { note: "Invoice 8" } });
+});
+
+// Catches a $25 bill that may have gone as 25.00, before the fee went on top, paid once more as 25.07; and the same when only the fee has changed.
+it("the same bill is held when its total is another one now, under a reference of its own; another amount isn't", async () => {
+  const [before, after] = [25_000_000n, 25_070_000n].map((amountUnits) => ({ ...PAY, amountUnits, note: "" }));
+  const first = attempt(before, "unclear", false);
+  const check = (p: typeof PAY, n = node([])) => checkEarlier(ME, p, WALLET, triesOf(ME, p), n);
+  later(30 * MIN);
+  expect(await check(after)).toMatchObject({ kind: "ask", on: { ref: first } });
+  expect(refFor(ME, after)).not.toBe(first); // the node keeps one amount for a reference
+  expect(await check({ ...after, amountUnits: 25_600_000n })).toBeNull();
+  // MetaMask says that it has another request open: that may be the one from before.
+  attempt(after, "not_taken", false);
+  expect(triesOf(ME, after).map((t) => [t.ref, t.ended_at])).toEqual([[first, undefined]]);
+  expect(await check(after, node([first]))).toEqual({ kind: "went", otherNote: false, otherUnits: "25000000" });
+});
+
+// Catches the first of two bills let go because the member said of the second, a little larger and without a note too, that it is another one.
+it("another payment, told apart by its amount alone, is let go and holds neither the first nor itself for the other", async () => {
+  const [first, second] = [100_260_000n, 100_760_000n].map((amountUnits) => ({ ...PAY, amountUnits, note: "" }));
+  const ref = attempt(first, "unclear");
+  const held = (p: typeof PAY) => holdOn(triesOf(ME, p), WALLET, Date.now())?.on.units;
+  expect(held(second)).toBe("100260000");
+  saidAnother(ME, ref, second);
+  expect([held(second), held(first)]).toEqual([undefined, "100260000"]);
+  attempt(second, "unclear");
+  later(MIN);
+  expect([held(second), held(first)]).toEqual(["100760000", "100260000"]);
 });
 
 // Catches a payment held for good because the only way out was a "no" that wasn't true.

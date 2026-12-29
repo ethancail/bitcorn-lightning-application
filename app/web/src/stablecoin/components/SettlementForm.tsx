@@ -12,6 +12,11 @@
 //
 // The send itself is useSettle.ts; ApproveInWallet.tsx shows it.
 //
+// The member types what they get, and BitCorn's fee goes on top (amountTyped.ts). So
+// everything from here on, the wallet's request and the search for earlier tries included, goes by
+// the total. The rate it is worked out with stands still from the check screen on. When the
+// contract has another one by then, nothing is sent, and the new figures are shown first.
+//
 // A payment that may have gone (unclearTries.ts) is told of here on every screen of
 // the form, held when it is sent again, and let go only by proof or by the member's
 // word (EarlierTry.tsx). While there is one, by MetaMask or by the BitCorn wallet, no
@@ -20,8 +25,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
 import { hasTypo, shortAddress, TYPO, typedAddress } from "../address";
+import { AMOUNT_TYPED } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
-import { formatUsdcGrouped, parseUsdcAmount, withoutThousandsCommas } from "../contract";
+import { formatUsdcExact, formatUsdcGrouped, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit } from "../feePreview";
 import { timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
@@ -50,6 +56,9 @@ const CHECK_SCREEN_SETTLES_MS = 500;
 
 const SAID_NO = "Noted. If you send it again now, it goes at once. If the first one did go, you pay twice.";
 const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before it sends.";
+
+/** The last amount, as the form asks for it: what they got, or what left. */
+const lastOf = (p: PaidPerson): string => (AMOUNT_TYPED === "what_they_get" ? ` they got ${formatUsdcGrouped(p.lastGot)}` : `: ${formatUsdcGrouped(p.lastUnits)}`);
 
 export interface SentPayment {
   txHash: `0x${string}`;
@@ -108,7 +117,16 @@ export default function SettlementForm({
   const link = useConnectLinked(registeredWalletAddress);
 
   const plainAmount = withoutThousandsCommas(amount);
-  const split = useMemo(() => feePreviewSplit(contractState, plainAmount), [contractState, plainAmount]);
+  const nodeBps = contractState?.current_fee_bps ?? null;
+  /** The contract's own rate, where the check before a payment found another than the node had: until the node has read one since. */
+  const [newer, setNewer] = useState<{ bps: number; than: number | null } | null>(null);
+  const bpsNow = newer !== null && newer.than === nodeBps ? newer.bps : nodeBps;
+  /** The rate the check screen shows, and while the wallet is open too: no figure there changes by itself. */
+  const [checkedBps, setCheckedBps] = useState<number | null>(null);
+  const feeBps = phase === "check" ? checkedBps : bpsNow;
+  const split = useMemo(() => feePreviewSplit(feeBps, plainAmount), [feeBps, plainAmount]);
+  /** What leaves. Without figures what was typed, for the guard to say what is wrong with it. */
+  const total = split ? formatUsdcExact(split.pays) : plainAmount;
   const isPaused = contractState?.is_paused ?? false;
   const settle = useSettle({
     memberPubkey,
@@ -121,7 +139,7 @@ export default function SettlementForm({
     railLoopHasRun: (cursor?.last_attempt_at ?? 0) > 0,
     bitcorn,
     onSubmitted: (txHash) => {
-      if (split) onSent({ txHash, amountUnits: split.senderPays, recipientGets: split.recipientGets });
+      if (split) onSent({ txHash, amountUnits: split.pays, recipientGets: split.gets });
     },
   });
   const { step } = settle;
@@ -136,10 +154,10 @@ export default function SettlementForm({
   }, [screen]);
   const checkShownAt = useRef(0);
 
-  const numbers = split && contractState && (
+  const numbers = split && feeBps !== null && (
     <PaymentNumbers
-      split={split}
-      feeBps={contractState.current_fee_bps}
+      bill={split}
+      feeBps={feeBps}
       walletFeeFrom={settle.walletAddsFee ? settle.walletName : null}
     />
   );
@@ -150,7 +168,8 @@ export default function SettlementForm({
     settle.clear();
     if (next === "check") {
       checkShownAt.current = Date.now();
-      settle.atCheckScreen({ recipient, amount: plainAmount });
+      setCheckedBps(bpsNow);
+      settle.atCheckScreen({ recipient, amount: total });
     }
     setPhase(next);
   }
@@ -165,7 +184,7 @@ export default function SettlementForm({
       return;
     }
     if (phase === "amount") {
-      const checked = settle.guard({ recipient, amount: plainAmount });
+      const checked = settle.guard({ recipient, amount: total });
       if (checked.ok) goTo("check");
       else setProblem(checked.message);
       return;
@@ -176,18 +195,18 @@ export default function SettlementForm({
 
   /** `these`: payments by other wallets that the member has just said are for something else. */
   function send(these: readonly string[] = []) {
+    if (!split || feeBps === null) return;
     const now = new Set([...others, ...these]);
     setOthers(now);
     setAnswered(null);
-    void settle.submit({ recipient, amount: plainAmount, reference, walletFeeShown: settle.walletAddsFee, others: now });
+    void settle.submit({ recipient, amount: total, feeBps, reference, walletFeeShown: settle.walletAddsFee, others: now });
   }
 
   // Payments that may have gone, and what stands in the way of this one.
   const unclear = useUnclearTries(memberPubkey);
   const [answered, setAnswered] = useState<string | null>(null);
   const [others, setOthers] = useState<ReadonlySet<string>>(new Set());
-  const amountUnits = parseUsdcAmount(plainAmount);
-  const typed = amountUnits === null ? null : { recipient, amountUnits, note: reference };
+  const typed = split && { recipient, amountUnits: split.pays, note: reference };
   const held = step.kind === "held" && step.hold.kind !== "elsewhere" && step.hold.kind !== "elsewhere_unread" ? step.hold : null;
   const notRead = step.kind === "held" && step.hold.kind === "elsewhere_unread";
   const byAnother = step.kind === "held" && step.hold.kind === "elsewhere" ? step.hold.on : null;
@@ -224,7 +243,7 @@ export default function SettlementForm({
           <i aria-hidden>⚠</i>
           <span>
             {heldForNone
-              ? "This try sent no USDC. Your earlier try for the same amount to the same address may be in your payments by now. Check there before you send again."
+              ? "This try sent no USDC. Your earlier try may be in your payments by now. Check there before you send again."
               : answered}
           </span>
         </div>
@@ -246,6 +265,7 @@ export default function SettlementForm({
           justRefused={held !== null}
           justEnded={step.kind === "stopped" && step.tryId === earlierTry.id}
           otherNote={held !== null && earlierTry.note !== reference.trim()}
+          otherAmount={held !== null && typed !== null && earlierTry.units !== typed.amountUnits.toString()}
           othersHold={otherTries}
           onSaidYes={() => {
             saidYes(memberPubkey, earlierTry.ref);
@@ -259,7 +279,7 @@ export default function SettlementForm({
             setAnswered(earlierTry.ended_at === undefined ? null : otherTries ? SAID_NO_OTHERS : SAID_NO);
           }}
           onSaidAnother={() => {
-            saidAnother(memberPubkey, earlierTry.ref, reference);
+            if (typed) saidAnother(memberPubkey, earlierTry.ref, typed);
             send();
           }}
         />
@@ -271,7 +291,13 @@ export default function SettlementForm({
   // only asks for another look at them stays on the check screen.
   const refused = step.kind === "error" ? step : null;
   useEffect(() => {
-    if (refused && refused.fix !== "see_wallet_fee") setPhase("amount");
+    if (!refused || refused.fix === "see_wallet_fee") return;
+    if (refused.fix !== "see_fee" || refused.feeBps === undefined) return setPhase("amount");
+    setNewer({ bps: refused.feeBps, than: nodeBps });
+    setCheckedBps(refused.feeBps);
+    checkShownAt.current = Date.now(); // a tap meant for the figures before these doesn't send
+    // Only when it is refused, not when the node reads the fee.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refused]);
 
   if (settle.waiting) {
@@ -363,7 +389,7 @@ export default function SettlementForm({
       {person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
-          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time: {formatUsdcGrouped(person.lastUnits)}.</span>
+          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person)}.</span>
         </div>
       ) : (
         !onItsWay && (
@@ -450,7 +476,7 @@ export default function SettlementForm({
                     <div>
                       <div className="t"><span className="ident">{shortAddress(p.address)}</span></div>
                       <div className="s">
-                        Paid {timesPaid(p.times)}. {p.times > 1 && "Last: "}{formatUsdcGrouped(p.lastUnits)}
+                        Paid {timesPaid(p.times)}. Last time{lastOf(p)}
                       </div>
                     </div>
                     <button
@@ -484,7 +510,7 @@ export default function SettlementForm({
           </div>
           <div className="f">
             <label htmlFor="sc-amount">
-              <span>How much?</span>
+              <span>{AMOUNT_TYPED === "what_they_get" ? "How much should they get?" : "How much?"}</span>
               {balance !== null && <span className="quiet">You have {balance}</span>}
             </label>
             <div className="amt-in">
@@ -571,7 +597,7 @@ export default function SettlementForm({
           {reference.trim() !== "" && <p className="hint">Note: {reference.trim()}</p>}
           <div className="acts">
             <button type="submit" className="btn btn-primary btn-lg wide-ph" disabled={!canSend || !split || !settle.ready}>
-              {settle.ready ? "Send " : "Checking "}{split ? formatUsdcGrouped(split.senderPays) : ""} USDC
+              {settle.ready ? "Send " : "Checking "}{split ? formatUsdcGrouped(split.pays) : ""} USDC
             </button>
           </div>
           <p>

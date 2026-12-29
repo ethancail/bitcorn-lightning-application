@@ -7,7 +7,8 @@
 // may have paid, or did, paid again with MetaMask, whose amount for it is another one,
 // or one that another MetaMask account has just paid;
 // the member's "another payment" about one bill taken for the next one; a list
-// that was never read taken for an empty one; and the warning about an address nobody has paid taken away by a device on the farm's
+// that was never read taken for an empty one; the fee taken out of what was typed, or another total
+// asked of the wallet than the page showed; a bill tried before the fee went on top paid again after it; and the warning about an address nobody has paid taken away by a device on the farm's
 // network, which can tell the node that a payment went, or link a wallet of its own for a moment.
 
 import { act } from "react-dom/test-utils";
@@ -21,6 +22,9 @@ const w = vi.hoisted(() => ({
   metaMask: true,
   chain: 8453,
   allowance: 0n,
+  /** The contract's own rate. The node says `nodeBps`, which may be older. */
+  feeBps: 0,
+  nodeBps: 0,
   nodeDown: false,
   rows: [] as unknown[],
   // What the wallet has sent, in order: each counts, and an approval does too.
@@ -35,7 +39,7 @@ const w = vi.hoisted(() => ({
 
 vi.mock("wagmi", () => {
   const client = {
-    readContract: async (a: { functionName: string }) => (a.functionName === "allowance" ? w.allowance : a.functionName === "currentWindowVolume" ? 0n : 10n ** 12n),
+    readContract: async (a: { functionName: string }) => (a.functionName === "feeBps" ? w.feeBps : a.functionName === "allowance" ? w.allowance : a.functionName === "currentWindowVolume" ? 0n : 10n ** 12n),
     getBalance: async () => 10n ** 15n,
     getGasPrice: async () => 10n ** 7n,
     estimateContractGas: async () => 90_000n,
@@ -98,7 +102,7 @@ async function open(bitcorn: object | null = null) {
   await act(async () =>
     root.render(
       <SettlementForm
-        contractState={{ settlement_router_address: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf", current_fee_bps: 0, is_paused: false } as never}
+        contractState={{ settlement_router_address: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf", current_fee_bps: w.nodeBps, is_paused: false } as never}
         cursor={null}
         memberPubkey={ME}
         registeredWalletAddress={WALLET}
@@ -146,11 +150,11 @@ async function type(note = "", amount = "100") {
   await fill("#sc-note", note);
 }
 /** On from the amount, or from what the page said last, or once more from the check screen. That one takes no tap in its first half second. */
-async function sendIt() {
+async function sendIt(button = "Send 100") {
   if (page.textContent!.includes("Back to the payment")) await press("Back to the payment");
   if (page.querySelector("#sc-amount")) await press("Next: check it");
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 600);
-  await press("Send 100");
+  await press(button);
 }
 async function send(note?: string) {
   await type(note);
@@ -168,7 +172,7 @@ beforeEach(() => {
   localStorage.clear();
   sharedSettlePrompt.open = false;
   asked = [];
-  Object.assign(w, { metaMask: true, chain: 8453, allowance: 0n, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [], askedDown: false });
+  Object.assign(w, { metaMask: true, chain: 8453, allowance: 0n, feeBps: 0, nodeBps: 0, nodeDown: false, rows: [], sent: ["0x01", "0x02"], askedOfBitcorn: [], wentElsewhere: [], askedDown: false });
 });
 afterEach(async () => {
   await leave();
@@ -348,7 +352,53 @@ it("a no about one of two equal invoices is said to send at once only when the o
   expect(settles()).toBe(3);
 });
 
-// One bill of $100.00 leaves the BitCorn wallet as 100.26, and MetaMask as 100.00.
+const rate = (feeBps: number, nodeBps = feeBps) => Object.assign(w, { feeBps, nodeBps });
+/** What the page says leaves, BitCorn takes, and they get. */
+const figures = () => [...page.querySelectorAll(".two .r strong")].map((x) => x.textContent!.replace(" USDC", ""));
+it("they get what was typed: the total with the fee is what the page shows, what is allowed and what is sent", async () => {
+  rate(25);
+  w.write = async (a) => (asked.push(a), HASH);
+  await open();
+  await type("", "25");
+  expect(figures()).toEqual(["25.07", "0.062675", "25.007325"]);
+  await sendIt("Send 25.07");
+  expect(asked.map((a) => [a.functionName, a.args[1]])).toEqual([["approve", 25_070_000n], ["settle", 25_070_000n]]);
+  expect(getPendingEntries(ME)[0].amount_units_raw).toBe("25070000");
+});
+
+it("the fee changed since the node read it: nothing is asked for until the new total was on the page, and then that total", async () => {
+  rate(50, 25);
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), HASH);
+  await open();
+  await type("", "25");
+  await sendIt("Send 25.07");
+  expect(asked).toEqual([]);
+  expect(figures()).toEqual(["25.13", "0.12565", "25.00435"]);
+  await press("Send 25.13"); // a second tap meant for the first figures
+  expect(asked).toEqual([]);
+  await sendIt("Send 25.13");
+  expect(asked.map((a) => a.args[1])).toEqual([25_130_000n]);
+});
+
+it("a try from before the fee went on top, of 25.00, holds the same bill of 25.07, until the member says that this is another one", async () => {
+  rate(25);
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), HASH);
+  // As the version before wrote it.
+  localStorage.setItem(`bitcorn:stablecoin:unclear:${ME}`, JSON.stringify([{ id: "old", ref: `0x${"5".repeat(64)}`, recipient: TO, units: "25000000", note: "", from: WALLET, count: 2, others: [], asked_at: Date.now() - 3_600_000, ended_at: Date.now() - 3_600_000 }]));
+  await open();
+  await type("", "25");
+  await sendIt("Send 25.07");
+  expect(settles()).toBe(0);
+  expect(page.textContent).toMatch(/earlier try to send 25\.00 USDC.*may have gone.*can be this same bill/);
+  await press("This is another payment");
+  expect(settles()).toBe(0);
+  await press("Yes, send it now");
+  expect(settles()).toBe(1);
+});
+
+// One bill of $100.00 left the BitCorn wallet as 100.26, and MetaMask as 100.00 until the fee went on top there too.
 /** This page's own last look at what the BitCorn wallet was asked for: nothing. */
 const BITCORN = { inDoubt: [], went: [], moves: [], others: { read: true, fails: 0 } };
 it("a bill that the BitCorn wallet may have paid isn't paid with MetaMask until the member says that this is another one", async () => {
