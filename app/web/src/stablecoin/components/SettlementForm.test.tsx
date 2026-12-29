@@ -234,7 +234,7 @@ it("says why it stopped, also when the earlier try's entry went during the run",
   w.write = (a) => (asked.push(a), a.functionName === "approve" ? approval.promise : Promise.resolve(HASH));
   await sendIt();
   expect(asked).toHaveLength(2);
-  forgetListed(ME, [ref]); // the list on the page has it
+  await act(async () => forgetListed(ME, [ref])); // the list on the page has it
   w.nodeDown = true;
   approval.answer(HASH);
   await settle();
@@ -386,7 +386,7 @@ it("one on its way from another MetaMask account holds the same bill, and this a
   await open(BITCORN);
   await send();
   expect(settles()).toBe(0);
-  onItsWay(WALLET);
+  await act(async () => onItsWay(WALLET));
   await sendIt();
   expect(settles()).toBe(1);
 });
