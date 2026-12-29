@@ -85,7 +85,7 @@ import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
-import { openAndRecord, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
+import { openAndRecord, openingCutOff, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
 import { executeLoopOut, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
@@ -156,8 +156,8 @@ function applyKrakenAddress(resolution: AddressResolution): void {
   db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = ?, withdraw_address_id = ? WHERE id = 1`)
     .run(matched?.methodId ?? null, matched?.addressId ?? null);
   if (activeProvider(db) === "kraken") {
-    db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
-      .run(matched ? Math.floor(Date.now() / 1000) : null);
+    if (matched) caps.addressConfirmed(db);
+    else db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = NULL WHERE id = 1`).run();
   }
 }
 import {
@@ -2685,14 +2685,17 @@ async function dispatchRequest(
               })
             );
           } catch (openErr: any) {
-            // Update execution as failed
-            updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
-            await refundChannelFeeIfNotStarted(costId, (pending) => {
+            // Failed only when it's known: when the line to LND broke, or LND doesn't answer
+            // now, it may still be opening. The record then stays open, with its charge, and
+            // after an hour LND is asked about both (settleStaleExpansions).
+            const known = !openingCutOff(openErr) && await refundChannelFeeIfNotStarted(costId, (pending) => {
               const started = pending.find((c) =>
                 c.is_opening && !c.is_partner_initiated && c.partner_public_key === peerPubkey &&
                 c.capacity === capacitySats && !isRecordedFunding(c.transaction_id));
               return started ? { txid: started.transaction_id } : null;
             });
+            if (known) updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
+            else console.warn(`[expansion] opening ${execId} ended without LND's word; asked again in an hour:`, openErr);
             // LND refused the rate as below this node's relay floor (D6 ruling).
             if (isFeeRateTooLowRefusal(openErr)) {
               res.writeHead(400, { "Content-Type": "application/json" });
@@ -4358,7 +4361,7 @@ async function dispatchRequest(
   // Member swap endpoints
   if (req.method === "POST" && req.url === "/api/swaps/loop-out/quote") {
     try { await handleMemberLoopOutQuote(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4366,7 +4369,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/api/swaps/loop-out") {
     try { await handleMemberLoopOut(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4710,7 +4713,7 @@ async function dispatchRequest(
         // misdescribe it. 503 for a dependency that is simply not answering.
         // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
-          result.code === "amount_changed" || result.code === "buy_outcome_unknown" ? 409
+          result.code === "amount_changed" || result.code === "buy_outcome_unknown" || result.code === "tick_in_flight" ? 409
           : result.code === "not_entitled" ? 403
           : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
@@ -5201,6 +5204,8 @@ async function dispatchRequest(
           currency_preference: cfg.currency_preference,
           withdraw_address: cfg.withdraw_address,
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
+          // The exchange refused the address: nothing is withdrawn until it is confirmed again.
+          withdrawals_wait: cfg.withdrawals_wait === 1,
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
           // F-E: the auto-pause threshold the web names (env-driven); null
@@ -5512,19 +5517,16 @@ async function dispatchRequest(
           updates.push("sweep_day_of_week = ?");
           params.push(d);
         }
-        if (parsed.whitelist_confirmed === true) {
-          updates.push("withdraw_address_whitelisted_at = ?");
-          params.push(Math.floor(Date.now() / 1000));
-        }
+        const addressConfirmed = parsed.whitelist_confirmed === true;
 
-        if (updates.length === 0) {
+        if (updates.length === 0 && !addressConfirmed) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "no_fields_to_update" }));
           return;
         }
 
-        params.push(1);
-        db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
+        if (updates.length > 0) db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = 1`).run(...params);
+        if (addressConfirmed) caps.addressConfirmed(db);
         const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get() as Record<string, unknown> & {
           base_unit_usd: number; frequency: string;
         };

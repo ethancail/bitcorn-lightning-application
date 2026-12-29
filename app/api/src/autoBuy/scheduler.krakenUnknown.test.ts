@@ -294,7 +294,7 @@ describe("G2-row: the row records the order that was placed", () => {
 });
 
 describe("G3: a failed lookup keeps the buy held", () => {
-  it("U3 the next tick's lookup fails (a transient 502): no failed_buy, the slot stays held, a failure counts; the tick after records it, once", async () => {
+  it("U3 the next tick's lookup fails (a transient 502): no failed_buy, the slot stays held, no failure counts; the tick after records it, once", async () => {
     await unknownFilledBuy();
     // One failed lookup, then Kraken answers again: a failed lookup must hold
     // the buy for the next tick, not be read as "not found" and passed on.
@@ -303,7 +303,7 @@ describe("G3: a failed lookup keeps the buy held", () => {
     await tickAt(T0 + 900);
     expect(buys().map((r) => r.status)).toEqual(["buy_outcome_unknown"]);
     expect(runs().filter((r) => r.status === "failed_buy")).toEqual([]);
-    expect(config()).toMatchObject({ next_run_at: SLOT, consecutive_failures: 2 });
+    expect(config()).toMatchObject({ next_run_at: SLOT, consecutive_failures: 1 }); // the lost answer's own
     expect(count("POST /0/private/AddOrder")).toBe(1);
 
     delete overrides["POST /0/private/OpenOrders"];
@@ -447,11 +447,11 @@ describe("controls", () => {
     expect(config().next_run_at).toBeGreaterThan(T0);
   });
 
-  it("N4 pause then enable while held: the held id survives and the order is recorded", async () => {
+  it("N4 pause then enable while held: the order is recorded meanwhile, and not placed again", async () => {
     await unknownFilledBuy();
     db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = 'user_paused' WHERE id = 1`).run();
     await tickAt(T0 + 900);
-    expect(buys().filter((r) => RECORDED.includes(r.status))).toEqual([]);
+    expectReconciled();
     db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`).run();
     await tickAt(T0 + 1800);
     expectReconciled();

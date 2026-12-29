@@ -473,7 +473,7 @@ describe("the network fee of an open or a close is a cost, and counts toward the
   const costs = () => db.prepare("SELECT type, fee_paid_sats, chain_txid FROM treasury_rebalance_costs").all();
   const open = () => post(EXPANSION, rawBody(EXPANSION, 10));
   const close = (extra: Record<string, unknown> = {}) => post(ROTATION, rawBody(ROTATION, 10, extra));
-  const failed = [503, "FailedToOpenChannel", { err: "Connection dropped" }];
+  const failed = [503, "FailedToOpenChannel", { err: "received funding error" }];
 
   it("each is charged once, to the side that pays", async () => {
     await open();
@@ -520,5 +520,16 @@ describe("the network fee of an open or a close is a cost, and counts toward the
     m.pending = null;
     await close();
     expect(costs().map((c: any) => c.chain_txid)).toEqual(["12".repeat(32), "34".repeat(32), null]);
+  });
+
+  it.each([
+    ["LND doesn't answer after it failed", () => { m.openRejectsWith = failed; m.pending = null; }],
+    ["the line to LND broke, and LND lists nothing yet", () => { m.openRejectsWith = [503, "FailedToOpenChannel", { err: "Connection dropped" }]; }],
+  ])("an opening nobody knows the end of keeps its charge and stays open in the record, for the hourly look: %s", async (_name, arrange) => {
+    arrange();
+    expect((await open()).status).toBe(500);
+    expect(costs()).toEqual([{ type: "channel_open", fee_paid_sats: 1_650, chain_txid: null }]);
+    expect(db.prepare("SELECT status, cost_id IS NOT NULL AS charged FROM treasury_expansion_executions ORDER BY id DESC LIMIT 1").get())
+      .toEqual({ status: "requested", charged: 1 });
   });
 });

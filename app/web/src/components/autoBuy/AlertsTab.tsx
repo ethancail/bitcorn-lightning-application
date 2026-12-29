@@ -31,7 +31,7 @@ const TYPE_LABELS: Record<string, string> = {
   AUTOBUY_NO_BTC_ACCOUNT: "No bitcoin account",
   AUTOBUY_NOT_ENOUGH_BTC: "Not enough bitcoin",
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "Membership not confirmed",
-  AUTOBUY_WALLET_CHANGED: "New Lightning wallet",
+  AUTOBUY_WALLET_CHANGED: "Withdrawal address not in the wallet",
   AUTOBUY_WITHDRAWAL_UNCHECKED: "Withdrawal not checked",
   AUTOBUY_WITHDRAWAL_ON_HOLD: "Withdrawal on hold",
 };

@@ -275,7 +275,7 @@ describe("unknown outcomes", () => {
     expect(count("POST /0/private/AddOrder")).toBe(3);
     await tickAt(T0 + 3 * 900);
     expect(count("POST /0/private/AddOrder")).toBe(3);
-    expect(runs().map((r) => r.status)).toEqual(["buy_outcome_unknown"]); // one held buy, every retry under its id
+    expect(runs()).toMatchObject([{ status: "failed_buy", error_code: "not_placed_while_paused" }]); // one row, every retry under its id
   });
 
   it("F5 an unknown withdrawal (create 502, not listed) ends failed_withdraw/withdraw_outcome_unknown with SWEEP_FAILED, and is NEVER re-sent", async () => {

@@ -9,19 +9,23 @@ export type RebalanceCostType = "loop_out" | "loop_in" | "manual" | "channel_ope
  * closes. Rows written earlier can carry the types of removed paths
  * ('circular', 'keysend'); every reader sums all rows regardless of type, so they
  * still count toward `net_sats` and the daily loss cap.
+ *
+ * `swap`: for a Loop Out, the label its swap will carry at loopd (migration 114), and
+ * the quoted prepay.
  */
 export function insertRebalanceCost(
   type: RebalanceCostType,
   tokens: number,
   feePaidSats: number,
-  relatedChannel?: string | null
+  relatedChannel?: string | null,
+  swap?: { label: string; prepaySat: number }
 ): number {
   const now = Date.now();
   const result = db.prepare(
     `INSERT INTO treasury_rebalance_costs
-     (type, tokens, fee_paid_sats, related_channel, created_at)
-     VALUES (?, ?, ?, ?, ?)`
-  ).run(type, tokens, feePaidSats, relatedChannel ?? null, now);
+     (type, tokens, fee_paid_sats, related_channel, created_at, swap_label, prepay_sat)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(type, tokens, feePaidSats, relatedChannel ?? null, now, swap?.label ?? null, swap?.prepaySat ?? null);
   return Number(result.lastInsertRowid);
 }
 
@@ -38,9 +42,22 @@ export type OpenLoopOutCost = {
   prepay_sat: number;
 };
 
-/** Record which swap a cost is for, once loopd has accepted it (migration 092). */
-export function linkCostToSwap(id: number, swapId: string, prepaySat: number): void {
-  db.prepare("UPDATE treasury_rebalance_costs SET swap_id = ?, prepay_sat = ? WHERE id = ?").run(swapId, prepaySat, id);
+/** Record which swap a cost is for, once loopd has accepted it or lists it (migration 092). */
+export function linkCostToSwap(id: number, swapId: string): void {
+  db.prepare("UPDATE treasury_rebalance_costs SET swap_id = ? WHERE id = ?").run(swapId, id);
+}
+
+export type UnconfirmedLoopOutCost = { id: number; tokens: number; swap_label: string; created_at: number };
+
+/** Costs whose Loop Out loopd hasn't confirmed: its answer didn't come, or the app stopped
+ *  before it did. The swap may be running. A week, as openLoopOutCosts. */
+export function unconfirmedLoopOutCosts(): UnconfirmedLoopOutCost[] {
+  return db
+    .prepare(
+      `SELECT id, tokens, swap_label, created_at FROM treasury_rebalance_costs
+       WHERE swap_label IS NOT NULL AND swap_id IS NULL AND created_at >= ? ORDER BY created_at DESC`
+    )
+    .all(Date.now() - 7 * 86_400_000) as UnconfirmedLoopOutCost[];
 }
 
 /** Costs whose swap has not been settled. A week covers any swap; a row loopd
@@ -56,7 +73,7 @@ export function openLoopOutCosts(): OpenLoopOutCost[] {
 
 /** Settle a swap's cost for good: `feeSats` stands from now on. */
 export function closeLoopOutCost(id: number, feeSats: number): void {
-  db.prepare("UPDATE treasury_rebalance_costs SET fee_paid_sats = ?, swap_id = NULL WHERE id = ? AND swap_id IS NOT NULL")
+  db.prepare("UPDATE treasury_rebalance_costs SET fee_paid_sats = ?, swap_id = NULL, swap_label = NULL WHERE id = ? AND swap_id IS NOT NULL")
     .run(feeSats, id);
 }
 

@@ -429,6 +429,30 @@ describe("the Lightning wallet", () => {
     expect(config().enabled).toBe(1);
   });
 
+  it("known, then restored from its words: the same node, whose wallet doesn't have the address any more. Waits while it scans, then stops, unsent", async () => {
+    await learn();
+    bought(0.05);
+    Object.assign(h.wallet, { synced: false, addresses: [], keys: [] });
+    await tickAt(T0);
+    expect(config().enabled).toBe(1);
+    Object.assign(h.wallet, { synced: true, addresses: ["bcrt1qused"] });
+    await tickAt(T0 + TICK);
+    expect(sends).toEqual([]);
+    expect(config()).toMatchObject({ enabled: 0, paused_reason: "wallet_changed" });
+  });
+
+  it.each([
+    ["can't sign, but lists the address", ["bcrt1qnode"]],
+    ["can neither sign nor list (before 0.16, or too slow)", null],
+  ])("known, and an LND that %s: goes on", async (_n, addresses) => {
+    await learn();
+    bought(0.05);
+    Object.assign(h.wallet, { addresses, keys: [] });
+    await tickAt(T0);
+    expect(sends).toHaveLength(1);
+    expect(config().enabled).toBe(1);
+  });
+
   // A wallet restored from its words finds its addresses block by block, and LND answers meanwhile.
   it("the node's own wallet, still catching up: not stopped, and the withdrawal waits until its address is there", async () => {
     bought(0.05);

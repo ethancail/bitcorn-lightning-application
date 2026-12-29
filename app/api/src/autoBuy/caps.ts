@@ -192,7 +192,7 @@ export function capWarning(baseUnitUsd: number, frequency: string, multiplier: n
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
  * hit. Returns the new count. A pause that already names what to fix (the address,
- * the key) keeps its reason. While a limit is rejected the pause keeps that
+ * the key, a new wallet) keeps its reason. While a limit is rejected the pause keeps that
  * reason: it is what the operator must fix, and the scheduler goes on looking
  * up a held buy under it.
  */
@@ -205,7 +205,7 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
      SET consecutive_failures = consecutive_failures + 1,
          paused_reason = CASE
            WHEN consecutive_failures + 1 < ? THEN paused_reason
-           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid') THEN paused_reason
+           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid', 'wallet_changed') THEN paused_reason
            ELSE ?
          END,
          enabled = CASE
@@ -230,6 +230,19 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
  */
 export function resetFailureCounter(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0 WHERE id = 1`).run();
+}
+
+/**
+ * The withdrawal address is confirmed, by the member (Coinbase) or by Kraken's own list:
+ * after a refusal the wait ends, and so does the pause that named the address. Auto-Buy
+ * itself stays off, so that nothing is bought only to get the bitcoin home.
+ */
+export function addressConfirmed(db: Database.Database): void {
+  db.prepare(
+    `UPDATE autobuy_config SET withdraw_address_whitelisted_at = ?, withdrawals_wait = 0,
+        paused_reason = CASE WHEN paused_reason = 'address_not_whitelisted' THEN NULL ELSE paused_reason END
+      WHERE id = 1`,
+  ).run(Math.floor(Date.now() / 1000));
 }
 
 /** The member turns Auto-Buy on (POST /enable): the pause, the count of failures and a wait for the address end. */

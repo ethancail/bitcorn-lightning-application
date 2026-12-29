@@ -66,7 +66,7 @@ vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { dismissAlert } from "./alertStore";
-import { turnOn } from "./caps";
+import { addressConfirmed, turnOn } from "./caps";
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
 let db: Database.Database;
@@ -563,6 +563,33 @@ describe("B · a failed withdrawal", () => {
     expect(run(id).status).toBe("withdraw_placed");
   });
 
+  it("B23d after an address refusal, confirming the address sends what waits, and buys nothing", async () => {
+    seed(); // a buy is due by the next withdrawal day
+    assigned(0.001);
+    stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: "not whitelisted" });
+    await sched.runTick(db);
+    const id = assigned(0.002);
+    at(nowSec() + WEEK);
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "cb-tx-1" });
+    addressConfirmed(db); // what PATCH /config whitelist_confirmed does
+    await sched.runTick(db);
+    expect(run(id).status).toBe("withdraw_placed");
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: null });
+  });
+
+  it("B23e Auto-Buy is on and the wait is still set (an older version turned it on): withdrawals go on, also after a later pause", async () => {
+    seed({ withdrawals_wait: 1, next_run_at: nowSec() + 9 * WEEK });
+    const first = assigned(0.001);
+    await sched.runTick(db);
+    expect(run(first).status).toBe("withdraw_placed");
+    db.prepare("UPDATE autobuy_config SET enabled = 0, paused_reason = 'user_paused'").run();
+    const later = assigned(0.002);
+    at(nowSec() + WEEK);
+    await sched.runTick(db);
+    expect(run(later).status).toBe("withdraw_placed");
+  });
+
   it("B26 a 400 as the third failure in a row -> the pause still names the address, not the count", async () => {
     seed({ consecutive_failures: 2 });
     assigned(0.001);
@@ -678,6 +705,14 @@ describe("B · the withdraw poll", () => {
       await sched.runTick(db);
       expect(sweep(sweepId)).toMatchObject({ status: "confirmed", withdraw_txid: null });
       for (const id of runIds) expect(run(id)).toMatchObject({ status: "withdraw_confirmed", withdraw_txid: null });
+    });
+
+    it("B30b the third failure while paused for a new wallet -> the pause still names the wallet, not the count", async () => {
+      seed({ enabled: 0, paused_reason: "wallet_changed", consecutive_failures: 2 });
+      placedSweep("cb-tx-9");
+      stubs.pollWithdraw.mockResolvedValue({ ok: true, withdraw: { transaction_id: "cb-tx-9", status: "failed" } });
+      await sched.runTick(db);
+      expect(cfg()).toMatchObject({ paused_reason: "wallet_changed", consecutive_failures: 3 });
     });
 
     for (const status of ["failed", "cancelled"]) {

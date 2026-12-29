@@ -295,6 +295,27 @@ describe("a member's opening that hangs", () => {
     await vi.waitFor(() => expect(notes()).toEqual([{ status: "succeeded", funding_txid: "ef".repeat(32) }]));
   });
 
+  it.each([
+    ["the connection dropped", [503, "FailedToOpenChannel", { err: "Connection dropped" }]],
+    ["an end without a word", [503, "UnknownChannelOpenStatus"]],
+  ])("the line to LND breaks during it (%s): it stays open in the record, and no second one starts", async (_name, err) => {
+    m.status = statusWith(true);
+    m.openRejectsWith = err;
+    expect(await open()).toEqual({ status: 504, body: { error: "hub_open_unanswered" } });
+    expect(notes()).toEqual([{ status: "requested", funding_txid: null }]);
+    m.openRejectsWith = null;
+    expect(await open()).toEqual({ status: 409, body: { error: "hub_open_unfinished" } });
+    expect(m.openCalls).toBe(1);
+  });
+
+  it("permit: LND couldn't be reached at all: nothing was sent, and the next starts at once", async () => {
+    m.status = statusWith(true);
+    m.openRejectsWith = [503, "FailedToOpenChannel", { err: "No connection established. Last error: connect ECONNREFUSED 10.21.21.9:10009." }];
+    await open();
+    m.openRejectsWith = null;
+    expect((await open()).status).toBe(200);
+  });
+
   it("permit: a failed one lets the next start at once, and one without an end after an hour", async () => {
     m.status = statusWith(true);
     m.openRejectsWith = [503, "PeerIsNotOnline"];

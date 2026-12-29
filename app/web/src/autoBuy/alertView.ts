@@ -509,12 +509,13 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       };
     case "AUTOBUY_WALLET_CHANGED":
       return {
-        title: "Auto-Buy stopped: your node has a new Lightning wallet",
+        title: "Auto-Buy stopped: your node's wallet doesn't have the withdrawal address any more",
         message:
-          `Its withdrawal address belonged to the old wallet, so nothing more is sent there. ` +
-          `To start again, set up the new address on the DCA Strategy tab and turn Auto-Buy back on. ` +
-          `Also remove the old address at ${ex}. ` +
-          `Bitcoin sent to the old address earlier is in the old wallet; only that wallet's recovery words reach it.`,
+          `That happens when your node gets a new wallet, or when its wallet is restored from its recovery words. ` +
+          `Nothing more is sent to that address. ` +
+          `To start again, set up the address now shown on the DCA Strategy tab and turn Auto-Buy back on. ` +
+          `If it's a different one, also remove the old address at ${ex}. ` +
+          `Bitcoin sent to the old address earlier belongs to the wallet that made it: restoring that wallet from its recovery words finds it.`,
         icon,
       };
     case "AUTOBUY_WITHDRAWALS_UNAVAILABLE":

@@ -180,10 +180,24 @@ describe("what a top-up paid the network", () => {
   });
 
   it.each([
-    ["LND can't be read", () => void (live.lndDown = true)],
-    ["the refund isn't in LND's list", () => void (live.transactions = [sent])],
-  ])("%s: Loop's figure stands, never a smaller one", async (_, arrange) => {
-    arrange();
+    ["finished", "SUCCESS", null, "completed", 171 + 3_875],
+    ["refunded", "FAILED", "FAILURE_REASON_TIMEOUT", "failed", 171 + 7_656],
+  ])("%s while LND can't be read: the end shows, no cost is claimed, and the next tick asks again", async (_, state, reason, status, fee) => {
+    live.lndDown = true;
+    live.transactions = [refund, sent];
+    const id = started("loop_in");
+    const parts = () => receiptFor({ status }, db.prepare("SELECT event_type, event_json FROM swap_events WHERE swap_request_id = ? ORDER BY rowid").all(id) as any[]);
+    await says(id, state, reason, { server: 171, onchain: 3_850 });
+    expect(row(id)).toMatchObject({ status, actual_fee_sat: null });
+    expect(parts()).toBeNull();
+    live.lndDown = false;
+    await poll();
+    expect(row(id)).toMatchObject({ status, actual_fee_sat: fee });
+    expect(parts()?.total_sat ?? fee).toBe(fee);
+  });
+
+  it("the refund isn't in LND's list: Loop's figure stands, never a smaller one", async () => {
+    live.transactions = [sent];
     const id = started("loop_in");
     await says(id, "FAILED", "FAILURE_REASON_TIMEOUT", { onchain: 7_631 });
     expect(row(id)).toMatchObject({ status: "failed", actual_fee_sat: 7_631 });

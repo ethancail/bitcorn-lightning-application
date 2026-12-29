@@ -18,6 +18,24 @@ const HOLDS_UP_FOR_MS = 60 * 60_000;
 
 export const STILL_OPENING = Symbol("still opening");
 
+/** What the gRPC client itself says when a call that was sent ends without LND's answer
+ *  (@grpc/grpc-js 1.x subchannel-call.js). A line that was never there reads "No
+ *  connection established": nothing was sent, and it isn't one of these. */
+const NO_ANSWER_FROM_LND =
+  /^(Connection dropped|Call cancelled|No status information received|Received RST_STREAM with code|(read|write) E(CONNRESET|TIMEDOUT|PIPE))/;
+
+/**
+ * Did the line to LND break while it was opening a channel? Then the error says nothing
+ * about the opening: LND goes on when its caller is gone. ln-service keeps only the text,
+ * and has a code of its own for an end without any (lightning open_channel.js).
+ */
+export function openingCutOff(err: unknown): boolean {
+  if (!Array.isArray(err)) return false;
+  const [, code, more] = err as [unknown, unknown, { err?: unknown } | undefined];
+  return code === "UnknownChannelOpenStatus" ||
+    (code === "FailedToOpenChannel" && typeof more?.err === "string" && NO_ANSWER_FROM_LND.test(more.err));
+}
+
 /** Is an earlier opening to this node still without an end? */
 export function openingUnfinished(peerPubkey: string): boolean {
   return db
@@ -30,7 +48,9 @@ export function openingUnfinished(peerPubkey: string): boolean {
 
 /**
  * Write the opening down, start it, and wait for it. Its end is recorded whenever
- * it comes, also after the member has had STILL_OPENING for an answer.
+ * it comes, also after the member has had STILL_OPENING for an answer. When the line to
+ * LND breaks there is no end: the record stays open, as when LND doesn't answer, and
+ * settles itself after an hour (settleStaleExpansions).
  */
 export async function openAndRecord<T extends { transaction_id: string }>(
   peerPubkey: string,
@@ -38,12 +58,16 @@ export async function openAndRecord<T extends { transaction_id: string }>(
   start: () => Promise<T>
 ): Promise<T | typeof STILL_OPENING> {
   const id = createExpansionExecution(peerPubkey, capacitySats);
-  const opening = start().then(
+  const opening = start().then<T | typeof STILL_OPENING, typeof STILL_OPENING>(
     (result) => {
       record(id, "succeeded", result.transaction_id, null);
       return result;
     },
     (err) => {
+      if (openingCutOff(err)) {
+        console.warn(`[member-open] the line to LND broke during opening ${id}; LND may still be working on it:`, err);
+        return STILL_OPENING;
+      }
       record(id, "failed", null, Array.isArray(err) ? String(err[1]) : String(err?.message ?? err));
       throw err;
     }

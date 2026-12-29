@@ -4,6 +4,7 @@
  * preserving total balance (minus swap + miner fees).
  */
 
+import crypto from "crypto";
 import { createLndChainAddress } from "./lnd";
 import {
   isLoopAvailable,
@@ -26,6 +27,7 @@ import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "../swaps/treasuryLoopOutGuards";
 import { SwapRefusalError, type SwapRefusalCode } from "../swaps/swapRefusal";
+import { swapLabel } from "../swaps/unconfirmed";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -215,7 +217,8 @@ async function startLoopOut(params: {
   // quoted cost, which the swap poller settles (openLoopOutCosts). The row stays
   // "submitted": nothing follows it further.
   const feeSats = loopOutFeeSats(quote);
-  const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id);
+  const label = swapLabel(crypto.randomUUID()); // no request here: the charge alone carries it
+  const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id, { label, prepaySat: quote.prepay_amt_sat });
   const execId = createRebalanceExecution({
     type: "loop_out",
     tokens: amount_sats,
@@ -234,9 +237,10 @@ async function startLoopOut(params: {
       max_miner_fee: quote.miner_fee,
       max_prepay_amt: quote.prepay_amt_sat,
       sweep_conf_target: confTarget,
+      label,
     });
 
-    linkCostToSwap(costId, swapResult.swap_hash, quote.prepay_amt_sat);
+    linkCostToSwap(costId, swapResult.swap_hash);
     updateRebalanceExecution(
       execId,
       "submitted",

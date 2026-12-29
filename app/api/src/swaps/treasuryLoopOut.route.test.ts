@@ -357,6 +357,7 @@ describe("the daily amount limit", () => {
     s.loopOut.mockRejectedValueOnce(Object.assign(new Error("Loop RPC LoopOut failed"), { code: 4 }));
     await execute(await quote(250_000, BIG));
     s.loopOut.mockClear();
+    db.prepare("UPDATE treasury_rebalance_costs SET created_at = created_at - 3600000").run(); // until then it is refused as unconfirmed
     await expectRefused(250_000, "daily_amount_limit", BIG);
   });
 });
@@ -413,6 +414,26 @@ describe("a channel is busy only while loopd may still pay from it", () => {
     await expectRefused(250_000, "swap_in_flight", BIG);
   });
 
+  it.each([
+    ["the button", async () => { await execute(await quote(250_000, BIG)); }],
+    ["the API route", async () => { await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 250_000 }); }],
+  ])("%s lost Loop's answer, and Loop doesn't list the swap: nothing more starts for an hour, on any channel; then it does", async (_name, start) => {
+    s.channels.push(channel("800000x3x0", 4_000_000, 3_500_000));
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("timeout"), { code: 4 }));
+    await start();
+    s.loopOut.mockClear();
+    await expectRefused(250_000, "swap_in_flight", "800000x3x0");
+    db.prepare("UPDATE treasury_rebalance_costs SET created_at = created_at - 3600000").run();
+    await expectStarted(250_000, "800000x3x0");
+  });
+
+  it("Loop refused the last one: the next starts at once", async () => {
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("amount too low"), { code: 2 }));
+    await execute(await quote(250_000, BIG));
+    s.loopOut.mockClear();
+    await expectStarted(250_000, BIG);
+  });
+
   it("the API route starts again although an old row was left \"submitted\"", async () => {
     db.prepare(`
       INSERT INTO lnd_channels (channel_id, peer_pubkey, capacity_sat, local_balance_sat, remote_balance_sat, active, private, updated_at)
@@ -464,6 +485,28 @@ describe("a swap that failed after it started, in the loss record", () => {
     await expectStarted(250_000, BIG);
     await report();
     expect(losses()).toEqual(charged);
+  });
+
+  // Catches: a charge that stays an estimate although its swap ran, because the app didn't hear Loop's answer.
+  it.each([
+    ["the button", async () => {
+      await execute(await quote(250_000, BIG));
+      db.prepare("DELETE FROM swap_events WHERE event_type = 'initiation_failed'").run(); // a stop writes nothing
+    }],
+    ["the API route", async () => { await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 250_000 }); }],
+  ])("%s: Loop's answer never came, and the swap ran: the charge finds it and takes its real cost", async (_name, start) => {
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("connection dropped"), { code: 14 }));
+    await start();
+    expect(losses()).toEqual(charged);
+    await pollSwapStatuses(); // Loop doesn't list it yet: that proves nothing
+    expect(losses()).toEqual(charged);
+    n++;
+    inLoopd("SUCCESS", [BIG]);
+    Object.assign(s.loopdSwaps[0], {
+      id: `h${n}`, label: s.loopOut.mock.calls[0][0].label, amount: 250_000, cost_server: 30_004, cost_onchain: 0, cost_offchain: 0,
+    });
+    await pollSwapStatuses();
+    expect(losses()).toEqual([{ ...charged[0], fee_paid_sats: 30_004 }]);
   });
 
   // SUCCESS catches: the Lightning routing a swap paid left out of the daily loss.

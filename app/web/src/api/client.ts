@@ -1582,6 +1582,8 @@ export type AutoBuyConfig = {
   currency_preference: CurrencyPreference;
   withdraw_address: string;
   withdraw_address_whitelisted_at: number | null;
+  /** The exchange refused the address: withdrawals wait until it is confirmed again. */
+  withdrawals_wait?: boolean;
   sweep_day_of_week: number;
   consecutive_failures: number;
   /**

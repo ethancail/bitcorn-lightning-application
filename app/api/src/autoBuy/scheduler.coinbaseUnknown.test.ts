@@ -39,7 +39,7 @@ const TICK = 900;
 const PRICE = 400_000; // tier 1
 
 type Answer = "normal" | "empty" | "lost" | "502";
-type Order = { order_id: string; client_order_id: string; usd: number; listedAt: number };
+type Order = { order_id: string; client_order_id: string; usd: number; listedAt: number; cancelled?: boolean };
 let db: Database.Database;
 let book: Order[];
 let sends: number;
@@ -47,6 +47,10 @@ let calls: string[];
 /** What happens to the next POST: does Coinbase carry it out, and how does it answer? */
 let next: { taken: boolean; answer: Answer };
 let listBroken: boolean;
+/** USD in the account before the buys. */
+let funds: number;
+/** The next orders end like this instead of being filled. */
+let unfilled: boolean;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function answered(body: unknown): Response {
@@ -60,7 +64,7 @@ function coinbase(method: string, u: URL, body: any): Response {
   const p = u.pathname;
   if (p.startsWith("/api/v3/brokerage/market/products/")) return json({ quote_min_size: "1" });
   if (p === "/api/v3/brokerage/accounts") {
-    const usd = 1000 - book.reduce((sum, o) => sum + o.usd, 0);
+    const usd = funds - book.reduce((sum, o) => sum + o.usd, 0);
     const acct = (currency: string, value: string) => ({ uuid: `u-${currency}`, currency, available_balance: { value, currency } });
     return json({ accounts: [acct("USD", String(usd)), acct("BTC", "1")] });
   }
@@ -70,7 +74,7 @@ function coinbase(method: string, u: URL, body: any): Response {
     if (!order && next.taken) {
       order = {
         order_id: `o-${book.length + 1}`, client_order_id: body.client_order_id,
-        usd: Number(body.order_configuration.market_market_ioc.quote_size), listedAt: Date.now() + 60_000,
+        usd: Number(body.order_configuration.market_market_ioc.quote_size), listedAt: Date.now() + 60_000, cancelled: unfilled,
       };
       book.push(order);
     }
@@ -82,6 +86,7 @@ function coinbase(method: string, u: URL, body: any): Response {
   }
   if (p.startsWith("/api/v3/brokerage/orders/historical/")) {
     const o = book.find((x) => x.order_id === p.split("/").pop())!;
+    if (o.cancelled) return json({ order: { order_id: o.order_id, status: "CANCELLED", filled_size: "0", filled_value: "0" } });
     return json({ order: { order_id: o.order_id, status: "FILLED", filled_size: String(o.usd / PRICE), filled_value: String(o.usd), filled_at: new Date().toISOString() } });
   }
   if (method === "POST" && p === "/v2/accounts/u-BTC/transactions") {
@@ -110,7 +115,7 @@ beforeEach(() => {
       if (!/duplicate column|already exists/.test(e.message)) throw e;
     }
   }
-  book = []; sends = 0; calls = []; listBroken = false;
+  book = []; sends = 0; calls = []; listBroken = false; funds = 1000; unfilled = false;
   next = { taken: true, answer: "normal" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
@@ -186,6 +191,51 @@ describe("a buy whose answer didn't arrive", () => {
   });
 });
 
+const config = () => db.prepare("SELECT enabled, paused_reason FROM autobuy_config").get();
+const pause = () => db.prepare("UPDATE autobuy_config SET enabled = 0, paused_reason = 'user_paused'").run();
+
+describe("Coinbase is away, or the member pauses, while a buy is held", () => {
+  it("away for an hour: Auto-Buy stays on, and the buy is recorded once Coinbase answers", async () => {
+    next = { taken: true, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    listBroken = true;
+    for (let i = 1; i <= 4; i++) await tickAt(T0 + i * TICK);
+    expect(config()).toEqual({ enabled: 1, paused_reason: null });
+    listBroken = false;
+    await tickAt(T0 + 5 * TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1" }]);
+  });
+
+  it("paused, and Coinbase has the order: not given up while the list may lag, then recorded", async () => {
+    next = { taken: true, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    book[0].listedAt = (T0 + 500) * 1000;
+    pause();
+    await tickAt(T0 + 400);
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+    await tickAt(T0 + 400 + TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1" }]);
+    expect(config()).toEqual({ enabled: 0, paused_reason: "user_paused" });
+  });
+
+  it("paused, and Coinbase never had the order: closed without placing it, then or when Auto-Buy is turned on again", async () => {
+    next = { taken: false, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    pause();
+    await tickAt(T0 + TICK);
+    expect(runs()).toMatchObject([{ status: "failed_buy", error_code: "not_placed_while_paused" }]);
+    expect(activeAlerts()).toEqual([]);
+    db.prepare("UPDATE autobuy_config SET enabled = 1, paused_reason = NULL").run();
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toEqual([]);
+  });
+});
+
 describe("after a restart, or beside another process", () => {
   const order = (listedAt = 0): Order => ({ order_id: "o-1", client_order_id: clientOrderIdFor("scheduled", SLOT), usd: 100, listedAt });
 
@@ -209,6 +259,28 @@ describe("after a restart, or beside another process", () => {
     await tickAt(T0 + TICK);
     expect(book).toHaveLength(1);
     expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+  });
+
+  it.each([
+    ["the scheduled buy", 100, () => runTick(db)],
+    ["the missed intervals", 200, () => runCatchUp(db, { intervals: 2, usd: 200 })],
+  ])("%s: the app stopped as the order left, and it used the money up: found, recorded once, not skipped as too little money", async (_name, usd, press) => {
+    if (usd === 200) missedIntervals(); // nothing scheduled is due
+    vi.setSystemTime(T0 * 1000);
+    funds = usd + 5;
+    let atTheStop: Buffer | null = null; // the database as the order leaves
+    vi.stubGlobal("fetch", ((real: typeof fetch) => async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") atTheStop ??= db.serialize();
+      return real(url, init);
+    })(fetch));
+    await press();
+    funds = usd; // the rest went on the fee
+    db.close();
+    db = new Database(atTheStop!);
+    await tickAt(T0 + TICK);
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toHaveLength(1);
+    expect(runs().filter((r) => r.status !== "skipped_missed_interval")).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1", intended_buy_usd: usd }]);
   });
 
   it("the membership isn't known when a held buy could be placed again: it stays held, and is placed when it is", async () => {
@@ -261,6 +333,38 @@ describe("Buy missed intervals, pressed twice at once", () => {
     expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
     expect(book).toHaveLength(1);
     expect(buys()).toMatchObject([{ status: "buy_placed", coinbase_order_id: "o-1" }]);
+  });
+
+  it("an order that ended without buying gives the intervals back, and buying them again is a new order", async () => {
+    missedIntervals();
+    unfilled = true;
+    await runCatchUp(db, { intervals: 2, usd: 200 });
+    await tickAt(T0 + TICK);
+    expect(buys()).toMatchObject([{ status: "failed_buy", error_code: "cancelled" }]);
+    unfilled = false;
+    book[0].usd = 0; // nothing was spent
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ ok: true, order_id: "o-2" });
+    await tickAt(T0 + 2 * TICK);
+    expect(buys()).toMatchObject([{ status: "failed_buy" }, { status: "awaiting_withdraw_hold", coinbase_order_id: "o-2" }]);
+    expect(await runCatchUp(db, { intervals: 2, usd: 200 })).toMatchObject({ code: "nothing_to_claim" });
+  });
+
+  it("with Execute Now's round in the same second, either one first: together they stay under the 7 day limit", async () => {
+    const cap = ENV.autoBuyMax7dUsd;
+    ENV.autoBuyMax7dUsd = 250;
+    try {
+      for (const catchUpFirst of [false, true]) {
+        db.prepare("DELETE FROM autobuy_runs").run();
+        book = [];
+        missedIntervals();
+        db.prepare("UPDATE autobuy_config SET next_run_at = ?").run(T0);
+        const starts = [() => runTick(db), () => runCatchUp(db, { intervals: 2, usd: 200 })];
+        await Promise.all((catchUpFirst ? starts.reverse() : starts).map((go) => go()));
+        expect(book.map((o) => o.usd)).toEqual([catchUpFirst ? 200 : 100]);
+      }
+    } finally {
+      ENV.autoBuyMax7dUsd = cap;
+    }
   });
 
   it("the answer lost: one held row, and the next tick records the one order", async () => {
