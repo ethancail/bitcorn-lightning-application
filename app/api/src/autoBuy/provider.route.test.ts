@@ -237,7 +237,7 @@ describe("every INSERT into autobuy_runs / autobuy_sweeps writes provider explic
       };
       visit(sf);
     }
-    expect(found.length, "the scan must find the scheduler's seven inserts (not a vacuous pass)").toBeGreaterThanOrEqual(7);
+    expect(found.length, "the scan must find the scheduler's five inserts (not a vacuous pass)").toBeGreaterThanOrEqual(5);
     expect(missing, "inserts that omit provider:").toEqual([]);
   });
 });

@@ -544,17 +544,25 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const orderUsd = funded.usd; // never more than base × tier (R45)
 
   // All checks pass — place the buy in the selected currency.
-  // An unknown outcome is held (below) and looked up first at the next tick
-  // (reconcileHeldBuys), on both exchanges (Coinbase since 2026-12-28).
-  // A first buy has no slot yet: it is written down before the order leaves, so that
-  // after a stop the same order id is asked for again.
-  if (!cfg.next_run_at) {
-    cfg.next_run_at = now;
-    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(now);
-  }
-  const slot = cfg.next_run_at;
+  // The held row is written before the order leaves (as a withdrawal is), so an
+  // unknown outcome and a stop of the app are the same thing: the next tick looks
+  // the order up first, before every check (reconcileHeldBuys). A first buy has no
+  // slot yet, and gets one with it.
+  const slot = cfg.next_run_at || now;
+  cfg.next_run_at = slot;
+  const partial = funded.kind === "partial";
+  const runId = db.transaction(() => {
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(slot);
+    return insertHeldRow(db, {
+      slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
+      errorCode: partial ? partialReasonCode(orderUsd) : null,
+      currenciesChecked, currency, keyReadAt,
+    });
+  }).immediate();
   const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
   if (!placed.ok) {
+    // Its outcome is known: the row it ends with is written below.
+    if (placed.delivery !== "unknown") dropWrittenBuy(db, runId);
     if (placed.belowMinimum) {
       skipBelowMinimum(db, cfg, mult, d, intendedUsd, null, "exchange_refused", placed.detail, orderUsd);
       return;
@@ -566,11 +574,6 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       // (reconcileHeldBuys) records the order as it was placed, or re-places
       // it under the same client order id if it never existed. Amendment A:
       // this still counts as a failure, so repeated unknowns pause at the threshold.
-      insertHeldRow(db, {
-        slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
-        errorCode: funded.kind === "partial" ? partialReasonCode(orderUsd) : null,
-        currenciesChecked, currency, keyReadAt,
-      });
       raiseAlert(db, {
         type: "AUTOBUY_ORDER_FAILED",
         latestRunId: null,
@@ -580,8 +583,8 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       console.warn(`[autobuy-scheduler] buy outcome unknown; slot held for reconciliation: ${placed.detail}`);
       return;
     }
-    const runId = insertFailedBuyRow(db, placed.detail, mult, d, intendedUsd, null, currenciesChecked);
-    raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, runId, null);
+    const failedId = insertFailedBuyRow(db, placed.detail, mult, d, intendedUsd, null, currenciesChecked);
+    raiseOrderFailureAlert(db, placed.httpStatus, placed.errorClass, placed.detail, failedId, null);
     caps.recordFailure(db);
     scheduleNext(db, cfg);
     return;
@@ -591,6 +594,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // container still stopping): one row, or its bitcoin would be swept twice.
   if (recordedRunId(db, session.provider, placed.orderId) !== null) {
     console.warn(`[autobuy-scheduler] order=${placed.orderId} is already recorded; no second row`);
+    dropWrittenBuy(db, runId);
     advanceIfStillAt(db, cfg.next_run_at);
     return;
   }
@@ -598,18 +602,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // R40, recording without a migration: intended_buy_usd stays base × tier; a
   // partial carries its ordered amount in error_code; filled_usd (at the poll)
   // is the actual.
-  const partial = funded.kind === "partial";
-  const runInfo = db.prepare(
-    `INSERT INTO autobuy_runs
-       (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, error_code, currencies_checked, currency_used, created_at, updated_at, provider,
-        ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    now, mult, cfg.base_unit_usd, intendedUsd,
-    placed.orderId, partial ? partialReasonCode(orderUsd) : null, currenciesChecked, currency, now, now, session.provider,
-    ...decisionValues(d),
-  );
+  recordWrittenAsPlaced(db, runId, placed.orderId, now);
   // Buy placed successfully — clear any active insufficient-funds / order-failed
   // alerts (spec §3). Auth / rate-limit already cleared via the api_ok above.
   // R48: a partial is a buy for this clear too.
@@ -620,7 +613,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
     // which does not list this type anyway.
     raiseAlert(db, {
       type: "AUTOBUY_PARTIAL_BUY",
-      latestRunId: Number(runInfo.lastInsertRowid),
+      latestRunId: runId,
       context: {
         intended_buy_usd: intendedUsd,
         ordered_usd: orderUsd,
@@ -741,7 +734,8 @@ function insertFailedBuyRow(
 /**
  * THE STATUS VALUE `buy_outcome_unknown` (kraken-unknown-outcome F-A, rulings
  * 2026-12-14): a buy whose order may exist on the exchange, sent but never
- * confirmed (the connection dropped and the adapter's lookup did not find it).
+ * confirmed (the connection dropped and the adapter's lookup did not find it, or the
+ * app stopped before the answer: the row is written before the order is sent).
  * A WIRE VALUE like the others: it reaches GET /status (`in_flight`, `recent`),
  * the history filter and the web StatusBadge.
  *
@@ -809,6 +803,20 @@ function insertHeldRow(
     h.currenciesChecked, h.currency, h.keyReadAt, nowSec(), providerOf(db), ...decisionValues(h.d),
   );
   return Number(info.lastInsertRowid);
+}
+
+/** The exchange took the order just sent: the row written for it is that buy, made now. */
+function recordWrittenAsPlaced(db: Database.Database, runId: number, orderId: string, now: number): void {
+  db.prepare(`UPDATE autobuy_runs SET status = 'buy_placed', coinbase_order_id = ?, scheduled_for = ?, updated_at = ? WHERE id = ?`)
+    .run(orderId, now, now, runId);
+}
+
+/** The order just sent bought nothing, or another row has it: the row written for it goes, and what it claimed is free again. */
+function dropWrittenBuy(db: Database.Database, runId: number): void {
+  db.transaction(() => {
+    db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = NULL WHERE claimed_by_run_id = ?`).run(runId);
+    db.prepare(`DELETE FROM autobuy_runs WHERE id = ? AND status = ?`).run(runId, STATUS_OUTCOME_UNKNOWN);
+  }).immediate();
 }
 
 /** Is any buy's outcome unknown? (Execute Now's refusal; GET /status.) */
@@ -1599,22 +1607,31 @@ async function placeCatchUp(
     };
   }
 
-  // missed is oldest first, and the oldest k are claimed only after this buy.
+  // Written before the order leaves, as the scheduled buy is: a held row that claims
+  // exactly k intervals, OLDEST FIRST (its oldest is the order id's slot). The remainder
+  // stays unclaimed and keeps rendering in the block — partial-and-drop is the rejected
+  // alternative (D5 §8 leg 2), and dropping them here is what would implement it.
+  const claim = (runId: number) => {
+    const stmt = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
+    for (const row of missed.slice(0, k)) stmt.run(runId, nowSec(), row.id);
+  };
+  const heldId = db.transaction(() => {
+    const id = insertHeldRow(db, {
+      slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
+      errorCode: null, currenciesChecked, currency, keyReadAt,
+    });
+    claim(id);
+    return id;
+  }).immediate();
   const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for));
+  if (!placed.ok && placed.delivery !== "unknown") dropWrittenBuy(db, heldId);
   if (!placed.ok && placed.belowMinimum) {
     return { ok: false, code: "below_minimum", reason: placed.detail.slice(0, 200) };
   }
   if (!placed.ok && placed.delivery === "unknown") {
-    // As the scheduled buy: no failed_buy row; a held row (F-A) claims the k
-    // intervals this order covers, so the scheduler's next tick looks it up by
-    // the same order id (its oldest claimed slot) and records it, or re-places
-    // it. It still counts as a failure (amendment A).
-    const heldId = insertHeldRow(db, {
-      slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
-      errorCode: null, currenciesChecked, currency, keyReadAt,
-    });
-    const claimHeld = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
-    for (const row of missed.slice(0, k)) claimHeld.run(heldId, nowSec(), row.id);
+    // As the scheduled buy: no failed_buy row; the held row (F-A) stays, so the
+    // scheduler's next tick looks it up by the same order id (its oldest claimed
+    // slot) and records it, or re-places it. It still counts as a failure (amendment A).
     raiseAlert(db, {
       type: "AUTOBUY_ORDER_FAILED",
       latestRunId: null,
@@ -1633,28 +1650,18 @@ async function placeCatchUp(
   // ONE buy_placed row, entering the normal hold → sweep state machine exactly
   // as a scheduled buy does. scheduled_for is NOW, not a missed slot: this
   // order was placed now, and the missed slots keep their own rows.
-  // An order already in the history (the app stopped before it claimed the
+  // An order already in the history (an older version stopped before it claimed the
   // intervals) keeps its row; only the claim is made up for.
-  // created_at is when the key was read, as on a held row: one saved while the order
-  // was on its way is newer than the buy (IN_THIS_ACCOUNT).
-  const now = nowSec();
-  const runId = recordedRunId(db, session.provider, placed.orderId) ?? Number(db.prepare(
-    `INSERT INTO autobuy_runs
-       (scheduled_for, z_score, zone, multiplier, base_unit_usd, intended_buy_usd,
-        status, coinbase_order_id, currencies_checked, currency_used, created_at, updated_at, provider,
-        ${DECISION_COLUMNS})
-     VALUES (?, NULL, NULL, ?, ?, ?, 'buy_placed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    now, mult, cfg.base_unit_usd, total,
-    placed.orderId, currenciesChecked, currency, keyReadAt, now, session.provider,
-    ...decisionValues(d),
-  ).lastInsertRowid);
-
-  // Claim exactly k rows, OLDEST FIRST. The remainder stays unclaimed and keeps
-  // rendering in the block — partial-and-drop is the rejected alternative
-  // (D5 §8 leg 2), and dropping them here is what would implement it.
-  const claim = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
-  for (const row of missed.slice(0, k)) claim.run(runId, now, row.id);
+  // created_at stays when the key was read: one saved while the order was on its
+  // way is newer than the buy (IN_THIS_ACCOUNT).
+  const recorded = recordedRunId(db, session.provider, placed.orderId);
+  const runId = recorded ?? heldId;
+  if (recorded === null) {
+    recordWrittenAsPlaced(db, heldId, placed.orderId, nowSec());
+  } else {
+    dropWrittenBuy(db, heldId);
+    claim(recorded);
+  }
 
   clearAlerts(db, "buy");
   console.log(`[autobuy-catchup] placed ${k}x order=${placed.orderId} ${currency.toLowerCase()}=${total} remainder=${missed.length - k}`);

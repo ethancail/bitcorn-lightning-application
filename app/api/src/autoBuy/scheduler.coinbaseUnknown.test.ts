@@ -47,6 +47,8 @@ let calls: string[];
 /** What happens to the next POST: does Coinbase carry it out, and how does it answer? */
 let next: { taken: boolean; answer: Answer };
 let listBroken: boolean;
+/** USD in the account before the buys. */
+let funds: number;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 function answered(body: unknown): Response {
@@ -60,7 +62,7 @@ function coinbase(method: string, u: URL, body: any): Response {
   const p = u.pathname;
   if (p.startsWith("/api/v3/brokerage/market/products/")) return json({ quote_min_size: "1" });
   if (p === "/api/v3/brokerage/accounts") {
-    const usd = 1000 - book.reduce((sum, o) => sum + o.usd, 0);
+    const usd = funds - book.reduce((sum, o) => sum + o.usd, 0);
     const acct = (currency: string, value: string) => ({ uuid: `u-${currency}`, currency, available_balance: { value, currency } });
     return json({ accounts: [acct("USD", String(usd)), acct("BTC", "1")] });
   }
@@ -110,7 +112,7 @@ beforeEach(() => {
       if (!/duplicate column|already exists/.test(e.message)) throw e;
     }
   }
-  book = []; sends = 0; calls = []; listBroken = false;
+  book = []; sends = 0; calls = []; listBroken = false; funds = 1000;
   next = { taken: true, answer: "normal" };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
@@ -254,6 +256,28 @@ describe("after a restart, or beside another process", () => {
     await tickAt(T0 + TICK);
     expect(book).toHaveLength(1);
     expect(runs()).toMatchObject([{ coinbase_order_id: "o-1" }]);
+  });
+
+  it.each([
+    ["the scheduled buy", 100, () => runTick(db)],
+    ["the missed intervals", 200, () => runCatchUp(db, { intervals: 2, usd: 200 })],
+  ])("%s: the app stopped as the order left, and it used the money up: found, recorded once, not skipped as too little money", async (_name, usd, press) => {
+    if (usd === 200) missedIntervals(); // nothing scheduled is due
+    vi.setSystemTime(T0 * 1000);
+    funds = usd + 5;
+    let atTheStop: Buffer | null = null; // the database as the order leaves
+    vi.stubGlobal("fetch", ((real: typeof fetch) => async (url: string, init: RequestInit = {}) => {
+      if (init.method === "POST") atTheStop ??= db.serialize();
+      return real(url, init);
+    })(fetch));
+    await press();
+    funds = usd; // the rest went on the fee
+    db.close();
+    db = new Database(atTheStop!);
+    await tickAt(T0 + TICK);
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toHaveLength(1);
+    expect(runs().filter((r) => r.status !== "skipped_missed_interval")).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1", intended_buy_usd: usd }]);
   });
 
   it("the membership isn't known when a held buy could be placed again: it stays held, and is placed when it is", async () => {
