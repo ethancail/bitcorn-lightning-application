@@ -14,7 +14,7 @@
 
 import crypto from "crypto";
 import { db } from "../db";
-import { linkCostToSwap } from "../api/treasury-rebalance-costs";
+import { linkCostToSwap, unconfirmedLoopOutCosts, type UnconfirmedLoopOutCost } from "../api/treasury-rebalance-costs";
 import type { SwapInfo } from "../lightning/loop";
 import { recordSwapEvent } from "./loopProvider";
 import { LOOP_STILL_WORKS_ON, MAY_HAVE_STARTED } from "./running";
@@ -45,8 +45,6 @@ type Unconfirmed = {
   status: string;
   failure_reason: string | null;
   updated_at: number;
-  role: string;
-  quoted_prepay_sat: number | null;
 };
 
 let lastLookMs = 0;
@@ -60,7 +58,7 @@ let lastLookMs = 0;
 export function unconfirmedToAskAbout(nowMs: number, processStartMs: number): Unconfirmed[] {
   const rows = db
     .prepare(
-      `SELECT id, swap_type, amount_sat, status, failure_reason, updated_at, role, quoted_prepay_sat
+      `SELECT id, swap_type, amount_sat, status, failure_reason, updated_at
        FROM swap_requests
        WHERE (${MAY_HAVE_STARTED} OR (status = 'initiating' AND updated_at < ?))
          AND created_at > ?
@@ -71,9 +69,20 @@ export function unconfirmedToAskAbout(nowMs: number, processStartMs: number): Un
   return due ? rows : rows.filter((r) => nowMs - r.updated_at < OFTEN_FOR_MS);
 }
 
-/** Correct each request loopd lists. The poller then follows it as any other. */
-export function correctFromLoop(requests: Unconfirmed[], swaps: SwapInfo[], nowMs: number): void {
+/** The treasury's charges to ask loopd about at this tick, as often as the requests. */
+export function chargesToAskAbout(nowMs: number): UnconfirmedLoopOutCost[] {
+  const rows = unconfirmedLoopOutCosts();
+  return nowMs - lastLookMs >= THEN_EVERY_MS ? rows : rows.filter((r) => nowMs - r.created_at < OFTEN_FOR_MS);
+}
+
+/** Correct each request loopd lists, and tie each charge to its swap. The poller then
+ *  follows both as any other. */
+export function correctFromLoop(requests: Unconfirmed[], charges: UnconfirmedLoopOutCost[], swaps: SwapInfo[], nowMs: number): void {
   if (nowMs - lastLookMs >= THEN_EVERY_MS) lastLookMs = nowMs;
+  for (const charge of charges) {
+    const swap = swaps.find((s) => s.label === charge.swap_label && s.type === "LOOP_OUT" && s.amount === charge.tokens);
+    if (swap) linkCostToSwap(charge.id, swap.id);
+  }
   for (const req of requests) {
     const type = req.swap_type === "loop_in" ? "LOOP_IN" : "LOOP_OUT";
     const swap = swaps.find((s) => s.label === swapLabel(req.id) && s.type === type && s.amount === req.amount_sat);
@@ -98,23 +107,9 @@ export function correctFromLoop(requests: Unconfirmed[], swaps: SwapInfo[], nowM
         { previous_status: req.status, previous_failure_reason: req.failure_reason, provider_swap_id: swap.id, loop_state: swap.state },
         execId,
       );
-      const lossId = chargedLoss(req);
-      if (lossId !== null) linkCostToSwap(lossId, swap.id, req.quoted_prepay_sat ?? 0);
     })();
     console.log(`[swap-poller] ${req.id}: loopd has this swap; record corrected from ${req.status}`);
   }
-}
-
-/** The treasury's loss row for this start, named in its initiation_failed event. */
-function chargedLoss(req: Unconfirmed): number | null {
-  if (req.role !== "treasury") return null;
-  const row = db
-    .prepare(
-      `SELECT json_extract(event_json, '$.loss_id') AS id FROM swap_events
-       WHERE swap_request_id = ? AND event_type = 'initiation_failed' ORDER BY created_at DESC LIMIT 1`,
-    )
-    .get(req.id) as { id: number | null } | undefined;
-  return row?.id ?? null;
 }
 
 /** Test seam: as in a fresh process. */

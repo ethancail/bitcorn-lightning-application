@@ -334,7 +334,7 @@ async function startSwap(
         label: swapLabel(swapRequestId),
       }));
 
-      if (lossId !== null) linkCostToSwap(lossId, result.swapHash, updatedReq.quoted_prepay_sat!);
+      if (lossId !== null) linkCostToSwap(lossId, result.swapHash);
       db.prepare(`
         INSERT INTO swap_executions
           (id, swap_request_id, provider, provider_swap_id, status, started_at)
@@ -378,10 +378,7 @@ async function startSwap(
     // Refused by loopd: failed, with its words. Anything else may have started,
     // and the poller asks loopd (unconfirmed.ts).
     updateSwapStatus(swapRequestId, "failed", loopdRefused(err) ? err.message : OUTCOME_UNKNOWN);
-    recordSwapEvent(swapRequestId, "initiation_failed", {
-      error: err.message,
-      ...(lossId !== null && !loopdRefused(err) ? { loss_id: lossId } : {}),
-    });
+    recordSwapEvent(swapRequestId, "initiation_failed", { error: err.message });
     throw err;
   }
 
@@ -428,7 +425,10 @@ function refuser(swapRequestId: string) {
  *  same refusal the check gives. */
 function chargeTreasuryLoss(req: SwapRequest, channelId: string | null): number {
   try {
-    return chargeDailyLoss("loop_out", req.amount_sat, req.quoted_fee_sat ?? 0, channelId);
+    return chargeDailyLoss("loop_out", req.amount_sat, req.quoted_fee_sat ?? 0, channelId, {
+      label: swapLabel(req.id),
+      prepaySat: req.quoted_prepay_sat!,
+    });
   } catch (e) {
     if (e instanceof DailyLossCapError) throw refuser(req.id)("daily_loss_cap", e.message, {});
     throw e;

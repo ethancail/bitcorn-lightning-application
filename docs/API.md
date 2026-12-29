@@ -679,7 +679,11 @@ The poller asks loopd for the label: every 15 seconds for ten minutes, then ever
 ten minutes, for 30 days. When loopd lists it with the same type and amount, the
 request gets its execution row and loopd's state, and an event
 `corrected_from_loop` keeps the old status and reason. Not finding it changes
-nothing. Such a request counts toward the daily limit, and is never released to
+nothing. A treasury Loop Out's charge carries the same label from before Loop is
+asked (`treasury_rebalance_costs.swap_label`; `POST /api/treasury/rebalance/loop-out`
+gives its swap one of its own), so the charge finds its swap too, after a lost
+answer and after a stop, and takes its real cost. A charge whose swap Loop never
+lists stays: nothing proves that the swap never started. Such a request counts toward the daily limit, and is never released to
 be executed again (`src/swaps/unconfirmed.ts`).
 
 **A swap Loop calls failed but still works on** stays followed. loopd reports

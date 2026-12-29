@@ -88,7 +88,9 @@ describe("treasury Loop Out: the daily loss cap binds before any outflow", () =>
     const admitted = await executeLoopOut(request);
     expect(admitted.ok, "a swap within the cap must be admitted").toBe(true);
     expect(executeLoopOutSwap).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(insertRebalanceCost).mock.calls).toEqual([["loop_out", 500_000, 3_000, request.channel_id]]);
+    expect(vi.mocked(insertRebalanceCost).mock.calls).toEqual([
+      ["loop_out", 500_000, 3_000, request.channel_id, { label: expect.stringMatching(/^bitcorn-/), prepaySat: expect.any(Number) }],
+    ]);
 
     vi.clearAllMocks();
 

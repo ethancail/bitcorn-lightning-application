@@ -72,6 +72,9 @@ export function assertDailyLossCapNotExceeded(additionalSats: number = 0): void 
  * recorded. If the start fails, call refundIfNotStarted (a swap) or
  * refundChannelFeeIfNotStarted.
  *
+ * A Loop Out gives its swap's label, so that after a stop or a lost answer the poller
+ * still finds which swap the charge is for (swaps/unconfirmed.ts).
+ *
  * @returns the recorded row's id
  * @throws DailyLossCapError if the fees would reach the cap; nothing is recorded.
  */
@@ -79,10 +82,11 @@ export function chargeDailyLoss(
   type: RebalanceCostType,
   tokens: number,
   feeSats: number,
-  channelId: string | null
+  channelId: string | null,
+  swap?: { label: string; prepaySat: number }
 ): number {
   assertDailyLossCapNotExceeded(feeSats);
-  return insertRebalanceCost(type, tokens, feeSats, channelId);
+  return insertRebalanceCost(type, tokens, feeSats, channelId, swap);
 }
 
 /** After a failed start: take the charge back only when loopd itself refused.

@@ -466,6 +466,28 @@ describe("a swap that failed after it started, in the loss record", () => {
     expect(losses()).toEqual(charged);
   });
 
+  // Catches: a charge that stays an estimate although its swap ran, because the app didn't hear Loop's answer.
+  it.each([
+    ["the button", async () => {
+      await execute(await quote(250_000, BIG));
+      db.prepare("DELETE FROM swap_events WHERE event_type = 'initiation_failed'").run(); // a stop writes nothing
+    }],
+    ["the API route", async () => { await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 250_000 }); }],
+  ])("%s: Loop's answer never came, and the swap ran: the charge finds it and takes its real cost", async (_name, start) => {
+    s.loopOut.mockRejectedValueOnce(Object.assign(new Error("connection dropped"), { code: 14 }));
+    await start();
+    expect(losses()).toEqual(charged);
+    await pollSwapStatuses(); // Loop doesn't list it yet: that proves nothing
+    expect(losses()).toEqual(charged);
+    n++;
+    inLoopd("SUCCESS", [BIG]);
+    Object.assign(s.loopdSwaps[0], {
+      id: `h${n}`, label: s.loopOut.mock.calls[0][0].label, amount: 250_000, cost_server: 30_004, cost_onchain: 0, cost_offchain: 0,
+    });
+    await pollSwapStatuses();
+    expect(losses()).toEqual([{ ...charged[0], fee_paid_sats: 30_004 }]);
+  });
+
   // SUCCESS catches: the Lightning routing a swap paid left out of the daily loss.
   it.each([["FAILED", OFFCHAIN], ["SUCCESS", null]])("%s: a higher cost that loopd reports replaces the charge, once", async (state, reason) => {
     await expectStarted(250_000, BIG);

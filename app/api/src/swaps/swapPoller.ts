@@ -9,7 +9,7 @@ import { normalizeLoopState, recordSwapEvent } from "./loopProvider";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { openLoopOutCosts } from "../api/treasury-rebalance-costs";
 import { settleLoopOutLosses } from "../utils/loss-cap";
-import { INTERRUPTED, correctFromLoop, unconfirmedToAskAbout } from "./unconfirmed";
+import { INTERRUPTED, chargesToAskAbout, correctFromLoop, unconfirmedToAskAbout } from "./unconfirmed";
 
 /** When this process began to poll: an 'initiating' row older than this was
  *  left by an earlier one. */
@@ -121,8 +121,9 @@ export async function pollSwapStatuses(): Promise<void> {
 
   // The treasury's loss record, for swaps from either path (a member has none).
   const openCosts = openLoopOutCosts().length > 0;
+  const charges = chargesToAskAbout(Date.now());
   const unconfirmed = unconfirmedToAskAbout(Date.now(), processStartMs);
-  if (followedExecutions().length === 0 && !openCosts && unconfirmed.length === 0) return;
+  if (followedExecutions().length === 0 && !openCosts && charges.length === 0 && unconfirmed.length === 0) return;
 
   let swaps: SwapInfo[];
   try {
@@ -133,9 +134,9 @@ export async function pollSwapStatuses(): Promise<void> {
   }
 
   // First, so a corrected request is followed from this tick on.
-  if (unconfirmed.length > 0) correctFromLoop(unconfirmed, swaps, Date.now());
+  if (unconfirmed.length > 0 || charges.length > 0) correctFromLoop(unconfirmed, charges, swaps, Date.now());
   const followed = followedExecutions();
-  if (openCosts) {
+  if (openCosts || charges.length > 0) {
     // LND unreachable: nothing is settled, and the next tick asks again.
     await settleLoopOutLosses(swaps).catch((err) =>
       console.warn("[swap-poller] could not settle a Loop Out's loss:", err.message)
