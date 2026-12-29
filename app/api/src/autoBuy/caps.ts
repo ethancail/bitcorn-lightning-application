@@ -231,3 +231,8 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
 export function resetFailureCounter(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0 WHERE id = 1`).run();
 }
+
+/** The member turns Auto-Buy on (POST /enable): the pause, the count of failures and a wait for the address end. */
+export function turnOn(db: Database.Database): void {
+  db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0, withdrawals_wait = 0 WHERE id = 1`).run();
+}

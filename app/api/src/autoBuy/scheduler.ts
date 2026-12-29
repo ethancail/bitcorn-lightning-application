@@ -257,6 +257,8 @@ function readConfig(db: Database.Database) {
     /** Migration 101: the node whose wallet made withdraw_address; NULL until known. */
     withdraw_address_pubkey?: string | null;
     withdraw_address_whitelisted_at: number | null;
+    /** Migration 112: 1 from an address refusal until Auto-Buy is turned on again. */
+    withdrawals_wait?: number;
     sweep_day_of_week: number;
     consecutive_failures: number;
     paused_reason: string | null;
@@ -1885,6 +1887,9 @@ async function stepAssignToSweep(db: Database.Database): Promise<void> {
 async function stepRunSweep(db: Database.Database): Promise<void> {
   const cfg = readConfig(db);
   if (!cfg.withdraw_address_whitelisted_at) return;
+  // The exchange refused the address: what comes free waits until the member has turned
+  // Auto-Buy on again (caps.turnOn), or it would be refused, and given up, week by week.
+  if (cfg.withdrawals_wait) return;
 
   const nowDate = new Date();
   const todayDow = nowDate.getUTCDay(); // 0=Sunday
@@ -2032,7 +2037,10 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
     ? "address_not_whitelisted"
     : withdrawResult.fundsShort ? "not_enough_bitcoin"
     : withdrawResult.delivery === "unknown" ? OUTCOME_UNKNOWN : withdrawResult.refusal ?? `http_${withdrawResult.httpStatus}`;
-  if (addressRejected) pauseWithReason(db, "address_not_whitelisted");
+  if (addressRejected) {
+    pauseWithReason(db, "address_not_whitelisted");
+    db.prepare(`UPDATE autobuy_config SET withdrawals_wait = 1 WHERE id = 1`).run();
+  }
   recordWithdrawalFailed(db, sweep, errorCode, withdrawResult.detail);
 }
 

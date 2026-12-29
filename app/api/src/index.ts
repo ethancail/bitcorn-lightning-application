@@ -4485,9 +4485,7 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "address_not_whitelisted" }));
         return;
       }
-      db.prepare(
-        `UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`,
-      ).run();
+      caps.turnOn(db);
       clearAlerts(db, "enabled"); // "Auto-Buy has stopped" is no longer so
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, enabled: true }));

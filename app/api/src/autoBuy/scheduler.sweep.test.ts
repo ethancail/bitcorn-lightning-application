@@ -66,6 +66,7 @@ vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { dismissAlert } from "./alertStore";
+import { turnOn } from "./caps";
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
 let db: Database.Database;
@@ -540,6 +541,26 @@ describe("B · a failed withdrawal", () => {
     expect(run(id).status).toBe("failed_withdraw");
     expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 1 });
     expect(alerts()[0].context.error_code).toBe("two_factor_required");
+  });
+
+  it("B23c after an address refusal, what comes free meanwhile waits, also when a key pause replaces the reason, until Auto-Buy is turned on", async () => {
+    seed({ next_run_at: nowSec() + 9 * WEEK });
+    assigned(0.001);
+    stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: "not whitelisted" });
+    await sched.runTick(db);
+    const id = assigned(0.002);
+    for (const paused_reason of ["address_not_whitelisted", "credentials_invalid"]) {
+      db.prepare("UPDATE autobuy_config SET paused_reason = ?").run(paused_reason);
+      at(nowSec() + WEEK);
+      await sched.runTick(db);
+    }
+    expect(stubs.placeWithdraw).toHaveBeenCalledTimes(1);
+    expect(run(id).status).toBe("sweep_assigned");
+
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "cb-tx-1" });
+    turnOn(db); // what POST /enable does
+    await sched.runTick(db);
+    expect(run(id).status).toBe("withdraw_placed");
   });
 
   it("B26 a 400 as the third failure in a row -> the pause still names the address, not the count", async () => {

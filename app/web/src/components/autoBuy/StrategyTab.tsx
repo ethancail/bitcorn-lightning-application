@@ -758,7 +758,7 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   no_credentials:          { title: "No Coinbase credentials",     body: "Connect a Coinbase CDP API key in the integration panel below." },
   credentials_invalid:     { title: "Coinbase credentials invalid", body: "Coinbase rejected the API key. Rotate the key and re-connect." },
   credentials_corrupted:   { title: "Credentials corrupted",       body: "The encrypted key could not be decrypted. Reconnect to repair." },
-  address_not_whitelisted: { title: "Withdrawal address not whitelisted", body: "Add the displayed address to Coinbase's allowlist and confirm via the integration panel below." },
+  address_not_whitelisted: { title: "Withdrawal address not whitelisted", body: "Add the displayed address to Coinbase's allowlist and confirm via the integration panel below. Then turn Auto-Buy back on: withdrawals wait until you do." },
   consecutive_failures:    { title: "Auto-paused after 3 failures", body: "Review the purchase history for error messages, then re-enable." },
   // Ruling C1 (P6 capture review): a switch of exchange pauses Auto-Buy.
   // The node has another Lightning wallet than the one the address came from.
@@ -771,7 +771,7 @@ const PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
 const KRAKEN_PAUSED_MESSAGES: Record<string, { title: string; body: string }> = {
   no_credentials:          { title: "No Kraken key", body: "Connect a Kraken API key in the Kraken panel below." },
   credentials_invalid:     { title: "Kraken key refused", body: "Kraken rejected the API key. Create a new key with the five permissions and connect it. This also happens if another app uses the same key." },
-  address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below." },
+  address_not_whitelisted: { title: "Withdrawal address not set up in Kraken", body: "Save your node's address as a Bitcoin withdrawal address in Kraken and confirm it, then press Verify below. Then turn Auto-Buy back on: withdrawals wait until you do." },
   // Ethan, 2026-12-09: the sweep found no BTC withdrawal method and paused.
   kraken_no_withdraw_methods: { title: "Kraken can't withdraw bitcoin right now", body: "Nothing was sent; your bitcoin is still on Kraken. In Kraken, open Withdraw → Bitcoin and finish what it asks, then press Verify below and turn Auto-Buy back on." },
 };
