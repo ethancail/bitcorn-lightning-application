@@ -31,6 +31,7 @@ import {
   updateRotationExecution,
   getRotationExecutions,
 } from "./api/treasury-rotation";
+import { getClosedChannels } from "./api/closedChannels";
 import { getTreasuryAlerts } from "./api/treasury-alerts";
 import { assertDailyLossCapNotExceeded, chargeDailyLoss, DailyLossCapError, refundChannelFeeIfNotStarted } from "./utils/loss-cap";
 import { linkCostToTransaction } from "./api/treasury-rebalance-costs";
@@ -2682,6 +2683,22 @@ async function dispatchRequest(
       const code = msg.includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(code, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: msg }));
+    }
+    return;
+  }
+
+  // What each close cost (api/closedChannels.ts). Only the treasury's page shows it.
+  if (req.method === "GET" && req.url === "/api/treasury/closed-channels") {
+    try {
+      assertTreasury(getNodeInfo()?.node_role);
+      const closed = await getClosedChannels();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(closed));
+    } catch (err: any) {
+      const forbidden = String(err?.message).includes("Treasury privileges required");
+      if (!forbidden) console.warn("[closed-channels] failed:", lndFaultDetail(err));
+      res.writeHead(forbidden ? 403 : 500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: forbidden ? err.message : "failed_to_fetch_closed_channels" }));
     }
     return;
   }

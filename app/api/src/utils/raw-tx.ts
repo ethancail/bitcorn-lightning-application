@@ -25,3 +25,8 @@ export function rawTxOutputs(rawHex: string): Array<{ tokens: number; script: st
   }
   return outputs;
 }
+
+/** What a raw transaction (hex) pays out, over all its outputs. */
+export function outputsTotalSats(rawHex: string): number {
+  return rawTxOutputs(rawHex).reduce((sum, output) => sum + output.tokens, 0);
+}

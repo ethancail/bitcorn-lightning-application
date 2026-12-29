@@ -35,6 +35,7 @@ import ProfilePanel from "./components/ProfilePanel";
 import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
 import { Choice } from "./components/Choice";
+import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
 import { NoRateNote } from "./components/amount/NoRateNote";
@@ -2218,6 +2219,7 @@ function ChannelsPage() {
 
       {/* Treasury: Open Channel panel */}
       {nodeRole === "treasury" && <TreasuryOpenChannelPanel contacts={contacts} rate={feeRateInfo} onChannelOpened={refreshChannels} />}
+      {nodeRole === "treasury" && <ClosedChannelsPanel contacts={contacts} refreshKey={channels} />}
 
       {/* RecommendedPeersPanel removed — hub-and-spoke model uses intentionally
          unbalanced merchant/farmer lanes; members don't need external peers */}

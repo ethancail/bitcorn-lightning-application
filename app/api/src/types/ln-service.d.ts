@@ -318,6 +318,20 @@ declare module "ln-service" {
     transaction_vout: number;
   }
 
+  /** A finished close (lightning/lnd_responses/rpc_closed_channel_as_closed.js); only what the app reads. */
+  export interface ClosedChannel {
+    capacity: number;
+    close_confirm_height?: number;
+    /** Absent when no closing transaction exists. */
+    close_transaction_id?: string;
+    /** The opening never went through. */
+    is_funding_cancel: boolean;
+    is_partner_initiated?: boolean;
+    partner_public_key: string;
+  }
+
+  export function getClosedChannels(options: { lnd: any }): Promise<{ channels: ClosedChannel[] }>;
+
   export function getPendingChannels(options: {
     lnd: any;
   }): Promise<{ pending_channels: PendingChannel[] }>;
