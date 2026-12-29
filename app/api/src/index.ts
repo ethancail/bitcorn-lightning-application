@@ -71,7 +71,7 @@ import { channelDataFreshness } from "./api/memberStatsFreshness";
 import { getMemberCosts } from "./api/member-costs";
 import { readLocalCertExpiry } from "./lightning/readCertExpiry";
 import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
-import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
+import { getLndVersion, nodeUpdateNoticeText, parseLndVersion } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
@@ -3546,6 +3546,15 @@ async function dispatchRequest(
         // minimum, else null. From the sync loop's in-memory read, so it needs
         // no LND this request (lightning/lndVersion.ts).
         node_update_notice: nodeUpdateNoticeText(getLndVersion()),
+        // The dashboard's one line about this node: what the sync loop last read
+        // from LND, and how long ago. Null before the first read.
+        node_health: node
+          ? {
+              lnd_version: parseLndVersion(getLndVersion())?.join(".") ?? null,
+              synced_to_chain: Boolean(node.synced_to_chain),
+              read: channelDataFreshness(node.updated_at, Date.now()),
+            }
+          : null,
         // app-update-notice B2: the dashboard's "newer BitCorn Lightning" body
         // when the Worker reports a newer release than this node runs, else
         // null. In memory, read every 12 h (appRelease.ts).

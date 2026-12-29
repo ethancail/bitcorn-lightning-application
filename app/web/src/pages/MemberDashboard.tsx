@@ -26,6 +26,7 @@ import { SET_ROLE_PATH } from "../components/firstRun/useChannelRole";
 import StaleMarker from "../components/StaleMarker";
 import { channelStalenessNotice } from "../components/channelStaleness";
 import { capacityTone, capacityWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
+import { nodeLine } from "../components/nodeLine";
 import { certExpiryNotice } from "../components/certExpiryNotice";
 import { withdrawCtaGate } from "../components/withdrawCtaGate";
 import { memberNamePromptFor, type BitcornNameRead } from "../components/memberNamePrompt";
@@ -827,6 +828,9 @@ export default function MemberDashboard() {
               )}
             </div>
             <BuyBitcoin buttonClassName="btn btn-primary btn-block" label="Fund Node →" />
+            {nodeLine(stats?.node_health, Date.now()) && (
+              <div className="kv-meta">{nodeLine(stats?.node_health, Date.now())}</div>
+            )}
           </div>
         </div>
 
