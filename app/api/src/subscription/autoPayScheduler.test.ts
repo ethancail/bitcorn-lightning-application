@@ -8,7 +8,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import type Database from "better-sqlite3";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-autopay-tick-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -19,6 +19,10 @@ const h = vi.hoisted(() => ({
   status: null as unknown,
   /** When set, what every look at the status after the first one gets. */
   secondLook: null as unknown,
+  /** When set, this node's LND can't check the treasury's signature. */
+  lndSilent: false,
+  /** When set, it goes silent after the next look. */
+  lndSilentNext: false,
   nextTxid: 1,
   confirmed: 1_000_000,
   reserve: 0,
@@ -28,7 +32,11 @@ const h = vi.hoisted(() => ({
 vi.mock("./memberStatusClient", () => ({
   fetchLocalSubscriptionStatus: async () => {
     const status = h.status;
+    if (h.lndSilent) {
+      return { ok: false, code: "status_unverified", verdict: "unverifiable", verification_reason: "lnd_unavailable", detail: "14 UNAVAILABLE" };
+    }
     if (h.secondLook) h.status = h.secondLook;
+    h.lndSilent = h.lndSilentNext;
     return { ok: true, status };
   },
 }));
@@ -99,6 +107,8 @@ beforeEach(() => {
   db.prepare("DELETE FROM subscription_deposit_address_pin").run();
   h.status = status();
   h.secondLook = null;
+  h.lndSilent = false;
+  h.lndSilentNext = false;
   h.nextTxid = 1;
   h.confirmed = 1_000_000;
   h.reserve = 0;
@@ -378,5 +388,54 @@ describe("a new price or address right after an automatic payment is told at the
     h.status = status({ price_sats: 60_000, deposit_address: "bcrt1qsomeoneelse" });
     await tick();
     expect(rows().filter((r) => r.type !== "AUTOPAY_SUCCEEDED")).toHaveLength(0);
+  });
+});
+
+// Catches: "your node's Lightning service isn't responding" after every restart,
+// a real outage that is never told, and a payment on a status nobody checked.
+describe("LND can't check the treasury's signature", () => {
+  const T0 = Date.now();
+  const at = async (minutes: number) => {
+    vi.setSystemTime(T0 + minutes * 60_000);
+    await tick();
+  };
+  const shown = () => rows("AUTOPAY_STATUS_UNVERIFIED").map((a) => a.status);
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    h.status = status({ current_tier: "current" });
+    await at(0);
+    h.status = status(); // due from now on
+    h.lndSilent = true;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("a restart is not told; its end starts the wait anew", async () => {
+    await at(1);
+    await at(8);
+    h.lndSilent = false;
+    h.status = status({ current_tier: "current" });
+    await at(9);
+    h.lndSilent = true;
+    await at(10);
+    await at(15);
+    expect(shown()).toEqual([]);
+  });
+
+  it("nor is LND going away between the look and the payment, which then isn't made", async () => {
+    h.lndSilent = false;
+    h.lndSilentNext = true;
+    await at(1);
+    expect(shown()).toEqual([]);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+
+  it("an outage is told, once, and ends when LND answers; nothing is paid meanwhile", async () => {
+    for (const minute of [1, 6, 12, 13]) await at(minute);
+    expect(shown()).toEqual(["active"]);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    h.lndSilent = false;
+    await at(14);
+    expect(shown()).toEqual(["resolved"]);
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
   });
 });

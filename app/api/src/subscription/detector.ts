@@ -72,14 +72,14 @@ const zeroSummary = (): Omit<ScanSummary, "skipped_reason"> => ({
 });
 
 /**
- * Runs the subscription deposit-scan step. Designed to be called from
- * the same setInterval callback that drives `syncLndState()`, after
- * that function resolves so chain state is fresh.
+ * Runs the subscription deposit-scan step. Called after each `syncLndState()`
+ * round, one that failed too (index.ts): everything about payments is read from
+ * LND here. Only new members come from the round's channel list.
  *
  * Never throws — errors are collected in `summary.errors` so a single
  * bad UTXO doesn't kill the whole pass. The caller is expected to
- * `.catch()` on the promise as a final safety net. ⚠ Both callers
- * (index.ts) discard the summary, so anything that must be VISIBLE is
+ * `.catch()` on the promise as a final safety net. ⚠ The caller
+ * (index.ts) discards the summary, so anything that must be VISIBLE is
  * logged directly (warnUncredited) and surfaced as a treasury alert
  * (creditWaitAlert.ts), not only pushed into `summary.errors`.
  *

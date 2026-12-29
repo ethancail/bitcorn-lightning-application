@@ -269,6 +269,8 @@ import {
 import {
   computeSubscriptionStatusForPubkey,
   mapJwtErrorToFastPath,
+  OWN_TOKEN_RAN_OUT_BODY,
+  saysTokenRanOut,
 } from "./subscription/statusHandler";
 import { computePaymentHistoryForPubkey } from "./subscription/paymentsHandler";
 import {
@@ -336,26 +338,31 @@ export function bootSideEffects(): void {
     });
   }
 
+  // The payment scan runs after every sync round, one that failed too: members
+  // are answered only once a scan has looked (subscription/firstLook.ts), and it
+  // makes the LND reads it judges by itself. It never overlaps itself, and is a
+  // no-op (with a skipped_reason) until the operator has acknowledged the
+  // first-run gate (subscription/firstRunGate.ts).
+  const scanForPayments = () =>
+    scanSubscriptionDeposits().catch((err) =>
+      console.warn("[subscription] payment scan failed:", err?.message ?? String(err)));
+
   (async () => {
     try {
       const sync = await syncLndState();
-      // Subscription detection runs after LND sync resolves so the
-      // address-set / channel-state it joins on is fresh. No-op (with a
-      // skipped_reason) when the operator hasn't acknowledged the
-      // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
-      await scanSubscriptionDeposits();
       if (sync.ok) console.log("[lnd] initial sync complete");
       else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
+    await scanForPayments();
 
     setInterval(() => {
       syncLndState()
-        .then(() => scanSubscriptionDeposits())
         .catch(err =>
           console.warn("[lnd] periodic sync failed:", lndFaultDetail(err))
-        );
+        )
+        .then(scanForPayments);
       // Drive-mode P3 (R40(8)): a read-only fee-estimate sample for "calm",
       // at most one per 10 minutes (transfers/feeSamples.ts). Off the sync
       // chain, so it can neither delay nor fail it.
@@ -1075,6 +1082,7 @@ async function dispatchRequest(
       const ownPubkey = await ownNodePubkey();
       let expectedMember: string | null = ownPubkey;
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           expectedMember = (await verifyEntitlementToken(bearer)).sub.toLowerCase();
@@ -1141,6 +1149,11 @@ async function dispatchRequest(
           // A treasury non-2xx: its status and body, forwarded as before. The one
           // code this proxy uses too is marked as the treasury's own.
           const body = parseStatusBytes(fetched.bytes) ?? {};
+          if (usesOwnToken && saysTokenRanOut(fetched.httpStatus, body)) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(OWN_TOKEN_RAN_OUT_BODY));
+            return;
+          }
           res.writeHead(fetched.httpStatus, { "Content-Type": "application/json" });
           res.end(JSON.stringify(body.error === "treasury_unreachable" ? { ...body, answered: true } : body));
           return;
@@ -1266,6 +1279,7 @@ async function dispatchRequest(
         return;
       }
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           await verifyEntitlementToken(bearer);
@@ -1323,8 +1337,9 @@ async function dispatchRequest(
         return;
       }
       const treasuryBody = await treasuryRes.json().catch(() => ({}));
-      res.writeHead(treasuryRes.status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(treasuryBody));
+      const ranOut = usesOwnToken && saysTokenRanOut(treasuryRes.status, treasuryBody);
+      res.writeHead(ranOut ? 503 : treasuryRes.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(ranOut ? OWN_TOKEN_RAN_OUT_BODY : treasuryBody));
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -2641,7 +2656,7 @@ async function dispatchRequest(
           }
 
           // Create execution record
-          const execId = createExpansionExecution(peerPubkey, capacitySats);
+          const execId = createExpansionExecution(peerPubkey, capacitySats, costId);
 
           try {
             // Open channel
@@ -2891,7 +2906,8 @@ async function dispatchRequest(
             channel.local_balance_sat,
             roiPpm,
             reason,
-            isForceClose
+            isForceClose,
+            costId
           );
 
           try {

@@ -2,9 +2,10 @@
 // The treasury tells no member about its payments before it has looked for new
 // ones (firstLook.ts), through the real routes and the real scan.
 // catches: a member on auto-pay charged twice because the treasury, just
-// started on older records, stated a lapsed date it had not checked.
+// started on older records, stated a lapsed date it had not checked; and every
+// member left without an answer because of a failing LND read the scan doesn't need.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import http from "http";
 import os from "os";
@@ -25,6 +26,8 @@ vi.mock("../lightning/lnd", async (importActual) => {
     ...(await importActual<typeof import("../lightning/lnd")>()),
     getLndUtxos: vi.fn(async () => ({ utxos: h.utxos })),
     getLndInfo: vi.fn(async () => ({ block_height: 1000, synced_to_chain: h.synced })),
+    isLndAvailable: () => true,
+    getLndPeers: vi.fn(async () => { throw new Error("ETIMEDOUT"); }), // every sync round fails here
     getLndChainTransactionsAfter: vi.fn(async () => {
       if (h.timesFail) throw new Error("lnd is slow");
       return {
@@ -35,6 +38,10 @@ vi.mock("../lightning/lnd", async (importActual) => {
     lndSignMessage: vi.fn(async () => "sig"),
   };
 });
+vi.mock("../lightning/persist", async (importActual) => ({
+  ...(await importActual<typeof import("../lightning/persist")>()),
+  persistNodeInfo: vi.fn(async () => undefined),
+}));
 vi.mock("./btcUsdSpot", async (importActual) => ({
   ...(await importActual<typeof import("./btcUsdSpot")>()),
   fetchBtcUsdSpotCents: vi.fn(async () => null),
@@ -133,5 +140,35 @@ describe("once it has looked", () => {
     const s = await ask(LAPSED, "status");
     expect(s.code).toBe(200);
     expect(s.body).toMatchObject({ current_tier: "routing_lapsed", deposit_address: "bcrt1qlapsed" });
+  });
+});
+
+describe("a sync round that keeps failing", () => {
+  const quiet = () => { for (const m of ["log", "warn"] as const) vi.spyOn(console, m).mockImplementation(() => {}); };
+  const boot = async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    (await import("../index")).bootSideEffects();
+  };
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("holds up neither the first look at a start nor a payment that comes later", async () => {
+    quiet();
+    await boot();
+    await vi.waitFor(async () => expect((await ask(LAPSED, "status")).body.current_tier).toBe("routing_lapsed"));
+    h.utxos = [payment];
+    vi.advanceTimersByTime(15_000);
+    await vi.waitFor(async () => expect((await ask(LAPSED, "status")).body.current_tier).toBe("current"));
+  });
+
+  it("still tells a lapsed member nothing while LND is catching up", async () => {
+    quiet();
+    h.synced = false;
+    await boot();
+    await vi.waitFor(async () => expect((await ask(PAID_UP, "status")).code).toBe(200)); // the scan is over
+    expect((await ask(LAPSED, "status")).code).toBe(503);
   });
 });

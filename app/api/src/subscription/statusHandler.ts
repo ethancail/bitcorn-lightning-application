@@ -258,3 +258,18 @@ export function mapJwtErrorToFastPath(err: JwtVerificationError): FastPathReject
     body: { error: err.reason, detail: err.message },
   };
 }
+
+/**
+ * What a member's node answers its own page while its own token has run out: it was
+ * off for a day, and asks the treasury at its kept address before the renewal, which
+ * is minutes away (tokenRefresh.ts). Not connected yet, so not an error.
+ */
+export const OWN_TOKEN_RAN_OUT_BODY = {
+  error: "treasury_unreachable",
+  detail: "this node's membership token has run out, and tokenRefresh has not renewed it yet",
+} as const;
+
+/** The treasury's refusal of a token that has run out, and of nothing else. */
+export function saysTokenRanOut(httpStatus: number, body: unknown): boolean {
+  return httpStatus === 401 && (body as { error?: unknown } | null)?.error === "expired";
+}
