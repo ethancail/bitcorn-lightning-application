@@ -103,6 +103,12 @@ describe("what the 7 and 30 day limits count", () => {
     expect(caps.rollingHeadroom(db).d7.spent).toBe(99);
   });
 
+  it.each(["coinbase", "kraken"])("a buy whose bitcoin couldn't be sent home still counts, for what it cost (%s)", (provider) => {
+    run("failed_withdraw", { filled: 101, provider });
+    expect(caps.rollingHeadroom(db).d7.spent).toBe(101);
+    expect(caps.checkRollingCaps(db, 150).ok).toBe(false);
+  });
+
   it("an order leaves each window with its age", () => {
     run("buy_placed", { at: now() - 8 * DAY });
     const h = caps.rollingHeadroom(db);

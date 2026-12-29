@@ -288,10 +288,28 @@ function sameWithdrawal(w: { addressId: string | null; amount: number | null; fe
 }
 
 /**
+ * Kraken's answer when more is asked for than the account may withdraw now, seen live on
+ * 2026-12-03 with bitcoin bought from an ACH deposit still on hold: HTTP 400,
+ * `{"type": "tag:kraken.com,2025:InsufficientFunds", "title": "InsufficientFunds", …}`.
+ * Its API pages don't describe it. Its help page says: "deposits via ACH Plaid will
+ * trigger a 7 day withdrawal hold", "During these hold times, your funds are available for
+ * trading", "wait until the withdrawal hold has expired"
+ * (https://support.kraken.com/articles/360000381966-unable-to-withdraw-funds, read 2026-12-28).
+ */
+function isInsufficientFunds(f: KrakenFailure): boolean {
+  return f.kind === "http_error" && f.httpStatus === 400 &&
+    (f.body as { type?: unknown } | null)?.type === "tag:kraken.com,2025:InsufficientFunds";
+}
+
+/**
  * A sweep: quote the fee (E2: quoted_fee), then create the withdrawal with that
  * token and expected_address. fee_included=true (D-P4-5): the debit is exactly
  * the BTC bought. A failed quote sent nothing. After an ambiguous create
  * failure, List Funding Withdrawals is checked; the withdrawal is never re-sent.
+ *
+ * InsufficientFunds is a refusal, and also what a repeat of a withdrawal that did go out
+ * would be told. So the list is checked there too: only when it was read and has none is
+ * the failure `fundsShort`, which lets the scheduler ask again on a later day.
  */
 export async function withdraw(
   s: ExchangeSession,
@@ -316,7 +334,8 @@ export async function withdraw(
   });
   if (created.ok) return { ok: true, withdrawalId: created.withdrawalId, parked: created.approvalRequestId !== null };
 
-  if (!ambiguous(created)) {
+  const fundsShort = isInsufficientFunds(created);
+  if (!ambiguous(created) && !fundsShort) {
     // D-P4-10, provisional: Funding error bodies are undocumented. A 4xx whose
     // body mentions the address is treated as the address refused (it pauses).
     const addressRefused =
@@ -329,8 +348,9 @@ export async function withdraw(
   if (listed.ok) {
     const hit = listed.withdrawals.find((w) => sameWithdrawal(w, addressId, btcAmount, startedMs));
     if (hit) return { ok: true, withdrawalId: hit.withdrawalId };
+    if (fundsShort) return { ...fail(created), fundsShort };
   }
-  return fail(created, { delivery: "unknown" });
+  return fundsShort ? fail(created) : fail(created, { delivery: "unknown" });
 }
 
 /**

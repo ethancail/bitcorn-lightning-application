@@ -354,6 +354,9 @@
     ],
     "app/api/src/db/migrate.failedWithdrawalNotices.test.ts": [
       "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.autobuyWithdrawalChecks.test.ts": [
+      "app/api/src/db/migrations/**"
     ]
   }
 }

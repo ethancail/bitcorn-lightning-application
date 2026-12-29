@@ -49,6 +49,8 @@ export interface ExchangeFailure {
   refusal?: string;
   /** Set when the account doesn't know the withdrawal asked for (getWithdrawal). */
   notFound?: boolean;
+  /** Kraken, withdraw: refused as more than can be withdrawn now, and its list shows that none was made. */
+  fundsShort?: boolean;
 }
 
 export type ExchangeResult<T> = ({ ok: true } & T) | ExchangeFailure;
@@ -101,18 +103,18 @@ export interface ExchangeSession {
 /**
  * Static per-provider behaviour the scheduler branches on, so that it never
  * branches on a provider's NAME (spec §2; ruling D-P4-1).
- *   alertOnSilentPaths  raise an alert where Coinbase's path is silent (S5: Coinbase's stay silent)
+ *   alertOnSilentPaths  tell a passing fault at once also where nothing is bought or sent (S5).
+ *                       Coinbase: no; there a withdrawal unchecked for a day is told
  *   usdcBuys            the provider can buy BTC with USDC (Kraken: no, E9)
  *   reconcileBuys       buys carry a client order id and are reconciled by it
- *   snapshotBalances    balances are persisted each tick and drive the low-funds
- *                       warning (P5, ruling S3: the Kraken path only)
+ *   snapshotBalances    balances are persisted each tick for the page (P5, ruling S3: Kraken only)
  *   buyFeeRoom          the fraction a buy sets aside for the exchange's fee
  *                       (powerlaw-dca R35, R49): the fee when it is charged on top
  *                       of the order, 0 when it comes out of the quote amount.
  *                       Each adapter records its figure and source.
  *   waitsForBtc         a withdrawal of more bitcoin than the account has available
  *                       isn't sent, and its buys wait for the next withdrawal day
- *                       (Kraken: no; it refuses, and nothing is retried, ruling G6)
+ *                       (Kraken: no; it is asked, and says so itself: fundsShort)
  */
 export interface ProviderPolicy {
   alertOnSilentPaths: boolean;

@@ -86,14 +86,17 @@ Click **Save Strategy**.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `key_name_and_private_key_required` on Save | Ed25519 key (default) | Recreate as ECDSA |
+| "That isn't a Coinbase key Auto-Buy can use" on Save | Ed25519 key (default), or the JSON was cut short. Nothing was saved | Recreate as ECDSA, and paste the whole file |
 | `verification_failed` on Save | Missing View permission, or wrong key type | Regenerate key with View + Trade + Transfer, ECDSA |
 | `failed_buy` row in history | Missing Trade permission | Check permissions |
 | "Partial buy" alert, "bought $X of $Y; $Z short" | The balance covered only part of the buy (fee room included) | Deposit USD (or USDC) via coinbase.com |
+| "Low funds on Coinbase" | What your next buys may use (USD, USDC, or both, as set under Strategy) covers fewer than 2 of them at the current tier. The node looks about every 15 minutes while Auto-Buy is on | Deposit USD (or USDC) via coinbase.com. Dismissed, the notice stays away until the balance has recovered |
 | **LOW FUNDS** row and "insufficient funds" alert | Not even the exchange's minimum was affordable | Deposit USD (or USDC) via coinbase.com |
-| `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active; or what the notice names (your two-factor limit, an identity check) | Re-verify Step 3, wait the hold, or do what Coinbase asks. Auto-Buy doesn't send that bitcoin again: send it from Coinbase to your node's address yourself, then dismiss its notice |
+| `failed_withdraw` ~72h after a buy | Address not on Coinbase allowlist, or activation hold still active; or what the notice names (your two-factor limit, an identity check) | Re-verify Step 3, wait the hold, or do what Coinbase asks. If Auto-Buy paused for the address, turn it back on: until then, what comes free waits at Coinbase. Auto-Buy doesn't send the refused bitcoin again: send it from Coinbase to your node's address yourself, then dismiss its notice |
 | "Withdrawal failed" or "Withdrawal outcome unknown" notices that stay | Each failed withdrawal keeps its own notice, with its amount and date, until you dismiss it. A later good withdrawal doesn't move that bitcoin | Look in Coinbase first; send what is still there to your node's address yourself, then dismiss the notice |
 | "Withdrawal waits: not enough bitcoin at Coinbase" | The Coinbase account has less bitcoin than Auto-Buy bought, for example because some was moved or sold by hand. Nothing was sent | Nothing, if you moved it yourself. Otherwise look in Coinbase where it went. If it is still short on the next withdrawal day, Auto-Buy gives these buys up and tells you |
+| "A withdrawal can't be checked at Coinbase" | For a day Coinbase has given your node no answer about a withdrawal under way, or the key was removed meanwhile | Look at your Bitcoin transactions in Coinbase. The node keeps asking, and the notice ends with the next answer |
+| "Auto-Buy paused — Coinbase credentials rejected" | Coinbase refused the key: deleted, changed, or limited to an IP address your node no longer has | Paste a new key, then turn Auto-Buy back on |
 | "No bitcoin account found at Coinbase" | The key sees no bitcoin account other than a vault | Check in Coinbase that the key is for the portfolio that holds your bitcoin |
 | "Bitcoin left in your old account" or "Check your old account …" | You connected a key of another Coinbase account while buys or a withdrawal of the old one were under way | Look in the old account, and send the bitcoin to your node's address yourself |
 | "Auto-Buy stopped: your node has a new Lightning wallet" | The withdrawal address belonged to the node's old wallet | Do Step 3 again with the new address, remove the old one at the exchange, and turn Auto-Buy back on |
@@ -199,6 +202,8 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 | History says "waiting: withdrawals paused" | Withdrawals are paused (or the exchange was switched), so no sweep date can be promised | Resolve the pause; the BTC goes to your node on the next sweep day after |
 | "Auto-Buy paused: Kraken key refused" | Key deleted, changed, or used by another app | Create a new key and connect it |
 | "Paused: exchange switched" | The exchange was switched | Set up the new exchange, then turn Auto-Buy back on |
+| "Withdrawal waits: your bitcoin is still on hold at Kraken" | Kraken doesn't release the bitcoin yet, usually because the deposit it was bought with is still on hold. Nothing was sent | Nothing. Auto-Buy tries again on each withdrawal day. If it lasts longer than two weeks, ask Kraken what holds it (an open order or a loan can, too) |
+| "Withdrawal given up: not enough bitcoin on Kraken" | The account has less bitcoin than Auto-Buy bought, for example because some was moved by hand | Nothing, if you moved it. Otherwise withdraw what is left to your node's saved address yourself |
 | "Withdrawal failed: your BTC is safe on Kraken" | Kraken didn't send the sweep (for example, a review hold) | Withdraw by hand in Kraken to your node's saved address; Auto-Buy won't retry it |
 | "Withdrawal outcome unknown" | Kraken didn't confirm the sweep | Check Withdrawals in Kraken **before** withdrawing anything by hand |
 

@@ -224,6 +224,13 @@ describe("C · POST /api/autobuy/credentials", () => {
     });
   }
 
+  it("C6b a key with the markers that can't sign (cut short, or Ed25519: the client throws) -> 400 invalid_private_key_format; nothing stored", async () => {
+    stubs.listAccounts.mockRejectedValue(new Error("error:1E08010C:DECODER routines::unsupported"));
+    const res = await postCreds({ key_name: KEY_NAME, private_key: PEM });
+    expect(res).toMatchObject({ status: 400, body: { error: "invalid_private_key_format" } });
+    expect(credRow()).toBeUndefined();
+  });
+
   it("C6 a private key without the PEM markers -> 400 invalid_private_key_format; no live call", async () => {
     const res = await postCreds({ key_name: KEY_NAME, private_key: "MHcCAQEEI-no-markers" });
     expect(res).toMatchObject({ status: 400, body: { error: "invalid_private_key_format" } });

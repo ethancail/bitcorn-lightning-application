@@ -64,6 +64,13 @@ describe("summarizeAlert — the money sentences", () => {
     expect(shown.map((s) => [s.alert.id, s.older?.label ?? null])).toEqual([[0, "4 more withdrawals to check (0.004 BTC)"], [9, null]]);
     expect(shown[0].older!.alerts.map((a) => a.id)).toEqual([1, 2, 3, 4]);
   });
+  it("a low Coinbase balance counts and names only the currencies a buy may use", () => {
+    const low = (currency: string) =>
+      summarizeAlert(alert({ type: "AUTOBUY_LOW_FUNDS", context: { currency, next_buy_usd: 100, usd_available: 60, usdc_available: 70, buys_covered: 0 } })).message;
+    expect(low("USD,USDC")).toContain("$60.00 USD and $70.00 USDC don't cover");
+    expect(low("USDC")).toMatch(/^\$70\.00 USDC doesn't cover .*Add USDC/);
+  });
+
   it("is null-safe with missing context", () => {
     const s = summarizeAlert(alert({ type: "AUTOBUY_INSUFFICIENT_FUNDS", context: null }));
     expect(s.message).toContain("the intended amount");

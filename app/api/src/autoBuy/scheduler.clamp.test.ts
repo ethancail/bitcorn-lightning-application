@@ -310,7 +310,6 @@ describe("R11 · an unavailable spot price leaves the due buy pending", () => {
     expect(allRuns()).toHaveLength(0);
     expect(cursor()).toBe(NOW - 60);
     expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
-    expect(stubs.listAccounts).not.toHaveBeenCalled();
     const alerts = alertsOf("AUTOBUY_PRICE_UNAVAILABLE");
     expect(alerts).toHaveLength(1);
     expect(alerts[0].status).toBe("active");

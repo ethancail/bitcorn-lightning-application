@@ -395,6 +395,9 @@ declare module "ln-service" {
     is_unused?: boolean;
   }): Promise<{ address: string }>;
 
+  // lnd_methods/onchain/sign_chain_address_message.d.ts
+  export function signChainAddressMessage(options: { lnd: any; address: string; message: string }): Promise<{ signature: string }>;
+
   export function getChainAddresses(options: { lnd: any }): Promise<{
     addresses: Array<{ address: string; is_change: boolean; tokens: number }>;
   }>;

@@ -4496,9 +4496,7 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "address_not_whitelisted" }));
         return;
       }
-      db.prepare(
-        `UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`,
-      ).run();
+      caps.turnOn(db);
       clearAlerts(db, "enabled"); // "Auto-Buy has stopped" is no longer so
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, enabled: true }));
@@ -4761,7 +4759,15 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "invalid_private_key_format" }));
           return;
         }
-        const verifyResult = await listAccounts({ keyName, privateKeyPem });
+        let verifyResult: Awaited<ReturnType<typeof listAccounts>>;
+        try {
+          verifyResult = await listAccounts({ keyName, privateKeyPem });
+        } catch {
+          // It throws only when the key can't sign: cut short, or not ECDSA (coinbaseClient signJwt).
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_private_key_format" }));
+          return;
+        }
         if (!verifyResult.ok) {
           console.error(
             `[autobuy-credentials-post] verification failed: coinbase HTTP ${verifyResult.status} — ${verifyResult.error}`,
@@ -4789,6 +4795,7 @@ async function dispatchRequest(
              ELSE paused_reason END
            WHERE id = 1`,
         ).run();
+        if (activeProvider(db) === "coinbase") clearAlerts(db, "api_ok"); // Coinbase has just taken this key
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, key_name: keyName, connected_at: now }));
       } catch (err: any) {
@@ -4961,6 +4968,7 @@ async function dispatchRequest(
                ELSE paused_reason END
              WHERE id = 1`,
           ).run();
+          clearAlerts(db, "api_ok"); // Kraken has just taken this key
         }
         const minimumWarning = await krakenMinimumWarning();
         res.writeHead(200, { "Content-Type": "application/json" });

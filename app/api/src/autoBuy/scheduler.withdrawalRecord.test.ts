@@ -19,7 +19,7 @@ const h = vi.hoisted(() => {
   process.env.AUTOBUY_MAX_7D_USD = "2000";
   process.env.AUTOBUY_MAX_30D_USD = "5000";
   process.env.AUTOBUY_FAILURE_PAUSE_THRESHOLD = "9";
-  return { secret: "", wallet: { pubkey: "02node", addresses: ["bcrt1qnode"] as string[] | null, up: true, made: 0 } };
+  return { secret: "", wallet: { pubkey: "02node", addresses: ["bcrt1qnode"] as string[] | null, up: true, synced: true, made: 0, keys: ["bcrt1qnode"], listed: 0 } };
 });
 const PEM = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
 
@@ -30,8 +30,9 @@ vi.mock("./credentials", () => ({ decrypt: () => h.secret }));
 vi.mock("./krakenNonce", () => ({ krakenNonceSource: () => ({ run: (fn: (n: string) => unknown) => fn("1") }) }));
 vi.mock("../lightning/lnd", () => ({
   createLndChainAddress: async () => ({ address: `bcrt1qnew${++h.wallet.made}` }),
-  getLndInfo: async () => { if (!h.wallet.up) throw new Error("LND is starting"); return { public_key: h.wallet.pubkey }; },
-  getLndChainAddresses: async () => { if (!h.wallet.up || !h.wallet.addresses) throw new Error("unsupported"); return h.wallet.addresses; },
+  getLndInfo: async () => { if (!h.wallet.up) throw new Error("LND is starting"); return { public_key: h.wallet.pubkey, synced_to_chain: h.wallet.synced }; },
+  ownsLndChainAddress: async (address: string) => h.wallet.up && h.wallet.keys.includes(address),
+  getLndChainAddresses: async () => { h.wallet.listed++; if (!h.wallet.up || !h.wallet.addresses) throw new Error("unsupported"); return h.wallet.addresses; },
 }));
 
 import { ensureWithdrawAddress, runTick } from "./scheduler";
@@ -191,7 +192,7 @@ beforeEach(() => {
     }
   }
   sends = []; answer = "ok"; account = "A"; orders = {}; withdrawalListUp = true;
-  Object.assign(h.wallet, { pubkey: "02node", addresses: ["bcrt1qnode"], up: true, made: 0 });
+  Object.assign(h.wallet, { pubkey: "02node", addresses: ["bcrt1qnode"], up: true, synced: true, made: 0, keys: ["bcrt1qnode"], listed: 0 });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const u = new URL(url);
     const text = init.body ? String(init.body) : "";
@@ -409,9 +410,9 @@ describe("the Lightning wallet", () => {
     });
   });
 
-  it("changed before the update: the wallet doesn't have the address, so it counts as changed", async () => {
+  it.each([["has others", ["bcrt1qsomethingelse"]], ["hasn't made any yet", []]])("changed before the update: the new wallet %s, so it counts as changed", async (_n, addresses) => {
     bought(0.05);
-    h.wallet.addresses = ["bcrt1qsomethingelse"];
+    Object.assign(h.wallet, { addresses, keys: [] });
     await tickAt(T0);
     expect(sends).toEqual([]);
     expect(config().paused_reason).toBe("wallet_changed");
@@ -420,12 +421,36 @@ describe("the Lightning wallet", () => {
   it("an existing node goes on after the update: the address is the wallet's, or LND can't list them", async () => {
     bought(0.05);
     await tickAt(T0);
-    h.wallet.addresses = null;
+    Object.assign(h.wallet, { addresses: null, keys: [] }); // before LND 0.16: neither question is there
     db.prepare("UPDATE autobuy_config SET withdraw_address_pubkey = NULL").run();
     bought(0.002);
     await tickAt(T0 + WEEK);
     expect(sends.map((s) => s.btc)).toEqual([0.05, 0.002]);
     expect(config().enabled).toBe(1);
+  });
+
+  // A wallet restored from its words finds its addresses block by block, and LND answers meanwhile.
+  it("the node's own wallet, still catching up: not stopped, and the withdrawal waits until its address is there", async () => {
+    bought(0.05);
+    Object.assign(h.wallet, { synced: false, addresses: [], keys: [] });
+    await tickAt(T0);
+    expect(sends).toEqual([]);
+    expect(config()).toMatchObject({ enabled: 1, withdraw_address: "bcrt1qnode" });
+    Object.assign(h.wallet, { synced: true, addresses: ["bcrt1qnode"] });
+    await tickAt(T0 + TICK);
+    expect(sends).toHaveLength(1);
+  });
+
+  it("thousands of addresses, a list LND never gets through: the node learns its own wallet all the same, once, and notices a later change", async () => {
+    h.wallet.addresses = null;
+    await learn();
+    await tickAt(T0 - DAY + TICK);
+    expect(h.wallet.listed).toBe(0);
+    bought(0.05);
+    Object.assign(h.wallet, { pubkey: "02other", keys: [] });
+    await tickAt(T0);
+    expect(sends).toEqual([]);
+    expect(config().paused_reason).toBe("wallet_changed");
   });
 
   it("LND isn't up yet: the withdrawal waits for it", async () => {
