@@ -271,14 +271,12 @@ docs/LOOP_SETUP.md` has it.)
   two routing ceilings, the prepay **excluded**; the withdrawal panel's prepay
   row reads "Prepay (part of your withdrawal)".
 
-⚠ **A quote's `total_cost_sats` / `total_fee_sat` INCLUDE the prepay.** The
-daily loss cap, the cost ledger and the rebalance execution row's `max_fee_sats`
-do not: they take swap + miner (`loopOutFeeSats`, `src/lightning/rebalance-loop.ts`).
-Rows written before 2026-12-22 counted it. The stored
-`quoted_fee_sat` does **not** for Loop Out — it is `swap_fee + miner_fee`
-(`src/swaps/swapService.ts`) — and for Loop In it is swap fee + HTLC fee.
-(This document previously said `quoted_fee_sat` included the prepay; for Loop
-Out it does not.)
+**No cost figure includes the prepay.** A Loop Out quote's `total_cost_sats` /
+`total_fee_sat`, the daily loss cap, the cost ledger, the execution row's
+`max_fee_sats` and the stored `quoted_fee_sat` are all swap fee + miner fee; for
+Loop In they are swap fee + HTLC fee. Quotes up to v1.18.55 added the prepay to
+their total, and the treasury's loss cap and cost rows counted it before
+2026-12-22.
 
 `max_prepay_amt` is the quoted prepay on every path (it used to be a flat
 `50_000` on member swaps). The loopd default is too low to leave unset; the
