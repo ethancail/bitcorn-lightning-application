@@ -15,10 +15,15 @@ export const PUBLIC_RPC = NETWORK.publicRpc;
 export const clientFor = (url: string): Client =>
   createPublicClient({ chain: NETWORK.chain, transport: http(url), pollingInterval: 200 }) as Client;
 
+/** The public node is many machines, and some of them are a little behind the one that names the newest block. */
+const SETTLED = 10n;
+
 export async function startFork(port: number) {
-  assertChain(await clientFor(PUBLIC_RPC).getChainId());
+  const live = clientFor(PUBLIC_RPC);
+  assertChain(await live.getChainId());
+  const from = (await live.getBlockNumber()) - SETTLED;
   const url = `http://127.0.0.1:${port}`;
-  const child = spawn("anvil", ["--fork-url", PUBLIC_RPC, "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "10"], { stdio: "inherit" });
+  const child = spawn("anvil", ["--fork-url", PUBLIC_RPC, "--fork-block-number", String(from), "--port", String(port), "--host", "127.0.0.1", "--silent", "--retries", "10"], { stdio: "inherit" });
   const client = clientFor(url);
   for (let i = 0; ; i++) {
     try {

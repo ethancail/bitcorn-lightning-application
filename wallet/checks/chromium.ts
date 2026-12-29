@@ -61,6 +61,8 @@ const problem = async (p: Page, text: string) => { const e = p.locator(".problem
 const open = async (p: Page, url: string) => { await p.goto(url); await p.locator("body[data-ready='1']").waitFor(); };
 const address = async (p: Page) => (await p.locator("#wallet").innerText()).slice(0, 42) as Address;
 const holds = (a: Address) => app.fork.client.readContract({ address: USDC, abi: usdcAbi, functionName: "balanceOf", args: [a] });
+/** A button that closes its own window: it can be gone before the click has come back. */
+const closes = (p: Page, css: string) => Promise.all([p.waitForEvent("close"), p.click(css).catch((err) => { if (!p.isClosed()) throw err; })]);
 async function shot(p: Page, name: string) {
   if (quick) return;
   for (const colorScheme of ["light", "dark"] as const) { await p.emulateMedia({ colorScheme }); await p.screenshot({ path: `${SHOTS}/${name}-${colorScheme}.png`, fullPage: true }); }
@@ -203,7 +205,7 @@ try {
     await shot(second.w, "13-sponsor-down");
     show("the sponsor is down: plain words, nothing sent", down.includes("didn't answer") && down.includes("Nothing was sent.") && !/Error|HTTP/.test(down), down);
     sponsorSays = null;
-    await Promise.all([second.w.waitForEvent("close"), second.w.click("#leave")]);
+    await closes(second.w, "#leave");
     await logged(page, "FAILED sponsor_down");
 
     // Everything lost but the paper
@@ -234,7 +236,7 @@ try {
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
     show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
     const { credentials: kept } = await third.cdp.send("WebAuthn.getCredentials", { authenticatorId: third.id });
-    await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
+    await closes(third.w, "#close");
 
     {
       // The node says "opens on this device" to a wallet that opened, and to nothing less.
@@ -244,7 +246,7 @@ try {
       await gone.w.click("#find", { timeout: 20_000 });
       await gone.w.locator(".problem:not(:empty)").waitFor({ timeout: 70_000 });
       show("its passkey is gone from this device: the node isn't told that the wallet opens here, and the way back in is on that screen", (await answers()) === before && await gone.w.locator("#recover").isVisible());
-      await Promise.all([gone.w.waitForEvent("close"), gone.w.click("#cancel")]);
+      await closes(gone.w, "#cancel");
 
       // The 12 words, checked on the wallet's own page. And a second wallet doesn't put the first one out of sight.
       const again = await reopen(page, "#link", kept);
@@ -294,7 +296,7 @@ try {
       if (await hidden.w.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await hidden.w.click("#it-was-me");
       await title(hidden.w, "Approve this payment");
       show("the linked wallet isn't on the network for a while: nobody is told to make a new one, and Try again goes on once it is", !/new one|finished/.test(calm), calm);
-      await Promise.all([hidden.w.waitForEvent("close"), hidden.w.click("#cancel")]);
+      await closes(hidden.w, "#cancel");
 
       // A new phone or computer: this browser knows nothing, and the old phone, by its QR code, or a security key opens the wallet.
       for (const transport of ["hybrid", "usb"] as const) {
@@ -316,7 +318,7 @@ try {
         await shot(w, `24-opened-by-${transport}`);
         const heard = await node.locator("#log").innerText();
         if (transport === "usb") {
-          await Promise.all([w.waitForEvent("close"), w.click("#close")]);
+          await closes(w, "#close");
           await logged(node, "CANCELLED");
           show("a security key opened it: that is said as the way in it is, and the node isn't told that it opens on this device", heard === "" && !(await node.locator("#log").innerText()).includes("WALLET"), heard);
         } else {
