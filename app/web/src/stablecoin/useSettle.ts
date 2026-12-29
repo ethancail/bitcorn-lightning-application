@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Hex } from "viem";
 import type { Alike } from "../bitcorn-wallet/src/conversation.ts";
-import { useAccount, useChainId, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
+import { useAccount, useConfig, usePublicClient, useSendCalls, useSwitchChain, useWriteContract } from "wagmi";
 import { getCapabilities, waitForCallsStatus } from "wagmi/actions";
 import type { SubscriptionStatus } from "../api/client";
 import { stablecoinApi } from "./client";
@@ -135,9 +135,6 @@ export function useSettle({
 }: SenderOptions): Sender {
   const { address: walletAddress, connector } = useAccount();
   const walletName = connector?.name ?? "MetaMask";
-  // Wagmi's CONFIG chain: only the pre-flight guard's message uses it. The
-  // network-switch decision reads the wallet's own chain (walletChain.ts).
-  const chainId = useChainId();
   const config = useConfig();
   // Pin the public client to the settlement chain so waitForTransactionReceipt
   // polls it regardless of the connector's current chain.
@@ -146,7 +143,8 @@ export function useSettle({
   const { writeContractAsync } = useWriteContract();
   const { sendCallsAsync } = useSendCalls();
   // Always the USDC of the chain we settle on (DEFAULT_CHAIN), not
-  // useChainId()'s: a wallet can sit on another chain than wagmi reports.
+  // useChainId()'s: a wallet can sit on another chain than wagmi reports. The
+  // guard checks BitCorn's contract for the same chain.
   const usdcAddress = USDC_ADDRESS_BY_CHAIN[DEFAULT_CHAIN.id];
 
   const [step, setStep] = useState<SettleStep>(() =>
@@ -231,10 +229,10 @@ export function useSettle({
         recipient: input.recipient,
         amount: input.amount,
         hasPublicClient: publicClient != null,
-        chainId,
+        chainId: DEFAULT_CHAIN.id,
         railLoopHasRun,
       }),
-    [chainId, isPaused, publicClient, railLoopHasRun, registeredWalletAddress, routerAddress, subscriptionStatus, usdcAddress, walletAddress],
+    [isPaused, publicClient, railLoopHasRun, registeredWalletAddress, routerAddress, subscriptionStatus, usdcAddress, walletAddress],
   );
 
   const submit = useCallback(

@@ -1,8 +1,9 @@
 // SettlementRouter + USDC contract bindings shared by the rail's components.
 //
 // The SettlementRouter address is read at runtime from
-// /api/stablecoin/contract-state (the sync loop's cache); the USDC address
-// is chain-static (Circle's published deployments) so we hardcode by chain.
+// /api/stablecoin/contract-state (the sync loop's cache, filled by the Worker),
+// and a send goes ahead only when it is the one below (submitGuard.ts). The USDC
+// address is chain-static (Circle's published deployments) so we hardcode by chain.
 //
 // USDC reference: spec §0 T6 — Circle's native deployments on each BASE
 // chain. Sepolia: testnet USDC, mainnet: native USDC (not bridged).
@@ -23,6 +24,19 @@ export const USDC_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
   84532: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
   // Base Mainnet (8453) — Coinbase-issued native USDC (NOT the bridged variant)
   8453: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+};
+
+/**
+ * BitCorn's own SettlementRouter, by chain ID: the contract a member approves for
+ * their USDC, so it comes with the release and not from the Worker. From the deploy
+ * records in bitcorn-stablecoin-rail/broadcast (mainnet run-1786139686617.json,
+ * Sepolia run-1779471399243.json). A chain without an entry isn't checked. A new
+ * contract needs a release that names it BEFORE the Worker does: older releases
+ * refuse to send from then on.
+ */
+export const ROUTER_ADDRESS_BY_CHAIN: Record<number, `0x${string}`> = {
+  84532: "0xF1Bc89974f8520b7f98e7cF0C689a7077aF04c78",
+  8453: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf",
 };
 
 /**

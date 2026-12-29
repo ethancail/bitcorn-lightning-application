@@ -40,7 +40,7 @@
 
 import type { SubscriptionStatus } from "../api/client";
 import { isRailGated } from "./railAccess";
-import { parseUsdcAmount } from "./contract";
+import { ROUTER_ADDRESS_BY_CHAIN, parseUsdcAmount } from "./contract";
 import { hasTypo, shortAddress, TYPO, typedAddress } from "./address";
 
 /**
@@ -59,6 +59,10 @@ export type SubmitGuardResult =
       walletAddress: `0x${string}`;
     }
   | { ok: false; message: string };
+
+const NOT_OUR_CONTRACT =
+  "Your node was given a payment contract that this version of the app doesn't know, so payments are off. " +
+  "Contact BitCorn before you try again. Nothing was sent.";
 
 export function isAddressLike(s: string): s is `0x${string}` {
   return /^0x[0-9a-fA-F]{40}$/.test(s.trim());
@@ -92,7 +96,7 @@ export interface SubmitGuardInput {
   amount: string;
   /** Whether wagmi handed us a usable public client for the settlement chain. */
   hasPublicClient: boolean;
-  /** Only for the USDC-misconfiguration message. */
+  /** The chain whose contract this must be; also in the USDC-misconfiguration message. */
   chainId: number;
   /**
    * Has the node's BASE sync loop ever RUN? (cursor.last_attempt_at > 0)
@@ -128,6 +132,7 @@ export interface SubmitGuardInput {
  *   1a. the connected account is the linked wallet
  *   2. USDC address configured for the chain
  *   3. router address known (contract state cached)
+ *   3a. it is BitCorn's own contract on this chain (contract.ts)
  *   4. contract not paused
  *   5. recipient parses as an address, and its capitals fit (address.ts)
  *   6. amount parses and is positive
@@ -185,6 +190,10 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
           ok: false,
           message: "Contract state not loaded yet; try again in a moment.",
         };
+  }
+  const ours = ROUTER_ADDRESS_BY_CHAIN[input.chainId];
+  if (ours && input.routerAddress.toLowerCase() !== ours.toLowerCase()) {
+    return { ok: false, message: NOT_OUR_CONTRACT };
   }
   if (input.isPaused) {
     return { ok: false, message: "Settlements are paused. Try again later." };

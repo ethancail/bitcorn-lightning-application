@@ -547,6 +547,13 @@ The `release` job re-points `latest` once per release, after the merge, so it la
 tag. Nothing consumes it: compose pins exact versions. A manual `workflow_dispatch` builds
 nothing; on `main` it does what the push does, on any other ref it only runs the checks.
 
+### A new settlement contract
+The web ships our SettlementRouter's address for each chain (`ROUTER_ADDRESS_BY_CHAIN` in
+`app/web/src/stablecoin/contract.ts`) and sends to no other. So a new contract goes: a release that
+names it, then the Worker's `SETTLEMENT_ROUTER_ADDRESS`. From that change on, nodes on an older
+release can't send, and nodes on the new one couldn't before it. Take the address from the deploy
+record in the rail's repository, not from the Worker.
+
 ### A new member-facing route goes in two lists
 A route that members' nodes call on the treasury arrives through its public tunnel,
 where two lists each let three routes through and refuse the rest:

@@ -47,7 +47,9 @@ vi.mock("wagmi", () => {
   };
   return {
     useAccount: () => ({ address: WALLET, isConnected: true, connector: { name: w.metaMask ? "MetaMask" : "Rabby" } }),
-    useChainId: () => 8453,
+    // What wagmi says of a wallet it hasn't heard from yet: the first network in its
+    // list, the test one. A payment is judged by the network it is sent on.
+    useChainId: () => 84532,
     useConfig: () => client,
     usePublicClient: () => client,
     useSendCalls: () => ({}),
@@ -96,7 +98,7 @@ async function open(bitcorn: object | null = null) {
   await act(async () =>
     root.render(
       <SettlementForm
-        contractState={{ settlement_router_address: "0x" + "2".repeat(40), current_fee_bps: 0, is_paused: false } as never}
+        contractState={{ settlement_router_address: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf", current_fee_bps: 0, is_paused: false } as never}
         cursor={null}
         memberPubkey={ME}
         registeredWalletAddress={WALLET}
