@@ -1122,7 +1122,6 @@ function FeePolicyPanel() {
               meta="Flat fee per routed payment"
               value={baseFee}
               unit="msat"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "base_fee_msat"}
               onEditRequest={startEdit}
@@ -1134,7 +1133,6 @@ function FeePolicyPanel() {
               meta={`Proportional fee per routed sat (${pctDisplay}%)`}
               value={feeRate}
               unit="ppm"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "fee_rate_ppm"}
               onEditRequest={startEdit}
