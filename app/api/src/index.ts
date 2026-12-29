@@ -85,7 +85,6 @@ import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
-import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
@@ -5532,9 +5531,6 @@ function main(): void {
     // Re-assert the member's stored alias once LND is reachable (~5s, matching
     // the member advisor's startup delay). Member-scoped inside the function.
     setTimeout(() => { void reassertMemberAlias(); }, 5000);
-    // Loop Out rebalance scheduler — requires REBALANCE_SCHEDULER_ENABLED=true
-    // and the loopd sidecar to be running (included in the Bitcorn app stack).
-    startRebalanceScheduler();
     // Member liquidity advisor — classifies treasury channel health on member nodes.
     // Runs on all nodes but only acts on non-treasury nodes.
     startMemberAdvisorScheduler();

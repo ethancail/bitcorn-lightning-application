@@ -52,18 +52,6 @@ export const ENV = {
     // Max sats in a single payment
     rateLimitMaxSinglePayment: positiveIntEnv("RATE_LIMIT_MAX_SINGLE_PAYMENT", 50_000_000),
 
-    // --- Rebalance scheduler ---
-    // Set to "true" to enable the automated rebalance scheduler (default: off)
-    rebalanceSchedulerEnabled: process.env.REBALANCE_SCHEDULER_ENABLED === "true",
-    // Set to "true" to run the scheduler in dry-run mode (logs decisions, no LND calls)
-    rebalanceSchedulerDryRun: process.env.REBALANCE_SCHEDULER_DRY_RUN === "true",
-    // How often the scheduler ticks, in milliseconds (default: 60s).
-    // timerMsEnv: within [1000, 2147483647] — outside it Node runs the
-    // interval every 1 ms (numberEnv.ts).
-    rebalanceSchedulerIntervalMs: timerMsEnv("REBALANCE_SCHEDULER_INTERVAL_MS", 60_000),
-    // Minimum minutes between two successful automated rebalances (0: none)
-    rebalanceCooldownMinutes: nonNegativeIntEnv("REBALANCE_COOLDOWN_MINUTES", 30),
-
     // --- Loop (submarine swaps via Bitcorn's standalone loopd sidecar) ---
     // loopd runs as a dedicated service in Bitcorn's own compose, connected
     // straight to LND. Since v1.18.9 it is the Bitcorn-published image, because

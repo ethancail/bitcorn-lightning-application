@@ -17,7 +17,6 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/lightning/pay.ts` | Pay invoice — pins `outgoing_channel` to the hub channel (`hubChannel.ts`) and, for members, sends `max_fee_mtokens` (`payFeeLimit.ts`) |
 | `src/lightning/loop.ts` | loopd gRPC client (standalone loopd sidecar, port 11010) |
 | `src/lightning/rebalance-loop.ts` | Loop Out rebalance execution + auto-select + monitoring |
-| `src/lightning/rebalance-scheduler.ts` | Scheduled Loop Out rebalance loop |
 | `src/lightning/network-payments.ts` | Network payment business logic (create invoice, pay, history with `fee_state`, settlement sync); the pay pre-check against room to send; the read-only route query that explains a fee refusal; the already-paid / in-flight refusal; `reconcilePendingSends`, which settles pending sends against LND's `getPayment` on the sync tick; `reconcilePendingReceives`, which settles or expires pending receives against LND's `getInvoice` on the same tick |
 | `src/autoBuy/scheduler.ts` | Auto-Buy's 15-minute tick: whose wallet the withdrawal address is (`checkWallet`), the due buy, whose account each buy is in (`stepCheckAccount`), the fills, a withdrawal the app stopped in (`stepFinishWithdrawal`), the weekly withdrawal, and its end |
 | `src/autoBuy/exchange.ts`, `coinbaseProvider.ts`, `krakenProvider.ts` | One door to both exchanges, and what differs between them: account and order lookups, repeat protection, status words |

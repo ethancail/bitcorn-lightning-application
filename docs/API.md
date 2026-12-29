@@ -357,7 +357,7 @@ reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
 
 Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `DAILY_LOSS_CAP_NEAR` · `DAILY_EXPANSION_LIMIT_REACHED` · `DAILY_DEPLOY_LIMIT_NEAR` ·
-`ONCHAIN_RESERVE_BREACHED` · `ONCHAIN_RESERVE_NEAR` · `SCHEDULER_SIMULATION_MODE` ·
+`ONCHAIN_RESERVE_BREACHED` · `ONCHAIN_RESERVE_NEAR` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
@@ -557,7 +557,7 @@ own in-call quote and the sweep targets `LOOP_CONF_TARGET` (default 6). A
 coded refusal answers `409 { error: <code>, detail }`; other refusals keep
 `400 { error }`, and the loss cap `429 { error }`. It obeys the same limits as
 `POST /api/admin/swaps/loop-out` (the table below), from the same code; `/auto`
-and the scheduler do too, and skip a channel that fails one.
+does too, and skips a channel that fails one.
 
 ### Loop fee ceilings (swaps)
 
@@ -634,7 +634,7 @@ starts (ruled 2026-12-22). It takes no address: a body that carries
 before the confirmation is checked. The member routes `/api/swaps/loop-out` and
 `/api/swaps/loop-out/quote` answer `403 treasury_uses_swap_operations` on the
 treasury node. Every treasury Loop Out, from the button, the two
-`/api/treasury/rebalance/loop-out` routes or the scheduler, has these limits
+`/api/treasury/rebalance/loop-out` routes, has these limits
 (`swaps/treasuryLoopOutGuards.ts`).
 The quote shows them in `policy_check`; execute answers `409`, starts nothing
 and releases the quote:

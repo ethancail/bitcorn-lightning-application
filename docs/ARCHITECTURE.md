@@ -186,7 +186,7 @@ Mechanical details (apply to both treasury-side and member-side Loop Out):
 - Prepay (~30k) is an **advance on the principal**, counted toward the swapped amount, not a fee
 - Net fee = swap_fee + miner_fee (~1–2k typical)
 
-See `docs/LOOP_SETUP.md` for setup, configuration, and gotchas. The optional automated scheduler (`REBALANCE_SCHEDULER_ENABLED=true`) targets critical treasury channels (>85% local) and is an operator opt-in for the external-inbound-maintenance case; off by default.
+See `docs/LOOP_SETUP.md` for setup, configuration, and gotchas. The treasury never starts a Loop Out by itself: the scheduler that could was off on every node and was removed on 2026-12-28.
 
 ### Cluster Rebalance Engine v1 (removed 2026-05)
 

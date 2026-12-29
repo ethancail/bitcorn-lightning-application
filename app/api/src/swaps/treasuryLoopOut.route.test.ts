@@ -401,8 +401,8 @@ describe("POST /api/treasury/rebalance/loop-out has the button's limits", () => 
   });
 });
 
-// loopd is asked, not our rows: nothing closes an automatic row while the
-// scheduler is off, and one could block its channel for good.
+// loopd is asked, not our rows: nothing closes a rebalance route's row, and one
+// could block its channel for good.
 describe("a channel is busy only while loopd may still pay from it", () => {
   it.each<[string, string, string[], string | null]>([
     ["one of several channels a running swap may use", "INITIATED", [SMALL, BIG], null],
