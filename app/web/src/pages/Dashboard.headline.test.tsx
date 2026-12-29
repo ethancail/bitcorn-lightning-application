@@ -22,6 +22,7 @@ const stub = vi.hoisted(() => ({
   getTreasuryMetrics: vi.fn(),
   getNodeBalances: vi.fn(),
   getNode: vi.fn(),
+  getExchangeRate: vi.fn(async () => ({ usd: 60_000, state: "fresh" })),
 }));
 
 vi.mock("../api/client", async (importOriginal) => {

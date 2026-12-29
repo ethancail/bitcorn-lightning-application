@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { api, type TreasuryMetrics, type TreasuryAlert, type NodeBalances } from "../api/client";
 import BuyBitcoin from "../onramp/BuyBitcoin";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
+import { useNodeRate } from "../components/useNodeRate";
+import { rateNote } from "../api/rate";
 import SubscriptionRevenuePanel from "../components/SubscriptionRevenuePanel";
 import RailFeeRevenuePanel from "../components/RailFeeRevenuePanel";
 import AlertRow from "../components/AlertRow";
@@ -37,6 +39,7 @@ export default function Dashboard() {
   const [knownUp, setKnownUp] = useState(false);
   const [balances, setBalances] = useState<NodeBalances | null>(null);
   const [balFresh, setBalFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
+  const { rate } = useNodeRate();
 
   // Alerts, metrics and node state, now and every 60s.
   useEffect(() => {
@@ -99,6 +102,11 @@ export default function Dashboard() {
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
           Capital allocation engine
         </p>
+        {/* "Price as of", as on the member's page. With no price at all, the
+            price tile's dash says so. */}
+        {rate?.state === "stale" && (
+          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rate)}</p>
+        )}
       </div>
 
       {/* ── H2: the headline numbers, first and largest. Order is ruled:
@@ -160,7 +168,7 @@ export default function Dashboard() {
           and before any other section (Ethan, round 1: "our customers and
           kevin want to know the price of bitcoin so I think they should be
           underneath the balance of the node"). ── */}
-      <BitcoinPriceGraph />
+      <BitcoinPriceGraph rate={rate} />
 
       {/* ── SH7: the alert rows sit below the chart. X3: compact one-line
           rows, the detail one tap away; the valuation banner takes the same
