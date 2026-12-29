@@ -77,6 +77,7 @@ const RAIL: Record<string, () => unknown> = {
 };
 
 const ZERO_READS = ["allowance(address,address)", "currentWindowVolume()"].map((f) => toFunctionSelector(`function ${f}`));
+const FEE_READ = toFunctionSelector("function feeBps()");
 
 /** Every transaction the wallet was asked to sign. */
 let walletSends: { from?: string; to?: string }[] = [];
@@ -89,6 +90,7 @@ function chainAnswer({ id, method, params }: { id: number; method: string; param
   }
   // Zero: allowance(owner, spender), so a permitted send asks for the approve,
   // and currentWindowVolume(), so nothing of the day's limit is used.
+  if (method === "eth_call" && params![0].data.startsWith(FEE_READ)) return ok(word(25n));
   if (method === "eth_call") return ok(word(ZERO_READS.some((r) => params![0].data.startsWith(r)) ? 0n : 1_000_000_000n));
   if (method === "eth_getBalance") return ok("0xde0b6b3a7640000");
   if (method === "eth_accounts") return ok(wallet.accounts);
@@ -156,15 +158,16 @@ async function fillInFromTreasury(account: `0x${string}`) {
   await click("Next");
 }
 
+// 5.00 is typed, for them to get, and BitCorn's fee goes on top: from the treasury too.
 it("the treasury reaches the send form, and a send from its linked wallet reaches the wallet only from the check screen", async () => {
   await fillInFromTreasury(LINKED);
   await until("the check screen shows the whole address", () =>
-    button("Send 5.00 USDC") !== undefined && host.querySelector(`form [data-address="${RECIPIENT}"]`)?.textContent === RECIPIENT);
+    button("Send 5.02 USDC") !== undefined && host.querySelector(`form [data-address="${RECIPIENT}"]`)?.textContent === RECIPIENT);
   // The second click of a double click on "Next" lands on "Send": it must not send.
-  await click("Send 5.00 USDC");
+  await click("Send 5.02 USDC");
   await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
   expect(walletSends).toEqual([]);
-  await click("Send 5.00 USDC");
+  await click("Send 5.02 USDC");
   await until("the wallet is asked to sign", () => walletSends.length > 0);
   expect(walletSends[0].from?.toLowerCase()).toBe(LINKED);
   expect(walletSends[0].to?.toLowerCase()).toBe(USDC_ADDRESS_BY_CHAIN[wagmiConfig.chains[0].id].toLowerCase());
