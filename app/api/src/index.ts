@@ -4532,7 +4532,8 @@ async function dispatchRequest(
         const expected = (() => { try { return JSON.parse(body || "{}")?.expected_next_run_at; } catch { return undefined; } })();
         if (expected !== null && !Number.isInteger(expected)) {
           res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "scheduled_buy_required" }));
+          // For a page from before the update, which shows this as it stands.
+          res.end(JSON.stringify({ error: "scheduled_buy_required", detail: "Reload this page, then press Execute Now again. Nothing was bought." }));
           return;
         }
         const refusal = prepareExecuteNow(db, expected);

@@ -1649,6 +1649,9 @@ type EarlierBuy = {
   filled_btc: number | null;
 };
 
+/** How old an order must be before "not in the list" means that it isn't there. */
+const LISTED_AFTER_SEC = 600;
+
 /**
  * After a new key: look up each buy from before it, once, in the account the key opens.
  *
@@ -1680,7 +1683,8 @@ async function stepCheckAccount(db: Database.Database): Promise<void> {
       break;
     }
     if (res.here) db.prepare(`UPDATE autobuy_runs SET account_key_since = ? WHERE id = ?`).run(keySince, row.id);
-    else elsewhere.push(row);
+    // An order this new may not be in the list yet: a later tick asks again.
+    else if (nowSec() - row.created_at >= LISTED_AFTER_SEC) elsewhere.push(row);
   }
   if (elsewhere.length === 0) return;
 

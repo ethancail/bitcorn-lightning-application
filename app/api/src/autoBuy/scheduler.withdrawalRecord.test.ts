@@ -342,6 +342,17 @@ both("%s: a key connected after the buy", (p) => {
     expect(notices("AUTOBUY_BUY_NOT_KNOWN")).toMatchObject([{ ordered_usd: 100, sent_at: 1000 }]);
   });
 
+  it("connected while the order was on its way, and not listed yet: nothing is concluded until it can be", async () => {
+    const id = bought(0.05, { status: "buy_placed", filled_btc: null, filled_at: null, created_at: T0 - 5 });
+    newKey("A", T0);
+    delete orders[id];
+    await tickAt(T0 + 10);
+    expect(runs()).toEqual(["buy_placed"]);
+    orders[id] = "A";
+    await tickAt(T0 + TICK);
+    expect(runs()).toEqual(["awaiting_withdraw_hold"]);
+  });
+
   it("another account while a withdrawal is under way: no longer in progress, and told", async () => {
     bought(0.05);
     await tickAt(T0);

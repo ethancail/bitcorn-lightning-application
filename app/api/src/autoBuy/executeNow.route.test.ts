@@ -234,7 +234,7 @@ describe("POST /api/autobuy/execute-now", () => {
   });
 
   it("X6 a press that doesn't say which buy it is for is refused (400): a page from before the update", async () => {
-    expect(await call("POST", "/api/autobuy/execute-now")).toEqual({ status: 400, body: { error: "scheduled_buy_required" } });
+    expect(await call("POST", "/api/autobuy/execute-now")).toMatchObject({ status: 400, body: { error: "scheduled_buy_required" } });
     expect(addOrders()).toBe(0);
   });
 
