@@ -1,20 +1,19 @@
-// A local copy of Base Sepolia (anvil fork): the real router, USDC, EntryPoint
-// and wallet contracts, with play money. Binds 127.0.0.1.
+// A local copy of this build's network (anvil fork): the real router, USDC, EntryPoint and wallet contracts, with made-up money. Base Sepolia, or Base itself where the
+// mainnet switch is on. The live network is only read, without a key or an account, and nothing done here ever reaches it. Binds 127.0.0.1.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   createPublicClient, createTestClient, createWalletClient, encodeAbiParameters, http, keccak256, parseAbi, parseEther, toHex, type Address,
 } from "viem";
-import { baseSepolia } from "viem/chains";
-import { assertChain, ROUTER, USDC } from "../src/config.ts";
+import { assertChain, NETWORK, ROUTER, USDC } from "../src/config.ts";
 import type { Client } from "../src/account.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
-export const PUBLIC_RPC = "https://sepolia.base.org";
+export const PUBLIC_RPC = NETWORK.publicRpc;
 
 export const clientFor = (url: string): Client =>
-  createPublicClient({ chain: baseSepolia, transport: http(url), pollingInterval: 200 }) as Client;
+  createPublicClient({ chain: NETWORK.chain, transport: http(url), pollingInterval: 200 }) as Client;
 
 export async function startFork(port: number) {
   assertChain(await clientFor(PUBLIC_RPC).getChainId());
@@ -31,22 +30,22 @@ export async function startFork(port: number) {
     }
   }
   // Many blocks at once can take longer than the ten seconds a client waits by itself.
-  const test = createTestClient({ chain: baseSepolia, mode: "anvil", transport: http(url, { timeout: 60_000 }) });
+  const test = createTestClient({ chain: NETWORK.chain, mode: "anvil", transport: http(url, { timeout: 60_000 }) });
   return {
     url, client,
     stop: () => { child.kill(); },
-    /** The test router charges no fee today; charge the launch rate instead. */
+    /** The test router charges no fee today, and the main one may charge another: this is the rate the checks reckon with. */
     async setFee(bps: number) {
       const abi = parseAbi(["function owner() view returns (address)", "function setFeeBps(uint16 newBps)"]);
       const owner = await client.readContract({ address: ROUTER, abi, functionName: "owner" });
       await test.impersonateAccount({ address: owner });
       await test.setBalance({ address: owner, value: parseEther("1") });
-      const wallet = createWalletClient({ account: owner, chain: baseSepolia, transport: http(url) });
+      const wallet = createWalletClient({ account: owner, chain: NETWORK.chain, transport: http(url) });
       await client.waitForTransactionReceipt({ hash: await wallet.writeContract({ address: ROUTER, abi, functionName: "setFeeBps", args: [bps] }) });
     },
     /** Let time go by, a block a second. */
     wait: (seconds: number) => test.mine({ blocks: seconds, interval: 1 }),
-    /** Play money: write the balance straight into Circle's test USDC (slot 9). */
+    /** Made-up money: write the balance straight into Circle's USDC (slot 9, on both networks). */
     async giveUsdc(to: Address, amount: bigint) {
       const index = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, 9n]));
       await test.setStorageAt({ address: USDC, index, value: toHex(amount, { size: 32 }) });

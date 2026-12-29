@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Address } from "viem";
-import { USDC, usdcAbi } from "../src/config.ts";
+import { MAINNET_ON, storeName, USDC, usdcAbi } from "../src/config.ts";
 import { PORTS, serveAll, WALLET_HOST } from "../local/serve.ts";
 
 const exe = process.argv[2] ?? `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`;
@@ -54,7 +54,7 @@ async function simulator(p: Page) {
   return { cdp, id: await key(cdp, "internal") };
 }
 /** As a browser does it when it is told to: all that this page's site keeps here. */
-const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
+const clearData = (p: Page) => p.evaluate((disk) => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase(disk); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); }, storeName("bitcorn-wallet"));
 const logged = (p: Page, text: string) => p.locator("#log", { hasText: text }).waitFor();
 const title = (p: Page, text: string) => p.locator("h1", { hasText: text }).waitFor();
 const problem = async (p: Page, text: string) => { const e = p.locator(".problem", { hasText: text }); await e.waitFor(); return e.innerText(); };
@@ -121,7 +121,7 @@ try {
   show("paid: the seller got what the window showed, with no ETH in the wallet", (await holds(SELLER)) - seller === 1_496_250n && figures.includes("$1.49 ") === false && figures.endsWith("$1.49") && (await app.fork.client.getBalance({ address: me })) === 0n, figures);
   await shot(w, "09-sent");
 
-  await w.evaluate(() => localStorage.removeItem("bitcorn-wallet"));
+  await w.evaluate((kept) => localStorage.removeItem(kept), storeName("bitcorn-wallet"));
   await page.click("#pay");
   await w.click("#find");
   await title(w, "Approve this payment");
@@ -359,12 +359,12 @@ try {
     await bareTab.waitForTimeout(2500);
     show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Set up your face, fingerprint or PIN");
 
-    // Mainnet, with the switch off
-    await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: "0x2105" } }));
+    // The other network: the main one with the switch off, the test one with it on
+    await bareTab.route("**/rpc", (r) => r.fulfill({ json: { jsonrpc: "2.0", id: 1, result: MAINNET_ON ? "0x14a34" : "0x2105" } }));
     await bareTab.goto(WALLET);
     const mainnet = await problem(bareTab, "wrong network");
     await bareTab.click("#retry");
-    show("on chain 8453 the window won't open, however often it is asked", (await problem(bareTab, "wrong network")) === mainnet && (await bareTab.locator("main button").count()) === 1, mainnet);
+    show("on the other network's chain the window won't open, however often it is asked", (await problem(bareTab, "wrong network")) === mainnet && (await bareTab.locator("main button").count()) === 1, mainnet);
     await bare.close();
 
     show("same tab with no page to vouch for it: just the member's own wallet screen", (await tab.locator("#asker").innerText()) === "");

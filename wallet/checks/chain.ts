@@ -1,12 +1,12 @@
 // The wallet against the real contracts, through the real server, without a browser: a
-// local copy of the test network with a mock sponsor. Also reads the live network once.
+// local copy of this build's network with a mock sponsor. Also reads the live networks once.
 //   node checks/chain.ts        (needs Foundry)
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { createPublicClient, createWalletClient, domainSeparator, encodeFunctionData, http, pad, parseAbi, toHex, type Address } from "viem";
 import { english, generateMnemonic, generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { assertWhole, openWithWords, prepare, readOwners, settle, sign, signLink, submit, toRemove, type Server, type Wallet, type Way } from "../src/account.ts";
-import { FACTORY, NETWORK, networkFor, USDC, usdcAbi } from "../src/config.ts";
+import { CHAIN_ID, FACTORY, NETWORK, networkFor, USDC, usdcAbi } from "../src/config.ts";
 import { asFailure, Failure } from "../src/failure.ts";
 import { signOver } from "../src/metamask.ts";
 import { assertPossible, readQuote, wasCollected, type MoneyAction } from "../src/money.ts";
@@ -83,8 +83,8 @@ try {
   const siwe = await loadSiwe();
   const link = async (w: Wallet) => {
     const [now, nonce, member, page] = [Date.now(), siwe.newNonce(), `02${"ab".repeat(32)}`, "http://umbrel.local:3200"];
-    const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: 84532, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
-    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedUri: page, expectedChainId: 84532, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
+    const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: CHAIN_ID, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
+    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedUri: page, expectedChainId: CHAIN_ID, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
     return out.ok ? "accepted" : out.reason;
   };
   const stranger: Wallet = { ...wallet, signer: softPasskey() };
@@ -110,7 +110,7 @@ try {
   const old = privateKeyToAccount(generatePrivateKey());
   await fork.giveUsdc(old.address, 7_005_678n);
   const metaMask = { request: async ({ method, params }: { method: string; params?: unknown[] }) => {
-    if (method === "eth_chainId") return toHex(84532);
+    if (method === "eth_chainId") return toHex(CHAIN_ID);
     if (method === "eth_signTypedData_v4") { const { domain, types: { EIP712Domain: _, ...types }, primaryType, message } = JSON.parse(params![1] as string); return old.signTypedData({ domain, types, primaryType, message }); }
     throw new Error(method);
   } };

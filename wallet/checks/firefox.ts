@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { USDC, usdcAbi } from "../src/config.ts";
+import { storeName, USDC, usdcAbi } from "../src/config.ts";
 import { PORTS, serveAll } from "../local/serve.ts";
 
 const NODE = `http://umbrel.local:${PORTS.node}`;
@@ -73,7 +73,7 @@ async function until(what: string, script: string, ...args: unknown[]) {
   throw new Error(`${what} at ${await js("return document.URL + ' ' + document.readyState")}: ${await js("return document.body?.innerText")}`);
 }
 /** As a browser does it when it is told to: all that this page's site keeps here. */
-const clearData = () => js("localStorage.clear(); indexedDB.deleteDatabase('bitcorn-wallet')");
+const clearData = () => js("localStorage.clear(); indexedDB.deleteDatabase(arguments[0])", storeName("bitcorn-wallet"));
 const heading = (t: string) => until(t, "return document.querySelector('h1')?.textContent.includes(arguments[0])", t);
 const logged = (t: string) => until(t, "return document.querySelector('#log')?.textContent.includes(arguments[0])", t);
 const go = (handle: string) => send("WebDriver:SwitchToWindow", { handle, focus: true });

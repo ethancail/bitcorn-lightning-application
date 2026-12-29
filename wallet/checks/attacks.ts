@@ -16,7 +16,7 @@ import { decodeFunctionData, encodeFunctionResult, getAddress, pad, slice, toHex
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { buildWindow } from "../build.ts";
-import { CHAIN_ID, ENTRY_POINT, factoryAbi, routerAbi, usdcAbi, WALLET_CODE, walletAbi } from "../src/config.ts";
+import { CHAIN_ID, ENTRY_POINT, factoryAbi, routerAbi, storeName, usdcAbi, WALLET_CODE, walletAbi } from "../src/config.ts";
 import * as conversation from "../src/conversation.ts";
 import { describe, walletAddress } from "../src/policy.ts";
 
@@ -262,14 +262,14 @@ async function world() {
       const data = Buffer.concat([createHash("sha256").update("localhost").digest(), Buffer.from([5, 0, 0, 0, 0])]);
       return [client, data, sign("sha256", Buffer.concat([data, createHash("sha256").update(client).digest()]), privateKey)].map((b) => [...b]);
     });
-    await p.addInitScript(([wallet, address, publicKey]) => {
+    await p.addInitScript(([wallet, address, publicKey, kept]) => {
       if (location.origin !== wallet) return;
       Object.defineProperty(navigator, "credentials", { value: { async get({ publicKey: { challenge: c } }: any) {
         const [clientDataJSON, authenticatorData, signature] = (await (window as any).signFor([...new Uint8Array(c.buffer ?? c)])).map((b: number[]) => new Uint8Array(b).buffer);
         return { id: "AAAA", type: "public-key", response: { clientDataJSON, authenticatorData, signature, userHandle: null } };
       } } });
-      if (!localStorage.getItem("bitcorn-wallet")) localStorage.setItem("bitcorn-wallet", JSON.stringify({ address, id: "AAAA", publicKey, ownerIndex: 1, way: "words" }));
-    }, [WALLET, self, key] as const);
+      if (!localStorage.getItem(kept)) localStorage.setItem(kept, JSON.stringify({ address, id: "AAAA", publicKey, ownerIndex: 1, way: "words" }));
+    }, [WALLET, self, key, storeName("bitcorn-wallet")] as const);
     const node = `${NODE.replace("umbrel.local", "127.0.0.1")}/stablecoin`;
     return {
       p, node,
@@ -575,11 +575,11 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await p.click("#approve");
     const own = await x.problem(p);
     x.w.readsFail = false;
-    await q.evaluate(() => { const s = localStorage.getItem("bitcorn-wallet")!; localStorage.removeItem("bitcorn-wallet"); (window as any).kept = s; });
+    await q.evaluate((at) => { const s = localStorage.getItem(at)!; localStorage.removeItem(at); (window as any).kept = s; }, storeName("bitcorn-wallet"));
     await x.fromNode(r, x.PAY(3));
     await r.click("#find");
     const under = await x.problem(r);
-    await q.evaluate(() => localStorage.setItem("bitcorn-wallet", (window as any).kept));
+    await q.evaluate((at) => localStorage.setItem(at, (window as any).kept), storeName("bitcorn-wallet"));
     x.show("while another window can still send it, neither says that nothing was sent", x.w.moved.length === 0 && [own, under].every((s) => !s.includes("Nothing was sent") && s.includes("wasn't sent from this window")), `${own} // ${under}`);
     await q.click("#approve");
     await q.waitForURL(`${x.NODE}/stablecoin`);
@@ -883,8 +883,8 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     // And where the remembered one is somewhere else, any other can be used.
     await p.goto(x.WALLET);
     await p.locator("main button").first().waitFor();
-    await p.evaluate(([id, key]) => { const s = JSON.parse(localStorage.getItem("bitcorn-wallet")!); localStorage.setItem("bitcorn-wallet", JSON.stringify({ ...s, id, publicKey: key, ownerIndex: 2 })); },
-      [Buffer.from(newer.credentialId, "base64").toString("base64url"), x.passkeysOn(x.newest())[1]] as const);
+    await p.evaluate(([id, key, at]) => { const s = JSON.parse(localStorage.getItem(at)!); localStorage.setItem(at, JSON.stringify({ ...s, id, publicKey: key, ownerIndex: 2 })); },
+      [Buffer.from(newer.credentialId, "base64").toString("base64url"), x.passkeysOn(x.newest())[1], storeName("bitcorn-wallet")] as const);
     await x.fromNode(p, x.PAY(2));
     await p.click("#approve");
     const other = await x.there(p, "#other-passkey", 70_000);
@@ -1029,11 +1029,11 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
 };
 
 /** As a browser does it when it is told to: all that the wallet's site keeps here. */
-const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
+const clearData = (p: Page) => p.evaluate((disk) => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase(disk); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); }, storeName("bitcorn-wallet"));
 /** What localStorage loses when a browser dies: the record of what just left, and not the older note that it was asked for. */
 const forgetRecord = async (p: Page, wallet: string) => {
   if (!p.url().startsWith(wallet)) await p.goto(`${wallet}/wallet.css`);
-  await p.evaluate(() => localStorage.removeItem("bitcorn-wallet-sent"));
+  await p.evaluate((kept) => localStorage.removeItem(kept), storeName("bitcorn-wallet-sent"));
 };
 
 /** What only Safari's engine does: its reload button posts the request again. */

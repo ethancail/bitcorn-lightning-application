@@ -13,6 +13,7 @@ import { getAddress, keccak256, stringToHex, toHex, type Address } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { PUBLIC_RPC, ROOT } from "../local/fork.ts";
 import { buildWeb, serveMember, serveNetwork, WALLET, type Member } from "../local/app.ts";
+import { CHAIN_ID, MAINNET_ON, storeName } from "../src/config.ts";
 
 const SHOTS = process.argv[3] ?? path.join(ROOT, ".run/app-shots");
 /** A made-up MetaMask, in every page of a browser as the real one is. It signs what it is asked to, and holds no ETH. */
@@ -25,10 +26,10 @@ async function withMetaMask(c: BrowserContext, OLD: PrivateKeyAccount): Promise<
     const { domain, types: { EIP712Domain: _, ...types }, primaryType, message } = JSON.parse(text);
     return OLD.signTypedData({ domain, types, primaryType, message });
   });
-  await c.addInitScript((address) => {
+  await c.addInitScript(([address, chain]) => {
     const provider = { isMetaMask: true, on() {}, removeListener() {}, async request({ method, params }: { method: string; params?: unknown[] }) {
       if (method === "eth_requestAccounts" || method === "eth_accounts") return [address.toLowerCase()];
-      if (method === "eth_chainId") return "0x14a34";
+      if (method === "eth_chainId") return chain;
       const signed = method === "eth_signTypedData_v4" ? await (window as any).metaMaskSigns(params![1]) : null;
       if (signed) return signed;
       throw Object.assign(new Error("no"), { code: 4001 });
@@ -36,7 +37,7 @@ async function withMetaMask(c: BrowserContext, OLD: PrivateKeyAccount): Promise<
     const announce = () => dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: Object.freeze({ info: { uuid: "350670db-19fa-4704-a166-e52e178b59d2", name: "MetaMask", icon: "data:image/svg+xml,", rdns: "io.metamask" }, provider }) }));
     addEventListener("eip6963:requestProvider", announce);
     announce();
-  }, OLD.address);
+  }, [OLD.address, toHex(CHAIN_ID)] as const);
   return mm;
 }
 /** Whom each member pays, and their own account elsewhere. Apart, because the two run at once and what arrives is counted. */
@@ -252,19 +253,20 @@ async function onAComputer(m: Member, { SELLER, COINBASE }: Others) {
   await button(p, "Done").click();
   await button(p, "Pay").waitFor(SOON);
 
-  // Add USDC and Get paid, on a test network
+  // Add USDC and Get paid. On a test network nobody buys real USDC.
   await button(p, "Add money").click();
-  await p.locator(".ops [role=alert] .sub-alert").waitFor();
+  await p.locator(MAINNET_ON ? ".ops a[href*='coinbase.com']" : ".ops [role=alert] .sub-alert").waitFor();
   const buy = await text(p);
   await picture(p, "desktop-11-no-purchase");
-  show("no real USDC can be bought for a wallet on the test network", buy.includes("nothing was bought") && !(await p.locator("a[href*='coinbase.com']").count()), buy.slice(-200));
-  await button(p, "Close").click();
+  if (MAINNET_ON) show("USDC is bought for this wallet's own address, in full on screen", (await p.locator(".ops [data-address], .ops [aria-label]").evaluateAll((all) => all.map((e) => `${e.getAttribute("data-address")} ${e.getAttribute("aria-label")}`).join())).includes(getAddress(mine.wallet_address)), buy.slice(-200));
+  else show("no real USDC can be bought for a wallet on the test network", buy.includes("nothing was bought") && !(await p.locator("a[href*='coinbase.com']").count()), buy.slice(-200));
+  await button(p, MAINNET_ON ? "Cancel" : "Close").click();
   await button(p, "Get paid").click();
   const paid = await p.locator(".ops [data-address]").getAttribute("data-address");
   const getPaid = await text(p);
   await picture(p, "desktop-12-get-paid");
   await button(p, "Close").click();
-  show("Get paid gives the wallet's own address, and says that this is a test network", paid === getAddress(mine.wallet_address) && getPaid.includes("test network") && !getPaid.includes("on the Base network"), paid);
+  show("Get paid gives the wallet's own address, and names the network it is on", paid === getAddress(mine.wallet_address) && getPaid.includes("test network") === !MAINNET_ON && getPaid.includes("on the Base network") === MAINNET_ON, paid);
 
   // Pay
   let before = await net.holds(SELLER);
@@ -948,7 +950,7 @@ async function withWallet(m: Member, units: bigint, by: Browser = browser) {
 }
 const main = async (w: Page) => (await w.locator("main").innerText()).replace(/\s+/g, " ");
 /** As a browser does it when it is told to: all that this page's site keeps here. */
-const clearData = (p: Page) => p.evaluate(() => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase("bitcorn-wallet"); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); });
+const clearData = (p: Page) => p.evaluate((disk) => { localStorage.clear(); return new Promise<void>((ok) => { const r = indexedDB.deleteDatabase(disk); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); }, storeName("bitcorn-wallet"));
 /** The big one. */
 const figure = (p: Page) => p.locator(".hl-num").innerText();
 const said = async (p: Page) => (await text(p)).replace(/\s+/g, " ");
