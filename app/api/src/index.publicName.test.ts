@@ -3,7 +3,7 @@
 // Port 3101 has no caller authentication, so this check is what keeps the
 // treasury's admin and contact routes off its public tunnel (membership-02) and
 // a DNS-rebound web page off every node's reads (routes-2; security swarm
-// 2026-12-21).
+// 2026-12-21). And a member's node answering such a caller with its own token.
 
 import fs from "fs";
 import os from "os";
@@ -25,6 +25,7 @@ const NOT_SERVED = { status: 421, body: { error: "host_not_served" } };
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let contactCount: () => number;
+let nodeIs: (pubkey: string, role: "member" | "treasury") => void;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -32,10 +33,16 @@ beforeAll(async () => {
   const { runMigrations } = await import("./db/migrate");
   runMigrations();
   const { db } = await import("./db");
+  nodeIs = (pubkey, role) =>
+    void db.prepare(
+      `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at)
+       VALUES (1, ?, 'regtest', ?, 0)`,
+    ).run(pubkey, role);
+  nodeIs(TREASURY, "treasury");
   db.prepare(
-    `INSERT OR REPLACE INTO lnd_node_info (id, pubkey, network, node_role, updated_at)
-     VALUES (1, ?, 'regtest', 'treasury', 0)`,
-  ).run(TREASURY);
+    `INSERT INTO subscription_local_token (id, member_pubkey, jwt, scope, issued_at, expires_at, fetched_at, updated_at)
+     VALUES (1, ?, 'own-token', 'full', 0, 0, 0, 0)`,
+  ).run(PEER);
   contactCount = () => (db.prepare("SELECT COUNT(*) AS n FROM contacts").get() as { n: number }).n;
 });
 
@@ -93,6 +100,19 @@ describe("a request by a public name reaches only the three member paths", () =>
 
     for (const host of ["192.168.1.5:3101", "[fd7a:115c:a1e0::1]:3101", "localhost:3101", "umbrel.local:3101"]) {
       expect((await call("GET", "/api/admin/members", { host })).status, host).toBe(200);
+    }
+  });
+});
+
+describe("a member's node uses its own membership token for its own page only", () => {
+  it.each(["/api/subscription/status", "/api/subscription/payments"])("%s", async (path) => {
+    nodeIs(PEER, "member");
+    try {
+      expect((await call("GET", path, { host: "rb.attacker.example:3101" })).status).toBe(401);
+      // Its own page gets past that: the answer is about reaching the treasury.
+      expect(await call("GET", path, { host: "umbrel.local:3101" })).toMatchObject({ status: 503, body: { error: "treasury_unreachable" } });
+    } finally {
+      nodeIs(TREASURY, "treasury");
     }
   });
 });

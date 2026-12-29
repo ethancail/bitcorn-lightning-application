@@ -79,7 +79,8 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   getNode: () => apiFetch<NodeInfo>("/api/node"),
   getNodeBalances: () => apiFetch<NodeBalances>("/api/node/balances"),
-  getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address"),
+  // A new on-chain address, on every call.
+  getNodeAddress: () => apiFetch<{ address: string }>("/api/node/address", { method: "POST" }),
   getOnChainStatus: () => apiFetch<OnChainStatus>("/api/node/onchain-status"),
   // A new on-chain address and a single-use Coinbase page, on every call.
   createBitcoinOnrampSession: (signal?: AbortSignal) =>

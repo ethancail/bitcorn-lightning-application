@@ -1,6 +1,7 @@
 // guards: money, trust, protocol
 // Catches: a bitcoin purchase delivered anywhere but the address LND just made
-// for this node, another site's page making addresses and Coinbase sessions,
+// for this node, another site's page making addresses (here and at
+// /api/node/address) and Coinbase sessions,
 // and the single-use session token being stored (code-audit-2 S7: the table's
 // rows had no reader, and the table itself stays).
 //
@@ -62,6 +63,23 @@ function send(method: string, url: string, headers: Record<string, string>): Pro
 }
 
 const JSON_TYPE = { "content-type": "application/json" };
+
+describe("POST /api/node/address", () => {
+  it("permits: this node's own page gets a new address", async () => {
+    const out = await send("POST", "/api/node/address", { ...JSON_TYPE, origin: "http://umbrel.local:3200" });
+    expect(out).toEqual({ status: 200, body: { address: ADDRESS } });
+  });
+
+  it.each([
+    ["a GET", "GET", {}],
+    ["another site's POST", "POST", { ...JSON_TYPE, origin: "https://evil.example" }],
+    ["a form POST", "POST", { "content-type": "text/plain" }],
+  ])("refuses %s: no address is made", async (_name, method, headers) => {
+    const out = await send(method, "/api/node/address", headers as Record<string, string>);
+    expect(out.status).toBeGreaterThanOrEqual(400);
+    expect(stub.createLndChainAddress).not.toHaveBeenCalled();
+  });
+});
 
 describe("POST /api/coinbase/onramp-session", () => {
   it("permits: bitcoin to the address LND made, whatever the request names, and stores nothing", async () => {

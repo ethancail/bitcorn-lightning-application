@@ -761,8 +761,10 @@ async function dispatchRequest(
     return;
   }
 
-  // Public — generates a fresh on-chain address for receiving bitcoin deposits.
-  if (req.method === "GET" && req.url === "/api/node/address") {
+  // Generates a fresh on-chain address for receiving bitcoin deposits. Every call
+  // makes one, so it is a POST and gets the check every change gets
+  // (refuseCrossSiteMutation).
+  if (req.method === "POST" && req.url === "/api/node/address") {
     try {
       const { address } = await createLndChainAddress();
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1057,6 +1059,11 @@ async function dispatchRequest(
           }
           throw err;
         }
+      } else if (arrivedByPublicName(req)) {
+        // The node's own token is for its own page, which is never served by a public name.
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "missing", detail: "missing Bearer JWT" }));
+        return;
       } else {
         const cached = getCachedToken();
         if (!cached || !cached.jwt) {
@@ -1243,6 +1250,11 @@ async function dispatchRequest(
           }
           throw err;
         }
+      } else if (arrivedByPublicName(req)) {
+        // The node's own token is for its own page, which is never served by a public name.
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "missing", detail: "missing Bearer JWT" }));
+        return;
       } else {
         const cached = getCachedToken();
         if (!cached || !cached.jwt) {
