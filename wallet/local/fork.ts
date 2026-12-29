@@ -30,7 +30,8 @@ export async function startFork(port: number) {
       await new Promise((r) => setTimeout(r, 250));
     }
   }
-  const test = createTestClient({ chain: baseSepolia, mode: "anvil", transport: http(url) });
+  // Many blocks at once can take longer than the ten seconds a client waits by itself.
+  const test = createTestClient({ chain: baseSepolia, mode: "anvil", transport: http(url, { timeout: 60_000 }) });
   return {
     url, client,
     stop: () => { child.kill(); },

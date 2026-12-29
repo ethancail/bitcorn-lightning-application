@@ -210,11 +210,11 @@ try {
     await third.w.click("#approve");
     await page.waitForFunction(() => document.querySelector("#log")!.textContent!.trim().split("\n").at(-1)!.startsWith("SENT pay"));
     show("passkey and browser gone: the 12 words alone bring it back, and it pays", (await holds(SELLER)) - seller === 1_496_250n && typo.includes("Word 1, “zebraa”"), typo);
+    const { credentials: kept } = await third.cdp.send("WebAuthn.getCredentials", { authenticatorId: third.id });
     await Promise.all([third.w.waitForEvent("close"), third.w.click("#close")]);
 
     {
       // The node says "opens on this device" to a wallet that opened, and to nothing less.
-      const { credentials: now } = await third.cdp.send("WebAuthn.getCredentials", { authenticatorId: third.id });
       const answers = async () => (await page.locator("#log").innerText()).split("\n").filter((x) => x.startsWith("WALLET")).length;
       const before = await answers();
       const gone = await reopen(page, "#open", []);
@@ -224,7 +224,7 @@ try {
       await Promise.all([gone.w.waitForEvent("close"), gone.w.click("#cancel")]);
 
       // The 12 words, checked on the wallet's own page. And a second wallet doesn't put the first one out of sight.
-      const again = await reopen(page, "#link", now);
+      const again = await reopen(page, "#link", kept);
       await again.w.click("#other");
       await createWithWords(again.w);
       await title(again.w, "Last step");
@@ -233,7 +233,7 @@ try {
       const alone = await context.newPage();
       watch(alone);
       const s = await simulator(alone);
-      for (const credential of both.filter((c) => now.some((x) => x.credentialId === c.credentialId))) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
+      for (const credential of both.filter((c) => kept.some((x) => x.credentialId === c.credentialId))) await s.cdp.send("WebAuthn.addCredential", { authenticatorId: s.id, credential });
       await alone.goto(WALLET);
       const ofHere = async () => (await alone.locator(".address").first().getAttribute("aria-label")) as Address;
       await alone.locator("#other").waitFor();
