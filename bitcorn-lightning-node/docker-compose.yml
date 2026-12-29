@@ -2,8 +2,10 @@ services:
   api:
     image: ghcr.io/ethancail/bitcorn-lightning-application/api:1.18.55
     restart: unless-stopped
+    # IPv4 only, here and for 3200: these ports are for the member's own network.
+    # Without an address Docker publishes them on IPv6 as well.
     ports:
-      - "3101:3101"
+      - "0.0.0.0:3101:3101"
     volumes:
       - ${APP_DATA_DIR}/data:/data
       - ${APP_LIGHTNING_NODE_DATA_DIR}:/lnd:ro
@@ -195,7 +197,7 @@ services:
     image: ghcr.io/ethancail/bitcorn-lightning-application/web:1.18.55
     restart: unless-stopped
     ports:
-      - "3200:3200"
+      - "0.0.0.0:3200:3200"
     depends_on:
       - api
     networks:
