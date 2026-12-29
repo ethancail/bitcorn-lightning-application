@@ -74,8 +74,6 @@ const SITES: Site[] = [
     valid: [["0", 0], ["60000", 60_000]], invalid: ["1.5"] },
   { env: "AUTOPAY_FAILURE_PAUSE_THRESHOLD", key: "autoPayFailurePauseThreshold", def: 3,
     valid: [["1", 1], ["5", 5]], invalid: ["0", "1.5"] },
-  { env: "LOOP_MIN_REBALANCE_SATS", key: "loopMinRebalanceSats", def: 50_000,
-    valid: [["0", 0], ["100000", 100_000]], invalid: ["1.5"] },
   { env: "LOOP_GRPC_PORT", key: "loopGrpcPort", def: 11_010,
     valid: [["1", 1], ["11020", 11_020], ["65535", 65_535]], invalid: ["0", "65536"] },
   // Ethan's ruling 2026-11-24: at least 1. 0 would read BASE events at the tip,

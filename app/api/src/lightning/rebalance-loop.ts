@@ -2,8 +2,6 @@
  * Loop Out rebalance: treasury performs a submarine swap via loopd to move
  * sats off-chain → on-chain, restoring receive capacity on a channel while
  * preserving total balance (minus swap + miner fees).
- *
- * Targets "critical" channels (>85% local on treasury side).
  */
 
 import { createLndChainAddress } from "./lnd";
@@ -14,9 +12,7 @@ import {
   type LoopOutQuote,
   executeLoopOutSwap,
 } from "./loop";
-import { getLiquidityHealth } from "../api/treasury-liquidity-health";
 import {
-  assertDailyLossCapNotExceeded,
   chargeDailyLoss,
   DailyLossCapError,
   refundIfNotStarted,
@@ -118,7 +114,7 @@ export async function checkLoopOutPreconditions(params: {
     );
   }
 
-  // 3. The treasury's limits. The loss cap keeps its own error: it halts auto.
+  // 3. The treasury's limits. The loss cap keeps its own error: the route answers 429.
   const verdict = await checkTreasuryLoopOutGuards({
     swap_type: "loop_out",
     amount_sat: amount_sats,
@@ -277,92 +273,4 @@ async function startLoopOut(params: {
       error: msg,
     };
   }
-}
-
-// ─── Auto-select and execute ─────────────────────────────────────────────────
-
-export type AutoLoopOutResult = {
-  ok: boolean;
-  results: LoopOutResult[];
-  skipped: Array<{ channel_id: string; reason: string }>;
-};
-
-/**
- * Auto-rebalance critical channels via Loop Out.
- * Targets channels with >85% local ratio (critical classification).
- */
-export async function autoLoopOutRebalance(): Promise<AutoLoopOutResult> {
-  const health = getLiquidityHealth();
-
-  const criticalChannels = health
-    .filter((h) => h.is_active && h.health_classification === "critical")
-    .sort((a, b) => b.imbalance_ratio - a.imbalance_ratio); // worst first
-
-  if (criticalChannels.length === 0) {
-    return { ok: true, results: [], skipped: [] };
-  }
-
-  // Pre-check daily loss cap
-  assertDailyLossCapNotExceeded(0);
-
-  // Get Loop terms once for bounds checking
-  const terms = await getLoopOutTerms();
-
-  const results: LoopOutResult[] = [];
-  const skipped: Array<{ channel_id: string; reason: string }> = [];
-
-  for (const ch of criticalChannels) {
-    // Calculate target: push toward 50% local ratio
-    const targetLocal = Math.floor(ch.capacity_sats * 0.5);
-    const excess = ch.local_sats - targetLocal;
-
-    // Clamp to Loop terms and minimum
-    const amount = Math.min(
-      terms.max_swap_amount,
-      Math.max(ENV.loopMinRebalanceSats, excess)
-    );
-
-    if (amount < terms.min_swap_amount) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: `Amount ${amount} below Loop minimum ${terms.min_swap_amount}`,
-      });
-      continue;
-    }
-
-    if (amount < ENV.loopMinRebalanceSats) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: `Amount ${amount} below configured minimum ${ENV.loopMinRebalanceSats}`,
-      });
-      continue;
-    }
-
-    // executeLoopOut refuses a channel that is busy or fails a limit.
-    try {
-      const result = await executeLoopOut({
-        channel_id: ch.channel_id,
-        amount_sats: amount,
-      });
-      results.push(result);
-    } catch (err: any) {
-      if (err instanceof DailyLossCapError) {
-        skipped.push({
-          channel_id: ch.channel_id,
-          reason: "Daily loss cap reached — halting auto-rebalance",
-        });
-        break;
-      }
-      if (err instanceof LoopOutError) {
-        skipped.push({ channel_id: ch.channel_id, reason: err.message });
-        continue;
-      }
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: err?.message ?? String(err),
-      });
-    }
-  }
-
-  return { ok: true, results, skipped };
 }

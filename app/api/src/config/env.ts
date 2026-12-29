@@ -86,8 +86,6 @@ export const ENV = {
     // (No miner-fee setting: max_miner_fee is the quoted miner fee on every
     // Loop path. The old fixed 20,000-sat miner-fee ceiling was deleted —
     // loop-fee-ceilings spec ruling 12.)
-    // Minimum sats to rebalance via Loop Out (default: 50,000; 0: Loop's terms alone)
-    loopMinRebalanceSats: nonNegativeIntEnv("LOOP_MIN_REBALANCE_SATS", 50_000),
     // On-chain confirmation target for the sweep transaction (default: 6 blocks).
     // At least 2: loopd refuses a lower target, and 0 on the wire means
     // loopd's own default.

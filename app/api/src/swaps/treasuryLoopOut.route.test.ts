@@ -1,8 +1,8 @@
 // guards: money, trust, integrity
 // The treasury's Loop Outs (Ethan's rulings, 2026-12-22): the button, POST
 // /api/admin/swaps/loop-out, pays the treasury's own wallet and nothing else,
-// and every way in (the button, POST /api/treasury/rebalance/loop-out and its
-// /auto twin) obeys the same limits. One refuse and one permit case per guard;
+// and both ways in (the button and POST /api/treasury/rebalance/loop-out) obey
+// the same limits. One refuse and one permit case per guard;
 // every refusal is checked to have started no swap.
 //
 // Driven through the real handleRequest: the real confirmation gate, handlers,
@@ -413,7 +413,7 @@ describe("a channel is busy only while loopd may still pay from it", () => {
     await expectRefused(250_000, "swap_in_flight", BIG);
   });
 
-  it("the automatic rebalance starts again although an old row was left \"submitted\"", async () => {
+  it("the API route starts again although an old row was left \"submitted\"", async () => {
     db.prepare(`
       INSERT INTO lnd_channels (channel_id, peer_pubkey, capacity_sat, local_balance_sat, remote_balance_sat, active, private, updated_at)
       VALUES (?, 'peer', 4000000, 3500000, 500000, 1, 0, ?)
@@ -424,8 +424,8 @@ describe("a channel is busy only while loopd may still pay from it", () => {
       VALUES ('loop_out', 250000, ?, ?, 0, 'submitted', 'aa', ?)
     `).run(BIG, BIG, Date.now() - 3_600_000);
     inLoopd("FAILED", [BIG], "FAILURE_REASON_OFFCHAIN");
-    const r = await post("/api/treasury/rebalance/loop-out/auto", {});
-    expect(r.body).toMatchObject({ results: [{ ok: true, channel_id: BIG, amount_sats: 1_500_000 }], skipped: [] });
+    const r = await post("/api/treasury/rebalance/loop-out", { channel_id: BIG, amount_sats: 1_500_000 });
+    expect(r.body).toMatchObject({ ok: true, channel_id: BIG, amount_sats: 1_500_000 });
   });
 });
 

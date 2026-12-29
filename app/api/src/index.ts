@@ -85,7 +85,7 @@ import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { openAndRecord, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
-import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
+import { executeLoopOut, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
@@ -3014,32 +3014,6 @@ async function dispatchRequest(
       const code = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(code, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message ?? "failed_to_get_loop_status" }));
-    }
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/treasury/rebalance/loop-out/auto") {
-    try {
-      const node = getNodeInfo();
-      assertTreasury(node?.node_role);
-      const loop = await isLoopAvailable();
-      if (!loop.available) {
-        res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Loop not available", details: loop.error }));
-        return;
-      }
-      const result = await autoLoopOutRebalance();
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result));
-    } catch (err: any) {
-      if (err instanceof DailyLossCapError) {
-        res.writeHead(429, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err.message }));
-        return;
-      }
-      const code = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
-      res.writeHead(code, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "auto_loop_out_failed" }));
     }
     return;
   }
