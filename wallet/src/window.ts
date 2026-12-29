@@ -470,8 +470,17 @@ async function replacePasskey(asker: Asker, by: Wallet, then: Then): Promise<voi
     // The one to go on with is one this device has. The keys aren't noted as seen: the next opening asks the member about them once.
     const wallet: Wallet = passkey.away && how === "passkey" ? by : { address: by.address, signer: passkey, ownerIndex: Number(mine.index), way: by.way };
     remember(wallet);
-    show(T.recoveredTitle, p(T.recovered(off)), keysOf(owners, wallet), hint(T.passkeyIs), p(T.stolenPhoneAfter), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
+    show(T.recoveredTitle, p(T.recovered(off, passkey.away === true)), keysOf(owners, wallet), hint(T.passkeyIs), p(T.stolenPhoneAfter), p(T.stolenWallet), button("ready", T.next, () => then(wallet)));
   }
+}
+
+/**
+ * The node asked whether the wallet opens on this device, and something else opened it: the old phone by its QR code, or a security key. That is a real way in, and says nothing
+ * about this device: whoever is told that it opens here gives the old phone away. So the node isn't told, unless this device is set up now and has unlocked it itself (`then`).
+ */
+function openedElsewhere(asker: Asker, wallet: Wallet, then: Then): void {
+  show(T.awayTitle, p(T.away), button("set-up-here", T.replaceTitle, () => replacePasskey(asker, wallet, then)),
+    button("close", leaveLabel(asker), () => leave(asker, { type: "cancelled" }), { look: "plain" }));
 }
 
 /** How many keys open this wallet, in plain words, so one the member doesn't know of can be noticed. */
@@ -963,10 +972,12 @@ async function handle(request: Request, from: Asker): Promise<void> {
       // Taken up by a page loaded before, when the disk still took a record.
       if (moves(request) && isSureOf(localStorage, request) && !disk.writes) throw new Failure("not_noted");
       if (request.type === "pay") assertNewRef(localStorage, request.tradeRef);
-      return withWallet(asker, request.address, async (w) => {
+      const use: Then = async (w) => {
         if (request.type === "link") return link(asker, w, request.message, request.linked);
         if (request.type === "open") {
           await assertWhole(client, w);
+          // The node's page says "opens on this device" to an answer with the address it asked about.
+          if (request.address && w.signer.type === "webAuthn" && w.signer.away) return openedElsewhere(asker, w, use);
           const answer: Answer = { type: "wallet", address: w.address };
           const go = () => {
             // With none linked yet, the node asks for the link next, here in this window: nothing to close in between.
@@ -983,8 +994,8 @@ async function handle(request: Request, from: Asker): Promise<void> {
         const { recipient, amount } = request;
         return money(asker, w, request.type === "pay" ? { kind: "pay", recipient, amount: BigInt(amount), tradeRef: request.tradeRef } : { kind: "send", recipient, amount: BigInt(amount) },
           request, () => handle(request, from), { before: seenBefore, ...(request.type === "pay" ? { alike: request.alike } : {}) });
-        // The node's page says "opens on this device" to this answer.
-      }, request.type === "open" && request.address !== undefined);
+      };
+      return withWallet(asker, request.address, use, request.type === "open" && request.address !== undefined);
     }, asked, request.id);
   });
 }

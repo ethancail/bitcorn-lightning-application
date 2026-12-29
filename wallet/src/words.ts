@@ -27,6 +27,8 @@ export const T = {
   passkeyIs: "A passkey is how one device opens your wallet: your face, a fingerprint or its PIN.",
   almostTitle: "Almost done", almost: "Your wallet is ready. Your node is about to ask you to link it.",
   openTitle: "Open your BitCorn wallet", openText: `Unlock it with ${UNLOCK}.`, openButton: "Open my wallet",
+  /** The node asked whether it opens on this device, and another one opened it, or a security key. Nothing is wrong with that. */
+  awayTitle: "Opened with your other device or key", away: "That works whenever you have it with you, so keep it. This device may not open your wallet by itself yet. If you want it to, set it up here.",
   useTitle: "Use this wallet?", useText: "Your node's page will see this wallet's address. This moves no money.", useButton: "Use this wallet", useOther: "Use a different wallet",
   /** This browser remembers one, and the network doesn't show it. Why, nobody can say. */
   notShown: "The network doesn't show the wallet this browser remembers. That changes nothing in it. If you've used it before, wait a few minutes and try again. If it was never finished, go on below.",
@@ -83,7 +85,7 @@ export const T = {
   /** Only when the keys changed between "Set up this device" and here. */
   changedNow: (on: number, off: number) => `While you were doing this, ${waysChanged(on, off)}. If that wasn't you, someone else may be using this wallet right now.`,
   recovering: "Turning on this device…", recoveredTitle: "You're back in",
-  recovered: (off: number) => `This device opens your wallet now. ${off === 0 ? "No old passkey was turned off." : off === 1 ? "1 old passkey was turned off and doesn't open this wallet any more." : `${off} old passkeys were turned off and don't open this wallet any more.`}`,
+  recovered: (off: number, away: boolean) => `${away ? "Your new device or key opens your wallet now." : "This device opens your wallet now."} ${off === 0 ? "No old passkey was turned off." : off === 1 ? "1 old passkey was turned off and doesn't open this wallet any more." : `${off} old passkeys were turned off and don't open this wallet any more.`}`,
   keysLabel: "What opens this wallet",
   /** Never without `passkeyIs` beside it. */
   keys: (passkeys: number, words: boolean, other: number) => [

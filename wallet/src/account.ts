@@ -14,7 +14,7 @@ import { build, describe, isStarter, mostGwei, walletAddress, type Action, type 
 import type { Offer, Sent, Status, Unsponsored, WireOperation } from "./protocol.ts";
 
 export type Client = PublicClient<Transport, Network["chain"]>;
-/** `away`: made on a security key or another phone, so this device may not have it next time. */
+/** `away`: made on, or answered by, a security key or another phone, by the browser's own word. So this device may not have it next time. */
 export type Passkey = WebAuthnAccount & { away?: boolean };
 export type Signer = Passkey | LocalAccount;
 /** The way back in the member chose: 12 words, or a second device. */
@@ -43,9 +43,10 @@ export async function createPasskey(name: string, address: Address, way: Way, no
     },
     excludeCredentialIds: not,
   });
-  const { authenticatorAttachment: where } = credential.raw as { authenticatorAttachment?: string | null };
-  return { ...checked(toWebAuthnAccount({ credential })), away: where === "cross-platform" };
+  return { ...checked(toWebAuthnAccount({ credential })), away: isAway(credential.raw) };
 }
+/** The browser says who answered: this device itself, or something else that was at hand. One that doesn't say counts as this device. */
+const isAway = (raw: unknown): boolean => (raw as { authenticatorAttachment?: string | null }).authenticatorAttachment === "cross-platform";
 
 type Signed = Awaited<ReturnType<WebAuthnAccount["sign"]>>;
 const signAnything = (passkey: WebAuthnAccount): Promise<Signed> => passkey.sign({ hash: random(32) });
@@ -92,7 +93,8 @@ export async function openWithPasskey(client: Client): Promise<Wallet> {
   const publicKey = await madeBy(signed, passkeys.map((o) => o.owner));
   const mine = passkeys.find((o) => o.owner === publicKey);
   if (!mine) throw new Failure("passkey_unknown");
-  return { address, signer: checked(toWebAuthnAccount({ credential: { id: signed.raw.id, publicKey: mine.owner } })), ownerIndex: Number(mine.index), way };
+  const signer: Passkey = { ...checked(toWebAuthnAccount({ credential: { id: signed.raw.id, publicKey: mine.owner } })), away: isAway(signed.raw) };
+  return { address, signer, ownerIndex: Number(mine.index), way };
 }
 
 // ── Recovery words ─────────────────────────────────────────────────────────
