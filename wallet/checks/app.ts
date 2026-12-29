@@ -999,6 +999,7 @@ async function inDoubt(m: Member, { COINBASE }: Others) {
   show("and $5.00 has left, once", (await net.holds(COINBASE)) - before === 5_000_000n, (await net.holds(COINBASE)) - before);
   await p.reload();
   await p.locator("[data-move]").waitFor(SOON);
+  await p.getByText("Loading…").waitFor({ state: "detached" });
   const home = await said(p);
   await picture(p, "doubt-4-settled");
   show("so the first one is settled, also after a reload: in the list once, off the figure, and in doubt no more", !(await p.locator("[data-maybe]").count()) && (await p.locator("[data-move]").count()) === 1 && /Moved to My Coinbase account/.test(home) && home.includes("$95.00"), home);
