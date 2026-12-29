@@ -25,7 +25,7 @@ h.pem = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ t
 const price = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: price.get }));
 vi.mock("./credentials", () => ({ decrypt: () => h.pem }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn() }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(), getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => [] }));
 
 import { clientOrderIdFor, runCatchUp, runTick } from "./scheduler";
 import { seedToken, spotRate } from "./__fixtures__/powerLawGates";
@@ -317,7 +317,7 @@ describe("a withdrawal whose answer didn't arrive", () => {
     db.prepare("UPDATE autobuy_config SET sweep_day_of_week = 1, next_run_at = ?").run(T0 + 86400);
     db.prepare(
       `INSERT INTO autobuy_runs (scheduled_for, status, filled_btc, filled_usd, filled_at, created_at, updated_at, provider)
-       VALUES (1, 'sweep_assigned', 0.001, 400, 1, 1, 1, 'coinbase')`,
+       VALUES (1, 'sweep_assigned', 0.001, 400, 2, 2, 2, 'coinbase')`,
     ).run();
     next = { taken: true, answer };
     await tickAt(T0);

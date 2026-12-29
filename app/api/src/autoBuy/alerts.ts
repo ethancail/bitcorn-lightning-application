@@ -34,7 +34,17 @@ export type AlertType =
   | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
   /** An unknown buy closed because the key changed and the new one can't find it. No success
    *  clears it: only the member, who has to look at the old account, can. */
-  | "AUTOBUY_BUY_NOT_KNOWN";
+  | "AUTOBUY_BUY_NOT_KNOWN"
+  /** Bought under an earlier key, in an account the key connected since doesn't open: never
+   *  withdrawn by Auto-Buy. Only the member can move it, and end the notice. */
+  | "AUTOBUY_OLD_ACCOUNT_BTC"
+  /** A withdrawal is due, and Coinbase lists no bitcoin account to send it from. */
+  | "AUTOBUY_NO_BTC_ACCOUNT"
+  /** A due buy waits: the membership token is missing or out of date. One per outage. */
+  | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
+  /** The node has another Lightning wallet than the one its withdrawal address came from:
+   *  nothing is sent there any more, and Auto-Buy has stopped. */
+  | "AUTOBUY_WALLET_CHANGED";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -61,7 +71,20 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_PARTIAL_BUY: "warning",
   AUTOBUY_WITHDRAWALS_UNAVAILABLE: "critical",
   AUTOBUY_BUY_NOT_KNOWN: "warning",
+  AUTOBUY_OLD_ACCOUNT_BTC: "critical",
+  AUTOBUY_NO_BTC_ACCOUNT: "warning",
+  AUTOBUY_MEMBERSHIP_UNCONFIRMED: "warning",
+  AUTOBUY_WALLET_CHANGED: "critical",
 };
+
+/**
+ * Types where every raise is its own notice, never folded into an open one (Ethan,
+ * 2026-12-28): each is about bitcoin or a buy that only the member can look after, with
+ * its own amount and date. No success ends one either; the member dismisses it.
+ */
+export const ONE_EACH_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
+  "AUTOBUY_SWEEP_FAILED", "AUTOBUY_BUY_NOT_KNOWN", "AUTOBUY_OLD_ACCOUNT_BTC",
+]);
 
 /**
  * Types raised at most once per episode (powerlaw-dca R11, R20). An episode
@@ -71,7 +94,9 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
  * `resolved_at` on the dismissed row too, and the next outage opens a fresh
  * alert. Every other type keeps the create-after-dismissal rule (§3).
  */
-export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>(["AUTOBUY_PRICE_UNAVAILABLE"]);
+export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
+  "AUTOBUY_PRICE_UNAVAILABLE", "AUTOBUY_MEMBERSHIP_UNCONFIRMED", "AUTOBUY_NO_BTC_ACCOUNT",
+]);
 
 /** The minimal shape of an existing active alert the decision functions need.
  *  The store reads full rows; only these fields drive the create-or-dedup and
@@ -131,7 +156,13 @@ export type SuccessKind =
    */
   | "full_buy"
   /** An unknown buy closed: "it checks on its next run" is no longer so. */
-  | "unknown_closed";
+  | "unknown_closed"
+  /** A due tick read a token that says what the membership is, paid up or lapsed. */
+  | "membership_known"
+  /** A withdrawal found the bitcoin account. */
+  | "btc_account_found"
+  /** The member turned Auto-Buy on again. */
+  | "enabled";
 
 // ───────────────────────────────────────────────────────────────────────
 // classifyCoinbaseError
@@ -163,7 +194,8 @@ export function classifyCoinbaseError(httpStatus: number, _errorText: string): C
 
 /**
  * Apply the shared create-or-dedup rule (spec §2):
- *   - if an `active` alert of the same `type` exists → increment it;
+ *   - if an `active` alert of the same `type` exists → increment it
+ *     (never for ONE_EACH_TYPES: each of those is its own notice);
  *   - otherwise → create a new active row.
  * A `dismissed` or `resolved` alert of the same type does NOT suppress a new
  * create — a recurrence after dismissal opens a fresh active row (§3) —
@@ -182,9 +214,9 @@ export function decideAlertForFailure(
 ): AlertIntent {
   if (!signal) return { action: "noop" };
 
-  const existing = activeAlerts.find(
-    (a) => a.type === signal.type && a.status === "active",
-  );
+  const existing = ONE_EACH_TYPES.has(signal.type)
+    ? undefined
+    : activeAlerts.find((a) => a.type === signal.type && a.status === "active");
   const latestRunId = signal.latestRunId ?? null;
 
   if (!existing && EPISODE_TYPES.has(signal.type)) {
@@ -220,7 +252,8 @@ export function decideAlertForFailure(
 const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   buy: ["AUTOBUY_INSUFFICIENT_FUNDS", "AUTOBUY_ORDER_FAILED", "AUTOBUY_BUY_BELOW_MINIMUM", "AUTOBUY_CAP_HIT"],
   api_ok: ["AUTOBUY_AUTH_FAILURE", "AUTOBUY_RATE_LIMITED"],
-  sweep: ["AUTOBUY_SWEEP_FAILED", "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL", "AUTOBUY_WITHDRAWALS_UNAVAILABLE"],
+  // Not AUTOBUY_SWEEP_FAILED: another withdrawal going well doesn't move that bitcoin.
+  sweep: ["AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL", "AUTOBUY_WITHDRAWALS_UNAVAILABLE"],
   // A parked withdrawal resolved either way (granted → confirmed, or refused →
   // failed): the "awaiting approval" alert no longer describes anything.
   approval_decided: ["AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"],
@@ -235,6 +268,9 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   // resolve a partial's own alert the moment it was raised.
   full_buy: ["AUTOBUY_PARTIAL_BUY"],
   unknown_closed: ["AUTOBUY_ORDER_FAILED"],
+  membership_known: ["AUTOBUY_MEMBERSHIP_UNCONFIRMED"],
+  btc_account_found: ["AUTOBUY_NO_BTC_ACCOUNT"],
+  enabled: ["AUTOBUY_WALLET_CHANGED"],
 };
 
 /**

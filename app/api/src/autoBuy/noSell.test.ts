@@ -74,7 +74,8 @@ describe("no Auto-Buy code path can sell (spec §9 item 2)", () => {
     });
     expect(members).toEqual([
       // findBuy (kraken-unknown-outcome F-B, 2026-12-14): a lookup by client order id; it places nothing.
-      "buy", "buyMinimumUsd", "findBuy", "getBalances", "getOrder", "getWithdrawal", "openSession", "policy", "withdraw", "withdrawalMinimumBtc",
+      // finishWithdraw, hasOrder (2026-12-28): an interrupted withdrawal's outcome, and a lookup by order id.
+      "buy", "buyMinimumUsd", "findBuy", "finishWithdraw", "getBalances", "getOrder", "getWithdrawal", "hasOrder", "openSession", "policy", "withdraw", "withdrawalMinimumBtc",
     ]);
   });
 

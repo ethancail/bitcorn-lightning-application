@@ -378,6 +378,10 @@ declare module "ln-service" {
     is_unused?: boolean;
   }): Promise<{ address: string }>;
 
+  export function getChainAddresses(options: { lnd: any }): Promise<{
+    addresses: Array<{ address: string; is_change: boolean; tokens: number }>;
+  }>;
+
   // Transcribed verbatim from the `lightning` package typedefs
   // (lnd_methods/onchain/send_to_chain_address.d.ts and
   // .../get_chain_fee_rate.d.ts), which ln-service@58 re-exports.

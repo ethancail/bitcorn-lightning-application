@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import {
   findOrderByClientId,
   getPublicProductMinimum,
+  hasOrder as clientHasOrder,
   listAccounts,
   placeMarketBuy,
   placeWithdraw,
@@ -25,6 +26,7 @@ import type {
   QuoteCurrency,
   WithdrawalReport,
   WithdrawalState,
+  WrittenWithdrawal,
 } from "./exchangeProvider";
 
 // The Coinbase adapter: a thin mapping from the ExchangeProvider interface onto
@@ -88,7 +90,8 @@ export async function getBalances(s: ExchangeSession): Promise<ExchangeResult<{ 
   const session = asCoinbase(s);
   const res = await listAccounts(session.creds);
   if (!res.ok) return fail(res.status, res.error);
-  const accounts = res.data.accounts;
+  // A vault holds its bitcoin back for days and for an approval: never Auto-Buy's account.
+  const accounts = res.data.accounts.filter((a) => a.type !== "ACCOUNT_TYPE_VAULT");
   const btcAcct = accounts.find((a) => a.currency === "BTC");
   session.btcAccountId = btcAcct ? btcAcct.uuid : null;
   return {
@@ -145,7 +148,16 @@ export async function findBuy(s: ExchangeSession, clientOrderId: string): Promis
   return res.ok ? res : fail(res.status, res.error);
 }
 
-function orderStateOf(status: string): OrderState {
+/** Is the order in the key's account? See coinbaseClient.hasOrder. */
+export async function hasOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ here: boolean }>> {
+  const res = await clientHasOrder(asCoinbase(s).creds, orderId);
+  return res.ok ? res : fail(res.status, res.error);
+}
+
+/** An order that ended early but bought something is a fill, as on Kraken: a market order
+ *  buys what it can at once, and Coinbase cancels the rest. */
+function orderStateOf(status: string, filledBtc: number): OrderState {
+  if ((status === "CANCELLED" || status === "EXPIRED" || status === "FAILED") && filledBtc > 0) return "filled";
   switch (status) {
     case "FILLED": return "filled";
     case "CANCELLED": return "cancelled";
@@ -163,7 +175,7 @@ export async function getOrder(s: ExchangeSession, orderId: string): Promise<Exc
   return {
     ok: true,
     order: {
-      state: orderStateOf(o.status),
+      state: orderStateOf(o.status, Number(o.filled_size)),
       rawStatus: o.status,
       filledBtc: Number(o.filled_size),
       filledUsd: Number(o.filled_value),
@@ -176,23 +188,52 @@ export async function withdraw(
   s: ExchangeSession,
   toAddress: string,
   btcAmount: number,
+  idem: string,
 ): Promise<ExchangeResult<{ withdrawalId: string }>> {
   const session = asCoinbase(s);
   if (session.btcAccountId === null) {
     return { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
   }
-  const res = await placeWithdraw(session.creds, session.btcAccountId, toAddress, btcAmount);
+  const res = await placeWithdraw(session.creds, session.btcAccountId, toAddress, btcAmount, idem);
   // Unclear: the scheduler records it as such and never sends it again.
   if (!res.ok && res.unclear) return { ...fail(res.status, res.error), delivery: "unknown" };
   if (!res.ok) return fail(res.status, res.error, res.status === 400 ? "withdraw_address_rejected" : undefined);
   return { ok: true, withdrawalId: res.transaction_id };
 }
 
+/**
+ * Asked again with the same `idem`, Coinbase answers with the withdrawal it already has,
+ * or makes the one it never got. A refusal doesn't say that the first try didn't arrive,
+ * so it is never read as "not sent": a passing one (key, limit, outage, no answer) is
+ * asked again later, any other leaves it unknown.
+ */
+export async function finishWithdraw(
+  s: ExchangeSession,
+  w: WrittenWithdrawal,
+  mayResend: boolean,
+): Promise<ExchangeResult<{ withdrawalId: string }>> {
+  if (!mayResend) return { ok: false, errorClass: "other", httpStatus: 0, detail: "address_no_longer_used", delivery: "unknown" };
+  if (asCoinbase(s).btcAccountId === null) {
+    return { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown", delivery: "not_sent" };
+  }
+  const res = await withdraw(s, w.toAddress, w.btcAmount, w.idem);
+  if (res.ok) return res;
+  const passing = res.delivery === "unknown" || res.errorClass === "auth" || res.errorClass === "rate_limit";
+  return { ...res, delivery: passing ? "not_sent" : "unknown" };
+}
+
+/**
+ * Coinbase's words: canceled, completed, expired, failed, pending, and two for vaults
+ * (https://docs.cdp.coinbase.com/coinbase-app/track-apis/transactions, read 2026-12-28);
+ * "Coinbase may delay or cancel the send when necessary". A word it adds reads
+ * "pending", which leaves the sweep as it is.
+ */
 function withdrawalStateOf(status: string): WithdrawalState {
-  // Coinbase's status is cast, not validated, in coinbaseClient.ts (P0 A11a).
-  // An unknown word reads "pending", which leaves the sweep as it is: the
-  // scheduler's behaviour before the adapter existed (P0 B33).
-  return status === "completed" || status === "failed" || status === "cancelled" ? status : "pending";
+  switch (status) {
+    case "canceled": return "cancelled";
+    case "completed": case "failed": case "cancelled": case "expired": return status;
+    default: return "pending";
+  }
 }
 
 export async function getWithdrawal(
@@ -204,7 +245,7 @@ export async function getWithdrawal(
     return { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
   }
   const res = await pollWithdraw(session.creds, session.btcAccountId, withdrawalId);
-  if (!res.ok) return fail(res.status, res.error);
+  if (!res.ok) return { ...fail(res.status, res.error), notFound: res.status === 404 };
   return {
     ok: true,
     withdrawal: { state: withdrawalStateOf(res.withdraw.status), txHash: res.withdraw.network_tx_hash ?? null },

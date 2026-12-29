@@ -117,8 +117,8 @@ describe("migration 090 (powerlaw-dca)", () => {
     const after = db.prepare("SELECT * FROM autobuy_runs").all() as Array<Record<string, unknown>>;
     expect(after).toHaveLength(1);
     for (const name of NEW_COLUMNS) expect(after[0][name], name).toBeNull();
-    const old = Object.fromEntries(Object.entries(after[0]).filter(([k]) => !NEW_COLUMNS.includes(k)));
-    expect(old).toEqual(before[0]);
+    // Later migrations (102 on) may add columns; every column the row had at 089 is unchanged.
+    expect(after[0]).toMatchObject(before[0]);
     const appliedAfter = applied(db);
     expect(appliedAfter.slice(0, appliedBefore.length)).toEqual(appliedBefore);
     // 090 comes next; later migrations may follow it.

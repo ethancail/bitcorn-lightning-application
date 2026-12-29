@@ -13,7 +13,10 @@ const MIG = (f: string) => fs.readFileSync(path.join(__dirname, "../../db/migrat
 export function applyPowerLawGateMigrations(db: Database.Database, opts: { runs?: boolean } = {}): void {
   db.exec(MIG("039_subscription_local_token.sql"));
   db.exec(MIG("040_subscription_local_token_payment_scope.sql"));
-  if (opts.runs !== false) db.exec(MIG("090_autobuy_runs_power_law.sql"));
+  if (opts.runs === false) return;
+  db.exec(MIG("090_autobuy_runs_power_law.sql"));
+  // What a withdrawal and a changed key or wallet are recorded with (2026-12-28).
+  for (const f of ["100_autobuy_sweeps_written_down", "101_autobuy_config_address_wallet", "102_autobuy_runs_account_key"]) db.exec(MIG(`${f}.sql`));
 }
 
 /** Write the singleton token row. `expiresAtMs` is in milliseconds, as stored. */

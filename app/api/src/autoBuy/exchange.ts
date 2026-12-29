@@ -11,6 +11,7 @@ import type {
   ProviderPolicy,
   QuoteCurrency,
   WithdrawalReport,
+  WrittenWithdrawal,
 } from "./exchangeProvider";
 
 // The scheduler's only route to an exchange (kraken-autobuy spec §2, §3 P1, P4).
@@ -78,12 +79,25 @@ export async function findBuy(s: ExchangeSession, clientOrderId: string): Promis
   return s.provider === "kraken" ? kraken.findBuy(s, clientOrderId) : coinbase.findBuy(s, clientOrderId);
 }
 
+export async function hasOrder(s: ExchangeSession, orderId: string): Promise<ExchangeResult<{ here: boolean }>> {
+  return s.provider === "kraken" ? kraken.hasOrder(s, orderId) : coinbase.hasOrder(s, orderId);
+}
+
 export async function withdraw(
   s: ExchangeSession,
   toAddress: string,
   btcAmount: number,
+  idem: string,
 ): Promise<ExchangeResult<{ withdrawalId: string; parked?: boolean }>> {
-  return s.provider === "kraken" ? kraken.withdraw(s, toAddress, btcAmount) : coinbase.withdraw(s, toAddress, btcAmount);
+  return s.provider === "kraken" ? kraken.withdraw(s, toAddress, btcAmount) : coinbase.withdraw(s, toAddress, btcAmount, idem);
+}
+
+export async function finishWithdraw(
+  s: ExchangeSession,
+  w: WrittenWithdrawal,
+  mayResend: boolean,
+): Promise<ExchangeResult<{ withdrawalId: string }>> {
+  return s.provider === "kraken" ? kraken.finishWithdraw(s, w) : coinbase.finishWithdraw(s, w, mayResend);
 }
 
 export async function getWithdrawal(
@@ -117,5 +131,5 @@ export function activePolicy(db: Database.Database): ProviderPolicy {
 // Compile-time only: this module's own functions satisfy the interface too. Not
 // exported, so nothing can call them through it.
 void ({
-  openSession, getBalances, buy, getOrder, findBuy, withdraw, getWithdrawal, withdrawalMinimumBtc, buyMinimumUsd, policy,
+  openSession, getBalances, buy, getOrder, findBuy, hasOrder, withdraw, finishWithdraw, getWithdrawal, withdrawalMinimumBtc, buyMinimumUsd, policy,
 } satisfies ExchangeProvider);
