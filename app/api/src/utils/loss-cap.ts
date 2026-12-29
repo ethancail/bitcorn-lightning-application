@@ -134,17 +134,21 @@ type PendingChannel = Awaited<ReturnType<typeof getLndPendingChannels>>["pending
  * started. A call can fail after LND has sent the transaction (a lost
  * connection), so `txidIfStarted` looks for this one among LND's pending
  * channels. Found, it keeps the charge; so does an LND that does not answer.
+ *
+ * @returns whether LND answered
  */
 export async function refundChannelFeeIfNotStarted(
   costId: number,
   txidIfStarted: (pending: PendingChannel[]) => { txid: string | undefined } | null
-): Promise<void> {
+): Promise<boolean> {
   try {
     const started = txidIfStarted((await getLndPendingChannels()).pending_channels);
     if (!started) deleteRebalanceCost(costId);
     else if (started.txid) linkCostToTransaction(costId, started.txid);
+    return true;
   } catch (err) {
     console.warn("[loss-cap] could not ask LND whether a channel's open or close started; its fee stays counted:", err);
+    return false;
   }
 }
 

@@ -85,7 +85,7 @@ import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
-import { openAndRecord, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
+import { openAndRecord, openingCutOff, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
 import { executeLoopOut, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
@@ -2685,14 +2685,17 @@ async function dispatchRequest(
               })
             );
           } catch (openErr: any) {
-            // Update execution as failed
-            updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
-            await refundChannelFeeIfNotStarted(costId, (pending) => {
+            // Failed only when it's known: when the line to LND broke, or LND doesn't answer
+            // now, it may still be opening. The record then stays open, with its charge, and
+            // after an hour LND is asked about both (settleStaleExpansions).
+            const known = !openingCutOff(openErr) && await refundChannelFeeIfNotStarted(costId, (pending) => {
               const started = pending.find((c) =>
                 c.is_opening && !c.is_partner_initiated && c.partner_public_key === peerPubkey &&
                 c.capacity === capacitySats && !isRecordedFunding(c.transaction_id));
               return started ? { txid: started.transaction_id } : null;
             });
+            if (known) updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
+            else console.warn(`[expansion] opening ${execId} ended without LND's word; asked again in an hour:`, openErr);
             // LND refused the rate as below this node's relay floor (D6 ruling).
             if (isFeeRateTooLowRefusal(openErr)) {
               res.writeHead(400, { "Content-Type": "application/json" });

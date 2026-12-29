@@ -520,7 +520,7 @@ mechanism, not introduced here.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, fee_rate, is_private?, dry_run? }`). The capital limits come first (`docs/ARCHITECTURE.md` § Capital Guardrails): a breach is `429 { error }`, and the reserve counts the network fee at `fee_rate`. The fee also counts toward `max_daily_loss_sats`: 429 when it would reach it |
+| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, fee_rate, is_private?, dry_run? }`). The capital limits come first (`docs/ARCHITECTURE.md` § Capital Guardrails): a breach is `429 { error }`, and the reserve counts the network fee at `fee_rate`. The fee also counts toward `max_daily_loss_sats`: 429 when it would reach it. When the line to LND breaks in mid-opening, or LND doesn't answer after a failed one, it answers 500 and the execution stays `requested`, with its charge: after an hour LND is asked, and it ends `succeeded`, or `failed` with the charge taken back |
 
 **Rotation (closing a channel that doesn't earn)**
 
