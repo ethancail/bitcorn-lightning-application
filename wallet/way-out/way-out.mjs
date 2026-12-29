@@ -4,7 +4,7 @@
 // It asks for the 12 words here, uses them on this computer only, and shows everything before anything moves. Nothing is saved.
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { createPublicClient, createWalletClient, defineChain, encodeFunctionData, formatEther, formatUnits, getAddress, http, isAddress, isAddressEqual, pad, parseAbi } from "viem";
+import { createPublicClient, createWalletClient, defineChain, encodeFunctionData, ExecutionRevertedError, formatEther, formatUnits, getAddress, http, isAddress, isAddressEqual, pad, parseAbi } from "viem";
 import { english, mnemonicToAccount } from "viem/accounts";
 
 // Coinbase's Smart Wallet factory v1.1, and Circle's USDC on Base (8453) and on its test network (84532).
@@ -21,6 +21,8 @@ const inEth = (wei) => formatEther(((wei + 999_999_999_999n) / 1_000_000_000_000
 const say = (text = "") => console.log(text);
 class Stop extends Error {}
 const stop = (text) => { throw new Stop(text); };
+/** Before the sending. A network that is only too busy to answer has refused nothing. */
+const unsent = (err) => stop(err?.walk?.((e) => e instanceof ExecutionRevertedError) ? "The network says that this wouldn't go through. Nothing was sent." : "The network didn't answer. Nothing was sent. Try again in a few minutes.");
 
 let hidden = false;
 const screen = new Writable({ write(chunk, _, done) { if (!hidden) process.stdout.write(chunk); done(); } });
@@ -69,12 +71,10 @@ try {
 
   const call = { account: key, address: wallet, abi: walletAbi, functionName: "execute", args: [usdc, 0n, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [to, all] })] };
   // The network's fee is paid in ETH, by the words' own address. Asked for twice over, and gone on with the half of it: so what was asked for is still enough when it arrives and the price has moved.
+  // `prepare: false`: by itself viem first has the network fill in the price, and then a node can turn it down because the ETH isn't there: before anybody was told that it's needed.
+  const figures = async () => [await client.estimateContractGas({ ...call, prepare: false }), await client.estimateFeesPerGas(), await client.getBalance({ address: key.address })];
   const readFee = async () => {
-    const [estimated, { maxFeePerGas, maxPriorityFeePerGas }, eth] = [
-      // By itself viem first has the network fill in the price, and then a node can turn it down because the ETH isn't there: before anybody was told that it's needed.
-      await client.estimateContractGas({ ...call, prepare: false }).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
-      await client.estimateFeesPerGas(), await client.getBalance({ address: key.address }),
-    ];
+    const [estimated, { maxFeePerGas, maxPriorityFeePerGas }, eth] = await figures().catch(unsent);
     const gas = estimated + estimated / 5n;
     // On Base a small part of the fee is for the main Ethereum network, and isn't in the network's figure.
     const enough = gas * maxFeePerGas + 10_000_000_000_000n;
@@ -89,10 +89,10 @@ try {
   if ((await ask("Type YES to send it: ")) !== "YES") stop("Stopped. Nothing was sent.");
   const signer = createWalletClient({ account: key, chain, transport: http(RPC) });
   const fee = await readFee(); // the price now, and not when the question was asked
-  const { request } = await client.simulateContract(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent."));
+  const { request } = await client.simulateContract(call).catch(unsent);
   // With the network and the number given too, viem has nothing left to ask, and sends it as it is.
-  const nonce = await client.getTransactionCount({ address: key.address, blockTag: "pending" });
-  const hash = await signer.writeContract({ ...request, ...fee, nonce, chainId: id }).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
+  const nonce = await client.getTransactionCount({ address: key.address, blockTag: "pending" }).catch(unsent);
+  const hash = await signer.writeContract({ ...request, ...fee, nonce, chainId: id }).catch(() => stop("The network didn't say that it took it, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
   say(`Sent: ${hash}\nWaiting for the network…`);
   const receipt = await client.waitForTransactionReceipt({ hash }).catch(() => stop(`The network hasn't confirmed it yet, so it may still go through. Look for the line above on basescan.org before you start this again.`));
   if (receipt.status !== "success") stop("The network turned it down. No USDC left your wallet.");

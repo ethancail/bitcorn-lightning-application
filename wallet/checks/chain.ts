@@ -246,6 +246,35 @@ try {
     still && slip.includes("word 1, “bild”") && [slip, strange, unsure, home].every((x) => x.includes("Nothing was sent")) && paper.includes("Done.") && (await usdc(address)) === 0n
       && ![strange, unsure, home, paper].some((x) => x.includes(list.slice(0, 3).join(" "))), paper.trim().split("\n").at(-1));
   await fork.giveUsdc(address, inIt);
+  // What it says when it stops in the middle: that the network refused only when it did, that nothing was sent only before the sending, and after it that nobody knows.
+  const busy = (...methods: string[]) => (method: string) => (methods.includes(method) ? { status: 429 } : undefined);
+  const estimate = ["eth_fillTransaction", "eth_estimateGas"];
+  const outcast = privateKeyToAccount(generatePrivateKey()).address;
+  const listAbi = parseAbi(["function blacklister() view returns (address)", "function blacklist(address account)"]);
+  const lister = await client.readContract({ address: USDC, abi: listAbi, functionName: "blacklister" });
+  await client.request({ method: "anvil_impersonateAccount" as never, params: [lister] as never });
+  await client.request({ method: "anvil_setBalance" as never, params: [lister, toHex(parseEther("1"))] as never });
+  await client.waitForTransactionReceipt({ hash: await createWalletClient({ account: lister, chain: NETWORK.chain, transport: http(fork.url) }).writeContract({ address: USDC, abi: listAbi, functionName: "blacklist", args: [outcast] }) });
+  await eth(parseEther("0.01"));
+  const refused = await wayOut(words, outcast);
+  node = busy(...estimate);
+  const silent = [await wayOut(words, SELLER)];
+  for (const methods of [estimate, ["eth_getBalance"], ["eth_call"]]) {
+    node = () => undefined;
+    silent.push(await wayOut(words, SELLER, "YES", async () => { node = busy(...methods); }));
+  }
+  const kept = (await usdc(address)) === inIt;
+  node = (method) => (method === "eth_sendRawTransaction" ? { error: { code: -32000, message: "max fee per gas less than block base fee" } } : undefined);
+  const unknown = [await wayOut(words, SELLER)];
+  node = async (method, params) => { if (method !== "eth_sendRawTransaction") return; await client.request({ method, params } as never); return { status: 503 }; };
+  unknown.push(await wayOut(words, SELLER));
+  node = () => undefined;
+  const [says, never] = [(all: string[], what: string) => all.every((x) => x.includes(what)), (all: string[], what: string) => !all.some((x) => x.includes(what))];
+  show("and when it stops in the middle: “wouldn't go through” only when USDC refused it, “nothing was sent” whenever the network is too busy before the sending, and after it neither, whether it was turned down or its answer was lost",
+    says([refused], "wouldn't go through") && says([refused, ...silent], "Nothing was sent") && says(silent, "didn't answer") && never([...silent, ...unknown], "wouldn't go through") && kept
+      && says(unknown, "isn't known whether it was sent") && never(unknown, "Nothing was sent") && never(unknown, "didn't answer") && (await usdc(address)) === 0n,
+    [refused, ...silent, ...unknown].map((x) => x.trim().split("\n").at(-1)).join(" / "));
+  await fork.giveUsdc(address, inIt);
   await priceOf(usual);
   between.close();
 
