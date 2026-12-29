@@ -153,7 +153,7 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
       ok: false,
       message:
         "Stablecoin settlements need an active membership. " +
-        "Renew your subscription in Settings to send.",
+        "Renew your membership in Settings to send.",
     };
   }
   if (!input.walletAddress) {

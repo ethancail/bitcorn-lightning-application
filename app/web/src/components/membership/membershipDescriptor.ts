@@ -148,15 +148,15 @@ export const MEMBERSHIP_COPY = {
 
   // "About automatic renewal": the auto-pay card's sentences, as they were.
   aboutLapsedNow: (amount: string) =>
-    `Your subscription has lapsed and hosted services are paused, so your node will pay ${amount} from its Bitcoin balance to renew it.`,
+    `Your membership has lapsed and hosted services are paused, so your node will pay ${amount} from its Bitcoin balance to renew it.`,
   aboutIfLapses: (amount: string, pauseDate: string | null) =>
-    `If your subscription lapses, your node pays ${amount} from its Bitcoin balance to renew it. That happens after hosted services pause${pauseDate ? ` on ${pauseDate}` : ""}, so turning this on doesn't prevent the pause.`,
+    `If your membership lapses, your node pays ${amount} from its Bitcoin balance to renew it. That happens after hosted services pause${pauseDate ? ` on ${pauseDate}` : ""}, so turning this on doesn't prevent the pause.`,
   aboutRequires: "Requires sufficient on-chain BTC and your node to be online.",
   aboutNeverMore:
     "It never pays more than the price you last accepted, and it won't pay again while an earlier payment hasn't been credited.",
   aboutRetries: "If a try fails, your node tries again every hour, then once a day, and as soon as its wallet has enough.",
   aboutOptOut: "You can opt out at any time.",
-  aboutOffLine: "When on, your node renews from its Bitcoin balance once your subscription has lapsed.",
+  aboutOffLine: "When on, your node renews from its Bitcoin balance once your membership has lapsed.",
   enabledAgo: (ago: string) => `Enabled ${ago}`,
   historyShow: "View auto-pay history →",
   historyHide: "Hide auto-pay history",
@@ -166,20 +166,20 @@ export const MEMBERSHIP_COPY = {
 
   // ── Not applicable ─────────────────────────────────────────────────────
   externalPeer:
-    "This node is configured as a routing peer. Subscription doesn't apply to this node. If you believe this is incorrect, contact BitCorn.",
+    "This node is configured as a routing peer. Membership doesn't apply to this node. If you believe this is incorrect, contact BitCorn.",
   unclassified:
-    "Your node's role is pending classification. Subscription doesn't activate until your connection is classified as farmer or merchant. Contact BitCorn if this lasts more than a few minutes.",
+    "Your node's role is pending classification. Membership doesn't activate until your connection is classified as farmer or merchant. Contact BitCorn if this lasts more than a few minutes.",
   /** NOT RULED: the price row's sentence. */
   priceIs: (amount: string) => `Membership costs ${amount} a month.`,
   priceUnknown: "The membership price isn't available yet.",
-  settingUpHeadline: "Setting up your subscription",
+  settingUpHeadline: "Setting up your membership",
   settingUpBody:
     "The sync loop is allocating your deposit address. This usually takes ~15 seconds. Your address, QR code, and renewal options will appear here automatically when setup completes.",
   stuck: "Taking longer than expected.",
   refreshNow: "Refresh now",
   connectionAge: (sec: number) => `connection detected ${sec}s ago`,
   missing:
-    "Your subscription state couldn't be loaded — this is unexpected. The subscription row should exist but isn't responding. This is usually a temporary sync issue that resolves within a minute, but may indicate something the system needs help with.",
+    "Your membership state couldn't be loaded — this is unexpected. The membership row should exist but isn't responding. This is usually a temporary sync issue that resolves within a minute, but may indicate something the system needs help with.",
   checkingEvery: (duration: string) => `Checking again automatically every 15 seconds — in this state for ${duration}.`,
   inStateFor: (duration: string) => `In this state for ${duration}.`,
   memberIdLabel: "YOUR MEMBER PUBKEY",
@@ -190,12 +190,12 @@ export const MEMBERSHIP_COPY = {
   missingFooter:
     "If this persists for more than a few minutes, contact BitCorn with the pubkey above. The auto-retry will keep running in the background until the state loads.",
   noChannel:
-    "You don't have a connection to BitCorn yet. Connect from your dashboard to enroll in the subscription system. If you believe you should have a connection, contact BitCorn.",
+    "You don't have a connection to BitCorn yet. Connect from your dashboard to enroll in the membership system. If you believe you should have a connection, contact BitCorn.",
   connect: "Connect to BitCorn",
 
   // ── Errors ─────────────────────────────────────────────────────────────
-  infraError: "Couldn't load subscription state — infrastructure not ready.",
-  networkError: "Couldn't load subscription state.",
+  infraError: "Couldn't load membership state — infrastructure not ready.",
+  networkError: "Couldn't load membership state.",
   /** The treasury's hourly limit on new members (api signUpLimit.ts). */
   signUpsFull:
     "BitCorn is taking on a lot of new members right now. Your node asks again every 10 minutes, and your membership appears here once it's in. If it still isn't tomorrow, contact BitCorn.",

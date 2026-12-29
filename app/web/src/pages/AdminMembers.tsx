@@ -536,7 +536,7 @@ function AdminMembersBody({
         }}
       />
       {response.members.length === 0 ? (
-        <EmptyPanel message="No members yet. The treasury has no channel peers and no subscription enrollments." />
+        <EmptyPanel message="No members yet. The treasury has no channel peers and no membership enrollments." />
       ) : sorted.length === 0 ? (
         <EmptyPanel message="No members match the active filters." />
       ) : (

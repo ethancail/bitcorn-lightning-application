@@ -218,7 +218,7 @@ export async function fetchLocalSubscriptionStatus(
       ok: false,
       code: "no_local_token",
       detail:
-        "no cached subscription token; tokenRefresh has not yet completed a successful tick",
+        "no cached membership token; tokenRefresh has not yet completed a successful tick",
     };
   }
   const treasuryBase = getResolvedTreasuryBaseUrl();

@@ -314,7 +314,7 @@ const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
 };
 
 const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
-  `Subscription status: ${severity === "blue" ? "activation pending" : "action needed"}`;
+  `Membership status: ${severity === "blue" ? "activation pending" : "action needed"}`;
 
 function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;

@@ -245,7 +245,7 @@ describe("R8: this modal's confirmation errors", () => {
     await mountInCard();
     await confirmRefusedWith(refusal(503, { error: "status_incomplete", detail: "treasury status has no numeric paid_through" }));
     expect(document.querySelector(".dialog-title")?.textContent).toBe("Payment failed");
-    expect(errorText()).toBe("Nothing was sent. Your node couldn't read your subscription status; try again later.");
+    expect(errorText()).toBe("Nothing was sent. Your node couldn't read your membership status; try again later.");
   });
 });
 

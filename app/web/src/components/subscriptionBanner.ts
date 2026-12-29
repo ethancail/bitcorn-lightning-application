@@ -159,7 +159,7 @@ export function bannerFor(
       // Item 12: the dollar amount, with the sats beside it.
       const amount = renewalAmount(status.price_sats, usdRate);
       const context =
-        `Your subscription lapsed on ${lapsedOn}. Hosted services are ` +
+        `Your membership lapsed on ${lapsedOn}. Hosted services are ` +
         `paused; your channel and routing still work.`;
       return {
         render: true,
@@ -223,7 +223,7 @@ export function priceChangeBannerFor(cfg: AutoPayConfig | null): PriceChangeBann
     cfg.last_acknowledged_price != null ? fmtSats(cfg.last_acknowledged_price) : "a different amount";
   return {
     render: true,
-    headline: "Subscription price has changed",
+    headline: "Membership price has changed",
     body: `Your auto-pay will now charge ${fmtSats(cfg.current_price)}. Previously: ${prev}.`,
   };
 }
@@ -258,11 +258,11 @@ export function autoPayAlertContent(
       return context?.reason === "no_acknowledged_price"
         ? {
             headline: "Auto-pay needs you to accept the price",
-            body: "Auto-pay won't pay until you accept the subscription price. Pay from this node once, or accept the price shown.",
+            body: "Auto-pay won't pay until you accept the membership price. Pay from this node once, or accept the price shown.",
           }
         : {
             headline: "Auto-pay is paused: the price went up",
-            body: "Auto-pay won't pay the new subscription price until you accept it.",
+            body: "Auto-pay won't pay the new membership price until you accept it.",
           };
     // treasury-price-trust (spec §8): the S1–S6 draft copy, split at its
     // first sentence (paymentTrust.ts). DRAFT until the screenshot gate.

@@ -601,7 +601,7 @@ export async function executePayFromNode(
     return {
       ok: false,
       code: "payment_in_flight",
-      detail: "a subscription send is already in flight on this node",
+      detail: "a membership send is already in flight on this node",
     };
   }
   try {
@@ -719,7 +719,7 @@ export async function executePayFromNode(
         return {
           ok: false,
           code: "price_unacknowledged",
-          detail: "no subscription price has been acknowledged on this node",
+          detail: "no membership price has been acknowledged on this node",
           price_sats,
           acknowledged_price_sats: null,
         };

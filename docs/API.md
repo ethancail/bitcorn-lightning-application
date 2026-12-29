@@ -387,7 +387,7 @@ end-of-life Tor before its 2026-07-10 update). `data`: `{ version, minimum }`. R
 sync loop's in-memory value, so it is silent before the first read; its heading is set in
 `lightning/lndVersion.ts`.
 
-**`SUBSCRIPTION_PAYMENT_UNCREDITED`** ("Subscription payments not credited yet") —
+**`SUBSCRIPTION_PAYMENT_UNCREDITED`** ("Membership payments not credited yet") —
 a subscription deposit output with ≥6 confirmations that is in neither
 `subscription_payment` nor `subscription_pending_attribution`, whatever the cause:
 `warning` at ≥6, `critical` at ≥144. `data.outputs[]` names each output, its

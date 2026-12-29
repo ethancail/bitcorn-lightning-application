@@ -122,7 +122,7 @@ export default function MemberSubscriptionBanner({
             <div className="member-sub-banner-headline">{waitingCopy.headline}</div>
             <div>{noWrapAmounts(waitingCopy.body, waiting ? [fmtSats(waiting.amount_sats)] : [])}</div>
             <Link className="member-sub-banner-link" to="/settings">
-              View subscription →
+              View membership →
             </Link>
           </div>
         </div>
@@ -135,7 +135,7 @@ export default function MemberSubscriptionBanner({
             <div className="member-sub-banner-headline">{tier.headline}</div>
             {tierBody && <div>{noWrapAmounts(tierBody, bannerAmounts)}</div>}
             <Link className="member-sub-banner-link" to="/settings">
-              View subscription →
+              View membership →
             </Link>
           </div>
           <button
