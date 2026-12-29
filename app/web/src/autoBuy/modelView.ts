@@ -250,6 +250,7 @@ export function runReasonText(code: string | null | undefined): { text: string; 
   // Rows from before 2026-12-28, when such a buy was skipped.
   if (isMembershipUnconfirmed(code)) return { text: "Membership not confirmed", raw: code };
   if (code === "in_old_account") return { text: "In your old account", raw: code };
+  if (code === "not_placed_while_paused") return { text: "Never reached the exchange; not sent again because Auto-Buy was paused", raw: code };
   const single = /^single_buy_cap:[^>]*>(\d+(?:\.\d+)?)$/.exec(code);
   if (single) return { text: `Over the ${fmtUsd(Number(single[1]))} single-buy limit`, raw: code };
   // powerlaw-dca R40: a partial buy's row carries the amount ordered.

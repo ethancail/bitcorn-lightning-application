@@ -337,16 +337,15 @@ async function readBalances(
 async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const gate = caps.canSchedule(db);
   const limits = caps.checkLimits();
-  if (!limits.ok) {
-    // F47: a rejected limit pauses, buying nothing, with the setting's name as
-    // the reason. A held buy may have filled, so it is still looked up each
-    // tick under this pause (resolveHeldBuy places nothing now): the bitcoin
-    // it bought is recorded and swept, not stranded.
-    if (!gate.ok && gate.reason === limits.reason) pauseWithReason(db, limits.reason);
-    if (readConfig(db).paused_reason?.startsWith(caps.INVALID_LIMIT)) await reconcileHeldBuys(db);
+  if (!gate.ok) {
+    // Not enabled, paused, or over the failure threshold; or, F47, a rejected limit,
+    // which pauses with the setting's name as the reason. Nothing is bought. A held buy
+    // may have filled, so it is still looked up each tick (resolveHeldBuy places nothing
+    // now): the bitcoin it bought is recorded and swept, not stranded.
+    if (!limits.ok && gate.reason === limits.reason) pauseWithReason(db, limits.reason);
+    await reconcileHeldBuys(db);
     return;
   }
-  if (!gate.ok) return; // not enabled / paused / over failure threshold
 
   // kraken-unknown-outcome F-B: a buy whose outcome is unknown is looked up
   // FIRST, before every gate below. A gate that skipped here would advance the
@@ -772,6 +771,7 @@ const STATUS_NOT_KNOWN = "buy_not_known";
 type HeldRow = {
   id: number;
   created_at: number;
+  updated_at: number;
   scheduled_for: number;
   multiplier: number | null;
   intended_buy_usd: number;
@@ -838,15 +838,19 @@ function heldCatchUpSlot(db: Database.Database, runId: number): number | null {
  *                    The order may be in the account the old key was for. A new
  *                    key of the SAME account finds the order, which is recorded
  *                    as above
- *   lookup failed  → stays held: a failure counts, no failed_buy row, and the
- *                    next tick asks again (G3), whichever key it is
+ *   not found, and Auto-Buy is off
+ *                  → not placed: closed once the order would be listed if it existed
+ *                    (LISTED_AFTER_SEC), so a member who paused isn't bound by it
+ *   lookup failed  → stays held, no failed_buy row, and the next tick asks again
+ *                    (G3), whichever key it is. It counts as a failure only when the
+ *                    key was refused: an outage of the exchange turns nothing off
  *
  * Only a provider whose policy has reconcileBuys holds buys (both do).
  */
 async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   if (!exchange.activePolicy(db).reconcileBuys) return false;
   const held = db.prepare(
-    `SELECT id, created_at, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
+    `SELECT id, created_at, updated_at, scheduled_for, multiplier, intended_buy_usd, error_code, currency_used
        FROM autobuy_runs WHERE status = ? AND provider = ? ORDER BY id`,
   ).all(STATUS_OUTCOME_UNKNOWN, providerOf(db)) as HeldRow[];
   if (held.length === 0) return false;
@@ -854,7 +858,7 @@ async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   const keySince = exchange.keyConnectedAt(db); // read with the session: the same key
   const session = openExchange(db);
   if (!session) {
-    pauseWithoutKey(db);
+    if (readConfig(db).enabled) pauseWithoutKey(db); // an earlier pause keeps its reason
     return true;
   }
   let unresolved = false;
@@ -872,11 +876,13 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
 
   const found = await exchange.findBuy(session, clientOrderId);
   if (!found.ok) {
+    const on = readConfig(db).enabled === 1; // a pause keeps its reason
     raiseSilentPathAlert(db, found.errorClass, found.httpStatus, found.detail, "order_lookup", row.id);
-    caps.recordFailure(db);
+    if (on && found.errorClass === "auth") caps.recordFailure(db);
     console.warn(`[autobuy-scheduler] held buy ${clientOrderId}: lookup failed, still held: ${found.detail}`);
     return false;
   }
+  clearAlerts(db, "api_ok"); // the key works and the exchange answers
   if (found.orderId && recordedRunId(db, session.provider, found.orderId) !== null) {
     // Another process recorded it: this row must not count it a second time.
     db.prepare(`UPDATE autobuy_runs SET status = 'failed_buy', error_code = 'order_already_recorded', updated_at = ? WHERE id = ?`).run(nowSec(), row.id);
@@ -898,6 +904,16 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
 
   // Not found, and a limit is rejected (F47): nothing may be placed, so it stays held.
   if (!caps.checkLimits().ok) return false;
+
+  // Not found, and Auto-Buy is off (also since this tick began): never placed now. Closed,
+  // or it would hold up a change of exchange, and be placed when Auto-Buy is turned on.
+  if (!caps.canSchedule(db).ok) {
+    if (nowSec() - row.updated_at < LISTED_AFTER_SEC) return false; // it may not be listed yet
+    settleHeld(db, row, catchUp, "failed_buy", "not_placed_while_paused");
+    clearAlerts(db, "unknown_closed");
+    console.log(`[autobuy-scheduler] held buy ${clientOrderId} never reached the exchange; closed, Auto-Buy is off`);
+    return true;
+  }
 
   // Not found: the order never reached the exchange. Entitlement and the caps only.
   const ent = entitlementOf(db, Date.now());
@@ -928,6 +944,7 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
 
   const orderedUsd = orderedUsdOf(row);
   const currency = (row.currency_used ?? "USD") as "USD" | "USDC";
+  db.prepare(`UPDATE autobuy_runs SET updated_at = ? WHERE id = ?`).run(nowSec(), row.id); // sent (again) now
   const placed = await exchange.buy(session, orderedUsd, currency, clientOrderId);
   if (placed.ok) {
     recordHeldAsPlaced(db, row, placed.orderId, catchUp);
@@ -955,7 +972,7 @@ async function resolveHeldBuy(db: Database.Database, session: ExchangeSession, r
   if (placed.delivery === "not_sent") {
     // Its own lookup failed before placing: nothing was sent, so it stays held.
     raiseSilentPathAlert(db, placed.errorClass, placed.httpStatus, placed.detail, "order_lookup", row.id);
-    caps.recordFailure(db);
+    if (placed.errorClass === "auth") caps.recordFailure(db);
     return false;
   }
   // The exchange refused it outright: a failed buy, as on the buy path.

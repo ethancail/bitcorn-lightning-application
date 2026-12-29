@@ -186,6 +186,51 @@ describe("a buy whose answer didn't arrive", () => {
   });
 });
 
+const config = () => db.prepare("SELECT enabled, paused_reason FROM autobuy_config").get();
+const pause = () => db.prepare("UPDATE autobuy_config SET enabled = 0, paused_reason = 'user_paused'").run();
+
+describe("Coinbase is away, or the member pauses, while a buy is held", () => {
+  it("away for an hour: Auto-Buy stays on, and the buy is recorded once Coinbase answers", async () => {
+    next = { taken: true, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    listBroken = true;
+    for (let i = 1; i <= 4; i++) await tickAt(T0 + i * TICK);
+    expect(config()).toEqual({ enabled: 1, paused_reason: null });
+    listBroken = false;
+    await tickAt(T0 + 5 * TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1" }]);
+  });
+
+  it("paused, and Coinbase has the order: not given up while the list may lag, then recorded", async () => {
+    next = { taken: true, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    book[0].listedAt = (T0 + 500) * 1000;
+    pause();
+    await tickAt(T0 + 400);
+    expect(runs()).toMatchObject([{ status: "buy_outcome_unknown" }]);
+    await tickAt(T0 + 400 + TICK);
+    expect(posts()).toBe(1);
+    expect(runs()).toMatchObject([{ status: "awaiting_withdraw_hold", coinbase_order_id: "o-1" }]);
+    expect(config()).toEqual({ enabled: 0, paused_reason: "user_paused" });
+  });
+
+  it("paused, and Coinbase never had the order: closed without placing it, then or when Auto-Buy is turned on again", async () => {
+    next = { taken: false, answer: "lost" };
+    await tickAt(T0);
+    next = { taken: true, answer: "normal" };
+    pause();
+    await tickAt(T0 + TICK);
+    expect(runs()).toMatchObject([{ status: "failed_buy", error_code: "not_placed_while_paused" }]);
+    expect(activeAlerts()).toEqual([]);
+    db.prepare("UPDATE autobuy_config SET enabled = 1, paused_reason = NULL").run();
+    await tickAt(T0 + 2 * TICK);
+    expect(book).toEqual([]);
+  });
+});
+
 describe("after a restart, or beside another process", () => {
   const order = (listedAt = 0): Order => ({ order_id: "o-1", client_order_id: clientOrderIdFor("scheduled", SLOT), usd: 100, listedAt });
 
