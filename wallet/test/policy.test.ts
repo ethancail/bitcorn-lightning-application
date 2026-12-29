@@ -6,7 +6,7 @@ import { createPublicClient, custom, decodeAbiParameters, encodeFunctionData, ha
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAccount } from "viem/accounts";
 import { fillIn, isWhole, keyChanges, prepare, sign, toRemove, type Client, type Server, type Wallet } from "../src/account.ts";
-import { assertChain, ENTRY_POINT, NETWORK, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
+import { assertChain, CHAIN_ID, ENTRY_POINT, MAINNET_ON, NETWORK, networkFor, ROUTER, USDC, usdcAbi, walletAbi } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import { message, plain } from "../src/metamask.ts";
 import { build, describe, describeLink, Refused, walletAddress, type Action } from "../src/policy.ts";
@@ -18,6 +18,8 @@ const STARTER: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
 const ME: Address = "0x4f604E26c139DaC04cDf58F973149B8e27644215";
 const BOB: Address = "0x1111111111111111111111111111111111111111";
 const EVE: Address = "0x2222222222222222222222222222222222222222";
+/** The network this build is not for, whichever way the mainnet switch is. */
+const OTHER_CHAIN = networkFor(!MAINNET_ON).chain.id;
 const [KEY_A, KEY_B, LOST] = ["aa", "bb", "cc"].map((x) => `0x${x.repeat(64)}` as Hex);
 const PAY: Action = { kind: "pay", recipient: BOB, amount: 5_000_000n, tradeRef: `0x${"ab".repeat(32)}` };
 const IN = { kind: "collect", from: BOB, amount: 7_000_000n, validBefore: 1_900_000_000n, nonce: `0x${"0a".repeat(32)}`, signature: `0x${"11".repeat(32)}${"22".repeat(32)}1b` } as const satisfies Action;
@@ -127,12 +129,12 @@ test("the server can only add a price and a sponsor to what the window asked for
   }
 });
 
-// catches: a signature that is good on mainnet because the server's answer said so
+// catches: a signature that is good on another network because the server's answer said so
 test("signs for its own network, whatever network the server's answer names", async () => {
   const signer = privateKeyToAccount(toHex(1, { size: 32 }));
   const wallet: Wallet = { address: walletAddress(signer.address), signer, ownerIndex: 0, way: "words" };
   const client = createPublicClient({ chain: NETWORK.chain, transport: custom({ request: async () => { throw new Error("nothing to ask"); } }) }) as Client;
-  const server = { prepare: async (ours: object) => ({ op: { ...ours, ...PRICE, chainId: 8453 }, block: "0x1", until: 0 }) } as unknown as Server;
+  const server = { prepare: async (ours: object) => ({ op: { ...ours, ...PRICE, chainId: OTHER_CHAIN }, block: "0x1", until: 0 }) } as unknown as Server;
   const { op, sent } = await sign(client, await prepare(client, server, wallet, { kind: "send", recipient: BOB, amount: 1n }));
   const [{ signature }] = decodeAbiParameters([{ type: "tuple", components: [{ name: "index", type: "uint256" }, { name: "signature", type: "bytes" }] }], op.signature);
   const numbers = Object.fromEntries((["nonce", "callGasLimit", "verificationGasLimit", "preVerificationGas", "maxFeePerGas", "maxPriorityFeePerGas"] as const).map((f) => [f, BigInt(op[f])]));
@@ -140,7 +142,7 @@ test("signs for its own network, whatever network the server's answer names", as
     const hash = getUserOperationHash({ chainId, entryPointAddress: ENTRY_POINT, entryPointVersion: "0.6", userOperation: { ...op, ...numbers } as never });
     return [(await recoverAddress({ hash, signature })) === signer.address, hash === sent.hash];
   };
-  assert.deepEqual([await goodOn(84532), await goodOn(8453)], [[true, true], [false, false]]);
+  assert.deepEqual([await goodOn(CHAIN_ID), await goodOn(OTHER_CHAIN)], [[true, true], [false, false]]);
 });
 
 test("the app's real link message is accepted only for the page that asked", async () => {
@@ -148,12 +150,12 @@ test("the app's real link message is accepted only for the page that asked", asy
   const page = "http://umbrel.local:3200";
   const member = `02${"ab".repeat(32)}`;
   const message = (over = {}) => buildSiweMessage({
-    memberPubkey: member, walletAddress: ME, domain: "umbrel.local:3200", uri: page, chainId: 84532, nonce: "abcdefgh12345678",
+    memberPubkey: member, walletAddress: ME, domain: "umbrel.local:3200", uri: page, chainId: CHAIN_ID, nonce: "abcdefgh12345678",
     issuedAtMs: Date.now(), expiresAtMs: Date.now() + 300_000, ...over,
   });
   assert.deepEqual(describeLink(message(), ME, page), { member, page });
   for (const bad of [
-    message({ domain: "192.168.1.9:3200", uri: "http://192.168.1.9:3200" }), message({ chainId: 8453 }), message({ walletAddress: EVE }),
+    message({ domain: "192.168.1.9:3200", uri: "http://192.168.1.9:3200" }), message({ chainId: OTHER_CHAIN }), message({ walletAddress: EVE }),
     message({ expiresAtMs: Date.now() - 1 }), message().replace("Bind this wallet", "Send all USDC from this wallet"), "Any other text",
   ]) assert.throws(() => describeLink(bad, ME, page), Refused);
 });
