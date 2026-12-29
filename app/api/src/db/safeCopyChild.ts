@@ -16,23 +16,45 @@ import os from "os";
 const PAGES_PER_STEP = 512;
 const MIN_PAUSE_MS = 5;
 
-export type CopyResult =
-  | { ok: true }
+export interface Records {
+  members: number;
+  payments: number;
+}
+
+/** What a new copy is measured against. */
+export interface Before {
+  /** Every copy in the folder, the ones set aside as unreadable included. */
+  copies: string[];
+  /** What the last good copy held, from counts.json; null when that isn't known. */
+  counts: Records | null;
+}
+
+/** `unreadable`: those of `Before.copies` that can't be read. */
+export type CopyResult = { unreadable: string[] } & (
+  | { ok: true; records: Records }
   /** `check_failed`: SQLite's own check found damage. `fewer_records`: fewer
-   *  members or payments than the last good copy, and neither is ever deleted. */
-  | { ok: false; reason: "check_failed" | "fewer_records" };
+   *  members or payments than before, and neither is ever deleted.
+   *  `copies_unreadable`: there are copies, and nothing says what they held. */
+  | { ok: false; reason: "check_failed" | "fewer_records" | "copies_unreadable" }
+);
 
 function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function countRecords(db: Database.Database): { members: number; payments: number } {
-  const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+/** Through the tables themselves, not an index: a damaged page of theirs throws. */
+export function countRecords(db: Database.Database): Records {
+  const count = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM ${table} NOT INDEXED`).get() as { n: number }).n;
   return { members: count("subscription"), payments: count("subscription_payment") };
 }
 
-/** Null when the last copy can't be read any more: that must not stop new ones. */
-function recordsIn(file: string): { members: number; payments: number } | null {
+export function isFewer(now: Records, before: Records): boolean {
+  return now.members < before.members || now.payments < before.payments;
+}
+
+/** Null when the copy can't be read any more. */
+function recordsIn(file: string): Records | null {
   let db: Database.Database | null = null;
   try {
     db = new Database(file, { readonly: true, fileMustExist: true });
@@ -48,21 +70,33 @@ function recordsIn(file: string): { members: number; payments: number } | null {
  * One copy, checked. Damage can also stop SQLite before or during its own
  * check; that is the same finding, not a try that failed for another reason.
  */
-export async function copyAndCheck(live: string, to: string, lastGood: string | null): Promise<CopyResult> {
+export async function copyAndCheck(live: string, to: string, before: Before): Promise<CopyResult> {
+  const held = before.copies.map(recordsIn);
+  const unreadable = before.copies.filter((_, i) => held[i] === null);
+  let records: Records | null;
   try {
-    return await copyThenCheck(live, to, lastGood);
+    records = await copyThenCount(live, to);
   } catch (err: any) {
-    if (/^SQLITE_(CORRUPT|NOTADB)/.test(err?.code ?? "")) return { ok: false, reason: "check_failed" };
-    throw err;
+    if (!/^SQLITE_(CORRUPT|NOTADB)/.test(err?.code ?? "")) throw err;
+    records = null;
   }
+  if (records === null) return { ok: false, reason: "check_failed", unreadable };
+
+  // ⚠ Against everything still known, not only the newest copy: one that can't
+  // be read says nothing, and must not let an emptied database pass as good.
+  const known = [...held, before.counts].filter((r) => r !== null);
+  if (known.length === 0 && before.copies.length > 0) return { ok: false, reason: "copies_unreadable", unreadable };
+  if (known.some((r) => isFewer(records, r))) return { ok: false, reason: "fewer_records", unreadable };
+  return { ok: true, records, unreadable };
 }
 
 /**
- * Copies `live` to `to` with SQLite's backup and checks the result. The open
+ * Copies `live` to `to` with SQLite's backup, checks the result and counts what
+ * is in it; null when SQLite's check finds damage. The open
  * read transaction holds one moment of the database for the whole copy, so the
  * API's writes neither enter it nor start it again.
  */
-async function copyThenCheck(live: string, to: string, lastGood: string | null): Promise<CopyResult> {
+async function copyThenCount(live: string, to: string): Promise<Records | null> {
   const source = new Database(live, { readonly: true, fileMustExist: true });
   let fd: number | null = null;
   try {
@@ -94,12 +128,7 @@ async function copyThenCheck(live: string, to: string, lastGood: string | null):
 
   const copy = new Database(to, { readonly: true });
   try {
-    if (copy.pragma("integrity_check", { simple: true }) !== "ok") return { ok: false, reason: "check_failed" };
-    if (lastGood === null) return { ok: true };
-    const now = countRecords(copy);
-    const before = recordsIn(lastGood);
-    const fewer = before !== null && (now.members < before.members || now.payments < before.payments);
-    return fewer ? { ok: false, reason: "fewer_records" } : { ok: true };
+    return copy.pragma("integrity_check", { simple: true }) === "ok" ? countRecords(copy) : null;
   } finally {
     copy.close();
   }
@@ -113,8 +142,8 @@ if (require.main === module) {
   } catch {
     // Only a courtesy to the API.
   }
-  const [live, to, lastGood] = process.argv.slice(2);
-  copyAndCheck(live, to, lastGood || null)
+  const [live, to, before] = process.argv.slice(2);
+  copyAndCheck(live, to, JSON.parse(before) as Before)
     .then((result) => process.stdout.write(JSON.stringify(result)))
     .catch((err: any) => {
       console.error(err?.code ?? "", err?.message ?? String(err));
