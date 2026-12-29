@@ -27,6 +27,14 @@ const REFUSED_WITH_5XX = new Set([
   "status_unavailable", "status_unverified", "status_incomplete", "lnd_unavailable", "fee_estimate_failed", "send_failed",
 ]);
 
+/** Why the confirm step has no fee to show. Nothing has been asked for yet, so any
+ *  failure sent nothing; one without a sentence of its own gets the general one. */
+export function quoteErrorMessage(code?: string): string {
+  return code != null && REFUSED_WITH_5XX.has(code)
+    ? payErrorMessage(code)
+    : "Nothing was sent. Your node couldn't estimate the network fee. Try again in a moment.";
+}
+
 export function payErrorMessage(code?: string, _detail?: string, body?: unknown): string {
   // treasury-price-trust S1–S6 (spec §8; DRAFT copy, paymentTrust.ts). S4's
   // price is in sats here: this map has no rate.
@@ -57,7 +65,9 @@ export function payErrorMessage(code?: string, _detail?: string, body?: unknown)
         : `Nothing was sent. Your node's wallet is short by ${fmtSats(short)} for the payment and the network fee.`;
     }
     case "fee_estimate_failed":
-      return "Nothing was sent. Your node couldn't estimate the network fee. Try again in a moment.";
+      return "Nothing was sent. Your node can't get a network fee it can use right now. Try again later.";
+    case "fee_rate_too_low":
+      return "Nothing was sent. The Bitcoin network now asks for a higher fee than the one shown. Try again to see the new fee.";
     case "lnd_unavailable":
       return "Nothing was sent. Your node's wallet is unavailable right now. Try again in a moment.";
     // Without may_have_been_sent this one comes from reading the wallet.

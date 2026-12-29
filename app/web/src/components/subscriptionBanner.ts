@@ -298,11 +298,15 @@ export function autoPayAlertContent(
         headline: "Auto-pay couldn't renew your membership",
         body: `Nothing was sent. ${TRIES_AGAIN}`,
       };
-    // The fee is asked for before anything is sent, so this one never sends.
+    // Raised once the renewal has waited long for a fee rate (autoPayScheduler.ts).
+    // Auto-pay can go at any minute, and sees another wallet's payment only once it
+    // is confirmed: hence "turn auto-pay off first".
     case "AUTOPAY_FEE_ESTIMATE_FAILED":
       return {
-        headline: "Auto-pay couldn't estimate the network fee",
-        body: `Nothing was sent. ${TRIES_AGAIN}`,
+        headline: "Your renewal is waiting for a network fee",
+        body:
+          "Nothing was sent. Your node can't get a network fee it can use right now, and it pays by itself as soon as it can. " +
+          "To pay from another wallet instead, turn auto-pay off first, so that you don't pay twice.",
       };
     // Sent, not yet counted: the treasury credits at the first confirmation.
     case "AUTOPAY_SUCCEEDED": {
