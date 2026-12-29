@@ -4,7 +4,7 @@ import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
-import { syncLndState } from "./lightning/sync";
+import { syncLndState, syncLndStateFromNow } from "./lightning/sync";
 import { payInvoice } from "./lightning/pay";
 import { getHubChannelForDisplay } from "./lightning/hubChannel";
 import { capacityOf } from "./lightning/capacity";
@@ -53,7 +53,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
+import { isLndAvailable, getLndInfo, getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -324,9 +324,11 @@ export function bootSideEffects(): void {
   sweepChallenges();
   setInterval(sweepChallenges, 60 * 60 * 1000).unref();
 
-  persistNodeInfo().catch(err => {
-    console.warn("[lnd] unable to persist node info:", err.message);
-  });
+  if (isLndAvailable()) {
+    getLndInfo().then((info) => persistNodeInfo(info)).catch(err => {
+      console.warn("[lnd] unable to persist node info:", err.message);
+    });
+  }
 
   (async () => {
     try {
@@ -613,23 +615,27 @@ async function gateRequest(
     return;
   }
 
+  // ONE CHECK FOR A BROKEN BODY, ahead of every route. Each route parses the body
+  // inside the same try as its work, so a body that is not JSON, or is a bare
+  // `null`, came back as the node's own failure: a 500 with JavaScript's error
+  // text. An empty body passes: many routes take none.
+  let parsedBody: unknown = null;
+  if (raw.length > 0) {
+    try {
+      parsedBody = JSON.parse(raw.toString("utf8"));
+    } catch { /* refused below */ }
+    if (parsedBody === null || typeof parsedBody !== "object") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "invalid_json", detail: "This request couldn't be read, so nothing was done." }));
+      return;
+    }
+  }
+
   const replayable = withReplayableBody(req, raw, (err) => answerThrown(req, res, err));
 
   if (verdict === "exempt") return dispatchRequest(replayable, res);
 
   const route = findConfirmedRoute(method, url)!;
-
-  let parsedBody: unknown = null;
-  if (raw.length > 0) {
-    try {
-      parsedBody = JSON.parse(raw.toString("utf8"));
-    } catch {
-      // Leave it null: deriveConfirmation reports not_an_object, which surfaces
-      // as confirmation_required. The route's own parser reports the malformed
-      // body if the caller retries with a valid confirmation.
-      parsedBody = null;
-    }
-  }
 
   const refusedField = findRefusedField(route, parsedBody);
   if (refusedField) {
@@ -686,7 +692,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/lnd/sync") {
     try {
-      const result = await syncLndState();
+      const result = await syncLndStateFromNow();
 
       if (!result.ok) {
         res.writeHead(503, { "Content-Type": "application/json" });
@@ -2780,8 +2786,12 @@ async function dispatchRequest(
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
           const roiPpm = candidate?.roi_ppm ?? 0;
+          // The channel list says so in the body; for the record only, so it is
+          // not part of the confirmation and changes nothing about the close.
+          const why = parsed.started_from !== "channel_list" ? candidate?.reason ?? "manual rotation"
+            : "started from the channel list" + (candidate ? `; also a rotation candidate: ${candidate.reason}` : "");
           const reason =
-            (candidate?.reason ?? "manual rotation") +
+            why +
             (otherSidePays && !isDryRun ? "; operator confirmed the member agreed to the closing fee" : "");
 
           // Daily loss cap check (skip for dry runs)

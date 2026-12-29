@@ -86,11 +86,12 @@ function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
   });
 }
 
+/** The body's text; an empty one reads as `{}`, so the route's own checks answer it. */
 function parseBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
     let body = "";
     req.on("data", (c: Buffer) => { body += c.toString(); });
-    req.on("end", () => resolve(body));
+    req.on("end", () => resolve(body || "{}"));
   });
 }
 

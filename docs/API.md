@@ -31,7 +31,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/health` | Liveness and DB check |
-| POST | `/lnd/sync` | Trigger full LND sync |
+| POST | `/lnd/sync` | Trigger full LND sync. One round runs at a time: if one is running, this waits for it and then runs its own |
 | GET | `/api/node` | Current node info (`node_role`, `membership_status`, etc.). Also `app_version`: this node's BitCorn Lightning release, baked into the API image by CI as `APP_VERSION` (`null` on a local build); and `app_update_version`: the newer release's version when the Worker's `/app-release` reports one above `app_version`, else `null` (see § App release). Settings shows both, in both shells. `dollar_wallet: true` is there only on a member's node that offers the BitCorn wallet: the menu then says "Dollar wallet" instead of "Stablecoin" |
 | GET | `/api/node/balances` | Total / on-chain / lightning balances. `lightning_sats` and `total_sats` count ACTIVE channels only (the treasury dashboard reads them); `lightning_inactive_sats` is the local balance in inactive channels, which the member dashboard adds to its Total (drive-mode P3, `api/nodeBalances.ts`). On any node but the treasury also `member_total_sats`, all of the member's bitcoin with what is on its way, `on_the_way_sats`, and its parts `on_the_way` (`unconfirmed`, `opening`, `closing`, `top_up`, `withdrawal`; § Bitcoin on its way). All three are null when LND can't give them, and the rest still answers |
 | GET | `/api/node/preflight` | Pre-flight check array (e.g. `keysend_enabled`) |
@@ -500,7 +500,7 @@ mechanism, not introduced here.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/treasury/rotation/candidates` | Channels worth closing, each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
-| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed? }`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
+| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed?, started_from? }`. `started_from: "channel_list"` (what the Channels page sends) only sets the words kept in `reason`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
 | GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
 **Rebalance executions**
@@ -730,7 +730,10 @@ cover confirmed, exempt and unclassified routes alike:
 A write that passes both checks and is classified (confirmed or exempt) then has
 its body read once, capped at **1 MiB: over it, 413 `{ "error": "body_too_large" }`**
 and no handler runs. No route takes a larger body; the Daybreak editor's proxy
-caps its own at 32 KiB.
+caps its own at 32 KiB. A body that is not JSON, or is JSON but not an object
+(`null`, a bare number or string), is 400 `{ "error": "invalid_json", "detail":
+"This request couldn't be read, so nothing was done." }`, on every route, and no
+handler runs. An empty body passes on to the route.
 
 Why: CORS stops a page reading a reply, not the request running. A browser sends
 a `text/plain`, form-encoded, multipart or untyped `POST` cross-site *without* a

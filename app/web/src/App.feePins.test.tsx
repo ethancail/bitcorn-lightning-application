@@ -252,7 +252,7 @@ describe("ChannelsPage close dialog: live labels, keys, default and proposed rat
     await click(agreeBox()!);
     expect(closeButton().disabled).toBe(false);
     await click(closeButton());
-    expect(stub.treasuryCloseChannel.mock.calls[0][0]).toMatchObject({ channel_id: "1", member_agreed: true });
+    expect(stub.treasuryCloseChannel.mock.calls[0][0]).toMatchObject({ channel_id: "1", member_agreed: true, started_from: "channel_list" });
   });
 
   it("who opened it isn't known yet: no payer is named and Close stays off", async () => {

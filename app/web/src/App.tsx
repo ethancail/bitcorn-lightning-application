@@ -1494,7 +1494,7 @@ function ChannelsPage() {
     const agreed = closePays?.payer === "them";
     resetCloseDialog();
     try {
-      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate, ...(agreed ? { member_agreed: true as const } : {}) });
+      const res = await api.treasuryCloseChannel({ channel_id: channelId, fee_rate: feeRate, started_from: "channel_list", ...(agreed ? { member_agreed: true as const } : {}) });
       setCloseResult({ channelId, txid: res.closing_txid });
       setTimeout(refreshChannels, 3000);
     } catch (e: any) {
