@@ -8,9 +8,9 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import ChartMessage, { NO_CORN_PRICE } from "./ChartMessage";
-import ChartTooltip from "./ChartTooltip";
+import ChartTooltip, { chartDay } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { api, type CornHistoryEntry } from "../api/client";
 import { computeMA } from "./MovingAveragesChart";
@@ -119,7 +119,7 @@ export function CMATooltip({
 
   return (
     <ChartTooltip
-      date={format(parseISO(point.date), "MMMM d, yyyy")}
+      date={chartDay(point.date)}
       rows={payload
         .filter((entry) => entry.value != null)
         .map((entry) => ({ name: LABELS[entry.dataKey] ?? entry.dataKey, value: `${formatPrice(entry.value!)}/bu`, dot: entry.color }))}

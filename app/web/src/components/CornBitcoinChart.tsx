@@ -8,8 +8,8 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
-import ChartTooltip, { type ChartTooltipRow } from "./ChartTooltip";
+import { parseISO } from "date-fns";
+import ChartTooltip, { chartDay, type ChartTooltipRow } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
 import ChartMessage, { NO_BTC_PRICE, NO_CORN_PRICE } from "./ChartMessage";
@@ -184,7 +184,7 @@ export function CBTooltip({
   if (point.ratio != null) {
     rows.push({ name: "Bushels / BTC", value: Math.round(point.ratio).toLocaleString(), dot: LINE_COLOR, total: true });
   }
-  return <ChartTooltip date={format(parseISO(point.date), "MMMM d, yyyy")} rows={rows} />;
+  return <ChartTooltip date={chartDay(point.date)} rows={rows} />;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────
