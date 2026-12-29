@@ -4361,7 +4361,7 @@ async function dispatchRequest(
   // Member swap endpoints
   if (req.method === "POST" && req.url === "/api/swaps/loop-out/quote") {
     try { await handleMemberLoopOutQuote(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4369,7 +4369,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/api/swaps/loop-out") {
     try { await handleMemberLoopOut(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
