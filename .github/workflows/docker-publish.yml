@@ -650,7 +650,7 @@ jobs:
           $TAG
 
           Created by CI on merge to main.
-          Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-unknown}
           Commit: $GITHUB_SHA
           EOF
 
