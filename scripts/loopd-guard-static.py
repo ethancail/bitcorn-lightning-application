@@ -123,7 +123,7 @@ check("the sha256sum -c statement is not backgrounded", "&" not in stmt)
 # 3. Order: the tarball is downloaded and the digest file written BEFORE the
 #    verify, and extraction happens AFTER it. A `curl | tar` would use the bytes
 #    before checking them.
-i_curl = body.index("curl ")
+i_curl = body.index('-o "$TARBALL"')
 i_expect = body.index(".sha256\"")
 i_tar = body.index("tar -xzf")
 check("download precedes verification", i_curl < idx, f"curl@{i_curl} < verify@{idx}")
@@ -131,8 +131,23 @@ check("expected-digest file is written before verification", i_expect < idx)
 check("extraction happens AFTER verification (no curl|tar)", i_tar > idx,
       f"tar@{i_tar} > verify@{idx}")
 check("curl is never piped into tar", not re.search(r"curl[^;]*\|[^;]*tar", body))
-check("curl uses -f so an HTTP error is a non-zero exit",
-      re.search(r"curl\s+-[a-zA-Z]*f", body) is not None)
+curls = re.findall(r"curl\s+(\S+)", body)
+check("every curl uses -f so an HTTP error is a non-zero exit",
+      len(curls) == 3 and all(re.match(r"-[a-zA-Z]*f", c) for c in curls), f"{curls}")
+
+# 3b. The signature on the release's list of digests: a bare gpgv statement, then
+#     the signer's fingerprint, then our digest on that list, then the tarball.
+gpgvs = [s for s in body.split("; ") if s.strip().startswith("gpgv ")]
+check("exactly one gpgv statement, with no pipe, `||`, `&&` or `&`",
+      len(gpgvs) == 1 and not re.search(r"[|&]", gpgvs[0]), f"{gpgvs}")
+i_sig = body.find("gpgv --status-fd")
+i_fpr = body.find('if ! grep -q "^\\[GNUPG:\\] VALIDSIG ${LOOP_SIGNER_FPR} " gpgv.status; then')
+i_list = body.find('if ! grep -qxF "${SHA256}  ${TARBALL}" "$MANIFEST"; then')
+check("signature, then signer, then digest on the list, then the tarball",
+      -1 < i_sig < i_fpr < i_list < i_curl, f"{i_sig} < {i_fpr} < {i_list} < {i_curl}")
+for what, at in (("signer", i_fpr), ("digest-on-the-list", i_list)):
+    check(f"the {what} check exits non-zero",
+          at > -1 and "exit 1;" in re.split(r"(?<![A-Za-z])fi;", body[at:])[0])
 
 # 4. The arch case must have no surviving default branch.
 m = re.search(r"case \"\$TARGETARCH\" in(.*?)esac", body, re.S)
