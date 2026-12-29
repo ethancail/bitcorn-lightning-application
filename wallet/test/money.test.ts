@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPublicClient, http, type Hex } from "viem";
 import { settle, submit, type Client, type Prepared, type Server } from "../src/account.ts";
-import { NETWORK } from "../src/config.ts";
+import { MAINNET_ON, NETWORK, storeName } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import * as money from "../src/money.ts";
 import {
@@ -68,7 +68,7 @@ const memory = () => {
 /** In a browser that puts a record on the disk before anything leaves, and can read it, unless it is said. */
 const takeUp = (store: Storage, asked: Parameters<typeof money.takeUp>[1], onDisk = true) => money.takeUp(store, asked, onDisk);
 const askedBefore = (store: Storage, asked: Parameters<typeof money.askedBefore>[1], read = true) => money.askedBefore(store, asked, read);
-const KEPT = "bitcorn-wallet-sent";
+const KEPT = storeName("bitcorn-wallet-sent");
 const pay = (tradeRef: string, over: Partial<MoneyAction> = {}) => ({ kind: "pay", recipient: BOB, amount: 5n, tradeRef, ...over }) as MoneyAction;
 const asks = (tradeRef: string, over = {}) => ({ id: "r1", address: BOB, recipient: BOB, amount: "5", tradeRef: tradeRef as Hex, ...over }) as const;
 const EVE = "0x2222222222222222222222222222222222222222";
@@ -193,6 +193,19 @@ test("a name is held against what left this browser under it, however it is writ
   // The member checked it and paid the new one: from then on the old one is the odd one out.
   await leaves("0x03", { recipient: EVE }, "Dave's Elevator");
   assert.deepEqual(recall(store, BOB, "Dave's Elevator"), { is: "moved", before: EVE });
+});
+
+// catches: "same address as last time" said of the first real payment to somebody, because of one with test money; or such a payment looked up, or answered for, on the wrong network
+test("what left on the other network says nothing here", async () => {
+  const store = memory();
+  await takeUp(store, asks("0xab"));
+  await writeDown(store, pay("0xab"), SENT, "r1", "Dave");
+  const other = memory();
+  // As this browser kept it when the switch stood the other way.
+  for (const name of ["bitcorn-wallet-sent", "bitcorn-wallet-turns"]) other.setItem(MAINNET_ON ? name : `${name}-main`, store.getItem(storeName(name))!);
+  assert.deepEqual([recall(store, EVE, "Dave").is, money.unsettled(store).length], ["moved", 1]);
+  assert.deepEqual([recall(other, EVE, "Dave").is, money.unsettled(other).length, findSent(other, asks("0xab"))], ["new", 0, undefined]);
+  assert.equal(await askedBefore(other, asks("0xab")), null);
 });
 
 // catches: money that came in taken for a payment to that address, so that a saved name or an address looks known when nothing was ever paid there; and the same request bringing it in twice
@@ -395,7 +408,7 @@ test("the screen knows that a request in between is missing, and not only the fi
 // catches: "this payment hasn't gone" said, and the money sent a second time, by a browser that died and forgot what it had just sent (review F, 1)
 test("a browser that died has back what it sent; where that may be lost, the wallet says that it doesn't know", async () => {
   const [one, two] = [1, 2].map((nth) => asks("0xab", { id: `r${nth}`, nth }));
-  const TURNS = "bitcorn-wallet-turns";
+  const TURNS = storeName("bitcorn-wallet-turns");
   /** Taken up, sent, and the browser dies: the note of the request is on the disk, and what localStorage was told after that isn't. */
   const died = async (onDisk: boolean) => {
     const before = memory();

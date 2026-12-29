@@ -2,7 +2,7 @@
 // the network.
 import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Address, type Hex } from "viem";
 import type { Client, Prepared } from "./account.ts";
-import { ROUTER, routerAbi, USDC, usdcAbi } from "./config.ts";
+import { ROUTER, routerAbi, storeName, USDC, usdcAbi } from "./config.ts";
 import type { Answer } from "./conversation.ts";
 import { asFailure, Failure, unanswered, wasTurnedAway } from "./failure.ts";
 import { sameName } from "./names.ts";
@@ -123,7 +123,7 @@ export function parseAmount(typed: string): bigint {
 // ── What already left from here ────────────────────────────────────────────
 // Written down right before it goes, so it can be found again after a reload, a closed tab or a node page that is gone.
 // Every tab of this browser shares the list, so it is only ever changed by one of them at a time. The record itself is on the disk too before it goes (disk.ts).
-const SENT_KEY = "bitcorn-wallet-sent";
+const SENT_KEY = storeName("bitcorn-wallet-sent");
 /** How many settled ones are remembered, so that one asked for again is answered and not paid again. */
 const REMEMBER = 2000;
 /** It ran out, or the network turned it down: it left, moved nothing, and can't any more. */
@@ -163,7 +163,7 @@ function match(all: SentRecord[], { id, address, recipient, amount, tradeRef }: 
 // Safari can load this page again with a request that was already answered. So a "no" takes the payment or send back from every request that had
 // taken it up, and, where the page counts its requests (`nth`), from every one made before those. Asked for anew after that, by a new request, it
 // is a new try, and a "no" from one that was already over doesn't touch it.
-const TURNS_KEY = "bitcorn-wallet-turns";
+const TURNS_KEY = storeName("bitcorn-wallet-turns"); // with the list above, always: one of them without the other would say that a payment that went hasn't
 /** Of one payment or send. `times`: how often it was taken back. `newest`: the highest `nth` that took it up. `upTo`: every request up to that one is over, seen here or not. */
 interface Back { what: string; times: number; newest: number; upTo: number }
 /**

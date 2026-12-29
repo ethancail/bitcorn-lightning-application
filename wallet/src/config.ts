@@ -9,6 +9,12 @@ import { base, baseSepolia } from "viem/chains";
  */
 export const MAINNET_ON = false;
 
+/**
+ * What this browser keeps, for each network apart. A wallet made on the test network isn't there on the main one, and a payment of test money vouches for no address there.
+ * What was kept for the other network is neither read nor thrown away.
+ */
+export const storeName = (name: string): string => (MAINNET_ON ? `${name}-main` : name);
+
 export interface Network {
   chain: typeof base | typeof baseSepolia;
   usdc: Address;

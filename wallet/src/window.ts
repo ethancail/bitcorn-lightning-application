@@ -6,7 +6,7 @@ import {
   assertWhole, checked, countKeys, createPasskey, isWhole, keyChanges, keyFromWords, openWithPasskey, openWithWords, prepare, prove, readKeys, readOwners, settle, sign, signLink, submit,
   toRemove, type Client, type Passkey, type Prepared, type Wallet,
 } from "./account.ts";
-import { assertChain, MAINNET_ON, NETWORK } from "./config.ts";
+import { assertChain, MAINNET_ON, NETWORK, storeName } from "./config.ts";
 import { createChannel, fromTab, type Alike, type Answer, type Request, type Went } from "./conversation.ts";
 import { keep, openDisk, unkeep, type Disk } from "./disk.ts";
 import { asFailure, Failure, unanswered, type FailureCode, type WordsFound } from "./failure.ts";
@@ -144,8 +144,7 @@ async function lookBack(asker: Asker, then: () => Promise<void> | void, asked?: 
 }
 
 // ── The wallet this browser remembers: its address and public key, no secret ─
-/** One for each network: a wallet made on the test network isn't there on the main one. It mustn't stand in the way there, and isn't forgotten either. */
-const STORE = MAINNET_ON ? "bitcorn-wallet-main" : "bitcorn-wallet";
+const STORE = storeName("bitcorn-wallet");
 function remember(w: Wallet): void {
   if (w.signer.type !== "webAuthn") return;
   localStorage.setItem(STORE, JSON.stringify({ address: w.address, id: w.signer.id, publicKey: w.signer.publicKey, ownerIndex: w.ownerIndex, way: w.way }));
