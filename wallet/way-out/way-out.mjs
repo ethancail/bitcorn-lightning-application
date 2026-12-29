@@ -71,7 +71,8 @@ try {
   // The network's fee is paid in ETH, by the words' own address. Asked for twice over, and gone on with the half of it: so what was asked for is still enough when it arrives and the price has moved.
   const readFee = async () => {
     const [estimated, { maxFeePerGas, maxPriorityFeePerGas }, eth] = [
-      await client.estimateContractGas(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
+      // By itself viem first has the network fill in the price, and then a node can turn it down because the ETH isn't there: before anybody was told that it's needed.
+      await client.estimateContractGas({ ...call, prepare: false }).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
       await client.estimateFeesPerGas(), await client.getBalance({ address: key.address }),
     ];
     const gas = estimated + estimated / 5n;
@@ -89,7 +90,9 @@ try {
   const signer = createWalletClient({ account: key, chain, transport: http(RPC) });
   const fee = await readFee(); // the price now, and not when the question was asked
   const { request } = await client.simulateContract(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent."));
-  const hash = await signer.writeContract({ ...request, ...fee }).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
+  // With the network and the number given too, viem has nothing left to ask, and sends it as it is.
+  const nonce = await client.getTransactionCount({ address: key.address, blockTag: "pending" });
+  const hash = await signer.writeContract({ ...request, ...fee, nonce, chainId: id }).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
   say(`Sent: ${hash}\nWaiting for the network…`);
   const receipt = await client.waitForTransactionReceipt({ hash }).catch(() => stop(`The network hasn't confirmed it yet, so it may still go through. Look for the line above on basescan.org before you start this again.`));
   if (receipt.status !== "success") stop("The network turned it down. No USDC left your wallet.");
