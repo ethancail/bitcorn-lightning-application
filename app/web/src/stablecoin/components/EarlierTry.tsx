@@ -235,6 +235,32 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
   );
 }
 
+/** "on Dec 28 at 3:12 PM", or "by" then, when only the node's reading of it is known. */
+const onOrBy = (p: Elsewhere): string => {
+  const at = lastAt(p);
+  return at === null ? "" : ` ${p.at === null ? "by" : "on"} ${dayOf(at)} at ${new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+};
+/** This very wallet has paid the same bill in the last days (`paidBefore`). A warning and no question: the button stays as it is. In the words of the wallet's own window. */
+export function PaidBefore({ payments: [last, ...more] }: { /** The surest first, never none. */ payments: readonly Elsewhere[] }) {
+  const paid = `${last.told ? "Your node was told that you sent" : last.moved ? "You already moved" : "You already paid"} ${dollars(last.units)} to this address${onOrBy(last)}${last.moved ? "" : last.note ? ` (note “${last.note}”)` : " (no note)"}`;
+  return (
+    <div className="alert-in amber" role="status" data-paid-before={last.key}>
+      <i aria-hidden>⚠</i>
+      <div>
+        <strong>{paid}{last.told ? ". It isn't confirmed yet." : ", and it went."}</strong>{" "}
+        {more.length > 0 && <>{more.length === 1 ? "There is 1 more like it:" : `There are ${more.length} more like it:`}
+          <ul className="hint">
+            {more.slice(0, SHOWN).map((p) => <li key={p.key}>{inShort(p, "bitcorn")}</li>)}
+            {more.length > SHOWN && <li>and {more.length - SHOWN} more</li>}
+          </ul>
+        </>}
+        {more.length > 0 ? "If one of them is this bill" : "If this is the same bill"}, don't pay it again.
+        {last.txHash && <> <a className="txt" href={basescanTxUrl(DEFAULT_CHAIN.id, last.txHash)} target="_blank" rel="noopener noreferrer">See it on BaseScan&nbsp;↗</a></>}
+      </div>
+    </div>
+  );
+}
+
 /** This page never read what the member's other wallets paid, so nobody knows whether this bill is among it (twoWallets.ts). */
 export function OthersNotRead({ others, on = "metamask", justRefused, onTryAgain, onSaidNotPaid }: { others: OthersRead; on?: On; justRefused: boolean; onTryAgain: () => void; onSaidNotPaid: () => void }) {
   const [asking, setAsking] = useState(false);

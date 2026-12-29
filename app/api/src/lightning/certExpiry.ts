@@ -146,6 +146,14 @@ export function certExpiryLevel(
 }
 
 /**
+ * The two restarts that fix an expired certificate, written to follow
+ * "Restart " or "restart ". api/lndFaultAlerts.ts says them too, from here;
+ * certExpiryMessage's expired sentence below words the first one its own way.
+ */
+export const CERT_RESTART_STEPS =
+  "the Lightning app so LND issues a new certificate, then restart BitCorn.";
+
+/**
  * Pure. One operator-readable line for a non-ok level.
  *
  * ⚠ COPY CONSTRAINT: says nothing like "ask your node operator" / "contact your
@@ -195,9 +203,8 @@ export function certExpiryMessage(inspection: CertInspection): string | null {
     `Your Lightning app's security certificate expires on ${on} ` +
     `(${inspection.daysRemaining} day${inspection.daysRemaining === 1 ? "" : "s"} away). ` +
     `Once it lapses, your channel figures will stop updating and payments sent ` +
-    `from BitCorn won't go through. The fix at that point: restart the Lightning ` +
-    `app so LND issues a new certificate, then restart BitCorn. The second ` +
-    `restart is what gets Loop working again — it doesn't pick up the new ` +
-    `certificate on its own.`
+    `from BitCorn won't go through. The fix at that point: restart ${CERT_RESTART_STEPS} ` +
+    `The second restart is what gets Loop working again — it doesn't pick up the ` +
+    `new certificate on its own.`
   );
 }

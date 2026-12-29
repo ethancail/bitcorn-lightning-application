@@ -38,6 +38,8 @@ export interface Here {
   forgotten?: true;
   /** The wallet has said, to one of this browser's pages, that it went in this transaction. */
   txHash?: string;
+  /** The node has listed it as one that went. When it calls the same one doubtful after that, its list is whole by then and doesn't have it (`OPEN` in the API's bitcornWallet.ts). */
+  believed?: true;
 }
 
 export function askedHere(store: () => Storage) {
@@ -109,6 +111,8 @@ export function askedHere(store: () => Storage) {
 
     forgot: (ref: string) => change(ref, () => ({ forgotten: true })),
     went: (ref: string, txHash: string) => change(ref, () => ({ txHash })),
+    /** Written once: this browser's other tabs look at everything again whenever this changes. */
+    believed: (ref: string) => { if (of(ref)?.believed === undefined) change(ref, () => ({ believed: true })); },
   };
 }
 export type AskedHere = ReturnType<typeof askedHere>;

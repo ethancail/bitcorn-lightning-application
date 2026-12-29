@@ -4,9 +4,10 @@
 // no logic here that a test cannot reach without a DOM. Classes match the
 // existing dialog idiom (PayFromNodeModal.tsx).
 //
-// This REPLACES window.confirm() for actions that move funds. The three
-// remaining confirm() sites (StrategyTab, CoinbaseCard, DayForm) guard config
-// changes and a row delete, not outflows, and are left alone.
+// This REPLACES window.confirm() for actions that move funds, with one
+// exception: StrategyTab's Execute Now still asks with a bare confirm().
+// CoinbaseCard's confirm()s guard config changes, not outflows, and are left
+// alone.
 //
 // What it adds over window.confirm():
 //   · states what is about to happen, in the operator's terms

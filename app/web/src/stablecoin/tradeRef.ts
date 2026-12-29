@@ -39,8 +39,11 @@ export const LEAVES_WITHIN_S = 75 * 60;
 export type Search = "looking" | "can't" | "over";
 
 export interface Reads {
-  /** How far the node's list is whole, and for which router (docs/API.md, "How far the settlement history has been read"). */
-  completeTo(): Promise<SyncCursorResponse["complete_to"]>;
+  /**
+   * How far the node's list is whole, and for which router (docs/API.md, "How far the settlement history has been read"). "reading": nothing is promised yet, and the node is
+   * reading the network all the same. So it is for the first half hour after its start, until it has read a first part twice.
+   */
+  completeTo(): Promise<SyncCursorResponse["complete_to"] | "reading">;
   /** When the network made that block, in Unix ms. Asked of the network itself, and only when the node doesn't say (`made_at`), or says what can't be. */
   timeOf(block: number): Promise<number>;
   /** The payments asked for that the node's list of settled ones doesn't have. */
@@ -57,10 +60,12 @@ export async function lookInList(read: Reads, chainId: number, askedFor: (p: Ask
   const to = (await read.completeTo().catch(() => null)) ?? null;
   // No block is made in the future: a time further ahead than a clock may be wrong is another network's, or this browser's clock is too slow to go by.
   const possible = (at: number | null | undefined) => (at != null && at <= Date.now() + MARGIN_S * 1000 ? at : null);
-  const at = to !== null && to.chain_id === chainId ? possible(to.made_at) ?? possible(await read.timeOf(to.block_number).catch(() => null)) : null;
+  const at = to !== null && to !== "reading" && to.chain_id === chainId ? possible(to.made_at) ?? possible(await read.timeOf(to.block_number).catch(() => null)) : null;
   const inDoubt = (await read.notListed()).filter((p) => p.state === "maybe");
   return new Map(inDoubt.map((p) => {
     const { last, router } = askedFor(p);
+    // Not for ever: by the time a list that is whole would have it, one that promises nothing is no use to anybody.
+    if (to === "reading") return [p.trade_ref, Date.now() > last + (LEAVES_WITHIN_S + MARGIN_S) * 1000 ? "can't" : "looking"];
     if (to === null || at === null || router?.toLowerCase() !== to.settlement_router_address.toLowerCase()) return [p.trade_ref, "can't"];
     return [p.trade_ref, at > last + (LEAVES_WITHIN_S + MARGIN_S) * 1000 ? "over" : "looking"];
   }));
