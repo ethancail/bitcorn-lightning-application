@@ -7,7 +7,7 @@ Hub-and-spoke Lightning Service Provider (LSP) app for the Umbrel app store. The
 ## Quick start
 
 - **API:** `docker compose up -d --build` (see `docker-compose.yml`).
-- **Config:** Set env vars (e.g. `TREASURY_PUBKEY`, `BITCOIN_NETWORK`, rate limits). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#configuration).
+- **Config:** Set env vars (e.g. `TREASURY_PUBKEY`, `BITCOIN_NETWORK`). The payment limits are fixed in the code. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#configuration).
 
 ## Documentation
 

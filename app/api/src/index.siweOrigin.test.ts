@@ -195,13 +195,14 @@ describe("registration verifies against the same derivation", () => {
   });
 
   it.each([
-    ["another port on the same host", "http://192.168.1.5:5174"],
-    ["another private host, same port", "http://192.168.1.6:3200"],
-  ])("6. registering from %s → 400 domain_mismatch, nothing bound", async (_label, otherOrigin) => {
+    ["another port on the same host", "http://192.168.1.5:5174", 400, "domain_mismatch"],
+    ["the same page over https", "https://192.168.1.5:3200", 400, "uri_mismatch"],
+    ["another device's page (refused at the door)", "http://192.168.1.6:3200", 403, "cross_site_refused"],
+  ])("6. registering from %s is refused, nothing bound", async (_label, otherOrigin, status, error) => {
     const { message, signature } = await issueAndSign(LAN_API_HOST, LAN_PAGE);
     const r = await register(LAN_API_HOST, otherOrigin, message, signature);
-    expect(r.status).toBe(400);
-    expect(r.body?.error).toBe("domain_mismatch");
+    expect(r.status).toBe(status);
+    expect(r.body?.error).toBe(error);
     expect(bindingRows()).toBe(0);
   });
 

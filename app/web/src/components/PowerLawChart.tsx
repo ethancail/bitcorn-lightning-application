@@ -8,8 +8,8 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
-import ChartTooltip from "./ChartTooltip";
+import { parseISO } from "date-fns";
+import ChartTooltip, { chartDay } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
 import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
@@ -126,7 +126,7 @@ export function PowerLawTooltip({
 
   return (
     <ChartTooltip
-      date={format(parseISO(point.date), "MMMM d, yyyy")}
+      date={chartDay(point.date)}
       rows={payload
         .filter((entry) => entry.value != null)
         .map((entry) => ({

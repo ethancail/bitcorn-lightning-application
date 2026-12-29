@@ -82,7 +82,7 @@ beforeEach(() => {
 
 function call(method: string, url: string, body?: unknown): Promise<{ status: number; body: any }> {
   const req: any = new PassThrough();
-  Object.assign(req, { method, url, headers: { "content-type": "application/json", origin: "http://192.168.1.5:3200" }, socket: { remoteAddress: "127.0.0.1" } });
+  Object.assign(req, { method, url, headers: { "content-type": "application/json", host: "192.168.1.5:3101", origin: "http://192.168.1.5:3200" }, socket: { remoteAddress: "127.0.0.1" } });
   req.end(body === undefined ? "" : JSON.stringify(body));
   return new Promise((resolve, reject) => {
     let status = 0;

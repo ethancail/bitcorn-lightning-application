@@ -180,6 +180,8 @@ Do not reuse 3001 or 3009. Do not expose 3109 via Umbrel app-proxy. Port 3109 is
 - `RATE_LIMIT_MAX_SINGLE_PAYMENT` — default `50000000` sats
 - `COINBASE_APP_ID` + `COINBASE_WORKER_URL` — required for Fund Node button (503 if either unset)
 
+The payment limits are fixed in the code: the four `RATE_LIMIT_*` values and the two daily limits, `MEMBER_MAX_DAILY_WITHDRAWAL_SAT` and `MEMBER_MAX_DAILY_REFILL_SAT`. They have variable names, but the shipped `docker-compose.yml` passes none of them to the API, so a `.env` on a node changes nothing. Deliberate: a typing mistake on a node can't loosen a limit. Only a release changes them.
+
 ## Files to Share When Getting External AI Assistance
 
 Docs describe *what* exists; source code shows *how* it works. When using Claude chat or another AI for brainstorming, paste the relevant source files:

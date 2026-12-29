@@ -8,7 +8,8 @@ import {
   type NodeBalances,
 } from "../api/client";
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
-import type { ExchangeRate, MemberCosts, SwapLimits } from "../api/client";
+import type { MemberCosts, SwapLimits } from "../api/client";
+import { useNodeRate } from "../components/useNodeRate";
 import BuyBitcoin from "../onramp/BuyBitcoin";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import MemberSubscriptionBanner from "../components/MemberSubscriptionBanner";
@@ -25,6 +26,7 @@ import { SET_ROLE_PATH } from "../components/firstRun/useChannelRole";
 import StaleMarker from "../components/StaleMarker";
 import { channelStalenessNotice } from "../components/channelStaleness";
 import { capacityTone, capacityWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
+import { nodeLine } from "../components/nodeLine";
 import { certExpiryNotice } from "../components/certExpiryNotice";
 import { withdrawCtaGate } from "../components/withdrawCtaGate";
 import { memberNamePromptFor, type BitcornNameRead } from "../components/memberNamePrompt";
@@ -77,12 +79,12 @@ export default function MemberDashboard() {
   const [statsError, setStatsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [advisor, setAdvisor] = useState<MemberLiquidityStatusResponse | null>(null);
-  const [usdRate, setUsdRate] = useState<number | null>(null);
   // The effective Loop Out minimum, read from the server (drive-mode P1 item 6).
   const [swapLimits, setSwapLimits] = useState<SwapLimits | null>(null);
-  // The rate's state, for its note (drive-mode P1 item 3). undefined while it
-  // loads; null when the read failed (member-first-run-ui slice 2).
-  const [rateInfo, setRateInfo] = useState<ExchangeRate | null | undefined>(undefined);
+  // The page's one price, with its state for the note (drive-mode P1 item 3).
+  // reload is the no-price alert's "Check again".
+  const { rate: rateInfo, reload: loadRate } = useNodeRate();
+  const usdRate = rateInfo?.usd ?? null;
   // Fees paid over the last 30 days (drive-mode P2 item 14).
   const [costs, setCosts] = useState<MemberCosts | null>(null);
   // The node's pending channels: null until the first check answers. A failed
@@ -151,16 +153,11 @@ export default function MemberDashboard() {
       .catch(() => setNameRead({ state: "failed" }));
   }, []);
 
-  // Exchange rate for USD display. Also the no-price alert's "Check again".
-  const loadRate = useCallback(() => {
-    api.getExchangeRate().then((r) => { setRateInfo(r); setUsdRate(r.usd); }).catch(() => setRateInfo(null));
-  }, []);
   useEffect(() => {
-    loadRate();
     api.getSwapLimits().then(setSwapLimits).catch(() => {});
     // A failed read shows no costs panel; nothing else depends on it.
     api.getMemberCosts().then(setCosts).catch(() => {});
-  }, [loadRate]);
+  }, []);
 
   // Balance polling.
   // U24 H8: poll results feed the freshness tracker — on repeated failures
@@ -477,7 +474,7 @@ export default function MemberDashboard() {
           and before any other section (Ethan, round 1: "our customers and
           kevin want to know the price of bitcoin so I think they should be
           underneath the balance of the node"). ── */}
-      <BitcoinPriceGraph />
+      <BitcoinPriceGraph rate={rateInfo} />
 
       {/* ── ALERTS: drive-mode P2's alerts that involve no automatic transfer,
           one sentence and one action each (C6; the record :52). Directly
@@ -831,6 +828,9 @@ export default function MemberDashboard() {
               )}
             </div>
             <BuyBitcoin buttonClassName="btn btn-primary btn-block" label="Fund Node →" />
+            {nodeLine(stats?.node_health, Date.now()) && (
+              <div className="kv-meta">{nodeLine(stats?.node_health, Date.now())}</div>
+            )}
           </div>
         </div>
 

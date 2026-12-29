@@ -71,7 +71,7 @@ import { channelDataFreshness } from "./api/memberStatsFreshness";
 import { getMemberCosts } from "./api/member-costs";
 import { readLocalCertExpiry } from "./lightning/readCertExpiry";
 import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
-import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
+import { getLndVersion, nodeUpdateNoticeText, parseLndVersion } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { knownPeerNames } from "./utils/peer-name";
@@ -424,8 +424,24 @@ function arrivedByPublicName(req: http.IncomingMessage): boolean {
   return net.isIP(hostname.replace(/^\[(.*)\]$/, "$1")) === 0 && !isPrivateName(hostname);
 }
 
+// True when the page that sent this request was opened at the address the API was
+// called at: `http://umbrel.local:3200` calls `umbrel.local:3101`, by number the
+// same (app/web/src/config/api.ts). So a page of another device on the same
+// network is refused. The port is not compared: the web app has its own, and
+// others in development. So a page of another app on this same machine still
+// passes. The address must be private too, or a page opened by a public one would
+// match itself.
+function isOwnPage(req: http.IncomingMessage, origin: string): boolean {
+  if (req.headers.host === undefined || !isPrivateOrigin(origin)) return false;
+  try {
+    return new URL(origin).hostname === new URL(`http://${req.headers.host}`).hostname;
+  } catch {
+    return false;
+  }
+}
+
 // The refusal for a mutation that a cross-site page could have sent, or null to
-// let it through. A present Origin must pass isPrivateOrigin — the same rule the
+// let it through. A present Origin must pass isOwnPage — the same rule the
 // preflight uses — and the Content-Type's media type must be application/json,
 // compared without parameters (`; charset=…`) and without case. A missing
 // Content-Type is refused: it is exactly what a bodiless cross-site POST sends.
@@ -433,7 +449,7 @@ function refuseCrossSiteMutation(
   req: http.IncomingMessage
 ): { status: 403 | 415; error: string } | null {
   const origin = req.headers.origin;
-  if (origin !== undefined && !isPrivateOrigin(origin)) {
+  if (origin !== undefined && !isOwnPage(req, origin)) {
     return { status: 403, error: "cross_site_refused" };
   }
   const mediaType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
@@ -464,22 +480,23 @@ function applyCorsAndPreflight(
   req: http.IncomingMessage,
   res: http.ServerResponse
 ): boolean {
-  // CORS — allow private/local network origins (Umbrel, Tailscale, LAN, localhost).
+  // CORS — allow this node's own page, at whichever private address it was opened.
   // This is a BROWSER boundary, not a network one: the API is not only reachable
   // privately (a treasury on the `tunnel` compose profile serves it at a public
   // hostname), and port 3101 has no caller authentication — so this check is
-  // what keeps a page on someone else's site from reading responses or passing
-  // the preflight that x-bitcorn-confirm forces on capital routes.
+  // what keeps any other page, a public site's or another device's, from reading
+  // responses or passing the preflight that x-bitcorn-confirm forces on capital
+  // routes.
   const origin = req.headers.origin;
   // The answer depends on Origin, so caches must key on it.
   res.setHeader("Vary", "Origin");
   if (!origin) {
     // No Origin header = same-origin or non-browser client — always allow
     res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (isPrivateOrigin(origin)) {
+  } else if (isOwnPage(req, origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   }
-  // Public origins get no Access-Control-Allow-Origin → browser blocks them
+  // Every other origin gets no Access-Control-Allow-Origin → browser blocks them
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
   // CONFIRMATION_HEADER must be listed or the browser blocks the very request
   // the gate exists to check — the preflight would fail before it is sent.
@@ -574,9 +591,9 @@ async function gateRequest(
   // body valid. So every mutation, confirmed, exempt or unclassified, must carry
   // a JSON Content-Type (which a browser cannot send cross-site without a
   // preflight that applyCorsAndPreflight answers by origin), and a browser
-  // Origin that is present must be private. No Origin is a non-browser caller —
-  // the member-to-treasury token call and the treasury's own self-mint — and
-  // passes. Runs before any body is read.
+  // Origin that is present must be this node's own page. No Origin is a
+  // non-browser caller — the member-to-treasury token call and the treasury's own
+  // self-mint — and passes. Runs before any body is read.
   const refusal = refuseCrossSiteMutation(req);
   if (refusal) {
     res.writeHead(refusal.status, { "Content-Type": "application/json" });
@@ -3527,6 +3544,15 @@ async function dispatchRequest(
         // minimum, else null. From the sync loop's in-memory read, so it needs
         // no LND this request (lightning/lndVersion.ts).
         node_update_notice: nodeUpdateNoticeText(getLndVersion()),
+        // The dashboard's one line about this node: what the sync loop last read
+        // from LND, and how long ago. Null before the first read.
+        node_health: node
+          ? {
+              lnd_version: parseLndVersion(getLndVersion())?.join(".") ?? null,
+              synced_to_chain: Boolean(node.synced_to_chain),
+              read: channelDataFreshness(node.updated_at, Date.now()),
+            }
+          : null,
         // app-update-notice B2: the dashboard's "newer BitCorn Lightning" body
         // when the Worker reports a newer release than this node runs, else
         // null. In memory, read every 12 h (appRelease.ts).

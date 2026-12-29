@@ -699,6 +699,12 @@ export type MemberStats = {
    * dashboard shows it or not; it never writes its own text.
    */
   node_update_notice: string | null;
+  /** What the node last read from Lightning, for the dashboard's one line about it (nodeLine.ts). Null before the first read. */
+  node_health: null | {
+    lnd_version: string | null;
+    synced_to_chain: boolean;
+    read: { updated_at_ms: number | null; age_seconds: number | null; staleness: "fresh" | "stale" | "very_stale" | "never_synced" };
+  };
   /**
    * app-update-notice B2: the body of the member's "A newer BitCorn Lightning
    * is available" notice, written by the API, when a newer release is out.
