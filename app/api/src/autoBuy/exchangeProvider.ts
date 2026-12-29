@@ -66,6 +66,7 @@ export interface OrderReport {
   rawStatus: string;
   /** NaN when the exchange's figure does not parse; the scheduler decides what that means. */
   filledBtc: number;
+  /** What the buy cost, the exchange's fee included. */
   filledUsd: number;
   /** Unix seconds, or null when the exchange gave no parseable fill time. */
   filledAt: number | null;

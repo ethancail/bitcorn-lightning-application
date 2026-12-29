@@ -27,7 +27,8 @@ export interface PolledOrder {
   order_id: string;
   status: "OPEN" | "FILLED" | "CANCELLED" | "EXPIRED" | "FAILED" | "PENDING";
   filled_size: string;      // BTC amount
-  filled_value: string;     // USD value
+  filled_value: string;     // USD value, without the fee
+  total_fees?: string;
   filled_at?: string;
 }
 

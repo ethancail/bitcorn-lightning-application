@@ -175,6 +175,10 @@ export async function getOrder(s: ExchangeSession, orderId: string): Promise<Exc
   const res = await pollOrder(asCoinbase(s).creds, orderId);
   if (!res.ok) return fail(res.status, res.error);
   const o = res.order;
+  // What left the account, as on Kraken: "total_value_after_fees" is "filled_value + total_fees
+  // for buy orders" (…/rest-api/orders/get-order, read 2026-12-28). A fee that can't be read
+  // is left out; it never makes a filled buy unreadable.
+  const fee = Number(o.total_fees);
   const parsedMs = o.filled_at ? Date.parse(o.filled_at) : NaN;
   return {
     ok: true,
@@ -182,7 +186,7 @@ export async function getOrder(s: ExchangeSession, orderId: string): Promise<Exc
       state: orderStateOf(o.status, Number(o.filled_size)),
       rawStatus: o.status,
       filledBtc: Number(o.filled_size),
-      filledUsd: Number(o.filled_value),
+      filledUsd: Number(o.filled_value) + (fee > 0 ? fee : 0),
       filledAt: Number.isFinite(parsedMs) ? Math.floor(parsedMs / 1000) : null,
     },
   };
