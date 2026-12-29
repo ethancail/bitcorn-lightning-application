@@ -325,6 +325,7 @@ export type LoopOutQuote = {
   swap_fee_sat: number;
   prepay_amt_sat: number;
   miner_fee: number;
+  /** Swap fee and miner fee. Not the prepay: it is part of the amount swapped. */
   total_cost_sats: number;
   conf_target: number;
   /** The node the swap payment goes to, hex pubkey. loopd documents it for
@@ -347,14 +348,13 @@ export async function getLoopOutQuote(
   }>("LoopOutQuote", { amt: amountSats, conf_target: target });
 
   const swapFee = Number(res.swap_fee_sat);
-  const prepay = Number(res.prepay_amt_sat);
   const minerFee = Number(res.htlc_sweep_fee_sat);
 
   return {
     swap_fee_sat: swapFee,
-    prepay_amt_sat: prepay,
+    prepay_amt_sat: Number(res.prepay_amt_sat),
     miner_fee: minerFee,
-    total_cost_sats: swapFee + prepay + minerFee,
+    total_cost_sats: swapFee + minerFee,
     conf_target: target,
     swap_payment_dest: Buffer.from(res.swap_payment_dest ?? []).toString("hex"),
   };

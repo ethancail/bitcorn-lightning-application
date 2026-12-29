@@ -17,6 +17,9 @@ const loopd = vi.hoisted(() => ({ htlcFee: "-1" }));
 vi.mock("@grpc/proto-loader", () => ({ loadSync: () => ({}) }));
 vi.mock("@grpc/grpc-js", () => {
   class FakeSwapClient {
+    LoopOutQuote(_req: unknown, _opts: unknown, cb: (e: unknown, r?: unknown) => void) {
+      cb(null, { swap_fee_sat: "835", prepay_amt_sat: "30000", htlc_sweep_fee_sat: "1200" });
+    }
     GetLoopInQuote(_req: unknown, _opts: unknown, cb: (e: unknown, r?: unknown) => void) {
       cb(null, { swap_fee_sat: "250", htlc_publish_fee_sat: loopd.htlcFee, cltv_delta: 1000, conf_target: 6 });
     }
@@ -37,7 +40,7 @@ vi.mock("fs", () => {
   return { default: { existsSync, readFileSync }, existsSync, readFileSync };
 });
 
-import { getLoopInQuote } from "./loop";
+import { getLoopInQuote, getLoopOutQuote } from "./loop";
 
 describe("D1.12 — a failed HTLC-fee estimate is null, never 0", () => {
   it("loopd's −1 → htlc_publish_fee_sat null and total_cost_sats null", async () => {
@@ -53,4 +56,10 @@ describe("D1.12 — a failed HTLC-fee estimate is null, never 0", () => {
     expect(q.htlc_publish_fee_sat).toBe(1500);
     expect(q.total_cost_sats).toBe(1750);
   });
+});
+
+// The prepay is an advance on the amount swapped, so adding it to the fees
+// overstates the cost by about 30,000 sats (docs/LOOP_SETUP.md, "Prepay model").
+it("a Loop Out quote's total is the swap fee and the miner fee, without the prepay", async () => {
+  expect(await getLoopOutQuote(250_000)).toMatchObject({ prepay_amt_sat: 30_000, total_cost_sats: 2_035 });
 });

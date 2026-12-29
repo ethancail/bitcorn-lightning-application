@@ -373,6 +373,8 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   //  5. Otherwise return a transport_error and let the next try retry.
   let baseUrl: string | null = null;
   let discoveryAnswered = false;
+  // The treasury's key as the Worker names it now, for the check of the token below.
+  let namedKey: object | null = null;
   const onTreasury =
     !!ENV.treasuryPubkey && localPubkey === ENV.treasuryPubkey.toLowerCase();
   if (ENV.treasuryApiUrl) {
@@ -386,6 +388,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
       lastTreasuryInfoFetchAt = Date.now();
       if (treasuryInfo.subscription_public_key) {
         persistTreasuryPublicKey(JSON.stringify(treasuryInfo.subscription_public_key));
+        namedKey = treasuryInfo.subscription_public_key;
       }
       if (treasuryInfo.api_url) {
         baseUrl = treasuryInfo.api_url;
@@ -441,12 +444,30 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   if (body === null) {
     return { ok: false, reason: "transport_error", error: "the treasury's answer was cut off" };
   }
+  // Kept only if it is the treasury's word for this node; what is kept is what the
+  // token itself says. The treasury asks itself, so it has nothing to check.
+  // Refused, the token held so far stays, and the next try is minutes away.
   const payload = body as {
     jwt: string;
     scope: "full" | "payment";
     issued_at_sec: number;
     expires_at_sec: number;
   };
+  if (!onTreasury) {
+    try {
+      const { checkIssuedToken } = await import("./jwtVerify");
+      const claims = await checkIssuedToken(payload.jwt, localPubkey, namedKey);
+      payload.scope = claims.scope;
+      payload.issued_at_sec = claims.iat;
+      payload.expires_at_sec = claims.exp;
+    } catch (err: any) {
+      return {
+        ok: false,
+        reason: "transport_error",
+        error: `the token in the treasury's answer was not kept: ${err?.message ?? String(err)}`,
+      };
+    }
+  }
 
   const fetchedAt = Date.now();
   const upsert = db.prepare(

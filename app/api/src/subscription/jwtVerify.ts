@@ -30,7 +30,7 @@
 // the failure is real (treasury rotated and Worker secret is stale, or
 // the token was forged).
 
-import { jwtVerify, importJWK } from "jose";
+import { decodeJwt, jwtVerify, importJWK } from "jose";
 import type { JWK, KeyLike } from "jose";
 import { db } from "../db";
 import { ENV } from "../config/env";
@@ -200,6 +200,11 @@ async function verifyWithKey(
     );
   }
 
+  return claimsOf(payload);
+}
+
+/** The claims of a token, or a JwtVerificationError when one is not as it must be. */
+function claimsOf(payload: Record<string, unknown>): VerifiedJwt {
   const sub = String(payload.sub ?? "").toLowerCase();
   if (!/^[0-9a-f]{66}$/.test(sub)) {
     throw new JwtVerificationError("JWT sub is not a 66-char hex pubkey", "bad_subject");
@@ -215,6 +220,43 @@ async function verifyWithKey(
   const exp = Number(payload.exp ?? 0);
 
   return { sub, scope, iat, exp };
+}
+
+/**
+ * Checks a token the treasury just gave this node, before it is kept: signed with
+ * the treasury's key, not run out, and for this node.
+ *
+ * ⚠ `namedKey` is the key the Worker named in this same refresh, never the one
+ * stored earlier. The treasury may have a new key since, so an old one proves
+ * nothing against a token, and refusing on it would lock the member out. With no
+ * key named (the Worker is away, or the operator set the treasury's address on
+ * this node) everything but the signature is checked. A key that can't be read
+ * counts as none named.
+ */
+export async function checkIssuedToken(
+  jwt: string,
+  nodePubkey: string,
+  namedKey: object | null,
+): Promise<VerifiedJwt> {
+  const key = namedKey && (await importJWK(namedKey as JWK, "EdDSA").catch(() => null));
+  const claims = key ? await verifyWithKey(jwt, key as KeyLike) : unsignedClaims(jwt);
+  if (claims.sub !== nodePubkey.toLowerCase()) {
+    throw new JwtVerificationError("JWT is for another node", "bad_subject");
+  }
+  return claims;
+}
+
+function unsignedClaims(jwt: string): VerifiedJwt {
+  let payload: Record<string, unknown>;
+  try {
+    payload = decodeJwt(jwt) as Record<string, unknown>;
+  } catch (err: any) {
+    throw new JwtVerificationError(`JWT unreadable: ${err?.message ?? String(err)}`, "malformed");
+  }
+  if (payload.iss !== EXPECTED_ISSUER) throw new JwtVerificationError("JWT issuer is not the treasury", "bad_issuer");
+  const claims = claimsOf(payload);
+  if (claims.exp * 1000 <= Date.now()) throw new JwtVerificationError("JWT expired", "expired");
+  return claims;
 }
 
 /**

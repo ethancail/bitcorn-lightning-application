@@ -98,6 +98,8 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `102_autobuy_runs_account_key.sql` | `autobuy_runs.account_key_since`: the `connected_at` of the newer key whose account was found to hold this buy. NULL when never asked |
 | `103_autobuy_failed_withdrawal_notices.sql` | Data only: every `failed` sweep that no open or dismissed `AUTOBUY_SWEEP_FAILED` notice names gets one of its own, and open ones get their sweep's date and exchange |
 | `105_base_settlement_block_time.sql` | Stablecoin rail: `base_settlement_event.block_made_at`, when the network made the payment's block, Unix ms, from the Worker's `/base/events`. NULL: not known, as for every row stored before it; the second reading (095) fills it in for a row it reads again. `settled_at` and `discovered_at` both stay when this node read the payment. An older version on this database ignores it |
+| `099_rebalance_cost_chain_txid.sql` | `treasury_rebalance_costs.chain_txid`: the opening or closing transaction of a `channel_open` or `channel_close` row (`tokens` is the channel's capacity) while its fee is an estimate, NULL once the real fee is in (`utils/loss-cap.ts`, `settleChannelFees`). Older rows are untouched, and an older version counts the new ones like any other cost |
+| `110_subscription_deposits_seen.sql` | `subscription_deposits_seen`: on the treasury, one row, the block up to which every membership payment is counted or set aside. The scan reads LND's transactions from there for payments its wallet has already spent (`subscription/spentDeposits.ts`). Empty until the first scan with this version, which only sets the mark. An older version ignores it |
 | `084_autobuy_config_provider.sql` | Kraken auto-buy P2: `autobuy_config.provider` — `'coinbase'` or `'kraken'`, NOT NULL DEFAULT `'coinbase'` (existing rows read `'coinbase'`) |
 | `085_autobuy_runs_provider.sql` | Kraken auto-buy P2: `autobuy_runs.provider`, same shape. The API reports each run's `hold_ends_at` from it (`autoBuy/hold.ts`) |
 | `086_autobuy_sweeps_provider.sql` | Kraken auto-buy P2: `autobuy_sweeps.provider`, same shape |
@@ -140,7 +142,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 - `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
-- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled)
+- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled; chain_txid while the network fee of a channel open or close is an estimate)
 - `treasury_rebalance_executions` — per-run audit (type, tokens, channels, max_fee, status, payment_hash, fee_paid_sats, error)
 
 **Contacts**
@@ -179,6 +181,7 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 **Subscription (member, on-chain)**
 - `subscription_policy` — single-row policy: price (sats), period (days), tier grace windows, underpay tolerance
 - `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So a member who left still counts in the revenue view's `member_count`, which is every row, and stays in the admin roster; for members paying now, read `active_paid_member_count` (`src/subscription/revenueHandler.ts`)
+- `subscription_deposits_seen` — one row: the block up to which the scan has dealt with every membership payment
 - `subscription_payment` — append-only ledger; `kind ∈ {onchain, admin_override}`; UNIQUE (txid, vout) where txid is non-null
 - `subscription_price_change` — every price that has been in force, oldest first (096). Written by triggers only. A confirmed payment is measured against the price in force when its block was made, then today's, then any price in force in the 48 hours before the block, if that one stood for an hour or more (`src/subscription/paymentMath.ts`, `pricesForPayment`). Of these, in that order, the first the payment meets in full decides its days; only when it meets none in full, the first it meets at the underpay tolerance (95%). If the newest row isn't today's price, the record isn't trusted and only today's price counts
 - `subscription_pending_attribution` — confirmed payments below every price that counts for them. Each stands in the alert `SUBSCRIPTION_PAYMENT_SET_ASIDE` until the operator counts it or leaves it (`resolution`); the row is never deleted. The scan never looks at one again

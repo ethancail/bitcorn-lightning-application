@@ -190,6 +190,8 @@ declare module "ln-service" {
     output_addresses: string[];
     /** What the wallet gained or, when is_outgoing, lost. */
     tokens: number;
+    /** The raw transaction, hex. */
+    transaction?: string;
     /** What it spends; is_local: an output of this wallet. */
     inputs: Array<{ is_local: boolean; transaction_id: string; transaction_vout: number }>;
   }

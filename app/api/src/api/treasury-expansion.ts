@@ -59,3 +59,8 @@ export function getExpansionExecution(id: number): ExpansionExecution | null {
   
   return row;
 }
+
+/** Is this funding transaction one of the opens already recorded here? */
+export function isRecordedFunding(txid: string): boolean {
+  return db.prepare("SELECT 1 FROM treasury_expansion_executions WHERE funding_txid = ?").get(txid) !== undefined;
+}

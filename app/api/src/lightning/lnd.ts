@@ -364,7 +364,8 @@ export async function getLndPaymentsSince(createdAfter: string, createdBefore?: 
  *
  * ⚠ THE DEADLINE BOUNDS ONE PAGE, NOT THE OPERATION. syncForwardingHistory()
  * calls this in a do/while until the pagination token runs out, so the sync
- * tick's exposure here is pages × deadline, with no bound on the page count.
+ * tick's exposure here is pages × deadline, with no bound on the page count. Only
+ * the first round reads the whole history; later ones read what is new.
  * Bounding the WALK is a per-tick budget, deliberately deferred — see
  * callDeadline.ts's composition note and lightning/syncTiming.ts.
  */
@@ -595,8 +596,9 @@ export async function getLndChainTransactions() {
 /**
  * On-chain transactions confirmed ABOVE `afterHeight` (plus unconfirmed ones),
  * a height window over the wallet history. Used by the subscription detector
- * only as a txid → (confirming block hash, height) lookup — never for amounts
- * or attribution, which stay with getUtxos (subscription/detector.ts header).
+ * as a txid → (confirming block hash, height) lookup, and for the raw
+ * transactions a payment already spent is read from (subscription/detector.ts
+ * header). `tokens` is net per transaction: never a payment's amount.
  *
  * A separate wrapper so GET /api/node/onchain-status keeps its whole-history
  * getLndChainTransactions() unchanged.

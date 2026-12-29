@@ -60,9 +60,8 @@ export class LoopOutError extends Error {
   }
 }
 
-/** What a Loop Out costs: the swap fee and the miner fee. Not the quote's
- *  total_cost_sats, which adds the prepay: that is an advance on the amount
- *  swapped, not a fee (docs/LOOP_SETUP.md, "Prepay model"). */
+/** What a Loop Out costs: the swap fee and the miner fee. Not the prepay: that
+ *  is an advance on the amount swapped (docs/LOOP_SETUP.md, "Prepay model"). */
 export function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
   return quote.swap_fee_sat + quote.miner_fee;
 }

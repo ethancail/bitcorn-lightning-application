@@ -10,6 +10,7 @@ import type { NodeRole } from "../types/node";
 import { createTickTimer, formatTickTiming } from "./syncTiming";
 import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
+import { settleChannelFees } from "../utils/loss-cap";
 
 export function deriveNodeRole(
   pubkey: string,
@@ -64,7 +65,8 @@ async function runRound(): Promise<SyncResult> {
   // ⚠ WHAT THIS DOES AND DOES NOT BOUND. Every LND call below carries a per-call
   // deadline, which makes this tick FINITE. It does NOT bound it within its 15s
   // period: the four reads every tick makes are 12s at worst, and
-  // syncForwardingHistory walks an unbounded number of pages at 3s each. A tick
+  // syncForwardingHistory walks an unbounded number of pages at 3s each (one or
+  // two once the history is stored). A tick
   // that outlasts the period is not overlapped; the first timer after it ends
   // starts the next. The per-tick budget is deferred, and these numbers are what
   // make it derivable rather than argued.
@@ -127,6 +129,10 @@ async function runRound(): Promise<SyncResult> {
     // Settle pending sends against LND's own record: a broken payment stream,
     // or an API restart mid-payment (lightning-tx A3, A4).
     await timer.time("reconcilePendingSends", () => reconcilePendingSends());
+    // The real network fee of a channel the treasury opened or closed. A failed
+    // read settles nothing; the next round asks again.
+    await timer.time("settleChannelFees", () => settleChannelFees()).catch((err) =>
+      console.warn("[sync] could not settle a channel's network fee:", err?.message ?? err));
 
     // Clean up stale expansion executions stuck in requested/submitted for >1 hour.
     // These block capital guardrails by inflating pending sats.

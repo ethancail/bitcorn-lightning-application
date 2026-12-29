@@ -37,7 +37,7 @@ vi.mock("./loop", () => ({
   getLoopOutQuote: vi.fn(async () => ({
     swap_fee_sat: 2_000,
     miner_fee: 1_000,
-    total_cost_sats: 33_000, // as loop.ts sums it: the prepay included
+    total_cost_sats: 3_000,
     prepay_amt_sat: 30_000,
     swap_payment_dest: "03" + "fb".repeat(32),
   })),

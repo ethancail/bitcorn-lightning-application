@@ -38,13 +38,14 @@ export const NOT_READY_BODY = {
 let scanned = false;
 let scannedWhileSynced = false;
 
-/** Detector only: a scan finished, tiers included. `lndSynced` was read before its coins were. */
+/** Detector only: a scan finished, tiers included. `lndSynced`, read before its
+ *  coins were, is also false when the look for spent payments failed. */
 export function recordScanFinished(lndSynced: boolean): void {
   scanned = true;
   if (lndSynced) scannedWhileSynced = true;
 }
 
-/** False until this process has scanned with LND synced; the detector asks LND only until then. */
+/** False until this process has scanned with LND synced; nothing sets it back. */
 export function hasLookedForPayments(): boolean {
   return scannedWhileSynced;
 }

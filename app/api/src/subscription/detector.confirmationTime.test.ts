@@ -25,6 +25,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import type BetterSqlite3 from "better-sqlite3";
+import { bech32 } from "bech32";
 import { makeBlock, type FakeBlock } from "./__fixtures__/fakeChain";
 
 // ─── the fake chain the LND doubles read ─────────────────────────────────────
@@ -33,7 +34,7 @@ const chain = vi.hoisted(() => ({
   tip: 1_000,
   utxos: [] as any[],
   /** txid → its confirming block. */
-  txs: new Map<string, { height: number; hash: string }>(),
+  txs: new Map<string, { height: number; hash: string; raw?: string }>(),
   /** block hash → raw header hex. */
   headers: new Map<string, string>(),
   /** Block hashes whose header AND getBlock calls throw: "the source fails". */
@@ -47,6 +48,8 @@ const chain = vi.hoisted(() => ({
   lookupGate: null as null | Promise<void>,
   /** Windowed chain-transactions lookups made, and for which txids. */
   lookupCalls: 0,
+  /** The transactions read fails: LND is away or slow. */
+  transactionsFail: false,
 }));
 
 vi.mock("../lightning/lnd", async (importActual) => {
@@ -58,6 +61,7 @@ vi.mock("../lightning/lnd", async (importActual) => {
     getLndChainTransactionsAfter: vi.fn(async (afterHeight: number) => {
       chain.lookupCalls++;
       if (chain.lookupGate) await chain.lookupGate;
+      if (chain.transactionsFail) throw new Error("ETIMEDOUT (test double)");
       chain.onLookup?.();
       const transactions = [...chain.txs.entries()]
         .filter(([, b]) => afterHeight < 1 || b.height > afterHeight)
@@ -71,6 +75,7 @@ vi.mock("../lightning/lnd", async (importActual) => {
           created_at: new Date(0).toISOString(),
           output_addresses: [],
           tokens: 0,
+          transaction: b.raw,
         }));
       return { transactions };
     }),
@@ -180,7 +185,7 @@ let warnSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   db.exec(
-    "DELETE FROM subscription_payment; DELETE FROM subscription_pending_attribution; DELETE FROM subscription;",
+    "DELETE FROM subscription_payment; DELETE FROM subscription_pending_attribution; DELETE FROM subscription; DELETE FROM subscription_deposits_seen;",
   );
   db.prepare(
     "UPDATE subscription_policy SET period_days = ?, first_run_acknowledged_at = COALESCE(first_run_acknowledged_at, ?) WHERE id = 1",
@@ -195,6 +200,7 @@ beforeEach(() => {
   chain.countRows = null;
   chain.lookupGate = null;
   chain.lookupCalls = 0;
+  chain.transactionsFail = false;
   db.exec("DROP TRIGGER IF EXISTS temp.force_write_error");
   warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -749,5 +755,73 @@ describe("what is stored (O4 (c) with (c1))", () => {
       .get(TXA) as { received_at: number; confirmed_at: number };
     expect(row.confirmed_at).toBe(T0);
     expect(row.received_at).toBe(detected);
+  });
+});
+
+// Catches: a member's payment that LND's wallet spent, on a channel or a send,
+// before the scan saw it: paid, and never counted.
+describe("a payment the wallet has spent already", () => {
+  /** As confirm(), with the raw transaction LND keeps: 700 sats elsewhere, then `sats` to ADDR. */
+  const confirmPaying = (txid: string, height: number, timeMs: number, sats = PRICE) => {
+    const block = confirm(txid, height, timeMs);
+    const output = (value: number, script: string) => {
+      const b = Buffer.alloc(8);
+      b.writeBigUInt64LE(BigInt(value));
+      return b.toString("hex") + "16" + script;
+    };
+    const toAddr = "0014" + Buffer.from(bech32.fromWords(bech32.decode(ADDR).words.slice(1))).toString("hex");
+    chain.txs.get(txid)!.raw =
+      "02000000" + "01" + "07".repeat(32) + "00000000" + "00" + "ffffffff" +
+      "02" + output(700, "0014" + "01".repeat(20)) + output(sats, toAddr) + "00000000";
+    return block;
+  };
+  const scanAt = async (tip: number) => { chain.tip = tip; return scanSubscriptionDeposits(); };
+
+  it("is counted once, from its block's time and in block order with an unspent one", async () => {
+    setPeriodDays(5);
+    seedMember(MEMBER, ADDR, T0);
+    vi.setSystemTime(T0 + 13 * MS_PER_DAY);
+    await scanAt(1_000);
+    confirmPaying(TXA, 1_001, T0 + 10 * MS_PER_DAY);
+    confirmPaying(TXB, 1_003, T0 + 12 * MS_PER_DAY);
+    chain.tip = 1_003;
+    setUtxos([{ txid: TXB, vout: 1, address: ADDR }]); // TXA's is spent
+    await scanSubscriptionDeposits();
+    expect([ledgerRows(TXA, 1), ledgerRows(TXB, 1), ledgerRows(TXA, 0)]).toEqual([1, 1, 0]);
+    expect(paidThroughOf(MEMBER)).toBe(T0 + 20 * MS_PER_DAY); // as (iv): A first
+
+    setUtxos([]);
+    await scanAt(1_004);
+    await scanAt(1_005);
+    expect([ledgerRows(TXA, 1), ledgerRows(TXB, 1)]).toEqual([1, 1]);
+    expect(paidThroughOf(MEMBER)).toBe(T0 + 20 * MS_PER_DAY);
+  });
+
+  it("is not forgotten when it can't be counted at once, and below the price it is set aside", async () => {
+    seedMember(MEMBER, ADDR, T0 - MS_PER_DAY);
+    vi.setSystemTime(T0 + MS_PER_HOUR);
+    await scanAt(2_000);
+    const block = confirmPaying(TXA, 2_001, T0 + 3_000);
+    confirmPaying(TXB, 2_001, T0 + 3_000, 1_000);
+    chain.transactionsFail = true;
+    expect((await scanAt(2_001)).errors).toHaveLength(1);
+    chain.transactionsFail = false;
+    chain.broken.add(block.hash);
+    await scanAt(2_020); // found, but its block's time can't be read
+    expect(ledgerRows(TXA, 1)).toBe(0);
+    expect(await uncreditedAlerts()).toHaveLength(1);
+    chain.broken.clear();
+    await scanSubscriptionDeposits();
+    expect(ledgerRows(TXA, 1)).toBe(1);
+    expect(db.prepare("SELECT txid, amount_sats FROM subscription_pending_attribution").all()).toEqual([{ txid: TXB, amount_sats: 1_000 }]);
+  });
+
+  it("from before the first scan with this version is not looked for", async () => {
+    seedMember(MEMBER, ADDR, T0 - MS_PER_DAY);
+    confirmPaying(TXA, 3_000, T0);
+    vi.setSystemTime(T0 + MS_PER_HOUR);
+    await scanAt(3_050);
+    await scanAt(3_051);
+    expect(ledgerRows(TXA, 1)).toBe(0);
   });
 });

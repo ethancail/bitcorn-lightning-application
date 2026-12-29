@@ -216,9 +216,9 @@ export default function Dashboard() {
                   </div>
                   <div className="kv">
                     <div>
-                      <div className="kv-label">Rebalance costs</div>
+                      <div className="kv-label">Swap and channel costs</div>
                       <div className="kv-meta">
-                        24h · paid to rebalance ops · all-time {formatSigned(-Math.abs(mAll?.rebalance_costs_sats ?? 0)).text}
+                        24h · swap fees, and opening and closing channels · all-time {formatSigned(-Math.abs(mAll?.rebalance_costs_sats ?? 0)).text}
                       </div>
                     </div>
                     {/* E: a cost is a negative number, and 0 is none — both in --text (D3). */}
