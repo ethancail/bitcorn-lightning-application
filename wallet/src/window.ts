@@ -400,6 +400,7 @@ function recover(asker: Asker, goBack: () => void, wanted: Address | undefined, 
       show(T.typeTitle, asker.page !== null && p(T.typeNode(location.host)), row,
         button("words-open", T.next, async () => {
           const opened = right(await openWithWords(client, field.value, wanted));
+          noteWords(opened.address, "right"); // all 12 typed, and they opened it: no better check of the paper than that
           field.value = "";
           await replacePasskey(asker, opened, then);
         }), back);
