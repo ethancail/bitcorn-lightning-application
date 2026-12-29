@@ -3,7 +3,7 @@
 //
 // Authority: bitcorn-research/specs/2026-11-18-kraken-autobuy-slice-1-spec.md
 // §3 P0 (Suite A), decision D3. This suite PINS CURRENT BEHAVIOUR. A case that
-// reads like a defect (A16, A18b, A20b) is pinned as it is and listed in the
+// reads like a defect (A16, A20b) is pinned as it is and listed in the
 // P0 report as a finding; it is not fixed here.
 //
 // Mock boundary: global fetch only (vi.stubGlobal). The module under test is
@@ -317,22 +317,16 @@ describe("A · status handling", () => {
     expect(await listAccounts(creds)).toMatchObject({ ok: false, status: 200 });
   });
 
-  // REFUTED reading (P0 Phase 1 plan): "pollOrder returns order: undefined on an
-  // empty 200". Observed on the base: it throws too — res.data is undefined, so
-  // res.data.order (:182) is a TypeError like the others. Pinned as observed.
-  it("A18c [+][N, refuted] empty 200 on pollOrder ALSO throws a TypeError (res.data.order, :182)", async () => {
-    respond(200, "");
-    await expect(pollOrder(creds, "o-1")).rejects.toThrow(TypeError);
+  it.each(["", "{}", "null"])("A18c a 2xx without the order, or without the withdrawal, is a failed look: thrown, it ended the tick before the withdrawals (%s)", async (body) => {
+    respond(200, body);
+    expect(await pollOrder(creds, "o-1")).toMatchObject({ ok: false, status: 200 });
+    respond(200, body);
+    expect(await pollWithdraw(creds, "acct", "tx-1")).toMatchObject({ ok: false, status: 200 });
   });
 
   it("A18d an empty 200 on placeWithdraw is unclear, never thrown: a throw left the sweep to be sent again", async () => {
     respond(200, "");
     expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001)).toMatchObject({ ok: false, unclear: true });
-  });
-
-  it("A18e [+][N] empty 200 on pollWithdraw throws a TypeError", async () => {
-    respond(200, "");
-    await expect(pollWithdraw(creds, "acct", "tx-1")).rejects.toThrow(TypeError);
   });
 
   it("A19 non-JSON 2xx -> {ok:false, status, error: 'non_json_response: ' + first 200 chars}", async () => {

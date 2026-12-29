@@ -97,7 +97,7 @@ Click **Save Strategy**.
 | "No bitcoin account found at Coinbase" | The key sees no bitcoin account other than a vault | Check in Coinbase that the key is for the portfolio that holds your bitcoin |
 | "Bitcoin left in your old account" or "Check your old account …" | You connected a key of another Coinbase account while buys or a withdrawal of the old one were under way | Look in the old account, and send the bitcoin to your node's address yourself |
 | "Auto-Buy stopped: your node has a new Lightning wallet" | The withdrawal address belonged to the node's old wallet | Do Step 3 again with the new address, remove the old one at the exchange, and turn Auto-Buy back on |
-| `paused_reason: no_credentials` | DB row missing or `master.key` rotated | Re-paste the CDP JSON |
+| `paused_reason: no_credentials` or `credentials_corrupted` | DB row missing; or the stored key can't be decrypted (`master.key` rotated) | Re-paste the CDP JSON |
 | Scheduler auto-paused after repeated fails (the master control names the threshold, 3 by default) | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` tripped | Diagnose underlying error, re-enable |
 | `paused_reason=invalid_limit:<NAME>` | That limit was set to zero, a negative or something that is not a plain number. It is never read as "no limit", so nothing is bought; bitcoin already bought is still sent to your node. Can't happen on a stock node, which sets none of them | Correct or remove the value, restart the app, click **Enable** |
 

@@ -5,9 +5,8 @@
 //
 // Authority: bitcorn-research/specs/2026-11-18-kraken-autobuy-slice-1-spec.md
 // §3 P0 (Suite B), decisions D3, S5, S6. This suite PINS CURRENT BEHAVIOUR.
-// Cases marked [N] are readings that the run confirmed; a case that reads like
-// a defect (B13, B15, B26) is pinned as it is and listed in the P0 report as a
-// finding; it is not fixed here.
+// Cases marked [N] are readings that the run confirmed. B15 and B26 pinned
+// defects until they were fixed on 2026-12-28; B13 is meant.
 //
 // ─── MOCK BOUNDARY ─────────────────────────────────────────────────────────
 // ./coinbaseClient (its five functions), ../price/btcUsdCache, ./credentials
@@ -382,7 +381,7 @@ describe("B · sweep gates", () => {
     expect(run(id).status).toBe("sweep_assigned");
   });
 
-  it("B15 [+][N] corrupted credentials: loadCredentials writes credentials_corrupted (:98), then :1004 overwrites it -> final reason no_credentials", async () => {
+  it("B15 a stored key that can't be decrypted -> paused credentials_corrupted, not no_credentials: the member is told to connect it again", async () => {
     seed();
     stubs.decrypt.mockImplementation(() => {
       throw new Error("credentials_corrupted");
@@ -390,7 +389,7 @@ describe("B · sweep gates", () => {
     assigned(0.001);
     await sched.runTick(db);
     expect(stubs.listAccounts).not.toHaveBeenCalled();
-    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "no_credentials" });
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "credentials_corrupted" });
   });
 
   for (const status of [401, 403]) {
@@ -544,12 +543,12 @@ describe("B · a failed withdrawal", () => {
     expect(alerts()[0].context.error_code).toBe("two_factor_required");
   });
 
-  it("B26 [+][N] a 400 with the counter at 2 (threshold 3): recordFailure (:1058) overwrites :1056 -> final reason consecutive_failures", async () => {
+  it("B26 a 400 as the third failure in a row -> the pause still names the address, not the count", async () => {
     seed({ consecutive_failures: 2 });
     assigned(0.001);
     stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: "not whitelisted" });
     await sched.runTick(db);
-    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "consecutive_failures", consecutive_failures: 3 });
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "address_not_whitelisted", consecutive_failures: 3 });
   });
 });
 

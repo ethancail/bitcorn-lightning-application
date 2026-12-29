@@ -189,7 +189,8 @@ export function capWarning(baseUnitUsd: number, frequency: string, multiplier: n
 }
 /**
  * On a failed_* transition, increment the counter and auto-pause if threshold
- * hit. Returns the new count. While a limit is rejected the pause keeps that
+ * hit. Returns the new count. A pause that already names what to fix (the address,
+ * the key) keeps its reason. While a limit is rejected the pause keeps that
  * reason: it is what the operator must fix, and the scheduler goes on looking
  * up a held buy under it.
  */
@@ -201,8 +202,9 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
     `UPDATE autobuy_config
      SET consecutive_failures = consecutive_failures + 1,
          paused_reason = CASE
-           WHEN consecutive_failures + 1 >= ? THEN ?
-           ELSE paused_reason
+           WHEN consecutive_failures + 1 < ? THEN paused_reason
+           WHEN paused_reason IN ('address_not_whitelisted', 'credentials_invalid') THEN paused_reason
+           ELSE ?
          END,
          enabled = CASE
            WHEN consecutive_failures + 1 >= ? THEN 0
@@ -216,7 +218,7 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
   if (!row) return { consecutive_failures: 0, paused: false };
   return {
     consecutive_failures: row.consecutive_failures,
-    paused: row.paused_reason === reason,
+    paused: row.consecutive_failures >= threshold,
   };
 }
 

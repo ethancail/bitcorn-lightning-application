@@ -125,6 +125,11 @@ function pauseWithReason(db: Database.Database, reason: string): void {
   db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = ? WHERE id = 1`).run(reason);
 }
 
+/** openExchange gave no session: there is no key, or it couldn't be decrypted, which it has already said. */
+function pauseWithoutKey(db: Database.Database): void {
+  if (readConfig(db).paused_reason !== "credentials_corrupted") pauseWithReason(db, "no_credentials");
+}
+
 // Route a placement/poll failure to the right alert type by the class the
 // exchange adapter gave it (spec §2/§6): auth (a 401/403 on Coinbase) routes to
 // AUTH_FAILURE, rate_limit (a 429/5xx) to RATE_LIMITED, everything else to
@@ -416,7 +421,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   const keyReadAt = nowSec();
   const session = openExchange(db);
   if (!session) {
-    pauseWithReason(db, "no_credentials");
+    pauseWithoutKey(db);
     return;
   }
 
@@ -822,7 +827,7 @@ async function reconcileHeldBuys(db: Database.Database): Promise<boolean> {
   const keySince = exchange.keyConnectedAt(db); // read with the session: the same key
   const session = openExchange(db);
   if (!session) {
-    pauseWithReason(db, "no_credentials");
+    pauseWithoutKey(db);
     return true;
   }
   let unresolved = false;
@@ -1732,7 +1737,7 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
   if (rows.length === 0) return;
 
   const session = openExchange(db);
-  if (!session) { pauseWithReason(db, "no_credentials"); return; }
+  if (!session) { pauseWithoutKey(db); return; }
 
   for (const row of rows) {
     const res = await exchange.getOrder(session, row.coinbase_order_id);
@@ -1884,7 +1889,7 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   }
 
   const session = openExchange(db);
-  if (!session) { pauseWithReason(db, "no_credentials"); return; }
+  if (!session) { pauseWithoutKey(db); return; }
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
@@ -2114,7 +2119,7 @@ async function stepFinishWithdrawal(db: Database.Database): Promise<void> {
   if (rows.length === 0) return;
   const keySince = exchange.keyConnectedAt(db);
   const session = openExchange(db);
-  if (!session) { pauseWithReason(db, "no_credentials"); return; }
+  if (!session) { pauseWithoutKey(db); return; }
   const balances = await readBalances(db, session); // it finds Coinbase's bitcoin account
   if (!balances.ok) return;
 
