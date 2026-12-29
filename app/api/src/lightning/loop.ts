@@ -4,6 +4,7 @@
 // Loop macaroon both sit under <loopdir>/<network>/. No litd in the path.
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { FAILED_BUT_PENDING } from "./loopPending";
@@ -30,10 +31,17 @@ const proto = grpc.loadPackageDefinition(packageDef) as any;
 // ─── Client singleton ────────────────────────────────────────────────────────
 
 let swapClient: any = null;
+/** sha256 of the certificate and macaroon bytes `swapClient` was made from. */
+let swapClientFilesHash: string | null = null;
 
+/**
+ * The client for the next call. It is made anew when the certificate or the
+ * macaroon has changed on disk (loopd writes both itself, on its own schedule),
+ * and only then: the rule of lnd.ts's getLndClient(), content and never a failed
+ * call. A replaced client is not closed, because a call under way still uses it;
+ * grpc-js drops its connection once it has been idle.
+ */
 function getSwapClient(): any {
-  if (swapClient) return swapClient;
-
   const certPath = ENV.loopTlsCertPath;
   const macPath = ENV.loopMacaroonPath;
 
@@ -46,6 +54,8 @@ function getSwapClient(): any {
 
   const cert = fs.readFileSync(certPath);
   const macaroon = fs.readFileSync(macPath).toString("hex");
+  const filesHash = crypto.createHash("sha256").update(cert).update("\0").update(macaroon).digest("hex");
+  if (swapClient && swapClientFilesHash === filesHash) return swapClient;
 
   const sslCreds = grpc.credentials.createSsl(cert);
   const macCreds = grpc.credentials.createFromMetadataGenerator(
@@ -63,9 +73,12 @@ function getSwapClient(): any {
   const host = `${ENV.loopGrpcHost}:${ENV.loopGrpcPort}`;
   // loopd's auto-generated TLS cert uses "localhost" as SAN.
   // Override the target name so gRPC accepts the cert when connecting via Docker DNS.
+  const replaced = swapClient !== null;
   swapClient = new proto.looprpc.SwapClient(host, combinedCreds, {
     "grpc.ssl_target_name_override": "localhost",
   });
+  swapClientFilesHash = filesHash;
+  if (replaced) console.warn("[loop] loopd's certificate or macaroon changed on disk; connecting with the new one");
   return swapClient;
 }
 
