@@ -120,7 +120,7 @@ type ViewState =
   | { kind: "loading" }
   | { kind: "ok"; status: SubscriptionStatus }
   | { kind: "auth_error"; statusCode: number; detail?: string }
-  | { kind: "infrastructure_error"; detail?: string }
+  | { kind: "infrastructure_error"; detail?: string; waiting?: boolean }
   /** `answered`: BitCorn said it is still checking for payments. `offline`: it said nothing. */
   | { kind: "transport_unreachable"; detail?: string; answered: boolean; offline: OfflineMembership | null }
   | { kind: "network_error"; detail?: string };
@@ -210,8 +210,9 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
           offline: err?.body?.offline ?? null,
         });
       } else if (statusCode === 503) {
-        // no_local_token / no_treasury_key — local-side prerequisites.
-        setView({ kind: "infrastructure_error", detail });
+        // no_local_token / no_treasury_key — local-side prerequisites. Or a new
+        // node that BitCorn has no place for this hour (`waiting`).
+        setView({ kind: "infrastructure_error", detail, waiting: code === "sign_ups_full" });
       } else {
         setView({ kind: "network_error", detail });
       }
@@ -268,7 +269,7 @@ export default function SubscriptionPanel({ onLoaded }: { onLoaded?: () => void 
     return (
       <HoldSpace>
         <ErrorPanel
-          message={view.kind === "infrastructure_error" ? COPY.infraError : COPY.networkError}
+          message={view.kind === "network_error" ? COPY.networkError : view.waiting ? COPY.signUpsFull : COPY.infraError}
           detail={view.detail}
           onRetry={fetchStatus}
           stateEnteredAt={stateEnteredAt}

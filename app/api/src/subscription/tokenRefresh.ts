@@ -18,9 +18,9 @@
 // reads it). Treasury nodes never write the JWK columns — they have
 // the local keypair file and don't need a cache.
 //
-// Boot-time retry (spec §8): if the first refresh attempt fails, we
-// retry on an exponential schedule (10s → +30s → +2min → +10min) before
-// settling into the steady 12h cadence. Self-heal-driven refreshes
+// After a failed try, at a start or later, the node tries again until one works:
+// after a start at 30 s and 2 min, then about every 10 minutes. The 12h wait only
+// ever follows a success. Self-heal-driven refreshes
 // (jwtVerify.ts on bad_signature) and operator-driven force-refreshes
 // route through the same forceTreasuryInfoFetch() entry point, which
 // is rate-limited to ≤1/30s.
@@ -33,6 +33,7 @@ import { getNodeInfo } from "../api/read";
 import { getMemberProfile } from "../profile/profileStore";
 import { CHALLENGE_PREFIX, buildNameSignedString } from "./challengeGrammar";
 import { recordMemberNameStatus } from "./memberName";
+import { SIGN_UPS_FULL } from "./signUpLimit";
 
 const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const INITIAL_DELAY_MS = 10 * 1000;
@@ -42,15 +43,15 @@ const WORKER_DISCOVERY_TIMEOUT_MS = 3000;
 // can run inside a member's click (lib/workerFetch.ts), which must not hang.
 const TOKEN_REQUEST_TIMEOUT_MS = 10_000;
 
-// Exponential-backoff schedule for the first refresh attempt only.
-// On success the chain breaks and the 12h interval kicks in. On
-// exhaustion we settle to the 12h interval — a failure to refresh
-// during cold-boot doesn't bound the steady-state cadence.
+// The first two waits after a failed try at a start; every later one is about ten
+// minutes. "About": up to a minute either way, so that nodes which lost BitCorn at
+// the same moment don't all come back at the same moment.
 const BOOT_RETRY_DELAYS_MS = [
   30 * 1000,         // +30s
   2 * 60 * 1000,     // +2min
-  10 * 60 * 1000,    // +10min
 ];
+const RETRY_INTERVAL_MS = 10 * 60 * 1000;
+const RETRY_SPREAD_MS = 60 * 1000;
 
 // Rate-limit window for forceTreasuryInfoFetch() (spec §4.4: ≤1
 // self-heal-driven fetch per 30 seconds, to prevent stampede if many
@@ -58,9 +59,12 @@ const BOOT_RETRY_DELAYS_MS = [
 // close succession).
 const TREASURY_INFO_FETCH_MIN_INTERVAL_MS = 30 * 1000;
 
-let intervalHandle: ReturnType<typeof setInterval> | null = null;
 let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+let schedulerRunning = false;
 let bootRetryIdx = 0;
+// Set while the treasury's last answer was that this hour's places for new
+// members are used up (its signUpLimit.ts).
+let waitingForAPlace = false;
 let lastTreasuryInfoFetchAt = 0;
 let inFlightTreasuryInfoFetch: Promise<TreasuryInfo | null> | null = null;
 // Module-level cache of the most-recent successful api_url discovery
@@ -73,8 +77,9 @@ let inFlightTreasuryInfoFetch: Promise<TreasuryInfo | null> | null = null;
 // multiple cycles, the cached URL may be silently wrong (treasury
 // moved, env-var changed on the operator side, etc.). After
 // CACHED_BASE_STALE_THRESHOLD_MS without a successful re-validation,
-// getResolvedTreasuryBaseUrl returns null so the proxy surfaces a
-// clean 503 instead of forwarding to a possibly-defunct endpoint.
+// getResolvedTreasuryBaseUrl falls back to the last address where the
+// treasury proved itself (treasury_api_url), or to null, so the proxy
+// surfaces a clean 503 instead of forwarding to a possibly-defunct endpoint.
 let cachedResolvedTreasuryBase: string | null = null;
 let cachedResolvedTreasuryBaseAt = 0;
 const CACHED_BASE_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000; // 2 refresh cycles
@@ -201,6 +206,30 @@ function persistTreasuryPublicKey(jwkString: string): void {
   }
 }
 
+/** The last address where the treasury proved itself, or null. */
+function getKeptTreasuryUrl(): string | null {
+  const row = db.prepare("SELECT treasury_api_url FROM subscription_local_token WHERE id = 1").get() as
+    | { treasury_api_url: string | null }
+    | undefined;
+  return row?.treasury_api_url ?? null;
+}
+
+/**
+ * Keeps an address the Worker named, for when it names none. The one caller is the
+ * verifying fetch (memberStatusClient.ts), after an answer from that address passed
+ * the check against the treasury key in the release: an address nobody proved never
+ * replaces one that somebody did.
+ */
+export function keepTreasuryUrl(url: string): void {
+  if (ENV.treasuryApiUrl || url === getKeptTreasuryUrl()) return;
+  db.prepare("UPDATE subscription_local_token SET treasury_api_url = ? WHERE id = 1").run(url);
+}
+
+/** True while this node, which has no membership yet, waits for one of the treasury's hourly places. */
+export function isWaitingForAPlace(): boolean {
+  return waitingForAPlace;
+}
+
 /**
  * Synchronous read of the resolved treasury base URL. Precedence
  * mirrors refreshLocalToken():
@@ -208,29 +237,20 @@ function persistTreasuryPublicKey(jwkString: string): void {
  *   2. cached value from the most-recent successful /treasury-info
  *      discovery (member nodes), invalidated after 24h of no
  *      re-validation
+ *   3. the kept address (getKeptTreasuryUrl): after a start, before the
+ *      first refresh, and while the Worker is away. Whoever reads a status
+ *      from it still checks the signature.
  *
- * Returns null on:
- *   - member nodes that haven't yet completed a successful refresh
- *   - member nodes whose cached URL hasn't been re-validated in >24h
- *     (refreshes have been failing for 2+ cycles; serving the cached
- *     URL could mask a real outage as a connection-refused downstream)
+ * Returns null on member nodes that have neither.
  *
  * Used by the member-side status proxy (statusHandler.ts).
  */
 export function getResolvedTreasuryBaseUrl(): string | null {
   if (ENV.treasuryApiUrl) return ENV.treasuryApiUrl;
-  if (!cachedResolvedTreasuryBase) return null;
-  const ageMs = Date.now() - cachedResolvedTreasuryBaseAt;
-  if (ageMs > CACHED_BASE_STALE_THRESHOLD_MS) {
-    console.warn(
-      `[subscription-token] cached treasury base URL is ` +
-        `${Math.floor(ageMs / 60_000)}min stale (>24h since last ` +
-        `/treasury-info re-validation); refusing to serve — proxy will ` +
-        `503 until refresh succeeds`,
-    );
-    return null;
+  if (cachedResolvedTreasuryBase && Date.now() - cachedResolvedTreasuryBaseAt <= CACHED_BASE_STALE_THRESHOLD_MS) {
+    return cachedResolvedTreasuryBase;
   }
-  return cachedResolvedTreasuryBase;
+  return getKeptTreasuryUrl();
 }
 
 export interface CachedToken {
@@ -347,8 +367,9 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   //     secret put TREASURY_API_URL`, all members discover it without
   //     per-node SSH. The same fetch also returns the treasury Ed25519
   //     public-key JWK, which we cache for member-side JWT validation.
-  //  4. If all three fail, return a transport_error and let the next
-  //     refresh tick retry.
+  //  4. If the Worker names none, the last address where the treasury proved
+  //     itself (getKeptTreasuryUrl).
+  //  5. Otherwise return a transport_error and let the next try retry.
   let baseUrl: string | null = null;
   let discoveryAnswered = false;
   const onTreasury =
@@ -369,6 +390,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
         baseUrl = treasuryInfo.api_url;
       }
     }
+    baseUrl ??= getKeptTreasuryUrl();
   }
   // Cache the resolved URL for synchronous reads by the member-side
   // status proxy (statusHandler.ts). Members poll status every 15s;
@@ -409,6 +431,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   }
 
   const body = await res.json().catch(() => null);
+  waitingForAPlace = res.status === 429 && (body as { error?: unknown } | null)?.error === SIGN_UPS_FULL;
   if (!res.ok) {
     return { ok: false, reason: "denied", status: res.status, body };
   }
@@ -459,6 +482,12 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
     }
   }
 
+  // A new address: one checked status read, which keeps it if the treasury is
+  // there (keepTreasuryUrl). Nobody waits for it, and it never throws.
+  if (!ENV.treasuryApiUrl && !onTreasury && baseUrl !== getKeptTreasuryUrl()) {
+    void import("./memberStatusClient").then((m) => m.fetchLocalSubscriptionStatus()).catch(() => {});
+  }
+
   return {
     ok: true,
     scope: payload.scope,
@@ -495,85 +524,48 @@ async function signOwnName(
 }
 
 export function startTokenRefreshScheduler(): void {
-  if (intervalHandle != null || pendingTimer != null) return;
+  if (schedulerRunning) return;
   console.log(
     `[subscription-token] refresh scheduler starting — initial delay ${INITIAL_DELAY_MS}ms, interval ${REFRESH_INTERVAL_MS}ms`,
   );
+  schedulerRunning = true;
   bootRetryIdx = 0;
   // Schedule the first attempt; the chain manages itself from there.
   pendingTimer = setTimeout(runScheduledAttempt, INITIAL_DELAY_MS);
 }
 
-function runScheduledAttempt(): void {
+/** 12 h after a try that worked, sooner after one that didn't. */
+function nextDelayMs(ok: boolean): number {
+  if (ok) {
+    bootRetryIdx = BOOT_RETRY_DELAYS_MS.length;
+    return REFRESH_INTERVAL_MS;
+  }
+  return BOOT_RETRY_DELAYS_MS[bootRetryIdx++] ?? RETRY_INTERVAL_MS + (Math.random() * 2 - 1) * RETRY_SPREAD_MS;
+}
+
+async function runScheduledAttempt(): Promise<void> {
   pendingTimer = null;
-  refreshLocalToken()
-    .then((result) => {
-      logRefreshResult(result);
-      if (result.ok) {
-        // Success: break the retry chain and enter steady-state 12h
-        // cadence (idempotent — startTokenRefreshScheduler is a no-op
-        // if the interval is already armed).
-        if (intervalHandle == null) {
-          intervalHandle = setInterval(() => {
-            refreshLocalToken()
-              .then(logRefreshResult)
-              .catch((err) =>
-                console.warn(
-                  "[subscription-token] periodic refresh threw:",
-                  err?.message ?? err,
-                ),
-              );
-          }, REFRESH_INTERVAL_MS);
-        }
-        return;
-      }
-      // Failure: walk the boot-retry schedule. If we've exhausted it,
-      // settle into the 12h cadence anyway — a perma-failed boot
-      // doesn't deserve a tighter loop than steady state.
-      const nextDelay = BOOT_RETRY_DELAYS_MS[bootRetryIdx];
-      if (nextDelay != null) {
-        bootRetryIdx++;
-        console.log(
-          `[subscription-token] boot retry ${bootRetryIdx}/${BOOT_RETRY_DELAYS_MS.length} in ${nextDelay}ms`,
-        );
-        pendingTimer = setTimeout(runScheduledAttempt, nextDelay);
-      } else if (intervalHandle == null) {
-        console.warn(
-          "[subscription-token] boot retries exhausted; settling to 12h interval",
-        );
-        intervalHandle = setInterval(() => {
-          refreshLocalToken()
-            .then(logRefreshResult)
-            .catch((err) =>
-              console.warn(
-                "[subscription-token] periodic refresh threw:",
-                err?.message ?? err,
-              ),
-            );
-        }, REFRESH_INTERVAL_MS);
-      }
-    })
-    .catch((err) => {
-      console.warn("[subscription-token] refresh threw:", err?.message ?? err);
-      // Same retry-walk on unexpected throws.
-      const nextDelay = BOOT_RETRY_DELAYS_MS[bootRetryIdx];
-      if (nextDelay != null) {
-        bootRetryIdx++;
-        pendingTimer = setTimeout(runScheduledAttempt, nextDelay);
-      }
-    });
+  let ok = false;
+  try {
+    const result = await refreshLocalToken();
+    logRefreshResult(result);
+    ok = result.ok;
+  } catch (err: any) {
+    console.warn("[subscription-token] refresh threw:", err?.message ?? err);
+  }
+  // Stopped while the try was under way.
+  if (!schedulerRunning) return;
+  const delay = nextDelayMs(ok);
+  if (!ok) console.log(`[subscription-token] trying again in ${Math.round(delay / 1000)}s`);
+  pendingTimer = setTimeout(runScheduledAttempt, delay);
 }
 
 export function stopTokenRefreshScheduler(): void {
+  schedulerRunning = false;
   if (pendingTimer != null) {
     clearTimeout(pendingTimer);
     pendingTimer = null;
   }
-  if (intervalHandle != null) {
-    clearInterval(intervalHandle);
-    intervalHandle = null;
-  }
-  bootRetryIdx = 0;
 }
 
 function logRefreshResult(r: RefreshResult): void {

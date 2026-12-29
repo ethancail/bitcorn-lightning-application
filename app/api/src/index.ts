@@ -196,6 +196,7 @@ import { getTreasuryPublicKeyForCloudflare } from "./subscription/treasuryKeypai
 import {
   startTokenRefreshScheduler,
   getResolvedTreasuryBaseUrl,
+  isWaitingForAPlace,
   getCachedToken,
   refreshLocalToken,
 } from "./subscription/tokenRefresh";
@@ -1059,6 +1060,11 @@ async function dispatchRequest(
       } else {
         const cached = getCachedToken();
         if (!cached || !cached.jwt) {
+          if (isWaitingForAPlace()) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: SIGN_UPS_FULL, detail: "BitCorn has let in as many new members as it does in an hour" }));
+            return;
+          }
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "no_local_token",

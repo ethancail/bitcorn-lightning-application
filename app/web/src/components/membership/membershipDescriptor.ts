@@ -196,6 +196,9 @@ export const MEMBERSHIP_COPY = {
   // ── Errors ─────────────────────────────────────────────────────────────
   infraError: "Couldn't load subscription state — infrastructure not ready.",
   networkError: "Couldn't load subscription state.",
+  /** The treasury's hourly limit on new members (api signUpLimit.ts). */
+  signUpsFull:
+    "BitCorn is taking on a lot of new members right now. Your node asks again every 10 minutes, and your membership appears here once it's in. If it still isn't tomorrow, contact BitCorn.",
   unreachable: "Your node can't reach BitCorn right now. It keeps trying.",
   /** BitCorn answered that it is still looking for payments (api firstLook.ts). */
   checkingPayments: "BitCorn is checking for payments. This can take a few minutes. Don't pay until it's done.",

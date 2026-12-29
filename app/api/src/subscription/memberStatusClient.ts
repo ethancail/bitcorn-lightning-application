@@ -108,7 +108,8 @@ function isGatewayPage(httpStatus: number, bytes: Buffer): boolean {
  * `pinFor`: when this is THIS node's own status, its pubkey — a verified,
  * applicable body then writes the first-sight address pin (§6.2), and any
  * verified body is kept as the last checked answer, which any other answer puts
- * in doubt (offlineMembership.ts),
+ * in doubt (offlineMembership.ts), with the address it came from
+ * (tokenRefresh.ts, keepTreasuryUrl),
  * whichever reader triggered the fetch. Omitted for another member's bearer.
  */
 export async function fetchVerifiedTreasuryStatus(
@@ -120,8 +121,11 @@ export async function fetchVerifiedTreasuryStatus(
     try {
       const { db } = await import("../db");
       const { doubtStatus, rememberStatus } = await import("./offlineMembership");
-      if (result.ok) rememberStatus(db, args.pinFor, result.status, Date.now());
-      else if (!("no_answer" in result)) doubtStatus(db, args.pinFor, Date.now());
+      if (result.ok) {
+        rememberStatus(db, args.pinFor, result.status, Date.now());
+        const { keepTreasuryUrl } = await import("./tokenRefresh");
+        keepTreasuryUrl(args.treasuryBase);
+      } else if (!("no_answer" in result)) doubtStatus(db, args.pinFor, Date.now());
     } catch (err: any) {
       console.error("[subscription] last checked status not kept:", err?.message ?? String(err));
     }
