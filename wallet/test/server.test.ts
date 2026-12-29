@@ -17,7 +17,7 @@ import { readSdnFile, screen, MAX_AGE_MS } from "../server/sanctions-list.ts";
 import { isSponsorFor } from "../server/upstream.ts";
 import { askTicket, treasury } from "../local/member.ts";
 import { memberOf } from "../server/membership.ts";
-import { RpcError, sdnFile, SPONSOR_KEY, SPONSOR_URL, startWorker } from "../local/worker.ts";
+import { RpcError, sdnFile, SPONSOR_KEY, startWorker } from "../local/worker.ts";
 
 const LISTED: Address = `0x${"de".repeat(20)}`;
 const BOB: Address = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
@@ -891,8 +891,9 @@ test("one connection can't read the chain without end, its neighbours still can,
 });
 
 test("with the mainnet switch off, a mainnet sponsor is refused", () => {
-  assert.equal(isSponsorFor(SPONSOR_URL, networkFor(false)), true);
-  for (const url of [SPONSOR_URL.replace("base-sepolia", "base"), SPONSOR_URL.replace("base-sepolia", "8453"), SPONSOR_URL.replace("https", "http"), ""]) {
+  const at = (network: string) => `https://sponsor.test/rpc/v1/${network}/${SPONSOR_KEY}`;
+  assert.equal(isSponsorFor(at("base-sepolia"), networkFor(false)), true);
+  for (const url of [at("base"), at("8453"), at("base-sepolia").replace("https", "http"), ""]) {
     assert.equal(isSponsorFor(url, networkFor(false)), false, url);
   }
 });
