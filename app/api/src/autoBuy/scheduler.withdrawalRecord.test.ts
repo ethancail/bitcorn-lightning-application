@@ -274,6 +274,18 @@ both("%s: the app stops just after sending a withdrawal", (p) => {
     expect(failed()).toEqual([]);
   });
 
+  it("another process takes the same buys while this one is still asking: this one sends nothing", async () => {
+    bought(0.05);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...a: Parameters<typeof fetch>) => {
+      db.prepare("UPDATE autobuy_runs SET status = 'withdraw_placed'").run();
+      return inner(...a);
+    });
+    await tickAt(T0);
+    expect(sends).toEqual([]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM autobuy_sweeps").get()).toEqual({ n: 0 });
+  });
+
   it("a buy that comes free meanwhile isn't counted into it", async () => {
     bought(0.05);
     await stopsAfterSending(T0);

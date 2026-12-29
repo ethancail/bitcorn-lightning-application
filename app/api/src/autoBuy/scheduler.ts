@@ -1945,7 +1945,8 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
 
   // Written down before it is sent, with the runs it covers: a stop in between leaves
   // the row 'sending', and stepFinishWithdrawal finds out what became of it.
-  const sweep = writeDownWithdrawal(db, provider, totalRow.total, cfg.withdraw_address);
+  const sweep = writeDownWithdrawal(db, provider, cfg.withdraw_address);
+  if (!sweep) return; // another process took these runs while this one was asking
   const withdrawResult = await exchange.withdraw(session, sweep.to_address, sweep.btc_amount, sweep.idem);
 
   if (withdrawResult.ok) {
@@ -1984,17 +1985,22 @@ const OUTCOME_UNKNOWN = "withdraw_outcome_unknown";
 
 /**
  * Status 'sending': written down, its answer not recorded yet. The runs are tied to it
- * here, so a buy that comes free meanwhile is never counted into it.
+ * and their amount is read in one step, so a buy that comes free meanwhile is never
+ * counted into it, and two processes (an update's old container still stopping) never
+ * send the same runs. Null when none is left to send.
  */
 function writeDownWithdrawal(
   db: Database.Database,
   provider: "coinbase" | "kraken",
-  btcAmount: number,
   toAddress: string,
-): Sweep & { idem: string; to_address: string } {
+): (Sweep & { idem: string; to_address: string }) | null {
   const now = nowSec();
   const idem = randomUUID();
   return db.transaction(() => {
+    const { btcAmount } = db.prepare(
+      `SELECT SUM(filled_btc) AS btcAmount FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ? AND ${IN_THIS_ACCOUNT}`,
+    ).get(provider, ...thisAccount(db)) as { btcAmount: number | null };
+    if (!btcAmount) return null;
     const id = Number(db.prepare(
       `INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, provider, idem, to_address) VALUES (?, ?, 'sending', ?, ?, ?)`,
     ).run(now, btcAmount, provider, idem, toAddress).lastInsertRowid);
