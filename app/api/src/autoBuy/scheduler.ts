@@ -547,11 +547,14 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   // The held row is written before the order leaves (as a withdrawal is), so an
   // unknown outcome and a stop of the app are the same thing: the next tick looks
   // the order up first, before every check (reconcileHeldBuys). A first buy has no
-  // slot yet, and gets one with it.
+  // slot yet, and gets one with it. The switch is read again in the same step: the
+  // exchange's answers can take a while, and a member who pressed Pause meanwhile
+  // buys nothing. The slot stays, as when Pause came before the round.
   const slot = cfg.next_run_at || now;
   cfg.next_run_at = slot;
   const partial = funded.kind === "partial";
   const runId = db.transaction(() => {
+    if (!caps.canSchedule(db).ok) return null;
     db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(slot);
     return insertHeldRow(db, {
       slot, multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd,
@@ -559,6 +562,10 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
       currenciesChecked, currency, keyReadAt,
     });
   }).immediate();
+  if (runId === null) {
+    console.log("[autobuy-scheduler] paused while the buy was being weighed; nothing bought");
+    return;
+  }
   const placed = await exchange.buy(session, orderUsd, currency, clientOrderIdFor("scheduled", slot));
   if (!placed.ok) {
     // Its outcome is known: the row it ends with is written below.
@@ -1611,11 +1618,14 @@ async function placeCatchUp(
   // exactly k intervals, OLDEST FIRST (its oldest is the order id's slot). The remainder
   // stays unclaimed and keeps rendering in the block — partial-and-drop is the rejected
   // alternative (D5 §8 leg 2), and dropping them here is what would implement it.
+  // The switch is read again in the same step, as for the scheduled buy.
   const claim = (runId: number) => {
     const stmt = db.prepare(`UPDATE autobuy_runs SET claimed_by_run_id = ?, updated_at = ? WHERE id = ?`);
     for (const row of missed.slice(0, k)) stmt.run(runId, nowSec(), row.id);
   };
-  const heldId = db.transaction(() => {
+  const held = db.transaction(() => {
+    const still = caps.canSchedule(db);
+    if (!still.ok) return still;
     const id = insertHeldRow(db, {
       slot: nowSec(), multiplier: mult, d, baseUnitUsd: cfg.base_unit_usd, intendedUsd: total,
       errorCode: null, currenciesChecked, currency, keyReadAt,
@@ -1623,6 +1633,8 @@ async function placeCatchUp(
     claim(id);
     return id;
   }).immediate();
+  if (typeof held !== "number") return { ok: false, code: "not_schedulable", reason: held.reason };
+  const heldId = held;
   const placed = await exchange.buy(session, total, currency, clientOrderIdFor("catchup", missed[0].scheduled_for));
   if (!placed.ok && placed.delivery !== "unknown") dropWrittenBuy(db, heldId);
   if (!placed.ok && placed.belowMinimum) {
