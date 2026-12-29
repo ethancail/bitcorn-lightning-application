@@ -63,6 +63,16 @@ function fmtDay(sec: number): string {
 /** The end of a notice only the member can end. */
 const STAYS = " This notice stays until you dismiss it.";
 
+/** Coinbase's own ids for a refused withdrawal (coinbaseProvider.ts), in words. */
+const COINBASE_REFUSALS: Record<string, string> = {
+  two_factor_required: "the amount is over your two-factor limit there",
+  personal_details_required: "Coinbase wants your personal details first",
+  identity_verification_required: "Coinbase wants to verify your identity first",
+  jumio_verification_required: "Coinbase wants to verify your identity first",
+  jumio_face_match_verification_required: "Coinbase wants to verify your identity first",
+  unverified_email: "your email address isn't confirmed there",
+};
+
 // ── deriveBadge ───────────────────────────────────────────────────────────
 
 /**
@@ -277,10 +287,20 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
           icon,
         };
       }
+      if (ctxStr(ctx, "error_code") === "not_enough_bitcoin") {
+        // Never asked of Coinbase, and part of it isn't there: not "still at Coinbase".
+        return {
+          title: "Withdrawal given up: not enough bitcoin at Coinbase",
+          message:
+            `Auto-Buy didn't send ${amt} to your node: on two withdrawal days your Coinbase account had less than that available. ` +
+            `It won't try again for this bitcoin. If some of it is still at Coinbase, send it to your node's address yourself.` + STAYS,
+          icon,
+        };
+      }
       return {
         title: "Withdrawal failed: your bitcoin is still at Coinbase",
         message:
-          `Coinbase didn't send ${amt} to your node${on} (${err}), and Auto-Buy won't try this withdrawal again. ` +
+          `Coinbase didn't send ${amt} to your node${on} (${COINBASE_REFUSALS[err] ?? err}), and Auto-Buy won't try this withdrawal again. ` +
           `In Coinbase, send it to your node's address yourself.` + STAYS,
         icon,
       };
@@ -427,6 +447,17 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
           `Auto-Buy tries again on each withdrawal day.`,
         icon,
       };
+    case "AUTOBUY_NOT_ENOUGH_BTC": {
+      const available = ctxNum(ctx, "btc_available");
+      return {
+        title: `Withdrawal waits: not enough bitcoin at ${ex}`,
+        message:
+          `${amtBtc} that Auto-Buy bought is due to go to your node, but your ${ex} account has ${available != null ? `only ${available.toFixed(8).replace(/\.?0+$/, "")} BTC` : "less than that"} available. ` +
+          `Nothing was sent. Auto-Buy tries once more on the next withdrawal day. ` +
+          `If you moved the bitcoin yourself, you don't need to do anything.`,
+        icon,
+      };
+    }
     case "AUTOBUY_WALLET_CHANGED":
       return {
         title: "Auto-Buy stopped: your node has a new Lightning wallet",

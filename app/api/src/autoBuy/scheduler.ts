@@ -12,7 +12,7 @@ import {
   type CurrencyPreference,
 } from "./currency";
 import type { AlertType, FailureSignal } from "./alerts";
-import { raiseAlert as storeAlert, clearAlerts } from "./alertStore";
+import { raiseAlert as storeAlert, clearAlerts, episodeSince } from "./alertStore";
 import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf, type Entitlement } from "./entitlement";
@@ -1878,7 +1878,10 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
     `SELECT COALESCE(SUM(filled_btc), 0) AS total
      FROM autobuy_runs WHERE status = 'sweep_assigned' AND provider = ? AND ${IN_THIS_ACCOUNT}`,
   ).get(provider, ...thisAccount(db)) as { total: number };
-  if (totalRow.total < SWEEP_MIN_BTC) return; // defer, retry next week
+  if (totalRow.total < SWEEP_MIN_BTC) { // defer, retry next week
+    clearAlerts(db, "btc_wait_over");
+    return;
+  }
 
   const session = openExchange(db);
   if (!session) { pauseWithReason(db, "no_credentials"); return; }
@@ -1937,10 +1940,34 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
   }
   if (totalRow.total < minimum.minimumBtc) return; // defer
 
+  // Less bitcoin in the account than was bought (moved or sold by hand): nothing is sent,
+  // and the buys wait, once, until the next withdrawal day. Then they are given up, unsent:
+  // kept for good they would hold up every later buy, and a change of exchange.
+  // Judged from the balance just read, because Coinbase documents no id for such a refusal
+  // (coinbaseProvider NOT_THE_ADDRESS). Never asked in stepFinishWithdrawal: there a low
+  // balance can mean that the withdrawal went out.
+  const available = balances.balances.btc;
+  const short = exchange.policy(session).waitsForBtc && Number(totalRow.total.toFixed(8)) > available;
+  const shortSince = short ? episodeSince(db, "AUTOBUY_NOT_ENOUGH_BTC") : null;
+  if (short && (shortSince === null || shortSince >= todayStart)) {
+    raiseAlert(db, {
+      type: "AUTOBUY_NOT_ENOUGH_BTC",
+      latestRunId: null,
+      context: { btc_amount: roundBtc(totalRow.total), btc_available: available },
+    });
+    console.warn(`[autobuy-scheduler] ${totalRow.total} BTC due, ${available} at the exchange; nothing sent`);
+    return;
+  }
+  clearAlerts(db, "btc_wait_over");
+
   // Written down before it is sent, with the runs it covers: a stop in between leaves
   // the row 'sending', and stepFinishWithdrawal finds out what became of it.
   const sweep = writeDownWithdrawal(db, provider, cfg.withdraw_address);
   if (!sweep) return; // another process took these runs while this one was asking
+  if (short) {
+    recordWithdrawalFailed(db, sweep, "not_enough_bitcoin", `not enough bitcoin: ${available} BTC available`);
+    return;
+  }
   const withdrawResult = await exchange.withdraw(session, sweep.to_address, sweep.btc_amount, sweep.idem);
 
   if (withdrawResult.ok) {
@@ -1962,13 +1989,13 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
     return;
   }
 
-  // The exchange adapter decides what an address refusal is (a 400 on Coinbase).
+  // The exchange adapter decides what an address refusal is.
   // An UNKNOWN outcome (no answer; on Kraken, after its List check) ends the same
   // way and is never re-sent: the runs leave sweep_assigned for good (spec §4).
   const addressRejected = withdrawResult.errorClass === "withdraw_address_rejected";
   const errorCode = addressRejected
     ? "address_not_whitelisted"
-    : withdrawResult.delivery === "unknown" ? OUTCOME_UNKNOWN : `http_${withdrawResult.httpStatus}`;
+    : withdrawResult.delivery === "unknown" ? OUTCOME_UNKNOWN : withdrawResult.refusal ?? `http_${withdrawResult.httpStatus}`;
   if (addressRejected) pauseWithReason(db, "address_not_whitelisted");
   recordWithdrawalFailed(db, sweep, errorCode, withdrawResult.detail);
 }

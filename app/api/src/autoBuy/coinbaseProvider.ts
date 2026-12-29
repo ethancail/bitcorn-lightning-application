@@ -35,7 +35,7 @@ import type {
 //   · the coinbase_credentials row and its decryption;
 //   · account UUIDs: withdraw and getWithdrawal need the BTC account's UUID;
 //   · the status table (classifyCoinbaseError: 401/403 auth, 429/5xx rate_limit);
-//   · the 400 rule: a 400 from a withdrawal means the address is not whitelisted;
+//   · which refusal of a withdrawal is about the address (NOT_THE_ADDRESS);
 //   · Coinbase's string balances and status words.
 //
 // Every operation is a top-level function called directly, never a method on an
@@ -192,6 +192,34 @@ export async function getOrder(s: ExchangeSession, orderId: string): Promise<Exc
   };
 }
 
+/**
+ * Coinbase's ids for a refusal that is about something else than the address
+ * (https://docs.cdp.coinbase.com/coinbase-app/api-architecture/error-messages, read
+ * 2026-12-28), all with a 400: "When sending money over 2fa limit", "Missing parameter",
+ * "User's personal detail required to complete this request", "Identity verification is
+ * required …", "Document verification is required …" (two), "User has not verified their
+ * email".
+ *
+ * That page names no id for an address that isn't on the allow list, and none for too
+ * little bitcoin; its example of a validation_error is "Please enter a valid email or
+ * bitcoin address"; and ids "can be added and removed over time". So every other 400 may
+ * be about the address, and stops Auto-Buy as such.
+ */
+const NOT_THE_ADDRESS: ReadonlySet<string> = new Set([
+  "two_factor_required", "param_required", "personal_details_required", "identity_verification_required",
+  "jumio_verification_required", "jumio_face_match_verification_required", "unverified_email",
+]);
+
+/** `{"errors": [{"id": …}]}`: "all error messages return only one error", but for validation_error. */
+function refusalIdOf(body: string): string | null {
+  try {
+    const id = (JSON.parse(body) as { errors?: Array<{ id?: unknown }> } | null)?.errors?.[0]?.id;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function withdraw(
   s: ExchangeSession,
   toAddress: string,
@@ -205,7 +233,11 @@ export async function withdraw(
   const res = await placeWithdraw(session.creds, session.btcAccountId, toAddress, btcAmount, idem);
   // Unclear: the scheduler records it as such and never sends it again.
   if (!res.ok && res.unclear) return { ...fail(res.status, res.error), delivery: "unknown" };
-  if (!res.ok) return fail(res.status, res.error, res.status === 400 ? "withdraw_address_rejected" : undefined);
+  if (!res.ok) {
+    const id = refusalIdOf(res.error);
+    if (id !== null && NOT_THE_ADDRESS.has(id)) return { ...fail(res.status, res.error), refusal: id };
+    return fail(res.status, res.error, res.status === 400 ? "withdraw_address_rejected" : undefined);
+  }
   return { ok: true, withdrawalId: res.transaction_id };
 }
 
@@ -317,5 +349,5 @@ const COINBASE_BUY_FEE_ROOM = 0.012;
 
 /** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; an unknown buy is held and looked up. */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: true, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM };
+  return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: true, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM, waitsForBtc: true };
 }

@@ -533,12 +533,91 @@ describe("B · a failed withdrawal", () => {
     });
   }
 
+  it("B23b 400 two_factor_required -> failed under Coinbase's own id, and no pause for the address", async () => {
+    seed();
+    const id = assigned(0.001);
+    stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: JSON.stringify({ errors: [{ id: "two_factor_required", message: "2FA" }] }) });
+    await sched.runTick(db);
+    expect(sweeps()[0]).toMatchObject({ status: "failed", error_code: "two_factor_required" });
+    expect(run(id).status).toBe("failed_withdraw");
+    expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 1 });
+    expect(alerts()[0].context.error_code).toBe("two_factor_required");
+  });
+
   it("B26 [+][N] a 400 with the counter at 2 (threshold 3): recordFailure (:1058) overwrites :1056 -> final reason consecutive_failures", async () => {
     seed({ consecutive_failures: 2 });
     assigned(0.001);
     stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: "not whitelisted" });
     await sched.runTick(db);
     expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "consecutive_failures", consecutive_failures: 3 });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Less bitcoin in the Coinbase account than is due (Ethan, 2026-12-28)
+// catches: what was bought given up at once, sent twice, or kept waiting for good
+// ─────────────────────────────────────────────────────────────────────────────
+describe("B · not enough bitcoin at Coinbase", () => {
+  const holds = (btc: string) => stubs.listAccounts.mockResolvedValue({
+    ok: true, status: 200, data: { accounts: [ACCOUNTS.data.accounts[0], { ...ACCOUNTS.data.accounts[1], available_balance: { value: btc, currency: "BTC" } }] },
+  });
+
+  it("nothing is sent and the buys wait; once the bitcoin is there, it is sent once, and the notice ends", async () => {
+    seed({ next_run_at: SUNDAY + 10 * WEEK }); // no buy falls due here
+    const ids = [assigned(0.001), assigned(0.002)];
+    holds("0.00299999");
+    await sched.runTick(db);
+    await sched.runTick(db);
+    expect(stubs.placeWithdraw).not.toHaveBeenCalled();
+    expect(sweeps()).toHaveLength(0);
+    expect(ids.map((id) => run(id).status)).toEqual(["sweep_assigned", "sweep_assigned"]);
+    expect(alerts()).toMatchObject([{ type: "AUTOBUY_NOT_ENOUGH_BTC", context: { btc_amount: 0.003, btc_available: 0.00299999 } }]);
+    expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 0 });
+
+    at(SUNDAY + WEEK);
+    holds("0.00300000"); // the same amount to the satoshi is enough
+    await sched.runTick(db);
+    await sched.runTick(db);
+    expect(stubs.placeWithdraw).toHaveBeenCalledTimes(1);
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it("still short on the next withdrawal day, the notice dismissed meanwhile: given up without sending, told, and later buys go on", async () => {
+    seed({ next_run_at: SUNDAY + 10 * WEEK }); // no buy falls due here
+    const id = assigned(0.003);
+    holds("0.001");
+    await sched.runTick(db);
+    db.prepare("UPDATE autobuy_alerts SET status = 'dismissed'").run();
+
+    at(SUNDAY + WEEK);
+    await sched.runTick(db);
+    expect(stubs.placeWithdraw).not.toHaveBeenCalled();
+    expect(run(id).status).toBe("failed_withdraw");
+    expect(sweeps()).toMatchObject([{ status: "failed", error_code: "not_enough_bitcoin" }]);
+    expect(alerts()).toMatchObject([{ type: "AUTOBUY_SWEEP_FAILED", context: { btc_amount: 0.003, error_code: "not_enough_bitcoin" } }]);
+    expect(cfg().paused_reason).toBeNull();
+
+    at(SUNDAY + 2 * WEEK);
+    assigned(0.001);
+    await sched.runTick(db);
+    expect(stubs.placeWithdraw.mock.calls.map((c) => c[3])).toEqual([0.001]);
+  });
+
+  it("a shortage after one that passed waits again: it isn't given up at first sight", async () => {
+    seed({ next_run_at: SUNDAY + 10 * WEEK }); // no buy falls due here
+    assigned(0.003);
+    holds("0.001");
+    await sched.runTick(db);
+    db.prepare("UPDATE autobuy_alerts SET status = 'dismissed'").run();
+    at(SUNDAY + WEEK);
+    holds("1");
+    await sched.runTick(db);
+    at(SUNDAY + 2 * WEEK);
+    const id = assigned(0.003);
+    holds("0.001");
+    await sched.runTick(db);
+    expect(run(id).status).toBe("sweep_assigned");
+    expect(alerts().map((a) => a.type)).toEqual(["AUTOBUY_NOT_ENOUGH_BTC"]);
   });
 });
 

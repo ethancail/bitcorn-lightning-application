@@ -40,6 +40,9 @@ export type AlertType =
   | "AUTOBUY_OLD_ACCOUNT_BTC"
   /** A withdrawal is due, and Coinbase lists no bitcoin account to send it from. */
   | "AUTOBUY_NO_BTC_ACCOUNT"
+  /** A withdrawal is due, and the Coinbase account has less bitcoin than Auto-Buy bought:
+   *  nothing is sent, and the buys wait for the next withdrawal day. */
+  | "AUTOBUY_NOT_ENOUGH_BTC"
   /** A due buy waits: the membership token is missing or out of date. One per outage. */
   | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
   /** The node has another Lightning wallet than the one its withdrawal address came from:
@@ -73,6 +76,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_BUY_NOT_KNOWN: "warning",
   AUTOBUY_OLD_ACCOUNT_BTC: "critical",
   AUTOBUY_NO_BTC_ACCOUNT: "warning",
+  AUTOBUY_NOT_ENOUGH_BTC: "warning",
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "warning",
   AUTOBUY_WALLET_CHANGED: "critical",
 };
@@ -96,6 +100,7 @@ export const ONE_EACH_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
  */
 export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
   "AUTOBUY_PRICE_UNAVAILABLE", "AUTOBUY_MEMBERSHIP_UNCONFIRMED", "AUTOBUY_NO_BTC_ACCOUNT",
+  "AUTOBUY_NOT_ENOUGH_BTC",
 ]);
 
 /** The minimal shape of an existing active alert the decision functions need.
@@ -161,6 +166,8 @@ export type SuccessKind =
   | "membership_known"
   /** A withdrawal found the bitcoin account. */
   | "btc_account_found"
+  /** No withdrawal waits for bitcoin any more: it is there, or was given up, or nothing is due. */
+  | "btc_wait_over"
   /** The member turned Auto-Buy on again. */
   | "enabled";
 
@@ -270,6 +277,7 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   unknown_closed: ["AUTOBUY_ORDER_FAILED"],
   membership_known: ["AUTOBUY_MEMBERSHIP_UNCONFIRMED"],
   btc_account_found: ["AUTOBUY_NO_BTC_ACCOUNT"],
+  btc_wait_over: ["AUTOBUY_NOT_ENOUGH_BTC"],
   enabled: ["AUTOBUY_WALLET_CHANGED"],
 };
 

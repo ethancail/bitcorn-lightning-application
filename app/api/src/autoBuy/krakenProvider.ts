@@ -422,5 +422,5 @@ const KRAKEN_BUY_FEE_ROOM = 0.008;
 
 /** Kraken alerts where Coinbase is silent (S5), buys USD only (E9), reconciles buys by cl_ord_id, and keeps a balance snapshot (S3). */
 export function policy(_s: ExchangeSession): ProviderPolicy {
-  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: KRAKEN_BUY_FEE_ROOM };
+  return { alertOnSilentPaths: true, usdcBuys: false, reconcileBuys: true, snapshotBalances: true, buyFeeRoom: KRAKEN_BUY_FEE_ROOM, waitsForBtc: false };
 }

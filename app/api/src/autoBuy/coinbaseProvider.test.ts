@@ -159,6 +159,25 @@ describe("E · classification, per operation", () => {
     expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ errorClass: "auth", httpStatus: 401 });
   });
 
+  // catches: a two-factor or identity refusal taken for the allow list, and an unknown one not taken seriously
+  it("E7b an id Coinbase documents as something else isn't an address refusal; any other 400 still counts as one", async () => {
+    const s = open();
+    await cb.getBalances(s);
+    const refused = async (error: string) => {
+      stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 400, error });
+      return cb.withdraw(s, "bc1qdest", 0.001, "idem");
+    };
+    const body = (id: string) => JSON.stringify({ errors: [{ id, message: "m" }] });
+    for (const id of ["two_factor_required", "param_required", "personal_details_required", "identity_verification_required", "jumio_verification_required", "jumio_face_match_verification_required", "unverified_email"]) {
+      expect(await refused(body(id))).toMatchObject({ errorClass: "other", refusal: id });
+    }
+    for (const error of [body("validation_error"), body("invalid_request"), body("something_new"), "[]", "null", "not json"]) {
+      const r = await refused(error);
+      expect(r).toMatchObject({ errorClass: "withdraw_address_rejected" });
+      expect(r).not.toHaveProperty("refusal");
+    }
+  });
+
   it("E8 a 400 on a withdrawal POLL is other, not an address refusal", async () => {
     const s = open();
     await cb.getBalances(s);
