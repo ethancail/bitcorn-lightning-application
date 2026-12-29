@@ -17,7 +17,7 @@ import { raiseAlert as storeAlert, clearAlerts, episodeSince } from "./alertStor
 import { getBtcUsd } from "../price/btcUsdCache";
 import { decide, usableSpotUsd, SPOT_MAX_AGE_MS, type Decision } from "./powerLaw";
 import { entitlementOf, type Entitlement } from "./entitlement";
-import { fundsCoverage, intendedBuyUsd, isLowFunds, readKrakenSnapshot, writeKrakenSnapshot } from "./balanceSnapshot";
+import { fundsCoverage, intendedBuyUsd, isLowFunds, writeKrakenSnapshot, type BalanceSnapshot } from "./balanceSnapshot";
 import { decideFundedBuy, neededWithFeeRoom, orderableUsd, orderedUsdOf, shortUsd } from "./partialBuy";
 import { holdSecondsFor } from "./hold";
 
@@ -67,7 +67,7 @@ export async function runTick(db: Database.Database): Promise<void> {
     return;
   }
   tickInFlight = true;
-  snapshotWrittenThisTick = false;
+  balancesThisTick = null;
   try {
     const wallet = await checkWallet(db);
     await stepEnqueueAndPlaceBuy(db);
@@ -306,23 +306,24 @@ function computeIntendedBuy(baseUnit: number, multiplier: number): number {
 // ── The balance snapshot (kraken-autobuy P5; ruling S3) ────────────────────
 //
 // Every balance read the scheduler already makes goes through readBalances,
-// which persists the snapshot when the provider keeps one (policy
-// snapshotBalances: Kraken). The last step of a tick reads balances ONLY if no
-// read earlier in the tick wrote the snapshot, so a tick costs at most one
-// extra BalanceEx (about 4 an hour at the 15-minute tick). After a buy is
-// placed the snapshot is no longer current, so the flag is reset and the last
+// which keeps them for the tick, and persists them when the provider keeps a
+// snapshot (policy snapshotBalances: Kraken). The last step of a tick reads
+// balances ONLY if nothing earlier in the tick did, so a tick costs at most one
+// extra read (about 4 an hour at the 15-minute tick). After a buy is
+// placed they are no longer current, so they are dropped and the last
 // step reads again: the warning never counts money the buy just spent.
 
-let snapshotWrittenThisTick = false;
+let balancesThisTick: BalanceSnapshot | null = null;
 
 async function readBalances(
   db: Database.Database,
   session: ExchangeSession,
 ): Promise<Awaited<ReturnType<typeof exchange.getBalances>>> {
   const res = await exchange.getBalances(session);
-  if (res.ok && exchange.policy(session).snapshotBalances) {
-    writeKrakenSnapshot(db, res.balances, nowSec());
-    snapshotWrittenThisTick = true;
+  if (res.ok) {
+    const { usd, usdc, btc } = res.balances;
+    balancesThisTick = { usd_available: usd, usdc_available: usdc, btc_available: btc ?? 0, read_at: nowSec() };
+    if (exchange.policy(session).snapshotBalances) writeKrakenSnapshot(db, res.balances, balancesThisTick.read_at);
   }
   return res;
 }
@@ -628,7 +629,7 @@ async function stepEnqueueAndPlaceBuy(db: Database.Database): Promise<void> {
   } else {
     clearAlerts(db, "full_buy"); // R38: only a full buy ends the partial-buy alert
   }
-  snapshotWrittenThisTick = false; // the read above predates this buy (P5)
+  balancesThisTick = null; // the read above predates this buy (P5)
   scheduleNext(db, cfg);
   console.log(`[autobuy-scheduler] placed ${partial ? "PARTIAL " : ""}buy order=${placed.orderId} ${currency.toLowerCase()}=${orderUsd}${partial ? ` of ${intendedUsd}` : ""} tier=${mult}x ratio=${d.ratio.toFixed(4)}`);
 }
@@ -1015,7 +1016,7 @@ function recordHeldAsPlaced(db: Database.Database, row: HeldRow, orderId: string
   } else {
     clearAlerts(db, "full_buy");
   }
-  snapshotWrittenThisTick = false; // the balance read before this predates the buy
+  balancesThisTick = null; // the balance read before this predates the buy
   if (!catchUp) scheduleNext(db, readConfig(db));
 }
 
@@ -2284,40 +2285,36 @@ function tellUncheckedWithdrawals(db: Database.Database): void {
 // ───────────────────────────────────────────────────────────────────────
 
 /**
- * While Auto-Buy is ENABLED on a provider that keeps a snapshot (Kraken), make
- * sure this tick has a fresh one (reusing any read the tick already made), then
- * evaluate the low-funds warning (E3/G3): it fires before a buy is due, when
- * the snapshot's USD covers fewer than 2 next buys at the CURRENT multiplier.
- * Raised once per episode (D-P5-4); cleared by funds_ok when 2+ are covered
- * (D-P5-3). A stale or missing snapshot, no usable spot price, or a tier that buys nothing, neither
- * raises nor clears (D-P5-5). Coinbase: nothing here runs (S3, Coinbase unchanged).
+ * While Auto-Buy is ENABLED, make sure this tick has read the balances (reusing any read
+ * it already made; Kraken's are stored for the page), then evaluate the low-funds warning
+ * (E3/G3; Coinbase since 2026-12-28): it fires before a buy is due, when what the next
+ * buys may draw from covers fewer than 2 of them at the CURRENT multiplier. Raised once
+ * per episode (D-P5-4), which a dismissal doesn't end; cleared by funds_ok when 2+ are
+ * covered (D-P5-3). A failed read, no usable spot price, or a tier that buys nothing,
+ * neither raises nor clears (D-P5-5).
  */
 async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<void> {
   const cfg = readConfig(db);
   if (!cfg.enabled) return;
-  if (!exchange.activePolicy(db).snapshotBalances) return;
 
-  if (!snapshotWrittenThisTick) {
+  if (!balancesThisTick) {
     const session = openExchange(db);
     if (!session) return;
     const res = await readBalances(db, session);
     if (!res.ok) {
-      raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "balance_snapshot");
+      raiseNoAnswer(db, session, res, "balance_snapshot");
       return;
     }
   }
 
   const d = currentDecision();
   if (!d) return; // no usable spot price, no current tier: no verdict
-  const multiplier = d.multiplier;
-  const coverage = fundsCoverage(readKrakenSnapshot(db), cfg.base_unit_usd, multiplier, nowSec());
-  // DEFENSIVE (Ethan's ruling on L5): from a tick, the snapshot read here is
-  // always fresh. It was written in this tick, by an earlier step or by the
-  // read just above, and a failed read returned before reaching this line. So
-  // the stale check here, and the one inside isLowFunds, cannot fire on the
-  // scheduler path; they guard a future caller. L5 tests the real behaviour:
-  // no warning when the read fails.
-  if (!coverage || coverage.stale || coverage.buys_covered === null) return;
+  const usdcBuys = exchange.activePolicy(db).usdcBuys;
+  const coverage = fundsCoverage(
+    balancesThisTick, cfg.base_unit_usd, d.multiplier, nowSec(),
+    (usdcBuys ? cfg.currency_preference : "usd_only") as CurrencyPreference,
+  );
+  if (!coverage || coverage.buys_covered === null) return;
 
   if (isLowFunds(coverage)) {
     const active = db.prepare(
@@ -2330,6 +2327,7 @@ async function stepBalanceSnapshotAndLowFunds(db: Database.Database): Promise<vo
       context: {
         currency: coverage.currency,
         usd_available: coverage.usd_available,
+        ...(usdcBuys ? { usdc_available: balancesThisTick?.usdc_available } : {}),
         next_buy_usd: coverage.next_buy_usd,
         buys_covered: coverage.buys_covered,
         multiplier: coverage.multiplier,

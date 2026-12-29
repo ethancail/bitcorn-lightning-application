@@ -342,18 +342,26 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       // 1 are the real counts; the other two branches keep a sentence if the
       // context is missing or ever larger.
       const per = n === 0 || n === 1 ? "" : "each ";
+      // Kraken buys with USD; on Coinbase the member's currency preference decides (`currency`).
+      const both = ctxStr(ctx, "currency") === "USD,USDC";
+      const only = ctxStr(ctx, "currency") === "USDC" ? "USDC" : "USD";
+      const usdc = fmtUsd2(ctxNum(ctx, "usdc_available"));
+      const have = both ? `${fmtUsd2(usd)} USD and ${usdc} USDC` : only === "USDC" ? `${usdc} USDC` : `${fmtUsd2(usd)} USD`;
+      const cover = both ? "cover" : "covers";
       const covers =
-        n === 0 ? "doesn't cover your next buy"
-        : n === 1 ? "covers only your next buy"
-        : n == null ? "covers fewer than 2 buys"
-        : `covers ${n} buys`;
+        n === 0 ? (both ? "don't cover your next buy" : "doesn't cover your next buy")
+        : n === 1 ? `${cover} only your next buy`
+        : n == null ? `${cover} fewer than 2 buys`
+        : `${cover} ${n} buys`;
       return {
         title: `Low funds on ${ex}`,
         message:
           // ⚠ R25: "today's tier" is DRAFT copy (powerlaw-dca).
-          `${fmtUsd2(usd)} USD ${covers} (${fmtUsd2(next)} ${per}at today's tier). ` +
+          `${have} ${covers} (${fmtUsd2(next)} ${per}at today's tier). ` +
           // Ethan, 2026-12-14: add-USD wording only; the recurring-ACH advice is dropped.
-          `Add USD to your ${ex} account to keep Auto-Buy buying. USDC isn't used for ${ex} buys.`,
+          (kraken ? `Add USD to your Kraken account to keep Auto-Buy buying. USDC isn't used for Kraken buys.`
+            : both ? `Add USD or USDC to your ${ex} account to keep Auto-Buy buying. Each buy uses only one of the two.`
+            : `Add ${only} to your ${ex} account to keep Auto-Buy buying. Your Auto-Buy buys with ${only} only.`),
         icon,
       };
     }

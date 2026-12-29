@@ -105,8 +105,7 @@ export interface ExchangeSession {
  *                       Coinbase: no; there a withdrawal unchecked for a day is told
  *   usdcBuys            the provider can buy BTC with USDC (Kraken: no, E9)
  *   reconcileBuys       buys carry a client order id and are reconciled by it
- *   snapshotBalances    balances are persisted each tick and drive the low-funds
- *                       warning (P5, ruling S3: the Kraken path only)
+ *   snapshotBalances    balances are persisted each tick for the page (P5, ruling S3: Kraken only)
  *   buyFeeRoom          the fraction a buy sets aside for the exchange's fee
  *                       (powerlaw-dca R35, R49): the fee when it is charged on top
  *                       of the order, 0 when it comes out of the quote amount.

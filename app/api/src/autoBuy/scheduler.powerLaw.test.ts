@@ -80,8 +80,9 @@ function seedConfig(over: Record<string, unknown> = {}): void {
 const runs = () => db.prepare(`SELECT * FROM autobuy_runs ORDER BY id`).all() as any[];
 const alerts = (type: string) => db.prepare(`SELECT * FROM autobuy_alerts WHERE type = ? ORDER BY id`).all(type) as any[];
 const cursor = () => (db.prepare(`SELECT next_run_at FROM autobuy_config WHERE id = 1`).get() as { next_run_at: number }).next_run_at;
-const exchangeCalls = () =>
-  stubs.listAccounts.mock.calls.length + stubs.placeMarketBuy.mock.calls.length + stubs.pollOrder.mock.calls.length;
+/** Orders placed or polled. The balance is read every tick, for the low-funds warning. */
+const orderCalls = () =>
+  stubs.placeMarketBuy.mock.calls.length + stubs.pollOrder.mock.calls.length;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -119,7 +120,7 @@ describe("the tier decides the amount (spec §2)", () => {
     expect(runs()[0]).toMatchObject({ status: "buy_placed", multiplier: tier, intended_buy_usd: usd });
   });
 
-  it("T0 a ratio of 3.0 or more: a skip row, NO exchange call of any kind, and the slot advances", async () => {
+  it("T0 a ratio of 3.0 or more: a skip row, NO order, and the slot advances", async () => {
     seedConfig();
     const spot = spotForMultiplier(0, NOW * 1000);
     stubs.getBtcUsd.mockImplementation(() => spotRate(spot));
@@ -127,7 +128,7 @@ describe("the tier decides the amount (spec §2)", () => {
     const [row] = runs();
     expect(row.ratio).toBeGreaterThanOrEqual(3); // precondition: the ratio really is at or above 3.0
     expect(row).toMatchObject({ status: "skipped_zero_multiplier", multiplier: 0, decision_price_usd: spot });
-    expect(exchangeCalls()).toBe(0);
+    expect(orderCalls()).toBe(0);
     expect(cursor()).toBe(NOW + WEEK);
   });
 });
@@ -152,7 +153,7 @@ describe("the entitlement gate (R2, R17, R18)", () => {
     await runTick(db);
     expect(runs()).toEqual([]);
     expect(cursor()).toBe(slot);
-    expect(exchangeCalls()).toBe(0);
+    expect(orderCalls()).toBe(0);
     const waiting = alerts("AUTOBUY_MEMBERSHIP_UNCONFIRMED");
     expect(waiting).toMatchObject([{ status: "active" }]);
     expect(JSON.parse(waiting[0].context_json)).toMatchObject({ reason, due_at: slot });
@@ -187,15 +188,14 @@ describe("the entitlement gate (R2, R17, R18)", () => {
     expect(alerts("AUTOBUY_MEMBERSHIP_UNCONFIRMED")[0].status).toBe("resolved");
   });
 
-  it("E2b a payment-scope token (lapsed): a skipped_not_entitled row, one alert, the slot advances, no exchange call, no price read", async () => {
+  it("E2b a payment-scope token (lapsed): a skipped_not_entitled row, one alert, the slot advances, no order", async () => {
     seedConfig();
     seedToken(db, { scope: "payment", expiresAtMs: NOW * 1000 + 7_200_000 });
     await runTick(db);
     expect(runs()).toMatchObject([{ status: "skipped_not_entitled", error_code: "payment_scope", multiplier: null, decision_price_usd: null }]);
     expect(alerts("AUTOBUY_NOT_ENTITLED")).toMatchObject([{ status: "active", latest_run_id: runs()[0].id }]);
     expect(cursor()).toBe(NOW + WEEK); // the clamp: max(stored, now) + one interval
-    expect(exchangeCalls()).toBe(0);
-    expect(stubs.getBtcUsd).not.toHaveBeenCalled();
+    expect(orderCalls()).toBe(0);
   });
 
   it("E3 the next due buy with a full token resolves the alert", async () => {

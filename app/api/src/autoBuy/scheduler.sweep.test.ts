@@ -318,7 +318,6 @@ describe("B · sweep gates", () => {
     insertSweep({ status: "failed", swept_at: SUN_START + 60 });
     const id = assigned(0.001);
     await sched.runTick(db);
-    expect(stubs.listAccounts).not.toHaveBeenCalled();
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
     expect(run(id).status).toBe("sweep_assigned");
   });
@@ -331,11 +330,10 @@ describe("B · sweep gates", () => {
     expect(stubs.placeWithdraw).toHaveBeenCalledTimes(1);
   });
 
-  it("B11 total 0.00009 BTC < SWEEP_MIN_BTC -> deferred, no listAccounts (:1001)", async () => {
+  it("B11 total 0.00009 BTC < SWEEP_MIN_BTC -> deferred (:1001)", async () => {
     seed();
     assigned(0.00009);
     await sched.runTick(db);
-    expect(stubs.listAccounts).not.toHaveBeenCalled();
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
   });
 
@@ -822,6 +820,55 @@ describe("B · the buy poll", () => {
     expect(run(id).status).toBe("buy_placed");
     expect(alerts()).toHaveLength(0);
     expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 1 });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The low-balance warning, as on Kraken (Ethan, 2026-12-28). Catches: money that runs out
+// unsaid, a balance no buy may use counted, and a warning that a dismissal doesn't end.
+// ─────────────────────────────────────────────────────────────────────────────
+describe("B · the low-balance warning", () => {
+  beforeEach(() => at(THURSDAY));
+  const has = (usd: number, usdc: number) => stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [
+    ...ACCOUNTS.data.accounts.slice(1),
+    { uuid: "u", name: "USD", currency: "USD", available_balance: { value: String(usd), currency: "USD" } },
+    { uuid: "c", name: "USDC", currency: "USDC", available_balance: { value: String(usdc), currency: "USDC" } },
+  ] } });
+  const low = () => alerts().filter((a) => a.type === "AUTOBUY_LOW_FUNDS");
+
+  // The next buy is $100; a buy is paid from one currency, never from both.
+  it.each([
+    ["usd_only", 150, 1000, 1], ["usdc_only", 1000, 50, 0], ["usd_preferred", 199, 99, 1],
+    ["usd_only", 200, 0, null], ["usdc_preferred", 100, 100, null],
+  ])("%s with $%s and %s USDC: %s buys covered (null: no warning)", async (currency_preference, usd, usdc, covered) => {
+    seed({ currency_preference });
+    has(usd, usdc);
+    await sched.runTick(db);
+    expect(low().map((a) => a.context.buys_covered)).toEqual(covered === null ? [] : [covered]);
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+  });
+
+  it("said once; dismissed, it stays away until the balance was filled up and runs low again", async () => {
+    seed({ currency_preference: "usd_only" });
+    has(150, 0);
+    await sched.runTick(db);
+    await sched.runTick(db);
+    expect(low()).toMatchObject([{ consecutive_count: 1 }]);
+    dismissAlert(db, low()[0].id);
+    await sched.runTick(db);
+    expect(low()).toEqual([]);
+    has(500, 0);
+    await sched.runTick(db);
+    has(150, 0);
+    await sched.runTick(db);
+    expect(low()).toHaveLength(1);
+  });
+
+  it("the key is refused while nothing is due: told within the tick", async () => {
+    seed();
+    stubs.listAccounts.mockResolvedValue({ ok: false, status: 401, error: "nope" });
+    await sched.runTick(db);
+    expect(alerts()).toMatchObject([{ type: "AUTOBUY_AUTH_FAILURE" }]);
   });
 });
 

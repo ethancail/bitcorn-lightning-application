@@ -20,7 +20,7 @@ export type AlertType =
   | "AUTOBUY_BUY_BELOW_MINIMUM"
   /** A withdrawal the exchange parked for approval (Kraken's approval_request_id; G1: a warning). */
   | "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"
-  /** The Kraken balance covers fewer than 2 next buys at the current multiplier (P5, E3/G3; D-P5-2: a warning). */
+  /** The balance covers fewer than 2 next buys at the current multiplier (P5, E3/G3; D-P5-2: a warning). */
   | "AUTOBUY_LOW_FUNDS"
   /** A due buy skipped: the node holds no full-scope entitlement token (powerlaw-dca R2, R18). */
   | "AUTOBUY_NOT_ENTITLED"
@@ -106,6 +106,8 @@ export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
   "AUTOBUY_NOT_ENOUGH_BTC", "AUTOBUY_WITHDRAWAL_UNCHECKED",
   // A withdrawal under way asks every 15 minutes, also while paused (2026-12-28).
   "AUTOBUY_AUTH_FAILURE",
+  // Evaluated every 15 minutes: a dismissed one came back at the next.
+  "AUTOBUY_LOW_FUNDS",
 ]);
 
 /** The minimal shape of an existing active alert the decision functions need.
