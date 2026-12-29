@@ -48,6 +48,7 @@ import {
   type UncreditedEntry,
 } from "./creditWaitAlert";
 import { hasLookedForPayments, recordScanFinished } from "./firstLook";
+import { lookForCountedPayments, watchCountedPayment } from "./paymentInChain";
 import { findSpentDeposits, markDepositsSeen } from "./spentDeposits";
 
 export interface ScanSummary {
@@ -275,11 +276,13 @@ async function runScan(): Promise<ScanSummary> {
       .sort(compareForCredit);
 
     for (let i = 0; i < ordered.length; i++) {
-      const { u, timeMs } = ordered[i];
+      const { u, height, timeMs } = ordered[i];
       try {
         const result = await processConfirmedUtxo(u, memberPubkey, policy, prices, timeMs, summary);
-        if (result === "credited") summary.credits_written++;
-        else if (result === "pending") summary.pending_attribution_written++;
+        if (result === "credited") {
+          summary.credits_written++;
+          watchCountedPayment(u.transaction_id, u.transaction_vout, height, syncedHeight);
+        } else if (result === "pending") summary.pending_attribution_written++;
       } catch (err: any) {
         const detail = err?.message ?? String(err);
         const rest = ordered.slice(i + 1);
@@ -332,6 +335,16 @@ async function runScan(): Promise<ScanSummary> {
       context: "recomputeAllTiers",
       error: err?.message ?? String(err),
     });
+  }
+
+  // Last, so that nothing above waits for it: are the payments counted lately
+  // still in the chain?
+  if (syncedHeight !== null) {
+    try {
+      await lookForCountedPayments(syncedHeight);
+    } catch (err: any) {
+      summary.errors.push({ context: "lookForCountedPayments", error: err?.message ?? String(err) });
+    }
   }
 
   return summary;

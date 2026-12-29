@@ -351,7 +351,7 @@ Computed on read — nothing is persisted. Each entry is
 
 `heading` is the plain-language title the Dashboard prints (e.g. "Daily loss limit
 reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
-`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`, `subscription/setAside.ts`,
+`channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`, `subscription/setAside.ts`, `subscription/paymentInChain.ts`,
 `subscription/signUpLimit.ts`, `lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts` — and the Dashboard falls back to
 "Treasury alert" without it; it never derives a heading from `type`.
 
@@ -361,7 +361,7 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `LOOP_OUT_AVAILABLE` · `LOOP_NOT_INSTALLED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
-`SUBSCRIPTION_PAYMENT_SET_ASIDE` · `SIGN_UPS_FULL` ·
+`SUBSCRIPTION_PAYMENT_SET_ASIDE` · `SUBSCRIPTION_PAYMENT_GONE` · `SIGN_UPS_FULL` ·
 `LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED`
 
 **`SAFE_COPY_OLD`** ("No recent safe copy of the member records") — `warning` when the
@@ -406,6 +406,14 @@ counts for it (`docs/DATABASE.md`, `subscription_price_change`). It gave no memb
 `data.payments[]`: `{ outpoint, member, amount_sats, confirmed_at, price_sats }`. Read from the
 database, so a restart keeps it. It ends when the operator counts the payment or leaves it:
 operator-runbook.md § Counting a payment by hand. That is a command, not a route.
+
+**`SUBSCRIPTION_PAYMENT_GONE`** ("A counted membership payment is gone") — `warning` when a
+payment that was counted at its first confirmation is in no block any more, seen at two block
+heights in a row by an LND that was synced (`subscription/paymentInChain.ts`). Looked for once
+per new block until it has 6 confirmations. Nothing is taken back. `data.payments[]`:
+`{ outpoint, member, amount_sats, counted_at }`. Read from the database, so a restart keeps it.
+It ends when the payment is in a block again, or when the membership time it gave has passed:
+operator-runbook.md § A counted payment is gone.
 
 **`SIGN_UPS_FULL`** ("New members had to wait") — `warning` for 24 hours from the first new node
 turned away because the hour's places were used up (`subscription/signUpLimit.ts`); a node held
