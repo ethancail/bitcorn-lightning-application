@@ -486,6 +486,11 @@ describe("the network fee of an open or a close is a cost, and counts toward the
       { type: "channel_close", fee_paid_sats: 1_920, chain_txid: "ef".repeat(32) },
       { type: "channel_close", fee_paid_sats: 2_810, chain_txid: null },
     ]);
+    // Each attempt knows its charge: one that never happens takes it back (settleStale…).
+    expect(db.prepare(
+      `SELECT c.type FROM treasury_rebalance_costs c WHERE c.id IN
+         (SELECT cost_id FROM treasury_expansion_executions UNION SELECT cost_id FROM treasury_rotation_executions)`,
+    ).all()).toHaveLength(3);
   });
 
   it("one that would reach the limit is refused, and nothing is sent", async () => {

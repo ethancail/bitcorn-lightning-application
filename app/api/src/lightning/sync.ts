@@ -11,6 +11,7 @@ import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
 import { settleChannelFees } from "../utils/loss-cap";
 import { settleStaleExpansions } from "../api/treasury-expansion";
+import { settleStaleRotations } from "../api/treasury-rotation";
 
 export function deriveNodeRole(
   pubkey: string,
@@ -136,6 +137,8 @@ async function runRound(): Promise<SyncResult> {
 
     await timer.time("settleStaleExpansions", () => settleStaleExpansions(channels)).catch((err) =>
       console.warn("[sync] could not ask LND about an unfinished channel opening:", err?.message ?? err));
+    await timer.time("settleStaleRotations", () => settleStaleRotations(channels)).catch((err) =>
+      console.warn("[sync] could not ask LND about an unfinished channel close:", err?.message ?? err));
 
     return { ok: true };
   } finally {

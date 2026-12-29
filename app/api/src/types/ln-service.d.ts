@@ -327,8 +327,12 @@ declare module "ln-service" {
     close_transaction_id?: string;
     /** The opening never went through. */
     is_funding_cancel: boolean;
+    /** The channel's id; absent for one that never confirmed. */
+    id?: string;
     is_partner_initiated?: boolean;
     partner_public_key: string;
+    /** The funding transaction. */
+    transaction_id: string;
   }
 
   export function getClosedChannels(options: { lnd: any }): Promise<{ channels: ClosedChannel[] }>;

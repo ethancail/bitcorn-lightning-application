@@ -2646,7 +2646,7 @@ async function dispatchRequest(
           }
 
           // Create execution record
-          const execId = createExpansionExecution(peerPubkey, capacitySats);
+          const execId = createExpansionExecution(peerPubkey, capacitySats, costId);
 
           try {
             // Open channel
@@ -2896,7 +2896,8 @@ async function dispatchRequest(
             channel.local_balance_sat,
             roiPpm,
             reason,
-            isForceClose
+            isForceClose,
+            costId
           );
 
           try {
