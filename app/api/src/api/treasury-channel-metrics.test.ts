@@ -51,6 +51,8 @@ const byId = () => new Map(getChannelMetrics().map((m) => [m.channel_id, m]));
 beforeEach(() => {
   db.prepare("DELETE FROM payments_forwarded").run();
   db.prepare("DELETE FROM lnd_channels").run();
+  db.prepare("DELETE FROM contacts").run();
+  db.prepare("DELETE FROM subscription").run();
 });
 
 afterAll(() => {
@@ -109,5 +111,27 @@ describe("a one-direction lane keeps nonzero forwarding under the split", () => 
     expect(d!.forwarded_volume_sats).toBe(450);
     expect(d!.reason).not.toContain("no forwarding volume");
     expect(candidates.get(C)?.reason, "C, with no forwards, is still called idle").toContain("no forwarding volume");
+  });
+});
+
+// Catches a member's quiet connection named in the "channels to close" suggestion.
+describe("rotation never suggests closing a member's channel", () => {
+  it("leaves out a tagged member and one who stopped paying; another hub stays", () => {
+    const [tagged, stopped, hub] = [pk("a"), pk("b"), pk("c")];
+    // All three idle, so each would be suggested.
+    channel(A, tagged.toUpperCase(), 540_000); // an old row in capitals
+    channel(B, stopped, 1_000_000);
+    channel(C, hub, 1_000_000);
+    const contact = db.prepare(
+      "INSERT INTO contacts (pubkey, name, notes, tags, source, created_at, updated_at) VALUES (?, ?, NULL, ?, 'manual', 1, 1)"
+    );
+    contact.run(tagged, "Smith Farm", "farmer");
+    contact.run(hub, "Another hub", "external");
+    db.prepare(
+      `INSERT INTO subscription (member_pubkey, deposit_address, derivation_path, paid_through, created_at, current_tier)
+       VALUES (?, 'bcrt1qstopped', 'p', 1, 1, 'close_due')`
+    ).run(stopped);
+
+    expect(getRotationCandidates().map((c) => c.channel_id)).toEqual([C]);
   });
 });

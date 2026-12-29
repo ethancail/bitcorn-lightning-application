@@ -2807,7 +2807,7 @@ async function dispatchRequest(
           // Get rotation candidate info for the audit record
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
-          const roiPpm = candidate?.roi_ppm ?? 0;
+          const roiPpm = getChannelMetrics().find(c => c.channel_id === channelId)?.roi_ppm ?? 0;
           // The channel list says so in the body; for the record only, so it is
           // not part of the confirmation and changes nothing about the close.
           const why = parsed.started_from !== "channel_list" ? candidate?.reason ?? "manual rotation"

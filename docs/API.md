@@ -520,7 +520,7 @@ mechanism, not introduced here.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/api/treasury/rotation/candidates` | Channels worth closing, each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
+| GET | `/api/treasury/rotation/candidates` | Channels worth closing, never a member's (tagged merchant or farmer, or with a subscription row, paid up or not), each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
 | POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed?, started_from? }`. `started_from: "channel_list"` (what the Channels page sends) only sets the words kept in `reason`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404). 429 once `max_daily_loss_sats` is reached, or when the treasury pays this close and its fee would reach it |
 | GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
