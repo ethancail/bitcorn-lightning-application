@@ -66,7 +66,7 @@ const JSON_TYPE = { "content-type": "application/json" };
 
 describe("POST /api/node/address", () => {
   it("permits: this node's own page gets a new address", async () => {
-    const out = await send("POST", "/api/node/address", { ...JSON_TYPE, origin: "http://umbrel.local:3200" });
+    const out = await send("POST", "/api/node/address", { ...JSON_TYPE, host: "umbrel.local:3101", origin: "http://umbrel.local:3200" });
     expect(out).toEqual({ status: 200, body: { address: ADDRESS } });
   });
 

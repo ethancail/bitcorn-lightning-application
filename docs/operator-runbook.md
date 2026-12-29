@@ -431,11 +431,11 @@ curl -sS -X POST http://localhost:3101/api/treasury/rebalance/loop-out/auto \
 
 Two `curl` habits now fail: `curl -X POST <url>` alone sends no Content-Type, and `curl -d '…' <url>` alone sends `application/x-www-form-urlencoded`. Add the header to both.
 
-**Cross-site browser writes are refused** with **403 `{"error":"cross_site_refused"}`**: a write whose `Origin` header names anything other than a private address, `localhost` or a `.local` name. `curl` and server-to-server calls send no `Origin` and are unaffected; so is the dashboard, which is served from a private address. If the dashboard's writes start failing with 403 after you reach it through a new hostname (for example a Tailscale MagicDNS `*.ts.net` name), that hostname is not private — use the node's IP or `umbrel.local` instead. Writes from such a hostname already failed the CORS preflight before this change.
+**Cross-site browser writes are refused** with **403 `{"error":"cross_site_refused"}`**: a write whose `Origin` header names another address than the one the node was called at, or one that is not a private address, `localhost` or a `.local` name. `curl` and server-to-server calls send no `Origin` and are unaffected; so is the dashboard, which calls the node at the address it was opened at. If the dashboard's writes start failing with 403 after you reach it through a new hostname (for example a Tailscale MagicDNS `*.ts.net` name), that hostname is not private — use the node's IP or `umbrel.local` instead. Writes from such a hostname already failed the CORS preflight before this change.
 
 **By such a hostname, reads are refused too**, in every release after v1.18.50: anything but the three member paths, asked for by a name that is not an IP address, `localhost` or `.local`, gets **421 `{"error":"host_not_served"}`**. That includes `curl` from a script. Use the node's IP or `umbrel.local`.
 
-Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for private origins.
+Why: a web page on any site could otherwise make your browser send a `text/plain` or form-encoded write to the node without a CORS preflight — including bodiless routes that move funds. The JSON Content-Type cannot be sent cross-site without a preflight, and the preflight only succeeds for the node's own page.
 
 ---
 
