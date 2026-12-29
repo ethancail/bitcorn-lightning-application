@@ -49,7 +49,7 @@ export default function Payments({ title }: { title: string }) {
 
   useEffect(() => {
     Promise.all([
-      api.getContacts().then(setContacts).catch(() => {}),
+      api.getContacts("named").then(setContacts).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));

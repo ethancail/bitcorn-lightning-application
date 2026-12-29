@@ -187,7 +187,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 
 **API client:** All calls go through `api.*` methods in `client.ts`. Add new endpoints as `api.methodName: () => apiFetch<ReturnType>("/api/path")`. Types live in the same file.
 
-**Contact name resolution:** `resolveContactName(pubkey, contacts)` in `client.ts` maps pubkeys to contact names with fallback to truncated pubkey. Used across ChannelsPage, ChannelRoiTable, PeerScoresPanel, RotationPanel, DynamicFeesPanel, and payment history. Reuses `truncPubkey` under the hood — do not duplicate the truncation logic.
+**Contact name resolution:** `resolveContactName(pubkey, contacts)` in `client.ts` maps pubkeys to names with fallback to truncated pubkey. Pages that show one name per peer pass it `getContacts("named")`: the operator's own label, then the name the member set, then their public alias (`src/utils/peer-name.ts`, which the alerts and payment errors use too). Contacts itself reads `getContacts()`, the rows as saved. Used across ChannelsPage, ChannelRoiTable, PeerScoresPanel, RotationPanel, DynamicFeesPanel, and payment history. Reuses `truncPubkey` under the hood — do not duplicate the truncation logic.
 
 **Formatting helpers need null guards:** `fmtSats`, `truncPubkey`, `resolveContactName` receive data from API responses and SQLite — all may be undefined/null. Always handle falsy inputs gracefully.
 

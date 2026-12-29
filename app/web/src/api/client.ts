@@ -199,7 +199,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ base_fee_msat, fee_rate_ppm }),
     }),
-  getContacts: () => apiFetch<Contact[]>("/api/contacts"),
+  /** The address book. `named`: for showing one name per peer — your label, then the
+   *  name the member set, then their public one. Each contact comes under that name,
+   *  and a peer with a name but no contact as a row of id 0. Not for editing. */
+  getContacts: (which?: "named") => apiFetch<Contact[]>(which ? "/api/contacts?named=1" : "/api/contacts"),
   createContact: (body: { pubkey: string; name: string; notes?: string; tags?: string[] }) =>
     apiFetch<{ ok: boolean; contact: Contact }>("/api/contacts", {
       method: "POST",
@@ -1471,7 +1474,7 @@ export function findContact(pubkey: string, contacts: Contact[]): Contact | unde
   return best;
 }
 
-/** Resolve a pubkey to a contact name, or fall back to truncated pubkey. */
+/** A peer's name, or its truncated pubkey. `contacts` from getContacts("named") gives the one name a page shows. */
 export function resolveContactName(pubkey: string, contacts: Contact[]): string {
   if (!pubkey) return "—";
   const contact = findContact(pubkey, contacts);

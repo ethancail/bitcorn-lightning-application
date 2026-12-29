@@ -12,13 +12,12 @@ import { capacityOf } from "./capacity";
 import { insertOutboundPayment } from "./persist-payments";
 import { assertRateLimit } from "../utils/rate-limit";
 import { ENV } from "../config/env";
-import { findContactByPubkey } from "../utils/contact-pubkey";
+import { knownPeerName } from "../utils/peer-name";
 import { getBtcUsd } from "../price/btcUsdCache";
 
-/** Resolve a pubkey to a contact name for error messages — the same row lane classification uses. */
+/** A peer's name for error messages. */
 function resolveContact(pubkey: string): string {
-  const row = findContactByPubkey(pubkey);
-  return row?.name ?? `${pubkey.slice(0, 12)}…`;
+  return knownPeerName(pubkey) ?? `${pubkey.slice(0, 12)}…`;
 }
 
 // ─── Exchange rate ───────────────────────────────────────────────────────────

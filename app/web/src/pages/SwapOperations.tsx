@@ -578,7 +578,7 @@ export default function SwapOperations() {
   const loadChannels = useCallback(() => {
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
     ]).then(([chs, contacts]) => {
       setChannels(
         chs.filter((c) => c.active === 1).map((c) => ({

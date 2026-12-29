@@ -23,7 +23,7 @@ export default function Liquidity() {
     try {
       const [channelsResp, contacts, nodeInfo] = await Promise.all([
         api.getChannels(),
-        api.getContacts().catch(() => [] as Contact[]),
+        api.getContacts("named").catch(() => [] as Contact[]),
         api.getNode().catch(() => null),
       ]);
       if (nodeInfo?.alias) setTreasuryAlias(nodeInfo.alias);

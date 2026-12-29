@@ -74,6 +74,7 @@ import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
 import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
+import { knownPeerNames } from "./utils/peer-name";
 import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
 import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
 import { normalizeBitcornName, validateBitcornName } from "./profile/nameValidation";
@@ -4026,12 +4027,22 @@ async function dispatchRequest(
     }
   }
 
-  // GET /api/contacts
-  if (req.method === "GET" && req.url === "/api/contacts") {
+  // GET /api/contacts: the address book. With ?named=1, what a page shows where
+  // only one name fits (utils/peer-name.ts): each contact under that name, and a
+  // row of id 0 for a peer that has a name but no contact.
+  if (req.method === "GET" && (req.url === "/api/contacts" || req.url === "/api/contacts?named=1")) {
     try {
       const rows = db
         .prepare("SELECT * FROM contacts ORDER BY name COLLATE NOCASE ASC")
         .all() as any[];
+      if (req.url !== "/api/contacts") {
+        const names = knownPeerNames();
+        for (const row of rows) row.name = names.get(row.pubkey.toLowerCase()) ?? row.name;
+        const saved = new Set(rows.map((r) => r.pubkey.toLowerCase()));
+        for (const [pubkey, name] of names) {
+          if (!saved.has(pubkey)) rows.push({ id: 0, pubkey, name, source: "auto", created_at: 0, updated_at: 0 });
+        }
+      }
       const contacts = rows.map(contactRow);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(contacts));

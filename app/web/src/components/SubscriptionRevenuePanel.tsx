@@ -1,7 +1,7 @@
 // Subscription Revenue — treasury dashboard widget.
 //
-// Data: GET /api/admin/subscription/revenue (treasury-only) + contacts
-// for display names. Contacts are best-effort, same as AdminMembers:
+// Data: GET /api/admin/subscription/revenue (treasury-only) + the peers'
+// names (getContacts("named")). Those are best-effort, same as AdminMembers:
 // a failure there falls back to truncated pubkeys, never hides revenue.
 //
 // Headline row shows the current recurring cycle BOTH ways — the
@@ -39,7 +39,7 @@ export default function SubscriptionRevenuePanel() {
     try {
       const [revenue, contacts] = await Promise.all([
         api.getAdminSubscriptionRevenue(),
-        api.getContacts().catch(() => [] as Contact[]),
+        api.getContacts("named").catch(() => [] as Contact[]),
       ]);
       setView({ kind: "ok", revenue, contacts });
     } catch {

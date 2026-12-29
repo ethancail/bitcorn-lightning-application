@@ -147,7 +147,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 
 **Contacts**
 - `contacts` — address book with tags
-- `peer_public_alias` — treasury-only: what each roster member's node announces as its public alias (outcome + last attempt). NOT a name the treasury holds — the roster shows it in its own column, and it never feeds `contacts`
+- `peer_public_alias` — treasury-only: what each roster member's node announces as its public alias (outcome + last attempt). The roster shows it in its own column, and it never feeds `contacts`; elsewhere it names a peer that has no label and set no name (`src/utils/peer-name.ts`)
 - `member_keysend_status` — tracked peers that reject keysend (24h skip window). No reader or writer since 2026-10-13; kept by decision (`decisions/2026-10-13-dormant-money-paths-dispositions-d1-d4.md`, D2/D3)
 
 **Cluster rebalance engine v1 (removed 2026-05; tables retained)**
