@@ -152,11 +152,11 @@ describe("E · classification, per operation", () => {
     const s = open();
     await cb.getBalances(s);
     stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 400, error: "not whitelisted" });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual({
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toEqual({
       ok: false, errorClass: "withdraw_address_rejected", httpStatus: 400, detail: "not whitelisted",
     });
     stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 401, error: "nope" });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ errorClass: "auth", httpStatus: 401 });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ errorClass: "auth", httpStatus: 401 });
   });
 
   // catches: a two-factor or identity refusal taken for the allow list, and an unknown one not taken seriously
@@ -263,7 +263,7 @@ describe("E · the BTC account, per session", () => {
   it("E13 withdraw and getWithdrawal before any getBalances fail, and make no network call", async () => {
     const s = open();
     const unknown = { ok: false, errorClass: "other", httpStatus: 0, detail: "btc_account_unknown" };
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toEqual(unknown);
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toEqual(unknown);
     expect(await cb.getWithdrawal(s, "tx-1")).toEqual(unknown);
     expect(stubs.listAccounts).not.toHaveBeenCalled();
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
@@ -298,14 +298,14 @@ describe("E · the BTC account, per session", () => {
   it("E15 a second session learns nothing from the first", async () => {
     await cb.getBalances(open());
     const second = open();
-    expect(await cb.withdraw(second, "bc1qdest", 0.001)).toMatchObject({ detail: "btc_account_unknown" });
+    expect(await cb.withdraw(second, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ detail: "btc_account_unknown" });
   });
 
   it("E16 a getBalances with no BTC account leaves withdraw failing as unknown", async () => {
     stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [acct("USD", "1")] } });
     const s = open();
     await cb.getBalances(s);
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ detail: "btc_account_unknown" });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ detail: "btc_account_unknown" });
     expect(stubs.placeWithdraw).not.toHaveBeenCalled();
   });
 });
@@ -315,6 +315,6 @@ describe("E · a withdrawal whose answer was unclear", () => {
     const s = open();
     await cb.getBalances(s);
     stubs.placeWithdraw.mockResolvedValueOnce({ ok: false, status: 200, error: "no_transaction_id_in_response", unclear: true });
-    expect(await cb.withdraw(s, "bc1qdest", 0.001)).toMatchObject({ ok: false, delivery: "unknown" });
+    expect(await cb.withdraw(s, "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ ok: false, delivery: "unknown" });
   });
 });

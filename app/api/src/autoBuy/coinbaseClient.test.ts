@@ -157,9 +157,9 @@ describe("A · request shapes", () => {
     expect(res).toEqual({ ok: true, order });
   });
 
-  it("A9 placeWithdraw: POST /v2/accounts/<enc>/transactions, body {type:send, to, amount: toFixed(8), currency: BTC}", async () => {
+  it("A9 placeWithdraw: POST /v2/accounts/<enc>/transactions, body {type:send, to, amount: toFixed(8), currency: BTC, idem}", async () => {
     respondJson(201, { data: { id: "tx-1" } });
-    const res = await placeWithdraw(creds, "acct/1", "bc1qdest", 0.000123456789);
+    const res = await placeWithdraw(creds, "acct/1", "bc1qdest", 0.000123456789, "11111111-2222-4333-8444-555555555555");
 
     const [url, init] = onlyCall();
     expect(url).toBe("https://api.coinbase.com/v2/accounts/acct%2F1/transactions");
@@ -170,6 +170,7 @@ describe("A · request shapes", () => {
       to: "bc1qdest",
       amount: "0.00012346",
       currency: "BTC",
+      idem: "11111111-2222-4333-8444-555555555555",
     });
     expect(res).toEqual({ ok: true, transaction_id: "tx-1" });
   });
@@ -228,7 +229,7 @@ describe("A · placeMarketBuy response handling", () => {
     respond(400, "bad request");
     expect(await placeMarketBuy(creds, 10, "USD", "bcab-x1")).toMatchObject({ ok: false, unclear: false });
     respond(400, "bad address");
-    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001)).toMatchObject({ ok: false, unclear: false });
+    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ ok: false, unclear: false });
   });
 });
 
@@ -326,7 +327,7 @@ describe("A · status handling", () => {
 
   it("A18d an empty 200 on placeWithdraw is unclear, never thrown: a throw left the sweep to be sent again", async () => {
     respond(200, "");
-    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001)).toMatchObject({ ok: false, unclear: true });
+    expect(await placeWithdraw(creds, "acct", "bc1qdest", 0.001, "11111111-2222-4333-8444-555555555555")).toMatchObject({ ok: false, unclear: true });
   });
 
   it("A19 non-JSON 2xx -> {ok:false, status, error: 'non_json_response: ' + first 200 chars}", async () => {
