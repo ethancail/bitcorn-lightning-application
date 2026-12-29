@@ -94,7 +94,7 @@ Treasury-side (all require treasury role):
 |--------|------|-------------|
 | GET | `/api/treasury/rebalance/loop-out/terms` | Min/max swap amounts |
 | GET | `/api/treasury/rebalance/loop-out/quote?amount_sats=N` | Cost breakdown |
-| GET | `/api/treasury/rebalance/loop-out/status` | Loop status + in-flight swaps |
+| GET | `/api/treasury/rebalance/loop-out/status` | Loop status + in-flight swaps (`null` when Loop doesn't answer) |
 | POST | `/api/treasury/rebalance/loop-out` | Manual swap (`{ channel_id, amount_sats }`) |
 
 Member-side swaps are a separate family under `/api/swaps/loop-out` and

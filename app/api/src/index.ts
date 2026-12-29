@@ -83,6 +83,7 @@ import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
 import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
+import { runningLoopOuts } from "./swaps/treasuryLoopOutGuards";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { openAndRecord, openingCutOff, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
@@ -3050,9 +3051,8 @@ async function dispatchRequest(
       assertTreasury(node?.node_role);
       const loop = await isLoopAvailable();
       const executions = getRebalanceExecutions(100);
-      const inFlight = executions.filter(
-        (e) => e.type === "loop_out" && (e.status === "requested" || e.status === "submitted")
-      );
+      // Asked of Loop: our rows are never closed. null when Loop doesn't answer.
+      const inFlight = loop.available ? await runningLoopOuts().then((s) => s.length, () => null) : null;
       const since24h = Date.now() - 24 * 60 * 60 * 1000;
       const completedToday = executions.filter(
         (e) => e.type === "loop_out" && e.status === "succeeded" && e.created_at >= since24h
@@ -3066,7 +3066,7 @@ async function dispatchRequest(
       res.end(JSON.stringify({
         loop_available: loop.available,
         loop_version: loop.version ?? null,
-        in_flight_swaps: inFlight.length,
+        in_flight_swaps: inFlight,
         completed_today: completedToday.length,
         total_cost_today_sats: totalCostToday,
         daily_loss_cap_remaining_sats: Math.max(0, policy.max_daily_loss_sats - dailyLoss),

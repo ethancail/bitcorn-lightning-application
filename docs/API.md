@@ -553,7 +553,7 @@ The manual circular rebalance route (`POST /api/treasury/rebalance/circular`) wa
 |--------|------|---------|
 | GET | `/api/treasury/rebalance/loop-out/terms` | Min/max swap amounts from loopd |
 | GET | `/api/treasury/rebalance/loop-out/quote?amount_sats=N[&channel_id=…]` | Quote breakdown (swap fee, prepay, miner fee, `swap_payment_dest`), plus `acceptable` and `refusal` — see below |
-| GET | `/api/treasury/rebalance/loop-out/status` | Loop availability + in-flight swaps |
+| GET | `/api/treasury/rebalance/loop-out/status` | Loop availability + `in_flight_swaps`: the Loop Outs Loop itself still runs, `null` when Loop doesn't answer |
 | POST | `/api/treasury/rebalance/loop-out` | Manual swap (`{ channel_id, amount_sats }` — nothing else is read) |
 
 **The preview's `acceptable`** means the manual swap would not be refused at

@@ -1,4 +1,5 @@
-// guards: money, trust, integrity
+// guards: money, trust, integrity, logic
+// catches: the count of swaps in flight reading our never-closed rows instead of Loop
 // The treasury's Loop Outs (Ethan's rulings, 2026-12-22): the button, POST
 // /api/admin/swaps/loop-out, pays the treasury's own wallet and nothing else,
 // and both ways in (the button and POST /api/treasury/rebalance/loop-out) obey
@@ -515,5 +516,32 @@ describe("a swap that failed after it started, in the loss record", () => {
     await loopdReports(state, reason, 30_004);
     await loopdReports(state, reason, 0);
     expect(losses()).toEqual([{ ...charged[0], fee_paid_sats: 30_004 }]);
+  });
+});
+
+describe("GET /api/treasury/rebalance/loop-out/status", () => {
+  const inFlight = async () => {
+    const req = { method: "GET", url: "/api/treasury/rebalance/loop-out/status", headers: {}, socket: { remoteAddress: "127.0.0.1" } };
+    let out = "";
+    const res = { setHeader() {}, getHeader() {}, writeHead() { return res; }, end(c?: any) { out = c; } };
+    await handleRequest(req as unknown as http.IncomingMessage, res as unknown as http.ServerResponse);
+    return JSON.parse(out).in_flight_swaps;
+  };
+
+  // Catches: a swap that ended long ago counted as running, a running one left out,
+  // and "none" said when Loop can't be asked.
+  it("counts the Loop Outs Loop still runs, not our rows, and says null when Loop doesn't answer", async () => {
+    db.prepare(`
+      INSERT INTO treasury_rebalance_executions
+        (type, tokens, outgoing_channel, incoming_channel, max_fee_sats, status, payment_hash, created_at)
+      VALUES ('loop_out', 250000, ?, ?, 0, 'submitted', 'aa', 1773200000000)
+    `).run(BIG, BIG);
+    inLoopd("SUCCESS", [BIG]);
+    expect(await inFlight()).toBe(0);
+    await expectStarted(250_000, BIG); // by the button, which writes no such row
+    inLoopd("INITIATED", [BIG]);
+    expect(await inFlight()).toBe(1);
+    s.loopUp = false;
+    expect(await inFlight()).toBeNull();
   });
 });
