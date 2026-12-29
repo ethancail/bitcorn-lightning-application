@@ -49,6 +49,10 @@ export interface LiquidityRecommendation {
   reason: string;
   urgency: "none" | "low" | "medium" | "high";
   loopAvailable: boolean;
+  /** A farmer's channel_upgrade only: the connection is full and a withdrawal
+   *  is possible now, so the reason says to withdraw. The My Channels card
+   *  reads it, so the two places say the same. */
+  withdrawNow?: boolean;
   generatedAt: number;
 }
 
@@ -155,12 +159,24 @@ const LOOP_CREDENTIALS_ABSENT = "Loop isn't ready on this node yet.";
 const LOOP_UNREACHABLE = "Loop isn't responding right now.";
 
 /**
- * The end of every channel_upgrade reason (member-first-run-ui slice 5,
+ * The end of a channel_upgrade reason (member-first-run-ui slice 5,
  * ruling (7)): the app can't make a connection bigger yet, so the advice to
  * "open a larger channel" is gone. The same words as the web's My Channels
  * hint (slice 2). Member text says "connection", never "channel".
  */
 export const UPGRADE_COMING_SOON = "Making your connection bigger is coming soon.";
+
+/**
+ * The end instead for a farmer whose connection is full and who can withdraw
+ * now (Ethan, 2026-12-28): something they can act on. The same words as the
+ * web's My Channels card.
+ */
+const WITHDRAW_INSTEAD = "Withdraw to make room to receive more.";
+
+/** Full or nearly full, as the classifier says it. */
+export function isFilling(c: ChannelClassification): boolean {
+  return c.state === "send_heavy" || c.state === "send_saturated";
+}
 
 // ─── Role: UNKNOWN ──────────────────────────────────────────────────────────
 
@@ -327,6 +343,7 @@ function recommendFarmer(
   c: ChannelClassification,
   loop: LoopAvailability,
   cfg: RecommendationConfig,
+  canWithdraw: boolean,
 ): LiquidityRecommendation {
   const now = Date.now();
   const localPct = c.memberLocalPct;
@@ -336,18 +353,19 @@ function recommendFarmer(
   // null (no rate, or no synced commitment fee) makes no size claim.
   const minSize = advisorMinimumSats("farmer", c, loop);
   const undersized = minSize != null && c.capacitySat < minSize;
-  const repeatedFilling = c.consecutiveNonHealthyRuns >= 3 &&
-    (c.state === "send_heavy" || c.state === "send_saturated");
+  const repeatedFilling = c.consecutiveNonHealthyRuns >= 3 && isFilling(c);
 
   if (undersized || repeatedFilling) {
     // member-first-run-ui slice 5, ruling (7): the dashboard's Your-earnings
     // warning, verbatim. The repeated-filling form takes the same pattern.
+    const withdrawNow = canWithdraw && isFilling(c);
+    const ending = withdrawNow ? WITHDRAW_INSTEAD : UPGRADE_COMING_SOON;
     const reason = undersized
       ? `Your connection (${fmt(c.capacitySat)} sats) is smaller than we recommend for a farmer ` +
-        `(${fmt(minSize!)} sats). ${UPGRADE_COMING_SOON}`
+        `(${fmt(minSize!)} sats). ${ending}`
       : `Your connection has been full or nearly full for ${describeSustainedRuns(c.consecutiveNonHealthyRuns)}. ` +
         `This usually means it's too small for your earnings flow. ` +
-        UPGRADE_COMING_SOON;
+        ending;
     return {
       action: "channel_upgrade",
       suggestedAmountSats: minSize,
@@ -355,6 +373,7 @@ function recommendFarmer(
       reason,
       urgency: c.urgency === "none" ? "low" : c.urgency,
       loopAvailable: false,
+      withdrawNow,
       generatedAt: now,
     };
   }
@@ -449,9 +468,12 @@ function recommendFarmer(
 
 // ─── Main dispatch ──────────────────────────────────────────────────────────
 
+/** canWithdraw: whether a withdrawal is possible now (liquidityAdvisorRoutes.ts
+ *  asks); it changes only the end of a farmer's channel_upgrade reason. */
 export function computeRecommendation(
   classification: ChannelClassification,
   loopAvailability: LoopAvailability,
+  canWithdraw = false,
 ): LiquidityRecommendation {
   const cfg = getConfig();
 
@@ -459,7 +481,7 @@ export function computeRecommendation(
     case "merchant":
       return recommendMerchant(classification, loopAvailability, cfg);
     case "farmer":
-      return recommendFarmer(classification, loopAvailability, cfg);
+      return recommendFarmer(classification, loopAvailability, cfg, canWithdraw);
     default:
       return recommendUnknown(classification, loopAvailability, cfg);
   }

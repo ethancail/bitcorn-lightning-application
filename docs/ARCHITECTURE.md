@@ -126,7 +126,7 @@ Urgency escalates on consecutive non-healthy runs.
 
 **Role-aware recommendations**: `channel_role` stored in `member_liquidity_advisor_config` (migration 032), defaults to `'unknown'` — never silently auto-classified.
 - **Merchant**: low outbound → Loop In; undersized (< 2M) or 3+ exhaustion runs → channel upgrade
-- **Farmer**: high local → Loop Out; undersized (< 1M) or 3+ filling runs → channel upgrade
+- **Farmer**: high local → Loop Out; undersized (< 1M) or 3+ filling runs → channel upgrade, which says to withdraw while the connection is full and a withdrawal is possible now
 - **Unknown**: prompts user to set role via Settings
 
 **Close/reopen is never recommended** — Loop In/Out are the normal maintenance path. Each member node ships its own `loopd` sidecar since v1.8.0, so members can execute Loop In/Out locally without treasury involvement.

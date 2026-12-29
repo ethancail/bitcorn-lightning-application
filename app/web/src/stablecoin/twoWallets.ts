@@ -20,11 +20,15 @@
 // others paid, and holds every bill. That ends by itself with the first answer. When the node goes on not answering (about a minute, PATIENCE),
 // the member can look in their other wallets and say that the bill isn't paid: or nobody could pay while that one address fails.
 //
-// It holds until the member says that this is another payment. That is said for as long as the form is
+// THIS VERY WALLET'S OWN PAYMENTS WARN, AND DON'T HOLD (`paidBefore`). The wallet's window remembers what left from its own browser, and says so there. Its other browser
+// doesn't, and the node does. For three days, as in the window: a second try by mistake comes within those, and a bill that comes every week never does, paid three days early or late too.
+// And with no question, because paying the same person the same amount again is ordinary.
+//
+// Another wallet's payment holds until the member says that this is another payment. That is said for as long as the form is
 // open, and kept nowhere: the next bill is asked about again.
 
 import type { Hex } from "viem";
-import type { AskedPayment, WentPayment } from "./client";
+import type { AskedPayment, SettlementRow, WentPayment } from "./client";
 import type { Move } from "./moves";
 import type { PendingEntry } from "./pendingStore";
 import type { UnclearTry } from "./unclearTries";
@@ -47,7 +51,7 @@ export function heldByMetaMask(tries: readonly UnclearTry[], bill: Bill, others:
   return tries.filter((t) => !t.put_away_at && !others.has(t.ref) && sameBill({ recipient: t.recipient, units: BigInt(t.units) }, bill)).reverse();
 }
 
-/** A payment by a wallet that isn't the one about to pay. */
+/** A payment by a wallet that isn't the one about to pay, or an earlier one by that very wallet (`paidBefore`). */
 export interface Elsewhere {
   /** Its reference; for money moved out, its id; for MetaMask's own not yet on the node, its transaction. */
   key: string;
@@ -97,6 +101,31 @@ const DAY = 86_400_000;
 /** When the node read it, where that says more than when it was first asked for: a payment tried again keeps the time of its first try. */
 export const readLater = (p: Elsewhere): number | null => (p.seenAt && (p.at === null || p.seenAt - p.at > DAY) ? p.seenAt : null);
 export const lastAt = (p: Elsewhere): number | null => readLater(p) ?? p.at;
+
+/** As long as the wallet's own window tells of one (RECENT_MS in wallet/src/money.ts). */
+export const AGAIN_MS = 3 * DAY;
+/** What this wallet itself paid. `pending`: those on the node are its own. `moves`: only this browser's. */
+export interface OwnPayments { rows: readonly SettlementRow[]; pending: readonly PendingEntry[]; moves: readonly Move[]; /** When a block was made, or undefined. */ timeOf: (block: number) => number | undefined }
+/**
+ * The same bill paid by this very wallet in the last three days, from whichever browser, the surest and the latest first. They count from when it went. While nobody has said when the
+ * block was made, from when the node read it, which is never earlier: so it can only warn for longer. One that the node was only told of has no such limit: it is minutes old, or
+ * soon in doubt.
+ */
+export function paidBefore({ rows, pending, moves, timeOf }: OwnPayments, bill: Bill, paying: string, now = Date.now()): Elsewhere[] {
+  const wallet = paying.toLowerCase();
+  const own = { by: "bitcorn", wallet } as const;
+  const lately = (at: number) => now - at < AGAIN_MS;
+  const all: Elsewhere[] = [
+    ...rows.filter((r) => r.direction === "sent" && lately(timeOf(r.block_number) ?? r.discovered_at)).map((r): Elsewhere => {
+      const at = timeOf(r.block_number) ?? null;
+      return { ...own, key: r.trade_ref, recipient: r.recipient_address, units: BigInt(r.amount_units_raw), state: "went", at, seenAt: at === null ? r.discovered_at : null, note: r.note ?? null, txHash: r.tx_hash as Hex };
+    }),
+    ...pending.filter((p) => p.onNode).map((p): Elsewhere => ({ ...own, key: p.trade_ref ?? p.tx_hash, recipient: p.recipient_address, units: BigInt(p.amount_units_raw), at: p.submitted_at, note: p.note ?? null, txHash: p.tx_hash, ...(p.told ? { state: "sent", told: true } : { state: "went" }) })),
+    ...moves.filter((m) => m.state === "sent" && m.wallet === wallet && m.to !== null && m.units !== null && lately(m.sentAt ?? m.at))
+      .map((m): Elsewhere => ({ ...own, key: m.id, recipient: m.to!, units: BigInt(m.units!), state: "went", at: m.sentAt ?? m.at, note: null, txHash: m.txHash ?? null, moved: true })),
+  ];
+  return all.filter((p) => sameBill(p, bill)).sort((a, b) => rank(a) - rank(b) || (lastAt(b) ?? 0) - (lastAt(a) ?? 0));
+}
 
 /** What this page has read of the other wallets' payments, for the wallet linked now. `fails`: how often in a row the node didn't answer. */
 export interface OthersRead { read: boolean; fails: number }

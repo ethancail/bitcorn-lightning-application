@@ -64,6 +64,10 @@ export interface PendingEntry {
   trade_ref?: `0x${string}`;
   /** From the node's list and not this browser's (useBitcornWallet.ts): it goes when the node has indexed it. */
   onNode?: true;
+  /** Of one on the node: the member's note. */
+  note?: string | null;
+  /** Of one on the node: somebody told it that this went, and this browser doesn't know that by itself. Any device on the member's network can say that. */
+  told?: true;
 }
 
 function keyFor(memberPubkey: string): string {

@@ -127,6 +127,8 @@ export const T = {
     collect: (amount: string, on: string, went: boolean) => `You already brought ${amount} over from this account${on}, ${went ? "and it arrived. This brings over more." : "and we can't tell yet if it arrived. If it did, this brings over more."}`,
   },
   on: (day: string, time: string) => ` on ${day} at ${time}`,
+  /** The node's word, and said as that: this browser itself remembers no such payment. */
+  nodeTwice: (amount: string, on: string, read: boolean) => (read ? `Your node says that you already paid ${amount} to this address${on}. If that was for the same thing, this pays it again.` : `Your node was told that you sent ${amount} to this address${on}. It hasn't seen it on the network yet. If that was for the same thing, this pays it again.`),
   payAgain: "Pay it again", sendAgain: "Move it again", bringMore: "Bring in more",
   sentTitle: "Sent", sent: (amount: string, name?: string) => `You sent ${amount}${name ? ` to ${name}` : ""}. The network has confirmed it.`,
   /** For a payment. What they got isn't said: the fee can have moved in the last seconds. */

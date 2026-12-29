@@ -137,9 +137,9 @@ describe("window.confirm is not used for anything that moves funds", () => {
     // action, which is gated by ActionConfirmModal and proven so by
     // StrategyTab.missedBlock.test.tsx; it is a real hole in this guard.
     //
-    // The previous comment here said the remaining confirm() sites — StrategyTab,
-    // CoinbaseCard, DayForm — "guard config changes and a row delete… none is in
-    // this list". StrategyTab IS in this list now, and Execute Now is still a
+    // The previous comment here said the remaining confirm() sites, StrategyTab
+    // and CoinbaseCard among them, "guard config changes… none is in this
+    // list". StrategyTab IS in this list now, and Execute Now is still a
     // bare confirm(), so that sentence is retired rather than edited.
     //
     // Widening the regex to `/\b(window\.)?confirm\s*\(/` would catch it and

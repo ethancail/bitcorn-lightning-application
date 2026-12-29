@@ -63,6 +63,9 @@ dev/lnd/
 # Brainstorming session artifacts
 .superpowers/
 
+# claude-flow's local state (agents, tasks, metrics)
+.claude-flow/
+
 # Cloudflare wrangler local-dev secrets (gitignored — never commit)
 cloudflare-worker/.dev.vars
 # Wrangler's local-dev state cache (miniflare KV, etc.) — per-machine.
