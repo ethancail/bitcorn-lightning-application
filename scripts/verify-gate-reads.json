@@ -348,6 +348,10 @@
     "app/api/src/autoBuy/scheduler.withdrawalRecord.test.ts": [
       "app/api/src/db/migrations/**"
     ],
+    "app/api/src/db/migrate.capitalPolicyZero.test.ts": [
+      "app/api/src/db/migrations/013_treasury_capital_policy.sql",
+      "app/api/src/db/migrations/107_capital_policy_no_zero_protection.sql"
+    ],
     "app/api/src/db/migrate.failedWithdrawalNotices.test.ts": [
       "app/api/src/db/migrations/**"
     ]
