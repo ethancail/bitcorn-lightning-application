@@ -157,8 +157,8 @@ describe("Top Up while the connection is up, or unknown", () => {
 // tell the member where the money is.
 describe("the status sentences say where the money is", () => {
   it("statusText('completed') names the amount added to the connection", () => {
-    expect(statusText("completed", 250_000, null)).toBe("Top up complete. 250,000 sats added to your connection.");
-    expect(statusText("completed", 1_234_567, null)).toBe("Top up complete. 1,234,567 sats added to your connection.");
+    expect(statusText("completed", 250_000, null)).toBe("Top up complete. 250,000 sats added to your connection, less the swap fee.");
+    expect(statusText("completed", 1_234_567, null)).toBe("Top up complete. 1,234,567 sats added to your connection, less the swap fee.");
   });
 
   // Ethan's W5 ruling (10), 2026-12-11: the executing sentence, pinned only
