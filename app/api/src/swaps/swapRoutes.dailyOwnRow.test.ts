@@ -50,7 +50,7 @@ vi.mock("./swapService", async (importOriginal) => {
 });
 vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
-  getLndChainAddresses: async () => ["bcrt1qtest", "bc1qtest"], // the node's own wallet
+  ownsLndChainAddress: async () => true, // the node's own wallet
 }));
 vi.mock("../utils/btc-address", () => ({ validateOnchainAddress: () => ({ ok: true }) }));
 

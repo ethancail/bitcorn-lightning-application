@@ -16,6 +16,7 @@ const stubs = vi.hoisted(() => ({
   createLoopOutQuote: vi.fn(),
   initiateSwap: vi.fn(),
   getLndChainAddresses: vi.fn(),
+  ownsLndChainAddress: vi.fn(),
 }));
 
 vi.mock("./swapService", () => ({
@@ -33,7 +34,7 @@ vi.mock("./loopProvider", () => ({ isLoopAvailable: async () => ({ available: tr
 vi.mock("./running", () => ({ assertNoneRunning: vi.fn() }));
 vi.mock("../api/read", () => ({ getNodeInfo: () => ({ pubkey: MEMBER, node_role: "member", membership_status: "active" }) }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
-vi.mock("../lightning/lnd", () => ({ getLndChainAddresses: stubs.getLndChainAddresses }));
+vi.mock("../lightning/lnd", () => ({ getLndChainAddresses: stubs.getLndChainAddresses, ownsLndChainAddress: stubs.ownsLndChainAddress }));
 // No stored connection, so no old figures to read again (withdrawPreQuote.test.ts has those).
 vi.mock("../lightning/hubChannel", () => ({ getHubChannelForDisplay: () => null }));
 vi.mock("../lightning/persist-channels", () => ({ persistChannels: vi.fn() }));
@@ -62,6 +63,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   stubs.getLndChainAddresses.mockResolvedValue(["bc1qearlier", OWN]);
+  stubs.ownsLndChainAddress.mockResolvedValue(false); // an LND that can't sign: the list decides
   stubs.createLoopOutQuote.mockResolvedValue({ swapRequest: { id: "r1", swap_type: "loop_out" }, quote: {} });
   stubs.initiateSwap.mockResolvedValue({ id: "r1" });
 });
@@ -71,6 +73,14 @@ describe("a member's withdrawal goes only to the node's own wallet", () => {
     expect((await quote(OWN)).status).toBe(200);
     expect((await start(OWN)).status).toBe(200);
     expect(stubs.initiateSwap).toHaveBeenCalledWith("r1", OWN, expect.anything());
+  });
+
+  it("a wallet with too many addresses to list in time can still withdraw, and only to itself", async () => {
+    stubs.getLndChainAddresses.mockRejectedValue(new Error("ETIMEDOUT"));
+    stubs.ownsLndChainAddress.mockImplementation(async (a: string) => a === OWN);
+    expect((await quote(OWN.toUpperCase())).status).toBe(200);
+    expect((await start(OWN)).status).toBe(200);
+    expect(await quote(OTHER)).toMatchObject({ status: 503, body: { error: "address_unchecked" } });
   });
 
   it("another address is refused at the quote and at the start", async () => {

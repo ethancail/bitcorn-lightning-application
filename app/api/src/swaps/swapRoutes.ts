@@ -31,7 +31,7 @@ import { isLoopAvailable } from "./loopProvider";
 import { assertNoneRunning } from "./running";
 import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
-import { getLndChainAddresses, getLndChannels } from "../lightning/lnd";
+import { getLndChainAddresses, getLndChannels, ownsLndChainAddress } from "../lightning/lnd";
 import { getHubChannelForDisplay } from "../lightning/hubChannel";
 import { persistChannels } from "../lightning/persist-channels";
 import { channelDataFreshness } from "../api/memberStatsFreshness";
@@ -94,9 +94,13 @@ function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
 /** A member's withdrawal goes only to the node's own wallet (Ethan's yes,
  *  2026-12-28). The page always sends an address it has just made, which LND lists
  *  at once; this stops any other caller. True when it has already answered: the
- *  address is another wallet's, or LND couldn't say. LND reads its whole list for
- *  this, so it gets longer than a fast read. */
+ *  address is another wallet's, or LND couldn't say. LND is asked to sign with the
+ *  address first, which is as quick with 50,000 addresses as with one. Only when it
+ *  can't is the whole list read, which takes longer than a fast read. */
 async function refusedAddress(res: Res, address: unknown): Promise<boolean> {
+  // Bech32 may be written in capitals; LND knows it in small letters.
+  const wanted = typeof address === "string" ? address.toLowerCase() : null;
+  if (wanted !== null && (await ownsLndChainAddress(wanted))) return false;
   let own: string[];
   try {
     own = await getLndChainAddresses(LND_GOSSIP_CALL_TIMEOUT_MS);
@@ -108,8 +112,7 @@ async function refusedAddress(res: Res, address: unknown): Promise<boolean> {
     });
     return true;
   }
-  // Bech32 may be written in capitals; LND lists it in small letters.
-  if (typeof address === "string" && own.includes(address.toLowerCase())) return false;
+  if (wanted !== null && own.includes(wanted)) return false;
   console.warn("[swaps] member Loop Out refused: the address isn't this node's own");
   json(res, 400, {
     error: "address_not_own",

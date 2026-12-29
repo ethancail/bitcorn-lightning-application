@@ -41,7 +41,7 @@ vi.mock("../lightning/loop", async (importOriginal) => {
 });
 vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
-  getLndChainAddresses: async () => ["bcrt1qtest"], // the node's own wallet
+  ownsLndChainAddress: async () => true, // the node's own wallet
   getLndChannels: lnd.getLndChannels,
 }));
 vi.mock("./loopProvider", async (importOriginal) => {
