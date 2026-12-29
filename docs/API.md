@@ -338,7 +338,7 @@ Off unless `BITCORN_WALLET_URL` is set to the wallet page's address: `https://`,
 | GET | `/api/treasury/channel-metrics` | Per-channel profitability and payback |
 | GET | `/api/treasury/peers/performance` | Per-peer totals over its channels (capacity, local, forwarded volume and fees, rebalance costs, net fees), `weighted_roi_ppm`, `uptime_ratio`, and `peer_score`, the two multiplied |
 | GET | `/api/treasury/fee-policy` | Current routing fee policy |
-| POST | `/api/treasury/fee-policy` | Save the policy (`{ base_fee_msat, fee_rate_ppm }`) and set it on every channel, one by one, each with the time lock it has: `{ ok, policy, not_applied: [{ channel_id, error }] }`. A channel whose time lock can't be read is left alone (`time_lock_unknown`), and one that LND refuses carries LND's reason. 500 when no channel took it; the policy is saved all the same |
+| POST | `/api/treasury/fee-policy` | Save the policy (`{ base_fee_msat, fee_rate_ppm }`) and set it on every channel, one by one, each with the time lock it has: `{ ok, policy, not_applied: [{ channel_id, error }] }`. A channel whose time lock can't be read is left alone (`time_lock_unknown`), and one that LND refuses carries LND's reason. 500 when no channel took it; the policy is saved all the same. The sync loop sets the saved policy on a channel opened later, and on one this save didn't reach |
 | GET | `/api/treasury/fees/dynamic-preview` | The fee rate each channel would get from its liquidity health: `[{ channel_id, peer_pubkey, health_classification, imbalance_ratio, base_fee_rate_ppm, target_fee_rate_ppm, adjustment_factor }]`. Changes nothing |
 | GET | `/api/treasury/liquidity-health` | Per-channel health + recommendations |
 | GET | `/api/treasury/capital-policy` | Current capital guardrails |
@@ -355,7 +355,7 @@ Computed on read — nothing is persisted. Each entry is
 `heading` is the plain-language title the Dashboard prints (e.g. "Daily loss limit
 reached"). The API sets it where each alert is created — `treasury-alerts.ts`,
 `channelDataStaleness.ts`, `lndFaultAlerts.ts`, `subscription/creditWaitAlert.ts`, `subscription/setAside.ts`, `subscription/paymentInChain.ts`,
-`subscription/signUpLimit.ts`, `lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts` — and the Dashboard falls back to
+`subscription/signUpLimit.ts`, `lightning/channelAcceptor.ts`, `lightning/lndVersion.ts`, `db/safeCopy.ts`, `api/treasury-fee-policy.ts` — and the Dashboard falls back to
 "Treasury alert" without it; it never derives a heading from `type`.
 
 Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
@@ -365,7 +365,8 @@ Types: `ROTATION_CANDIDATES_PRESENT` · `DAILY_LOSS_CAP_EXCEEDED` ·
 `CHANNEL_DATA_STALE` · `CHANNEL_PEERS_UNCLASSIFIED` ·
 **`LND_FAULT`** · **`ONCHAIN_RESERVE_CHECK_SKIPPED`** · `SUBSCRIPTION_PAYMENT_UNCREDITED` ·
 `SUBSCRIPTION_PAYMENT_SET_ASIDE` · `SUBSCRIPTION_PAYMENT_GONE` · `SIGN_UPS_FULL` ·
-`LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED`
+`LND_VERSION_OUTDATED` · `CHANNEL_GATE_OFFLINE` · `SAFE_COPY_OLD` · `SAFE_COPY_REFUSED` ·
+`FEE_POLICY_NOT_SET`
 
 **`SAFE_COPY_OLD`** ("No recent safe copy of the member records") — `warning` when the
 treasury's last good copy of its own database is more than 3 hours old, or when none was made
@@ -392,6 +393,11 @@ treasury's LND reports a version below 0.21.2 (Umbrel's Lightning Node app shipp
 end-of-life Tor before its 2026-07-10 update). `data`: `{ version, minimum }`. Read from the
 sync loop's in-memory value, so it is silent before the first read; its heading is set in
 `lightning/lndVersion.ts`.
+
+**`FEE_POLICY_NOT_SET`** ("Routing fee not set on a channel") — `warning` when an active channel
+still doesn't have the saved routing fee an hour after both the channel was first seen and the
+fee was saved. The sync loop tries every round until LND takes it. `data`: `{ channel_ids }`.
+Treasury only. `api/treasury-fee-policy.ts`.
 
 **`SUBSCRIPTION_PAYMENT_UNCREDITED`** ("Membership payments not credited yet") —
 a subscription deposit output with ≥6 confirmations that is in neither
