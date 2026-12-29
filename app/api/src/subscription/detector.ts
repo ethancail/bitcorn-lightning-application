@@ -10,25 +10,19 @@
 // classify it (credit vs pending-attribution), and write the ledger
 // rows.
 //
-// `getUtxos` is the ONLY source of which outputs exist, their amounts and
-// their addresses — not `getChainTransactions`, because chain-transactions
-// returns net per-tx amounts, not per-output, which can't disambiguate when
-// one tx pays two members. UTXOs give per-output amounts cleanly.
-// `getChainTransactions` IS used, but only as a txid → (confirming block,
-// height) lookup for each candidate (confirmationTime.ts). A confirmation
-// time is a property of a transaction, not an output, and no amount or
-// attribution is read from that call, so the per-output problem does not
-// return.
+// Outputs that LND's wallet has spent already are not in `getUtxos`; those come
+// from the raw transactions (spentDeposits.ts) and join the same list. The
+// amounts are always per output, never `getChainTransactions`' own, which are
+// net per transaction and can't tell two members paid by one apart. That call
+// is otherwise only a txid → (confirming block, height) lookup for each
+// candidate (confirmationTime.ts).
 //
 // Every credit computes from the deposit output's CONFIRMATION TIME (the
 // confirming block's header nTime), never the wall clock — recredit-check,
 // bitcorn-research specs/2026-11-13-recredit-check-credit-from-confirmation-
 // time-spec.md. With a member's outputs folded in ascending confirmation
-// height, a DB restore that replays still-unspent outputs reproduces the
-// original paid_through exactly (spec §5). Once a UTXO is later swept by an admin
-// action, it disappears from `getUtxos`, but by then the credit row
-// is durable in `subscription_payment`. The 15-second sync cadence
-// vs weeks-apart manual sweeps makes the race window negligible.
+// height, a DB restore that replays the outputs confirmed since reproduces the
+// original paid_through exactly (spec §5).
 //
 // Also handles per-tick member discovery: any peer present in
 // `lnd_channels` but missing from `subscription` is allocated a fresh
@@ -54,6 +48,7 @@ import {
   type UncreditedEntry,
 } from "./creditWaitAlert";
 import { hasLookedForPayments, recordScanFinished } from "./firstLook";
+import { findSpentDeposits, markDepositsSeen } from "./spentDeposits";
 
 export interface ScanSummary {
   skipped_reason?: "first_run_not_acknowledged" | "lnd_unavailable" | "scan_in_flight";
@@ -169,7 +164,7 @@ async function runScan(): Promise<ScanSummary> {
 
   // Members are not answered until a scan has seen the whole chain
   // (firstLook.ts). Read before the coins, so "synced" covers what they show.
-  const lndSynced = hasLookedForPayments() || (await isLndSynced());
+  const syncedHeight = await readSyncedHeight();
 
   // Step 2: pull current UTXO set from LND. Confirmation filter
   // applied client-side because we want to count even unconfirmed
@@ -196,11 +191,24 @@ async function runScan(): Promise<ScanSummary> {
   }
 
   // Step 4: the candidates — confirmed, at a deposit address, in neither
-  // table. getUtxos order is never relied on.
+  // table. getUtxos order is never relied on. A failed look for spent ones
+  // holds nobody else up: the mark stays, and the next scan looks again.
   const { policy, prices } = getPolicyAndPrices();
-  const deposits = utxos.filter(
-    (u) => (u.confirmation_count ?? 0) >= 1 && addressToMember.has(u.address),
-  );
+  let lookedForSpent = syncedHeight !== null;
+  let spent: Utxo[] = [];
+  if (syncedHeight !== null) {
+    try {
+      spent = await findSpentDeposits(addressToMember.keys(), utxos, syncedHeight);
+    } catch (err: any) {
+      lookedForSpent = false;
+      summary.errors.push({ context: "findSpentDeposits", error: err?.message ?? String(err) });
+      console.warn(`[subscription] could not look for payments already spent; the next scan tries again: ${err?.message ?? err}`);
+    }
+  }
+  const deposits = [
+    ...utxos.filter((u) => (u.confirmation_count ?? 0) >= 1 && addressToMember.has(u.address)),
+    ...spent,
+  ];
   const candidates = deposits.filter(
     (u) => !alreadyRecorded(u.transaction_id, u.transaction_vout),
   );
@@ -303,6 +311,7 @@ async function runScan(): Promise<ScanSummary> {
     });
   }
   setUncreditedSnapshot({ as_of: Date.now(), entries });
+  if (syncedHeight !== null && lookedForSpent && entries.length === 0) markDepositsSeen(syncedHeight);
   for (const outpoint of [...uncreditedWarnLog.keys()]) {
     const why = left.get(outpoint);
     if (!why || why.cause === "held_behind") uncreditedWarnLog.delete(outpoint);
@@ -314,10 +323,10 @@ async function runScan(): Promise<ScanSummary> {
   try {
     const tiers = recomputeAllTiers(policy);
     noteTransitions(summary, tiers);
-    if (lndSynced && !hasLookedForPayments()) {
+    if (lookedForSpent && !hasLookedForPayments()) {
       console.log("[subscription] first look for payments done; members are answered from now on");
     }
-    recordScanFinished(lndSynced);
+    recordScanFinished(lookedForSpent);
   } catch (err: any) {
     summary.errors.push({
       context: "recomputeAllTiers",
@@ -337,11 +346,13 @@ function noteTransitions(summary: ScanSummary, tiers: RecomputeSummary): void {
   }
 }
 
-async function isLndSynced(): Promise<boolean> {
+/** LND's block height, or null while it is not synced or gives no answer. */
+async function readSyncedHeight(): Promise<number | null> {
   try {
-    return (await getLndInfo()).synced_to_chain === true;
+    const info = await getLndInfo();
+    return info.synced_to_chain === true ? info.block_height ?? null : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

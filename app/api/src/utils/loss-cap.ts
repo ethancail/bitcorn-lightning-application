@@ -14,6 +14,7 @@ import {
 import { getLndChainTransactionsAfter, getLndPaymentsSince, getLndPendingChannels } from "../lightning/lnd";
 import { loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
 import { loopdRefused } from "../swaps/loopCallError";
+import { rawTxOutputs } from "./raw-tx";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -163,27 +164,5 @@ export async function settleChannelFees(): Promise<void> {
 
 /** What a raw transaction (hex) pays out, over all its outputs. */
 function outputsTotalSats(rawHex: string): number {
-  const tx = Buffer.from(rawHex, "hex");
-  let at = 4; // version
-  if (tx[at] === 0) at += 2; // segwit marker and flag
-  const count = () => {
-    const first = tx.readUInt8(at++);
-    if (first < 0xfd) return first;
-    const size = first === 0xfd ? 2 : 4;
-    at += size;
-    return tx.readUIntLE(at - size, size);
-  };
-  for (let inputs = count(); inputs > 0; inputs--) {
-    at += 36; // the output it spends
-    const script = count();
-    at += script + 4; // and the sequence
-  }
-  let total = 0;
-  for (let outputs = count(); outputs > 0; outputs--) {
-    total += Number(tx.readBigUInt64LE(at));
-    at += 8;
-    const script = count();
-    at += script;
-  }
-  return total;
+  return rawTxOutputs(rawHex).reduce((sum, output) => sum + output.tokens, 0);
 }

@@ -595,8 +595,9 @@ export async function getLndChainTransactions() {
 /**
  * On-chain transactions confirmed ABOVE `afterHeight` (plus unconfirmed ones),
  * a height window over the wallet history. Used by the subscription detector
- * only as a txid → (confirming block hash, height) lookup — never for amounts
- * or attribution, which stay with getUtxos (subscription/detector.ts header).
+ * as a txid → (confirming block hash, height) lookup, and for the raw
+ * transactions a payment already spent is read from (subscription/detector.ts
+ * header). `tokens` is net per transaction: never a payment's amount.
  *
  * A separate wrapper so GET /api/node/onchain-status keeps its whole-history
  * getLndChainTransactions() unchanged.

@@ -680,6 +680,10 @@ cp "$D/bitcorn.sqlite" "$T/"; if [ -e "$D/bitcorn.sqlite-wal" ]; then cp "$D/bit
 after=$(stat -c '%n %s %y' "$D/bitcorn.sqlite" "$D/bitcorn.sqlite-wal" 2>/dev/null)
 if [ "$before" = "$after" ]; then sqlite3 -readonly "$T/bitcorn.sqlite" "SELECT deposit_address FROM subscription"; else echo "the DB changed during the copy: is an API still running?"; fi
 rm -rf "$T"
+# The scan also looks for payments already spent, from the block in this table on (migration 110).
+# Empty it, or the first start counts the gate's payments although the sweep spends them. "no such
+# table" is fine: the restored copy is older, and the first start begins at today's block.
+sqlite3 "$D/bitcorn.sqlite" "DELETE FROM subscription_deposits_seen"
 
 # 2. Treasury's UTXOs. Note the outpoint of each one whose address is in that list.
 docker exec -u lnd polar-n1-Treasury lncli --network regtest listunspent
@@ -701,7 +705,7 @@ docker exec -u bitcoin polar-n1-backend1 bitcoin-cli -regtest generatetodescript
 
 The gate session saves the pre-flight's full output to a dated file outside the repo. The gate record is a vault `investigations/` record. It holds that output verbatim, the DB backup path, its sha256 values and the session transcript id. If a run allocated (gate 1 advanced Treasury's regtest wallet address index by one) or mined a block under `--repair`, its record says the run is not fully restorable.
 
-**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses) leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
+**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses), with the emptied `subscription_deposits_seen`, leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
 
 ### Gate prompt template
 
