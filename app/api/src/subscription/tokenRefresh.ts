@@ -215,10 +215,11 @@ function getKeptTreasuryUrl(): string | null {
 }
 
 /**
- * Keeps an address the Worker named, for when it names none. The one caller is the
+ * Keeps an address the Worker named, for when it gives no answer. The one caller is the
  * verifying fetch (memberStatusClient.ts), after an answer from that address passed
- * the check against the treasury key in the release: an address nobody proved never
- * replaces one that somebody did.
+ * the check against the treasury key in the release: an address where the treasury
+ * doesn't answer never replaces one where it did. That is all it shows, so whatever
+ * is read from a kept address is checked like the rest.
  */
 export function keepTreasuryUrl(url: string): void {
   if (ENV.treasuryApiUrl || url === getKeptTreasuryUrl()) return;
@@ -367,7 +368,7 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
   //     secret put TREASURY_API_URL`, all members discover it without
   //     per-node SSH. The same fetch also returns the treasury Ed25519
   //     public-key JWK, which we cache for member-side JWT validation.
-  //  4. If the Worker names none, the last address where the treasury proved
+  //  4. If the Worker gives no answer, the last address where the treasury proved
   //     itself (getKeptTreasuryUrl).
   //  5. Otherwise return a transport_error and let the next try retry.
   let baseUrl: string | null = null;
@@ -389,8 +390,9 @@ export async function refreshLocalToken(): Promise<RefreshResult> {
       if (treasuryInfo.api_url) {
         baseUrl = treasuryInfo.api_url;
       }
+    } else {
+      baseUrl = getKeptTreasuryUrl();
     }
-    baseUrl ??= getKeptTreasuryUrl();
   }
   // Cache the resolved URL for synchronous reads by the member-side
   // status proxy (statusHandler.ts). Members poll status every 15s;

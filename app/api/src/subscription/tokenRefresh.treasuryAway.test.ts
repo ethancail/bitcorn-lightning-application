@@ -88,6 +88,10 @@ it("the Worker is away: the token comes from the address where the treasury last
   expect((await status.fetchLocalSubscriptionStatus()).ok).toBe(false);
   expect(kept()).toBe("https://treasury.test");
 
+  // The Worker answers and names no address it may: that isn't being away.
+  net.named = "http://plain.test";
+  expect(await refresh.refreshLocalToken()).toMatchObject({ ok: false, no_treasury_url: true });
+
   net.named = null;
   expect((await refresh.refreshLocalToken()).ok).toBe(true);
   expect(lastAsked()).toBe("https://treasury.test");
