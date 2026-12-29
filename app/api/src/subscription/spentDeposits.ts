@@ -21,20 +21,37 @@ import { WINDOW_SLACK_BLOCKS } from "./confirmationTime";
 
 type Utxo = Awaited<ReturnType<typeof getLndUtxos>>["utxos"][number];
 
-function seenHeight(): number | null {
+/** How far payments were looked for. */
+export function seenHeight(): number | null {
   const row = db.prepare("SELECT block_height AS h FROM subscription_deposits_seen WHERE id = 1").get() as
     | { h: number }
     | undefined;
   return row?.h ?? null;
 }
 
-/** Everything confirmed up to `height` is counted or set aside. */
-export function markDepositsSeen(height: number): void {
-  db.prepare("INSERT OR REPLACE INTO subscription_deposits_seen (id, block_height) VALUES (1, ?)").run(height);
+/**
+ * Everything confirmed up to `height` is counted or set aside. `before` is the mark
+ * read before the scan read the members: if it has moved since, the operator put a
+ * member back meanwhile (cli/put-back-member.ts), whom that scan didn't look for,
+ * and the mark stays for the next one.
+ */
+export function markDepositsSeen(height: number, before: number | null): void {
+  db.prepare(
+    `INSERT OR REPLACE INTO subscription_deposits_seen (id, block_height)
+     SELECT 1, ? WHERE (SELECT block_height FROM subscription_deposits_seen WHERE id = 1) IS ?`,
+  ).run(height, before);
+}
+
+/** Look again from `height`. Always changes the mark, so that a scan under way sees it. */
+export function moveDepositsSeenBack(height: number): void {
+  const seen = seenHeight();
+  db.prepare("INSERT OR REPLACE INTO subscription_deposits_seen (id, block_height) VALUES (1, ?)").run(
+    seen === null ? height : Math.min(height, seen - 1),
+  );
 }
 
 /** The output script of a deposit address, hex. They are all p2wpkh (createLndChainAddress). */
-function scriptOf(address: string): string | null {
+export function scriptOf(address: string): string | null {
   try {
     const [version, ...words] = bech32.decode(address).words;
     const program = Buffer.from(bech32.fromWords(words));
