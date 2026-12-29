@@ -82,8 +82,7 @@
 #          https://ghcr.io/v2/ethancail/bitcorn-lightning-application/loopd/manifests/latest
 #
 #    200 = public. 401/404 = flip the package to public in its GHCR settings.
-#    (api and web both answer 200 today; loopd 404s because it does not exist
-#    yet.)
+#    (loopd is published and public; a new version's tag inherits that.)
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Upstream release to ship ─────────────────────────────────────────────────
@@ -218,11 +217,14 @@ FROM ${BASE_IMAGE}
 
 ARG LOOP_VERSION
 
-# The loop version lives in a LABEL, not in the image tag: this image is tagged
+# The loop version lives in the LABELS, not in the image tag: this image is tagged
 # with the Bitcorn app version, mirroring api and web (docker-publish.yml's
-# build-loopd). So the label is the only place the shipped loopd version is
-# recorded on the artifact — read it with:
-#     docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' <image>
+# build-loopd). Read it from the release page's address, which every published
+# image carries:
+#     docker inspect --format '{{index .Config.Labels "biz.bitcorn.loop.upstream"}}' <image>
+# org.opencontainers.image.version says it too, but only because build-loopd sets
+# it again: a label the workflow passes replaces the one here, and on older
+# images (1.18.55 is one) that label is the app version or "latest".
 LABEL org.opencontainers.image.title="bitcorn loopd" \
       org.opencontainers.image.description="Lightning Labs loopd, repackaged from upstream release binaries so the arm64 image actually contains an arm64 binary." \
       org.opencontainers.image.source="https://github.com/ethancail/bitcorn-lightning-application" \
