@@ -1143,6 +1143,13 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 .daybreak-editor-field { font-size: 1rem; }
 .identity-input { font-size: 0.875rem; }
 .autobuy-filter { font-size: 0.75rem; }
+
+/* Auto-Buy's purchases and alerts; cards on a phone (.phone-card, below). */
+.autobuy-table { width: 100%; font-size: 0.8125rem; border-collapse: collapse; }
+.autobuy-table tr { border-bottom: 1px solid var(--border); }
+.autobuy-table :is(th, td) { padding: 8px 12px; text-align: left; }
+.autobuy-table th { color: var(--text-2); }
+.autobuy-table .num { text-align: right; }
 .coinbase-key-input { font-size: 0.75rem; }
 
 /* Auto-Buy's help links (Kraken and Coinbase cards). Bare <a> drew the
@@ -3756,15 +3763,15 @@ div:has(> .action-confirm-input) + .dialog-actions {
    on its own line, then each value with its column's name (data-label)
    beside it, nothing hidden. Opt-in, by class, on the J2 tables (R4) and,
    by drive-mode P2's R34 item 4, Payments' history (.phone-card) and
-   Withdraw's history (.phone-fit, below): .phone-card is always a card on a
-   phone. The other tables keep today's sideways scroll (.data-table's 600px
+   Withdraw's history (.phone-fit, below), and Auto-Buy's purchases and alerts
+   (Ethan, 2026-12-28): .phone-card is always a card on a phone. The other tables keep today's sideways scroll (.data-table's 600px
    minimum above). Kept after every
    table rule so it wins on order as well as specificity. */
 @media (max-width: 767px) {
-  :is(.data-table, .sub-history-table).phone-card { display: block; width: 100%; min-width: 0; }
-  :is(.data-table, .sub-history-table).phone-card :is(thead, colgroup) { display: none; }
-  :is(.data-table, .sub-history-table).phone-card tbody { display: block; width: 100%; }
-  :is(.data-table, .sub-history-table).phone-card tr {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card { display: block; width: 100%; min-width: 0; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card :is(thead, colgroup) { display: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tbody { display: block; width: 100%; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -3772,10 +3779,10 @@ div:has(> .action-confirm-input) + .dialog-actions {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
   }
-  :is(.data-table, .sub-history-table).phone-card tr:last-child { border-bottom: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr:last-child { border-bottom: none; }
   /* Each cell is one unit, label beside value: in round 1 a label floated
      away from its value when the cell shrank and wrapped between the two. */
-  :is(.data-table, .sub-history-table).phone-card td {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td {
     display: flex;
     align-items: baseline;
     gap: 6px;
@@ -3785,20 +3792,22 @@ div:has(> .action-confirm-input) + .dialog-actions {
     border: none;
     white-space: nowrap;
   }
-  :is(.data-table, .sub-history-table).phone-card td.td-primary { flex: 1 0 100%; font-weight: 600; white-space: normal; }
-  :is(.data-table, .sub-history-table).phone-card td:not(.td-primary)::before {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td.td-primary { flex: 1 0 100%; font-weight: 600; white-space: normal; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td:not(.td-primary)::before {
     content: attr(data-label);
     flex: none;
     font-family: var(--mono);
     font-size: var(--d-label);
     color: var(--text-3);
   }
-  :is(.data-table, .sub-history-table).phone-card tr.row-detail td { flex: 1 0 100%; white-space: normal; }
-  :is(.data-table, .sub-history-table).phone-card tr.row-detail td::before { content: none; }
-  :is(.data-table, .sub-history-table).phone-card td:empty { display: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr.row-detail td { flex: 1 0 100%; white-space: normal; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr.row-detail td::before { content: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td:empty { display: none; }
+  .autobuy-table.phone-card td.td-wrap { white-space: normal; }
   /* R34 item 4: Payments' history panel body has no padding (its desktop
-     table's cells carry the inset); as cards the rows need the panel's own. */
-  .payments-history-wrap { padding: 0 var(--d-tile-pad-ph); }
+     table's cells carry the inset); as cards the rows need the panel's own.
+     Auto-Buy's two tables are the same. */
+  .payments-history-wrap, .autobuy-table-wrap { padding: 0 var(--d-tile-pad-ph); }
 
   /* X4c: Top Up's history (.phone-fit) — and Withdraw's, which has the same
      columns, date format and badges (R34 item 4) — is one line wherever every row fits

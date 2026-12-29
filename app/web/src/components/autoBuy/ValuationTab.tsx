@@ -26,7 +26,7 @@ import {
 } from "../../autoBuy/modelView";
 
 /** Ethan's ruling, capture review item 1: at or under this width, one row per tier. */
-export const NARROW_QUERY = "(max-width: 480px)";
+export const NARROW_QUERY = "(max-width: 767px)";
 
 /** Does `query` match now, following changes? False where matchMedia is absent. */
 function useMediaQuery(query: string): boolean {

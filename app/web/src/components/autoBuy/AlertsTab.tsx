@@ -119,17 +119,17 @@ export default function AlertsTab() {
             {all.length === 0 ? "No alerts in the last 30 days." : "No alerts match the current filters."}
           </div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", fontSize: "0.8125rem", borderCollapse: "collapse" }}>
+          <div className="autobuy-table-wrap" style={{ overflowX: "auto" }}>
+            <table className="autobuy-table phone-card">
               <thead>
-                <tr style={{ textAlign: "left", color: "var(--text-dim)", borderBottom: "1px solid var(--border)" }}>
-                  <th style={{ padding: "8px 12px" }}>First seen</th>
-                  <th style={{ padding: "8px 12px" }}>Type</th>
-                  <th style={{ padding: "8px 12px" }}>Severity</th>
-                  <th style={{ padding: "8px 12px" }}>State</th>
-                  <th style={{ padding: "8px 12px", textAlign: "right" }}>×</th>
-                  <th style={{ padding: "8px 12px" }}>Detail</th>
-                  <th style={{ padding: "8px 12px" }}>Resolved / dismissed</th>
+                <tr>
+                  <th>First seen</th>
+                  <th>Type</th>
+                  <th>Severity</th>
+                  <th>State</th>
+                  <th className="num">×</th>
+                  <th>Detail</th>
+                  <th>Resolved / dismissed</th>
                 </tr>
               </thead>
               <tbody>
@@ -137,16 +137,16 @@ export default function AlertsTab() {
                   const { message } = summarizeAlert(a);
                   const closedAt = a.status === "resolved" ? a.resolved_at : a.status === "dismissed" ? a.dismissed_at : null;
                   return (
-                    <tr key={a.id} style={{ borderBottom: "1px solid var(--border)", ...rowStyle(a.status) }}>
-                      <td style={{ padding: "8px 12px", whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem" }}>{fmtTs(a.created_at)}</td>
-                      <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>{TYPE_LABELS[a.type] ?? a.type}</td>
-                      <td style={{ padding: "8px 12px" }}>
+                    <tr key={a.id} style={rowStyle(a.status)}>
+                      <td className="td-primary" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem" }}>{fmtTs(a.created_at)}</td>
+                      <td data-label="Type" style={{ whiteSpace: "nowrap" }}>{TYPE_LABELS[a.type] ?? a.type}</td>
+                      <td data-label="Severity">
                         <span className={a.severity === "critical" ? undefined : "warn-mark"} style={{ color: a.severity === "critical" ? "var(--red)" : "var(--text)" }}>{a.severity}</span>
                       </td>
-                      <td style={{ padding: "8px 12px" }}>{statusBadge(a)}</td>
-                      <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{a.consecutive_count}</td>
-                      <td style={{ padding: "8px 12px", color: "var(--text-2)", maxWidth: 360 }}>{message}</td>
-                      <td style={{ padding: "8px 12px", whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-3)" }}>{fmtTs(closedAt)}</td>
+                      <td data-label="State">{statusBadge(a)}</td>
+                      <td data-label="×" className="num" style={{ fontFamily: "var(--mono)" }}>{a.consecutive_count}</td>
+                      <td data-label="Detail" className="td-wrap" style={{ color: "var(--text-2)", maxWidth: 360 }}>{message}</td>
+                      <td data-label="Resolved / dismissed" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-3)" }}>{fmtTs(closedAt)}</td>
                     </tr>
                   );
                 })}
