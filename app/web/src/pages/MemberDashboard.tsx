@@ -684,21 +684,16 @@ export default function MemberDashboard() {
                       <div className="alert-msg">
                         Set your channel role to get tailored capacity recommendations.
                       </div>
-                      <button
-                        className="btn btn-outline alert-action"
-                        onClick={() => navigate(SET_ROLE_PATH)}
-                      >
-                        Set Role in Settings →
-                      </button>
                       {/* The menu asks for the role in Withdraw's place, so the
                           way to the bitcoin is here. */}
-                      <button
-                        className="btn btn-outline alert-action"
-                        style={{ marginLeft: 8 }}
-                        onClick={() => navigate("/cashout")}
-                      >
-                        Withdraw →
-                      </button>
+                      <div style={{ display: "flex", flexWrap: "wrap", columnGap: 8 }}>
+                        <button className="btn btn-outline alert-action" onClick={() => navigate(SET_ROLE_PATH)}>
+                          Set Role in Settings →
+                        </button>
+                        <button className="btn btn-outline alert-action" onClick={() => navigate("/cashout")}>
+                          Withdraw →
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
