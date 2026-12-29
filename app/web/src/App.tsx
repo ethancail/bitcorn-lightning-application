@@ -903,7 +903,7 @@ const POLICY_FIELDS: PolicyField[] = [
   { key: "peer_cooldown_minutes", label: "Peer Cooldown", unit: "minutes", help: "Minimum wait between channel opens to the same peer", min: 0, step: 10 },
   { key: "max_expansions_per_day", label: "Max Opens Per Day", unit: "channels", help: "Maximum channel opens in a 24h window", min: 1, step: 1 },
   { key: "max_daily_deploy_sats", label: "Max Daily Deploy", unit: "sats", help: "Maximum sats deployed into channels per day", min: 100000, step: 100000 },
-  { key: "max_daily_loss_sats", label: "Max Daily Loss", unit: "sats", help: "Maximum sats in rebalance costs per day before automation pauses", min: 0, step: 1000 },
+  { key: "max_daily_loss_sats", label: "Max Daily Loss", unit: "sats", help: "The most to spend in 24 hours on swap fees and on opening and closing channels. A swap, an open or a close that would reach it is refused", min: 0, step: 1000 },
 ];
 
 // ─── PolicyCard ─────────────────────────────────────────────────

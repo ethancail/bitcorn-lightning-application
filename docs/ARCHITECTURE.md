@@ -10,6 +10,8 @@ Bitcorn Lightning is a **Lightning Treasury Capital Allocation Engine** — not 
 Net Sats = inbound + forwarding fees − outbound fees − rebalance costs
 ```
 
+Rebalance costs are the treasury's Loop Out fees and, since migration 099, the network fees of the channels it opens or closes.
+
 Economic truth > vanity metrics. Do not optimize for channel count, node size, or gossip presence.
 
 ### Architectural Roles
@@ -90,6 +92,8 @@ Before any channel open, `src/utils/capital-guardrails.ts` checks:
 - Peer cooldown period
 - Daily expansion limit
 - Daily total deploy limit
+
+**Network fees.** An open is charged to the cost ledger before it is sent, at the estimate above, and refused with 429 when it would reach `max_daily_loss_sats`. A close is charged the same way when the treasury opened the channel (`fee_rate` × 192 vB; a force close: the commitment transaction's own fee); when the other side opened it, that side pays and nothing is charged, but a close is still refused once the limit is reached. Each sync round puts the transaction's real fee in place of the estimate (`settleChannelFees`, `src/utils/loss-cap.ts`): LND's own figure for an open, the capacity less what the closing transaction pays out for a close. A failed attempt gives its charge back unless LND shows it started or does not answer. Not counted: opens and closes made before migration 099 or outside the app, a member closing a channel the treasury opened, and the later transactions that bring a force close's money home.
 
 Returns 429 on violation. Policy stored in `treasury_capital_policy` (single row). Read/write via `/api/treasury/capital-policy`.
 
@@ -237,7 +241,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 **Core treasury engine**
 - Channel expansion engine with capital guardrails
 - Loop Out (treasury-side, edge-case + external-inbound maintenance — see Liquidity Management above)
-- Treasury metrics API, rebalance cost ledger (records all rebalance costs regardless of source), forwarding fee tracking
+- Treasury metrics API, rebalance cost ledger (records all rebalance costs regardless of source, and the network fees of channel opens and closes), forwarding fee tracking
 - Auto-cleans stale `requested`/`submitted` expansion executions after 1h
 
 **Merchant/farmer lane model** — purpose stable from tags, state dynamic from balance.
@@ -251,7 +255,7 @@ The full per-version changelog lives in `git log`. Snapshot of capabilities curr
 - Withdrawal page: prominent Available Balance card, accurate fee display (net fee shown apart from the prepay, which is part of the withdrawal, not a fee), Max button with fee cushion
 
 **Treasury UI**
-- Dashboard: Node Balances → Fund Node → Bitcoin Price → Alerts → Treasury Revenue (forwarding fees / rebalance costs / net revenue)
+- Dashboard: Node Balances → Fund Node → Bitcoin Price → Alerts → Treasury Revenue (forwarding fees / swap and channel costs / net revenue)
 - Treasury Channels page with lane sections
 - Treasury Peers page: connect by URI, onboarding guide, live peers table
 - Treasury Settings page (max-width 720px): Routing Fee Policy + Capital Guardrails + Appearance

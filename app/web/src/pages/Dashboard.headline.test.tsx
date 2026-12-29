@@ -123,8 +123,8 @@ describe("J7: Revenue Yield", () => {
 // cost must never read as a gain.
 describe("signed figures: a loss or a cost never reads as a gain", () => {
   const rebalanceCost = () => {
-    const row = [...host.querySelectorAll(".kv")].find((c) => c.textContent?.includes("Rebalance costs"));
-    expect(row, "the Rebalance costs row renders").toBeDefined();
+    const row = [...host.querySelectorAll(".kv")].find((c) => c.textContent?.includes("Swap and channel costs"));
+    expect(row, "the costs row renders").toBeDefined();
     return row!.querySelector(".kv-value")!.textContent;
   };
   const yieldText = () =>

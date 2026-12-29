@@ -35,6 +35,8 @@ const m = vi.hoisted(() => ({
   closes: [] as Array<{ txid: string; vout: number; opts: any }>,
   openRejectsWith: null as unknown,
   closeRejectsWith: null as unknown,
+  /** LND's pending channels, or null for a read that fails. */
+  pending: [] as any[] | null,
   /** Who LND says opened the channel being closed. */
   partnerInitiated: false as boolean | undefined,
 }));
@@ -46,7 +48,7 @@ vi.mock("../api/read", async (importOriginal) => {
 
 vi.mock("../utils/capital-guardrails", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/capital-guardrails")>();
-  return { ...actual, assertCanExpand: async () => {} };
+  return { ...actual, assertCanExpand: async () => 1_650 };
 });
 
 vi.mock("../subscription/memberStatusClient", () => ({
@@ -61,10 +63,12 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
     getLndChainBalance: async () => ({ chain_balance: 50_000_000 }),
     getLndPeers: async () => ({ peers: [{ public_key: PEER, socket: "1.2.3.4:9735" }] }),
     getLndChannels: async () => ({
-      channels: [{ id: "842391119757312", transaction_id: "cd".repeat(32), transaction_vout: 1, is_partner_initiated: m.partnerInitiated }],
+      channels: [{ id: "842391119757312", transaction_id: "cd".repeat(32), transaction_vout: 1, is_partner_initiated: m.partnerInitiated, commit_transaction_fee: 2_810 }],
     }),
-    // The member open's hub guard (lightning-tx 1): nothing pending.
-    getLndPendingChannels: async () => ({ pending_channels: [] }),
+    getLndPendingChannels: async () => {
+      if (m.pending === null) throw new Error("lnd is away");
+      return { pending_channels: m.pending };
+    },
     openTreasuryChannel: async (peer: string, capacity: number, opts: any) => {
       m.opens.push({ peer, capacity, opts });
       if (m.openRejectsWith !== null) throw m.openRejectsWith;
@@ -78,6 +82,8 @@ vi.mock("../lightning/lnd", async (importOriginal) => {
   };
 });
 
+let db: typeof import("../db").db;
+const setLossLimit = (sats: number) => db.prepare("UPDATE treasury_capital_policy SET max_daily_loss_sats = ?").run(sats);
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 let deriveConfirmation: typeof import("../utils/action-confirmation").deriveConfirmation;
 let CONFIRMED_ROUTES: typeof import("../utils/action-confirmation").CONFIRMED_ROUTES;
@@ -90,7 +96,11 @@ beforeAll(async () => {
   ({ deriveConfirmation, CONFIRMED_ROUTES, CONFIRMATION_HEADER } = await import("../utils/action-confirmation"));
   const { runMigrations } = await import("../db/migrate");
   runMigrations();
-  const { db } = await import("../db");
+  ({ db } = await import("../db"));
+  // Room for a close at the 200 sat/vB ceiling.
+  const { getCapitalPolicy } = await import("../api/treasury-capital-policy");
+  getCapitalPolicy();
+  setLossLimit(100_000);
   db.prepare(
     `INSERT OR REPLACE INTO lnd_channels (channel_id, peer_pubkey, capacity_sat, local_balance_sat, remote_balance_sat, active, private, updated_at)
      VALUES (?, ?, 2000000, 1000000, 1000000, 1, 0, ?)`,
@@ -103,6 +113,8 @@ beforeEach(() => {
   m.openRejectsWith = null;
   m.closeRejectsWith = null;
   m.partnerInitiated = false;
+  m.pending = [];
+  db.prepare("DELETE FROM treasury_rebalance_costs").run();
 });
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
@@ -454,5 +466,54 @@ describe("a close the other side pays for needs the operator's word that they ag
     };
     const body = { channel_id: CHANNEL_ID, fee_rate: 3 };
     expect(value({ ...body, member_agreed: true })).not.toBe(value(body));
+  });
+});
+
+describe("the network fee of an open or a close is a cost, and counts toward the daily loss limit", () => {
+  const costs = () => db.prepare("SELECT type, fee_paid_sats, chain_txid FROM treasury_rebalance_costs").all();
+  const open = () => post(EXPANSION, rawBody(EXPANSION, 10));
+  const close = (extra: Record<string, unknown> = {}) => post(ROTATION, rawBody(ROTATION, 10, extra));
+  const failed = [503, "FailedToOpenChannel", { err: "Connection dropped" }];
+
+  it("each is charged once, to the side that pays", async () => {
+    await open();
+    await close(); // the treasury opened it: 192 vB at 10
+    await post(ROTATION, rawBody(ROTATION, ABSENT, { is_force_close: true })); // the commitment's own fee
+    m.partnerInitiated = true;
+    expect((await close({ member_agreed: true })).status).toBe(200); // the other side pays
+    expect(costs()).toEqual([
+      { type: "channel_open", fee_paid_sats: 1_650, chain_txid: "ab".repeat(32) },
+      { type: "channel_close", fee_paid_sats: 1_920, chain_txid: "ef".repeat(32) },
+      { type: "channel_close", fee_paid_sats: 2_810, chain_txid: null },
+    ]);
+  });
+
+  it("one that would reach the limit is refused, and nothing is sent", async () => {
+    setLossLimit(1_600);
+    try {
+      expect((await open()).status).toBe(429);
+      expect((await close()).status).toBe(429);
+    } finally {
+      setLossLimit(100_000);
+    }
+    expect(lndCalls()).toBe(0);
+    expect(costs()).toEqual([]);
+  });
+
+  it("a failed one gives its charge back, unless LND shows it started or doesn't answer", async () => {
+    m.openRejectsWith = m.closeRejectsWith = failed;
+    await open();
+    await close();
+    expect(costs()).toEqual([]);
+
+    m.pending = [
+      { is_opening: true, partner_public_key: PEER, capacity: 2_000_000, transaction_id: "12".repeat(32) },
+      { is_closing: true, transaction_id: "cd".repeat(32), transaction_vout: 1, close_transaction_id: "34".repeat(32) },
+    ];
+    await open();
+    await close();
+    m.pending = null;
+    await close();
+    expect(costs().map((c: any) => c.chain_txid)).toEqual(["12".repeat(32), "34".repeat(32), null]);
   });
 });

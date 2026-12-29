@@ -493,14 +493,14 @@ mechanism, not introduced here.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, fee_rate, is_private?, dry_run? }`). The capital limits come first (`docs/ARCHITECTURE.md` § Capital Guardrails): a breach is `429 { error }`, and the reserve counts the network fee at `fee_rate` |
+| POST | `/api/treasury/expansion/execute` | Open channel (`{ peer_pubkey, capacity_sats, fee_rate, is_private?, dry_run? }`). The capital limits come first (`docs/ARCHITECTURE.md` § Capital Guardrails): a breach is `429 { error }`, and the reserve counts the network fee at `fee_rate`. The fee also counts toward `max_daily_loss_sats`: 429 when it would reach it |
 
 **Rotation (closing a channel that doesn't earn)**
 
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/treasury/rotation/candidates` | Channels worth closing, each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
-| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed?, started_from? }`. `started_from: "channel_list"` (what the Channels page sends) only sets the words kept in `reason`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404) |
+| POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed?, started_from? }`. `started_from: "channel_list"` (what the Channels page sends) only sets the words kept in `reason`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404). 429 once `max_daily_loss_sats` is reached, or when the treasury pays this close and its fee would reach it |
 | GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
 **Rebalance executions**

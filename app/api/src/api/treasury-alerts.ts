@@ -214,7 +214,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
       type: "DAILY_LOSS_CAP_EXCEEDED",
       heading: "Daily loss limit reached",
       severity: "critical",
-      message: `Daily loss cap exceeded — automation halted: ${dailyLoss} / ${policy.max_daily_loss_sats} sats`,
+      message: `Fees reached the limit: ${dailyLoss} of ${policy.max_daily_loss_sats} sats in 24 hours. Swaps, and opening and closing channels, wait until there is room.`,
       data: { daily_loss_sats: dailyLoss, cap_sats: policy.max_daily_loss_sats },
       at: now,
     });

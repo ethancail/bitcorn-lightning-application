@@ -10,6 +10,7 @@ import type { NodeRole } from "../types/node";
 import { createTickTimer, formatTickTiming } from "./syncTiming";
 import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
+import { settleChannelFees } from "../utils/loss-cap";
 
 export function deriveNodeRole(
   pubkey: string,
@@ -127,6 +128,10 @@ async function runRound(): Promise<SyncResult> {
     // Settle pending sends against LND's own record: a broken payment stream,
     // or an API restart mid-payment (lightning-tx A3, A4).
     await timer.time("reconcilePendingSends", () => reconcilePendingSends());
+    // The real network fee of a channel the treasury opened or closed. A failed
+    // read settles nothing; the next round asks again.
+    await timer.time("settleChannelFees", () => settleChannelFees()).catch((err) =>
+      console.warn("[sync] could not settle a channel's network fee:", err?.message ?? err));
 
     // Clean up stale expansion executions stuck in requested/submitted for >1 hour.
     // These block capital guardrails by inflating pending sats.

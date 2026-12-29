@@ -221,7 +221,8 @@ keeps its retries.
   the address, on the manual button and the automatic paths alike. No request
   can name one.
 - **Daily loss cap** applies to every treasury Loop Out, manual and automatic,
-  over its fees: swap + miner, not the prepay. The check and the record are one
+  over its fees: swap + miner, not the prepay. The network fees of channels the
+  treasury opens or closes count toward the same cap. The check and the record are one
   step (`chargeDailyLoss`, `src/utils/loss-cap.ts`). Auto mode halts the whole
   run when the cap is reached.
 - **The other limits, the same for the button, the two API routes and the

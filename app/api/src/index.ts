@@ -32,7 +32,8 @@ import {
   getRotationExecutions,
 } from "./api/treasury-rotation";
 import { getTreasuryAlerts } from "./api/treasury-alerts";
-import { assertDailyLossCapNotExceeded, DailyLossCapError } from "./utils/loss-cap";
+import { assertDailyLossCapNotExceeded, chargeDailyLoss, DailyLossCapError, refundChannelFeeIfNotStarted } from "./utils/loss-cap";
+import { linkCostToTransaction } from "./api/treasury-rebalance-costs";
 import {
   getTreasuryFeePolicy,
   setTreasuryFeePolicy,
@@ -41,6 +42,7 @@ import {
 import { getLiquidityHealth } from "./api/treasury-liquidity-health";
 import {
   createExpansionExecution,
+  isRecordedFunding,
   updateExpansionExecution,
   getExpansionExecution,
 } from "./api/treasury-expansion";
@@ -200,7 +202,7 @@ import {
   refreshLocalToken,
 } from "./subscription/tokenRefresh";
 import { workerFetch, WorkerFetchError } from "./lib/workerFetch";
-import { readFeeEstimates, WORKER_FEES_TIMEOUT_MS } from "./fees/feeEstimates";
+import { readFeeEstimates, SIZE_VB, WORKER_FEES_TIMEOUT_MS } from "./fees/feeEstimates";
 import { checkFeeRate, isFeeRateTooLowRefusal, FEE_RATE_BELOW_NETWORK_MINIMUM } from "./fees/feeRateRule";
 import { lookupNodeAlias } from "./lightning/nodeAlias";
 import {
@@ -2574,8 +2576,9 @@ async function dispatchRequest(
           }
 
           // Capital guardrails (policy limits) — enforce before any LND call
+          let openFeeSats: number | null;
           try {
-            await assertCanExpand(peerPubkey, capacitySats, feeRate ?? null);
+            openFeeSats = await assertCanExpand(peerPubkey, capacitySats, feeRate ?? null);
           } catch (err: any) {
             const isGuardrail = err instanceof CapitalGuardrailError;
             const statusCode = isGuardrail ? 429 : 500;
@@ -2610,6 +2613,17 @@ async function dispatchRequest(
             return;
           }
 
+          // The network fee counts toward the daily loss cap; settleChannelFees
+          // puts the real one in place of this estimate.
+          let costId: number;
+          try {
+            costId = chargeDailyLoss("channel_open", capacitySats, openFeeSats ?? 0, null);
+          } catch (err: any) {
+            res.writeHead(err instanceof DailyLossCapError ? 429 : 500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: String(err?.message ?? err) }));
+            return;
+          }
+
           // Create execution record
           const execId = createExpansionExecution(peerPubkey, capacitySats);
 
@@ -2628,6 +2642,7 @@ async function dispatchRequest(
               result.transaction_id,
               null
             );
+            linkCostToTransaction(costId, result.transaction_id);
 
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
@@ -2641,6 +2656,12 @@ async function dispatchRequest(
           } catch (openErr: any) {
             // Update execution as failed
             updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
+            await refundChannelFeeIfNotStarted(costId, (pending) => {
+              const started = pending.find((c) =>
+                c.is_opening && !c.is_partner_initiated && c.partner_public_key === peerPubkey &&
+                c.capacity === capacitySats && !isRecordedFunding(c.transaction_id));
+              return started ? { txid: started.transaction_id } : null;
+            });
             // LND refused the rate as below this node's relay floor (D6 ruling).
             if (isFeeRateTooLowRefusal(openErr)) {
               res.writeHead(400, { "Content-Type": "application/json" });
@@ -2794,10 +2815,18 @@ async function dispatchRequest(
             why +
             (otherSidePays && !isDryRun ? "; operator confirmed the member agreed to the closing fee" : "");
 
-          // Daily loss cap check (skip for dry runs)
+          // Daily loss cap check (skip for dry runs). A close the treasury pays for
+          // charges its network fee: a force close pays the fee already in the
+          // commitment transaction; for a cooperative one this is an estimate,
+          // which settleChannelFees replaces with the real fee.
+          let costId: number | null = null;
           if (!isDryRun) {
             try {
-              assertDailyLossCapNotExceeded(0);
+              if (otherSidePays) assertDailyLossCapNotExceeded(0);
+              else {
+                const closeFeeSats = isForceClose ? lndChannel.commit_transaction_fee : SIZE_VB.close * feeRate!;
+                costId = chargeDailyLoss("channel_close", channel.capacity_sat, closeFeeSats ?? 0, channelId);
+              }
             } catch (err: any) {
               const isCapError = err instanceof DailyLossCapError;
               res.writeHead(isCapError ? 429 : 500, { "Content-Type": "application/json" });
@@ -2841,6 +2870,7 @@ async function dispatchRequest(
             );
 
             updateRotationExecution(execId, "submitted", result.transaction_id ?? null, null);
+            if (costId !== null && !isForceClose && result.transaction_id) linkCostToTransaction(costId, result.transaction_id);
 
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({
@@ -2851,6 +2881,13 @@ async function dispatchRequest(
             }));
           } catch (closeErr: any) {
             updateRotationExecution(execId, "failed", null, String(closeErr?.message ?? closeErr));
+            if (costId !== null) {
+              await refundChannelFeeIfNotStarted(costId, (pending) => {
+                const started = pending.find((c) =>
+                  c.is_closing && c.transaction_id === lndChannel.transaction_id && c.transaction_vout === lndChannel.transaction_vout);
+                return started ? { txid: isForceClose ? undefined : started.close_transaction_id } : null;
+              });
+            }
             // LND refused the proposed rate as below this node's relay floor,
             // before anything reached the peer (D6 ruling, extended to the close).
             // A force close sends no rate, so it cannot get this refusal.

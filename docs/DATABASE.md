@@ -93,6 +93,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `083_subscription_deposit_address_pin.sql` | Treasury-price-trust (D4): `subscription_deposit_address_pin` — APPEND-ONLY; the member's current pin is its newest row. Written on the first VERIFIED status (`first_sight`, or `marker_seed` = the newest send marker's address); a stated address that differs refuses manual and auto pay until the host command `node dist/cli/acknowledge-deposit-address.js <address>` appends an `acknowledged` row (never an HTTP route). Member-local; empty on the treasury (`subscription/depositAddressPin.ts`) |
 | `097_subscription_last_status.sql` | `subscription_last_status`: on a member's node, one row, the newest membership status that passed the signature check: tier, paid-through date, price, address, last counted payment, and when. Read only while BitCorn gives no answer (`subscription/offlineMembership.ts`). An older version ignores it; going forward again, a row older than a week shows no address |
 | `098_treasury_api_url.sql` | `subscription_local_token.treasury_api_url`: on a member's node, the last address the Worker named from which the treasury gave a signed answer. Used when the Worker gives no answer, and after a start (`subscription/tokenRefresh.ts`). NULL until the first such answer |
+| `099_rebalance_cost_chain_txid.sql` | `treasury_rebalance_costs.chain_txid`: the opening or closing transaction of a `channel_open` or `channel_close` row (`tokens` is the channel's capacity) while its fee is an estimate, NULL once the real fee is in (`utils/loss-cap.ts`, `settleChannelFees`). Older rows are untouched, and an older version counts the new ones like any other cost |
 | `084_autobuy_config_provider.sql` | Kraken auto-buy P2: `autobuy_config.provider` — `'coinbase'` or `'kraken'`, NOT NULL DEFAULT `'coinbase'` (existing rows read `'coinbase'`) |
 | `085_autobuy_runs_provider.sql` | Kraken auto-buy P2: `autobuy_runs.provider`, same shape. The API reports each run's `hold_ends_at` from it (`autoBuy/hold.ts`) |
 | `086_autobuy_sweeps_provider.sql` | Kraken auto-buy P2: `autobuy_sweeps.provider`, same shape |
@@ -135,7 +136,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 - `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
-- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled)
+- `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled; chain_txid while the network fee of a channel open or close is an estimate)
 - `treasury_rebalance_executions` — per-run audit (type, tokens, channels, max_fee, status, payment_hash, fee_paid_sats, error)
 
 **Contacts**
