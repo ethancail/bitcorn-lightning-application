@@ -67,6 +67,23 @@ let running = false; // skip overlapping ticks (the async runOnce may still be i
 // status this process saw, or process start (unverifiedCauseKey).
 let lastVerifiedAtSec = Math.floor(Date.now() / 1000);
 
+/** A restart of the Umbrel takes LND some minutes, and every tick meanwhile finds a
+ *  signature it can't check. Told only after this long. */
+const LND_SILENT_BEFORE_NOTICE_SEC = 10 * 60;
+// Since when LND has checked nothing; null while it does.
+let lndSilentSinceSec: number | null = null;
+
+/** Is this status unverified only because LND is silent, and not for long yet?
+ *  Nothing is paid on it either way. */
+function lndMayBeStarting(verificationReason: string | undefined): boolean {
+  if (verificationReason !== "lnd_unavailable") {
+    lndSilentSinceSec = null;
+    return false;
+  }
+  lndSilentSinceSec ??= nowSec();
+  return nowSec() - lndSilentSinceSec < LND_SILENT_BEFORE_NOTICE_SEC;
+}
+
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
@@ -147,7 +164,8 @@ export async function runOnce(): Promise<void> {
     // alert. An UNVERIFIED status counts as no status for every actor below
     // (treasury-price-trust spec §4): the trigger does not run, no marker is
     // cleared, no alert is housekept — and, if auto-pay is on, the member is
-    // told why (AUTOPAY_STATUS_UNVERIFIED), once per episode.
+    // told why (AUTOPAY_STATUS_UNVERIFIED), once per episode; when it is LND that
+    // doesn't answer, only after a while. A notice from before stands meanwhile.
     const statusResult = await fetchLocalSubscriptionStatus();
     if (!statusResult.ok) {
       if (statusResult.code === "status_unverified") {
@@ -156,6 +174,8 @@ export async function runOnce(): Promise<void> {
           statusResult.verification_reason,
           lastVerifiedAtSec,
         );
+        const maybeStarting = lndMayBeStarting(statusResult.verification_reason);
+        if (autoPayEnabled && maybeStarting) return;
         if (autoPayEnabled) {
           recordCauseAlert(db, memberPubkey, {
             type: "AUTOPAY_STATUS_UNVERIFIED",
@@ -185,6 +205,7 @@ export async function runOnce(): Promise<void> {
     }
     const status = statusResult.status;
     lastVerifiedAtSec = nowSec();
+    lndSilentSinceSec = null;
     resolveClearedCauseAlerts(db, memberPubkey, "AUTOPAY_STATUS_UNVERIFIED", new Set());
     const tier: AutoPayTier =
       status.applicable === true ? (status.current_tier as AutoPayTier) : null;
@@ -321,6 +342,7 @@ export async function runOnce(): Promise<void> {
     }
     // treasury-price-trust: one alert per cause, never fed to the backoff.
     if (alertType === "AUTOPAY_STATUS_UNVERIFIED" && result.reason) {
+      if (lndMayBeStarting(result.verification_reason)) return;
       recordCauseAlert(db, memberPubkey, {
         type: alertType,
         causeKey: unverifiedCauseKey(result.reason, result.verification_reason, lastVerifiedAtSec),
