@@ -574,7 +574,7 @@ jobs:
           # which is indistinguishable from a real pass.
           if [ "$(git tag --list | wc -l)" -eq 0 ]; then
             echo "::error::No tags present in the checkout — the duplicate-tag check would be blind."
-            echo "Expected 200+ annotated tags. Check this job's checkout fetch-depth."
+            echo "Every earlier release has a v<version> tag. Check this job's checkout fetch-depth."
             exit 1
           fi
 
