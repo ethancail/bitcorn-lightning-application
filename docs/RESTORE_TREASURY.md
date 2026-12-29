@@ -123,7 +123,7 @@ EOS
 Shows `MEMBERS IT KNOWS: ALL CREDITED` and `OTHER MONEY SINCE THE COPY: NONE`. Two lines with `DEP0123` may come first: that warning is harmless. *`COULD NOT CHECK`?* Run it again in a minute.
 
 - *`NOT CREDITED`?* **Stop here and leave members out.** A member in that list who uses auto-pay could be charged again. Ask for help and send the list.
-- *A number and a list after `OTHER MONEY`?* Bitcoin came in at an address that belongs to no member the treasury knows. It can be yours: a deposit, an auto-buy, a closed channel. Or somebody joined after the copy was made and has paid. *Any line you can't explain as your own?* **Leave members out,** ask for help and send the list.
+- *A number and a list after `OTHER MONEY`?* Bitcoin came in at an address that belongs to no member the treasury knows. It can be yours: a deposit, an auto-buy, a Loop Out, a closed channel. Or somebody joined after the copy was made and has paid. *Any line you can't explain as your own?* **Leave members out,** ask for help and send the list.
 
 **8. Look at the Members page.** Names and paid-through dates are the ones you expect. *Somebody missing?* They joined after the copy was made, and may have paid. Leave members out and ask for help, with their name, and their node ID if you have it. Don't ask them to pay again.
 
