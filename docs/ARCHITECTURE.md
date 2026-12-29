@@ -49,7 +49,7 @@ The sync loop:
 3. Computes `membership_status` and `node_role`
 4. Writes node info + history
 5. Syncs confirmed inbound invoices
-6. Paginates LND forwarding history
+6. Paginates LND forwarding history: all of it the first time, then from an hour before the newest forward stored
 7. Auto-cleans stale `requested`/`submitted` expansion executions older than 1h
 8. Asks LND for each pending receive no `payments_inbound` row matches (`reconcilePendingReceives`, `getInvoice`): a settled invoice gets its `payments_inbound` row (step 5 reads only LND's 100 newest invoices), a cancelled one (LND cancels at expiry) marks the row `expired`; then auto-settles inbound network payments by matching against `payments_inbound`
 9. Settles pending sends against LND's own record (`reconcilePendingSends`, `getPayment`): a payment whose stream broke, or whose API process restarted mid-payment. Rows a payment call in this process is still paying are skipped

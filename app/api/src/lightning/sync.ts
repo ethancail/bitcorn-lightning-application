@@ -65,7 +65,8 @@ async function runRound(): Promise<SyncResult> {
   // ⚠ WHAT THIS DOES AND DOES NOT BOUND. Every LND call below carries a per-call
   // deadline, which makes this tick FINITE. It does NOT bound it within its 15s
   // period: the four reads every tick makes are 12s at worst, and
-  // syncForwardingHistory walks an unbounded number of pages at 3s each. A tick
+  // syncForwardingHistory walks an unbounded number of pages at 3s each (one or
+  // two once the history is stored). A tick
   // that outlasts the period is not overlapped; the first timer after it ends
   // starts the next. The per-tick budget is deferred, and these numbers are what
   // make it derivable rather than argued.

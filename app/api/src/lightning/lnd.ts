@@ -363,7 +363,8 @@ export async function getLndPaymentsSince(createdAfter: string, createdBefore?: 
  *
  * ⚠ THE DEADLINE BOUNDS ONE PAGE, NOT THE OPERATION. syncForwardingHistory()
  * calls this in a do/while until the pagination token runs out, so the sync
- * tick's exposure here is pages × deadline, with no bound on the page count.
+ * tick's exposure here is pages × deadline, with no bound on the page count. Only
+ * the first round reads the whole history; later ones read what is new.
  * Bounding the WALK is a per-tick budget, deliberately deferred — see
  * callDeadline.ts's composition note and lightning/syncTiming.ts.
  */
