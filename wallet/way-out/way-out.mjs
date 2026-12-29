@@ -1,0 +1,89 @@
+// Moves the money out of a BitCorn wallet with its 12 words, when none of BitCorn's pages or servers are there any more.
+// It needs nothing of BitCorn's: only this file, Node.js, the free package "viem", and any way to the Base network. README.md beside it has the steps.
+//   node way-out.mjs
+// It asks for the 12 words here, uses them on this computer only, and shows everything before anything moves. Nothing is saved.
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { createPublicClient, createWalletClient, defineChain, encodeFunctionData, formatEther, formatUnits, getAddress, http, isAddress, isAddressEqual, pad, parseAbi } from "viem";
+import { mnemonicToAccount } from "viem/accounts";
+
+// Coinbase's Smart Wallet factory v1.1, and Circle's USDC on Base (8453) and on its test network (84532).
+const FACTORY = "0xBA5ED110eFDBa3D005bfC882d75358ACBbB85842";
+const USDC = { 8453: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", 84532: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" };
+const RPC = process.env.BASE_RPC ?? "https://mainnet.base.org";
+const factoryAbi = parseAbi(["function getAddress(bytes[] owners, uint256 nonce) view returns (address)"]);
+const walletAbi = parseAbi(["function isOwnerAddress(address account) view returns (bool)", "function execute(address target, uint256 value, bytes data) payable"]);
+const usdcAbi = parseAbi(["function balanceOf(address) view returns (uint256)", "function transfer(address to, uint256 amount) returns (bool)"]);
+
+const say = (text = "") => console.log(text);
+class Stop extends Error {}
+const stop = (text) => { throw new Stop(text); };
+
+let hidden = false;
+const screen = new Writable({ write(chunk, _, done) { if (!hidden) process.stdout.write(chunk); done(); } });
+const rl = createInterface({ input: process.stdin, output: screen, terminal: Boolean(process.stdin.isTTY) });
+const lines = rl[Symbol.asyncIterator]();
+const ask = async (question, secret = false) => {
+  process.stdout.write(question);
+  hidden = secret;
+  const { value, done } = await lines.next();
+  if (secret) process.stdout.write("\n");
+  hidden = false;
+  return done ? stop("Stopped. Nothing was sent.") : value.trim();
+};
+
+try {
+  const reader = createPublicClient({ transport: http(RPC) });
+  const id = await reader.getChainId().catch(() => stop("Couldn't reach the Base network. Nothing was sent. Check your internet connection, or give another address for the network (see README.md)."));
+  if (!USDC[id]) stop(`That isn't the Base network (it says ${id}). Nothing was sent.`);
+  const chain = defineChain({ id, name: id === 8453 ? "Base" : "Base Sepolia (test network)", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [RPC] } } });
+  const client = createPublicClient({ chain, transport: http(RPC) });
+  say(`Network: ${chain.name}\n`);
+
+  const words = (await ask("Type your 12 words, with a space between them. They don't show while you type: ", true)).toLowerCase().split(/\s+/);
+  if (words.length !== 12) stop(`That's ${words.length} words, and there should be 12. Nothing was sent.`);
+  const key = mnemonicToAccount(words.join(" "));
+  // The wallet's address isn't the words' own: the factory works it out from them.
+  const wallet = await client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getAddress", args: [[pad(key.address)], 0n] });
+  if (!(await client.getCode({ address: wallet }))) stop("These words don't open a BitCorn wallet on this network. Nothing was sent. Check the spelling and the order, or try another paper.");
+  if (!(await client.readContract({ address: wallet, abi: walletAbi, functionName: "isOwnerAddress", args: [key.address] }))) stop(`These words made the wallet ${wallet}, but they were taken off it and don't open it any more. Nothing was sent.`);
+
+  const usdc = USDC[id];
+  const units = (a) => client.readContract({ address: usdc, abi: usdcAbi, functionName: "balanceOf", args: [a] });
+  const all = await units(wallet);
+  say(`\nYour wallet:  ${wallet}\nIn it:        ${formatUnits(all, 6)} USDC\n`);
+  if (all === 0n) stop("There is no USDC in it, so there's nothing to move.");
+
+  const typed = await ask("Where should all of it go? Paste the address (it has to take USDC on Base): ");
+  if (!isAddress(typed)) stop("That isn't an address, or one of its letters is wrong. Nothing was sent. Copy it again from where you got it.");
+  const to = getAddress(typed);
+  // To any of these it would be lost, or come straight back.
+  if ([wallet, usdc, FACTORY, key.address].some((a) => isAddressEqual(a, to)) || BigInt(to) < 65536n) stop("Don't send it there: it has to be an address of the place you want the money in. Nothing was sent.");
+
+  const call = { account: key, address: wallet, abi: walletAbi, functionName: "execute", args: [usdc, 0n, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [to, all] })] };
+  // The network's fee is paid in ETH, by the words' own address. Asked for twice over, so that it is enough when the price moves.
+  const [gas, fees, eth] = [
+    await client.estimateContractGas(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
+    await client.estimateFeesPerGas(), await client.getBalance({ address: key.address }),
+  ];
+  // On Base a small part of the fee is for the main Ethereum network, and isn't in the figure above.
+  const need = gas * fees.maxFeePerGas * 2n + 20_000_000_000_000n;
+  if (eth < need) {
+    stop(`The network takes a small fee in ETH, and it has to come from this address:\n  ${key.address}\nIt has ${formatEther(eth)} ETH. Send at least ${formatEther(need)} ETH to it, on ${chain.name}, then start this again. Nothing was sent.\nSend ETH only, and no USDC: your money isn't at that address.`);
+  }
+
+  say(`\nThis moves  ${formatUnits(all, 6)} USDC\nto          ${to}\nIt can't be undone. Compare every letter of the address.\n`);
+  if ((await ask("Type YES to send it: ")) !== "YES") stop("Stopped. Nothing was sent.");
+  const signer = createWalletClient({ account: key, chain, transport: http(RPC) });
+  const { request } = await client.simulateContract(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent."));
+  const hash = await signer.writeContract(request).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
+  say(`Sent: ${hash}\nWaiting for the network…`);
+  const receipt = await client.waitForTransactionReceipt({ hash }).catch(() => stop(`The network hasn't confirmed it yet, so it may still go through. Look for the line above on basescan.org before you start this again.`));
+  if (receipt.status !== "success") stop("The network turned it down. No USDC left your wallet.");
+  say(`Done. ${formatUnits(all, 6)} USDC went to ${to}. Your wallet holds ${formatUnits(await units(wallet), 6)} USDC now.`);
+} catch (err) {
+  say(`\n${err instanceof Stop ? err.message : `Something went wrong: ${err?.shortMessage ?? err?.name}. Look at your wallet's address on basescan.org before you start again.`}`);
+  process.exitCode = 1;
+} finally {
+  rl.close();
+}
