@@ -745,14 +745,14 @@ describe("B · the withdraw poll", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// B39, B41 · the buy poll: no counter reset on a fill (S6), a silent failure
+// B39, B41 · the buy poll: a fill resets the counter (Ethan, 2026-12-28), a silent failure
 // (S5, :895). (The plan's numbering skips B40; no case was dropped.)
 // ─────────────────────────────────────────────────────────────────────────────
 describe("B · the buy poll", () => {
   beforeEach(() => at(THURSDAY));
 
-  it("B39 a FILLED buy does NOT reset the failure counter (2 -> FILLED -> still 2); :1120 is the scheduler's only reset", async () => {
-    seed({ consecutive_failures: 2 });
+  it.each([[1, null], [0, "credentials_corrupted"]])("B39 a FILLED buy resets the count of failures; a pause stays (enabled %s, %s)", async (enabled, paused_reason) => {
+    seed({ consecutive_failures: 2, enabled, paused_reason });
     const id = insertRun({ status: "buy_placed", coinbase_order_id: "ord-1" });
     stubs.pollOrder.mockResolvedValue({
       ok: true,
@@ -760,7 +760,7 @@ describe("B · the buy poll", () => {
     });
     await sched.runTick(db);
     expect(run(id)).toMatchObject({ status: "awaiting_withdraw_hold", filled_btc: 0.001, filled_usd: 100, filled_at: nowSec() });
-    expect(cfg().consecutive_failures).toBe(2);
+    expect(cfg()).toEqual({ enabled, paused_reason, consecutive_failures: 0 });
   });
 
   it("B41 pollOrder 500 -> silent: row stays buy_placed, no alert, counter unchanged (S5, :895)", async () => {

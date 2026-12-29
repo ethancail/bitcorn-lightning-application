@@ -398,16 +398,17 @@ describe("R53: catch-up weighs the same fee room, and refuses rather than send a
   });
 });
 
-describe("R51: a partial leaves the failure counter alone", () => {
-  it("R a partial placed and filled neither increments nor resets consecutive_failures", async () => {
+describe("R51: a partial has no rule of its own for the failure counter", () => {
+  it("R placed, it leaves consecutive_failures alone; filled, it resets it, as any buy", async () => {
     setup("kraken");
     db.prepare(`UPDATE autobuy_config SET consecutive_failures = 1 WHERE id = 1`).run();
     kr.usd = "50";
     await tick();
     expect(krAddOrders()).toHaveLength(1);
+    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 1 });
     kr.filled = true;
     await tick();
     expect(runs()[0].filled_usd).toBeCloseTo(49.99, 9); // cost 49.60 + fee 0.39: the actual (R40)
-    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 1 });
+    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 0 });
   });
 });

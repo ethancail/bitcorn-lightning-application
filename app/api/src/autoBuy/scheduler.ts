@@ -1787,6 +1787,9 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
          SET status = 'buy_filled', filled_btc = ?, filled_usd = ?, filled_at = ?, updated_at = ?
          WHERE id = ?`,
       ).run(filledBtc, filledUsd, filledAt, now, row.id);
+      // A buy that worked ends a row of failures. A pause stays: it names what to fix, and
+      // only the member turns Auto-Buy on again.
+      caps.resetFailureCounter(db);
       // Fill confirmed — clear any active insufficient-funds / order-failed alerts (spec §3).
       clearAlerts(db, "buy");
       console.log(`[autobuy-scheduler] filled order=${row.coinbase_order_id} btc=${filledBtc} usd=${filledUsd}`);

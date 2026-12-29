@@ -225,7 +225,8 @@ export function recordFailure(db: Database.Database): { consecutive_failures: nu
 }
 
 /**
- * On a successful sweep/withdraw, reset the failure counter.
+ * On a filled buy (Ethan, 2026-12-28), a found or re-placed held one, or a withdrawal that
+ * arrived: the count of failures starts again. It never ends a pause.
  */
 export function resetFailureCounter(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0 WHERE id = 1`).run();
