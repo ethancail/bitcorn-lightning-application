@@ -207,7 +207,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
       severity: unclassifiedPeers.some((pubkey) => closeDue.has(pubkey)) ? "critical" : "warning",
       message:
         `${unclassifiedPeers.length} channel peer(s) aren't tagged. Tag each one in Contacts as merchant, ` +
-        "farmer or external, so subscription billing and enforcement treat it correctly.",
+        "farmer or external, so membership billing and enforcement treat it correctly.",
       data: { count: unclassifiedPeers.length, names: unclassifiedPeers.map(channelPeerName) },
       at: now,
     });

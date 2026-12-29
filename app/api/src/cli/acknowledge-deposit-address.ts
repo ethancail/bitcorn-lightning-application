@@ -28,7 +28,7 @@ async function main(): Promise<number> {
     return 1;
   }
   if (node.node_role === "treasury") {
-    console.error("This is the treasury node; it has no subscription address to acknowledge. Nothing was pinned.");
+    console.error("This is the treasury node; it has no membership address to acknowledge. Nothing was pinned.");
     return 1;
   }
   const { refreshLocalToken } = await import("../subscription/tokenRefresh");

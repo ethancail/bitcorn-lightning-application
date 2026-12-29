@@ -40,7 +40,7 @@ The values are in `styles.css` (`:root` for dark, `[data-theme="light"]`); read 
 | `--green` | Healthy, success |
 | `--amber` | **A mark only — never a word.** Bars, dots, fills, rules and glyph markers (✓ ◈ ⚠ ↗). A warning is an amber mark beside `--text` (`.badge-amber`, `.badge-caution`, `.warn-mark`); the brand accent is `--text` with an amber marker (the active nav edge, the active tab's rule, the selected option's border) |
 | `--orange` | `routing_lapsed` only |
-| `--yellow` | The warning alert (`.alert.warning`) |
+| `--yellow` | The warning alert's icon and border (`.alert.warning`); its words are `--text` |
 | `--chart-*` | Chart series, per theme (3:1). Charts read these, never hex |
 
 Glow variants (`--green-glow`, `--red-glow`, etc.) are 10–12% backgrounds for coloured badges and alerts; each state colour passes 4.5:1 on its own glow.
@@ -128,7 +128,7 @@ Pill tags for statuses. Used in history tables, peer tags, etc.
 
 On a phone (< 768px) a table is one line per row only if every row fits; otherwise it is a card — the title cell on its own line, then each value with its column's name beside it. Opt-in, by class:
 
-- `.phone-card` — always a card on a phone. On ChannelsPage's four lane tables, the subscription payments table and Payments' history (drive-mode P2, R34 item 4; its With and Memo values may wrap, having no length limit).
+- `.phone-card` — always a card on a phone. On ChannelsPage's four lane tables, the membership payments table, Auto-Buy's purchases and alerts (`.autobuy-table`; `td-wrap` on a cell whose words may take more than a line), and Payments' history (drive-mode P2, R34 item 4; its With and Memo values may wrap, having no length limit).
 - `.phone-fit` inside a `.phone-fit-wrap` size container — one line where the widest possible row fits, a card otherwise, at the reader's text size. Top Up's history and Withdraw's (same columns, date format and badges; R34 item 4); its threshold `calc(17.1em + 103px)` was measured from the widest row the code can produce. Change that row (a higher refill or withdrawal cap, a new status label, the date format), or the root font size, and the threshold must be re-measured.
 - The hooks every opted-in table needs: `td-primary` on each row's title cell, `data-label="<column header>"` on every other cell, `col-secondary` on a column a one-line table may hide, `row-detail` on an expanded detail row. Each `data-label` must match its column's header; nothing checks that for you.
 

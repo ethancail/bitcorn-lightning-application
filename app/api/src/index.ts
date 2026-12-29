@@ -1083,7 +1083,7 @@ async function dispatchRequest(
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "no_local_token",
-            detail: "no Authorization header and no cached subscription token; tokenRefresh has not yet completed a successful tick",
+            detail: "no Authorization header and no cached membership token; tokenRefresh has not yet completed a successful tick",
           }));
           return;
         }
@@ -1269,7 +1269,7 @@ async function dispatchRequest(
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "no_local_token",
-            detail: "no Authorization header and no cached subscription token; tokenRefresh has not yet completed a successful tick",
+            detail: "no Authorization header and no cached membership token; tokenRefresh has not yet completed a successful tick",
           }));
           return;
         }

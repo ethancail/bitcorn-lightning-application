@@ -169,7 +169,7 @@ describe("item 13: auto-pay says what it does today", () => {
     stub.getAutoPayConfig.mockResolvedValue(autoPay({ enabled: true }));
     await mount();
     expect(text()).toContain(
-      "If your subscription lapses, your node pays 42,000 sats from its Bitcoin balance to renew it. " +
+      "If your membership lapses, your node pays 42,000 sats from its Bitcoin balance to renew it. " +
       `That happens after hosted services pause on ${date(workerUntil)}, so turning this on doesn't prevent the pause.`,
     );
     expect(text()).not.toMatch(/never lapses|would otherwise lapse/);
@@ -177,7 +177,7 @@ describe("item 13: auto-pay says what it does today", () => {
 
   // Screenshot gate: for a member already past the pause, "if it lapses …
   // after hosted services pause on <a past date>" was false twice over.
-  it("on, already past the pause: it says the subscription has lapsed and the node will renew it", async () => {
+  it("on, already past the pause: it says the membership has lapsed and the node will renew it", async () => {
     stub.getSubscriptionStatus.mockResolvedValue({
       ...applicable({ paid_through: NOW - 87 * DAY, worker_until: NOW - 80 * DAY }),
       current_tier: "close_due",
@@ -185,15 +185,15 @@ describe("item 13: auto-pay says what it does today", () => {
     stub.getAutoPayConfig.mockResolvedValue(autoPay({ enabled: true }));
     await mount();
     expect(text()).toContain(
-      "Your subscription has lapsed and hosted services are paused, so your node will pay 42,000 sats from its Bitcoin balance to renew it.",
+      "Your membership has lapsed and hosted services are paused, so your node will pay 42,000 sats from its Bitcoin balance to renew it.",
     );
-    expect(text()).not.toMatch(/If your subscription lapses|doesn't prevent the pause/);
+    expect(text()).not.toMatch(/If your membership lapses|doesn't prevent the pause/);
   });
 
   it("off: what turning it on would do", async () => {
     stub.getSubscriptionStatus.mockResolvedValue(applicable());
     await mount();
-    expect(text()).toContain("When on, your node renews from its Bitcoin balance once your subscription has lapsed.");
+    expect(text()).toContain("When on, your node renews from its Bitcoin balance once your membership has lapsed.");
     expect(text()).not.toMatch(/never lapses/);
   });
 });

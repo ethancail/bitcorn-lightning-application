@@ -1,5 +1,6 @@
 // guards: consent-text
-// BitcornNamePanel — the visibility line: who sees the name a member saves.
+// BitcornNamePanel — the visibility line: who sees the name a member saves; and
+// "Saved", which stands only for a name that was saved and BitCorn didn't refuse.
 //
 // Spec: bitcorn-research specs/2026-09-25-member-name-signed-transport-spec.md
 // §12 P12. The line is what the member agrees to when saving the name: it is
@@ -46,6 +47,16 @@ afterEach(async () => {
   host.remove();
 });
 
+async function save(name: string): Promise<void> {
+  const input = host.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, name);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { host.querySelector("button")!.click(); });
+  await flush();
+}
+
 const flush = async () => {
   for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); });
 };
@@ -60,5 +71,37 @@ describe("P12 — the visibility line is pinned", () => {
     await render();
     expect(host.textContent).toContain(VISIBILITY_LINE);
     expect(host.textContent).not.toContain(OLD_VISIBILITY_LINE_WORD);
+  });
+});
+
+describe("\"Saved\"", () => {
+  const NAME = "Smith & Sons, Inc. (Grain/Feed)";
+  const saved = () => host.querySelector("[role=status]")?.textContent ?? null;
+
+  it("follows a save, and goes when BitCorn refuses the name", async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      expect(saved()).toBeNull();
+      stub.setBitcornName.mockResolvedValue({ bitcorn_name: NAME, bitcorn_name_set_at: 2 });
+      stub.getBitcornName.mockResolvedValue({ bitcorn_name: NAME, bitcorn_name_set_at: 2, treasury_name_status: null });
+      await save(NAME);
+      expect(stub.setBitcornName).toHaveBeenCalledWith(NAME);
+      expect(saved()).toBe("Saved");
+
+      stub.getBitcornName.mockResolvedValue({ bitcorn_name: NAME, bitcorn_name_set_at: 2, treasury_name_status: "rejected" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(saved()).toBeNull();
+      expect(host.textContent).toContain("BitCorn couldn't accept this name.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not follow a failed save", async () => {
+    await render();
+    stub.setBitcornName.mockRejectedValue(new Error("offline"));
+    await save(NAME);
+    expect(saved()).toBeNull();
   });
 });

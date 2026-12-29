@@ -9,6 +9,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { format, parseISO } from "date-fns";
+import ChartMessage, { NO_CORN_PRICE } from "./ChartMessage";
 import ChartTooltip from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { api, type CornHistoryEntry } from "../api/client";
@@ -166,7 +167,8 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     const ma100 = computeMA(prices, 100);
     const ma200 = computeMA(prices, 200);
 
-    // Combine and filter to visible range
+    // Combine and filter to visible range. The days after the last published
+    // month stay, with no price, so the lines end before the right edge.
     const points: ChartPoint[] = allData
       .map((d, i) => ({
         date: d.date,
@@ -176,7 +178,7 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
         ma100: ma100[i],
         ma200: ma200[i],
       }))
-      .filter((d) => d.date >= start && d.date <= end && d.corn != null);
+      .filter((d) => d.date >= start && d.date <= end);
 
     return downsample(points);
   }, [period, cornHistory]);
@@ -244,23 +246,8 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     );
   }
 
-  if (chartData.length === 0) {
-    return (
-      <div
-        style={{
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontFamily: getMono(),
-          color: TEXT_3,
-          fontSize: "0.8125rem",
-        }}
-      >
-        No corn price data available
-      </div>
-    );
-  }
+  if (chartData.length === 0) return <ChartMessage text="No corn price data available" />;
+  if (chartData.filter((d) => d.corn != null).length < 2) return <ChartMessage text={NO_CORN_PRICE} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">

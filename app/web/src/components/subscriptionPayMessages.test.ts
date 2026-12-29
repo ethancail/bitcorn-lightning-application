@@ -16,7 +16,7 @@ describe("payErrorMessage", () => {
 
   it("status_incomplete reads exactly as ruled 2026-11-09", () => {
     expect(payErrorMessage("status_incomplete", "treasury status has no numeric paid_through")).toBe(
-      "Nothing was sent. Your node couldn't read your subscription status; try again later.",
+      "Nothing was sent. Your node couldn't read your membership status; try again later.",
     );
   });
 

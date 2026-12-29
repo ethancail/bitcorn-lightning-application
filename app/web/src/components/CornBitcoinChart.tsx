@@ -12,7 +12,7 @@ import { format, parseISO } from "date-fns";
 import ChartTooltip, { type ChartTooltipRow } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
-import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
+import ChartMessage, { NO_BTC_PRICE, NO_CORN_PRICE } from "./ChartMessage";
 import { api, type CornHistoryEntry } from "../api/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────
@@ -78,7 +78,8 @@ function getDateRange(period: CBPeriod): { start: string; end: string } {
   return { start: start.toISOString().slice(0, 10), end: todayStr };
 }
 
-/** Interpolate monthly corn prices to daily using linear interpolation. */
+/** Interpolate monthly corn prices to daily using linear interpolation. A day
+ *  after the last month the USDA published has no price, so the line ends there. */
 export function interpolateCornPrices(
   entries: CornHistoryEntry[],
   dates: string[],
@@ -103,7 +104,9 @@ export function interpolateCornPrices(
   }));
 
   const result = new Map<string, number>();
+  const lastMonth = months[months.length - 1];
   for (const dateStr of dates) {
+    if (dateStr.slice(0, 7) > lastMonth) continue;
     const ts = parseISO(dateStr).getTime();
 
     // Before first anchor — use first price
@@ -111,7 +114,7 @@ export function interpolateCornPrices(
       result.set(dateStr, anchors[0].price);
       continue;
     }
-    // After last anchor — use last price
+    // The rest of the last published month — its own price
     if (ts >= anchors[anchors.length - 1].ts) {
       result.set(dateStr, anchors[anchors.length - 1].price);
       continue;
@@ -285,6 +288,7 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
   }
 
   if (chartData.length === 0) return <ChartMessage text="No corn price data available" />;
+  if (chartData.filter((d) => d.cornPrice != null).length < 2) return <ChartMessage text={NO_CORN_PRICE} />;
   if (allValues.length < 2) return <ChartMessage text={NO_BTC_PRICE} />;
 
   return (

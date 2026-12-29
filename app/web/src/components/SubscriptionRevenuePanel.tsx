@@ -58,7 +58,7 @@ export default function SubscriptionRevenuePanel() {
   return (
     <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">◆</span>Subscription Revenue</span>
+        <span className="panel-title"><span className="icon">◆</span>Membership Revenue</span>
         <Link className="sub-link" to="/admin/members">
           View all <span aria-hidden>→</span>
         </Link>
@@ -72,7 +72,7 @@ export default function SubscriptionRevenuePanel() {
           </div>
         )}
         {view.kind === "error" && (
-          <div className="empty-state">Unable to load subscription revenue.</div>
+          <div className="empty-state">Unable to load membership revenue.</div>
         )}
         {view.kind === "ok" && (
           <RevenueBody
@@ -170,7 +170,7 @@ function RevenueBody({
       )}
       {earners.length === 0 && (
         <div className="empty-state" style={{ marginTop: 8 }}>
-          No on-chain subscription payments recorded yet.
+          No on-chain membership payments recorded yet.
         </div>
       )}
     </div>

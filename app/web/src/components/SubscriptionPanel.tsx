@@ -371,7 +371,7 @@ function QrImage({ value, size = 176 }: { value: string; size?: number }) {
   return (
     <div className="sub-qr">
       {dataUrl
-        ? <img src={dataUrl} alt="Subscription deposit address QR code" width={size} height={size} />
+        ? <img src={dataUrl} alt="Membership deposit address QR code" width={size} height={size} />
         : <div className="sub-qr-placeholder" style={{ width: size, height: size }} />}
     </div>
   );

@@ -6,10 +6,8 @@
 //
 // Opens and closes pin different things (§13 item 9, R2): sent = shown for the
 // open panel; PROPOSED = shown for the close dialog, whose rate is an offer to
-// the peer — its cost "about $X proposed — the final fee is often higher"
-// (ruling 4 of member-first-run-ui's review, 2026-11-18). The ruled words are
-// pinned as a literal (PROPOSED), not read back from FEE_COPY, so a copy edit
-// goes red here.
+// the peer. That the final fee is often more stands once, in the line below the
+// cards (Ethan, 2026-12-28).
 //
 // Here: the labels (H1), the default (H4), the value sent or proposed (H2), the
 // 10-min bound at confirm (H3), unavailable (H6), the option key with tied rates
@@ -77,12 +75,10 @@ const STUB = feeEstimatesStub({ economy: 2, normal: 4, priority: 9 });
 const KEYS = ["economy", "normal", "priority"] as const;
 const LABELS = ["Economy", "Normal", "Priority"] as const;
 
-/** The close cost's qualifier, as ruled (ruling 4, 2026-11-18). */
-const PROPOSED = "proposed — the final fee is often higher";
-/** Close card text, price still loading: label, rate, time, "~N sats proposed — …". */
+/** Close card text, price still loading: label, rate, time, "~N sats". */
 const closeText = (est: FeeEstimates, i: number) => {
   const o = est.options![KEYS[i]];
-  return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.close)} ${PROPOSED}`;
+  return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.close)}`;
 };
 /** Open card text, price still loading: label, rate, time, "~N sats".
  *  REWRITTEN DELIBERATELY (member-first-run-ui's review, ruling 2, relayed
@@ -519,16 +515,17 @@ describe("FeeCost on the treasury's two fee pickers", () => {
   const lines = (opts: HTMLElement[], label: string) =>
     [...card(opts, label).querySelectorAll(".choice-cost [data-line]")].map((l) => `${l.getAttribute("data-line")}:${l.textContent}`);
 
-  it("5 — the close dialog: \"about $X proposed — the final fee is often higher\" over \"~N sats\" (D3; ruling 4)", async () => {
+  it("5 — the close dialog: dollars over sats; the line below says that the final fee is often more", async () => {
     stub.getExchangeRate.mockResolvedValue(FRESH);
     await openCloseDialog();
     for (const [i, key] of KEYS.entries()) {
       const sats = STUB.options![key].cost_sats.close;
       expect(lines(closeOptions(), LABELS[i])).toEqual([
-        `usd:about ${formatUsd(sats, 60_000).text} ${PROPOSED}`,
+        `usd:about ${formatUsd(sats, 60_000).text}`,
         `sats:~${formatSats(sats)}`,
       ]);
     }
+    expect(dialog().querySelector(".close-fee-payer")?.textContent).toMatch(/often more/);
   });
 
   it("5 — the open panel: dollars over sats", async () => {
@@ -548,8 +545,7 @@ describe("FeeCost on the treasury's two fee pickers", () => {
       setRate();
       await openCloseDialog();
       for (const [i, key] of KEYS.entries()) {
-        // FeeCost's sats fallback: the sats take the dollars' place, qualifier and all.
-        expect(lines(closeOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.close)} ${PROPOSED}`]);
+        expect(lines(closeOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.close)}`]);
       }
       await click(buttons(dialog()).find((b) => b.textContent?.trim() === "Cancel")!);
       await click(buttons(openPanel()).find((b) => b.textContent?.trim() === "New Channel")!);

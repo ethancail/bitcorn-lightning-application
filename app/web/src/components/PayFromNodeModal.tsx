@@ -466,7 +466,7 @@ export default function PayFromNodeModal({
              at G3, 2026-11-06 (ruling R7). ── */}
         {state.step === "price_ack" && (
           <>
-            <div className="dialog-title">The subscription price went up</div>
+            <div className="dialog-title">The membership price went up</div>
             <div className="dialog-body">
               The price is now {amount(state.newPrice)}
               {state.previousPrice != null ? <>, up from {satsOnly(state.previousPrice)}</> : null}.

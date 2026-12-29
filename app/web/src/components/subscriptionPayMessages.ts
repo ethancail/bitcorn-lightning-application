@@ -52,9 +52,9 @@ export function payErrorMessage(code?: string, detail?: string, body?: unknown):
         : "The payment couldn't be sent. Try again.";
     case "status_unavailable":
       // Slice 5, ruling (6): "…with BitCorn", not "…with the treasury".
-      return "Couldn't confirm your subscription details with BitCorn. Try again in a moment.";
+      return "Couldn't confirm your membership details with BitCorn. Try again in a moment.";
     case "status_incomplete":
-      return "Nothing was sent. Your node couldn't read your subscription status; try again later.";
+      return "Nothing was sent. Your node couldn't read your membership status; try again later.";
     case "payment_in_flight":
       return "A payment is already being sent from this node. Wait for it to finish before trying again.";
     case "member_required":

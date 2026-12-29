@@ -185,7 +185,7 @@ Watch for `[SUBSCRIPTION_KEYPAIR_SYNC] in sync` in the treasury logs (this is th
 This is the critical end-to-end test that earlier verification gates can't catch — see the "Verification-discovers-bugs" two-gate policy in `BITCORN_CONTEXT.md` §4. Confirm a real member node on a different tailnet can reach the treasury:
 
 - Have a test member node on a different Tailscale network than the treasury (or any non-treasury network position — a cloud VM works too).
-- Confirm the member's Subscription panel renders the actual current tier (not "couldn't reach the treasury" — see Troubleshooting → "Members on different tailnets can't reach the treasury" if it does).
+- Confirm the member's Membership panel renders the actual current tier (not "couldn't reach the treasury" — see Troubleshooting → "Members on different tailnets can't reach the treasury" if it does).
 - Tail the member's logs and confirm `workerFetch` calls succeed with 200 responses, and `tokenRefresh` completes successfully.
 
 If this works, Phase 4 is live. The remaining cleanup (stopping any Phase 1 ephemeral tunnel you had running) is covered in the Migration section.

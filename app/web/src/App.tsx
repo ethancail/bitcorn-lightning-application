@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserRouter, Routes, Route, Navigate, NavLink, Link, useNavigate, useSearchParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, NavLink, Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import "./font.css"; // Z4: the font faces and tokens, self-hosted; before styles.css
 import "./styles.css";
 import bitcornLogo from "./assets/bitcorn-logo.svg";
@@ -34,6 +34,7 @@ import { classifyConfirmError } from "./components/actionConfirm/confirmErrors";
 import ProfilePanel from "./components/ProfilePanel";
 import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
+import { SET_ROLE_PATH } from "./components/firstRun/useChannelRole";
 import { Choice } from "./components/Choice";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
@@ -313,7 +314,7 @@ const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
 };
 
 const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
-  `Subscription status: ${severity === "blue" ? "activation pending" : "action needed"}`;
+  `Membership status: ${severity === "blue" ? "activation pending" : "action needed"}`;
 
 function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;
@@ -350,6 +351,17 @@ function menuMarkFor(autoBuy: AutoBuyAlertBadge, subscription: BadgeDescriptor =
 type NavItem = { to: string; icon: string; label: string };
 
 function SidebarLink({ item, onClose, children }: { item: NavItem; onClose: () => void; children?: React.ReactNode }) {
+  // Into a section of Settings, whose own link marks the page as the current one.
+  if (item.to.includes("?")) {
+    return (
+      <div className="sidebar-section">
+        <Link to={item.to} className="sidebar-item" onClick={onClose}>
+          <span className="icon">{item.icon}</span>
+          {item.label}
+        </Link>
+      </div>
+    );
+  }
   return (
     <div className="sidebar-section">
       <NavLink
@@ -505,17 +517,20 @@ function MemberSidebar({
 }: {
   open: boolean;
   onClose: () => void;
-  channelRole: string;
+  /** null: not read yet, or the read failed. Withdraw shows, so a way to the money is never lost to a failed read. */
+  channelRole: string | null;
   autoBuyBadge: AutoBuyAlertBadge;
   subscriptionBadge: BadgeDescriptor;
   /** This node offers the BitCorn wallet. */
   dollarWallet: boolean;
 }) {
-  const isMerchant = channelRole === "merchant";
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
   // (Knot 2, updated: "Withdraw" = farmer Loop Out; "Top Up" = merchant Loop In).
-  const liquidity: NavItem = isMerchant
-    ? { to: "/refill", icon: "↙", label: "Top Up" }
+  // No declared role: the menu asks for it (Ethan, 2026-12-28), and the
+  // dashboard's connection tile keeps the way to Withdraw.
+  const liquidity: NavItem =
+    channelRole === "merchant" ? { to: "/refill", icon: "↙", label: "Top Up" }
+    : channelRole === "unknown" ? { to: SET_ROLE_PATH, icon: "◈", label: "Set your role" }
     : { to: "/cashout", icon: "↗", label: "Withdraw" };
 
   const navItems = [
@@ -549,7 +564,7 @@ function MemberSidebar({
 function MemberShell() {
   const [node, setNode] = useState<NodeInfo | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [channelRole, setChannelRole] = useState("unknown");
+  const [channelRole, setChannelRole] = useState<string | null>(null);
   const [bitcornName, setBitcornName] = useState<string | null>(null);
   const autoBuyBadge = useAutoBuyBadge();
   const subStatus = useSubscriptionStatus();
@@ -684,6 +699,7 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
   const [dollarWallet, setDollarWallet] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { key: navigationKey } = useLocation();
   // ?focus=membership: once the panel has loaded, scroll its section into view
   // and move keyboard focus to its heading. No highlight. Runs once per mount.
   const focusMembership = searchParams.get("focus") === "membership";
@@ -859,7 +875,7 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           so the label is unconditional (member: Channel Role; treasury: Fee Policy + Capital Guardrails). */}
       <div className="settings-section-label ops">[ Operations ]</div>
 
-      {!isTreasury && <ChannelRolePanel />}
+      {!isTreasury && <ChannelRolePanel landing={searchParams.get("focus") === "role" ? navigationKey : null} />}
 
       {isTreasury && <FeePolicyPanel />}
       {isTreasury && <CapitalPolicyPanel />}
@@ -1527,10 +1543,10 @@ function ChannelsPage() {
                 {FEE_COPY.closeRateHeading}
               </div>
               {/* fee-estimates: live options, held by key (F3). A cooperative
-                  close's rate is a PROPOSAL to the peer (R2), so its cost reads
-                  "about $X proposed — the final fee is often higher" over
-                  "~N sats" (D3; ruling 4, 2026-11-18), rate × 192 vB
-                  (P14). No estimate → no figure, Close blocked (O7); above
+                  close's rate is a PROPOSAL to the peer (R2): the heading says so,
+                  and closePayer's line below the cards says that the final fee
+                  is often more (Ethan, 2026-12-28; it stood in each card). The
+                  cost is rate × 192 vB (P14). No estimate → no figure, Close blocked (O7); above
                   200 sat/vB → the figure, disabled, with the reason (P15). */}
               {closeOptions && closeShown ? (
                 <Choice<FeeOptionKey>
@@ -1543,7 +1559,7 @@ function ChannelsPage() {
                     label: FEE_OPTION_LABEL[opt.key],
                     description: `~${opt.rate} sat/vB`,
                     meta: timeText(opt),
-                    cost: <FeeCost sats={opt.cost_sats.close} rate={feeRateInfo} qualifier={FEE_COPY.closeCostQualifier} />,
+                    cost: <FeeCost sats={opt.cost_sats.close} rate={feeRateInfo} />,
                     disabled: isAboveCeiling(closeShown.estimates, opt),
                     disabledReason: FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte),
                   }))}
@@ -2141,11 +2157,10 @@ function ChannelsPage() {
                           gap: 6,
                           cursor: "pointer",
                           fontSize: "0.75rem",
-                          color: "var(--yellow)",
                           fontFamily: "var(--mono)",
                         }}
                       >
-                        <span>⚠</span>
+                        <span style={{ color: "var(--yellow)" }}>⚠</span>
                         <span>Upgrade recommended → {upgradeSize.toLocaleString()} sats</span>
                         <span style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginLeft: 4 }}>
                           {isExpanded ? "▲" : "▼"}

@@ -26,6 +26,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type BitcornName } from "../api/client";
 import { bitcornNameInputState, BITCORN_NAME_MAX_CHARS } from "./bitcornNameInputState";
+import { useLanding } from "./useLanding";
 
 // ACCEPTED — Ethan's exact wording, 2026-09-23.
 export const BITCORN_NAME_FIELD_LABEL = "Your name for BitCorn";
@@ -58,15 +59,7 @@ export const BITCORN_NAME_PLACEHOLDER = 'e.g. "Cedar Creek Grain"';
 // 2026-09-28) — long enough for the save's token refresh to round-trip.
 export const NAME_STATUS_RECHECK_MS = 5_000;
 
-// How long the deep link keeps re-landing the field while the page above it
-// is still loading (see the landing effect). Generous because the panels
-// above wait on the treasury's Worker round-trip on a real node. The
-// re-landing and this 10s window: ACCEPTED as in scope — Ethan, 2026-09-29.
-export const NAME_FIELD_LANDING_WINDOW_MS = 10_000;
-// Anything the member does themselves ends the re-landing.
-const MEMBER_INPUT_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
-
-type Status = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
+type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
 export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const [current, setCurrent] = useState<BitcornName | null>(null);
@@ -94,52 +87,10 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
     if (recheck.current) clearTimeout(recheck.current);
   }, []);
 
-  // The dashboard prompt's deep link: bring the field into view and focus it,
-  // once. Waits for the name read so the "Loading…" line above the field has
-  // already collapsed and cannot move it afterwards. scrollIntoView, as in
-  // Liquidity.tsx's row select, scrolls whichever ancestor actually scrolls —
-  // .main-content, which the router does not reset between routes — by the
-  // field's CURRENT offset, so whatever scrollTop the previous page left
-  // behind doesn't matter. Instant, not smooth: this is a page landing.
-  // "center", not the precedent's "nearest": nearest leaves the field on the
-  // bottom edge, where any growth above pushes it straight off screen.
-  //
-  // One scroll is not enough. The panels above (subscription, auto-pay) load
-  // on their own reads; measured in a browser at 500×700, when they finished
-  // after the name read they grew ~970px and left the focused field far below
-  // the fold. So re-land whenever the page holding this panel changes size,
-  // until the member does anything themselves (never fight them) or the
-  // window closes. The teardown lives in a ref, not this effect's cleanup:
-  // the effect re-runs on every `current`, and focusedOnce would stop it
-  // re-arming.
+  // The dashboard prompt's deep link lands on the field, once the name is read.
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const focusedOnce = useRef(false);
-  const stopLanding = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopLanding.current?.(), []);
-  useEffect(() => {
-    if (!focusOnMount || focusedOnce.current || !current) return;
-    focusedOnce.current = true;
-    const field = inputRef.current;
-    if (!field) return;
-    field.focus({ preventScroll: true });
-    const land = () => field.scrollIntoView({ block: "center" });
-    land();
-
-    const page = panelRef.current?.parentElement;
-    if (!page || typeof ResizeObserver === "undefined") return; // jsdom has none
-    const watch = new ResizeObserver(land);
-    watch.observe(page);
-    const stop = () => {
-      watch.disconnect();
-      clearTimeout(timer);
-      for (const t of MEMBER_INPUT_EVENTS) window.removeEventListener(t, stop, true);
-      stopLanding.current = null;
-    };
-    const timer = setTimeout(stop, NAME_FIELD_LANDING_WINDOW_MS);
-    for (const t of MEMBER_INPUT_EVENTS) window.addEventListener(t, stop, { capture: true, passive: true });
-    stopLanding.current = stop;
-  }, [focusOnMount, current]);
+  useLanding(focusOnMount && current ? "name" : null, panelRef, () => inputRef.current);
 
   const inFlight = status.kind === "saving";
   const inputState = bitcornNameInputState(input);
@@ -155,7 +106,7 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
       // The member top bar re-reads the name on this event (App.tsx).
       window.dispatchEvent(new CustomEvent("bitcorn:name-changed"));
       await load();
-      setStatus({ kind: "idle" });
+      setStatus({ kind: "saved" });
       if (recheck.current) clearTimeout(recheck.current);
       recheck.current = setTimeout(() => {
         recheck.current = null;
@@ -206,7 +157,10 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
             value={input}
             placeholder={BITCORN_NAME_PLACEHOLDER}
             disabled={inFlight || loadFailed}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (status.kind === "saved") setStatus({ kind: "idle" });
+            }}
             style={{
               width: "100%",
               padding: "8px 10px",
@@ -232,7 +186,7 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <button
             onClick={onSave}
             disabled={inFlight || loadFailed || !inputState.valid || !dirty}
@@ -240,6 +194,10 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
           >
             {inFlight ? "Saving…" : BITCORN_NAME_SAVE_LABEL}
           </button>
+          {/* Not beside BitCorn's refusal of the same name, which comes seconds later. */}
+          {status.kind === "saved" && current?.treasury_name_status !== "rejected" && (
+            <span role="status" style={{ color: "var(--green)", fontSize: "0.8125rem" }}>Saved</span>
+          )}
         </div>
 
         {status.kind === "error" && (
