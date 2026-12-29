@@ -1,6 +1,7 @@
 // guards: money
 // A member's second withdrawal or top-up while one is running: refused before
 // Loop is asked, and allowed again once nothing has changed for a day.
+// And the daily limit: a quote leaves it alone, and it holds at the start.
 // Real swapService and database; loopd and LND are stand-ins.
 
 import fs from "fs";
@@ -29,6 +30,7 @@ const HOUR = 3_600_000;
 type Type = "loop_out" | "loop_in";
 let db: typeof import("../db").db;
 let service: typeof import("./swapService");
+let getMemberSwapLimits: typeof import("./swapLimits").getMemberSwapLimits;
 let ceilingsFor: typeof import("./swapCeilings").ceilingsFor;
 
 beforeAll(async () => {
@@ -36,6 +38,7 @@ beforeAll(async () => {
   (await import("../db/migrate")).runMigrations();
   ({ db } = await import("../db"));
   service = await import("./swapService");
+  ({ getMemberSwapLimits } = await import("./swapLimits"));
   ({ ceilingsFor } = await import("./swapCeilings"));
 });
 
@@ -44,8 +47,8 @@ beforeEach(() => {
   start.mockClear();
 });
 
-const quote = async (type: Type) => {
-  const base = { nodePubkey: "02aa", role: "member" as const, amountSat: 300_000 };
+const quote = async (type: Type, amountSat = 300_000) => {
+  const base = { nodePubkey: "02aa", role: "member" as const, amountSat };
   return (type === "loop_out" ? await service.createLoopOutQuote(base) : await service.createLoopInQuote(base)).swapRequest;
 };
 const confirm = async (q: Awaited<ReturnType<typeof quote>>) =>
@@ -83,4 +86,22 @@ it.each([
   const second = confirm(await quote("loop_out"));
   if (allowed) await expect(second).resolves.toMatchObject({ status: "initiated" });
   else await expect(second).rejects.toMatchObject({ code: "swap_running" });
+});
+
+// Polar gate members-all, fault 3. Two quotes of 3,000,000 against 5,000,000 a day.
+it.each(["loop_out", "loop_in"] as const)("%s: quotes alone use nothing of the day's limit; two of them can't pass it together", async (type) => {
+  const left = async () => (await getMemberSwapLimits("02aa"))[type].daily_remaining_sats;
+  const whole = await left();
+  const [a, b] = [await quote(type, 3_000_000), await quote(type, 3_000_000)];
+  expect(await left()).toBe(whole);
+
+  await confirm(a);
+  expect(await left()).toBe(whole - 3_000_000);
+  db.prepare("UPDATE swap_requests SET status = 'completed' WHERE id = ?").run(a.id);
+  await expect(confirm(b)).rejects.toMatchObject({ code: "daily_limit_exceeded" });
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(service.getSwapRequest(b.id)!.status).toBe("quote_created");
+
+  await confirm(await quote(type, whole - 3_000_000));
+  expect(await left()).toBe(0);
 });

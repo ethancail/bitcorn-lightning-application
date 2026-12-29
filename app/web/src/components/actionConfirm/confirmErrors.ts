@@ -144,6 +144,7 @@ export const SWAP_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "swap_in_progress",
   "swap_not_executable",
   "swap_running",
+  "daily_limit_exceeded",
   "quote_expired",
   "loop_unavailable",
   "loop_failed",

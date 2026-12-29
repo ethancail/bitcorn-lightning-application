@@ -21,9 +21,11 @@ import { LOOP_STILL_WORKS_ON, MAY_HAVE_STARTED } from "./running";
 
 export { INTERRUPTED, OUTCOME_UNKNOWN } from "./running";
 
-/** SQL: a request that counts toward the daily limit. One that may have started,
- *  or that Loop still works on, does: leaving it out would let the limit be passed. */
-export const COUNTS_TOWARD_DAILY_LIMIT = `(status NOT IN ('failed', 'expired', 'blocked_policy') OR ${MAY_HAVE_STARTED} OR ${LOOP_STILL_WORKS_ON})`;
+/** SQL: a request that counts toward the daily limit: one that is being started, or
+ *  was. One that may have started, or that Loop still works on, does: leaving it out
+ *  would let the limit be passed. A quote alone doesn't, so the limit is checked
+ *  again as a swap starts (startSwap). */
+export const COUNTS_TOWARD_DAILY_LIMIT = `(status NOT IN ('quote_created', 'awaiting_confirmation', 'failed', 'expired', 'blocked_policy') OR ${MAY_HAVE_STARTED} OR ${LOOP_STILL_WORKS_ON})`;
 
 /** The label a request's swap carries at loopd. loopd keeps it to itself; it is
  *  not sent to Loop's server. A request is started once (swapService's claim),

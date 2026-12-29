@@ -22,6 +22,7 @@ import { OUTCOME_UNKNOWN, swapLabel } from "./unconfirmed";
 import { assertNoneRunning, followed } from "./running";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "../lightning/loopOutPrechecks";
 import { ceilingsFor, ceilingsMatch } from "./swapCeilings";
+import { dailyLimitRefusal } from "./swapLimits";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "./treasuryLoopOutGuards";
 import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { chargeDailyLoss, DailyLossCapError, refundIfNotStarted } from "../utils/loss-cap";
@@ -200,7 +201,11 @@ async function startSwap(
 
   // The treasury's Loop Out has its own rule, one per channel (treasuryLoopOutGuards.ts).
   if (req.role !== "treasury" || req.swap_type !== "loop_out") {
-    assertNoneRunning(req.node_pubkey, req.swap_type as "loop_out" | "loop_in", swapRequestId);
+    const type = req.swap_type as "loop_out" | "loop_in";
+    assertNoneRunning(req.node_pubkey, type, swapRequestId);
+    // Quotes don't count toward the day's limit, so two could pass it together.
+    const overDaily = dailyLimitRefusal(req.node_pubkey, type, req.amount_sat, swapRequestId);
+    if (overDaily) throw new SwapRefusalError("daily_limit_exceeded", `${overDaily}. Nothing was sent.`);
   }
 
   // THE CLAIM (Ethan's ruling on the double-initiation race). Atomically move
