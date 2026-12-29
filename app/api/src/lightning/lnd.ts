@@ -28,6 +28,7 @@ import {
   verifyMessage,
   sendToChainAddress,
   getChainFeeRate,
+  getMinimumRelayFee,
   updateAlias,
   getPayment,
   cancelHodlInvoice
@@ -718,9 +719,9 @@ export async function ownsLndChainAddress(address: string): Promise<boolean> {
  * (POST /api/subscription/pay-from-node) — the member pays their own
  * subscription deposit address from their node's on-chain wallet.
  *
- * Returns the broadcast transaction's id (the txid). Defaults to a
- * 6-block confirmation target (subscription deadlines are day-scale —
- * see the implementation deltas — so next-block fees are waste).
+ * Returns the broadcast transaction's id (the txid). It goes out at the named
+ * rate, in whole sat/vB, and the rate is required: without one LND asks its own
+ * estimator at the moment of sending, which answers 25 when it knows nothing.
  *
  * ⚠ HELD — NO DEADLINE, DELIBERATELY. In HELD_UNBOUNDED_CALLS (callDeadline.ts).
  * This is the sharpest case of the six: it broadcasts a member's subscription
@@ -733,23 +734,22 @@ export async function ownsLndChainAddress(address: string): Promise<boolean> {
 export async function sendLndToChainAddress(
   address: string,
   tokens: number,
-  targetConfirmations = 6,
+  satPerVbyte: number,
 ): Promise<{ id: string; tokens: number; is_confirmed: boolean }> {
   const { lnd } = getLndClient();
   return sendToChainAddress({
     lnd,
     address,
     tokens,
-    target_confirmations: targetConfirmations,
+    fee_tokens_per_vbyte: satPerVbyte,
   });
 }
 
 /**
  * Returns the current estimated on-chain fee RATE (sats per vByte) for
  * a given confirmation target. This is a rate, not a total fee — the
- * caller multiplies by an estimated transaction vsize. Backs the
- * pay-from-node quote's fee preview (the fee number must come from the
- * member's local LND, which the treasury can't compute).
+ * caller multiplies by an estimated transaction vsize. It is 25 for every
+ * target when LND has no estimate, with no error (fees/feeEstimates.ts, O7).
  */
 export async function getLndChainFeeRate(
   confirmationTarget = 6,
@@ -760,6 +760,13 @@ export async function getLndChainFeeRate(
     () => getChainFeeRate({ lnd, confirmation_target: confirmationTarget }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
+}
+
+/** The lowest fee rate (sats per vByte) LND lets a payment have: a named rate
+ *  under it is refused. Not there before LND 0.18.3, where this throws. */
+export async function getLndMinRelayFeeRate(): Promise<{ tokens_per_vbyte: number }> {
+  const { lnd } = getLndClient();
+  return withDeadline("getLndMinRelayFeeRate", () => getMinimumRelayFee({ lnd }), LND_FAST_CALL_TIMEOUT_MS);
 }
 
 /**

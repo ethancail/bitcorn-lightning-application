@@ -440,6 +440,9 @@ declare module "ln-service" {
     confirmation_target?: number;
   }): Promise<{ tokens_per_vbyte: number }>;
 
+  // The backend's minimum relay fee rate. LND 0.18.3 and later.
+  export function getMinimumRelayFee(options: { lnd: any }): Promise<{ tokens_per_vbyte: number }>;
+
   // Updates the node alias advertised in the graph (BOLT 7 node_announcement).
   // Re-exported by ln-service@58 from the `lightning` package
   // (lnd_methods/peers/update_alias.js). Library validates only that

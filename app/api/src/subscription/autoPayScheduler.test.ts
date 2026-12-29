@@ -27,7 +27,10 @@ const h = vi.hoisted(() => ({
   confirmed: 1_000_000,
   reserve: 0,
   sendThrows: null as unknown,
+  /** LND's estimate. There is no Worker here, so its stand-in 25 means: no fee source at all. */
+  rate: 2,
 }));
+const NO_SOURCE = 25;
 
 vi.mock("./memberStatusClient", () => ({
   fetchLocalSubscriptionStatus: async () => {
@@ -50,7 +53,8 @@ vi.mock("./priceCap", async (importOriginal) => ({
 }));
 
 vi.mock("../lightning/lnd", () => ({
-  getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 2 })),
+  getLndChainFeeRate: vi.fn(async () => ({ tokens_per_vbyte: h.rate })),
+  getLndMinRelayFeeRate: vi.fn(async () => ({ tokens_per_vbyte: 1 })),
   getLndWalletFunds: vi.fn(async () => ({ confirmed_sats: h.confirmed, total_sats: h.confirmed, reserve_sats: h.reserve })),
   getLndUtxos: vi.fn(async () => ({ utxos: [{ tokens: h.confirmed, confirmation_count: 1, address_format: "p2wpkh" }] })),
   sendLndToChainAddress: vi.fn(async () => {
@@ -113,6 +117,7 @@ beforeEach(() => {
   h.confirmed = 1_000_000;
   h.reserve = 0;
   h.sendThrows = null;
+  h.rate = 2;
   vi.mocked(lnd.sendLndToChainAddress).mockClear();
   optIn(PRICE);
 });
@@ -339,6 +344,101 @@ describe("after a failed try (Ethan, 2026-12-28)", () => {
     await tick();
     expect(rows("AUTOPAY_INSUFFICIENT_FUNDS")[0]!.status).toBe("resolved");
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+});
+
+// Catches: a wait for a fee rate taken for a failed try (the renewal then goes an hour or a day
+// late), a wait of days nobody hears of, and a member asked for bitcoin at a rate that isn't so.
+describe("no fee source", () => {
+  const T0 = Date.now();
+  const at = async (hours: number) => {
+    vi.setSystemTime(T0 + hours * HOUR * 1000);
+    await tick();
+  };
+  const waiting = () => rows("AUTOPAY_FEE_ESTIMATE_FAILED").map((a) => a.status);
+  const shortage = () => rows("AUTOPAY_INSUFFICIENT_FUNDS").filter((a) => a.status === "active");
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // The last test's wait ends here: a look at a membership that is paid up.
+    h.status = status({ current_tier: "current" });
+    await at(0);
+    h.status = status(); // due from now on
+    h.rate = NO_SOURCE;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("a short wait is silent, and the renewal goes at the first look with a rate", async () => {
+    for (const hours of [0.1, 0.5, 0.9]) await at(hours);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(rows()).toEqual([]);
+    h.rate = 2;
+    await at(0.92);
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it("one that lasts is told, once, and the notice goes with the renewal", async () => {
+    for (const hours of [0.1, 25, 25.1, 50]) await at(hours);
+    expect(waiting()).toEqual(["active"]);
+    alerts.dismissAlert(db, PUB, rows("AUTOPAY_FEE_ESTIMATE_FAILED")[0]!.id);
+    await at(51);
+    expect(waiting()).toEqual(["dismissed"]);
+    h.rate = 2;
+    await at(51.1);
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the rate is back", () => { h.rate = 2; }],
+    ["the member paid another way", () => { h.status = status({ current_tier: "current" }); }],
+    ["auto-pay is turned off", () => { profile.setAutoPayEnabled(PUB, false, 1); }],
+    ["a payment by hand is on its way", () => {
+      insertMarker(0, "txhand");
+    }],
+  ])("the notice goes when %s", async (_name, change) => {
+    for (const hours of [0.1, 25]) await at(hours);
+    expect(waiting()).toEqual(["active"]);
+    change();
+    await at(25.1);
+    expect(waiting()).toEqual(["resolved"]);
+  });
+
+  it("a stored failure of an older version neither holds the renewal nor stays", async () => {
+    alerts.recordAutoPayFailure(db, PUB, { type: "AUTOPAY_FEE_ESTIMATE_FAILED", context: { nothing_sent: true } });
+    h.rate = 2;
+    await at(0.1);
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
+    expect(waiting()).toEqual(["resolved"]);
+  });
+
+  it("a lasting wait takes the place of a notice that asks for bitcoin; with a rate it asks again", async () => {
+    h.confirmed = PRICE;
+    h.rate = 40;
+    await at(0.1);
+    expect(shortage()).toHaveLength(1);
+    h.rate = NO_SOURCE;
+    for (const hours of [1, 25]) await at(hours);
+    expect(shortage()).toHaveLength(0);
+    expect(waiting()).toEqual(["active"]);
+    h.rate = 2;
+    await at(25.1);
+    expect(waiting()).toEqual(["resolved"]);
+    expect(shortage()).toHaveLength(1);
+  });
+
+  it("the amount asked for follows the rate, minute by minute, without counting as a try; adding it pays", async () => {
+    h.confirmed = PRICE;
+    h.rate = 40;
+    await at(0.1);
+    const [before] = shortage() as any[];
+    h.rate = 2;
+    await at(0.2);
+    const [after] = shortage() as any[];
+    expect(after.context.shortfall_sats).toBeLessThan(before.context.shortfall_sats / 10);
+    expect(after.context.shortfall_sats).toBe(PRICE + after.context.estimated_fee_sats - h.confirmed);
+    expect([after.id, after.consecutive_count, after.updated_at]).toEqual([before.id, before.consecutive_count, before.updated_at]);
+    h.confirmed += after.context.shortfall_sats;
+    await at(0.3);
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
   });
 });
 

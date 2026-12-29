@@ -221,6 +221,8 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
     fields: [
       { name: "amount_sats", from: "body", kind: "number" },
       { name: "deposit_address", from: "body", kind: "text" },
+      { name: "fee_rate", from: "body", kind: "number" },
+      { name: "estimated_fee_sats", from: "body", kind: "number" },
       { name: "repeat_acknowledged", from: "body", kind: "boolean", optional: true },
       { name: "price_acknowledged", from: "body", kind: "boolean", optional: true },
     ],
@@ -232,6 +234,10 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
       "only its own values — the caller still chooses neither address nor amount " +
       "(decisions/2026-11-05-pay-from-node-confirmation-by-echo-settlement-guard-and-" +
       "price-ceiling.md, D1).\n" +
+      "fee_rate (sat/vB) and estimated_fee_sats are what the member was shown for the " +
+      "network fee. The payment goes out at that rate, but only while the fee it makes, and " +
+      "the fee at the server's own rate of now, are still about the one shown (409 " +
+      "fee_changed otherwise), so the caller can't name a rate of its own.\n" +
       "The two acknowledgements are hashed because each changes what happens, as " +
       "dry_run does: repeat_acknowledged lets a send proceed while an earlier payment " +
       "is uncredited (D2), and price_acknowledged lets it proceed above the last " +

@@ -36,10 +36,14 @@
 //
 // The preview's two halves live on different nodes (per the deltas
 // record): the amount/destination are treasury-truth (fetched via the
-// JWT-proxy below), and the fee estimate is member-local LND truth
-// (getLndChainFeeRate) that the treasury cannot compute. That split is
-// why the quote endpoint is member-local rather than folded into the
+// JWT-proxy below), and the fee depends on this node's own coins. That split
+// is why the quote endpoint is member-local rather than folded into the
 // treasury-proxied status payload.
+//
+// THE NETWORK FEE (Ethan, 2026-12-29): one rate, from the source that opening a
+// channel uses (fees/feeEstimates.ts), is shown and named to LND. LND never
+// picks one itself: with no estimate it answers 25 sat/vB as if that were one,
+// and pays it. Without a rate nothing is sent.
 //
 // Note: tokenRefresh (and through it ../db, which opens SQLite at
 // import time) is imported lazily inside deriveLocalMemberStatus so the
@@ -54,6 +58,7 @@ import {
   feeForAllAndOneMoreSats,
   type WalletCoin,
 } from "../fees/feeEstimates";
+import { rateAsLndPays, readPaymentFeeRate } from "../fees/paymentFeeRate";
 import { RECOVERABLE_LAPSED } from "./autoPayTrigger";
 import type { NothingSentProof } from "./sendMarker";
 
@@ -61,7 +66,13 @@ import type { NothingSentProof } from "./sendMarker";
 
 export type PayFromNodeError =
   | "insufficient_funds"
+  // There is no network fee rate to send at (readPaymentFeeRate): nothing is
+  // sent, and auto-pay waits for one.
   | "fee_estimate_failed"
+  // Manual only: the fee the member confirmed is no longer true (feeStillTrue).
+  | "fee_changed"
+  // LND refused the rate: the network's minimum is higher.
+  | "fee_rate_too_low"
   | "lnd_unavailable"
   | "send_failed"
   | "status_unavailable"
@@ -110,6 +121,8 @@ export function errorHttpStatus(code: PayFromNodeError): number {
   switch (code) {
     case "payment_in_flight":
     case "pay_target_changed":
+    case "fee_changed":
+    case "fee_rate_too_low":
     case "repeat_unacknowledged":
     case "settlement_pending":
     case "settlement_overdue":
@@ -219,8 +232,7 @@ function grpcStatus(err: unknown): number | null {
 /** gRPC DEADLINE_EXCEEDED and UNAVAILABLE: LND wasn't reached. */
 const NOT_REACHED = [4, 14];
 
-/** Shared LND connection-failure signature (used by both the send-phase and
- *  fee-rate classifiers), for errors without a gRPC status. */
+/** LND connection-failure signature, for errors without a gRPC status. */
 const LND_UNAVAILABLE_RE =
   /LND files not available|ECONNREFUSED|ECONNRESET|ETIMEDOUT|UNAVAILABLE|FailedToConnect|No connection established|14 UNAVAILABLE|Failed to initialize LND/i;
 
@@ -234,6 +246,7 @@ export function classifySendError(err: unknown): {
   detail: string;
 } {
   const detail = lndErrorDetail(err);
+  if (isFeeRateRefusal(err)) return { code: "fee_rate_too_low", detail };
   if (provesNothingSent(err) === "refused_by_lnd") return { code: "insufficient_funds", detail };
   const status = grpcStatus(err);
   if (status != null) return { code: NOT_REACHED.includes(status) ? "lnd_unavailable" : "send_failed", detail };
@@ -246,24 +259,10 @@ export function classifySendError(err: unknown): {
   return { code: "send_failed", detail };
 }
 
-/** Pure: classify a thrown error from the FEE-RATE estimation phase. A
- *  connection failure is `lnd_unavailable`; any other failure (no estimate
- *  available, bad target, etc.) is `fee_estimate_failed`. This is what gives
- *  AUTOPAY_FEE_ESTIMATE_FAILED a distinct producer, separate from a node-down
- *  AUTOPAY_LND_UNAVAILABLE. */
-export function classifyFeeRateError(err: unknown): {
-  code: Extract<PayFromNodeError, "lnd_unavailable" | "fee_estimate_failed">;
-  detail: string;
-} {
-  const detail = lndErrorDetail(err);
-  const status = grpcStatus(err);
-  const away = status != null ? NOT_REACHED.includes(status) : LND_UNAVAILABLE_RE.test(detail);
-  return { code: away ? "lnd_unavailable" : "fee_estimate_failed", detail };
-}
-
 // ─── Proof that a failed send sent nothing (pure) ───────────────────────────
 //
-// Only three endings of sendLndToChainAddress prove it (Ethan, 2026-12-28).
+// Only four endings of sendLndToChainAddress prove it: three (Ethan, 2026-12-28),
+// and LND's refusal of a rate under the network's minimum (Ethan, 2026-12-29).
 // Every other one keeps the marker: a lost connection (LND carries on after we
 // leave), any other LND error (a broadcast that failed for LND may still have
 // reached the network, and LND then deletes its own record of it), an answer
@@ -274,25 +273,44 @@ export function classifyFeeRateError(err: unknown): {
 // 0.21.8 and 0.22.0 (2026-12-28): the same words, and in each sendCoinsOnChain
 // chooses the coins, then checks the reserve, and only then signs and sends. A
 // version that words one differently keeps the marker, the safe direction.
+//
+// The third refusal comes earlier still: SendCoins works out the rate before it
+// looks at the address or a coin (lnrpc.CalculateFeeRate). Read 2026-12-29, the
+// text is the same in 0.18.5, 0.19.3, 0.20.1, 0.21.0, 0.21.8 and 0.22.0
+// (sweep/walletsweep.go), and another in 0.17.5. 0.15.5 has none: the network
+// turns such a payment away after LND sent it, which proves nothing.
 
 /** lnwallet ErrReservedValueInvalidated, word for word. */
 const LND_RESERVE_REFUSAL =
   "reserved wallet balance invalidated: transaction would leave insufficient funds for " +
   "fee bumping anchor channel closings (see debug log for details)";
+/** LND's whole text for a rate under the network's minimum, from 0.18 on and in 0.17. */
+const LND_RATE_REFUSALS = [
+  /^fee preference too low: got \d+ sat\/kw, minimum is \d+ sat\/kw$/,
+  /^manual fee rate input of \d+ sat\/kw is too low to be accepted into the mempool or relayed to the network$/,
+];
 /** ln-service's name for LND's exact "insufficient funds available to construct
  *  transaction" (send_to_chain_address.js compares the whole text). */
 const LN_SERVICE_NO_COINS = "InsufficientBalanceToSendToChainAddress";
 /** gRPC UNKNOWN: LND's own handler answered. Not a transport status. */
 const LND_ANSWERED = 2;
 
+/** What LND's own handler answered to SendCoins; null when it wasn't LND's handler. */
+function lndSendAnswer(err: unknown): string | null {
+  if (!Array.isArray(err) || err[0] !== 500 || err[1] !== "UnexpectedSendCoinsError") return null;
+  const lndErr = (err[2] as { err?: { code?: unknown; details?: unknown } } | undefined)?.err;
+  return lndErr?.code === LND_ANSWERED && typeof lndErr.details === "string" ? lndErr.details : null;
+}
+
+function isFeeRateRefusal(err: unknown): boolean {
+  const answer = lndSendAnswer(err);
+  return answer !== null && LND_RATE_REFUSALS.some((text) => text.test(answer));
+}
+
 export function provesNothingSent(err: unknown): NothingSentProof | null {
   if (err instanceof LndFilesMissingError) return "not_called";
-  if (!Array.isArray(err)) return null;
-  if (err[0] === 503 && err[1] === LN_SERVICE_NO_COINS) return "refused_by_lnd";
-  if (err[0] === 500 && err[1] === "UnexpectedSendCoinsError") {
-    const lndErr = (err[2] as { err?: { code?: unknown; details?: unknown } } | undefined)?.err;
-    if (lndErr?.code === LND_ANSWERED && lndErr.details === LND_RESERVE_REFUSAL) return "refused_by_lnd";
-  }
+  if (Array.isArray(err) && err[0] === 503 && err[1] === LN_SERVICE_NO_COINS) return "refused_by_lnd";
+  if (lndSendAnswer(err) === LND_RESERVE_REFUSAL || isFeeRateRefusal(err)) return "refused_by_lnd";
   return null;
 }
 
@@ -304,11 +322,11 @@ export interface WalletFunds {
   reserve_sats: number;
 }
 
-/** What one look at the wallet found, and the rate a payment now would use. */
+/** What one look at the wallet found, and the rate to name to LND (whole sat/vB). */
 export interface WalletForPayment {
   funds: WalletFunds;
   coins: readonly WalletCoin[];
-  satPerVbyte: number;
+  rate: number;
 }
 
 /** The fee to reckon with and what is missing for it; null: nothing is. */
@@ -320,7 +338,7 @@ export interface PaymentCheck {
 /** What to ask the member to add: enough for every coin the wallet holds and the
  *  one that will arrive, so that adding exactly this pays. */
 export function amountToAdd(wallet: WalletForPayment, priceSats: number): PaymentCheck & { shortfall_sats: number } {
-  const fee_sats = feeForAllAndOneMoreSats(wallet.coins, wallet.satPerVbyte);
+  const fee_sats = feeForAllAndOneMoreSats(wallet.coins, rateAsLndPays(wallet.rate));
   return { fee_sats, shortfall_sats: priceSats + fee_sats + wallet.funds.reserve_sats - wallet.funds.total_sats };
 }
 
@@ -331,7 +349,8 @@ export function amountToAdd(wallet: WalletForPayment, priceSats: number): Paymen
  * confirmed yet; more than 0 is amountToAdd's.
  */
 export function checkWallet(wallet: WalletForPayment, priceSats: number): PaymentCheck {
-  const { funds, coins, satPerVbyte } = wallet;
+  const { funds, coins } = wallet;
+  const satPerVbyte = rateAsLndPays(wallet.rate);
   const feeOver = (spendable: readonly WalletCoin[]): number | null => {
     const fee = estimateSpendFeeSats(spendable, priceSats, satPerVbyte, PAYMENT_FIXED_VB);
     return fee != null && funds.total_sats >= priceSats + Math.ceil(fee) + funds.reserve_sats ? Math.ceil(fee) : null;
@@ -341,6 +360,17 @@ export function checkWallet(wallet: WalletForPayment, priceSats: number): Paymen
   const once = feeOver(coins.map((c) => ({ ...c, confirmation_count: 1 })));
   if (once != null) return { fee_sats: once, shortfall_sats: 0 };
   return amountToAdd(wallet, priceSats);
+}
+
+/** How far a fee may move from the one shown before the member sees the new one: a
+ *  tenth, or this many sats when that is more. A tenth, because the payment still goes
+ *  out at the rate shown, and one that lags further may wait for days. The sats, because
+ *  between 1 and 2 sat/vB, where the rate flips by the minute, a tenth is nothing. */
+const FEE_MAY_MOVE_SHARE = 0.1;
+const FEE_MAY_MOVE_SATS = 200;
+
+export function feeStillTrue(shownSats: number, sats: number): boolean {
+  return Math.abs(sats - shownSats) <= Math.max(FEE_MAY_MOVE_SATS, shownSats * FEE_MAY_MOVE_SHARE);
 }
 
 // ─── In-flight guard ────────────────────────────────────────────────────────
@@ -546,8 +576,8 @@ export type ExecutePayFromNodeResult =
 /**
  * Who is sending, tagged by origin and REQUIRED, so no caller can drop the
  * echo by omission (spec §2.3).
- *  - manual: the route. `expected` is the echo of what the member was shown;
- *    the two flags are the member's deliberate acknowledgements, each read
+ *  - manual: the route. `expected` is the echo of what the member was shown,
+ *    the fee and its rate included; the two flags are the member's deliberate acknowledgements, each read
  *    only when literally `true` in the confirmed body.
  *  - auto: the scheduler. No echo and no acknowledgement: auto-pay never pays
  *    twice and never pays above the acknowledged price (R3, D3).
@@ -556,7 +586,7 @@ export type ExecutePayFromNodeArgs =
   | {
       origin: "manual";
       memberPubkey: string;
-      expected: { amount_sats: number; deposit_address: string };
+      expected: { amount_sats: number; deposit_address: string; fee_rate: number; estimated_fee_sats: number };
       repeatAcknowledged: boolean;
       priceAcknowledged: boolean;
     }
@@ -579,22 +609,18 @@ type WalletReading =
   | ({ ok: true } & WalletForPayment)
   | { ok: false; code: PayFromNodeError; detail: string };
 
-/** The fee rate of the payment (6 blocks, as the send asks) and the wallet's
- *  bitcoin, for the quote, for the check before a send and for auto-pay's "is
- *  there enough now?": all three put it through checkWallet. getLndChainFeeRate throws on LND-down;
- *  classifyFeeRateError separates that (lnd_unavailable) from a genuine
- *  estimation failure (fee_estimate_failed). Never throws. */
+/** The payment's fee rate and the wallet's bitcoin, for the quote, for the check
+ *  before a send and for auto-pay's "is there enough now?": all three put it through
+ *  checkWallet. A wallet that can't be read is told as that; only with the wallet
+ *  read is a missing rate fee_estimate_failed. Never throws. */
 export async function readWalletForPayment(): Promise<WalletReading> {
-  const { getLndChainFeeRate, getLndUtxos, getLndWalletFunds } = await import("../lightning/lnd");
-  let satPerVbyte: number;
-  try {
-    satPerVbyte = (await getLndChainFeeRate(6)).tokens_per_vbyte;
-  } catch (err) {
-    return { ok: false, ...classifyFeeRateError(err) };
-  }
+  const { getLndUtxos, getLndWalletFunds } = await import("../lightning/lnd");
+  const reading = readPaymentFeeRate(); // never rejects
   try {
     const [funds, { utxos }] = await Promise.all([getLndWalletFunds(), getLndUtxos()]);
-    return { ok: true, funds, coins: utxos, satPerVbyte };
+    const fee = await reading;
+    if (!fee.ok) return { ok: false, code: "fee_estimate_failed", detail: fee.detail };
+    return { ok: true, funds, coins: utxos, rate: fee.rate };
   } catch (err) {
     return { ok: false, ...classifySendError(err) };
   }
@@ -607,7 +633,8 @@ export async function readWalletForPayment(): Promise<WalletReading> {
  *
  *   manual: derive → clear-on-credit → echo → marker check → price ceiling
  *   auto:   derive → clear-on-credit → still due? → marker check → price ceiling
- *   then:   fee estimate → balance pre-check → WRITE THE MARKER (and, where
+ *   then:   fee rate and wallet → manual: is the fee shown still true? →
+ *           balance pre-check → WRITE THE MARKER (and, where
  *           ruled, the acknowledged price) in one committed transaction →
  *           broadcast → txid.
  *
@@ -774,7 +801,29 @@ export async function executePayFromNode(
     const wallet = await readWalletForPayment();
     if (!wallet.ok) return { ...wallet, price_sats };
     const { funds } = wallet;
-    const { fee_sats: estimatedFeeSats, shortfall_sats: shortfall } = checkWallet(wallet, price_sats);
+    // Auto-pay sends at the rate just read. By hand it is the rate that was shown,
+    // while that still makes the fee that was shown, and so does the rate of now.
+    // Both are asked: a rate and the coins can move against each other. Too little
+    // at both rates is told as that, not as a new fee.
+    const now = checkWallet(wallet, price_sats);
+    let sending = { wallet, check: now };
+    if (args.origin === "manual") {
+      const { fee_rate, estimated_fee_sats: shown } = args.expected;
+      const asShown = { ...wallet, rate: fee_rate };
+      const check = checkWallet(asShown, price_sats);
+      if (now.shortfall_sats == null || check.shortfall_sats == null) {
+        if (!feeStillTrue(shown, now.fee_sats) || !feeStillTrue(shown, check.fee_sats)) {
+          return {
+            ok: false,
+            code: "fee_changed",
+            detail: `shown ${shown} sats at ${fee_rate} sat/vB; now ${now.fee_sats} at ${wallet.rate}, or ${check.fee_sats} at the rate shown`,
+            price_sats,
+          };
+        }
+        sending = { wallet: asShown, check };
+      }
+    }
+    const { fee_sats: estimatedFeeSats, shortfall_sats: shortfall } = sending.check;
     const figures = {
       price_sats,
       balance_sats: funds.confirmed_sats,
@@ -825,12 +874,13 @@ export async function executePayFromNode(
       return id;
     })();
 
-    // Broadcast. LND can still refuse for want of bitcoin: the rate or the
-    // coins changed since our look. That is proof nothing was sent, and
-    // releases the marker; an error that proves nothing keeps it.
+    // Broadcast. LND can still refuse for want of bitcoin (the coins changed
+    // since our look) or for a rate under the network's minimum. That is proof
+    // nothing was sent, and releases the marker; an error that proves nothing
+    // keeps it.
     let txid: string;
     try {
-      txid = (await sendLndToChainAddress(deposit_address, price_sats, 6)).id;
+      txid = (await sendLndToChainAddress(deposit_address, price_sats, sending.wallet.rate)).id;
     } catch (err) {
       const { code, detail } = classifySendError(err);
       const proof = provesNothingSent(err);
@@ -842,7 +892,7 @@ export async function executePayFromNode(
         console.error("[subscription] pay-from-node: could not release the marker:", releaseErr);
       }
       if (code !== "insufficient_funds") return { ok: false, code, detail, ...figures };
-      const ask = amountToAdd(wallet, price_sats);
+      const ask = amountToAdd(sending.wallet, price_sats);
       return {
         ok: false,
         code,

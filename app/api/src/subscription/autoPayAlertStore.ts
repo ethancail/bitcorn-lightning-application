@@ -313,6 +313,19 @@ export function resolveStaleSucceeded(
   }
 }
 
+/** Bring an active alert's figures up to date. Not a try: its count and its time,
+ *  which the wait between tries is reckoned from, stay. Never throws. */
+export function refreshAlertContext(db: Database.Database, id: number, figures: Record<string, unknown>): void {
+  try {
+    db.prepare(
+      `UPDATE subscription_autopay_alerts SET context_json = json_patch(context_json, ?)
+       WHERE id = ? AND status = 'active'`,
+    ).run(JSON.stringify(figures), id);
+  } catch (err) {
+    console.error("[autopay-alerts] refreshAlertContext failed:", err instanceof Error ? err.message : err);
+  }
+}
+
 // ───────────────────────────────────────────────────────────────────────
 // Read paths — called from the API
 // ───────────────────────────────────────────────────────────────────────

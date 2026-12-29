@@ -86,11 +86,12 @@ describe("the guard alerts' causes (pay-from-node §4.3, ruled 2026-11-05)", () 
 });
 
 describe("SEND_FAILURE_TYPES (the types resolveOnSuccess clears)", () => {
-  it("holds the four warning types (clear on next successful pay)", () => {
+  it("holds the three warning types of a failed try (clear on next successful pay)", () => {
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_INSUFFICIENT_FUNDS")).toBe(true);
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_LND_UNAVAILABLE")).toBe(true);
     expect(SEND_FAILURE_TYPES.includes("AUTOPAY_PAYMENT_FAILED")).toBe(true);
-    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_FEE_ESTIMATE_FAILED")).toBe(true);
+    // Not a failed try: the renewal waits for a rate and must not slow down (2026-12-29).
+    expect(SEND_FAILURE_TYPES.includes("AUTOPAY_FEE_ESTIMATE_FAILED")).toBe(false);
   });
 
   it("excludes the two guard types (they resolve when their cause clears)", () => {
