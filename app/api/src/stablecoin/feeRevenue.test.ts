@@ -13,6 +13,7 @@ for (const file of [
     "046_base_settlement_event.sql",
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
+    "095_base_sync_second_reading.sql",
 ]) {
     memDb.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
 }

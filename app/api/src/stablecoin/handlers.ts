@@ -30,6 +30,7 @@ import {
     getSyncPlace,
     getUsdcBalance,
     listActiveBaseWallets,
+    ONE_ROW_PER_PAYMENT,
     upsertMemberBaseWallet,
 } from "../base/store";
 import {
@@ -613,9 +614,9 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
         .prepare(
             "SELECT block_number, tx_hash, log_index, sender_address, recipient_address, " +
                 "amount_units, fee_units, trade_ref, settled_at, discovered_at " +
-                "FROM base_settlement_event " +
+                "FROM base_settlement_event e " +
                 "WHERE (sender_address = ? OR recipient_address = ?) " +
-                "  AND block_number < ? " +
+                "  AND block_number < ? AND " + ONE_ROW_PER_PAYMENT + " " +
                 "ORDER BY block_number DESC, log_index DESC " +
                 "LIMIT ?",
         )

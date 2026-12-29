@@ -145,6 +145,17 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other", test_network: true });
 });
 
+// Catches: a payment made once shown twice in the member's list; one that has no other row left out of it.
+it("a payment that came back under another hash is one line in the list, and one that didn't come back stays", async () => {
+  const row = (n: number, tradeRef: string) => upsertSettlementEvent({
+    blockNumber: n, txHash: ref(n), logIndex: 0, senderAddress: LINKED, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 12_500n, tradeRef, settledAt: 1, discoveredAt: 1,
+  });
+  row(1, ref(71)); row(2, ref(71)); row(3, ref(72));
+  db.prepare("UPDATE base_settlement_event SET chain_id = 84532, router_address = ?").run(FOREIGN);
+  db.prepare("UPDATE base_settlement_event SET missing_since = 5 WHERE block_number IN (1, 3)").run();
+  expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.block_number)).toEqual([3, 2]);
+});
+
 // Catches: seconds and milliseconds mixed up, or the time of linking sent in place of the time since.
 it("the wallet status says how many seconds ago the wallet was linked, by this node's own clock", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_700_000_090_000 });

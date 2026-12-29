@@ -1,4 +1,4 @@
-// guards: integrity, protocol
+// guards: integrity, protocol, money
 // The sync's second reading (migration 095), driven through the real runOneTick
 // over a made-up chain: what is on it, and what the Base node that answers has.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -40,7 +40,7 @@ vi.mock("./workerClient", () => ({
 
 const { ENV } = await import("../config/env");
 const { runOneTick, __resetTickFlagForTests } = await import("./sync");
-const { getContractState, getSyncCursor, getSyncPlace, upsertContractState } = await import("./store");
+const { getContractState, getSyncCursor, getSyncPlace, sumSettlementFees, upsertContractState } = await import("./store");
 
 const hash = (n: number) => "0x" + String(n).padStart(64, "0");
 const payment = (n: number, block: number, logIndex: number, amount = "1000000"): Log => ({
@@ -158,6 +158,56 @@ it("a stored payment that the second reading doesn't find stays, marked, and hol
     expect(rows()).toMatchObject([{ n: 1, block, missing: true }, { n: 2, block, missing: false }]);
     expect(held).toBe(10);
     expect(getSyncPlace().completeTo).toBeGreaterThan(block);
+});
+
+/** The same payment as `p`, by every word of it, in another transaction. */
+const under = (n: number, p: Log): Log => ({ ...p, tx_hash: hash(n) });
+const counted = () => { const { settlementCount, feeUnits } = sumSettlementFees(undefined, memDb); return [settlementCount, feeUnits]; };
+
+// Catches: one payment counted twice in the fee totals, when the chain drops its block
+// and a bundler packs it again, or the member speeds it up. Both rows stay stored.
+it("a payment that comes back under another hash is counted once, when the second reading has missed the old one", async () => {
+    updated();
+    await minutes(1);
+    chain.logs = [payment(1, chain.tip + 200, 4)];
+    await minutes(1);
+    chain.logs = [under(9, payment(1, chain.tip - 50, 2))];
+    await minutes(70);
+    expect(rows()).toMatchObject([{ n: 1, missing: true }, { n: 9, missing: false }]);
+    expect(counted()).toEqual([1, 2500n]);
+});
+
+// Catches: the same, for one stored before migration 095 that came back under its own
+// hash. A transaction is in one block, so the old row needs no mark.
+it("a payment from before the update, back in another block, is counted once", async () => {
+    updated();
+    await minutes(1);
+    chain.logs = [payment(1, chain.tip + 200, 4)];
+    await minutes(1);
+    memDb.exec("UPDATE base_settlement_event SET chain_id = NULL, router_address = NULL");
+    chain.logs = [payment(1, chain.tip - 50, 2)];
+    await minutes(1);
+    expect(rows()).toHaveLength(2);
+    expect(counted()).toEqual([1, 2500n]);
+});
+
+// Catches: a real payment left out of the totals because another looks just like it.
+// Before v1.18.55 the reference came from the note alone, and was all zeros without one.
+it.each([
+    ["both on the chain", hash(1), 0, 0],
+    ["the first not found again, and no reference to tell them by", hash(0), 1, 0],
+    ["the first not found again, and a reference that a third has too", hash(1), 1, 1],
+])("two payments alike in every word are both counted: %s", async (_, trade_ref, dropped, more) => {
+    updated();
+    await minutes(1);
+    const block = chain.tip + 200;
+    const alike = (n: number, at: number): Log => { const p = payment(n, at, 4); return { ...p, decoded: { ...p.decoded, trade_ref } }; };
+    chain.logs = [alike(1, block), alike(2, block + 10), ...(more ? [alike(3, block + 20)] : [])];
+    await minutes(1);
+    chain.logs = chain.logs.slice(dropped);
+    await minutes(70);
+    expect(rows().map((r) => r.missing)).toEqual([dropped === 1, false, ...(more ? [false] : [])]);
+    expect(counted()[0]).toBe(2 + more);
 });
 
 it("one that only the answer lacked is found by asking again, and its mark goes", async () => {
