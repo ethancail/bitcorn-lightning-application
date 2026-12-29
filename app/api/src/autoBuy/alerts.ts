@@ -47,7 +47,9 @@ export type AlertType =
   | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
   /** The node has another Lightning wallet than the one its withdrawal address came from:
    *  nothing is sent there any more, and Auto-Buy has stopped. */
-  | "AUTOBUY_WALLET_CHANGED";
+  | "AUTOBUY_WALLET_CHANGED"
+  /** Coinbase has said nothing about a withdrawal for a day. */
+  | "AUTOBUY_WITHDRAWAL_UNCHECKED";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -79,6 +81,7 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_NOT_ENOUGH_BTC: "warning",
   AUTOBUY_MEMBERSHIP_UNCONFIRMED: "warning",
   AUTOBUY_WALLET_CHANGED: "critical",
+  AUTOBUY_WITHDRAWAL_UNCHECKED: "warning",
 };
 
 /**
@@ -100,7 +103,9 @@ export const ONE_EACH_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
  */
 export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
   "AUTOBUY_PRICE_UNAVAILABLE", "AUTOBUY_MEMBERSHIP_UNCONFIRMED", "AUTOBUY_NO_BTC_ACCOUNT",
-  "AUTOBUY_NOT_ENOUGH_BTC",
+  "AUTOBUY_NOT_ENOUGH_BTC", "AUTOBUY_WITHDRAWAL_UNCHECKED",
+  // A withdrawal under way asks every 15 minutes, also while paused (2026-12-28).
+  "AUTOBUY_AUTH_FAILURE",
 ]);
 
 /** The minimal shape of an existing active alert the decision functions need.
@@ -168,6 +173,8 @@ export type SuccessKind =
   | "btc_account_found"
   /** No withdrawal waits for bitcoin any more: it is there, or was given up, or nothing is due. */
   | "btc_wait_over"
+  /** No withdrawal has gone without an answer for a day any more. */
+  | "withdrawal_checked"
   /** The member turned Auto-Buy on again. */
   | "enabled";
 
@@ -278,7 +285,9 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   membership_known: ["AUTOBUY_MEMBERSHIP_UNCONFIRMED"],
   btc_account_found: ["AUTOBUY_NO_BTC_ACCOUNT"],
   btc_wait_over: ["AUTOBUY_NOT_ENOUGH_BTC"],
-  enabled: ["AUTOBUY_WALLET_CHANGED"],
+  withdrawal_checked: ["AUTOBUY_WITHDRAWAL_UNCHECKED"],
+  // Not "paused: key refused" any more; if the key is still refused, it is told afresh.
+  enabled: ["AUTOBUY_WALLET_CHANGED", "AUTOBUY_AUTH_FAILURE"],
 };
 
 /**

@@ -65,6 +65,7 @@ vi.mock("./coinbaseClient", () => ({
 vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
+import { dismissAlert } from "./alertStore";
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
 let db: Database.Database;
@@ -697,42 +698,92 @@ describe("B · the withdraw poll", () => {
       });
     }
 
-    it("B34 pollWithdraw ok:false -> silent: nothing changes, no alert (S5, :1108)", async () => {
+    // B34 to B37: a member who isn't told that a withdrawal can't be followed, or is told
+    // of a passing fault, or again after they dismissed it (Ethan, 2026-12-28).
+    const cant: Array<[string, () => void]> = [
+      ["the withdrawal can't be read", () => stubs.pollWithdraw.mockResolvedValue({ ok: false, status: 500, error: "busy" })],
+      ["the accounts can't be read", () => stubs.listAccounts.mockResolvedValue({ ok: false, status: 503, error: "busy" })],
+      ["no key", () => db.prepare("DELETE FROM coinbase_credentials").run()],
+      ["no bitcoin account", () => stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [ACCOUNTS.data.accounts[0]] } })],
+    ];
+    it.each(cant)("B34 %s: nothing said for a day, then one notice, which a dismissal ends; nothing is sent, paused or counted", async (_n, fails) => {
       seed();
       const { sweepId } = placedSweep("cb-tx-9");
-      stubs.pollWithdraw.mockResolvedValue({ ok: false, status: 500, error: "busy" });
+      fails();
+      for (const later of [0, DAY - 1]) {
+        at(THURSDAY + later);
+        await sched.runTick(db);
+        expect(alerts()).toEqual([]);
+      }
+      at(THURSDAY + DAY);
       await sched.runTick(db);
+      expect(alerts()).toMatchObject([{ type: "AUTOBUY_WITHDRAWAL_UNCHECKED", context: { btc_amount: 0.004, sent_at: THURSDAY - WEEK, since: THURSDAY } }]);
+      dismissAlert(db, alerts()[0].id);
+      at(THURSDAY + 2 * DAY);
+      await sched.runTick(db);
+      expect(alerts()).toEqual([]);
       expect(sweep(sweepId).status).toBe("placed");
-      expect(alerts()).toHaveLength(0);
+      expect(stubs.placeWithdraw).not.toHaveBeenCalled();
       expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null, consecutive_failures: 0 });
     });
 
-    it("B35 poll-path listAccounts 401 -> silent: NO pause, no alert (contrast B16) (S5, :1102)", async () => {
+    it("B35 an answer ends the notice, and the next fault gets a day of its own", async () => {
       seed();
+      placedSweep("cb-tx-9");
+      const busy = { ok: false, status: 500, error: "busy" };
+      const pending = { ok: true, withdraw: { transaction_id: "cb-tx-9", status: "pending" } };
+      const poll = async (later: number, answer: unknown) => {
+        at(THURSDAY + later);
+        stubs.pollWithdraw.mockResolvedValue(answer);
+        await sched.runTick(db);
+        return alerts().length;
+      };
+      expect(await poll(0, busy)).toBe(0);
+      expect(await poll(HOUR, pending)).toBe(0);
+      expect(await poll(DAY + HOUR / 2, busy)).toBe(0); // a day after the first fault, but not of this one
+      expect(await poll(2 * DAY + HOUR / 2, busy)).toBe(1);
+      expect(await poll(2 * DAY + HOUR, pending)).toBe(0);
+    });
+
+    it("B36 the key stops working -> told at once, and paused; dismissed, not told again; the next answer ends it, and a later refusal is told again", async () => {
+      seed();
+      placedSweep("cb-tx-9");
+      const refused = { ok: false, status: 401, error: "nope" };
+      stubs.listAccounts.mockResolvedValue(refused);
+      await sched.runTick(db);
+      expect(alerts()).toMatchObject([{ type: "AUTOBUY_AUTH_FAILURE", context: { paused_reason: "credentials_invalid" } }]);
+      expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "credentials_invalid" });
+      dismissAlert(db, alerts()[0].id);
+      await sched.runTick(db);
+      expect(alerts()).toEqual([]);
+
+      stubs.listAccounts.mockResolvedValue(ACCOUNTS);
+      stubs.pollWithdraw.mockResolvedValue({ ok: true, withdraw: { transaction_id: "cb-tx-9", status: "pending" } });
+      await sched.runTick(db);
+      stubs.listAccounts.mockResolvedValue(refused);
+      await sched.runTick(db);
+      expect(alerts()).toHaveLength(1);
+      stubs.listAccounts.mockResolvedValue(ACCOUNTS);
+      await sched.runTick(db);
+      expect(alerts()).toEqual([]);
+    });
+
+    it.each(["wallet_changed", "address_not_whitelisted", "user_paused"])("B36b already paused as %s: the refused key is told, and the pause keeps its reason", async (paused_reason) => {
+      seed({ enabled: 0, paused_reason });
       placedSweep("cb-tx-9");
       stubs.listAccounts.mockResolvedValue({ ok: false, status: 401, error: "nope" });
       await sched.runTick(db);
-      expect(stubs.pollWithdraw).not.toHaveBeenCalled();
-      expect(alerts()).toHaveLength(0);
-      expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null });
+      expect(alerts()).toHaveLength(1);
+      expect(cfg()).toMatchObject({ enabled: 0, paused_reason });
     });
 
-    it("B36 poll path with no credentials -> silent: NO pause (contrast B14) (S5, :1099)", async () => {
-      seed({}, { creds: false });
-      placedSweep("cb-tx-9");
-      await sched.runTick(db);
-      expect(stubs.listAccounts).not.toHaveBeenCalled();
-      expect(cfg()).toMatchObject({ enabled: 1, paused_reason: null });
-    });
-
-    it("B37 poll path with no BTC account -> silent (S5, :1104)", async () => {
+    it("B37 the stored key can't be read any more -> told, and paused", async () => {
       seed();
-      const { sweepId } = placedSweep("cb-tx-9");
-      stubs.listAccounts.mockResolvedValue({ ok: true, status: 200, data: { accounts: [ACCOUNTS.data.accounts[0]] } });
+      placedSweep("cb-tx-9");
+      stubs.decrypt.mockImplementation(() => { throw new Error("bad decrypt"); });
       await sched.runTick(db);
-      expect(stubs.pollWithdraw).not.toHaveBeenCalled();
-      expect(sweep(sweepId).status).toBe("placed");
-      expect(alerts()).toHaveLength(0);
+      expect(alerts()).toMatchObject([{ type: "AUTOBUY_AUTH_FAILURE", context: { paused_reason: "credentials_corrupted" } }]);
+      expect(cfg()).toMatchObject({ enabled: 0, paused_reason: "credentials_corrupted" });
     });
 
     it("B38 [+] LIMIT 5: six placed sweeps -> five polls in one tick (:1094)", async () => {

@@ -347,7 +347,7 @@ export async function buyMinimumUsd(_s: ExchangeSession, _priceUsd: number): Pro
  */
 const COINBASE_BUY_FEE_ROOM = 0.012;
 
-/** Coinbase's silent paths stay silent (ruling S5); USDC buys are supported; an unknown buy is held and looked up. */
+/** A passing fault isn't told at once (ruling S5); USDC buys are supported; an unknown buy is held and looked up. */
 export function policy(_s: ExchangeSession): ProviderPolicy {
   return { alertOnSilentPaths: false, usdcBuys: true, reconcileBuys: true, snapshotBalances: false, buyFeeRoom: COINBASE_BUY_FEE_ROOM, waitsForBtc: true };
 }

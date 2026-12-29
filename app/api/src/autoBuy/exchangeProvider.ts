@@ -101,7 +101,8 @@ export interface ExchangeSession {
 /**
  * Static per-provider behaviour the scheduler branches on, so that it never
  * branches on a provider's NAME (spec §2; ruling D-P4-1).
- *   alertOnSilentPaths  raise an alert where Coinbase's path is silent (S5: Coinbase's stay silent)
+ *   alertOnSilentPaths  tell a passing fault at once also where nothing is bought or sent (S5).
+ *                       Coinbase: no; there a withdrawal unchecked for a day is told
  *   usdcBuys            the provider can buy BTC with USDC (Kraken: no, E9)
  *   reconcileBuys       buys carry a client order id and are reconciled by it
  *   snapshotBalances    balances are persisted each tick and drive the low-funds

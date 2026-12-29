@@ -6,7 +6,7 @@ import * as caps from "./caps";
 // The scheduler reaches the exchange only through ./exchange (kraken-autobuy
 // spec §2), never through a provider's client.
 import * as exchange from "./exchange";
-import type { ErrorClass, ExchangeSession } from "./exchangeProvider";
+import type { ErrorClass, ExchangeFailure, ExchangeSession } from "./exchangeProvider";
 import {
   selectCurrency,
   currenciesCheckedFor,
@@ -82,6 +82,7 @@ export async function runTick(db: Database.Database): Promise<void> {
       await stepRunSweep(db);
     }
     await stepPollWithdraws(db);
+    tellUncheckedWithdrawals(db);
     await stepBalanceSnapshotAndLowFunds(db);
   } finally {
     tickInFlight = false;
@@ -100,8 +101,13 @@ function openExchange(db: Database.Database): ExchangeSession | null {
   const opened = exchange.openSession(db);
   if (opened.kind === "ok") return opened.session;
   if (opened.kind === "corrupted") {
-    // credentials_corrupted — flag via paused_reason and return null
-    db.prepare(`UPDATE autobuy_config SET enabled = 0, paused_reason = 'credentials_corrupted' WHERE id = 1`).run();
+    // credentials_corrupted: paused, told, and null
+    pauseWithReason(db, "credentials_corrupted");
+    raiseAlert(db, {
+      type: "AUTOBUY_AUTH_FAILURE",
+      latestRunId: null,
+      context: { paused_reason: "credentials_corrupted", http_status: null, source: "stored_key", error: "credentials_corrupted" },
+    });
   }
   return null;
 }
@@ -160,11 +166,26 @@ function raiseOrderFailureAlert(
 }
 
 /**
- * Ruling S5 (kraken-autobuy P4c): on a provider whose policy says so (Kraken),
- * a failure that Coinbase's path leaves SILENT raises the alert its class
- * names. Coinbase's silent paths stay silent: callers check
- * policy.alertOnSilentPaths first. auth pauses (credentials_invalid) as the
- * buy path already does; anything else is the transient RATE_LIMITED warning.
+ * No answer on a path where nothing is bought or sent (ruling S5, kraken-autobuy P4c).
+ * A key that is refused is told on both exchanges (Coinbase since 2026-12-28, Ethan).
+ * A passing fault is told where the policy says so (Kraken); on Coinbase only once a
+ * withdrawal couldn't be checked for a day (tellUncheckedWithdrawals).
+ */
+function raiseNoAnswer(
+  db: Database.Database,
+  session: ExchangeSession,
+  f: ExchangeFailure,
+  source: string,
+  latestRunId: number | null = null,
+): void {
+  if (f.errorClass === "auth" || exchange.policy(session).alertOnSilentPaths) {
+    raiseSilentPathAlert(db, f.errorClass, f.httpStatus, f.detail, source, latestRunId);
+  }
+}
+
+/**
+ * The alert a failure's class names: auth pauses (credentials_invalid), as the buy path
+ * does, when Auto-Buy is on; anything else is the transient RATE_LIMITED warning. See raiseNoAnswer.
  */
 function raiseSilentPathAlert(
   db: Database.Database,
@@ -175,7 +196,9 @@ function raiseSilentPathAlert(
   latestRunId: number | null = null,
 ): void {
   if (cls === "auth") {
-    pauseWithReason(db, "credentials_invalid");
+    // A withdrawal is followed while paused, too: then the pause keeps what it names, or
+    // saving a new key would take away "your node has a new wallet".
+    if (readConfig(db).enabled) pauseWithReason(db, "credentials_invalid");
     raiseAlert(db, {
       type: "AUTOBUY_AUTH_FAILURE",
       latestRunId,
@@ -1507,10 +1530,7 @@ async function placeCatchUp(
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
-    // S5: Coinbase returns this refusal silently; Kraken also raises its alert.
-    if (exchange.policy(session).alertOnSilentPaths) {
-      raiseSilentPathAlert(db, balances.errorClass, balances.httpStatus, balances.detail, "catch_up_balance");
-    }
+    raiseNoAnswer(db, session, balances, "catch_up_balance");
     return { ok: false, code: "account_check_failed", reason: `http_${balances.httpStatus}` };
   }
 
@@ -1679,7 +1699,7 @@ async function stepCheckAccount(db: Database.Database): Promise<void> {
     const res = await exchange.hasOrder(session, row.coinbase_order_id);
     if (!res.ok) {
       console.warn(`[autobuy-scheduler] order=${row.coinbase_order_id} couldn't be looked up under the new key: ${res.detail}`);
-      if (exchange.policy(session).alertOnSilentPaths) raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "order_lookup", row.id);
+      raiseNoAnswer(db, session, res, "order_lookup", row.id);
       break;
     }
     if (res.here) db.prepare(`UPDATE autobuy_runs SET account_key_since = ? WHERE id = ?`).run(keySince, row.id);
@@ -1753,10 +1773,7 @@ async function stepPollBuyPlaced(db: Database.Database): Promise<void> {
         return;
       }
       console.warn(`[autobuy-scheduler] pollOrder failed order=${row.coinbase_order_id}: ${res.detail}`);
-      // S5: silent on Coinbase; Kraken raises it (the next tick still retries).
-      if (exchange.policy(session).alertOnSilentPaths) {
-        raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "order_poll", row.id);
-      }
+      raiseNoAnswer(db, session, res, "order_poll", row.id);
       continue; // next tick retries
     }
     // A successful poll proves the credentials are valid and the API reachable.
@@ -1942,9 +1959,7 @@ async function stepRunSweep(db: Database.Database): Promise<void> {
       });
       return;
     }
-    if (exchange.policy(session).alertOnSilentPaths) {
-      raiseSilentPathAlert(db, minimum.errorClass, minimum.httpStatus, minimum.detail, "withdrawal_minimum");
-    }
+    raiseNoAnswer(db, session, minimum, "withdrawal_minimum");
     return;
   }
   if (totalRow.total < minimum.minimumBtc) return; // defer
@@ -2122,12 +2137,18 @@ async function stepFinishWithdrawal(db: Database.Database): Promise<void> {
   ).all(providerOf(db)) as Array<Sweep & { idem: string; to_address: string }>;
   if (rows.length === 0) return;
   const keySince = exchange.keyConnectedAt(db);
+  const unanswered = () => rows.forEach((r) => noteCheck(db, r.id, false));
   const session = openExchange(db);
-  if (!session) { pauseWithoutKey(db); return; }
+  if (!session) { pauseWithoutKey(db); unanswered(); return; }
   const balances = await readBalances(db, session); // it finds Coinbase's bitcoin account
-  if (!balances.ok) return;
+  if (!balances.ok) {
+    raiseNoAnswer(db, session, balances, "withdraw_poll");
+    unanswered();
+    return;
+  }
 
   for (const sweep of rows) {
+    noteCheck(db, sweep.id, true); // from here on FINISH_TRIES_SEC is its limit
     if (nowSec() - sweep.swept_at < SENDING_SETTLES_SEC) continue;
     if (keySince !== null && keySince >= sweep.swept_at) {
       recordWithdrawalFailed(db, sweep, OUTCOME_UNKNOWN, null, true);
@@ -2143,7 +2164,7 @@ async function stepFinishWithdrawal(db: Database.Database): Promise<void> {
       recordWithdrawalSent(db, sweep, res.withdrawalId, false);
     } else if (res.delivery === "not_sent" && nowSec() - sweep.swept_at < FINISH_TRIES_SEC) {
       console.warn(`[autobuy-scheduler] sweep=${sweep.id} was interrupted; its outcome couldn't be read yet: ${res.detail}`);
-      if (exchange.policy(session).alertOnSilentPaths) raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "withdraw_poll");
+      raiseNoAnswer(db, session, res, "withdraw_poll");
     } else {
       recordWithdrawalFailed(db, sweep, OUTCOME_UNKNOWN, res.detail);
     }
@@ -2162,29 +2183,29 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
   if (sweeps.length === 0) return;
   const keySince = exchange.keyConnectedAt(db);
 
-  // Each early return below is SILENT on Coinbase (pinned, ruling S5); on Kraken
-  // it raises the alert its cause names.
+  const unanswered = () => sweeps.forEach((s) => noteCheck(db, s.id, false));
   const session = openExchange(db);
   if (!session) {
-    if (exchange.activePolicy(db).alertOnSilentPaths) {
-      const reason = readConfig(db).paused_reason === "credentials_corrupted" ? "credentials_corrupted" : "no_credentials";
-      pauseWithReason(db, reason);
+    unanswered();
+    // No key at all: the member took it out. Coinbase's wait for the day's notice.
+    if (exchange.activePolicy(db).alertOnSilentPaths && readConfig(db).paused_reason !== "credentials_corrupted") {
+      pauseWithReason(db, "no_credentials");
       raiseAlert(db, {
         type: "AUTOBUY_AUTH_FAILURE",
         latestRunId: null,
-        context: { paused_reason: reason, http_status: null, source: "withdraw_poll", error: reason },
+        context: { paused_reason: "no_credentials", http_status: null, source: "withdraw_poll", error: "no_credentials" },
       });
     }
     return;
   }
-  const alertSilent = exchange.policy(session).alertOnSilentPaths;
 
   const balances = await readBalances(db, session);
   if (!balances.ok) {
-    if (alertSilent) raiseSilentPathAlert(db, balances.errorClass, balances.httpStatus, balances.detail, "withdraw_poll");
+    raiseNoAnswer(db, session, balances, "withdraw_poll");
+    unanswered();
     return;
   }
-  if (balances.balances.btc === null) return;
+  if (balances.balances.btc === null) { unanswered(); return; }
 
   for (const sweep of sweeps) {
     const res = await exchange.getWithdrawal(session, sweep.coinbase_tx_id);
@@ -2195,10 +2216,12 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
       if (sweep.status === "awaiting_approval") clearAlerts(db, "approval_decided");
       continue;
     }
+    noteCheck(db, sweep.id, res.ok);
     if (!res.ok) {
-      if (alertSilent) raiseSilentPathAlert(db, res.errorClass, res.httpStatus, res.detail, "withdraw_poll");
+      raiseNoAnswer(db, session, res, "withdraw_poll");
       continue; // retry next tick
     }
+    clearAlerts(db, "api_ok"); // the key works and the exchange answers
 
     const now = nowSec();
     const w = res.withdrawal;
@@ -2223,6 +2246,37 @@ async function stepPollWithdraws(db: Database.Database): Promise<void> {
     }
     // "pending" → leave as-is
   }
+}
+
+/** Did the exchange say anything about this withdrawal just now? Keeps when it first didn't. */
+function noteCheck(db: Database.Database, sweepId: number, answered: boolean): void {
+  db.prepare(
+    `UPDATE autobuy_sweeps SET check_failing_since = CASE WHEN ? THEN NULL ELSE COALESCE(check_failing_since, ?) END WHERE id = ?`,
+  ).run(answered ? 1 : 0, nowSec(), sweepId);
+}
+
+/** How long a withdrawal goes unchecked before the member is told. */
+const UNCHECKED_TOLD_AFTER_SEC = 86400;
+
+/**
+ * A withdrawal the exchange has said nothing about for a day, whatever the reason: one
+ * notice until it answers again. Not on Kraken, where each failed look is told at once.
+ */
+function tellUncheckedWithdrawals(db: Database.Database): void {
+  if (exchange.activePolicy(db).alertOnSilentPaths) return;
+  const oldest = db.prepare(
+    `SELECT id, swept_at, btc_amount, check_failing_since AS since FROM autobuy_sweeps
+      WHERE status IN ('sending', 'placed', 'awaiting_approval') AND provider = ? AND check_failing_since <= ? ORDER BY id LIMIT 1`,
+  ).get(providerOf(db), nowSec() - UNCHECKED_TOLD_AFTER_SEC) as (Sweep & { since: number }) | undefined;
+  if (!oldest) {
+    clearAlerts(db, "withdrawal_checked");
+    return;
+  }
+  raiseAlert(db, {
+    type: "AUTOBUY_WITHDRAWAL_UNCHECKED",
+    latestRunId: null,
+    context: { sweep_id: oldest.id, btc_amount: oldest.btc_amount, sent_at: oldest.swept_at, since: oldest.since },
+  });
 }
 
 // ───────────────────────────────────────────────────────────────────────

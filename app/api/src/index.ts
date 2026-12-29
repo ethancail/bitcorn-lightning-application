@@ -4778,6 +4778,7 @@ async function dispatchRequest(
              ELSE paused_reason END
            WHERE id = 1`,
         ).run();
+        if (activeProvider(db) === "coinbase") clearAlerts(db, "api_ok"); // Coinbase has just taken this key
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, key_name: keyName, connected_at: now }));
       } catch (err: any) {
@@ -4950,6 +4951,7 @@ async function dispatchRequest(
                ELSE paused_reason END
              WHERE id = 1`,
           ).run();
+          clearAlerts(db, "api_ok"); // Kraken has just taken this key
         }
         const minimumWarning = await krakenMinimumWarning();
         res.writeHead(200, { "Content-Type": "application/json" });

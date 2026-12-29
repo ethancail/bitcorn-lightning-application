@@ -392,7 +392,7 @@ describe("S5 — the Kraken path alerts where Coinbase's is silent", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe("S5 — Coinbase's silent paths stay silent (pinned)", () => {
+describe("S5 — Coinbase's quiet paths: a passing fault raises nothing, a refused key does (Ethan, 2026-12-28)", () => {
   beforeEach(() => {
     db.prepare(`UPDATE autobuy_config SET provider = 'coinbase', next_run_at = ? WHERE id = 1`).run(T0 + 365 * 86400);
     db.prepare(`INSERT INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at) VALUES (1, 'k', x'00', x'00', 1)`).run();
@@ -412,12 +412,13 @@ describe("S5 — Coinbase's silent paths stay silent (pinned)", () => {
     expect(alerts()).toEqual([]);
   });
 
-  it("F9b a Coinbase withdraw poll whose balance read is refused (401) raises nothing and does not pause", async () => {
+  it("F9b a Coinbase withdraw poll whose balance read is refused (401) → paused credentials_invalid + AUTH_FAILURE, worded as Coinbase's", async () => {
     db.prepare(`INSERT INTO autobuy_sweeps (swept_at, btc_amount, coinbase_tx_id, status, provider) VALUES (?, 0.001, 'cb-tx', 'placed', 'coinbase')`).run(T0 - 3600);
     stubs.listAccounts.mockImplementation(async () => ({ ok: false, status: 401, error: "unauthorized" }));
     await tickAt(T0);
     expect(stubs.listAccounts).toHaveBeenCalledTimes(1);
-    expect(alerts()).toEqual([]);
-    expect(config()).toMatchObject({ enabled: 1, paused_reason: null });
+    expect(active("AUTOBUY_AUTH_FAILURE")).toHaveLength(1);
+    expect(active("AUTOBUY_AUTH_FAILURE")[0].context).not.toHaveProperty("provider");
+    expect(config()).toMatchObject({ enabled: 0, paused_reason: "credentials_invalid" });
   });
 });

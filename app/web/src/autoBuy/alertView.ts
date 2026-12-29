@@ -186,6 +186,13 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
       };
     }
     case "AUTOBUY_AUTH_FAILURE":
+      if (ctxStr(ctx, "paused_reason") === "credentials_corrupted") {
+        return {
+          title: `Auto-Buy paused: your ${ex} key can't be read`,
+          message: `Your node can't read the ${ex} key it saved. Connect your key again on the Auto-Buy page, then turn Auto-Buy back on.`,
+          icon,
+        };
+      }
       if (kraken) {
         return {
           title: "Auto-Buy paused: Kraken key refused",
@@ -455,6 +462,19 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
           `${amtBtc} that Auto-Buy bought is due to go to your node, but your ${ex} account has ${available != null ? `only ${available.toFixed(8).replace(/\.?0+$/, "")} BTC` : "less than that"} available. ` +
           `Nothing was sent. Auto-Buy tries once more on the next withdrawal day. ` +
           `If you moved the bitcoin yourself, you don't need to do anything.`,
+        icon,
+      };
+    }
+    case "AUTOBUY_WITHDRAWAL_UNCHECKED": {
+      const sent = ctxNum(ctx, "sent_at");
+      const since = ctxNum(ctx, "since");
+      return {
+        title: `A withdrawal can't be checked at ${ex}`,
+        message:
+          `${since != null ? `Since ${fmtDay(since)}` : "For a day"}, your node hasn't been able to ask ${ex} about the withdrawal of ${amtBtc}${sent != null ? ` from ${fmtDay(sent)}` : ""}. ` +
+          `It keeps trying, and never sends it twice. ` +
+          `To see where it is, look at your Bitcoin transactions in ${ex}. ` +
+          `If you removed your key, connect it again on the Auto-Buy page.`,
         icon,
       };
     }
