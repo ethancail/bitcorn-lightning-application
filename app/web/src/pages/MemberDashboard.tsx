@@ -21,6 +21,7 @@ import {
 } from "../components/useSubscriptionStatus";
 import ErrorState from "../components/ErrorState";
 import ConnectToHub, { ConnectSubmitted, HUB_PUBKEY } from "../components/firstRun/ConnectToHub";
+import { SET_ROLE_PATH } from "../components/firstRun/useChannelRole";
 import StaleMarker from "../components/StaleMarker";
 import { channelStalenessNotice } from "../components/channelStaleness";
 import { capacityTone, capacityWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
@@ -685,9 +686,18 @@ export default function MemberDashboard() {
                       </div>
                       <button
                         className="btn btn-outline alert-action"
-                        onClick={() => navigate("/settings")}
+                        onClick={() => navigate(SET_ROLE_PATH)}
                       >
                         Set Role in Settings →
+                      </button>
+                      {/* The menu asks for the role in Withdraw's place, so the
+                          way to the bitcoin is here. */}
+                      <button
+                        className="btn btn-outline alert-action"
+                        style={{ marginLeft: 8 }}
+                        onClick={() => navigate("/cashout")}
+                      >
+                        Withdraw →
                       </button>
                     </div>
                   </div>
