@@ -1,9 +1,9 @@
 // Pure validation/normalization logic for member public Lightning aliases.
 //
 // Source: bitcorn-research/specs/2026-06-12-member-naming-and-identity-
-// implementation.md §5 (A1 posture — no DB, no LND). The endpoint handler
-// (index.ts) composes these with the `blocked_aliases` DB read; these
-// functions own only the string rules so they are unit-testable in isolation.
+// implementation.md §5 (A1 posture — no DB, no LND). A member's node checks the
+// format only. `isAliasBlocked` is the treasury's: it compares the names members
+// send it with its operator's `blocked_aliases` (subscription/memberName.ts).
 //
 // The frontend mirrors these rules in its own `aliasInputState` (web side)
 // so client-side feedback agrees with the server's authoritative check.

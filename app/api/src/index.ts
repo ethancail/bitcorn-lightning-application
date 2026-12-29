@@ -74,8 +74,9 @@ import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
 import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
-import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
-import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
+import { knownPeerNames } from "./utils/peer-name";
+import { normalizeAlias, validateAliasFormat, lndDefaultAlias } from "./profile/aliasValidation";
+import { getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
 import { normalizeBitcornName, validateBitcornName } from "./profile/nameValidation";
 import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
@@ -84,7 +85,6 @@ import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
 import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
-import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
 import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
@@ -1649,11 +1649,9 @@ async function dispatchRequest(
           return;
         }
         const normalized = normalizeAlias(parsed.alias);
-        // Generic rejection for ALL set-path failures (format + blocklist) so
-        // the blocklist is never explained (Gate-1 decision 3).
-        const fmt = validateAliasFormat(normalized);
-        const blocked = fmt.valid && isAliasBlocked(normalized, getBlockedAliasList());
-        if (!fmt.valid || blocked) {
+        // No blocked names here: that list is the treasury's, checked where members
+        // send it their names (subscription/memberName.ts).
+        if (!validateAliasFormat(normalized).valid) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "alias_not_available", detail: "This alias is not available, please choose another" }));
           return;
@@ -2807,7 +2805,7 @@ async function dispatchRequest(
           // Get rotation candidate info for the audit record
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
-          const roiPpm = candidate?.roi_ppm ?? 0;
+          const roiPpm = getChannelMetrics().find(c => c.channel_id === channelId)?.roi_ppm ?? 0;
           // The channel list says so in the body; for the record only, so it is
           // not part of the confirmation and changes nothing about the close.
           const why = parsed.started_from !== "channel_list" ? candidate?.reason ?? "manual rotation"
@@ -4026,12 +4024,22 @@ async function dispatchRequest(
     }
   }
 
-  // GET /api/contacts
-  if (req.method === "GET" && req.url === "/api/contacts") {
+  // GET /api/contacts: the address book. With ?named=1, what a page shows where
+  // only one name fits (utils/peer-name.ts): each contact under that name, and a
+  // row of id 0 for a peer that has a name but no contact.
+  if (req.method === "GET" && (req.url === "/api/contacts" || req.url === "/api/contacts?named=1")) {
     try {
       const rows = db
         .prepare("SELECT * FROM contacts ORDER BY name COLLATE NOCASE ASC")
         .all() as any[];
+      if (req.url !== "/api/contacts") {
+        const names = knownPeerNames();
+        for (const row of rows) row.name = names.get(row.pubkey.toLowerCase()) ?? row.name;
+        const saved = new Set(rows.map((r) => r.pubkey.toLowerCase()));
+        for (const [pubkey, name] of names) {
+          if (!saved.has(pubkey)) rows.push({ id: 0, pubkey, name, source: "auto", created_at: 0, updated_at: 0 });
+        }
+      }
       const contacts = rows.map(contactRow);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(contacts));
@@ -5523,9 +5531,6 @@ function main(): void {
     // Re-assert the member's stored alias once LND is reachable (~5s, matching
     // the member advisor's startup delay). Member-scoped inside the function.
     setTimeout(() => { void reassertMemberAlias(); }, 5000);
-    // Loop Out rebalance scheduler — requires REBALANCE_SCHEDULER_ENABLED=true
-    // and the loopd sidecar to be running (included in the Bitcorn app stack).
-    startRebalanceScheduler();
     // Member liquidity advisor — classifies treasury channel health on member nodes.
     // Runs on all nodes but only acts on non-treasury nodes.
     startMemberAdvisorScheduler();

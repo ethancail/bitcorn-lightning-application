@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { getChannelMetrics } from "./treasury-channel-metrics";
 import { ENV } from "../config/env";
+import { isInSubscriptionScope } from "../subscription/lanePurpose";
 
 export type RotationCandidate = {
   channel_id: string;
@@ -40,6 +41,16 @@ function buildReason(roiPpm: number, volume: number, paybackDays: number | null)
   return parts.join("; ") || "low roi";
 }
 
+/** A member's node, now or once: tagged merchant or farmer, or with a subscription
+ *  row. One who stopped paying counts too: the app tells them their connection
+ *  stays open. */
+function isMembersNode(pubkey: string): boolean {
+  return (
+    isInSubscriptionScope(pubkey) ||
+    db.prepare("SELECT 1 FROM subscription WHERE member_pubkey = ?").get(pubkey.toLowerCase()) !== undefined
+  );
+}
+
 /**
  * Returns channels that are candidates for rotation (closure + reallocation).
  *
@@ -50,7 +61,8 @@ function buildReason(roiPpm: number, volume: number, paybackDays: number | null)
  *   payback_days > 730   → +50   (>2yr payback)
  *   payback_days > 365   → +30   (>1yr payback)
  *
- * Excludes: inactive channels, the treasury channel, channels with score = 0.
+ * Excludes: inactive channels, the treasury channel, members' channels, channels
+ * with score = 0.
  * Sorted by rotation_score descending.
  */
 export function getRotationCandidates(): RotationCandidate[] {
@@ -74,6 +86,10 @@ export function getRotationCandidates(): RotationCandidate[] {
     else if (c.payback_days !== null && c.payback_days > 365) score += 30;
 
     if (score === 0) continue;
+
+    // The suggestion is about the treasury's own money in other hubs. Closing a
+    // member's channel is the operator's own decision (Ethan, 2026-12-28).
+    if (isMembersNode(c.peer_pubkey)) continue;
 
     candidates.push({
       channel_id: c.channel_id,

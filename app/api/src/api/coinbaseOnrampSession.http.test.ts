@@ -2,8 +2,8 @@
 // Catches: a bitcoin purchase delivered anywhere but the address LND just made
 // for this node, another site's page making addresses (here and at
 // /api/node/address) and Coinbase sessions,
-// and the single-use session token being stored (code-audit-2 S7: the table's
-// rows had no reader, and the table itself stays).
+// and the single-use session token being stored, or left behind by the versions
+// that did (code-audit-2 S7, migration 106).
 //
 // Through handleRequest, with LND's address and the Worker call stubbed. No
 // network, no LND.
@@ -96,7 +96,8 @@ describe("POST /api/coinbase/onramp-session", () => {
     expect(url.searchParams.get("sessionToken")).toBe("tok-1");
     expect(url.searchParams.get("defaultAsset")).toBe("BTC");
     expect(url.searchParams.get("defaultNetwork")).toBe("bitcoin");
-    expect(db.prepare("SELECT COUNT(*) AS n FROM coinbase_onramp_sessions").get()).toEqual({ n: 0 });
+    // No link is kept, and those an older version kept are gone (migration 106).
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'coinbase_onramp_sessions'").get()).toBeUndefined();
   });
 
   it.each([

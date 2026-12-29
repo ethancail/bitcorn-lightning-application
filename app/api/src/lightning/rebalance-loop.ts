@@ -13,7 +13,6 @@ import {
   getLoopOutQuote,
   type LoopOutQuote,
   executeLoopOutSwap,
-  listLoopSwaps,
 } from "./loop";
 import { getLiquidityHealth } from "../api/treasury-liquidity-health";
 import {
@@ -25,7 +24,6 @@ import {
 import {
   createRebalanceExecution,
   updateRebalanceExecution,
-  getRebalanceExecutions,
 } from "../api/treasury-rebalance-executions";
 import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { ENV } from "../config/env";
@@ -62,7 +60,7 @@ export class LoopOutError extends Error {
 
 /** What a Loop Out costs: the swap fee and the miner fee. Not the prepay: that
  *  is an advance on the amount swapped (docs/LOOP_SETUP.md, "Prepay model"). */
-export function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
+function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
   return quote.swap_fee_sat + quote.miner_fee;
 }
 
@@ -218,7 +216,8 @@ async function startLoopOut(params: {
   const { address } = await createLndChainAddress();
 
   // 7. Charge the fees, then create the execution record. The charge is the
-  // quoted cost; monitorLoopSwaps puts the actual one on the execution row.
+  // quoted cost, which the swap poller settles (openLoopOutCosts). The row stays
+  // "submitted": nothing follows it further.
   const feeSats = loopOutFeeSats(quote);
   const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id);
   const execId = createRebalanceExecution({
@@ -366,46 +365,4 @@ export async function autoLoopOutRebalance(): Promise<AutoLoopOutResult> {
   }
 
   return { ok: true, results, skipped };
-}
-
-// ─── Swap monitoring ─────────────────────────────────────────────────────────
-
-/**
- * Check loopd for swap status updates and sync with our execution records.
- * Call periodically (e.g. from the scheduler) to track in-flight swaps.
- */
-export async function monitorLoopSwaps(): Promise<void> {
-  const swaps = await listLoopSwaps();
-  const executions = getRebalanceExecutions(200);
-
-  // Match submitted executions to Loop swaps by payment_hash
-  const inFlight = executions.filter(
-    (e) => e.type === "loop_out" && e.status === "submitted" && e.payment_hash
-  );
-
-  for (const exec of inFlight) {
-    const swap = swaps.find((s) => s.id === exec.payment_hash);
-    if (!swap) continue;
-
-    if (swap.state === "SUCCESS") {
-      const actualCost =
-        swap.cost_server + swap.cost_onchain + swap.cost_offchain;
-      updateRebalanceExecution(
-        exec.id,
-        "succeeded",
-        exec.payment_hash,
-        actualCost,
-        null
-      );
-    } else if (swap.state === "FAILED") {
-      updateRebalanceExecution(
-        exec.id,
-        "failed",
-        exec.payment_hash,
-        null,
-        "Loop swap failed"
-      );
-    }
-    // Other states (INITIATED, PREIMAGE_REVEALED, HTLC_PUBLISHED) — still in progress
-  }
 }

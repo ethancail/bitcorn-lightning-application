@@ -1464,7 +1464,7 @@ function ChannelsPage() {
     api.getNode().then((n) => setNodeRole(n.node_role)).catch(() => {});
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
       setChannels(ch);
@@ -1483,7 +1483,7 @@ function ChannelsPage() {
   function refreshChannels() {
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
       api.getPendingChannels().catch(() => [] as PendingChannel[]),
     ]).then(([ch, ct, pend]) => {
       setChannels(ch); setContacts(ct);
@@ -2237,7 +2237,7 @@ function ChannelsPage() {
 
 const TREASURY_CHANNEL_PRESETS = [1_000_000, 5_000_000, 10_000_000];
 
-function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
+function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
   contacts: Contact[];
   /** For the fee cards' dollars; undefined while loading, null when the read failed. */
   rate: ExchangeRate | null | undefined;
@@ -2265,6 +2265,8 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
   // The option the open summary showed, its rate, and when the panel fetched it.
   const shownFee = useRef<{ key: FeeOptionKey; rate: number; fetchedAtMs: number | null } | null>(null);
 
+  // To choose from: the address book, not every node that sent a name (id 0).
+  const contacts = named.filter((c) => c.id !== 0);
   const activePubkey = useManual ? manualPubkey.trim() : selectedPubkey;
   const selectedContact = contacts.find((c) => c.pubkey === selectedPubkey);
 
@@ -2387,7 +2389,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
                     }}
                   >
                     <div>
-                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, contacts)}</div>
+                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
                       <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -2412,7 +2414,7 @@ function TreasuryOpenChannelPanel({ contacts, rate, onChannelOpened }: {
                     }}
                   >
                     <div>
-                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, contacts)}</div>
+                      <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
                       <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

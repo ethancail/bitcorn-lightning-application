@@ -17,7 +17,6 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/lightning/pay.ts` | Pay invoice — pins `outgoing_channel` to the hub channel (`hubChannel.ts`) and, for members, sends `max_fee_mtokens` (`payFeeLimit.ts`) |
 | `src/lightning/loop.ts` | loopd gRPC client (standalone loopd sidecar, port 11010) |
 | `src/lightning/rebalance-loop.ts` | Loop Out rebalance execution + auto-select + monitoring |
-| `src/lightning/rebalance-scheduler.ts` | Scheduled Loop Out rebalance loop |
 | `src/lightning/network-payments.ts` | Network payment business logic (create invoice, pay, history with `fee_state`, settlement sync); the pay pre-check against room to send; the read-only route query that explains a fee refusal; the already-paid / in-flight refusal; `reconcilePendingSends`, which settles pending sends against LND's `getPayment` on the sync tick; `reconcilePendingReceives`, which settles or expires pending receives against LND's `getInvoice` on the same tick |
 | `src/autoBuy/scheduler.ts` | Auto-Buy's 15-minute tick: whose wallet the withdrawal address is (`checkWallet`), the due buy, whose account each buy is in (`stepCheckAccount`), the fills, a withdrawal the app stopped in (`stepFinishWithdrawal`), the weekly withdrawal, and its end |
 | `src/autoBuy/exchange.ts`, `coinbaseProvider.ts`, `krakenProvider.ts` | One door to both exchanges, and what differs between them: account and order lookups, repeat protection, status words |
@@ -187,7 +186,7 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 
 **API client:** All calls go through `api.*` methods in `client.ts`. Add new endpoints as `api.methodName: () => apiFetch<ReturnType>("/api/path")`. Types live in the same file.
 
-**Contact name resolution:** `resolveContactName(pubkey, contacts)` in `client.ts` maps pubkeys to contact names with fallback to truncated pubkey. Used across ChannelsPage, ChannelRoiTable, PeerScoresPanel, RotationPanel, DynamicFeesPanel, and payment history. Reuses `truncPubkey` under the hood — do not duplicate the truncation logic.
+**Contact name resolution:** `resolveContactName(pubkey, contacts)` in `client.ts` maps pubkeys to names with fallback to truncated pubkey. Pages that show one name per peer pass it `getContacts("named")`: the operator's own label, then the name the member set, then their public alias (`src/utils/peer-name.ts`, which the alerts and payment errors use too). Contacts itself reads `getContacts()`, the rows as saved. Used across ChannelsPage, ChannelRoiTable, PeerScoresPanel, RotationPanel, DynamicFeesPanel, and payment history. Reuses `truncPubkey` under the hood — do not duplicate the truncation logic.
 
 **Formatting helpers need null guards:** `fmtSats`, `truncPubkey`, `resolveContactName` receive data from API responses and SQLite — all may be undefined/null. Always handle falsy inputs gracefully.
 

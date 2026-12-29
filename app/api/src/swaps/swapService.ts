@@ -172,7 +172,8 @@ export async function createLoopInQuote(params: {
  * on the row are not used. It also passes the treasury's limits here and is
  * charged to the daily loss record (Ethan's ruling, 2026-12-22).
  *
- * @param destinationAddress A member withdrawal's address, the member's choice.
+ * @param destinationAddress A member withdrawal's address. The route has asked LND
+ *   whether it is the node's own (refusedAddress, swapRoutes.ts).
  * @param echoed The execute request's body. Its ceilings (the quote response's
  *   `ceilings`, F4) must equal the stored quote's; the confirmation hash
  *   covers them too. Other keys in it are ignored.

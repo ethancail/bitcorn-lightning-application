@@ -67,6 +67,7 @@ vi.mock("./loopProvider", async (importOriginal) => ({
 vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
   probeLoopOutPaymentRoute: async () => ({ routable: true, feeSat: 1 }),
+  getLndChainAddresses: async () => [DEST], // the node's own wallet
 }));
 
 const loopdCalls = () =>

@@ -24,7 +24,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `016_channel_fee_log.sql` | Per-channel fee adjustment history (target/applied rates, classification snapshot). Written only by a route that is gone, so nothing writes or reads it now |
 | `017_rotation_executions.sql` | Channel rotation audit log (capacity, ROI, reason, outcome) |
 | `018_add_loss_cap.sql` | Adds `max_daily_loss_sats` column to `treasury_capital_policy` |
-| `019_coinbase_onramp_sessions.sql` | Coinbase Onramp sessions table — **no longer written** (code-audit-2 S7: the stored URL carried the session token and nothing read it); rows written before the change remain |
+| `019_coinbase_onramp_sessions.sql` | Coinbase Onramp sessions table (code-audit-2 S7: the stored URL carried the session token and nothing read it). Dropped by `106` |
 | `020_contacts.sql` | Contacts address book (pubkey UNIQUE, tags as comma-string) |
 | `021_member_keysend_status.sql` | Tracks peers that reject keysend (24h skip window) |
 | `022_network_payments.sql` | Invoice-based payment records (direction, status, USD, counterparty, memo) |
@@ -99,6 +99,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `103_autobuy_failed_withdrawal_notices.sql` | Data only: every `failed` sweep that no open or dismissed `AUTOBUY_SWEEP_FAILED` notice names gets one of its own, and open ones get their sweep's date and exchange |
 | `105_base_settlement_block_time.sql` | Stablecoin rail: `base_settlement_event.block_made_at`, when the network made the payment's block, Unix ms, from the Worker's `/base/events`. NULL: not known, as for every row stored before it; the second reading (095) fills it in for a row it reads again. `settled_at` and `discovered_at` both stay when this node read the payment. An older version on this database ignores it |
 | `099_rebalance_cost_chain_txid.sql` | `treasury_rebalance_costs.chain_txid`: the opening or closing transaction of a `channel_open` or `channel_close` row (`tokens` is the channel's capacity) while its fee is an estimate, NULL once the real fee is in (`utils/loss-cap.ts`, `settleChannelFees`). Older rows are untouched, and an older version counts the new ones like any other cost |
+| `106_drop_coinbase_onramp_sessions.sql` | Drops `coinbase_onramp_sessions` (019): old purchase links nobody read, their session tokens long expired |
 | `110_subscription_deposits_seen.sql` | `subscription_deposits_seen`: on the treasury, one row, the block up to which every membership payment is counted or set aside. The scan reads LND's transactions from there for payments its wallet has already spent (`subscription/spentDeposits.ts`). Empty until the first scan with this version, which only sets the mark. An older version ignores it |
 | `084_autobuy_config_provider.sql` | Kraken auto-buy P2: `autobuy_config.provider` — `'coinbase'` or `'kraken'`, NOT NULL DEFAULT `'coinbase'` (existing rows read `'coinbase'`) |
 | `085_autobuy_runs_provider.sql` | Kraken auto-buy P2: `autobuy_runs.provider`, same shape. The API reports each run's `hold_ends_at` from it (`autoBuy/hold.ts`) |
@@ -147,7 +148,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 
 **Contacts**
 - `contacts` — address book with tags
-- `peer_public_alias` — treasury-only: what each roster member's node announces as its public alias (outcome + last attempt). NOT a name the treasury holds — the roster shows it in its own column, and it never feeds `contacts`
+- `peer_public_alias` — treasury-only: what each roster member's node announces as its public alias (outcome + last attempt). The roster shows it in its own column, and it never feeds `contacts`; elsewhere it names a peer that has no label and set no name (`src/utils/peer-name.ts`)
 - `member_keysend_status` — tracked peers that reject keysend (24h skip window). No reader or writer since 2026-10-13; kept by decision (`decisions/2026-10-13-dormant-money-paths-dispositions-d1-d4.md`, D2/D3)
 
 **Cluster rebalance engine v1 (removed 2026-05; tables retained)**
@@ -180,7 +181,7 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 
 **Subscription (member, on-chain)**
 - `subscription_policy` — single-row policy: price (sats), period (days), tier grace windows, underpay tolerance
-- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So a member who left still counts in the revenue view's `member_count`, which is every row, and stays in the admin roster; for members paying now, read `active_paid_member_count` (`src/subscription/revenueHandler.ts`)
+- `subscription` — one row per member: deposit address, BIP32 path, `paid_through`, last payment, `current_tier`. The app never deletes a row and has no tombstone (no "departed" mark): only migration `038`'s one-time cleanup removed any. So somebody who stopped paying stays in the admin roster, in a list of their own; a member now is a row with `current_tier = 'current'`, which is what the roster's total and the revenue view's `member_count` count (`src/subscription/adminMembersHandler.ts`, `revenueHandler.ts`)
 - `subscription_deposits_seen` — one row: the block up to which the scan has dealt with every membership payment
 - `subscription_payment` — append-only ledger; `kind ∈ {onchain, admin_override}`; UNIQUE (txid, vout) where txid is non-null
 - `subscription_price_change` — every price that has been in force, oldest first (096). Written by triggers only. A confirmed payment is measured against the price in force when its block was made, then today's, then any price in force in the 48 hours before the block, if that one stood for an hour or more (`src/subscription/paymentMath.ts`, `pricesForPayment`). Of these, in that order, the first the payment meets in full decides its days; only when it meets none in full, the first it meets at the underpay tolerance (95%). If the newest row isn't today's price, the record isn't trusted and only today's price counts

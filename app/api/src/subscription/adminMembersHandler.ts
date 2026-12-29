@@ -13,9 +13,10 @@
 // whole roster, because the API answers nobody while this runs.
 //
 // Roster membership (decisions/2026-09-18-channel-less-subscription-row-
-// roster-semantics.md): a channel-less subscription row IS a member, so
-// the row source is the UNION of channel peers and subscription rows —
-// this endpoint is the enrollment ledger, not a view of open channels.
+// roster-semantics.md): a channel doesn't make somebody a member, so the row
+// source is the UNION of channel peers and subscription rows — this endpoint
+// is the enrollment ledger, not a view of open channels. Who on it is a member
+// NOW is each row's `standing` (memberStanding, below).
 //
 // Naming convention note (small spec deviation worth flagging):
 // the spec §2.1 / §4.2 uses dash-form for lane_purpose values
@@ -61,10 +62,34 @@ const ALL_STATES: readonly SubscriptionStateKey[] = [
   "no_channel",
 ];
 
+/**
+ * Somebody is a member as long as they pay, with or without a channel (Ethan,
+ * R-56 and 2026-12-28). `current` is the tier of a membership that is paid, its
+ * days of grace included; the three lapsed ones paid once and stopped. Everybody
+ * else never paid, or has no subscription at all, such as ACINQ.
+ *
+ * The revenue panel's member_count is the same rule in SQL (revenueHandler.ts).
+ */
+export type MemberStanding = "member" | "stopped" | "other";
+
+function memberStanding(state: SubscriptionStateKey): MemberStanding {
+  switch (state) {
+    case "current":
+      return "member";
+    case "worker_lapsed":
+    case "routing_lapsed":
+    case "close_due":
+      return "stopped";
+    default:
+      return "other";
+  }
+}
+
 export interface AdminMembersRow {
   member_pubkey: string;
   lane_purpose: LanePurpose;
   subscription_state: SubscriptionStateKey;
+  standing: MemberStanding;
   /** Set only when subscription_state is one of the 5 tier values. */
   current_tier: Extract<
     SubscriptionStateKey,
@@ -79,7 +104,9 @@ export interface AdminMembersResponse {
   fetched_at: number;
   members: AdminMembersRow[];
   totals: {
+    /** Rows whose standing is `member`. */
     total_members: number;
+    /** Every row, whatever its standing. */
     by_state: Record<SubscriptionStateKey, number>;
   };
 }
@@ -168,9 +195,8 @@ export function listRosterPubkeys(): string[] {
  * from computeStatusCase, plus the eleven-state
  * distribution counter pre-aggregated.
  *
- * `totals.total_members` and `totals.by_state` are therefore
- * roster-wide, not channel-wide — a deliberate meaning change that
- * comes with the enrollment-ledger semantics.
+ * `totals.by_state` counts the whole roster; `totals.total_members` only
+ * those who are a member now.
  *
  * Pure of HTTP — caller wires to a 200 response.
  */
@@ -187,6 +213,7 @@ export function computeMembersListForTreasury(): AdminMembersResponse {
         member_pubkey,
         lane_purpose,
         subscription_state: status.current_tier,
+        standing: memberStanding(status.current_tier),
         current_tier: status.current_tier,
         paid_through: status.paid_through,
         last_payment_at: status.last_payment_at,
@@ -198,6 +225,7 @@ export function computeMembersListForTreasury(): AdminMembersResponse {
       member_pubkey,
       lane_purpose,
       subscription_state: status.reason,
+      standing: memberStanding(status.reason),
       current_tier: null,
       paid_through: null,
       last_payment_at: null,
@@ -219,7 +247,7 @@ export function computeMembersListForTreasury(): AdminMembersResponse {
     fetched_at: Date.now(),
     members,
     totals: {
-      total_members: members.length,
+      total_members: members.filter((m) => m.standing === "member").length,
       by_state,
     },
   };

@@ -294,7 +294,8 @@ export const CONFIRMED_ROUTES: ConfirmedRoute[] = [
     ],
     note:
       "Selector echo plus destination: the amount comes from the stored quote, but " +
-      "destination_address is caller-supplied and is where the coins land. The quote's " +
+      "destination_address is caller-supplied and is where the coins land; the handler " +
+      "takes only one of the node's own wallet. The quote's " +
       "ceilings are echoed and hashed too (loop-fee-ceilings F4), and the handler refuses " +
       "any that differ from the stored quote.",
   },

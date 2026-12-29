@@ -1,6 +1,6 @@
 // The limits on every treasury Loop Out (Ethan's rulings, 2026-12-22): the Swap
-// Operations button (swapService.ts), POST /api/treasury/rebalance/loop-out,
-// its /auto twin and the scheduler (all three lightning/rebalance-loop.ts).
+// Operations button (swapService.ts), POST /api/treasury/rebalance/loop-out and
+// its /auto twin (both lightning/rebalance-loop.ts).
 //
 //   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat, in 24 hours. Always on.
 //   daily_loss_cap         capital policy max_daily_loss_sats, over the swap's
@@ -71,9 +71,9 @@ function loopedOutTodaySat(): number {
   return row.v;
 }
 
-/** The Loop Outs loopd may still pay for. loopd is asked, not our rows: only the
- *  scheduler, off by default, closes the automatic ones, and a start loopd did
- *  not answer has no swap id. */
+/** The Loop Outs loopd may still pay for. loopd is asked, not our rows: those of
+ *  rebalance-loop.ts are never closed, and a start loopd did not answer has no
+ *  swap id. */
 async function runningLoopOuts() {
   return (await listLoopSwaps()).filter((swap) => swap.type === "LOOP_OUT" && loopSwapMayBeRunning(swap));
 }

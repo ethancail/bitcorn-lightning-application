@@ -8,7 +8,6 @@ import { runTimeoutBoundLndProbe } from "../lightning/lndProbeRoute";
 import { lndFaultAlerts } from "./lndFaultAlerts";
 import { readLocalCertExpiry } from "../lightning/readCertExpiry";
 import { isLoopAvailable } from "../lightning/loop";
-import { ENV } from "../config/env";
 import { channelDataStalenessAlert } from "./channelDataStaleness";
 import { classifyLanePurpose } from "../subscription/lanePurpose";
 import { channelPeerName } from "../utils/peer-name";
@@ -358,18 +357,6 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
         at: now,
       });
     }
-  }
-
-  // --- Scheduler simulation mode ---
-  if (ENV.rebalanceSchedulerEnabled && ENV.rebalanceSchedulerDryRun) {
-    alerts.push({
-      type: "SCHEDULER_SIMULATION_MODE",
-      heading: "Rebalance scheduler in simulation mode",
-      severity: "info",
-      message: "Rebalance scheduler is running in dry-run (simulation) mode — no rebalances are being executed",
-      data: { interval_ms: ENV.rebalanceSchedulerIntervalMs },
-      at: now,
-    });
   }
 
   // --- Loop Out availability vs critical channels ---

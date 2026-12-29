@@ -199,7 +199,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ base_fee_msat, fee_rate_ppm }),
     }),
-  getContacts: () => apiFetch<Contact[]>("/api/contacts"),
+  /** The address book. `named`: for showing one name per peer — your label, then the
+   *  name the member set, then their public one. Each contact comes under that name,
+   *  and a peer with a name but no contact as a row of id 0. Not for editing. */
+  getContacts: (which?: "named") => apiFetch<Contact[]>(which ? "/api/contacts?named=1" : "/api/contacts"),
   createContact: (body: { pubkey: string; name: string; notes?: string; tags?: string[] }) =>
     apiFetch<{ ok: boolean; contact: Contact }>("/api/contacts", {
       method: "POST",
@@ -929,10 +932,15 @@ export type SubscriptionStateKey =
   | "missing"
   | "no_channel";
 
+/** Somebody is a `member` as long as they pay, with or without a channel. `stopped`
+ *  paid once; `other` never did, or isn't a member's node, such as ACINQ. */
+export type MemberStanding = "member" | "stopped" | "other";
+
 export type AdminMembersRow = {
   member_pubkey: string;
   lane_purpose: LanePurpose;
   subscription_state: SubscriptionStateKey;
+  standing: MemberStanding;
   current_tier: SubscriptionTier | null;
   paid_through: number | null;
   last_payment_at: number | null;
@@ -943,7 +951,9 @@ export type AdminMembersResponse = {
   fetched_at: number;
   members: AdminMembersRow[];
   totals: {
+    /** Rows whose standing is `member`. */
     total_members: number;
+    /** Every row, whatever its standing. */
     by_state: Record<SubscriptionStateKey, number>;
   };
 };
@@ -1059,6 +1069,7 @@ export type SubscriptionRevenueResponse = {
     /** Paying members whose tier is still 'current' — the entitlement
      *  basis. Excludes lapsed once-paid members. */
     active_paid_member_count: number;
+    /** Everybody who is a member now: the Members page's total. */
     member_count: number;
   };
   members: MemberRevenueRow[];
@@ -1463,7 +1474,7 @@ export function findContact(pubkey: string, contacts: Contact[]): Contact | unde
   return best;
 }
 
-/** Resolve a pubkey to a contact name, or fall back to truncated pubkey. */
+/** A peer's name, or its truncated pubkey. `contacts` from getContacts("named") gives the one name a page shows. */
 export function resolveContactName(pubkey: string, contacts: Contact[]): string {
   if (!pubkey) return "—";
   const contact = findContact(pubkey, contacts);

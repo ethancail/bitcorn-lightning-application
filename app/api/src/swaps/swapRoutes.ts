@@ -31,6 +31,8 @@ import { isLoopAvailable } from "./loopProvider";
 import { assertNoneRunning } from "./running";
 import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
+import { getLndChainAddresses } from "../lightning/lnd";
+import { LND_GOSSIP_CALL_TIMEOUT_MS } from "../lightning/callDeadline";
 import { ENV } from "../config/env";
 
 type Res = ServerResponse;
@@ -86,6 +88,33 @@ function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
   });
 }
 
+/** A member's withdrawal goes only to the node's own wallet (Ethan's yes,
+ *  2026-12-28). The page always sends an address it has just made, which LND lists
+ *  at once; this stops any other caller. True when it has already answered: the
+ *  address is another wallet's, or LND couldn't say. LND reads its whole list for
+ *  this, so it gets longer than a fast read. */
+async function refusedAddress(res: Res, address: unknown): Promise<boolean> {
+  let own: string[];
+  try {
+    own = await getLndChainAddresses(LND_GOSSIP_CALL_TIMEOUT_MS);
+  } catch (e) {
+    console.error("[swaps] member Loop Out: LND couldn't list the wallet's addresses:", e);
+    json(res, 503, {
+      error: "address_unchecked",
+      detail: "Your node couldn't check that this address is its own, so nothing was sent. Try again in a few minutes.",
+    });
+    return true;
+  }
+  // Bech32 may be written in capitals; LND lists it in small letters.
+  if (typeof address === "string" && own.includes(address.toLowerCase())) return false;
+  console.warn("[swaps] member Loop Out refused: the address isn't this node's own");
+  json(res, 400, {
+    error: "address_not_own",
+    detail: "A withdrawal goes only to your node's own bitcoin wallet, and this address isn't in it. Nothing was sent. Reload the page to get a new address.",
+  });
+  return true;
+}
+
 /** The body's text; an empty one reads as `{}`, so the route's own checks answer it. */
 function parseBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
@@ -95,8 +124,8 @@ function parseBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-/** The member Loop Out takes any address, so it is closed on the treasury,
- *  whose Loop Out pays only its own wallet (Ethan's ruling, 2026-12-22). */
+/** The member Loop Out has none of the treasury's limits, so it is closed on the
+ *  treasury, which has its own (Ethan's ruling, 2026-12-22). */
 const TREASURY_USES_SWAP_OPERATIONS = {
   error: "treasury_uses_swap_operations",
   detail: "The treasury's Loop Out runs from Swap Operations and pays only the treasury's own wallet.",
@@ -146,6 +175,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
     }
     return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code });
   }
+
+  if (destinationAddress && (await refusedAddress(res, destinationAddress))) return;
 
   let created: Awaited<ReturnType<typeof createLoopOutQuote>>;
   try {
@@ -225,6 +256,8 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
     }
     return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
   }
+
+  if (await refusedAddress(res, destinationAddress)) return;
 
   let result: SwapRequest | null;
   try {
