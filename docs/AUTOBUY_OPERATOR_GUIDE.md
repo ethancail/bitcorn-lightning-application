@@ -86,7 +86,7 @@ Click **Save Strategy**.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `key_name_and_private_key_required` on Save | Ed25519 key (default) | Recreate as ECDSA |
+| "That isn't a Coinbase key Auto-Buy can use" on Save | Ed25519 key (default), or the JSON was cut short. Nothing was saved | Recreate as ECDSA, and paste the whole file |
 | `verification_failed` on Save | Missing View permission, or wrong key type | Regenerate key with View + Trade + Transfer, ECDSA |
 | `failed_buy` row in history | Missing Trade permission | Check permissions |
 | "Partial buy" alert, "bought $X of $Y; $Z short" | The balance covered only part of the buy (fee room included) | Deposit USD (or USDC) via coinbase.com |

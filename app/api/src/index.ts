@@ -4748,7 +4748,15 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "invalid_private_key_format" }));
           return;
         }
-        const verifyResult = await listAccounts({ keyName, privateKeyPem });
+        let verifyResult: Awaited<ReturnType<typeof listAccounts>>;
+        try {
+          verifyResult = await listAccounts({ keyName, privateKeyPem });
+        } catch {
+          // It throws only when the key can't sign: cut short, or not ECDSA (coinbaseClient signJwt).
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_private_key_format" }));
+          return;
+        }
         if (!verifyResult.ok) {
           console.error(
             `[autobuy-credentials-post] verification failed: coinbase HTTP ${verifyResult.status} — ${verifyResult.error}`,
