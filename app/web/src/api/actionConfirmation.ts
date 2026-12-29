@@ -104,13 +104,15 @@ const LOOP_IN_CEILING_FIELDS: Field[] = [
 export const UI_CONFIRMED_ROUTES: ConfirmedRoute[] = [
   {
     // Confirmed by echo (pay-from-node D1, 2026-11-05): the body carries the
-    // price and address the modal rendered; the two acknowledgements are sent
+    // price, address and network fee the modal rendered; the two acknowledgements are sent
     // only as literal `true`. Field ORDER is wire API, as for catch-up below.
     method: "POST",
     match: { kind: "exact", url: "/api/subscription/pay-from-node" },
     fields: [
       { name: "amount_sats", from: "body", kind: "number" },
       { name: "deposit_address", from: "body", kind: "text" },
+      { name: "fee_rate", from: "body", kind: "number" },
+      { name: "estimated_fee_sats", from: "body", kind: "number" },
       { name: "repeat_acknowledged", from: "body", kind: "boolean", optional: true },
       { name: "price_acknowledged", from: "body", kind: "boolean", optional: true },
     ],

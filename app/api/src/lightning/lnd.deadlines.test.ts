@@ -72,6 +72,7 @@ vi.mock("ln-service", () => ({
   createChainAddress: stub("createChainAddress", { address: "bcrt1qx" }),
   createInvoice: stub("createInvoice", { request: "lnbcrt1", id: "ff" }),
   getChainFeeRate: stub("getChainFeeRate", { tokens_per_vbyte: 3 }),
+  getMinimumRelayFee: stub("getMinimumRelayFee", { tokens_per_vbyte: 1 }),
   getUtxos: stub("getUtxos", { utxos: [] }),
   signMessage: stub("signMessage", { signature: "sig" }),
   verifyMessage: stub("verifyMessage", { signed_by: "02aa" }),
@@ -149,6 +150,7 @@ const FAST_CASES: ReadonlyArray<[string, () => Promise<unknown>]> = [
   ["getLndForwards", () => lnd.getLndForwards()],
   ["getLndUtxos", () => lnd.getLndUtxos()],
   ["getLndChainFeeRate", () => lnd.getLndChainFeeRate()],
+  ["getLndMinRelayFeeRate", () => lnd.getLndMinRelayFeeRate()],
   ["createLndChainAddress", () => lnd.createLndChainAddress()],
   ["createLndInvoice", () => lnd.createLndInvoice(1)],
   ["isKeysendEnabled", () => lnd.isKeysendEnabled()],
@@ -307,7 +309,7 @@ describe("CONTROL 2 — a slow-but-healthy LND still returns normally", () => {
 
 describe("CONTROL 4 (behavioural) — held calls do not time out", () => {
   const HELD_CASES: ReadonlyArray<[string, () => Promise<unknown>]> = [
-    ["sendLndToChainAddress", () => lnd.sendLndToChainAddress("bcrt1qx", 1)],
+    ["sendLndToChainAddress", () => lnd.sendLndToChainAddress("bcrt1qx", 1, 2)],
     ["openTreasuryChannel", () => lnd.openTreasuryChannel("02bb", 100_000)],
     ["closeTreasuryChannel", () => lnd.closeTreasuryChannel("tx", 0)],
   ];
@@ -328,11 +330,17 @@ describe("CONTROL 4 (behavioural) — held calls do not time out", () => {
     });
   }
 
+  it("a payment names its rate to LND and leaves LND no target to pick another by", async () => {
+    await lnd.sendLndToChainAddress("bcrt1qx", 5, 3);
+    expect(rpc.args.sendToChainAddress).toMatchObject({ address: "bcrt1qx", tokens: 5, fee_tokens_per_vbyte: 3 });
+    expect(rpc.args.sendToChainAddress).not.toHaveProperty("target_confirmations");
+  });
+
   it("a held call resolving past the longest deadline still returns normally", async () => {
     // The positive form: not merely "does not reject" but "completes and hands
     // back its value" after longer than any bounded call would tolerate.
     rpc.latencyMs = 30;
-    await expect(lnd.sendLndToChainAddress("bcrt1qx", 5)).resolves.toEqual({
+    await expect(lnd.sendLndToChainAddress("bcrt1qx", 5, 2)).resolves.toEqual({
       id: "tx", tokens: 1, is_confirmed: false,
     });
     expect(rpc.calls).toContain("sendToChainAddress");

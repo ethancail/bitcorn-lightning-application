@@ -190,7 +190,7 @@ const manual = (address = ADDR) =>
   execute({
     origin: "manual",
     memberPubkey: h.MEMBER,
-    expected: { amount_sats: PRICE, deposit_address: address },
+    expected: { amount_sats: PRICE, deposit_address: address, fee_rate: 2, estimated_fee_sats: 306 }, // 2 sat/vB × 153 vB
     repeatAcknowledged: false,
     priceAcknowledged: false,
   });

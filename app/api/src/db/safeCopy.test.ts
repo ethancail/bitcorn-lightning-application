@@ -1,7 +1,8 @@
 // guards: integrity, trust
 // The treasury's safe copies (safeCopy.ts); the first case runs the real copy process.
 // catches: a good copy lost to a bad, partial or emptied one, or to a clock
-// that moved back; a copy other users can read; a warning that never comes.
+// that moved back; an empty database kept as good because the copies beside it
+// can't be read; a copy other users can read; a warning that never comes.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
@@ -22,6 +23,34 @@ let db: BetterSqlite3.Database;
 let sc: typeof import("./safeCopy");
 
 const kept = () => fs.readdirSync(sc.COPY_DIR).sort();
+/** What docs/RESTORE_TREASURY.md step 4 chooses from, oldest first. */
+const copies = () => kept().filter((f) => /^bitcorn-[0-9]{6,}-.*Z\.sqlite$/.test(f));
+const refusedFile = () => JSON.parse(fs.readFileSync(path.join(sc.COPY_DIR, "refused.json"), "utf8"));
+const treasury = { isTreasury: true, newestCopy: null, since: null, uptimeMs: 10 * HOUR, problem: null, refused: null };
+
+/** A copy of the live records, in this process. */
+const fromLive = async () => sc.makeSafeCopy({ run: (await import("./safeCopyChild")).copyAndCheck });
+async function twoCopies(): Promise<void> {
+  expect(await fromLive()).toBeNull();
+  expect(await fromLive()).toBeNull();
+}
+/** A copy of a healthy database with no members, as the app makes itself when the file is gone. */
+async function fromEmptied() {
+  const { copyAndCheck } = await import("./safeCopyChild");
+  const emptied = path.join(TMP, "emptied.sqlite");
+  db.pragma("wal_checkpoint(TRUNCATE)");
+  fs.copyFileSync(path.join(process.env.DB_DIR!, "bitcorn.sqlite"), emptied);
+  const e = new BetterSqlite3(emptied);
+  e.exec("DELETE FROM subscription_payment; DELETE FROM subscription");
+  e.close();
+  return sc.makeSafeCopy({ run: (_live, to, before) => copyAndCheck(emptied, to, before) });
+}
+/** Rubbish over the file's first page, as a bad disk might leave it. */
+function ruin(copy: string): void {
+  const fd = fs.openSync(path.join(sc.COPY_DIR, copy), "r+");
+  fs.writeSync(fd, Buffer.alloc(4096, 0xa5), 0, 4096, 0);
+  fs.closeSync(fd);
+}
 const records = (d: BetterSqlite3.Database) => ({
   members: d.prepare("SELECT member_pubkey, deposit_address, paid_through FROM subscription ORDER BY 1").all(),
   payments: d.prepare("SELECT member_pubkey, txid, vout, amount_sats FROM subscription_payment ORDER BY id").all(),
@@ -78,11 +107,11 @@ describe("a good copy", () => {
     expect(records(opened)).toEqual(records(db));
     expect(records(opened).members).toHaveLength(1);
     opened.close();
-    expect(kept()).toHaveLength(1); // no -wal or -shm beside it
+    expect(kept()).toEqual([expect.stringMatching(/^bitcorn-000001-/), "counts.json"]); // no -wal or -shm beside it
   });
 
   it("replaces the oldest of two, by number, even after the clock moved back", async () => {
-    const ok = { run: async (_: string, to: string) => { fs.writeFileSync(to, "x"); return { ok: true as const }; } };
+    const ok = { run: async (_: string, to: string) => { fs.writeFileSync(to, "x"); return { ok: true as const, records: { members: 1, payments: 1 }, unreadable: [] }; } };
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       for (const time of ["2027-01-05T10:00:00Z", "2027-01-05T11:00:00Z", "2027-01-02T00:00:00Z"]) {
@@ -92,20 +121,44 @@ describe("a good copy", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(kept()).toEqual(["bitcorn-000002-2027-01-05T11-00-00Z.sqlite", "bitcorn-000003-2027-01-02T00-00-00Z.sqlite"]);
-    // The copy dated in the future says nothing about its age, so one is due now.
-    expect(sc.isCopyDue(Date.parse("2027-01-05T11:00:00Z"), Date.parse("2027-01-02T00:00:00Z"))).toBe(true);
-    expect(sc.isCopyDue(Date.parse("2027-01-02T00:00:00Z"), Date.parse("2027-01-02T00:30:00Z"))).toBe(false);
+    expect(copies()).toEqual(["bitcorn-000002-2027-01-05T11-00-00Z.sqlite", "bitcorn-000003-2027-01-02T00-00-00Z.sqlite"]);
+  });
+});
+
+describe("when a copy is due", () => {
+  const now = Date.parse("2027-01-05T12:00:00Z");
+  const five = { members: 5, payments: 9 };
+  const due = (minutesAgo: number, s: Partial<Parameters<typeof sc.isCopyDue>[0]> = {}) =>
+    sc.isCopyDue({ newestAt: now - minutesAgo * 60_000, nowMs: now, afterStart: false, live: five, last: five, ...s });
+
+  it("every hour, and at once when the newest one's time is in the future", () => {
+    expect(due(59)).toBe(false);
+    expect(due(60)).toBe(true);
+    expect(due(-90)).toBe(true);
+  });
+
+  it("at once when the live records are fewer or can't be read", () => {
+    expect(due(1, { live: { members: 0, payments: 0 } })).toBe(true);
+    expect(due(1, { live: { members: 5, payments: 8 } })).toBe(true);
+    expect(due(1, { live: null })).toBe(true);
+  });
+
+  it("soon for somebody new, but never within 10 minutes of the last one, however many join", () => {
+    const joined = { live: { members: 6, payments: 9 } };
+    expect(due(10, joined)).toBe(true);
+    expect(due(9, joined)).toBe(false);
+    expect(due(10, { live: { members: 5, payments: 10 } })).toBe(false); // a payment alone: the chain still has it
+    expect(due(10, { afterStart: true })).toBe(true);
   });
 });
 
 describe("a bad copy never costs a good one", () => {
   it("refuses a damaged copy, one with fewer records, and one the disk has no room for", async () => {
-    const { copyAndCheck } = await import("./safeCopyChild");
+    const { copyAndCheck, countRecords } = await import("./safeCopyChild");
     expect(await sc.makeSafeCopy({ run: copyAndCheck })).toBeNull();
     expect(await sc.makeSafeCopy({ run: copyAndCheck })).toBeNull();
     const good = kept();
-    expect(good).toHaveLength(2);
+    expect(copies()).toHaveLength(2);
 
     // Damaged: part of the live file overwritten, on a copy of it. One table's
     // page, which SQLite's check reports, and the first page, which stops it.
@@ -117,16 +170,14 @@ describe("a bad copy never costs a good one", () => {
       const fd = fs.openSync(damaged, "r+");
       fs.writeSync(fd, Buffer.alloc(3000, 0xff), 0, 3000, at);
       fs.closeSync(fd);
+      // The look the API takes at its own records every minute sees it as well.
+      const d = new BetterSqlite3(damaged);
+      expect(() => countRecords(d)).toThrow();
+      d.close();
       expect(await sc.makeSafeCopy({ run: (_live, to, last) => copyAndCheck(damaged, to, last) })).toBe("check_failed");
     }
 
-    // Emptied: a healthy new database, as after a file cut to nothing.
-    const emptied = path.join(TMP, "emptied.sqlite");
-    fs.copyFileSync(path.join(process.env.DB_DIR!, "bitcorn.sqlite"), emptied);
-    const e = new BetterSqlite3(emptied);
-    e.exec("DELETE FROM subscription_payment; DELETE FROM subscription");
-    e.close();
-    expect(await sc.makeSafeCopy({ run: (_live, to, last) => copyAndCheck(emptied, to, last) })).toBe("fewer_records");
+    expect(await fromEmptied()).toBe("fewer_records");
 
     // No room: nothing is even started.
     const run = vi.fn();
@@ -135,11 +186,46 @@ describe("a bad copy never costs a good one", () => {
 
     expect(kept()).toEqual([...good, "refused.json"]);
   });
+
+  // The rehearsal of 2026-12-29: records gone, newest copy unreadable, app left running.
+  it("never keeps an empty database as good, nor deletes a copy for it, when one copy or both can't be read", async () => {
+    await twoCopies();
+    ruin(copies()[1]);
+    expect(await fromEmptied()).toBe("fewer_records"); // the older one is still compared
+    expect(copies()).toEqual([expect.stringMatching(/^bitcorn-000001-/)]); // what the guide's step 4 now finds
+    expect(kept()).toContainEqual(expect.stringMatching(/^unreadable-bitcorn-000002-/));
+
+    ruin(copies()[0]);
+    expect(await fromEmptied()).toBe("fewer_records"); // the remembered counts are
+    fs.rmSync(path.join(sc.COPY_DIR, "counts.json"));
+    expect(await fromEmptied()).toBe("copies_unreadable"); // nothing is: not a new treasury
+    expect(await fromLive()).toBe("copies_unreadable");
+    expect(copies()).toEqual([]);
+    expect(kept().filter((f) => f.startsWith("unreadable-"))).toHaveLength(2); // both still there
+  });
+
+  it("goes on with good records beside an unreadable copy, and lets that go only after two newer good ones", async () => {
+    await twoCopies();
+    ruin(copies()[1]);
+    expect(await fromLive()).toBeNull();
+    expect(copies().map((f) => f.slice(0, 14))).toEqual(["bitcorn-000001", "bitcorn-000003"]);
+    expect(kept()).toContainEqual(expect.stringMatching(/^unreadable-bitcorn-000002-/));
+    expect(sc.safeCopyAlerts({ ...treasury, newestCopy: sc.listCopies()[0], refused: refusedFile() }, Date.now())).toMatchObject([
+      { data: { problem: "copies_unreadable", put_right: true } }, // the disk may be failing: told, though all is well
+    ]);
+    expect(await fromLive()).toBeNull();
+    expect(kept().filter((f) => f.includes("bitcorn-")).map((f) => f.slice(0, 14))).toEqual(["bitcorn-000003", "bitcorn-000004"]);
+  });
+
+  it("takes a new treasury's first copy, members or none", async () => {
+    expect(await fromEmptied()).toBeNull();
+    expect(await fromLive()).toBeNull();
+  });
 });
 
 describe("the warnings", () => {
   const now = Date.parse("2027-01-05T12:00:00Z");
-  const quiet = { isTreasury: true, newestCopy: null, since: null, uptimeMs: 10 * HOUR, problem: null, refused: null };
+  const quiet = treasury;
   const copy = (hoursAgo: number, number = 9) => ({ number, madeAt: now - hoursAgo * HOUR });
   const types = (s: Partial<import("./safeCopy").SafeCopyState>) =>
     sc.safeCopyAlerts({ ...quiet, ...s }, now).map((a) => (a.data.put_right ? `${a.type}, put right` : a.type));
@@ -172,8 +258,8 @@ describe("the warnings", () => {
   });
 
   it("a refused copy is remembered across a restart, with the last good copy's number", async () => {
-    const good = { run: async (_: string, to: string) => { fs.writeFileSync(to, "x"); return { ok: true as const }; } };
-    const bad = { run: async () => ({ ok: false as const, reason: "fewer_records" as const }) };
+    const good = { run: async (_: string, to: string) => { fs.writeFileSync(to, "x"); return { ok: true as const, records: { members: 1, payments: 1 }, unreadable: [] }; } };
+    const bad = { run: async () => ({ ok: false as const, reason: "fewer_records" as const, unreadable: [] }) };
     expect(await sc.makeSafeCopy(good)).toBeNull();
     expect(await sc.makeSafeCopy(bad)).toBe("fewer_records");
     const stored = JSON.parse(fs.readFileSync(path.join(sc.COPY_DIR, "refused.json"), "utf8"));

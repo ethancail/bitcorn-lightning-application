@@ -7,7 +7,7 @@
 //
 //   chooser ──choose:this-node──▶ confirm ──confirm──▶ sending ─┬─success────────▶ success
 //      │                             ▲                         ├─error──────────▶ error
-//      │                             └──────target_changed─────┤
+//      │                             └─target_changed, fee_changed─┤
 //      │                                  repeat_ack ◀─refused_repeat─┤
 //      │                                  price_ack  ◀─refused_price──┘
 //      │                       repeat_ack ──ack_repeat──▶ sending
@@ -17,7 +17,8 @@
 // The server refuses a send it cannot make as shown, and each refusal the
 // member can resolve becomes a step: an earlier payment not yet credited
 // (repeat_ack), a price above the one last acknowledged (price_ack), or
-// details that changed since the modal opened (back to confirm, marked).
+// details or a network fee that changed since they were shown (back to confirm,
+// marked).
 //
 // ACKNOWLEDGEMENTS ACCUMULATE within one modal session (ruled 2026-11-05):
 // once the member says "send another payment" or accepts a new price, every
@@ -26,7 +27,7 @@
 // them; reopening the modal mounts a fresh machine and starts clean. A
 // change of details drops the price acknowledgement, since the price it
 // accepted may no longer be the one shown, and keeps the repeat one (ruled
-// 2026-11-05, ruling N).
+// 2026-11-05, ruling N). A changed fee keeps both: the price is the same.
 //
 // `back`/`reset` return to the chooser from any non-sending step (you
 // can't cancel a send that's already in flight from the machine — the
@@ -49,7 +50,7 @@ export interface PayModalMarker {
 
 export type PayModalState = (
   | { step: "chooser" }
-  | { step: "confirm"; detailsChanged?: boolean }
+  | { step: "confirm"; detailsChanged?: boolean; feeChanged?: boolean }
   | { step: "sending" }
   | { step: "success"; txid: string }
   | { step: "error"; message: string; code?: string; detail?: string }
@@ -66,6 +67,7 @@ export type PayModalEvent =
   | { t: "refused_repeat"; marker: PayModalMarker }
   | { t: "refused_price"; previousPrice: number | null; newPrice: number }
   | { t: "target_changed" }
+  | { t: "fee_changed" }
   | { t: "ack_repeat" }
   | { t: "ack_price" }
   | { t: "back" }
@@ -119,6 +121,10 @@ export function reducePayModal(
     case "target_changed":
       if (state.step !== "sending") return state;
       return carry({ step: "confirm", detailsChanged: true }, { ...acks, price: false });
+
+    case "fee_changed":
+      if (state.step !== "sending") return state;
+      return carry({ step: "confirm", feeChanged: true }, acks);
 
     case "ack_repeat":
       if (state.step !== "repeat_ack") return state;

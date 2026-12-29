@@ -30,6 +30,7 @@ import {
   parseStatusForPayment,
   payTargetRefusal,
   readWalletForPayment,
+  type PayFromNodeError,
   type PayTargetRefusal,
 } from "./payFromNode";
 import { RECOVERABLE_LAPSED, failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
@@ -49,6 +50,7 @@ import {
   recordAutoPaySuccess,
   recordAutoPayFailure,
   recordCauseAlert,
+  refreshAlertContext,
   resolveClearedCauseAlerts,
   resolveSendFailures,
   resolveStaleSucceeded,
@@ -88,18 +90,78 @@ function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
 
+/** With no network fee rate a due renewal waits. That is no failed try: every tick
+ *  looks again, and the renewal goes at the first one with a rate. The member hears
+ *  of it after an hour, and not after days: auto-pay starts when the grace ends, so
+ *  the hosted services are paused all the while. */
+const RATE_WAIT_TOLD_AFTER_SEC = 3600;
+// Since when there has been no rate; null while there is one, or none is needed.
+let noRateSinceSec: number | null = null;
+
+function rateIsMissing(memberPubkey: string, detail: string): void {
+  noRateSinceSec ??= nowSec();
+  if (nowSec() - noRateSinceSec < RATE_WAIT_TOLD_AFTER_SEC) return;
+  // What is missing can't be known without a rate, so the notice asking for it goes.
+  // If it is still short when there is one, the next try says so again.
+  resolveClearedCauseAlerts(db, memberPubkey, "AUTOPAY_INSUFFICIENT_FUNDS", new Set());
+  // One notice for the whole wait, across restarts of the app.
+  if (getActiveAlerts(db, memberPubkey).some((a) => a.type === "AUTOPAY_FEE_ESTIMATE_FAILED")) return;
+  recordCauseAlert(db, memberPubkey, {
+    type: "AUTOPAY_FEE_ESTIMATE_FAILED",
+    causeKey: `no_rate|since:${noRateSinceSec}`,
+    context: { error_code: "fee_estimate_failed", detail, nothing_sent: true },
+  });
+}
+
+/** There is a rate again, or the renewal no longer waits for one. */
+function rateWaitIsOver(memberPubkey: string): void {
+  noRateSinceSec = null;
+  resolveClearedCauseAlerts(db, memberPubkey, "AUTOPAY_FEE_ESTIMATE_FAILED", new Set());
+}
+
+/** Refusals from before the rate was looked at, which leave a wait as it was. */
+const SAYS_NOTHING_OF_THE_RATE: ReadonlySet<PayFromNodeError> = new Set<PayFromNodeError>([
+  "status_unavailable",
+  "status_unverified",
+  "status_incomplete",
+  "payment_in_flight",
+  "lnd_unavailable",
+  "send_failed",
+]);
+
 /**
  * Does the wallet have enough now, after a try that failed for want of it?
  * After our own check stopped the last try, passing that check is enough. After
  * LND refused although our check passed, the same bitcoin would be refused
  * again, so only more confirmed bitcoin than at that try counts. The figures are
  * that try's, kept in the alert; without them the next try waits its turn.
+ *
+ * Still short by our own check: the notice gets the figures of now, so that what it
+ * asks for follows the fee rate and the wallet.
  */
-async function walletHasEnoughNow(alert: AutoPayAlertView, priceSats: number): Promise<boolean> {
+async function walletHasEnoughNow(memberPubkey: string, alert: AutoPayAlertView, priceSats: number): Promise<boolean> {
   const before = alert.context?.balance_sats;
   if (typeof before !== "number") return false;
   const wallet = await readWalletForPayment();
-  if (!wallet.ok || checkWallet(wallet, priceSats).shortfall_sats != null) return false;
+  if (!wallet.ok) {
+    if (wallet.code === "fee_estimate_failed") rateIsMissing(memberPubkey, wallet.detail);
+    return false;
+  }
+  rateWaitIsOver(memberPubkey);
+  const { fee_sats, shortfall_sats } = checkWallet(wallet, priceSats);
+  if (shortfall_sats != null) {
+    if (alert.context?.refused_by === "check") {
+      refreshAlertContext(db, alert.id, {
+        price_sats: priceSats,
+        balance_sats: wallet.funds.confirmed_sats,
+        total_sats: wallet.funds.total_sats,
+        reserve_sats: wallet.funds.reserve_sats,
+        estimated_fee_sats: fee_sats,
+        shortfall_sats,
+      });
+    }
+    return false;
+  }
   return alert.context?.refused_by !== "lnd" || wallet.funds.confirmed_sats > before;
 }
 
@@ -281,10 +343,12 @@ export async function runOnce(): Promise<void> {
     // Held only for want of bitcoin? Then look at the wallet.
     if (decision === "defer" && liveTarget && shouldAutoPay({ ...triggerInput, walletHasEnough: true }) === "fire") {
       const short = activeAlerts.find((a) => failureHolds(a, triggerInput));
-      if (short && (await walletHasEnoughNow(short, liveTarget.price_sats))) decision = "fire";
+      if (short && (await walletHasEnoughNow(memberPubkey, short, liveTarget.price_sats))) decision = "fire";
     }
 
     if (decision !== "fire") {
+      // Nothing is due, or auto-pay is off.
+      if (decision === "skip") rateWaitIsOver(memberPubkey);
       if (ENV.debug && decision === "defer") {
         console.log(`[autopay] tier=${tier} enabled=${autoPayEnabled} → defer`);
       }
@@ -293,6 +357,14 @@ export async function runOnce(): Promise<void> {
 
     console.log(`[autopay] firing renewal — observed tier=${tier}`);
     const result = await executePayFromNode({ origin: "auto", memberPubkey });
+    if (!result.ok && result.code === "fee_estimate_failed") {
+      if (ENV.debug) console.log(`[autopay] waiting for a network fee rate: ${result.detail}`);
+      rateIsMissing(memberPubkey, result.detail);
+      return;
+    }
+    if (result.ok || result.estimated_fee_sats != null || !SAYS_NOTHING_OF_THE_RATE.has(result.code)) {
+      rateWaitIsOver(memberPubkey);
+    }
     if (result.ok) {
       console.log(`[autopay] renewal sent — txid=${result.txid} amount=${result.price_sats} sats`);
       recordAutoPaySuccess(db, memberPubkey, {

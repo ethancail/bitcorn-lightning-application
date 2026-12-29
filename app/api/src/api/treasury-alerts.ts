@@ -18,6 +18,7 @@ import { paymentGoneAlert } from "../subscription/paymentInChain";
 import { signUpsFullAlert } from "../subscription/signUpLimit";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
 import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
+import { feePolicyWaitingAlert } from "./treasury-fee-policy";
 
 export type AlertSeverity = "info" | "warning" | "critical";
 
@@ -28,8 +29,8 @@ export type TreasuryAlert = {
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
    * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
    * db/safeCopy.ts, in subscription/creditWaitAlert.ts, in
-   * subscription/setAside.ts, in subscription/paymentInChain.ts and in
-   * subscription/signUpLimit.ts — never
+   * subscription/setAside.ts, in subscription/paymentInChain.ts, in
+   * subscription/signUpLimit.ts and in api/treasury-fee-policy.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -179,6 +180,11 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // file names and two small files. Silent until the scheduler has found this
   // node to be the treasury.
   alerts.push(...safeCopyAlerts(getSafeCopyState(), now));
+
+  // --- A channel without the saved routing fee ---
+  // SQLite only. The sync loop sets it (lightning/fees.ts); this says it can't.
+  const feeWaiting = feePolicyWaitingAlert(now);
+  if (feeWaiting) alerts.push(feeWaiting);
 
   // --- Rotation candidates ---
   const candidates = getRotationCandidates();

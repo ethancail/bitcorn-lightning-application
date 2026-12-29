@@ -35,7 +35,7 @@ describe("payErrorMessage", () => {
 
   it("a refusal before the send says that nothing was sent, in plain words, never LND's own", () => {
     const LND = '503 UnexpectedErrorGettingWalletFunds {"err":{"code":2,"details":"wallet locked"}}';
-    for (const code of ["send_failed", "lnd_unavailable", "fee_estimate_failed", "insufficient_funds"]) {
+    for (const code of ["send_failed", "lnd_unavailable", "fee_estimate_failed", "fee_rate_too_low", "insufficient_funds"]) {
       expect(payErrorMessage(code, LND, {})).toMatch(/^Nothing was sent\. /);
       expect(payErrorMessage(code, LND, {})).not.toMatch(/Unexpected|wallet locked|503/);
     }
@@ -50,6 +50,7 @@ describe("payErrorMessage", () => {
     expect(payMayBeOut({ status: 502, code: "send_failed", body: { may_have_been_sent: true } })).toBe(true);
     expect(payMayBeOut({ status: 502, code: "send_failed", body: {} })).toBe(false);
     expect(payMayBeOut({ status: 503, code: "status_unavailable", body: {} })).toBe(false);
+    expect(payMayBeOut({ status: 409, code: "fee_rate_too_low", body: {} })).toBe(false);
     expect(payMayBeOut({ status: 403, code: "member_required", body: {} })).toBe(false);
   });
 });

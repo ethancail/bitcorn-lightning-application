@@ -254,7 +254,7 @@ const CAPITAL: Array<[url: string, counter: "autobuyTick", body: string]> = [
 // ─── pay-from-node: confirmed by echo, no longer bodiless (2026-11-05 D1) ───
 describe("POST /api/subscription/pay-from-node", () => {
   const URL = "/api/subscription/pay-from-node";
-  const BODY = { amount_sats: 50_000, deposit_address: "bcrt1qmember" };
+  const BODY = { amount_sats: 50_000, deposit_address: "bcrt1qmember", fee_rate: 2, estimated_fee_sats: 306 };
 
   // The handler passes the node's pubkey to the primitive, so the permitting
   // row needs a node row; scoped to this block so no other row sees one.
@@ -294,6 +294,16 @@ describe("POST /api/subscription/pay-from-node", () => {
     );
     expect(r.status).toBe(200);
     expect(probe.payFromNode).toBe(1);
+  });
+
+  it("a rate above the ceiling is refused, confirmed or not: the primitive never runs", async () => {
+    const { FEE_RATE_CEILING_SAT_PER_VBYTE } = await import("./fees/feeEstimates");
+    const body = { ...BODY, fee_rate: FEE_RATE_CEILING_SAT_PER_VBYTE + 1 };
+    const d = tables.deriveConfirmation(tables.findConfirmedRoute("POST", URL)!, { url: URL, body });
+    if (!d.ok) throw new Error(`could not derive a confirmation: ${d.reason}`);
+    const r = await call("POST", URL, { "content-type": "application/json", [tables.CONFIRMATION_HEADER]: d.value }, JSON.stringify(body));
+    expect({ status: r.status, error: r.body.error }).toEqual({ status: 400, error: "invalid_request" });
+    expect(probe.payFromNode).toBe(0);
   });
 });
 

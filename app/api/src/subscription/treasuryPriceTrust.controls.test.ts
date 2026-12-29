@@ -239,6 +239,8 @@ function manual(o: { amount?: number; address?: string; priceAck?: boolean } = {
     expected: {
       amount_sats: o.amount ?? (h.body.price_sats as number),
       deposit_address: o.address ?? (h.body.deposit_address as string),
+      fee_rate: 2,
+      estimated_fee_sats: 306, // 2 sat/vB × 153 vB
     },
     repeatAcknowledged: false,
     priceAcknowledged: o.priceAck ?? false,

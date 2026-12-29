@@ -357,6 +357,10 @@
     ],
     "app/api/src/db/migrate.autobuyWithdrawalChecks.test.ts": [
       "app/api/src/db/migrations/**"
+    ],
+    "app/api/src/db/migrate.feePolicyDue.test.ts": [
+      "app/api/src/db/migrations/002_channels.sql",
+      "app/api/src/db/migrations/115_channel_fee_policy_due.sql"
     ]
   }
 }
