@@ -515,7 +515,7 @@ describe("the walk refuses rather than guessing", () => {
     // `computed-member` is genuine dynamic dispatch — today the only one is
     // loop.ts's gRPC invoker, which sits BELOW the primitive boundary. One
     // above it would be a real blind spot and must be resolved by hand.
-    const allowed = new Set(["lightning/loop.ts:97"]);
+    const allowed = new Set(["lightning/loop.ts:120"]);
     const offending = unclassified
       .map((g) => ({ ...g, id: `${g.file}:${g.line}` }))
       .filter((g) => !allowed.has(g.id));

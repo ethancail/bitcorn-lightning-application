@@ -30,6 +30,14 @@ const proto = grpc.loadPackageDefinition(packageDef) as any;
 
 // ─── Client singleton ────────────────────────────────────────────────────────
 
+/**
+ * The longest wait between two tries to reach loopd again. grpc-js's own wait
+ * grows by 1.6 each time, up to two minutes, so Loop stayed unavailable for half
+ * as long again as loopd had been away; and it looks the name up again only
+ * every 30 s, which matters when Docker gives the container a new address.
+ */
+const LOOP_RECONNECT_MAX_MS = 2_000;
+
 let swapClient: any = null;
 /** sha256 of the certificate and macaroon bytes `swapClient` was made from. */
 let swapClientFilesHash: string | null = null;
@@ -76,6 +84,8 @@ function getSwapClient(): any {
   const replaced = swapClient !== null;
   swapClient = new proto.looprpc.SwapClient(host, combinedCreds, {
     "grpc.ssl_target_name_override": "localhost",
+    "grpc.max_reconnect_backoff_ms": LOOP_RECONNECT_MAX_MS,
+    "grpc.dns_min_time_between_resolutions_ms": LOOP_RECONNECT_MAX_MS,
   });
   swapClientFilesHash = filesHash;
   if (replaced) console.warn("[loop] loopd's certificate or macaroon changed on disk; connecting with the new one");
