@@ -10,7 +10,7 @@ What BitCorn pays for in a day: `server/limits.ts`.
 ```bash
 npm ci --ignore-scripts                 # here, and in ../app/api (the app's own link check is used from there); for checks/app.ts and off.ts also in ../app/web and ../app/web/runtime
 npm run typecheck && npm test           # rules, money, and the real server in Cloudflare's runtime
-node local/serve.ts                     # try it by hand: a local copy of the test network, pretend money
+node local/serve.ts                     # try it by hand: a local copy of this build's network, pretend money
 npm run build                           # dist/, with the hash of every file
 ```
 
@@ -26,7 +26,10 @@ node checks/app.ts                                   # the app itself, web and A
 node checks/off.ts <commit>                          # with the setting unset, the app side by side with an earlier one
 ```
 
-Run one of these at a time: each builds `dist/` anew.
+Run one of these at a time in one folder: each builds `dist/` anew.
+
+**They follow the switch.** `local/fork.ts` copies the network that this build is for, so with `MAINNET_ON` true they run on a local copy of Base itself, with made-up money: the live network is only read, with no key and no account. To see the switched-on build, copy the repository somewhere else, set the switch to true in that copy, and run them there. Never set it here for that.
+`checks/off.ts` and `checks/app.ts` build the app for the same network.
 
 **The book's tables have changed since the first commits, and nothing changes old ones over,** because nothing has shipped. A test deployment from before 2026-12-27 must have its storage deleted, or its requests fail: delete that test Worker, with its Durable Objects, and publish it again.
 
@@ -60,7 +63,7 @@ or two passkeys with the starting key gone. The chain can't show whether a devic
 A member whose key is on the wallet can always send their own money out, whole or not. The passkey itself says which kind it belongs to, so a starting key never passes for a way back in.
 If making it stops halfway, "Try again" finishes it in one step. If the member left, the page says the wallet was never finished, and a new one can be made.
 
-**The 12 words are checked** when the wallet is made: all of them, or two of them for whoever puts the rest off. The wallet's own page has "Check my 12 words", which says right or wrong and changes nothing. A wallet with words that is there already, and about which this browser hasn't asked yet, is asked about once before it is linked; the member is sent to that page for it and can go on.
+**The 12 words are checked** when the wallet is made: all of them, or two of them for whoever puts the rest off. They can't be copied from the screen, nor pasted into that check: it is a check of the paper. Where a member gets back in, pasting is fine, and typing them there counts as having checked them. The wallet's own page has "Check my 12 words", which says right or wrong and changes nothing. A wallet with words that is there already, and about which this browser hasn't asked yet, is asked about once before it is linked; the member is sent to that page for it and can go on.
 
 **Two wallets in one browser:** the wallet's own page opens the last one used there, and "Open another wallet" opens any other the device has.
 
@@ -78,7 +81,7 @@ The app's side is `app/web/src/stablecoin/useBitcornWallet.ts` and `walletTrips.
 
 | Ask | Fields | Answers |
 |---|---|---|
-| `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}`. With an `address` only after this device has unlocked it, so the page may say that it opens there |
+| `open` | `address?` (the linked one), `ticket?` or `noTicket?` | `wallet {address}`. With an `address` only after this device has unlocked it by itself, so the page may say that it opens there. When another device or a security key did, the window says so, offers to set this one up, and answers `cancelled` if the member leaves it at that |
 | `link` | `address`, `message` (from `/api/stablecoin/wallet/challenge`, unchanged), `linked?` (the wallet this one would replace) | `linked {message, signature}` |
 | `pay` | `address`, `recipient`, `amount`, `tradeRef`, `nth?` (the how-manieth request for this very payment), `name?` (what the node calls the recipient), `alike?` (one like it that the node has, `{amount, at, read}`), `ticket?` or `noTicket?` | in a window `unsent`, then `sending {userOpHash}`; at the end `sent {txHash, userOpHash}` or `unsure {userOpHash?, noMemory?}` |
 | `send` | `address`, `recipient`, `amount`, `nth?`, `name?`, `ticket?` or `noTicket?` | the same as `pay`. The same `id` again is the same money: it says what became of it |
@@ -147,7 +150,7 @@ The app must:
 
 ### Turned off while there is money in the wallet
 
-Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's page. It doesn't touch the money: that is on the network, and only the member's own keys move it. The node's page then offers MetaMask only, and tells a member whose last linked wallet is a BitCorn wallet to go to the wallet's own page. **Tell members before it is turned off all the same:** that note is gone once another wallet is linked, and it can't tell of a wallet that was replaced before.
+Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's page. It doesn't touch the money: that is on the network, and only the member's own keys move it. The node's page then offers MetaMask only, and tells a member whose last linked wallet is a BitCorn wallet to go to the wallet's own page. While that note is there, the page offers no Send, Add USDC, Get paid or first steps: nobody should put money where they have just been told to take it out. The balance and the list stay. **Tell members before it is turned off all the same:** that note is gone once another wallet is linked, and it can't tell of a wallet that was replaced before.
 
 **To move it out,** on the device and in the browser where the member uses the wallet:
 
