@@ -60,7 +60,7 @@ export function statusText(status: string, amount: number, failureReason: string
     case "confirming":
       return "Almost there — settling...";
     case "completed":
-      return `Top up complete. ${amount.toLocaleString()} sats added to your connection.`;
+      return `Top up complete. ${amount.toLocaleString()} sats added to your connection, less the swap fee.`;
     case "failed":
       // drive-mode P2 item 7: the member-facing sentence, never loopd's raw
       // code (which stays in Technical details).

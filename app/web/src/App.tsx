@@ -994,6 +994,8 @@ function FeePolicyPanel() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  // The last save didn't reach every channel: the same numbers may be saved again.
+  const [behind, setBehind] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -1028,13 +1030,22 @@ function FeePolicyPanel() {
     setSaving(true); setError(null); setSaved(false);
     try {
       const resp = await api.setFeePolicy(baseFee, feeRate);
-      const newBase = resp.base_fee_msat ?? baseFee;
-      const newRate = resp.fee_rate_ppm ?? feeRate;
+      const { base_fee_msat: newBase, fee_rate_ppm: newRate } = resp.policy;
       setBaseFee(newBase); setFeeRate(newRate);
       setLoadedBaseFee(newBase); setLoadedFeeRate(newRate);
-      setIsEditing(false); setFocusedField(null); setSaved(true);
+      setIsEditing(false); setFocusedField(null);
+      const n = resp.not_applied.length;
+      setBehind(n > 0);
+      if (n > 0) {
+        setError(
+          `Saved, but ${n} of your channels still ${n === 1 ? "has its" : "have their"} old fee, because your node couldn't ` +
+          `read or change ${n === 1 ? "it" : "them"}. To try again, press Edit, then Save Changes.`,
+        );
+        return;
+      }
+      setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch (e: any) { setError(e.message ?? "Failed to save"); }
+    } catch (e: any) { setBehind(true); setError(e.message ?? "Failed to save"); }
     finally { setSaving(false); }
   }
 
@@ -1135,7 +1146,7 @@ function FeePolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || (dirtyCount === 0 && !behind)}>
                   {saving ? "Applying..." : "Save Changes"}
                 </button>
               </div>

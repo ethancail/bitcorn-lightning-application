@@ -195,7 +195,7 @@ export const api = {
     apiFetch<TreasuryCapitalPolicy>("/api/treasury/capital-policy", { method: "POST", body: JSON.stringify(body) }),
   getFeePolicy: () => apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy"),
   setFeePolicy: (base_fee_msat: number, fee_rate_ppm: number) =>
-    apiFetch<TreasuryFeePolicy>("/api/treasury/fee-policy", {
+    apiFetch<{ policy: TreasuryFeePolicy; not_applied: { channel_id: string; error: string }[] }>("/api/treasury/fee-policy", {
       method: "POST",
       body: JSON.stringify({ base_fee_msat, fee_rate_ppm }),
     }),

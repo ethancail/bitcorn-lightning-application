@@ -320,9 +320,8 @@ Off unless `BITCORN_WALLET_URL` is set to the wallet page's address: `https://`,
 | GET | `/api/treasury/channel-metrics` | Per-channel profitability and payback |
 | GET | `/api/treasury/peers/performance` | Per-peer totals over its channels (capacity, local, forwarded volume and fees, rebalance costs, net fees), `weighted_roi_ppm`, `uptime_ratio`, and `peer_score`, the two multiplied |
 | GET | `/api/treasury/fee-policy` | Current routing fee policy |
-| POST | `/api/treasury/fee-policy` | Set policy and apply to LND |
+| POST | `/api/treasury/fee-policy` | Save the policy (`{ base_fee_msat, fee_rate_ppm }`) and set it on every channel, one by one, each with the time lock it has: `{ ok, policy, not_applied: [{ channel_id, error }] }`. A channel whose time lock can't be read is left alone (`time_lock_unknown`), and one that LND refuses carries LND's reason. 500 when no channel took it; the policy is saved all the same |
 | GET | `/api/treasury/fees/dynamic-preview` | The fee rate each channel would get from its liquidity health: `[{ channel_id, peer_pubkey, health_classification, imbalance_ratio, base_fee_rate_ppm, target_fee_rate_ppm, adjustment_factor }]`. Changes nothing |
-| POST | `/api/treasury/fees/apply-dynamic` | Work those rates out again and set them in LND (no body; exempt from confirmation): `{ ok, applied, total, results }`. Only the rate changes: each update also sends the policy's fixed fee and the channel's present time lock, since ln-service puts 1 sat and 144 blocks where they are missing. A channel whose time lock can't be read is left alone (`time_lock_unknown`) |
 | GET | `/api/treasury/liquidity-health` | Per-channel health + recommendations |
 | GET | `/api/treasury/capital-policy` | Current capital guardrails |
 | POST | `/api/treasury/capital-policy` | Update guardrails (partial body) |

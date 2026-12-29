@@ -409,7 +409,6 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   { method: "POST", match: { kind: "exact", url: "/api/stablecoin/onramp-session" }, why: "opens a Coinbase page; no node funds move" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/peers/connect" }, why: "peer connect, no funds" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/fee-policy" }, why: "fee policy" },
-  { method: "POST", match: { kind: "exact", url: "/api/treasury/fees/apply-dynamic" }, why: "fee policy" },
   { method: "POST", match: { kind: "exact", url: "/api/treasury/capital-policy" }, why: "policy config" },
   { method: "PATCH", match: { kind: "exact", url: "/api/liquidity/config" }, why: "config" },
   // Drive-mode P3 (R40(4)): automatic-transfer settings govern what an outflow
