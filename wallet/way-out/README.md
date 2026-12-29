@@ -19,9 +19,13 @@ For the day when `wallet.bitcornlightning.com` is gone and doesn't come back. Wh
 ## The steps
 
 1. **Install Node.js,** the free program that runs this script, from `nodejs.org`. Take the version it recommends.
-2. **Make a new folder** and put the file `way-out.mjs` into it.
-3. **Open a command window in that folder.** In Windows: open the folder, click its address line, type `cmd` and press Enter. On a Mac: right-click the folder, "New Terminal at Folder".
-4. Type this and press Enter. It fetches one free package from its public home:
+2. **Make a new, empty folder,** and open a command window in it. In Windows: open the folder, click its address line, type `cmd` and press Enter. On a Mac: right-click the folder, "New Terminal at Folder".
+3. **Fetch the script.** Copy this line into the command window and press Enter:
+   ```
+   curl -fO https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/wallet/way-out/way-out.mjs
+   ```
+   If that doesn't work, open the same address, from `https` on, in a browser. The script shows as plain text. Save it into the folder with Ctrl+S (on a Mac Cmd+S) as `way-out.mjs`, with no `.txt` after it.
+4. Do the same with this line. It fetches one free package from its public home:
    ```
    npm install viem@2.58.10
    ```
@@ -29,9 +33,9 @@ For the day when `wallet.bitcornlightning.com` is gone and doesn't come back. Wh
    ```
    node way-out.mjs
    ```
-6. **Type your 12 words** when it asks, with a space between them. They don't show while you type. It then shows your wallet's address and how much is in it.
+6. **Type your 12 words** when it asks, all on one line, with a space between them. They don't show while you type. It then shows your wallet's address and how much is in it.
 7. **Paste the address** the money should go to.
-8. **The first time it stops, and says how much ETH is missing and which address to send it to.** Send that much ETH there, on the Base network, from Coinbase for instance. Send only ETH to that address, never your USDC. Wait until it has arrived, and start again with step 5.
+8. **The first time it stops, and says how much ETH is missing and which address to send it to.** It asks for twice what it needs, so that it's still enough if the price goes up. Send that much ETH there, on the Base network, from Coinbase for instance. Send only ETH to that address, never your USDC. Wait until it has arrived, and start again with step 5.
 9. **Compare the amount and every letter of the address,** then type `YES`. It moves all of your USDC and tells you when it's there.
 10. Look at the place you sent it to. When the money is there, you're done.
 

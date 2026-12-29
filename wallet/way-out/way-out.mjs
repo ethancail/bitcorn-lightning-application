@@ -5,7 +5,7 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { createPublicClient, createWalletClient, defineChain, encodeFunctionData, formatEther, formatUnits, getAddress, http, isAddress, isAddressEqual, pad, parseAbi } from "viem";
-import { mnemonicToAccount } from "viem/accounts";
+import { english, mnemonicToAccount } from "viem/accounts";
 
 // Coinbase's Smart Wallet factory v1.1, and Circle's USDC on Base (8453) and on its test network (84532).
 const FACTORY = "0xBA5ED110eFDBa3D005bfC882d75358ACBbB85842";
@@ -14,6 +14,9 @@ const RPC = process.env.BASE_RPC ?? "https://mainnet.base.org";
 const factoryAbi = parseAbi(["function getAddress(bytes[] owners, uint256 nonce) view returns (address)"]);
 const walletAbi = parseAbi(["function isOwnerAddress(address account) view returns (bool)", "function execute(address target, uint256 value, bytes data) payable"]);
 const usdcAbi = parseAbi(["function balanceOf(address) view returns (uint256)", "function transfer(address to, uint256 amount) returns (bool)"]);
+
+/** To the sixth decimal, up: what an exchange lets you send. */
+const inEth = (wei) => formatEther(((wei + 999_999_999_999n) / 1_000_000_000_000n) * 1_000_000_000_000n);
 
 const say = (text = "") => console.log(text);
 class Stop extends Error {}
@@ -41,8 +44,11 @@ try {
   const client = createPublicClient({ chain, transport: http(RPC) });
   say(`Network: ${chain.name}\n`);
 
-  const words = (await ask("Type your 12 words, with a space between them. They don't show while you type: ", true)).toLowerCase().split(/\s+/);
-  if (words.length !== 12) stop(`That's ${words.length} words, and there should be 12. Nothing was sent.`);
+  const words = (await ask("Type your 12 words, with a space between them. They don't show while you type: ", true)).toLowerCase().split(/[\s,.\d]+/).filter(Boolean); // with commas, or with the numbers on the paper, it is the same words
+  if (words.length !== 12) stop(`That's ${words.length} ${words.length === 1 ? "word" : "words"}, and there should be 12, all on one line. Nothing was sent. Check them against your paper.`);
+  const wrong = words.flatMap((word, i) => (english.includes(word) ? [] : [`word ${i + 1}, “${word}”`]));
+  if (wrong.length > 3) stop(`${wrong.length} of these aren't recovery words. Nothing was sent. Check each word against your paper.`);
+  if (wrong.length) stop(`Not ${wrong.length === 1 ? "a recovery word" : "recovery words"}: ${wrong.join("; ")}. Nothing was sent. Check against your paper.`);
   const key = mnemonicToAccount(words.join(" "));
   // The wallet's address isn't the words' own: the factory works it out from them.
   const wallet = await client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getAddress", args: [[pad(key.address)], 0n] });
@@ -62,22 +68,28 @@ try {
   if ([wallet, usdc, FACTORY, key.address].some((a) => isAddressEqual(a, to)) || BigInt(to) < 65536n) stop("Don't send it there: it has to be an address of the place you want the money in. Nothing was sent.");
 
   const call = { account: key, address: wallet, abi: walletAbi, functionName: "execute", args: [usdc, 0n, encodeFunctionData({ abi: usdcAbi, functionName: "transfer", args: [to, all] })] };
-  // The network's fee is paid in ETH, by the words' own address. Asked for twice over, so that it is enough when the price moves.
-  const [gas, fees, eth] = [
-    await client.estimateContractGas(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
-    await client.estimateFeesPerGas(), await client.getBalance({ address: key.address }),
-  ];
-  // On Base a small part of the fee is for the main Ethereum network, and isn't in the figure above.
-  const need = gas * fees.maxFeePerGas * 2n + 20_000_000_000_000n;
-  if (eth < need) {
-    stop(`The network takes a small fee in ETH, and it has to come from this address:\n  ${key.address}\nIt has ${formatEther(eth)} ETH. Send at least ${formatEther(need)} ETH to it, on ${chain.name}, then start this again. Nothing was sent.\nSend ETH only, and no USDC: your money isn't at that address.`);
-  }
+  // The network's fee is paid in ETH, by the words' own address. Asked for twice over, and gone on with the half of it: so what was asked for is still enough when it arrives and the price has moved.
+  const readFee = async () => {
+    const [estimated, { maxFeePerGas, maxPriorityFeePerGas }, eth] = [
+      await client.estimateContractGas(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent.")),
+      await client.estimateFeesPerGas(), await client.getBalance({ address: key.address }),
+    ];
+    const gas = estimated + estimated / 5n;
+    // On Base a small part of the fee is for the main Ethereum network, and isn't in the network's figure.
+    const enough = gas * maxFeePerGas + 10_000_000_000_000n;
+    if (eth < enough) {
+      stop(`The network takes a small fee in ETH, and it has to come from this address:\n  ${key.address}\nIt has ${formatEther(eth)} ETH. Send ${inEth(enough * 2n - eth)} ETH to it, on ${chain.name}, then start this again. Nothing was sent.\nSend ETH only, and no USDC: your money isn't at that address.`);
+    }
+    return { gas, maxFeePerGas, maxPriorityFeePerGas };
+  };
+  await readFee();
 
   say(`\nThis moves  ${formatUnits(all, 6)} USDC\nto          ${to}\nIt can't be undone. Compare every letter of the address.\n`);
   if ((await ask("Type YES to send it: ")) !== "YES") stop("Stopped. Nothing was sent.");
   const signer = createWalletClient({ account: key, chain, transport: http(RPC) });
+  const fee = await readFee(); // the price now, and not when the question was asked
   const { request } = await client.simulateContract(call).catch(() => stop("The network says that this wouldn't go through. Nothing was sent."));
-  const hash = await signer.writeContract(request).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
+  const hash = await signer.writeContract({ ...request, ...fee }).catch(() => stop("The network didn't answer, so it isn't known whether it was sent. Wait a few minutes and start this again: if the wallet is empty then, it went."));
   say(`Sent: ${hash}\nWaiting for the network…`);
   const receipt = await client.waitForTransactionReceipt({ hash }).catch(() => stop(`The network hasn't confirmed it yet, so it may still go through. Look for the line above on basescan.org before you start this again.`));
   if (receipt.status !== "success") stop("The network turned it down. No USDC left your wallet.");
