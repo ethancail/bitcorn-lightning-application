@@ -278,7 +278,8 @@ export function autoPayAlertContent(
         trust,
         trust.state === "S4_price_above_cap" ? renewalAmount(trust.price_sats, null).text : undefined,
       );
-      return { headline, body };
+      // This one can come right after a renewal went out.
+      return { headline, body: c.renewal_sent === true ? body.replace("Nothing has been", "Nothing more has been") : body };
     }
     case "AUTOPAY_INSUFFICIENT_FUNDS":
       return {

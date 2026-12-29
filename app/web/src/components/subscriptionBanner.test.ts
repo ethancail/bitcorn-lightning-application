@@ -130,6 +130,14 @@ describe("autoPayAlertContent — what a member is told about a failed or held p
     }
   });
 
+  it('a refused price or address right after a renewal went out never says that nothing was sent', () => {
+    for (const reason of ["price_above_cap", "price_not_integer", "deposit_address_changed"]) {
+      const said = (renewal_sent: boolean) => autoPayAlertContent("AUTOPAY_PAY_TARGET_REFUSED", { reason, renewal_sent }).body;
+      expect(said(true)).not.toMatch(/nothing (was|has been) sent/i);
+      expect(said(false)).toMatch(/nothing has been sent/i);
+    }
+  });
+
   it("the shortage adds up: what it holds plus what it is short of is the price, the fee and the reserve", () => {
     const { body } = autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", {
       nothing_sent: true, shortfall_sats: 1_652, total_sats: 68_698, balance_sats: 60_000,
