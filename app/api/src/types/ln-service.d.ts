@@ -78,7 +78,7 @@ declare module "ln-service" {
   export function getChannel(options: {
     lnd: any;
     id: string;
-  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number }> }>;
+  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number; base_fee_mtokens?: string; fee_rate?: number }> }>;
 
   export function payViaPaymentRequest(options: {
     lnd: any;
