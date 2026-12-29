@@ -244,7 +244,7 @@ describe("the auto-pay pointer shows only while auto-pay is on", () => {
   // drive-mode, accepted by Ethan 2026-11-11: blocked + ON → the pointer;
   // auto-pay OFF → the normal off-state line, blocked or not.
   const POINTER = "Auto-pay is paused (see above).";
-  const OFF_LINE = "When on, your node renews from its Bitcoin balance once your subscription has lapsed.";
+  const OFF_LINE = "When on, your node renews from its Bitcoin balance once your membership has lapsed.";
   const at = (labels: Record<string, unknown>) => status("current", labels, { paid_through: NOW + 5 * DAY, worker_until: NOW + 35 * DAY });
 
   it("blocked: ON shows the pointer, OFF the off-state line; verified: never the pointer", async () => {

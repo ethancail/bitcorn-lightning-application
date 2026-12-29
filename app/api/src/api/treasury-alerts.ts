@@ -8,13 +8,14 @@ import { runTimeoutBoundLndProbe } from "../lightning/lndProbeRoute";
 import { lndFaultAlerts } from "./lndFaultAlerts";
 import { readLocalCertExpiry } from "../lightning/readCertExpiry";
 import { isLoopAvailable } from "../lightning/loop";
-import { ENV } from "../config/env";
 import { channelDataStalenessAlert } from "./channelDataStaleness";
 import { classifyLanePurpose } from "../subscription/lanePurpose";
-import { findContactByPubkey } from "../utils/contact-pubkey";
-import { classifyNodeLookup } from "../profile/publicAliasOutcome";
+import { channelPeerName } from "../utils/peer-name";
 import { channelGateAlert, getChannelAcceptorHealth } from "../lightning/channelAcceptor";
 import { subscriptionCreditWaitAlert, getUncreditedSnapshot } from "../subscription/creditWaitAlert";
+import { listSetAsidePayments, setAsideAlert } from "../subscription/setAside";
+import { paymentGoneAlert } from "../subscription/paymentInChain";
+import { signUpsFullAlert } from "../subscription/signUpLimit";
 import { getLndVersion, lndVersionAlert } from "../lightning/lndVersion";
 import { getSafeCopyState, safeCopyAlerts } from "../db/safeCopy";
 
@@ -26,7 +27,9 @@ export type TreasuryAlert = {
    * The plain-language heading the dashboard prints. SET WHERE EACH ALERT IS
    * CREATED — here, in channelDataStaleness.ts, in lndFaultAlerts.ts, in
    * lightning/channelAcceptor.ts, in lightning/lndVersion.ts, in
-   * db/safeCopy.ts and in subscription/creditWaitAlert.ts — never
+   * db/safeCopy.ts, in subscription/creditWaitAlert.ts, in
+   * subscription/setAside.ts, in subscription/paymentInChain.ts and in
+   * subscription/signUpLimit.ts — never
    * derived from `type` by a consumer. Decision: SH1/SH2,
    * bitcorn-research decisions/2026-10-13-ui-redesign-shipping-plan-rulings-sh1-sh8.md.
    * The client prints this and falls back to "Treasury alert"; it does not
@@ -119,32 +122,6 @@ function readCloseDuePubkeys(): Set<string> {
   return new Set(rows.map((r) => r.member_pubkey));
 }
 
-/**
- * The best name this node holds for a channel peer. SQLite only: this runs on a
- * surface polled every 60s, so it never makes a live gossip lookup.
- *
- * classifyNodeLookup is reused for the contact's name because older sync-peers
- * runs stored pubkey-derived placeholders in contacts.name, and nothing has
- * rewritten them. The other two stores key on the lowercased pubkey.
- */
-function channelPeerName(pubkey: string): string {
-  const contact = findContactByPubkey(pubkey);
-  if (contact) {
-    const lookup = classifyNodeLookup(pubkey, { ok: true, alias: contact.name });
-    if (lookup.outcome === "alias") return lookup.alias;
-  }
-  const key = pubkey.toLowerCase();
-  const privateName = db
-    .prepare(`SELECT name FROM member_private_name WHERE pubkey = ?`)
-    .get(key) as { name: string } | undefined;
-  if (privateName) return privateName.name;
-  const publicAlias = db
-    .prepare(`SELECT alias FROM peer_public_alias WHERE pubkey = ? AND outcome = 'alias'`)
-    .get(key) as { alias: string } | undefined;
-  if (publicAlias) return publicAlias.alias;
-  return pubkey.slice(0, 16);
-}
-
 export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   const now = Date.now();
   const alerts: TreasuryAlert[] = [];
@@ -156,7 +133,8 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // per-peer checks EASIER to pass. Same shape as ONCHAIN_RESERVE_CHECK_SKIPPED
   // below: the point is that a guardrail reading zeros should not be
   // indistinguishable from one that passed.
-  const staleness = channelDataStalenessAlert({ ...readChannelDataAges(), nowMs: now });
+  const dataAges = readChannelDataAges();
+  const staleness = channelDataStalenessAlert({ ...dataAges, nowMs: now });
   if (staleness) alerts.push(staleness);
 
   // --- Channel gate (membership-gating T5, R5/R6, item 4) ---
@@ -179,6 +157,21 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
   // acknowledged, because no scan writes the snapshot before then.
   const uncredited = subscriptionCreditWaitAlert(getUncreditedSnapshot(), now);
   if (uncredited) alerts.push(uncredited);
+
+  // --- Membership payments set aside, and not dealt with yet ---
+  // SQLite only. Stays until each is counted or left (cli/count-payment.ts).
+  const setAside = setAsideAlert(listSetAsidePayments(), now);
+  if (setAside) alerts.push(setAside);
+
+  // --- A counted membership payment that dropped out of the chain ---
+  // SQLite only; the scan looks (paymentInChain.ts). Stands until it is back.
+  const paymentGone = paymentGoneAlert(now);
+  if (paymentGone) alerts.push(paymentGone);
+
+  // --- New members turned away because the hour's places were used up ---
+  // In memory (signUpLimit.ts); one a day at most.
+  const signUpsFull = signUpsFullAlert(now);
+  if (signUpsFull) alerts.push(signUpsFull);
 
   // --- The database's safe copy ---
   // The last copy was refused (damaged, or fewer records), told at once; or the
@@ -221,7 +214,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
       severity: unclassifiedPeers.some((pubkey) => closeDue.has(pubkey)) ? "critical" : "warning",
       message:
         `${unclassifiedPeers.length} channel peer(s) aren't tagged. Tag each one in Contacts as merchant, ` +
-        "farmer or external, so subscription billing and enforcement treat it correctly.",
+        "farmer or external, so membership billing and enforcement treat it correctly.",
       data: { count: unclassifiedPeers.length, names: unclassifiedPeers.map(channelPeerName) },
       at: now,
     });
@@ -234,7 +227,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
       type: "DAILY_LOSS_CAP_EXCEEDED",
       heading: "Daily loss limit reached",
       severity: "critical",
-      message: `Daily loss cap exceeded — automation halted: ${dailyLoss} / ${policy.max_daily_loss_sats} sats`,
+      message: `Fees reached the limit: ${dailyLoss} of ${policy.max_daily_loss_sats} sats in 24 hours. Swaps, and opening and closing channels, wait until there is room.`,
       data: { daily_loss_sats: dailyLoss, cap_sats: policy.max_daily_loss_sats },
       at: now,
     });
@@ -348,6 +341,7 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
         ...lndFaultAlerts(report, now, {
           minOnchainReserveSats: policy.min_onchain_reserve_sats,
           certExpiry: readLocalCertExpiry(now),
+          lastReadAt: dataAges.nodeInfoUpdatedAt,
         }),
       );
     } catch (probeErr: any) {
@@ -372,18 +366,6 @@ export async function getTreasuryAlerts(): Promise<TreasuryAlert[]> {
         at: now,
       });
     }
-  }
-
-  // --- Scheduler simulation mode ---
-  if (ENV.rebalanceSchedulerEnabled && ENV.rebalanceSchedulerDryRun) {
-    alerts.push({
-      type: "SCHEDULER_SIMULATION_MODE",
-      heading: "Rebalance scheduler in simulation mode",
-      severity: "info",
-      message: "Rebalance scheduler is running in dry-run (simulation) mode — no rebalances are being executed",
-      data: { interval_ms: ENV.rebalanceSchedulerIntervalMs },
-      at: now,
-    });
   }
 
   // --- Loop Out availability vs critical channels ---

@@ -73,6 +73,7 @@ describe("C13 — the check reads the cap from the one module", () => {
       "index.ts",
       "subscription/autoPayHandler.ts",
       "subscription/autoPayScheduler.ts",
+      "subscription/offlineMembership.ts",
       "subscription/payFromNode.ts",
     ]);
     for (const { file, call } of sites) {

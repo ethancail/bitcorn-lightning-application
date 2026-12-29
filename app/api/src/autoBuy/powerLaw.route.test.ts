@@ -32,6 +32,7 @@ process.env.DB_DIR = TMP_DB;
 const stubs = vi.hoisted(() => ({ getBtcUsd: vi.fn(), fetch: vi.fn() }));
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd, startBtcUsdRefresh: vi.fn() }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
 }));
 

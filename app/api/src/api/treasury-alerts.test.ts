@@ -54,12 +54,6 @@ const s = vi.hoisted(() => ({
   expansionsToday: 0,
   /** treasury_expansion_executions SUM(requested_capacity_sats) — likewise. */
   dailyDeploySats: 0,
-  /** The ENV the module reads. Mutated in place; the mock holds this object. */
-  env: {
-    rebalanceSchedulerEnabled: false,
-    rebalanceSchedulerDryRun: false,
-    rebalanceSchedulerIntervalMs: 0,
-  },
   /** Makes runTimeoutBoundLndProbe itself throw (the probe_failed site). */
   probeThrows: false,
   /** lnd_channels' distinct peers. Empty, so a quiet treasury stays quiet. */
@@ -162,9 +156,7 @@ vi.mock("../lightning/loop", () => ({
   isLoopAvailable: async () => s.loopAvailable,
 }));
 
-vi.mock("../config/env", () => ({
-  ENV: s.env,
-}));
+vi.mock("../config/env", () => ({ ENV: {} }));
 
 // Delegates to the real probe (which reaches the mocked lnd module above)
 // unless a case asks the probe itself to throw.
@@ -231,8 +223,6 @@ beforeEach(() => {
   s.nodeInfoAgeMs = 5_000;
   s.expansionsToday = 0;
   s.dailyDeploySats = 0;
-  s.env.rebalanceSchedulerEnabled = false;
-  s.env.rebalanceSchedulerDryRun = false;
   s.probeThrows = false;
   s.channelPeers = [];
   s.channelGate = { applicable: false, stream_open: false, last_predicate_error_at: null };
@@ -429,17 +419,17 @@ describe("the producer's deadline protects the probe", () => {
     expect(outcome).toContain("ONCHAIN_RESERVE_CHECK_SKIPPED");
   }, 20_000);
 
-  it("the wedged scope is reported as connectivity with ETIMEDOUT in detail", async () => {
+  it("the wedged scope is reported as unresponsive with ETIMEDOUT in detail", async () => {
     s.chainBalanceThrows = PERMISSION_FAULT;
     s.channelsHang = true;
     const fault = (await getTreasuryAlerts()).find((a) => a.type === "LND_FAULT")!;
     const offchain = fault.data.scopes.find((x: any) => x.scope === "offchain:read");
 
-    expect(offchain.kind).toBe("connectivity");
+    expect(offchain.kind).toBe("unresponsive");
     expect(offchain.detail).toContain("ETIMEDOUT");
     // Both kinds survive alongside each other.
-    expect(fault.data.kinds).toEqual(["connectivity", "permission"]);
-    expect(fault.severity).toBe("critical"); // permission outranks connectivity
+    expect(fault.data.kinds).toEqual(["permission", "unresponsive"]);
+    expect(fault.severity).toBe("critical"); // permission outranks a first silence
   }, 20_000);
 
   it("the producer itself imposes no deadline on the reserve call", async () => {
@@ -476,7 +466,7 @@ describe("the producer's deadline protects the probe", () => {
     // reached and the guardrail's failure is REPORTED rather than silent.
     //
     // The error shape is the one lnd.ts's withDeadline actually constructs, so
-    // this exercises the same string CONNECTIVITY_RE keys on rather than an
+    // this exercises the same string UNRESPONSIVE_RE keys on rather than an
     // invented stand-in.
     s.chainBalanceThrows = new Error(
       "ETIMEDOUT: getLndChainBalance exceeded 3000ms deadline",
@@ -491,7 +481,7 @@ describe("the producer's deadline protects the probe", () => {
 
     // And the fault itself is classified rather than discarded.
     const fault = alerts.find((a) => a.type === "LND_FAULT")!;
-    expect(fault.data.kinds).toContain("connectivity");
+    expect(fault.data.kinds).toContain("unresponsive");
   }, 20_000);
 });
 
@@ -663,7 +653,6 @@ const RULED_HEADINGS: Record<string, string> = {
   ONCHAIN_RESERVE_NEAR: "On-chain reserve close to its floor",
   ONCHAIN_RESERVE_CHECK_SKIPPED: "On-chain reserve not checked",
   LND_FAULT: "Lightning node check found a problem",
-  SCHEDULER_SIMULATION_MODE: "Rebalance scheduler in simulation mode",
   LOOP_OUT_AVAILABLE: "Loop Out available for critical channels",
   LOOP_NOT_INSTALLED: "Loop unavailable while channels need rebalancing",
   // Membership-gating pass 10 item 4 (spec T5).
@@ -706,7 +695,6 @@ const SCENARIOS: Record<string, () => void> = {
     s.chainBalanceThrows = PERMISSION_FAULT;
     s.probeThrows = true;
   },
-  "scheduler dry run": () => { s.env.rebalanceSchedulerEnabled = true; s.env.rebalanceSchedulerDryRun = true; },
   "loop available, critical channel": () => {
     s.liquidityHealth = [{ is_active: true, health_classification: "critical" }];
   },
@@ -725,7 +713,6 @@ function resetState() {
   s.chainBalance = 100_000_000; s.chainBalanceThrows = null; s.probeThrows = false;
   s.channelAgeMs = 5_000; s.channelRowCount = 3; s.nodeInfoAgeMs = 5_000;
   s.rotationCandidates = []; s.dailyLossSats = 0; s.expansionsToday = 0; s.dailyDeploySats = 0;
-  s.env.rebalanceSchedulerEnabled = false; s.env.rebalanceSchedulerDryRun = false;
   s.liquidityHealth = []; s.loopAvailable = { available: true, version: "v0.9" };
   s.channelPeers = [];
   s.channelGate = { applicable: false, stream_open: false, last_predicate_error_at: null };
@@ -734,8 +721,8 @@ function resetState() {
 
 describe("SH1/SH2: every alert carries its ruled heading", () => {
   it("the ruled table covers exactly the types the API can emit", () => {
-    // 16 since powerlaw-dca removed VALUATION_MANUAL_STALE with SAGE (R8).
-    expect(emittableTypes().length).toBe(16);
+    // 15 since the Loop Out scheduler went, and its simulation-mode notice with it.
+    expect(emittableTypes().length).toBe(15);
     expect(Object.keys(RULED_HEADINGS).sort()).toEqual(emittableTypes());
   });
 

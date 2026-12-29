@@ -55,6 +55,8 @@ export interface WalletRegisterResponse {
 export interface WalletStatusResponse {
   wallet_address: string | null;
   registered_at: number | null;
+  /** Since then, by the node's clock, which may not be this computer's. Below 0 when the node's was set back. */
+  registered_seconds_ago: number | null;
   is_active: boolean;
   /** All three only on a node that offers the BitCorn wallet (docs/API.md). */
   bitcorn_wallet_url?: string;
@@ -96,7 +98,7 @@ export interface AskedPayment {
 export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
   /** null: it was never written down on the node. */
   asked_at: number | null;
-  /** When the node read it from the network; null while it hasn't. */
+  /** On the network by then: when its block was made, or, where the node doesn't know that, when it read it. null while it hasn't. */
   seen_at: number | null;
   by: "bitcorn" | "other";
   /** The node has read it from the network. False: it was only told so, and any device on the member's network can tell it that. It holds a bill then, and nothing more. */
@@ -190,8 +192,11 @@ export interface SettlementRow {
   amount_human: string;
   fee_human: string;
   trade_ref: string;
+  /** When the node read it, in both, which can be days later. Never the payment's own time. */
   settled_at: number;
   discovered_at: number;
+  /** When the network made its block, Unix ms. null: the node doesn't know. Missing: an API from before it. */
+  block_made_at?: number | null;
   direction: "sent" | "received";
   /** The member's own note, when the node has one. */
   note?: string;

@@ -22,8 +22,9 @@
 //   swapPoller.ts, sweepInterruptedInitiations — "interrupted".
 //   swapService.ts, initiateSwap's pre-initiation catch — the code of a
 //     terminal refusal (TERMINAL_REFUSALS).
-//   swapService.ts, initiateSwap's initiation catch — err.message: daemon
-//     text, or any other error's text. NOT in the set: it becomes loop_failed.
+//   swapService.ts, initiateSwap's initiation catch — "outcome_unknown" when
+//     loopd gave no answer; else err.message, loopd's text, NOT in the set: it
+//     becomes loop_failed.
 //
 // ─── THE EVENTS THAT CAN CARRY DAEMON TEXT (ruling (b)) ────────────────────
 //
@@ -58,6 +59,7 @@ export const KNOWN_FAILURE_REASONS: ReadonlySet<string> = new Set([
   "Loop state: FAILED",
   "Quote expired",
   "interrupted",
+  "outcome_unknown",
   "requote_required",
   "fee_rate_over_quote",
   "miner_fee_unknown",

@@ -5,8 +5,8 @@
 // the 1% stand-in, and Top Up can count anchor channels.
 //
 // The real persistChannels runs against a temp-dir database the real migration
-// runner builds; only getLndChannels is stubbed, with fields shaped as
-// ln-service's rpc_channel_as_channel returns them.
+// runner builds, given channels shaped as ln-service's rpc_channel_as_channel
+// returns them.
 
 import fs from "fs";
 import os from "os";
@@ -18,10 +18,7 @@ process.env.DB_DIR = TMP_DB;
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
 const channels: any[] = [];
-vi.mock("./lnd", () => ({
-  getLndChannels: vi.fn(async () => ({ channels })),
-  getLndPeers: vi.fn(async () => ({ peers: [] })),
-}));
+vi.mock("./lnd", () => ({}));
 
 let persistChannels: typeof import("./persist-channels").persistChannels;
 let db: typeof import("../db").db;
@@ -64,7 +61,7 @@ describe("persistChannels stores the capacity parts (migrations 064–069)", () 
         { id: "c", is_outgoing: false, tokens: 700 },
       ],
     }));
-    await persistChannels();
+    await persistChannels(channels);
     const row = db.prepare("SELECT * FROM lnd_channels WHERE channel_id = '800000x1x0'").get() as any;
     expect(row).toMatchObject({
       local_reserve_sat: 12_345,
@@ -84,7 +81,7 @@ describe("persistChannels stores the capacity parts (migrations 064–069)", () 
       type: "anchor",
       pending_payments: [],
     }));
-    await persistChannels();
+    await persistChannels(channels);
     const row = db.prepare("SELECT * FROM lnd_channels WHERE channel_id = '800000x1x0'").get() as any;
     expect(row).toMatchObject({
       local_reserve_sat: 20_000,
@@ -100,7 +97,7 @@ describe("persistChannels stores the capacity parts (migrations 064–069)", () 
 describe("persistChannels stores who opened the channel (migration 070, R23(i))", () => {
   const stored = async (over: Record<string, unknown>) => {
     channels.splice(0, channels.length, lndChannel(over));
-    await persistChannels();
+    await persistChannels(channels);
     return (db.prepare("SELECT is_initiator FROM lnd_channels WHERE channel_id = '800000x1x0'").get() as any).is_initiator;
   };
 

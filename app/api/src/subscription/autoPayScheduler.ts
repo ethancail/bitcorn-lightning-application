@@ -23,13 +23,16 @@ import { getNodeInfo } from "../api/read";
 import { getMemberProfile } from "../profile/profileStore";
 import { fetchLocalSubscriptionStatus } from "./memberStatusClient";
 import {
+  checkWallet,
   executePayFromNode,
   isSendInFlight,
   parseCreditState,
   parseStatusForPayment,
   payTargetRefusal,
+  readWalletForPayment,
+  type PayTargetRefusal,
 } from "./payFromNode";
-import { shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
+import { RECOVERABLE_LAPSED, failureHolds, shouldAutoPay, type AutoPayTier } from "./autoPayTrigger";
 import {
   classifyAutoPayError,
   currentPriceCauseKey,
@@ -47,8 +50,11 @@ import {
   recordAutoPayFailure,
   recordCauseAlert,
   resolveClearedCauseAlerts,
+  resolveSendFailures,
   resolveStaleSucceeded,
+  type AutoPayAlertView,
 } from "./autoPayAlertStore";
+import { releaseOldRefusedMarkers } from "./oldRefusedMarkers";
 import { clearMarkersOnCredit, listActiveMarkers } from "./sendMarker";
 
 // AUTOPAY_SUCCEEDED auto-resolves after this window (Gate-1 rec C: 24h or next
@@ -61,8 +67,80 @@ let running = false; // skip overlapping ticks (the async runOnce may still be i
 // status this process saw, or process start (unverifiedCauseKey).
 let lastVerifiedAtSec = Math.floor(Date.now() / 1000);
 
+/** A restart of the Umbrel takes LND some minutes, and every tick meanwhile finds a
+ *  signature it can't check. Told only after this long. */
+const LND_SILENT_BEFORE_NOTICE_SEC = 10 * 60;
+// Since when LND has checked nothing; null while it does.
+let lndSilentSinceSec: number | null = null;
+
+/** Is this status unverified only because LND is silent, and not for long yet?
+ *  Nothing is paid on it either way. */
+function lndMayBeStarting(verificationReason: string | undefined): boolean {
+  if (verificationReason !== "lnd_unavailable") {
+    lndSilentSinceSec = null;
+    return false;
+  }
+  lndSilentSinceSec ??= nowSec();
+  return nowSec() - lndSilentSinceSec < LND_SILENT_BEFORE_NOTICE_SEC;
+}
+
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * Does the wallet have enough now, after a try that failed for want of it?
+ * After our own check stopped the last try, passing that check is enough. After
+ * LND refused although our check passed, the same bitcoin would be refused
+ * again, so only more confirmed bitcoin than at that try counts. The figures are
+ * that try's, kept in the alert; without them the next try waits its turn.
+ */
+async function walletHasEnoughNow(alert: AutoPayAlertView, priceSats: number): Promise<boolean> {
+  const before = alert.context?.balance_sats;
+  if (typeof before !== "number") return false;
+  const wallet = await readWalletForPayment();
+  if (!wallet.ok || checkWallet(wallet, priceSats).shortfall_sats != null) return false;
+  return alert.context?.refused_by !== "lnd" || wallet.funds.confirmed_sats > before;
+}
+
+/** The treasury's price or address is one this node won't pay. */
+function warnPayTarget(
+  memberPubkey: string,
+  r: {
+    code: PayTargetRefusal["code"];
+    detail: string;
+    price_sats?: number;
+    pinned_address?: string | null;
+    stated_address?: string;
+  },
+): void {
+  // The notice says "Nothing has been sent" unless a renewal just was.
+  const renewalSent =
+    listActiveMarkers(db, memberPubkey).length > 0 ||
+    getActiveAlerts(db, memberPubkey).some((a) => a.type === "AUTOPAY_SUCCEEDED");
+  recordCauseAlert(db, memberPubkey, {
+    type: "AUTOPAY_PAY_TARGET_REFUSED",
+    causeKey: payTargetCauseKey(r.code, r),
+    context: {
+      error_code: r.code,
+      detail: r.detail,
+      reason: r.code,
+      price_sats: r.price_sats ?? null,
+      pinned_address: r.pinned_address ?? null,
+      stated_address: r.stated_address ?? null,
+      renewal_sent: renewalSent,
+    },
+  });
+}
+
+/** The price is above the one the member accepted, or none ever was. */
+function warnPrice(memberPubkey: string, priceSats: number, acknowledged: number | null): void {
+  const reason: PriceAlertReason = acknowledged == null ? "no_acknowledged_price" : "price_above_acknowledged";
+  recordCauseAlert(db, memberPubkey, {
+    type: "AUTOPAY_PRICE_NOT_ACKNOWLEDGED",
+    causeKey: priceCauseKey(reason, priceSats, acknowledged),
+    context: { reason, price_sats: priceSats, acknowledged_price_sats: acknowledged },
+  });
 }
 
 /** One scheduler tick. Exported so the tests can drive a tick directly. */
@@ -86,7 +164,8 @@ export async function runOnce(): Promise<void> {
     // alert. An UNVERIFIED status counts as no status for every actor below
     // (treasury-price-trust spec §4): the trigger does not run, no marker is
     // cleared, no alert is housekept — and, if auto-pay is on, the member is
-    // told why (AUTOPAY_STATUS_UNVERIFIED), once per episode.
+    // told why (AUTOPAY_STATUS_UNVERIFIED), once per episode; when it is LND that
+    // doesn't answer, only after a while. A notice from before stands meanwhile.
     const statusResult = await fetchLocalSubscriptionStatus();
     if (!statusResult.ok) {
       if (statusResult.code === "status_unverified") {
@@ -95,6 +174,8 @@ export async function runOnce(): Promise<void> {
           statusResult.verification_reason,
           lastVerifiedAtSec,
         );
+        const maybeStarting = lndMayBeStarting(statusResult.verification_reason);
+        if (autoPayEnabled && maybeStarting) return;
         if (autoPayEnabled) {
           recordCauseAlert(db, memberPubkey, {
             type: "AUTOPAY_STATUS_UNVERIFIED",
@@ -124,13 +205,14 @@ export async function runOnce(): Promise<void> {
     }
     const status = statusResult.status;
     lastVerifiedAtSec = nowSec();
+    lndSilentSinceSec = null;
     resolveClearedCauseAlerts(db, memberPubkey, "AUTOPAY_STATUS_UNVERIFIED", new Set());
     const tier: AutoPayTier =
       status.applicable === true ? (status.current_tier as AutoPayTier) : null;
 
-    // The pay-target alert resolves when its cause no longer holds on a
-    // verified status: the price is integer and capped, and the address is
-    // the pin (spec §5, §6.3).
+    // The pay-target alert is raised as soon as its cause holds on a verified
+    // status, and resolves when it no longer does: the price is integer and
+    // capped, and the address is the pin (spec §5, §6.3).
     const liveTarget = status.applicable === true ? parseStatusForPayment(status) : null;
     const liveRefusal = liveTarget
       ? payTargetRefusal(
@@ -150,6 +232,7 @@ export async function runOnce(): Promise<void> {
     // trigger decides (spec §3.6, §4.3): clear send markers the status shows
     // credited, then resolve each guard alert whose cause no longer holds.
     clearMarkersOnCredit(db, memberPubkey, parseCreditState(status), nowSec());
+    releaseOldRefusedMarkers(db, memberPubkey, nowSec());
     resolveClearedCauseAlerts(
       db,
       memberPubkey,
@@ -157,28 +240,49 @@ export async function runOnce(): Promise<void> {
       new Set(listActiveMarkers(db, memberPubkey).map((m) => overdueCauseKey(m.id))),
     );
     if (status.applicable === true && typeof status.price_sats === "number") {
-      const liveKey = currentPriceCauseKey(
-        status.price_sats,
-        profile?.last_acknowledged_price ?? null,
-      );
+      const acknowledged = profile?.last_acknowledged_price ?? null;
+      const liveKey = currentPriceCauseKey(status.price_sats, acknowledged);
       resolveClearedCauseAlerts(
         db,
         memberPubkey,
         "AUTOPAY_PRICE_NOT_ACKNOWLEDGED",
         new Set(liveKey ? [liveKey] : []),
       );
+      // Warn at once, not when the wait after a payment ends. A try that fails
+      // on the same cause adds no second row. A new price before the renewal is
+      // due has its own banner, with the button that accepts it (priceChange.ts).
+      if (autoPayEnabled && liveRefusal) {
+        // An unpinned address is the first one seen, not a changed one.
+        if (liveRefusal.code !== "deposit_address_changed" || liveRefusal.pinned_address != null) {
+          warnPayTarget(memberPubkey, liveRefusal);
+        }
+      } else if (autoPayEnabled && liveKey && tier != null && RECOVERABLE_LAPSED.has(tier)) {
+        warnPrice(memberPubkey, status.price_sats, acknowledged);
+      }
     }
 
-    const decision = shouldAutoPay({
+    // Paid up, however it was paid: the failed tries are over.
+    if (tier === "current") resolveSendFailures(db, memberPubkey);
+
+    const activeAlerts = getActiveAlerts(db, memberPubkey);
+    const triggerInput = {
       tier,
       autoPayEnabled,
       sendInFlight: isSendInFlight(),
-      activeAlerts: getActiveAlerts(db, memberPubkey),
+      activeAlerts,
       nowSec: nowSec(),
       settlementCooldownSec: Math.floor(ENV.autoPaySettlementCooldownMs / 1000),
       failureBackoffSec: Math.floor(ENV.autoPayFailureBackoffMs / 1000),
       failurePauseThreshold: ENV.autoPayFailurePauseThreshold,
-    });
+      dailyRetrySec: Math.floor(ENV.autoPayDailyRetryMs / 1000),
+      walletHasEnough: false,
+    };
+    let decision = shouldAutoPay(triggerInput);
+    // Held only for want of bitcoin? Then look at the wallet.
+    if (decision === "defer" && liveTarget && shouldAutoPay({ ...triggerInput, walletHasEnough: true }) === "fire") {
+      const short = activeAlerts.find((a) => failureHolds(a, triggerInput));
+      if (short && (await walletHasEnoughNow(short, liveTarget.price_sats))) decision = "fire";
+    }
 
     if (decision !== "fire") {
       if (ENV.debug && decision === "defer") {
@@ -201,7 +305,9 @@ export async function runOnce(): Promise<void> {
     // Failure: classify to an alert type. The deferral cases
     // (status_unavailable / payment_in_flight / settlement_pending below the
     // hold time) classify to null → no alert, retry next tick.
-    const alertType = classifyAutoPayError(result.code);
+    // A send with an unknown outcome is its own alert whatever its code: the
+    // others say what stopped a payment that did not go.
+    const alertType = result.may_have_been_sent ? "AUTOPAY_PAYMENT_FAILED" : classifyAutoPayError(result.code);
     if (!alertType) {
       if (result.code === "status_incomplete") {
         // Logged whatever the debug setting: a malformed treasury status, not
@@ -231,24 +337,12 @@ export async function runOnce(): Promise<void> {
       return;
     }
     if (alertType === "AUTOPAY_PRICE_NOT_ACKNOWLEDGED" && result.price_sats != null) {
-      const reason: PriceAlertReason =
-        result.code === "price_unacknowledged" ? "no_acknowledged_price" : "price_above_acknowledged";
-      const acknowledged = result.acknowledged_price_sats ?? null;
-      recordCauseAlert(db, memberPubkey, {
-        type: alertType,
-        causeKey: priceCauseKey(reason, result.price_sats, acknowledged),
-        context: {
-          error_code: result.code,
-          detail: result.detail,
-          reason,
-          price_sats: result.price_sats,
-          acknowledged_price_sats: acknowledged,
-        },
-      });
+      warnPrice(memberPubkey, result.price_sats, result.acknowledged_price_sats ?? null);
       return;
     }
     // treasury-price-trust: one alert per cause, never fed to the backoff.
     if (alertType === "AUTOPAY_STATUS_UNVERIFIED" && result.reason) {
+      if (lndMayBeStarting(result.verification_reason)) return;
       recordCauseAlert(db, memberPubkey, {
         type: alertType,
         causeKey: unverifiedCauseKey(result.reason, result.verification_reason, lastVerifiedAtSec),
@@ -267,18 +361,7 @@ export async function runOnce(): Promise<void> {
         result.code === "price_not_integer" ||
         result.code === "deposit_address_changed")
     ) {
-      recordCauseAlert(db, memberPubkey, {
-        type: alertType,
-        causeKey: payTargetCauseKey(result.code, result),
-        context: {
-          error_code: result.code,
-          detail: result.detail,
-          reason: result.code,
-          price_sats: result.price_sats ?? null,
-          pinned_address: result.pinned_address ?? null,
-          stated_address: result.stated_address ?? null,
-        },
-      });
+      warnPayTarget(memberPubkey, { ...result, code: result.code });
       return;
     }
     recordAutoPayFailure(db, memberPubkey, {
@@ -289,6 +372,18 @@ export async function runOnce(): Promise<void> {
         price_sats: result.price_sats ?? null,
         balance_sats: result.balance_sats ?? null,
         estimated_fee_sats: result.estimated_fee_sats ?? null,
+        total_sats: result.total_sats ?? null,
+        reserve_sats: result.reserve_sats ?? null,
+        shortfall_sats: result.shortfall_sats ?? null,
+        // The notice says "Nothing was sent" only on true. Alerts from before
+        // this field have none, so they never say it.
+        nothing_sent: !result.may_have_been_sent,
+        refused_by:
+          result.code !== "insufficient_funds" || result.may_have_been_sent
+            ? null
+            : result.refused_by_lnd
+              ? "lnd"
+              : "check",
       },
     });
   } catch (err: any) {

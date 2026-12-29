@@ -30,6 +30,7 @@ import {
     getSyncPlace,
     getUsdcBalance,
     listActiveBaseWallets,
+    ONE_ROW_PER_PAYMENT,
     upsertMemberBaseWallet,
 } from "../base/store";
 import {
@@ -124,11 +125,13 @@ function getLocalMemberPubkey(): string | null {
  * nothing it could be issued would name a page a wallet will be shown.
  *
  * A present Origin has already passed refuseCrossSiteMutation (index.ts), which
- * parses it and admits only private origins, so the URL parse here cannot throw
- * and the domain is always a private-network page.
+ * parses it and admits only this node's own page, so the URL parse here cannot
+ * throw and the domain is always a private-network page.
  *
  * No EIP-4361 `scheme` field is emitted (ruled out of this slice); `uri`
- * carries the page's real scheme instead of the old hard-coded https://.
+ * carries the page's real scheme, and verifySiwe compares it. That http or https
+ * is the browser's own word for the page it shows. The node has no other: what
+ * reaches it is always plain http, whatever stands in front of the page.
  */
 function siweSite(req: IncomingMessage): { domain: string; uri: string } | null {
     const origin = req.headers.origin;
@@ -295,6 +298,7 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
         message: body.message,
         signature: body.signature as Hex,
         expectedDomain: site.domain,
+        expectedUri: site.uri,
         expectedChainId: readChainId(),
         expectedMemberPubkey: member,
         expectedWalletAddress: stored.walletAddress,
@@ -394,8 +398,13 @@ export function handleWalletStatus(_req: IncomingMessage, res: ServerResponse): 
     const mine = wallets.find((w) => w.memberPubkey === member);
     const response: WalletStatusResponse = {
         ...(mine
-            ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
-            : { wallet_address: null, registered_at: null, is_active: false }),
+            ? {
+                wallet_address: mine.walletAddress,
+                registered_at: mine.registeredAt,
+                registered_seconds_ago: Math.floor((Date.now() - mine.registeredAt) / 1000),
+                is_active: mine.isActive,
+            }
+            : { wallet_address: null, registered_at: null, registered_seconds_ago: null, is_active: false }),
         ...walletStatusExtras(member),
     };
     res.writeHead(200, JSON_CT);
@@ -542,6 +551,7 @@ export interface SettlementEventRow {
     trade_ref: string;
     settled_at: number;
     discovered_at: number;
+    block_made_at: number | null;
 }
 
 /**
@@ -580,6 +590,7 @@ export function toSettlementRow(r: SettlementEventRow, myWalletAddress: string):
         trade_ref: r.trade_ref,
         settled_at: r.settled_at,
         discovered_at: r.discovered_at,
+        block_made_at: r.block_made_at,
         direction: r.sender_address === myWalletAddress ? "sent" : "received",
     };
 }
@@ -607,10 +618,10 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     const rows = db
         .prepare(
             "SELECT block_number, tx_hash, log_index, sender_address, recipient_address, " +
-                "amount_units, fee_units, trade_ref, settled_at, discovered_at " +
-                "FROM base_settlement_event " +
+                "amount_units, fee_units, trade_ref, settled_at, discovered_at, block_made_at " +
+                "FROM base_settlement_event e " +
                 "WHERE (sender_address = ? OR recipient_address = ?) " +
-                "  AND block_number < ? " +
+                "  AND block_number < ? AND " + ONE_ROW_PER_PAYMENT + " " +
                 "ORDER BY block_number DESC, log_index DESC " +
                 "LIMIT ?",
         )

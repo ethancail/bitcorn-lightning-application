@@ -3,7 +3,8 @@ import { api, fmtSats, resolveContactName, swapExecuteBody, type Contact } from 
 import type { SwapRequest, SwapQuoteResponse } from "../api/client";
 import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
-import { statusBadge } from "../components/swapStatus";
+import { askingLoop, isOver, memberSwapBadge, notFinished, swapTime } from "../components/swapStatus";
+import { loopOutReceivedSats } from "../components/quoteSides";
 // The pure challenge helpers, not the generic modal: this page has its own
 // dialog, and the typed-amount logic stays in one place.
 import {
@@ -43,11 +44,12 @@ function typeBadge(swapType: string): { label: string; cls: string } {
   return { label: swapType, cls: "badge-muted" };
 }
 
-function isTerminal(status: string): boolean {
-  return status === "completed" || status === "failed" || status === "expired";
-}
-
-export function statusText(status: string, failureReason: string | null): string {
+export function statusText(status: string, failureReason: string | null, asking = false): string {
+  if (asking) return "Not confirmed: BitCorn is checking with Loop whether this swap started.";
+  if (status === "failed" && failureReason === "outcome_unknown") {
+    return "Not confirmed with Loop. If this swap did start, its record corrects itself.";
+  }
+  if (notFinished(status, failureReason)) return `Not finished: Loop still works on this swap (${failureReason}). If this doesn't change, restart BitCorn.`;
   switch (status) {
     case "initiating": return "Starting…";
     case "initiated": return "Swap initiated, processing...";
@@ -57,12 +59,6 @@ export function statusText(status: string, failureReason: string | null): string
     case "failed": return `Swap failed${failureReason ? `: ${failureReason}` : ""}`;
     default: return status;
   }
-}
-
-function formatDate(epoch: number): string {
-  if (!epoch) return "\u2014";
-  const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 // ─── Channel Picker ─────────────────────────────────────────────────────────
@@ -238,7 +234,7 @@ function LoopOutTab({
         api.adminGetSwap(trackingId).then((d) => {
           setPollFresh((s) => recordSuccess(s, Date.now()));
           setTrackingSwap(d.swap_request);
-          if (isTerminal(d.swap_request.status) && pollRef.current) clearInterval(pollRef.current);
+          if (isOver(d.swap_request) && pollRef.current) clearInterval(pollRef.current);
         }).catch(() => setPollFresh(recordFailure));
       };
       poll();
@@ -406,8 +402,12 @@ function LoopOutTab({
             </div>
             <div className="stat-card" style={{ flex: 1, minWidth: 130 }}>
               <div className="stat-label">You Receive On-Chain</div>
-              <div className="stat-value" style={{ fontSize: "1.125rem", color: "var(--green)" }}>~{fmtSats(q.amount_sat - netFee)}</div>
+              <div className="stat-value" style={{ fontSize: "1.125rem", color: "var(--green)" }}>~{fmtSats(loopOutReceivedSats(q))}</div>
             </div>
+          </div>
+
+          <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+            The wallet gets the amount less the miner fee. The swap fee comes out of the channel on top of the amount.
           </div>
 
           {q.prepay_sat != null && q.prepay_sat > 0 && (
@@ -438,7 +438,7 @@ function LoopOutTab({
   }
 
   if (phase === "tracking" && trackingSwap) {
-    const badge = statusBadge(trackingSwap.status);
+    const badge = memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap));
     return (
       <div className="panel fade-in">
         <div className="panel-header">
@@ -459,14 +459,14 @@ function LoopOutTab({
             )}
           </div>
           <div style={{ padding: "10px 14px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 8, fontSize: "0.875rem",
-            color: trackingSwap.status === "failed" ? "var(--red)" : "var(--text-2)" }}>
-            {statusText(trackingSwap.status, trackingSwap.failure_reason)}
-            {!isTerminal(trackingSwap.status) && (
+            color: trackingSwap.status === "failed" && isOver(trackingSwap) ? "var(--red)" : "var(--text-2)" }}>
+            {statusText(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap))}
+            {!isOver(trackingSwap) && (
               <span className="loading-shimmer" style={{ display: "inline-block", width: 12, height: 12, borderRadius: "50%", marginLeft: 8, verticalAlign: "middle" }} />
             )}
           </div>
           {/* U24 H5: status polls failing — say so instead of spinning silently. */}
-          {!isTerminal(trackingSwap.status) && freshnessStatus(pollFresh, true) === "stale" && (
+          {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
             <div className="alert warning" style={{ marginBottom: 0 }}>
               <span className="alert-icon">⚠</span>
               <div className="alert-body">
@@ -478,7 +478,7 @@ function LoopOutTab({
               </div>
             </div>
           )}
-          {isTerminal(trackingSwap.status) && (
+          {(isOver(trackingSwap) || trackingSwap.status === "failed") && (
             <button className="btn btn-outline" onClick={handleReset} style={{ alignSelf: "flex-start" }}>New Loop Out</button>
           )}
         </div>
@@ -544,11 +544,11 @@ function SwapHistory() {
               </thead>
               <tbody>
                 {swaps.map((s) => {
-                  const sb = statusBadge(s.status);
+                  const sb = memberSwapBadge(s.status, s.failure_reason, askingLoop(s));
                   const tb = typeBadge(s.swap_type);
                   return (
                     <tr key={s.id}>
-                      <td>{formatDate(s.created_at)}</td>
+                      <td>{swapTime(s.created_at)}</td>
                       <td><span className={`badge ${tb.cls}`}>{tb.label}</span></td>
                       <td className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
                       <td><span className={`badge ${sb.cls}`}>{sb.label}</span></td>
@@ -578,7 +578,7 @@ export default function SwapOperations() {
   const loadChannels = useCallback(() => {
     Promise.all([
       api.getChannels(),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
     ]).then(([chs, contacts]) => {
       setChannels(
         chs.filter((c) => c.active === 1).map((c) => ({

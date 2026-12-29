@@ -1,4 +1,4 @@
-// guards: protocol, logic
+// guards: protocol, money, logic
 // catches: abandoned quotes and top-ups filling the 10 places, so a real withdrawal drops out of the list;
 // a running swap hidden behind newer finished swaps, or a quote reported as running
 //
@@ -23,7 +23,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { CONFIRMATION_HEADER, deriveConfirmation, findConfirmedRoute } from "../utils/action-confirmation";
 import { loopAlertFor } from "../memberAdvisor/loopAlert";
 // Which site's sentence a body carries, not its wording (checked at capture).
-import { LOOP_FAILED_SENTENCE } from "./loopCallError";
+import { LOOP_FAILED_SENTENCE, LOOP_UNCONFIRMED_SENTENCE } from "./loopCallError";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-member-loop-out-errors-test-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -78,6 +78,7 @@ vi.mock("./swapPolicy", async (importOriginal) => {
 vi.mock("../lightning/lnd", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/lnd")>()),
   probeLoopOutPaymentRoute: async () => ({ routable: true, feeSat: 1 }),
+  ownsLndChainAddress: async (a: string) => a === DEST, // the node's own wallet
 }));
 
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
@@ -103,6 +104,7 @@ beforeEach(() => {
   errorLog.mockClear();
   s.node = { pubkey: MEMBER, node_role: "member", membership_status: "active" };
   s.policy = { ok: true };
+  db.prepare("DELETE FROM swap_requests").run(); // one left running would refuse the next
   for (const fn of Object.values(s.loop)) fn.mockReset();
   s.loop.isLoopAvailable.mockResolvedValue({ available: true, version: "x" });
   s.loop.getLoopOutTerms.mockResolvedValue({ min_swap_amount: 250_000, max_swap_amount: 5_000_000 });
@@ -111,6 +113,8 @@ beforeEach(() => {
 });
 
 const loopError = () => new Error(`Loop RPC LoopOut failed: ${SENTINEL} (code 14)`);
+/** loopd itself refused (gRPC status 2): the only failure whose text is stored. */
+const refusal = () => Object.assign(new Error(`Loop RPC LoopOut failed: ${SENTINEL} (code 2)`), { code: 2 });
 
 /** Every console.error line, joined: where R5 sends the daemon text. */
 const logged = () => errorLog.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
@@ -256,9 +260,20 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     expect(s.loop.executeLoopOutSwap).not.toHaveBeenCalled();
   });
 
-  it("the LoopOut call throws: 502 loop_failed with the execute sentence; the raw text stays in the database", async () => {
+  it("no answer from Loop: 502 loop_failed saying it is being checked, and never a stored failure", async () => {
     const q = await quoted();
     s.loop.executeLoopOutSwap.mockRejectedValue(loopError());
+    const r = await execute(q);
+    expect(r.raw).not.toContain(SENTINEL);
+    expect(r).toMatchObject({ status: 502, body: { error: "loop_failed", detail: LOOP_UNCONFIRMED_SENTENCE.loop_out } });
+    expect(logged()).toContain(SENTINEL);
+    const row = db.prepare("SELECT failure_reason FROM swap_requests WHERE id = ?").get(q.id);
+    expect(row).toEqual({ failure_reason: "outcome_unknown" });
+  });
+
+  it("Loop refuses: 502 loop_failed with the execute sentence; the raw text stays in the database", async () => {
+    const q = await quoted();
+    s.loop.executeLoopOutSwap.mockRejectedValue(refusal());
     const r = await execute(q);
     expect(r.raw).not.toContain(SENTINEL);
     expect(r.status).toBe(502);
@@ -268,7 +283,22 @@ describe("member Loop Out execute: a Loop failure is a code and a sentence, the 
     });
     expect(logged()).toContain(SENTINEL);
     const row = db.prepare("SELECT status, failure_reason FROM swap_requests WHERE id = ?").get(q.id) as any;
-    expect(row).toEqual({ status: "failed", failure_reason: loopError().message });
+    expect(row).toEqual({ status: "failed", failure_reason: refusal().message });
+  });
+});
+
+describe("a second withdrawal while one is running", () => {
+  // Catches: the balance check answering first, with words about room that hide why.
+  it("quote and execute say so before any other check, and Loop is not asked", async () => {
+    const [first, second] = [await quoted(), await quoted()];
+    expect((await execute(first)).status).toBe(200);
+    s.policy = { ok: false, reason: "Insufficient Treasury channel balance", code: "insufficient_treasury_channel" };
+    s.loop.getLoopOutQuote.mockClear();
+    s.loop.executeLoopOutSwap.mockClear();
+    const again = await request("POST", "/api/swaps/loop-out/quote", { amount_sat: 250_000, destination_address: DEST });
+    for (const r of [again, await execute(second)]) expect(r).toMatchObject({ status: 409, body: { error: "swap_running" } });
+    expect(s.loop.getLoopOutQuote).not.toHaveBeenCalled();
+    expect(s.loop.executeLoopOutSwap).not.toHaveBeenCalled();
   });
 });
 
@@ -276,7 +306,7 @@ describe("swap history and detail (R8, R20–R22): known failure values pass, an
   /** A loop-out row the real LoopOut catch failed with daemon text. */
   async function failedByDaemon(): Promise<string> {
     const q = await quoted();
-    s.loop.executeLoopOutSwap.mockRejectedValueOnce(loopError());
+    s.loop.executeLoopOutSwap.mockRejectedValueOnce(refusal());
     await execute(q);
     const row = db.prepare("SELECT status FROM swap_requests WHERE id = ?").get(q.id) as any;
     expect(row.status).toBe("failed");
@@ -384,10 +414,9 @@ describe("swap history and detail (R8, R20–R22): known failure values pass, an
 
 describe("the swap history's type, started and running filters (Cash Out and Top Up)", () => {
   it("run before the limit: a withdrawal older than 10 unconfirmed quotes and a top-up is still listed", async () => {
-    db.prepare("DELETE FROM swap_requests").run();
     const withdrawal = await quoted();
     expect((await execute(withdrawal)).status).toBe(200);
-    db.prepare("UPDATE swap_requests SET created_at = 1 WHERE id = ?").run(withdrawal.id);
+    db.prepare("UPDATE swap_requests SET created_at = 1, status = 'completed' WHERE id = ?").run(withdrawal.id);
     for (let i = 0; i < 10; i++) await quoted();
     db.prepare("UPDATE swap_requests SET status = 'expired' WHERE id IN (SELECT id FROM swap_requests WHERE status = 'quote_created' LIMIT 5)").run();
     const topUp = await quoted();
@@ -399,19 +428,18 @@ describe("the swap history's type, started and running filters (Cash Out and Top
   });
 
   it("running: the one withdrawal under way, though a finished one, a quote and a running top-up are newer", async () => {
-    db.prepare("DELETE FROM swap_requests").run();
     const set = db.prepare("UPDATE swap_requests SET swap_type = ?, status = ?, created_at = ? WHERE id = ?");
     const row = async (type: string, status: string, at: number) => {
       const q = await quoted();
       set.run(type, status, at, q.id);
       return q.id;
     };
-    const running = await row("loop_out", "executing", 1);
-    await row("loop_out", "completed", 2);
-    await row("loop_out", "failed", 3);
-    await row("loop_out", "expired", 4);
-    await row("loop_in", "executing", 5);
     await row("loop_out", "quote_created", 6);
+    await row("loop_in", "executing", 5);
+    await row("loop_out", "expired", 4);
+    await row("loop_out", "failed", 3);
+    await row("loop_out", "completed", 2);
+    const running = await row("loop_out", "executing", 1);
 
     const ids = async (q: string) => (await request("GET", `/api/swaps/history?limit=1${q}`)).body.swaps.map((x: any) => x.id);
     expect(await ids("&type=loop_out&running=true")).toEqual([running]);

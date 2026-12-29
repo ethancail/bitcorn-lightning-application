@@ -41,6 +41,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.coinbase, placeMarketBuy: stubs.coinbase, pollOrder: stubs.coinbase,
   placeWithdraw: stubs.coinbase, pollWithdraw: stubs.coinbase,
 }));
@@ -162,14 +163,13 @@ describe("the snapshot (S3, Q1)", () => {
     expect(snapshot()[0].read_at).toBe(T0 + 3 * 900);
   });
 
-  it("S4 Coinbase active, or Kraken paused: no Kraken call, no snapshot (Coinbase unchanged)", async () => {
-    // A Coinbase key on file, so a snapshot step that wrongly ran on Coinbase
-    // could open a session and read (not a vacuous pass).
+  it("S4 Coinbase active, or Kraken paused: no Kraken call, no snapshot", async () => {
+    // Coinbase's balance is read for its low-funds warning, and never stored.
     db.prepare(`INSERT OR REPLACE INTO coinbase_credentials (id, key_name, encrypted_private_key, nonce, connected_at) VALUES (1, 'k', x'00', x'00', 1)`).run();
     db.prepare(`UPDATE autobuy_config SET provider = 'coinbase' WHERE id = 1`).run();
     await tickAt(T0);
     expect(calls).toEqual([]);
-    expect(stubs.coinbase).not.toHaveBeenCalled();
+    expect(stubs.coinbase).toHaveBeenCalledTimes(1);
     expect(snapshot()).toEqual([]);
 
     db.prepare(`UPDATE autobuy_config SET provider = 'kraken', enabled = 0, paused_reason = 'user_paused' WHERE id = 1`).run();

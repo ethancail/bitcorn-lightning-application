@@ -8,8 +8,8 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
-import ChartTooltip from "./ChartTooltip";
+import { parseISO } from "date-fns";
+import ChartTooltip, { chartDay } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
 import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
@@ -150,7 +150,7 @@ export function MATooltip({
 
   return (
     <ChartTooltip
-      date={format(parseISO(point.date), "MMMM d, yyyy")}
+      date={chartDay(point.date)}
       rows={payload
         .filter((entry) => entry.value != null)
         .map((entry) => ({ name: LABELS[entry.dataKey] ?? entry.dataKey, value: formatUsd(entry.value!), dot: entry.color }))}
@@ -255,6 +255,8 @@ export default function MovingAveragesChart({ period, currentPrice, historicPric
           tickFormatter={(ts: number) => {
             const d = new Date(ts);
             if (period === "1M") {
+              // The newest point's own date is tomorrow's in a US evening (chartDay).
+              if (ts === chartData[chartData.length - 1].ts) return "Today";
               return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
             }
             if (period === "1Y") {

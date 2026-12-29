@@ -57,7 +57,7 @@ import {
 import { Amount, usableUsd } from "./amount/Amount";
 import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
-import { payErrorMessage } from "./subscriptionPayMessages";
+import { payErrorMessage, payMayBeOut } from "./subscriptionPayMessages";
 import { depositAddressDisplay, trustCopy, trustStateOfRefusal, type TrustState } from "./paymentTrust";
 
 // This modal's wording for a missing confirmation (G3 ruling R8).
@@ -239,7 +239,14 @@ export default function PayFromNodeModal({
           dispatch({ t: "error", message: payErrorMessage("pay_target_changed"), code: "pay_target_changed" });
         }
       } else {
-        dispatch({ t: "error", message: payErrorMessage(e?.code, e?.detail, e?.body), code: e?.code });
+        const mayBeOut = payMayBeOut(e);
+        dispatch({
+          t: "error",
+          message: payErrorMessage(e?.code, e?.detail, mayBeOut ? { ...b, may_have_been_sent: true } : e?.body),
+          code: mayBeOut ? "may_have_been_sent" : e?.code,
+          // LND's own words, one tap away. The S1–S6 states say it all themselves.
+          detail: trustStateOfRefusal(e?.code, e?.body) ? undefined : e?.detail ?? e?.message,
+        });
       }
     }
   }
@@ -462,7 +469,7 @@ export default function PayFromNodeModal({
              at G3, 2026-11-06 (ruling R7). ── */}
         {state.step === "price_ack" && (
           <>
-            <div className="dialog-title">The subscription price went up</div>
+            <div className="dialog-title">The membership price went up</div>
             <div className="dialog-body">
               The price is now {amount(state.newPrice)}
               {state.previousPrice != null ? <>, up from {satsOnly(state.previousPrice)}</> : null}.
@@ -501,15 +508,24 @@ export default function PayFromNodeModal({
         {/* ── Error ── */}
         {state.step === "error" && (
           <>
-            <div className="dialog-title">Payment failed</div>
+            <div className="dialog-title">{state.code === "may_have_been_sent" ? "Payment not confirmed" : "Payment failed"}</div>
             <div className="sub-alert sub-alert-dim-red" style={{ marginBottom: 16 }}>
               <span className="sub-alert-icon" aria-hidden>✕</span>
-              <div className="sub-alert-body">{state.message}</div>
+              <div className="sub-alert-body">
+                {state.message}
+                {state.detail && (
+                  <details style={{ fontSize: "0.75rem", marginTop: 6 }}>
+                    <summary style={{ cursor: "pointer", userSelect: "none" }}>Details</summary>
+                    <div style={{ marginTop: 6, fontFamily: "var(--mono)", overflowWrap: "anywhere" }}>{state.detail}</div>
+                  </details>
+                )}
+              </div>
             </div>
             <div className="dialog-actions">
               <button className="btn btn-outline" onClick={onClose}>Close</button>
-              {/* A mismatch is a bug: repeating it fails the same way (R8). */}
-              {state.code !== "confirmation_mismatch" && (
+              {/* A mismatch is a bug: repeating it fails the same way (R8). And a
+                  payment that may be out isn't one to try again. */}
+              {state.code !== "confirmation_mismatch" && state.code !== "may_have_been_sent" && (
                 <button className="btn btn-primary" onClick={() => dispatch({ t: "back" })}>
                   Try again
                 </button>

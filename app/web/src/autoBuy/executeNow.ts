@@ -10,12 +10,27 @@ import { runReasonText } from "./modelView";
 export interface ExecuteNowOutcome {
   kind: "success" | "skipped" | "error";
   message: string;
+  /** No new run in the history. */
+  nothingNew?: boolean;
 }
 
 /** The amount a partial buy ordered, from its reason code, or null for a full buy. */
 function partialOrderedUsd(run: AutoBuyRun): number | null {
   const m = /^partial_funds:ordered=(\d+(?:\.\d+)?)$/.exec(run.error_code ?? "");
   return m ? Number(m[1]) : null;
+}
+
+/**
+ * What a press did whose answer never arrived, from the status read since. `shown` is
+ * the scheduled buy it was for: still there, and nothing new in the history, means the
+ * node never got the press.
+ */
+export function lostAnswerOutcome(before: AutoBuyStatus | null, after: AutoBuyStatus | null, shown: number | null): ExecuteNowOutcome {
+  const outcome = executeNowOutcome(before, after);
+  const neverArrived = outcome.nothingNew && after?.config?.next_run_at === shown && !after?.config?.paused_reason;
+  return neverArrived
+    ? { kind: "skipped", message: "Nothing was bought: your press didn't reach your node. You can press Execute Now again." }
+    : outcome;
 }
 
 /**
@@ -34,8 +49,8 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
 
   if (!run) {
     return after.config?.paused_reason
-      ? { kind: "skipped", message: "Nothing was bought: Auto-Buy is now paused. See the notice above." }
-      : { kind: "skipped", message: "Nothing was bought yet. Auto-Buy tries again within 15 minutes." };
+      ? { kind: "skipped", message: "Nothing was bought: Auto-Buy is now paused. See the notice above.", nothingNew: true }
+      : { kind: "skipped", message: "Nothing was bought yet. Auto-Buy tries again within 15 minutes.", nothingNew: true };
   }
   switch (run.status) {
     case "skipped_not_entitled":
@@ -53,7 +68,7 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
       return { kind: "skipped", message: `Nothing was bought: the buy is below ${exchange}'s minimum.` };
     case "buy_outcome_unknown":
       return { kind: "skipped", message: `${exchange} didn't confirm whether this buy went through. Nothing will be bought twice: Auto-Buy checks on its next run.` };
-    // Not "nothing was bought": Coinbase can have taken an order whose answer was lost.
+    // Not "nothing was bought": an older version stored a buy whose answer was lost this way.
     case "failed_buy":
       return { kind: "error", message: "The buy failed. The history shows the reason." };
   }

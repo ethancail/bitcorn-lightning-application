@@ -39,9 +39,14 @@ vi.mock("./treasuryLoopOutGuards", () => ({
   checkTreasuryLoopOutGuards: vi.fn(async () => ({ ok: true, channelIds: ["1x1x1"] })),
 }));
 vi.mock("./loopProvider", () => ({ isLoopAvailable: vi.fn() }));
+vi.mock("./running", () => ({ assertNoneRunning: vi.fn() }));
 vi.mock("../api/read", () => ({ getNodeInfo: stubs.getNodeInfo }));
 vi.mock("../utils/membership", () => ({ assertActiveMember: vi.fn() }));
 vi.mock("../utils/role", () => ({ assertTreasury: vi.fn() }));
+vi.mock("../lightning/lnd", () => ({ ownsLndChainAddress: async () => true }));
+// No stored connection, so no old figures to read again (withdrawPreQuote.test.ts has those).
+vi.mock("../lightning/hubChannel", () => ({ getHubChannelForDisplay: () => null }));
+vi.mock("../lightning/persist-channels", () => ({ persistChannels: vi.fn() }));
 vi.mock("../utils/btc-address", () => ({ validateOnchainAddress: () => ({ ok: true }) }));
 
 import {

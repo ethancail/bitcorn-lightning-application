@@ -4,8 +4,7 @@
 //
 // ─── READ ONLY ──────────────────────────────────────────────────────────────
 // Raw loopd quotes (getLoopOutQuote / getLoopInQuote), which write NO
-// swap_requests row — createLoopOutQuote would INSERT a quote_created row that
-// dailyUsed then counts. No route probe. Quotes are cached ~60 s per amount so
+// swap_requests row, as createLoopOutQuote would. No route probe. Quotes are cached ~60 s per amount so
 // a page load does not cost 1–3 RPCs every time (R40). A card only PRE-FILLS
 // the existing quote-then-confirm flow; nothing here starts a swap.
 //

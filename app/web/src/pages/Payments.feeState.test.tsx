@@ -42,6 +42,7 @@ beforeEach(() => {
     send(2, "pending", 0, "pending"),
     send(3, "failed", 0, "failed"),
     send(4, "succeeded", 7, "paid"),
+    send(5, "succeeded", 0, "under_one"),
   ]);
   stub.getContacts.mockResolvedValue([]);
   stub.getExchangeRate.mockResolvedValue({ usd: 60_000 });
@@ -77,10 +78,16 @@ async function feeCells(): Promise<Record<string, string>> {
 describe("D1.7 — zero, pending and failed render differently", () => {
   it("three different strings, and none of the three is a bare '—'", async () => {
     const c = await feeCells();
-    expect(Object.keys(c).sort()).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(Object.keys(c).sort()).toEqual(["m1", "m2", "m3", "m4", "m5"]);
     const three = [c.m1, c.m2, c.m3];
     expect(new Set(three).size).toBe(3);
     for (const s of three) expect(s).not.toBe("—");
+  });
+
+  it("a fee under 1 sat doesn't read as no fee", async () => {
+    const c = await feeCells();
+    expect(c.m5).not.toBe("—");
+    expect(c.m5).not.toBe(c.m1);
   });
 
   it("a paid fee still shows its amount", async () => {

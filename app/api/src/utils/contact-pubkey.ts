@@ -37,6 +37,19 @@ export type ContactRow = {
   updated_at: number;
 };
 
+/** Which case twin counts: the first in this order. */
+const TWIN_ORDER = "CASE WHEN source = 'manual' THEN 0 ELSE 1 END, id ASC";
+
+/** Every contact by lowercase pubkey, one per pubkey: findContactByPubkey for a whole list, in one read. */
+export function contactsByPubkey(): Map<string, ContactRow> {
+  const byPubkey = new Map<string, ContactRow>();
+  for (const row of db.prepare(`SELECT * FROM contacts ORDER BY ${TWIN_ORDER}`).all() as ContactRow[]) {
+    const pubkey = row.pubkey.toLowerCase();
+    if (!byPubkey.has(pubkey)) byPubkey.set(pubkey, row);
+  }
+  return byPubkey;
+}
+
 /**
  * The single contacts row for a pubkey, matched case-insensitively. Among case
  * twins: the `manual` row first, then the lowest id (ruling 1). Every reader
@@ -47,7 +60,7 @@ export function findContactByPubkey(pubkey: string): ContactRow | undefined {
   return db
     .prepare(
       `SELECT * FROM contacts WHERE lower(pubkey) = ?
-       ORDER BY CASE WHEN source = 'manual' THEN 0 ELSE 1 END, id ASC
+       ORDER BY ${TWIN_ORDER}
        LIMIT 1`,
     )
     .get(pubkey.toLowerCase()) as ContactRow | undefined;

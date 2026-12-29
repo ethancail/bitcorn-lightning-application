@@ -4,8 +4,10 @@
 // Loop macaroon both sit under <loopdir>/<network>/. No litd in the path.
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { FAILED_BUT_PENDING } from "./loopPending";
 import { ENV } from "../config/env";
 
 // ─── Proto loading ───────────────────────────────────────────────────────────
@@ -28,11 +30,26 @@ const proto = grpc.loadPackageDefinition(packageDef) as any;
 
 // ─── Client singleton ────────────────────────────────────────────────────────
 
+/**
+ * The longest wait between two tries to reach loopd again. grpc-js's own wait
+ * grows by 1.6 each time, up to two minutes, so Loop stayed unavailable for half
+ * as long again as loopd had been away; and it looks the name up again only
+ * every 30 s, which matters when Docker gives the container a new address.
+ */
+const LOOP_RECONNECT_MAX_MS = 2_000;
+
 let swapClient: any = null;
+/** sha256 of the certificate and macaroon bytes `swapClient` was made from. */
+let swapClientFilesHash: string | null = null;
 
+/**
+ * The client for the next call. It is made anew when the certificate or the
+ * macaroon has changed on disk (loopd writes both itself, on its own schedule),
+ * and only then: the rule of lnd.ts's getLndClient(), content and never a failed
+ * call. A replaced client is not closed, because a call under way still uses it;
+ * grpc-js drops its connection once it has been idle.
+ */
 function getSwapClient(): any {
-  if (swapClient) return swapClient;
-
   const certPath = ENV.loopTlsCertPath;
   const macPath = ENV.loopMacaroonPath;
 
@@ -45,6 +62,8 @@ function getSwapClient(): any {
 
   const cert = fs.readFileSync(certPath);
   const macaroon = fs.readFileSync(macPath).toString("hex");
+  const filesHash = crypto.createHash("sha256").update(cert).update("\0").update(macaroon).digest("hex");
+  if (swapClient && swapClientFilesHash === filesHash) return swapClient;
 
   const sslCreds = grpc.credentials.createSsl(cert);
   const macCreds = grpc.credentials.createFromMetadataGenerator(
@@ -62,9 +81,14 @@ function getSwapClient(): any {
   const host = `${ENV.loopGrpcHost}:${ENV.loopGrpcPort}`;
   // loopd's auto-generated TLS cert uses "localhost" as SAN.
   // Override the target name so gRPC accepts the cert when connecting via Docker DNS.
+  const replaced = swapClient !== null;
   swapClient = new proto.looprpc.SwapClient(host, combinedCreds, {
     "grpc.ssl_target_name_override": "localhost",
+    "grpc.max_reconnect_backoff_ms": LOOP_RECONNECT_MAX_MS,
+    "grpc.dns_min_time_between_resolutions_ms": LOOP_RECONNECT_MAX_MS,
   });
+  swapClientFilesHash = filesHash;
+  if (replaced) console.warn("[loop] loopd's certificate or macaroon changed on disk; connecting with the new one");
   return swapClient;
 }
 
@@ -301,6 +325,7 @@ export type LoopOutQuote = {
   swap_fee_sat: number;
   prepay_amt_sat: number;
   miner_fee: number;
+  /** Swap fee and miner fee. Not the prepay: it is part of the amount swapped. */
   total_cost_sats: number;
   conf_target: number;
   /** The node the swap payment goes to, hex pubkey. loopd documents it for
@@ -323,14 +348,13 @@ export async function getLoopOutQuote(
   }>("LoopOutQuote", { amt: amountSats, conf_target: target });
 
   const swapFee = Number(res.swap_fee_sat);
-  const prepay = Number(res.prepay_amt_sat);
   const minerFee = Number(res.htlc_sweep_fee_sat);
 
   return {
     swap_fee_sat: swapFee,
-    prepay_amt_sat: prepay,
+    prepay_amt_sat: Number(res.prepay_amt_sat),
     miner_fee: minerFee,
-    total_cost_sats: swapFee + prepay + minerFee,
+    total_cost_sats: swapFee + minerFee,
     conf_target: target,
     swap_payment_dest: Buffer.from(res.swap_payment_dest ?? []).toString("hex"),
   };
@@ -361,6 +385,8 @@ export async function executeLoopOutSwap(params: {
   max_miner_fee: number;
   max_prepay_amt: number;
   sweep_conf_target: number;
+  /** Kept by loopd and listed with the swap; not sent to Loop's server. */
+  label?: string;
 }): Promise<LoopOutSwapResult> {
   // Convert short channel IDs (e.g. "939318x1492x1") to uint64 strings for loopd proto
   const chanSet = params.outgoing_chan_set.map(shortChannelIdToUint64);
@@ -376,6 +402,7 @@ export async function executeLoopOutSwap(params: {
     // max_swap_fee (which used to be reused for both).
     max_prepay_routing_fee: routingFeeCeilingSat(params.max_prepay_amt),
     max_swap_routing_fee: routingFeeCeilingSat(params.amt),
+    label: params.label,
   };
   // Ruling r (D25): the ceilings sent, from the request itself, amounts only.
   console.log("[loop] LoopOut initiation, ceilings sent (sats):", {
@@ -433,11 +460,11 @@ export type SwapInfo = {
   failure_reason: string | null;
   /** The channels a Loop Out may pay from. Empty: any channel. */
   outgoing_channels: string[];
+  /** What the swap was started with; "" when it had none. */
+  label: string;
+  /** Where a Loop In's bitcoin was sent; "" when loopd names none. */
+  htlc_address: string;
 };
-
-/** loopd reports these as FAILED but still holds the swap as pending: it
- *  resumes it (loopdb/swapstate.go, SwapState.IsPending, at v0.33). */
-const FAILED_BUT_PENDING = ["FAILURE_REASON_TEMPORARY", "FAILURE_REASON_INCORRECT_AMOUNT"];
 
 /** Whether loopd may still move sats for this swap. */
 export function loopSwapMayBeRunning(swap: Pick<SwapInfo, "state" | "failure_reason">): boolean {
@@ -472,6 +499,8 @@ export async function listLoopSwaps(): Promise<SwapInfo[]> {
         ? s.failure_reason
         : null,
     outgoing_channels: (s.outgoing_chan_set || []).map((id: unknown) => uint64ToShortChannelId(String(id))),
+    label: typeof s.label === "string" ? s.label : "",
+    htlc_address: s.htlc_address_p2tr || s.htlc_address_p2wsh || s.htlc_address || "",
   }));
 }
 

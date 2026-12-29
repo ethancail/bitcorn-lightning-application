@@ -90,7 +90,7 @@ Each limit outlasts the one inside it: Worker → Coinbase 10 s; node → treasu
 | GET | `/base/contract-info` | Stablecoin rail — public: SettlementRouter address + live state |
 | POST | `/base/contract-state` | Stablecoin rail — **full-scope**: allowlisted ABI read wrapper |
 | GET | `/base/balance` | Stablecoin rail — **full-scope**: convenience ERC-20 `balanceOf` |
-| POST | `/base/events` | Stablecoin rail — **full-scope**: allowlisted `eth_getLogs` wrapper |
+| POST | `/base/events` | Stablecoin rail — **full-scope**: allowlisted `eth_getLogs` wrapper. Each log has `block_timestamp`, when its block was made in Unix seconds, from the same answer (its `blockTimestamp`), so it costs no request; `null` when the provider leaves that out |
 
 ### Secrets (stored in Cloudflare, never in git)
 

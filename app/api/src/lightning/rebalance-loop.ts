@@ -2,10 +2,9 @@
  * Loop Out rebalance: treasury performs a submarine swap via loopd to move
  * sats off-chain → on-chain, restoring receive capacity on a channel while
  * preserving total balance (minus swap + miner fees).
- *
- * Targets "critical" channels (>85% local on treasury side).
  */
 
+import crypto from "crypto";
 import { createLndChainAddress } from "./lnd";
 import {
   isLoopAvailable,
@@ -13,11 +12,8 @@ import {
   getLoopOutQuote,
   type LoopOutQuote,
   executeLoopOutSwap,
-  listLoopSwaps,
 } from "./loop";
-import { getLiquidityHealth } from "../api/treasury-liquidity-health";
 import {
-  assertDailyLossCapNotExceeded,
   chargeDailyLoss,
   DailyLossCapError,
   refundIfNotStarted,
@@ -25,13 +21,13 @@ import {
 import {
   createRebalanceExecution,
   updateRebalanceExecution,
-  getRebalanceExecutions,
 } from "../api/treasury-rebalance-executions";
 import { linkCostToSwap } from "../api/treasury-rebalance-costs";
 import { ENV } from "../config/env";
 import { checkLoopOutRoutes, minerFeeExceedsMargin } from "./loopOutPrechecks";
 import { checkTreasuryLoopOutGuards, oneTreasuryLoopOutAtATime } from "../swaps/treasuryLoopOutGuards";
 import { SwapRefusalError, type SwapRefusalCode } from "../swaps/swapRefusal";
+import { swapLabel } from "../swaps/unconfirmed";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -60,10 +56,9 @@ export class LoopOutError extends Error {
   }
 }
 
-/** What a Loop Out costs: the swap fee and the miner fee. Not the quote's
- *  total_cost_sats, which adds the prepay: that is an advance on the amount
- *  swapped, not a fee (docs/LOOP_SETUP.md, "Prepay model"). */
-export function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
+/** What a Loop Out costs: the swap fee and the miner fee. Not the prepay: that
+ *  is an advance on the amount swapped (docs/LOOP_SETUP.md, "Prepay model"). */
+function loopOutFeeSats(quote: Pick<LoopOutQuote, "swap_fee_sat" | "miner_fee">): number {
   return quote.swap_fee_sat + quote.miner_fee;
 }
 
@@ -121,7 +116,7 @@ export async function checkLoopOutPreconditions(params: {
     );
   }
 
-  // 3. The treasury's limits. The loss cap keeps its own error: it halts auto.
+  // 3. The treasury's limits. The loss cap keeps its own error: the route answers 429.
   const verdict = await checkTreasuryLoopOutGuards({
     swap_type: "loop_out",
     amount_sat: amount_sats,
@@ -219,9 +214,11 @@ async function startLoopOut(params: {
   const { address } = await createLndChainAddress();
 
   // 7. Charge the fees, then create the execution record. The charge is the
-  // quoted cost; monitorLoopSwaps puts the actual one on the execution row.
+  // quoted cost, which the swap poller settles (openLoopOutCosts). The row stays
+  // "submitted": nothing follows it further.
   const feeSats = loopOutFeeSats(quote);
-  const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id);
+  const label = swapLabel(crypto.randomUUID()); // no request here: the charge alone carries it
+  const costId = chargeDailyLoss("loop_out", amount_sats, feeSats, channel_id, { label, prepaySat: quote.prepay_amt_sat });
   const execId = createRebalanceExecution({
     type: "loop_out",
     tokens: amount_sats,
@@ -240,9 +237,10 @@ async function startLoopOut(params: {
       max_miner_fee: quote.miner_fee,
       max_prepay_amt: quote.prepay_amt_sat,
       sweep_conf_target: confTarget,
+      label,
     });
 
-    linkCostToSwap(costId, swapResult.swap_hash, quote.prepay_amt_sat);
+    linkCostToSwap(costId, swapResult.swap_hash);
     updateRebalanceExecution(
       execId,
       "submitted",
@@ -278,135 +276,5 @@ async function startLoopOut(params: {
       on_chain_address: address,
       error: msg,
     };
-  }
-}
-
-// ─── Auto-select and execute ─────────────────────────────────────────────────
-
-export type AutoLoopOutResult = {
-  ok: boolean;
-  results: LoopOutResult[];
-  skipped: Array<{ channel_id: string; reason: string }>;
-};
-
-/**
- * Auto-rebalance critical channels via Loop Out.
- * Targets channels with >85% local ratio (critical classification).
- */
-export async function autoLoopOutRebalance(): Promise<AutoLoopOutResult> {
-  const health = getLiquidityHealth();
-
-  const criticalChannels = health
-    .filter((h) => h.is_active && h.health_classification === "critical")
-    .sort((a, b) => b.imbalance_ratio - a.imbalance_ratio); // worst first
-
-  if (criticalChannels.length === 0) {
-    return { ok: true, results: [], skipped: [] };
-  }
-
-  // Pre-check daily loss cap
-  assertDailyLossCapNotExceeded(0);
-
-  // Get Loop terms once for bounds checking
-  const terms = await getLoopOutTerms();
-
-  const results: LoopOutResult[] = [];
-  const skipped: Array<{ channel_id: string; reason: string }> = [];
-
-  for (const ch of criticalChannels) {
-    // Calculate target: push toward 50% local ratio
-    const targetLocal = Math.floor(ch.capacity_sats * 0.5);
-    const excess = ch.local_sats - targetLocal;
-
-    // Clamp to Loop terms and minimum
-    const amount = Math.min(
-      terms.max_swap_amount,
-      Math.max(ENV.loopMinRebalanceSats, excess)
-    );
-
-    if (amount < terms.min_swap_amount) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: `Amount ${amount} below Loop minimum ${terms.min_swap_amount}`,
-      });
-      continue;
-    }
-
-    if (amount < ENV.loopMinRebalanceSats) {
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: `Amount ${amount} below configured minimum ${ENV.loopMinRebalanceSats}`,
-      });
-      continue;
-    }
-
-    // executeLoopOut refuses a channel that is busy or fails a limit.
-    try {
-      const result = await executeLoopOut({
-        channel_id: ch.channel_id,
-        amount_sats: amount,
-      });
-      results.push(result);
-    } catch (err: any) {
-      if (err instanceof DailyLossCapError) {
-        skipped.push({
-          channel_id: ch.channel_id,
-          reason: "Daily loss cap reached — halting auto-rebalance",
-        });
-        break;
-      }
-      if (err instanceof LoopOutError) {
-        skipped.push({ channel_id: ch.channel_id, reason: err.message });
-        continue;
-      }
-      skipped.push({
-        channel_id: ch.channel_id,
-        reason: err?.message ?? String(err),
-      });
-    }
-  }
-
-  return { ok: true, results, skipped };
-}
-
-// ─── Swap monitoring ─────────────────────────────────────────────────────────
-
-/**
- * Check loopd for swap status updates and sync with our execution records.
- * Call periodically (e.g. from the scheduler) to track in-flight swaps.
- */
-export async function monitorLoopSwaps(): Promise<void> {
-  const swaps = await listLoopSwaps();
-  const executions = getRebalanceExecutions(200);
-
-  // Match submitted executions to Loop swaps by payment_hash
-  const inFlight = executions.filter(
-    (e) => e.type === "loop_out" && e.status === "submitted" && e.payment_hash
-  );
-
-  for (const exec of inFlight) {
-    const swap = swaps.find((s) => s.id === exec.payment_hash);
-    if (!swap) continue;
-
-    if (swap.state === "SUCCESS") {
-      const actualCost =
-        swap.cost_server + swap.cost_onchain + swap.cost_offchain;
-      updateRebalanceExecution(
-        exec.id,
-        "succeeded",
-        exec.payment_hash,
-        actualCost,
-        null
-      );
-    } else if (swap.state === "FAILED") {
-      updateRebalanceExecution(
-        exec.id,
-        "failed",
-        exec.payment_hash,
-        null,
-        "Loop swap failed"
-      );
-    }
-    // Other states (INITIATED, PREIMAGE_REVEALED, HTLC_PUBLISHED) — still in progress
   }
 }

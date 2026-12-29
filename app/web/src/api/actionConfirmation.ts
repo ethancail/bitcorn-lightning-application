@@ -133,6 +133,7 @@ export const UI_CONFIRMED_ROUTES: ConfirmedRoute[] = [
       { name: "is_force_close", from: "body", kind: "boolean", optional: true },
       { name: "fee_rate", from: "body", kind: "number", optional: true },
       { name: "dry_run", from: "body", kind: "boolean", optional: true },
+      { name: "member_agreed", from: "body", kind: "boolean", optional: true },
     ],
   },
   {

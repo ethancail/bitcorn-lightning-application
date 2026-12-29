@@ -8,8 +8,9 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
-import ChartTooltip from "./ChartTooltip";
+import { parseISO } from "date-fns";
+import ChartMessage, { NO_CORN_PRICE } from "./ChartMessage";
+import ChartTooltip, { chartDay } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { api, type CornHistoryEntry } from "../api/client";
 import { computeMA } from "./MovingAveragesChart";
@@ -17,7 +18,7 @@ import { interpolateCornPrices } from "./CornBitcoinChart";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
-type CMAPeriod = "1M" | "1Y" | "5Y" | "10Y";
+type CMAPeriod = "1Y" | "5Y" | "10Y";
 
 type ChartPoint = {
   date: string;
@@ -67,9 +68,6 @@ function getDateRange(period: CMAPeriod): { start: string; end: string } {
   const todayStr = today.toISOString().slice(0, 10);
   const start = new Date(today);
   switch (period) {
-    case "1M":
-      start.setDate(start.getDate() - 30);
-      break;
     case "1Y":
       start.setFullYear(start.getFullYear() - 1);
       break;
@@ -118,7 +116,7 @@ export function CMATooltip({
 
   return (
     <ChartTooltip
-      date={format(parseISO(point.date), "MMMM d, yyyy")}
+      date={chartDay(point.date)}
       rows={payload
         .filter((entry) => entry.value != null)
         .map((entry) => ({ name: LABELS[entry.dataKey] ?? entry.dataKey, value: `${formatPrice(entry.value!)}/bu`, dot: entry.color }))}
@@ -166,7 +164,8 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     const ma100 = computeMA(prices, 100);
     const ma200 = computeMA(prices, 200);
 
-    // Combine and filter to visible range
+    // Combine and filter to visible range. The days after the last published
+    // month stay, with no price, so the lines end before the right edge.
     const points: ChartPoint[] = allData
       .map((d, i) => ({
         date: d.date,
@@ -176,7 +175,7 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
         ma100: ma100[i],
         ma200: ma200[i],
       }))
-      .filter((d) => d.date >= start && d.date <= end && d.corn != null);
+      .filter((d) => d.date >= start && d.date <= end);
 
     return downsample(points);
   }, [period, cornHistory]);
@@ -196,14 +195,7 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     const last = chartData[chartData.length - 1].ts;
     const ticks: number[] = [];
 
-    if (period === "1M") {
-      const d = new Date(first);
-      d.setDate(d.getDate() + (7 - d.getDay()) % 7);
-      while (d.getTime() <= last) {
-        ticks.push(d.getTime());
-        d.setDate(d.getDate() + 7);
-      }
-    } else if (period === "1Y") {
+    if (period === "1Y") {
       const d = new Date(first);
       d.setDate(1);
       d.setMonth(d.getMonth() + 1);
@@ -244,23 +236,8 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
     );
   }
 
-  if (chartData.length === 0) {
-    return (
-      <div
-        style={{
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontFamily: getMono(),
-          color: TEXT_3,
-          fontSize: "0.8125rem",
-        }}
-      >
-        No corn price data available
-      </div>
-    );
-  }
+  if (chartData.length === 0) return <ChartMessage text="No corn price data available" />;
+  if (chartData.filter((d) => d.corn != null).length < 2) return <ChartMessage text={NO_CORN_PRICE} />;
 
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -273,9 +250,6 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
           ticks={xTicks}
           tickFormatter={(ts: number) => {
             const d = new Date(ts);
-            if (period === "1M") {
-              return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-            }
             if (period === "1Y") {
               return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
             }

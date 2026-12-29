@@ -9,11 +9,17 @@ interface Props {
   onRefresh: () => Promise<unknown>;
 }
 
+/** What the server answers when the pasted text holds no key Auto-Buy can sign with. */
+const BROKEN_KEY = new Set(["invalid_json_blob", "key_name_and_private_key_required", "invalid_private_key_format"]);
+const BROKEN_KEY_TEXT =
+  "That isn't a Coinbase key Auto-Buy can use. Create a key with ECDSA as its signature algorithm, and paste the whole JSON file here. Nothing was saved.";
+
 type Toast = { kind: "success" | "error"; message: string } | null;
 
 export default function CoinbaseCard({ status, onRefresh }: Props) {
   const connected = !!status.credentials;
-  const whitelisted = !!status.config?.withdraw_address_whitelisted_at;
+  // After Coinbase refused the address it is confirmed again here, with the same steps.
+  const whitelisted = !!status.config?.withdraw_address_whitelisted_at && !status.config.withdrawals_wait;
 
   if (!connected) return <DisconnectedState holdSeconds={status.config?.hold_seconds} onRefresh={onRefresh} />;
   if (!whitelisted) return <ConnectedNotWhitelistedState status={status} onRefresh={onRefresh} />;
@@ -39,7 +45,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
       setBlob("");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error.";
-      setToast({ kind: "error", message: msg });
+      setToast({ kind: "error", message: BROKEN_KEY.has((err as { code?: string }).code ?? "") ? BROKEN_KEY_TEXT : msg });
     } finally {
       setBusy(false);
     }

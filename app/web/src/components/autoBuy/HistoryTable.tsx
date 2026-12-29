@@ -130,6 +130,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
             <option value="scheduled">Scheduled</option>
             {/* kraken-unknown-outcome: a buy whose outcome is unknown, being looked up. */}
             <option value="buy_outcome_unknown">Checking</option>
+            <option value="buy_not_known">Not known</option>
             <option value="buy_placed">Buy placed</option>
             <option value="buy_filled">Filled</option>
             <option value="awaiting_withdraw_hold">Awaiting hold</option>
@@ -158,35 +159,35 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
         </div>
       </div>
       <div className="panel-body" style={{ padding: 0 }}>
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", fontSize: "0.8125rem", borderCollapse: "collapse" }}>
+        <div className="autobuy-table-wrap" style={{ overflowX: "auto" }}>
+          <table className="autobuy-table phone-card">
             <thead>
-              <tr style={{ textAlign: "left", color: "var(--text-dim)", borderBottom: "1px solid var(--border)" }}>
-                <th style={{ padding: "8px 12px" }}>When</th>
-                <th style={{ padding: "8px 12px" }}>Status</th>
+              <tr>
+                <th>When</th>
+                <th>Status</th>
                 {/* powerlaw-dca R24: the decision behind each run. Rows from
                     before the release have NULLs and show empty cells;
                     nothing is computed after the fact. R25: DRAFT headers. */}
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Price</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Fair value</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>% of fair value</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Tier</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Intended USD</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Filled BTC</th>
-                <th style={{ padding: "8px 12px", textAlign: "right" }}>Filled USD</th>
-                <th style={{ padding: "8px 12px" }}>Currency</th>
-                <th style={{ padding: "8px 12px" }}>Reason</th>
+                <th className="num">Price</th>
+                <th className="num">Fair value</th>
+                <th className="num">% of fair value</th>
+                <th className="num">Tier</th>
+                <th className="num">Intended USD</th>
+                <th className="num">Filled BTC</th>
+                <th className="num">Filled USD</th>
+                <th>Currency</th>
+                <th>Reason</th>
               </tr>
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
-                <tr><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">Loading…</em></td></tr>
+                <tr className="row-detail"><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">Loading…</em></td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">No runs yet.</em></td></tr>
+                <tr className="row-detail"><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">No runs yet.</em></td></tr>
               ) : rows.map((r) => (
-                <tr key={r.id} style={{ borderBottom: "1px solid var(--border)" }}>
-                  <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>{formatTs(r.scheduled_for)}</td>
-                  <td style={{ padding: "8px 12px" }}>
+                <tr key={r.id}>
+                  <td className="td-primary" style={{ whiteSpace: "nowrap" }}>{formatTs(r.scheduled_for)}</td>
+                  <td data-label="Status" className="td-wrap"><div>
                     <StatusBadge status={r.status} />
                     {(() => {
                       const ctx = deliveryLine(r);
@@ -198,21 +199,21 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
                         </div>
                       ) : null;
                     })()}
-                  </td>
-                  <td data-col="price" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{decisionUsd(r.decision_price_usd)}</td>
-                  <td data-col="fair-value" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{decisionUsd(r.fair_value_usd)}</td>
-                  <td data-col="ratio" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.ratio != null ? pctOfFairValue(r.ratio) : ""}</td>
-                  <td data-col="tier" style={{ padding: "8px 12px", textAlign: "right" }}>{r.multiplier != null ? fmtMultiplier(r.multiplier) : "—"}</td>
-                  <td data-col="intended-usd" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.intended_buy_usd != null ? fmtUsd(r.intended_buy_usd) : "—"}</td>
-                  <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_btc != null ? r.filled_btc.toFixed(8) : "—"}</td>
-                  <td data-col="filled-usd" style={{ padding: "8px 12px", textAlign: "right", fontFamily: "var(--mono)" }}>{r.filled_usd != null ? fmtUsd(r.filled_usd) : "—"}</td>
-                  <td style={{ padding: "8px 12px" }}>{r.currency_used || (r.currencies_checked ? r.currencies_checked : "—")}</td>
+                  </div></td>
+                  <td data-col="price" data-label="Price" className="num" style={{ fontFamily: "var(--mono)" }}>{decisionUsd(r.decision_price_usd)}</td>
+                  <td data-col="fair-value" data-label="Fair value" className="num" style={{ fontFamily: "var(--mono)" }}>{decisionUsd(r.fair_value_usd)}</td>
+                  <td data-col="ratio" data-label="% of fair value" className="num" style={{ fontFamily: "var(--mono)" }}>{r.ratio != null ? pctOfFairValue(r.ratio) : ""}</td>
+                  <td data-col="tier" data-label="Tier" className="num">{r.multiplier != null ? fmtMultiplier(r.multiplier) : "—"}</td>
+                  <td data-col="intended-usd" data-label="Intended USD" className="num" style={{ fontFamily: "var(--mono)" }}>{r.intended_buy_usd != null ? fmtUsd(r.intended_buy_usd) : "—"}</td>
+                  <td data-label="Filled BTC" className="num" style={{ fontFamily: "var(--mono)" }}>{r.filled_btc != null ? r.filled_btc.toFixed(8) : "—"}</td>
+                  <td data-col="filled-usd" data-label="Filled USD" className="num" style={{ fontFamily: "var(--mono)" }}>{r.filled_usd != null ? fmtUsd(r.filled_usd) : "—"}</td>
+                  <td data-label="Currency">{r.currency_used || (r.currencies_checked ? r.currencies_checked : "—")}</td>
                   {/* Capture review item 2: words for the codes it knows, the raw
                       code in the tooltip; anything else as stored. */}
                   {(() => {
                     const reason = r.error_code ? runReasonText(r.error_code) : { text: r.error_message ?? "", raw: null };
                     return (
-                      <td data-col="reason" title={reason.raw ?? undefined} style={{ padding: "8px 12px", fontSize: "0.75rem", color: "var(--text-dim)" }}>
+                      <td data-col="reason" data-label="Reason" className="td-wrap" title={reason.raw ?? undefined} style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>
                         {reason.text}
                       </td>
                     );
@@ -247,6 +248,7 @@ function StatusBadge({ status }: { status: string }) {
   const STYLES: Record<string, { label: string; cls: string }> = {
     scheduled:               { label: "NEXT",              cls: "badge-blue" },
     buy_outcome_unknown:     { label: "CHECKING",          cls: "badge-amber" },
+    buy_not_known:           { label: "NOT KNOWN",         cls: "badge-amber" },
     buy_placed:              { label: "PLACED",            cls: "badge-blue" },
     buy_filled:              { label: "FILLED",            cls: "badge-green" },
     awaiting_withdraw_hold:  { label: "AWAITING-WITHDRAW", cls: "badge-amber" },
@@ -266,7 +268,6 @@ function StatusBadge({ status }: { status: string }) {
   };
   const s = STYLES[status] ?? { label: status, cls: "badge-muted" };
   // Kraken gate follow-up c: at 390 px "AWAITING-WITHDRAW" broke at its hyphen.
-  // A badge is one label, so it stays on one line; the table already scrolls
-  // sideways at that width, inside its own overflow box.
+  // A badge is one label, so it stays on one line.
   return <span className={`badge ${s.cls}`} style={{ whiteSpace: "nowrap" }}>{s.label}</span>;
 }

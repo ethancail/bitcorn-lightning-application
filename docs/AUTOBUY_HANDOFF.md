@@ -95,15 +95,15 @@ The first five rails are **code defaults, not configurable on a node**. `app/api
 | Rail | Name in `env.ts` | Effect |
 |---|---|---|
 | Single buy | `AUTOBUY_MAX_SINGLE_BUY_USD` | `skipped_cap_hit` if intended > this |
-| Rolling 7d | `AUTOBUY_MAX_7D_USD` | sums `filled_usd` across counted states |
+| Rolling 7d | `AUTOBUY_MAX_7D_USD` | sums what the counted buys cost, or were ordered for |
 | Rolling 30d | `AUTOBUY_MAX_30D_USD` | same |
 | Base unit config max | `AUTOBUY_BASE_UNIT_MAX_USD` | UI PATCH /config rejects higher |
-| Consecutive failures | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` | auto-pauses, requires operator re-enable |
+| Consecutive failures | `AUTOBUY_FAILURE_PAUSE_THRESHOLD` | auto-pauses, requires operator re-enable. A filled buy (since 2026-12-28), a held buy that is found or placed again, a withdrawal that arrived, and turning Auto-Buy on start the count again |
 | Kill switch | `AUTOBUY_ENABLED` | scheduler refuses to schedule if false |
 
 **Kill switch: shipped ON, and `.env` cannot change it.** `bitcorn-lightning-node/docker-compose.yml` sets `AUTOBUY_ENABLED: "true"` as a literal, not a `${VAR:-}` interpolation, so the env-level gate is always open on a node, and editing `.env` neither turns it off nor on. What decides whether the scheduler buys is the in-app flag: **Enable** and **Pause** in the master control on the Auto-Buy page's DCA Strategy tab.
 
-Counted states (for rolling cap SUM): `buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`. **`buy_placed` is NOT counted** — known limitation noted in [I3 from the scheduler review](docs/superpowers/plans/2026-04-20-coinbase-autobuy-plan-2a-executor-backend.md), a stranded buy_placed row represents real Coinbase spend that slips past caps.
+Counted by the rolling caps, on both exchanges together (`caps.ts`, `spentSince`): a filled buy (`buy_filled`, `awaiting_withdraw_hold`, `sweep_assigned`, `withdraw_placed`, `withdraw_confirmed`, and since 2026-12-28 `failed_withdraw`: its bitcoin couldn't be sent home, but the money is spent) for its `filled_usd`, from `filled_at`; and since 2026-12-28 a buy that is placed or held (`buy_placed`, `buy_outcome_unknown`) for what was ordered, from its `updated_at`. `failed_buy`, `skipped_*` and `buy_not_known` count nothing.
 
 ### State machine states
 
@@ -111,7 +111,9 @@ Counted states (for rolling cap SUM): `buy_filled`, `awaiting_withdraw_hold`, `s
 
 One step goes backwards: a `sweep_assigned` row still inside its provider's hold (Coinbase 72 h, Kraken 7 days; `autoBuy/hold.ts`) returns to `awaiting_withdraw_hold` on the next tick (ruling HE). An older image, which knows only Coinbase's 72 h, can leave a Kraken row assigned early; this keeps the sweep from taking it before Kraken's hold ends.
 
-A Kraken buy whose outcome is unknown sits in `buy_outcome_unknown` (kraken-unknown-outcome, 2026-12-14) until the next tick's lookup moves it to `buy_placed`, or settles it as a skip or `failed_buy` when it was never placed. See `docs/API.md` § "Auto-Buy: a buy whose outcome is unknown".
+A buy whose outcome is unknown sits in `buy_outcome_unknown` (Kraken since 2026-12-14, Coinbase since 2026-12-28) from just before its order is sent until the answer, or the next tick's lookup, moves it to `buy_placed`, or settles it as a skip or `failed_buy` when it was never placed. The lookups go on while Auto-Buy is off; then nothing is placed, and a buy the exchange never got ends as `failed_buy`, `not_placed_while_paused`. A lookup that fails counts toward the pause only when the key was refused. If the key was changed since the order was sent and the new one doesn't find it, the run ends as `buy_not_known` and is never placed again: the order may be in the old key's account. See `docs/API.md` § "Auto-Buy: a buy whose outcome is unknown".
+
+⚠ **Before going back to an image older than this,** make sure no Coinbase run is in `buy_outcome_unknown`: an older image ignores it, sees the slot still due, and buys again.
 
 Skip states (terminal): `skipped_stale_data`, `skipped_zero_multiplier`, `skipped_cap_hit`, `skipped_insufficient_funds` (renamed from `skipped_insufficient_usd` in migration 049 — currency-adaptive Phase 1)
 
@@ -210,7 +212,7 @@ sudo docker logs -f bitcorn-lightning-node_api_1 | grep autobuy
 Queue of likely-next-things in rough priority order:
 
 1. **USD balance runway banner** (proposed, not built). Ships as v1.13.8 after smoke test. Add USD balance to `/api/autobuy/status` response (already fetched in `listAccounts` calls), compute runway = `balance / (base_unit × buys_per_week / 7)`. UI banners at <7 days (amber) / <1 day (red). ~50 lines. Lets operator know when to manually top up.
-2. **Known scheduler issue I3**: stranded `buy_placed` rows don't count against rolling caps. Real Coinbase spend slipping past caps. Fix would require polling historical orders by `client_order_id` prefix to reconcile. Not urgent but documented.
+2. ~~**Known scheduler issue I3**: stranded `buy_placed` rows don't count against rolling caps.~~ They do since 2026-12-28.
 3. **Path B — free-data DCA composite**: if the operator's weekly manual-entry burden needs to go away without paying for Glassnode, delete the manual-input pipeline + the 8 stub adapters that read it. Re-weight the 3 computed adapters (stockToFlow 0.12, ma200w 0.10, piCycle 0.07 → renormalized to sum to 1). Net: flat-3-input composite, zero ongoing cost. Trade-off: methodology consistency drops from 8 SAGE inputs to 3, which the SAGE designer is on record against.
 4. **Full Glassnode revival**: if/when boss approves $13k/yr, restore the 8 Glassnode adapters (in git history on Plan 1-rev's parent commits, specifically before `38c69e...` deleted them). Revert Plan 1-rev. Budget: ~4 hours work to resurrect.
 

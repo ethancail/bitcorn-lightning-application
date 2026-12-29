@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { getLndChannels, getLndPeers } from "./lnd";
+import { getLndPeers, type getLndChannels } from "./lnd";
 
 export async function persistPeers() {
   const { peers } = await getLndPeers();
@@ -32,12 +32,13 @@ export async function persistPeers() {
   }
 }
 
-export async function persistChannels() {
-  const { channels } = await getLndChannels();
+/** `channels` is what the caller read from LND: a sync round reads it once. An
+ *  empty list means LND has none, so a failed read must throw before this. */
+export async function persistChannels(channels: Awaited<ReturnType<typeof getLndChannels>>["channels"]) {
   const now = Date.now();
   const currentIds: string[] = [];
 
-  for (const c of channels ?? []) {
+  for (const c of channels) {
     currentIds.push(c.id);
     // In-flight HTLCs, by direction. Reported as capacity components only
     // (drive-mode P1 item 2, R18(4)): lnd's local/remote balances already

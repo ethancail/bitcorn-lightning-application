@@ -88,7 +88,7 @@ export default function SubscriptionPayments() {
         <Link to="/settings" className="sub-link">
           <span aria-hidden>←</span> Back to settings
         </Link>
-        <h1>Subscription Payment History</h1>
+        <h1>Membership Payment History</h1>
         <button
           className="sub-btn"
           onClick={() => void fetchPayments()}

@@ -1,12 +1,13 @@
 // The limits on every treasury Loop Out (Ethan's rulings, 2026-12-22): the Swap
-// Operations button (swapService.ts), POST /api/treasury/rebalance/loop-out,
-// its /auto twin and the scheduler (all three lightning/rebalance-loop.ts).
+// Operations button (swapService.ts) and POST /api/treasury/rebalance/loop-out
+// (lightning/rebalance-loop.ts).
 //
 //   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat, in 24 hours. Always on.
 //   daily_loss_cap         capital policy max_daily_loss_sats, over the swap's
 //                          fees (swap + miner; the prepay is principal).
 //   channel_unavailable    the channel is active on this node.
-//   swap_in_flight         no other treasury Loop Out is running on the channel.
+//   swap_in_flight         no other treasury Loop Out is running on the channel, and
+//                          none of the last hour is unconfirmed, on any channel.
 //   channel_half_capacity  at most 50% of the channel's capacity.
 //   channel_floor          the channel keeps ENV.swapTreasuryEgressReserveSat.
 //
@@ -20,6 +21,7 @@ import { db } from "../db";
 import { ENV } from "../config/env";
 import { getLndChannels } from "../lightning/lnd";
 import { listLoopSwaps, loopSwapMayBeRunning } from "../lightning/loop";
+import { unconfirmedLoopOutCosts } from "../api/treasury-rebalance-costs";
 import { assertDailyLossCapNotExceeded, DailyLossCapError } from "../utils/loss-cap";
 import { ceilingsFor } from "./swapCeilings";
 import { SwapRefusalError, type SwapRefusalCode } from "./swapRefusal";
@@ -57,6 +59,7 @@ export async function oneTreasuryLoopOutAtATime<T>(start: () => Promise<T>): Pro
 }
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 const sats = (n: number) => `${n.toLocaleString("en-US")} sats`;
 
@@ -71,15 +74,31 @@ function loopedOutTodaySat(): number {
   return row.v;
 }
 
-/** The Loop Outs loopd may still pay for. loopd is asked, not our rows: only the
- *  scheduler, off by default, closes the automatic ones, and a start loopd did
- *  not answer has no swap id. */
+/** The Loop Outs loopd may still pay for. loopd is asked, not our rows: those of
+ *  rebalance-loop.ts are never closed, and a start loopd did not answer has no
+ *  swap id. */
 async function runningLoopOuts() {
   return (await listLoopSwaps()).filter((swap) => swap.type === "LOOP_OUT" && loopSwapMayBeRunning(swap));
 }
 
 export async function checkTreasuryLoopOutGuards(req: TreasuryLoopOut): Promise<TreasuryLoopOutVerdict> {
   const amount = req.amount_sat;
+
+  // Loop stores a swap before it answers, and may list one whose answer was lost only
+  // after it restarts. So its list doesn't tell, and for an hour, as for a member, nothing
+  // more starts: the button pressed again would start a second one.
+  const unconfirmed = unconfirmedLoopOutCosts()[0]; // the newest
+  const ageMs = unconfirmed ? Date.now() - unconfirmed.created_at : HOUR_MS;
+  if (ageMs < HOUR_MS) {
+    const wait = Math.ceil((HOUR_MS - ageMs) / 60_000);
+    return {
+      ok: false,
+      code: "swap_in_flight",
+      reason:
+        `Loop hasn't confirmed the last Loop Out of ${sats(unconfirmed.tokens)}, so it may be running. ` +
+        `BitCorn keeps asking Loop. Try again once it is confirmed, or in ${wait} ${wait === 1 ? "minute" : "minutes"}.`,
+    };
+  }
 
   const dailyLimit = ENV.treasuryMaxDailyLoopOutSat;
   const used = loopedOutTodaySat();

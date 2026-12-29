@@ -17,7 +17,7 @@ export default function Peers() {
   function loadPeers() {
     Promise.all([
       api.getLivePeers().catch(() => [] as LivePeer[]),
-      api.getContacts().catch(() => [] as Contact[]),
+      api.getContacts("named").catch(() => [] as Contact[]),
     ]).then(([p, c]) => {
       setPeers(p);
       setContacts(c);

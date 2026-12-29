@@ -15,6 +15,8 @@ function base(over: Partial<ShouldAutoPayInput> = {}): ShouldAutoPayInput {
     settlementCooldownSec: 7200, // 2h
     failureBackoffSec: 3600, // 1h
     failurePauseThreshold: 3,
+    dailyRetrySec: 86_400,
+    walletHasEnough: false,
     ...over,
   };
 }
@@ -107,14 +109,19 @@ describe("shouldAutoPay — defer conditions (would fire, temporarily held)", ()
     ).toBe("fire");
   });
 
-  it("defers (auto-paused) when a failure alert has hit the pause threshold", () => {
-    expect(
-      shouldAutoPay(
-        base({
-          activeAlerts: [warning({ consecutive_count: 3, updated_at: NOW - 99999 })],
-        }),
-      ),
-    ).toBe("defer");
+  it("from the third failure it tries once a day: not at 23 hours, but at 24, however many failed", () => {
+    const after = (hours: number, consecutive_count: number) =>
+      shouldAutoPay(base({ activeAlerts: [warning({ consecutive_count, updated_at: NOW - hours * 3600 })] }));
+    expect(after(23, 3)).toBe("defer");
+    expect(after(24, 3)).toBe("fire");
+    expect(after(24, 40)).toBe("fire");
+  });
+
+  it("enough in the wallet ends the wait for want of bitcoin, and no other wait", () => {
+    const short = warning({ consecutive_count: 3 });
+    const unreachable = warning({ id: 3, type: "AUTOPAY_LND_UNAVAILABLE" });
+    expect(shouldAutoPay(base({ walletHasEnough: true, activeAlerts: [short] }))).toBe("fire");
+    expect(shouldAutoPay(base({ walletHasEnough: true, activeAlerts: [short, unreachable] }))).toBe("defer");
   });
 
   it("skip takes precedence over defer (disabled + in-flight → skip)", () => {

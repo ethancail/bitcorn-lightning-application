@@ -82,7 +82,7 @@ try {
   const link = async (w: Wallet) => {
     const [now, nonce, member, page] = [Date.now(), siwe.newNonce(), `02${"ab".repeat(32)}`, "http://umbrel.local:3200"];
     const message = siwe.buildSiweMessage({ memberPubkey: member, walletAddress: address, domain: new URL(page).host, uri: page, chainId: 84532, nonce, issuedAtMs: now, expiresAtMs: now + 60_000 });
-    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedChainId: 84532, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
+    const out = await siwe.verifySiwe({ message, signature: await signLink(client, w, message), expectedDomain: new URL(page).host, expectedUri: page, expectedChainId: 84532, expectedMemberPubkey: member, expectedWalletAddress: address.toLowerCase(), expectedNonce: nonce, baseRpcUrl: fork.url });
     return out.ok ? "accepted" : out.reason;
   };
   const stranger: Wallet = { ...wallet, signer: softPasskey() };

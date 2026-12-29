@@ -75,6 +75,8 @@ export interface WalletRegisterResponse {
 export interface WalletStatusResponse {
     wallet_address: string | null;
     registered_at: number | null;
+    /** Since registered_at, by this node's clock at the time of the answer: a browser's may differ. Below 0 when the node's was set back. */
+    registered_seconds_ago: number | null;
     is_active: boolean;
     /** All three only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). */
     bitcorn_wallet_url?: string;
@@ -142,7 +144,7 @@ export interface SavedNamesResponse {
 export interface WentPayment extends Omit<AskedPayment, "asked_at" | "state"> {
     /** null: it was never written down here. */
     asked_at: number | null;
-    /** When the indexer read it from the network; null while it hasn't. */
+    /** On the network by then: when its block was made, or, where this node doesn't know that, when the indexer read it, which is later. Null while it hasn't read it. */
     seen_at: number | null;
     by: WalletKind;
     /** The indexer has read it from the network. False: somebody told this node so, and any device on the member's network can. */
@@ -274,8 +276,11 @@ export interface SettlementRow {
     amount_human: string;
     fee_human: string;
     trade_ref: string;
+    /** When this node read the payment, in both, Unix ms: that can be days later. Never the payment's own time. */
     settled_at: number;
     discovered_at: number;
+    /** When the network made the payment's block, Unix ms. Null: this node doesn't know. */
+    block_made_at: number | null;
     /** "sent" or "received" relative to the member's registered wallet. */
     direction: "sent" | "received";
     /** The member's own note on a payment they sent, when this node has one (migration 093) and offers the BitCorn wallet. */
@@ -305,6 +310,8 @@ export interface RailFeeWindowTotals extends RailFeeTotals {
     /** Where the window starts, in ms: 24 hours before the last successful sync began.
      *  It counts what this node indexed since then. */
     from_at: number;
+    /** How many of these settlements have no block time here. Those count by when this node read them. */
+    untimed_count: number;
     /** The oldest block counted (to_block when nothing was) and the last synced
      *  one. Information only: the window goes by time. */
     from_block: number;

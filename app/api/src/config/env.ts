@@ -52,18 +52,6 @@ export const ENV = {
     // Max sats in a single payment
     rateLimitMaxSinglePayment: positiveIntEnv("RATE_LIMIT_MAX_SINGLE_PAYMENT", 50_000_000),
 
-    // --- Rebalance scheduler ---
-    // Set to "true" to enable the automated rebalance scheduler (default: off)
-    rebalanceSchedulerEnabled: process.env.REBALANCE_SCHEDULER_ENABLED === "true",
-    // Set to "true" to run the scheduler in dry-run mode (logs decisions, no LND calls)
-    rebalanceSchedulerDryRun: process.env.REBALANCE_SCHEDULER_DRY_RUN === "true",
-    // How often the scheduler ticks, in milliseconds (default: 60s).
-    // timerMsEnv: within [1000, 2147483647] — outside it Node runs the
-    // interval every 1 ms (numberEnv.ts).
-    rebalanceSchedulerIntervalMs: timerMsEnv("REBALANCE_SCHEDULER_INTERVAL_MS", 60_000),
-    // Minimum minutes between two successful automated rebalances (0: none)
-    rebalanceCooldownMinutes: nonNegativeIntEnv("REBALANCE_COOLDOWN_MINUTES", 30),
-
     // --- Loop (submarine swaps via Bitcorn's standalone loopd sidecar) ---
     // loopd runs as a dedicated service in Bitcorn's own compose, connected
     // straight to LND. Since v1.18.9 it is the Bitcorn-published image, because
@@ -98,8 +86,6 @@ export const ENV = {
     // (No miner-fee setting: max_miner_fee is the quoted miner fee on every
     // Loop path. The old fixed 20,000-sat miner-fee ceiling was deleted —
     // loop-fee-ceilings spec ruling 12.)
-    // Minimum sats to rebalance via Loop Out (default: 50,000; 0: Loop's terms alone)
-    loopMinRebalanceSats: nonNegativeIntEnv("LOOP_MIN_REBALANCE_SATS", 50_000),
     // On-chain confirmation target for the sweep transaction (default: 6 blocks).
     // At least 2: loopd refuses a lower target, and 0 on the wire means
     // loopd's own default.
@@ -182,7 +168,7 @@ export const ENV = {
     // Max USD per single scheduled buy. Caps the result of
     // base_unit × multiplier. Row transitions to skipped_cap_hit on breach.
     autoBuyMaxSingleBuyUsd: limitEnv("AUTOBUY_MAX_SINGLE_BUY_USD", 1000, { integer: false }),
-    // Rolling 7-day cap on filled_usd across all completed runs.
+    // Rolling 7-day cap on filled, placed and held buys (autoBuy/caps.ts spentSince).
     autoBuyMax7dUsd: limitEnv("AUTOBUY_MAX_7D_USD", 2000, { integer: false }),
     // Rolling 30-day cap.
     autoBuyMax30dUsd: limitEnv("AUTOBUY_MAX_30D_USD", 5000, { integer: false }),
@@ -225,10 +211,11 @@ export const ENV = {
     // After a failure, don't re-attempt within this window (default 1h) — avoids
     // retry-spamming a broken/underfunded node every 60s tick.
     autoPayFailureBackoffMs: nonNegativeIntEnv("AUTOPAY_FAILURE_BACKOFF_MS", 3_600_000),
-    // Stop attempting for this lapse episode after K consecutive failures
-    // (mirrors AUTOBUY_FAILURE_PAUSE_THRESHOLD). A successful pay resets it.
-    // At least 1: 0 would pause on the first failure.
+    // From the K-th failure of one kind, auto-pay tries once per
+    // autoPayDailyRetryMs instead of once per backoff. At least 1.
     autoPayFailurePauseThreshold: positiveIntEnv("AUTOPAY_FAILURE_PAUSE_THRESHOLD", 3),
+    // The wait between tries once the threshold is reached (default a day).
+    autoPayDailyRetryMs: nonNegativeIntEnv("AUTOPAY_DAILY_RETRY_MS", 86_400_000),
 
     // --- Member swap / withdrawal limits ---
     // Minimum sats a member can withdraw via Loop Out (default: Loop minimum = 250,000)

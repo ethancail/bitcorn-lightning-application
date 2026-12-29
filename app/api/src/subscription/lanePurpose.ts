@@ -17,7 +17,7 @@
 // intentional, because backend changes that touch payment paths must
 // not depend on a frontend bundle.
 
-import { findContactByPubkey } from "../utils/contact-pubkey";
+import { findContactByPubkey, type ContactRow } from "../utils/contact-pubkey";
 
 /** The four lane-purpose values used across the codebase. The treasury's
  *  farmer/merchant lanes come from its contacts' tags; they are unrelated to
@@ -45,8 +45,12 @@ const EXTERNAL_PUBKEYS = new Set<string>([
  * case twins the tie-break winner's tags decide (findContactByPubkey).
  */
 export function classifyLanePurpose(pubkey: string): LanePurpose {
+  return lanePurposeFrom(pubkey, findContactByPubkey(pubkey));
+}
+
+/** The same, for a caller that has read the contact already. */
+export function lanePurposeFrom(pubkey: string, row: Pick<ContactRow, "tags"> | undefined): LanePurpose {
   if (EXTERNAL_PUBKEYS.has(pubkey.toLowerCase())) return "external_peer";
-  const row = findContactByPubkey(pubkey);
   if (!row) return "unclassified";
   const tags = (row.tags ?? "")
     .split(",")

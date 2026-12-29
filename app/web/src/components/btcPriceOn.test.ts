@@ -1,8 +1,9 @@
 // guards: logic
-// catches: a past day with no known price drawn at today's price, on the three Bitcoin charts
+// catches: a past day with no known price drawn at today's price, on the three Bitcoin charts; a day the USDA
+// has no corn price for drawn at the last month's
 import { describe, expect, it } from "vitest";
 import { btcPriceOn } from "./btcPriceOn";
-import { ratioPoints } from "./CornBitcoinChart";
+import { interpolateCornPrices, ratioPoints } from "./CornBitcoinChart";
 
 const TODAY = "2027-03-03";
 const historic = new Map([["2027-03-01", 70_000]]);
@@ -25,4 +26,12 @@ describe("a day's Bitcoin price", () => {
     const corn = new Map(days.map((d) => [d.date, 4]));
     expect(ratioPoints(days, corn).map((p) => p.ratio)).toEqual([15_000, null, 20_000]);
   });
+});
+
+it("a day's corn price: the last published month's to its end, none after it", () => {
+  const corn = interpolateCornPrices(
+    [{ year: 2026, month: 12, price: 4 }, { year: 2027, month: 1, price: 5 }],
+    ["2027-01-15", "2027-01-31", "2027-02-01", TODAY],
+  );
+  expect([...corn]).toEqual([["2027-01-15", 5], ["2027-01-31", 5]]);
 });

@@ -36,3 +36,12 @@ export const LND_DIR = process.env.LND_DIR ?? "/lnd";
  * rebuild and the expiry check possible at all.
  */
 export const TLS_CERT_PATH = path.join(LND_DIR, "tls.cert");
+
+/** getLndClient() found no cert or no macaroon: no call was made. A type of its
+ *  own so the subscription send can tell it from every answer LND gives. */
+export class LndFilesMissingError extends Error {
+  constructor() {
+    super("LND files not available: missing TLS cert or admin macaroon");
+    this.name = "LndFilesMissingError";
+  }
+}

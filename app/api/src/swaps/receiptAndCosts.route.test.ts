@@ -5,7 +5,7 @@
 //     event (swapPoller.ts). The parts sum to the summary, which is the
 //     actual_fee_sat the poller stored (swapPoller.ts :86). No migration.
 //   GET /api/member/costs — the last 30 days: payment fees (succeeded sends)
-//     and swap fees (completed swaps), per direction. No subscription line and
+//     and swap fees (ended swaps, failed ones too), per direction. No subscription line and
 //     no treasury call (R27(9)).
 //
 // Harness: swapLimits.route.test.ts's (the real router over a migrated DB).
@@ -98,7 +98,7 @@ describe("GET /api/swaps/:id — the receipt", () => {
 });
 
 describe("GET /api/member/costs — the last 30 days", () => {
-  it("payment fees from succeeded sends; swap fees from completed swaps, per direction", async () => {
+  it("payment fees from succeeded sends; swap fees from ended swaps, per direction", async () => {
     payment({ status: "succeeded", fee: 12, settled_at: NOW - DAY });
     payment({ status: "succeeded", fee: 30, settled_at: NOW - 29 * DAY });
     payment({ status: "succeeded", fee: 0, settled_at: NOW - DAY }); // P1's "zero" state
@@ -108,7 +108,7 @@ describe("GET /api/member/costs — the last 30 days", () => {
     payment({ status: "succeeded", fee: 400, settled_at: NOW - DAY, direction: "receive" });
     swap("o1", { type: "loop_out", fee: 4_000, at: NOW - 2 * DAY });
     swap("o2", { type: "loop_out", fee: 1_000, at: NOW - 40 * DAY }); // outside
-    swap("o3", { type: "loop_out", status: "failed", fee: 900, at: NOW - DAY }); // not completed
+    swap("o3", { type: "loop_out", status: "failed", fee: 900, at: NOW - DAY }); // failed, and still paid for
     swap("i1", { type: "loop_in", fee: 2_200, at: NOW - 3 * DAY });
     swap("x1", { type: "loop_out", fee: 8_000, at: NOW - DAY, pubkey: OTHER }); // another node's
     const r = await get("/api/member/costs");
@@ -116,9 +116,9 @@ describe("GET /api/member/costs — the last 30 days", () => {
     expect(r.body).toEqual({
       since_ms: NOW - 30 * DAY,
       payment_fees_sat: 42,
-      withdraw_fees_sat: 4_000,
+      withdraw_fees_sat: 4_900,
       topup_fees_sat: 2_200,
-      total_sat: 6_242,
+      total_sat: 7_142,
     });
   });
 

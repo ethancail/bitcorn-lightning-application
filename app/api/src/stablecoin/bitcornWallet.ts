@@ -18,7 +18,7 @@ import { createPublicClient, http, size, type Hex } from "viem";
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getNodeInfo } from "../api/read";
-import { getSyncPlace, listActiveBaseWallets } from "../base/store";
+import { getSyncPlace, listActiveBaseWallets, ONE_ROW_PER_PAYMENT } from "../base/store";
 import { tokenRefreshMayRecover, treasuryTurnedUsDown, workerFetch } from "../lib/workerFetch";
 import { resolveSiweChain, siweRpcUrl } from "./siwe";
 import type { AskedPayment, AskedPaymentsResponse, PaymentEnded, PaymentRequest, TicketRequest, TicketResponse, WalletKind, WalletRegisterRequest, WalletStatusResponse, WentPayment } from "./types";
@@ -72,8 +72,8 @@ const BLOCK_TIMEOUT_MS = 4_000;
 const IN_DOUBT_MS = 85 * 60_000;
 /**
  * Up to when this node's list of settled payments is whole: when the block was made up to which the indexer has read everything twice (`complete_to`, docs/API.md, "How
- * far the settlement history has been read"). A payment can be missing from what it has read once, seconds after the blocks were made. The Worker gives no block
- * times, so this node asks the network itself, where it also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
+ * far the settlement history has been read"). A payment can be missing from what it has read once, seconds after the blocks were made. The Worker gives the
+ * time only of a block with a payment in it, so this node asks the network itself, where it also checks a link (siweRpcUrl): BASE_RPC_URL, or Base's public node, which answers this on the main network too.
  * It is asked with the block which network it is. The same block number was made 104 days later on the test network than on the main one, so a BASE_RPC_URL left over from
  * the other network would call every list whole at once. Any other network, or no answer to that, is no answer.
  *
@@ -316,11 +316,11 @@ export async function handleAskedPayments(_req: IncomingMessage, res: ServerResp
 function wentElsewhere(): WentPayment[] {
     const at = { chain: ENV.baseChainId, wallet: linkedWallet() ?? "", since: Date.now() - TOLD_FOR_MS, wholeTo: known.at };
     return db.prepare(
-        `SELECT e.trade_ref, e.sender_address AS wallet_address, e.recipient_address, e.amount_units AS amount_units_raw, p.note, p.asked_at, e.discovered_at AS seen_at, e.tx_hash,
+        `SELECT e.trade_ref, e.sender_address AS wallet_address, e.recipient_address, e.amount_units AS amount_units_raw, p.note, p.asked_at, COALESCE(e.block_made_at, e.discovered_at) AS seen_at, e.tx_hash,
                 CASE WHEN p.state IS NULL OR p.state = 'noted' THEN 'other' ELSE 'bitcorn' END AS by, 1 AS indexed, e.block_number AS place
          FROM base_settlement_event e LEFT JOIN stablecoin_payment p ON p.trade_ref = e.trade_ref AND p.wallet_address = e.sender_address AND p.chain_id = @chain
          WHERE e.sender_address <> @wallet AND e.sender_address IN ${OURS} AND MAX(COALESCE(p.asked_at, 0), e.discovered_at) > @since
-             AND (e.chain_id IS NULL OR e.chain_id = @chain)
+             AND (e.chain_id IS NULL OR e.chain_id = @chain) AND ${ONE_ROW_PER_PAYMENT}
          UNION ALL
          SELECT p.trade_ref, p.wallet_address, p.recipient_address, p.amount_units, p.note, p.asked_at, NULL, p.tx_hash, 'bitcorn', 0, -1
          FROM stablecoin_payment p

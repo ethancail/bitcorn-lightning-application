@@ -120,6 +120,6 @@ describe("slice 4, R8 fixes", () => {
     await panel(routingLapsed());
     const line = host.querySelector('.membership-switch [data-trust-state="S4_price_above_cap"]');
     expect(line, "setup: the S4 line renders").not.toBeNull();
-    expect(norm(line!.textContent)).toContain("The subscription price, $54.00 (90,000 sats), is above the limit");
+    expect(norm(line!.textContent)).toContain("The membership price, $54.00 (90,000 sats), is above the limit");
   });
 });

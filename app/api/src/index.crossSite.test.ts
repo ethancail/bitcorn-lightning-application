@@ -38,7 +38,6 @@ const probe = vi.hoisted(() => ({
   stopAtGate: false,
   payFromNode: 0,
   autobuyTick: 0,
-  autoLoopOut: 0,
 }));
 
 vi.mock("./utils/action-confirmation", async (importOriginal) => {
@@ -73,13 +72,6 @@ vi.mock("./autoBuy/scheduler", async (importOriginal) => ({
     probe.autobuyTick++;
   },
 }));
-vi.mock("./lightning/rebalance-loop", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./lightning/rebalance-loop")>()),
-  autoLoopOutRebalance: async () => {
-    probe.autoLoopOut++;
-    return { ok: true };
-  },
-}));
 vi.mock("./lightning/loop", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lightning/loop")>()),
   isLoopAvailable: async () => ({ available: true }),
@@ -103,7 +95,6 @@ beforeEach(() => {
   probe.stopAtGate = false;
   probe.payFromNode = 0;
   probe.autobuyTick = 0;
-  probe.autoLoopOut = 0;
   db.prepare("DELETE FROM contacts").run();
 });
 
@@ -252,12 +243,12 @@ describe("unclassified mutations go through the guard too", () => {
   });
 });
 
-// ─── The two bodiless capital routes, by name ───────────────────────────────
-// Each moves funds, takes no parameter, and is exempt from confirmation — so
-// before this guard a bodiless text/plain POST from any site ran it.
-const CAPITAL: Array<[url: string, counter: "autobuyTick" | "autoLoopOut"]> = [
-  ["/api/autobuy/execute-now", "autobuyTick"],
-  ["/api/treasury/rebalance/loop-out/auto", "autoLoopOut"],
+// ─── The capital route without a parameter, by name ─────────────────────────
+// It moves funds, takes no parameter it acts on, and is exempt from confirmation —
+// so before this guard a bodiless text/plain POST from any site ran it. The body is
+// what the permitting control sends (execute-now: the scheduled buy it is for).
+const CAPITAL: Array<[url: string, counter: "autobuyTick", body: string]> = [
+  ["/api/autobuy/execute-now", "autobuyTick", '{"expected_next_run_at":null}'],
 ];
 
 // ─── pay-from-node: confirmed by echo, no longer bodiless (2026-11-05 D1) ───
@@ -306,7 +297,7 @@ describe("POST /api/subscription/pay-from-node", () => {
   });
 });
 
-describe.each(CAPITAL)("POST %s", (url, counter) => {
+describe.each(CAPITAL)("POST %s", (url, counter, body) => {
   it("bodiless text/plain is refused and the primitive never runs", async () => {
     const r = await call("POST", url, { "content-type": "text/plain" });
     expect(r.status).toBe(415);
@@ -320,10 +311,10 @@ describe.each(CAPITAL)("POST %s", (url, counter) => {
     expect(probe[counter]).toBe(0);
   });
 
-  it("bodiless application/json reaches the primitive (permitting control: the counter can see a run)", async () => {
+  it("application/json reaches the primitive (permitting control: the counter can see a run)", async () => {
     // execute-now refuses (409) unless Auto-Buy is enabled (kraken-unknown-outcome F-C).
     db.prepare(`UPDATE autobuy_config SET enabled = 1 WHERE id = 1`).run();
-    const r = await call("POST", url, { "content-type": "application/json" });
+    const r = await call("POST", url, { "content-type": "application/json" }, body);
     expect(r.status).toBe(200);
     expect(probe[counter]).toBe(1);
   });
@@ -334,14 +325,15 @@ describe.each(CAPITAL)("POST %s", (url, counter) => {
 const contactBody = JSON.stringify({ pubkey: "02" + "ab".repeat(32), name: "probe" });
 const contactCount = () => (db.prepare("SELECT COUNT(*) AS n FROM contacts").get() as { n: number }).n;
 
-describe("a present non-private Origin is refused, even with JSON", () => {
+describe("a present Origin that is not this node's own page is refused, even with JSON", () => {
   it.each([
     ["public name", "https://example.com"],
     ["spoofed private prefix", "http://10.attacker.example"],
     ["public IPv4", "http://8.8.8.8:3200"],
     ["opaque origin", "null"],
+    ["another device at home", "http://192.168.1.20:3200"],
   ])("%s → 403 cross_site_refused, nothing written", async (_label, origin) => {
-    const r = await call("POST", "/api/contacts", { origin, "content-type": "application/json" }, contactBody);
+    const r = await call("POST", "/api/contacts", { host: "umbrel.local:3101", origin, "content-type": "application/json" }, contactBody);
     expect(r.status).toBe(403);
     expect(r.body).toEqual({ error: "cross_site_refused" });
     expect(probe.classify).toBe(0);
@@ -352,11 +344,12 @@ describe("a present non-private Origin is refused, even with JSON", () => {
 
 describe("legitimate callers pass", () => {
   it.each([
-    ["Umbrel mDNS", "http://umbrel.local:3200"],
-    ["tailnet IP", "http://100.64.0.1:3200"],
-    ["dev server", "http://localhost:5173"],
-  ])("private Origin (%s) + JSON → the handler runs", async (_label, origin) => {
-    const r = await call("POST", "/api/contacts", { origin, "content-type": "application/json" }, contactBody);
+    ["Umbrel mDNS", "http://umbrel.local:3200", "umbrel.local:3101"],
+    ["LAN IP", "http://192.168.1.5:3200", "192.168.1.5:3101"],
+    ["tailnet IP", "http://100.64.0.1:3200", "100.64.0.1:3101"],
+    ["dev server", "http://localhost:5173", "localhost:3101"],
+  ])("the node's own page (%s) + JSON → the handler runs", async (_label, origin, host) => {
+    const r = await call("POST", "/api/contacts", { host, origin, "content-type": "application/json" }, contactBody);
     expect(r.status).toBe(200);
     expect(contactCount()).toBe(1);
   });
@@ -370,6 +363,7 @@ describe("legitimate callers pass", () => {
   it("a bodiless POST carrying JSON Content-Type, as the web app sends, reaches its handler", async () => {
     // /api/admin/swaps/loop-in answers 410 from its own handler, with no side effect.
     const r = await call("POST", "/api/admin/swaps/loop-in", {
+      host: "umbrel.local:3101",
       origin: "http://umbrel.local:3200",
       "content-type": "application/json",
     });

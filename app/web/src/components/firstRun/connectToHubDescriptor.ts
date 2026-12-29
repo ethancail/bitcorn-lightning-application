@@ -68,8 +68,8 @@ export const CONNECT_TO_HUB_COPY = {
   openFailed: "Couldn't connect to BitCorn",
 
   submittedTitle: "Connection submitted",
-  // F5: the treasury requires 2 confirmations of member channels
-  // (bitcoin.defaultchanconfs=2, Q6). The card itself shows the
+  // F5: the treasury asks for 2 confirmations of member channels itself
+  // (api: OPEN_CONFIRMATIONS in lightning/channelAcceptor.ts). The card itself shows the
   // first-confirmation range (P13 (a)).
   submittedMessage:
     "Your connection to BitCorn is being set up. It's usable after 2 " +
@@ -125,11 +125,13 @@ export const CONNECT_TO_HUB_COPY = {
   openStatusUnknown: "Your node didn't say whether the connection opened. Check back in a few minutes before trying again.",
   openCheckFailed: "Couldn't check your connection to BitCorn. Nothing was sent. Try again in a minute.",
   openAlreadyConnected: "You already have a connection to BitCorn. Nothing was sent.",
+  openUnanswered: "This is taking longer than usual, and your node is still working on it. Check back in a few minutes.",
+  openUnfinished: "Your node is still working on your last try to connect. Nothing new was sent. Try again in a few minutes, or in an hour at the latest.",
 };
 
 /** The API's open-channel error codes, each to its line (lightning-tx finding 2).
  *  ln-service's codes come from lightning 11.1.0 open_channel.js:235-284; the
- *  hub_channel_* codes are the API's own guard (finding 1). */
+ *  hub_* codes are the API's own (finding 1; an opening that hangs). */
 export const OPEN_FAILURE_LINE: Readonly<Record<string, string>> = {
   InsufficientFundsToCreateChannel: CONNECT_TO_HUB_COPY.openNoFunds,
   PeerIsNotOnline: CONNECT_TO_HUB_COPY.openHubUnreachable,
@@ -143,6 +145,8 @@ export const OPEN_FAILURE_LINE: Readonly<Record<string, string>> = {
   UnknownChannelOpenStatus: CONNECT_TO_HUB_COPY.openStatusUnknown,
   hub_channel_check_failed: CONNECT_TO_HUB_COPY.openCheckFailed,
   hub_channel_exists: CONNECT_TO_HUB_COPY.openAlreadyConnected,
+  hub_open_unanswered: CONNECT_TO_HUB_COPY.openUnanswered,
+  hub_open_unfinished: CONNECT_TO_HUB_COPY.openUnfinished,
 };
 
 /** The tiers that take the renew label (L1); every other tier takes the activate one. */

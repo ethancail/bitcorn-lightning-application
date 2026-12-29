@@ -17,7 +17,9 @@ import { formatUsd } from "../components/amount/amountDescriptor";
 import { Choice } from "../components/Choice";
 import { AMOUNT_PRESETS, WITHDRAW_COPY as COPY } from "../components/withdraw/withdrawDescriptor";
 import { inlineAmount } from "../components/amount/inlineAmount";
-import { statusBadge, memberSwapBadge } from "../components/swapStatus";
+import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge, swapTime } from "../components/swapStatus";
+import { loopOutReceivedSats } from "../components/quoteSides";
+import { runningSwap, startOutcome } from "../components/startOutcome";
 import { loopFailureSentence } from "../components/loopFailureCopy";
 import ActionConfirmModal, {
   useActionConfirm,
@@ -55,7 +57,8 @@ function isTerminal(status: string): boolean {
 // anything they don't name reads as its badge label from the shared map
 // (humanized if unknown).
 // Exported for the 'initiating' mapping test (swapStatus.initiating.test.ts).
-export function statusText(status: string, failureReason: string | null): string {
+export function statusText(status: string, failureReason: string | null, asking = false, lostPrepaySat: number | null = null): string {
+  if (asking) return loopFailureSentence(failureReason, "loop_out", true);
   switch (status) {
     case "quote_created": return "Quote received. The withdrawal hasn't started yet.";
     case "initiating": return "Starting…";
@@ -70,8 +73,9 @@ export function statusText(status: string, failureReason: string | null): string
     // withdrawal ended (loopd may resume it), so it is not headed "failed";
     // its sentence is the heading, once.
     case "failed":
-      if (failureReason === "loop_failed") return loopFailureSentence(failureReason, "loop_out");
-      return `${failureReason === "FAILURE_REASON_TEMPORARY" ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out")}`;
+      if (failureReason === "loop_failed" || failureReason === "outcome_unknown") return loopFailureSentence(failureReason, "loop_out");
+      return `${notFinished(status, failureReason) ? "Withdrawal not finished." : "Withdrawal failed."} ${loopFailureSentence(failureReason, "loop_out", false, lostPrepaySat)}`;
+    case "expired": return loopFailureSentence(failureReason ?? "Quote expired", "loop_out");
     default: return statusBadge(status).label;
   }
 }
@@ -160,12 +164,6 @@ function FeeReceipt({ receipt, usdCents }: { receipt: SwapReceipt; usdCents: num
   );
 }
 
-function formatDate(epoch: number): string {
-  if (!epoch) return "—";
-  const d = new Date(epoch < 1e12 ? epoch * 1000 : epoch);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
 export default function WithdrawBitcoin() {
   const [searchParams] = useSearchParams();
   const advisorAmount = Number(searchParams.get("amount")) || 0;
@@ -205,6 +203,10 @@ export default function WithdrawBitcoin() {
     setErrorState(text == null ? null : { text, code });
   }, []);
 
+  // From when the figures are that the last answer went by, when they were old and
+  // the node couldn't read them again (the API's figures_from_ms).
+  const [figuresFrom, setFiguresFrom] = useState<number | null>(null);
+
   // ─── Quote state ──────────────────────────────────────────────────────
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
   const [quoteDeadline, setQuoteDeadline] = useState<number | null>(null);
@@ -216,6 +218,8 @@ export default function WithdrawBitcoin() {
   // The completed swap's fee receipt, from GET /api/swaps/:id (drive-mode P2
   // item 14).
   const [trackingReceipt, setTrackingReceipt] = useState<SwapReceipt | null>(null);
+  // What a failed withdrawal lost of its prepay, once the node knows.
+  const [lostPrepay, setLostPrepay] = useState<number | null>(null);
 
   // ─── History state ────────────────────────────────────────────────────
   const [history, setHistory] = useState<SwapRequest[]>([]);
@@ -233,7 +237,7 @@ export default function WithdrawBitcoin() {
   // tracking panel says it can't confirm status instead of spinning silently.
   const [pollFresh, setPollFresh] = useState<FreshnessState>(INITIAL_FRESHNESS);
   const [expandedSwapId, setExpandedSwapId] = useState<string | null>(null);
-  const [expandedDetail, setExpandedDetail] = useState<{ swap_request: SwapRequest; execution: any; events: any[]; receipt?: SwapReceipt | null } | null>(null);
+  const [expandedDetail, setExpandedDetail] = useState<{ swap_request: SwapRequest; execution: any; events: any[]; receipt?: SwapReceipt | null; lost_prepay_sat?: number | null } | null>(null);
 
   // ─── Max withdrawable from treasury channel ─────────────────────────
   const [channelLocal, setChannelLocal] = useState<number | null>(null);
@@ -349,7 +353,7 @@ export default function WithdrawBitcoin() {
   useEffect(() => {
     api.getSwapHistory(1, "withdrawals", true).then((r) => {
       const inflight = r.swaps.find(
-        (s) => s.swap_type === "loop_out" && !["completed", "failed", "expired"].includes(s.status)
+        (s) => s.swap_type === "loop_out" && !isOver(s)
       );
       if (inflight) {
         setTrackingId(inflight.id);
@@ -436,7 +440,8 @@ export default function WithdrawBitcoin() {
             setPollFresh((s) => recordSuccess(s, Date.now()));
             setTrackingSwap(detail.swap_request);
             setTrackingReceipt(detail.receipt ?? null);
-            if (isTerminal(detail.swap_request.status)) {
+            setLostPrepay(detail.lost_prepay_sat ?? null);
+            if (isOver(detail.swap_request)) {
               if (pollRef.current) clearInterval(pollRef.current);
               loadHistory();
             }
@@ -466,9 +471,18 @@ export default function WithdrawBitcoin() {
     }
   }
 
+  /** Show a swap's progress; `note` says why this one, when it isn't the member's last press. */
+  function follow(swap: SwapRequest, note: string | null) {
+    setTrackingId(swap.id);
+    setTrackingSwap(swap);
+    setError(note);
+    setStage("tracking");
+  }
+
   // ─── Get Quote ────────────────────────────────────────────────────────
   async function handleGetQuote() {
     setError(null);
+    setFiguresFrom(null);
     if (amount <= 0) { setError("Enter an amount"); return; }
     if (minW != null && amount < minW) { setError(`Minimum withdrawal is ${minW.toLocaleString()} sats`); return; }
     if (!address) { setError("No destination address — try generating a new one"); return; }
@@ -479,10 +493,14 @@ export default function WithdrawBitcoin() {
         destination_address: address,
       });
       setQuoteResp(resp);
+      setFiguresFrom(resp.figures_from_ms ?? null);
       setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
+      const running = e?.code === "swap_running" ? await runningSwap("loop_out") : null;
+      if (running) return follow(running, e.detail ?? null);
       setError(memberSwapErrorText(e, "Failed to get quote"), typeof e?.code === "string" ? e.code : null);
+      setFiguresFrom(e?.body?.figures_from_ms ?? null);
       setStage("form");
     }
   }
@@ -523,9 +541,13 @@ export default function WithdrawBitcoin() {
       setTrackingSwap(resp.swap_request);
       setStage("tracking");
     } catch (e: any) {
+      if (classifyConfirmError(e)) { setStage("quoted"); throw e; }
+      // An error doesn't say whether the swap started, so the node is asked.
+      const outcome = await startOutcome(e, quoteResp.swap_request.id, "loop_out");
+      if ("follow" in outcome) return follow(outcome.follow, outcome.note);
       setStage("quoted");
-      if (classifyConfirmError(e)) throw e;
-      setError(memberSwapErrorText(e, "Failed to initiate withdrawal"), typeof e?.code === "string" ? e.code : null);
+      setError(outcome.error, typeof e?.code === "string" ? e.code : null);
+      setFiguresFrom(e?.body?.figures_from_ms ?? null);
     }
   }
 
@@ -533,8 +555,10 @@ export default function WithdrawBitcoin() {
   function handleReset() {
     setStage("form");
     setQuoteResp(null);
+    setFiguresFrom(null);
     setTrackingId(null);
     setTrackingSwap(null);
+    setLostPrepay(null);
     setError(null);
     setCountdown("");
     if (pollRef.current) clearInterval(pollRef.current);
@@ -583,6 +607,9 @@ export default function WithdrawBitcoin() {
   // a loop_unavailable error would say it again, so it is not shown.
   const shownError =
     error && !(error.code === "loop_unavailable" && advisor?.loopAlert?.loop_out) ? error.text : null;
+  const oldFigures = figuresFrom != null && (
+    <div className="text-dim" style={{ fontSize: "0.8125rem" }}>{COPY.oldFigures(ageLabel(figuresFrom, Date.now()))}</div>
+  );
 
   return (
     <div>
@@ -709,6 +736,7 @@ export default function WithdrawBitcoin() {
                   </div>
                 )}
                 {shownError && <div className="withdraw-error">{shownError}</div>}
+                {oldFigures}
                 <button
                   className="btn btn-primary"
                   style={{ width: "100%" }}
@@ -767,10 +795,15 @@ export default function WithdrawBitcoin() {
                     <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                       <div className="stat-label">You Will Receive</div>
                       <div className="stat-value" style={{ fontSize: "1.125rem", color: "var(--green)" }}>
-                        ~{fmtSats(q.amount_sat - netFee)}
+                        ~{fmtSats(loopOutReceivedSats(q))}
                       </div>
                     </div>
                   </div>
+                  {swapFee > 0 && (
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+                      Your wallet gets the amount less the Bitcoin network fee. The swap fee of {fmtSats(swapFee)} comes out of your connection on top of the amount.
+                    </div>
+                  )}
                   <QuoteFeeDetails swapFee={swapFee} minerFee={minerFee} prepay={prepay} />
                 </div>
               );
@@ -790,6 +823,7 @@ export default function WithdrawBitcoin() {
             )}
 
             {shownError && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{shownError}</div>}
+            {oldFigures}
 
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -817,11 +851,12 @@ export default function WithdrawBitcoin() {
             <span className="panel-title">
               <span className="icon">◎</span>Withdrawal Status
             </span>
-            <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason).cls}`}>
-              {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason).label}
+            <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).cls}`}>
+              {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).label}
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {shownError && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{shownError}</div>}
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                 <div className="stat-label">Amount</div>
@@ -852,11 +887,11 @@ export default function WithdrawBitcoin() {
                 border: "1px solid var(--border)",
                 borderRadius: 8,
                 fontSize: "0.875rem",
-                color: trackingSwap.status === "failed" ? "var(--red)" : "var(--text-2)",
+                color: trackingSwap.status === "failed" && isOver(trackingSwap) ? "var(--red)" : "var(--text-2)",
               }}
             >
-              {statusText(trackingSwap.status, trackingSwap.failure_reason)}
-              {!isTerminal(trackingSwap.status) && (
+              {statusText(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap), lostPrepay)}
+              {!isOver(trackingSwap) && (
                 <span
                   className="loading-shimmer"
                   style={{ display: "inline-block", width: 12, height: 12, borderRadius: "50%", marginLeft: 8, verticalAlign: "middle" }}
@@ -878,7 +913,7 @@ export default function WithdrawBitcoin() {
             )}
 
             {/* U24 H5: status polls failing — say so instead of spinning silently. */}
-            {!isTerminal(trackingSwap.status) && freshnessStatus(pollFresh, true) === "stale" && (
+            {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
                 <span className="alert-icon">⚠</span>
                 <div className="alert-body">
@@ -891,7 +926,13 @@ export default function WithdrawBitcoin() {
               </div>
             )}
 
-            {isTerminal(trackingSwap.status) && (
+            {mayStartAnother(trackingSwap) && (
+              <div style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>
+                Nothing has changed for a day, so you can start another withdrawal. If this one still finishes, both amounts will move.
+              </div>
+            )}
+
+            {(isOver(trackingSwap) || mayStartAnother(trackingSwap) || trackingSwap.status === "quote_created") && (
               <button className="btn btn-outline" onClick={handleReset} style={{ alignSelf: "flex-start" }}>
                 New Withdrawal
               </button>
@@ -1044,7 +1085,7 @@ export default function WithdrawBitcoin() {
                 </thead>
                 <tbody>
                   {history.map((s) => {
-                    const badge = memberSwapBadge(s.status, s.failure_reason);
+                    const badge = memberSwapBadge(s.status, s.failure_reason, askingLoop(s));
                     const isExpanded = expandedSwapId === s.id;
                     return (
                       <React.Fragment key={s.id}>
@@ -1052,7 +1093,7 @@ export default function WithdrawBitcoin() {
                           onClick={() => handleExpandSwap(s.id)}
                           style={{ cursor: "pointer", background: isExpanded ? "color-mix(in srgb, var(--amber) 6%, transparent)" : undefined }}
                         >
-                          <td className="td-primary">{formatDate(s.created_at)}</td>
+                          <td className="td-primary">{swapTime(s.created_at)}</td>
                           <td data-label="Amount" className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
                           <td data-label="Status"><span className={`badge ${badge.cls}`}>{badge.label}</span></td>
                           <td data-label="Fee" className="td-num td-mono col-secondary">
@@ -1085,8 +1126,8 @@ export default function WithdrawBitcoin() {
                                       </div>
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Status:</span>{" "}
-                                        <span className={`badge ${memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason).cls}`}>
-                                          {memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason).label}
+                                        <span className={`badge ${memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason, askingLoop(expandedDetail.swap_request)).cls}`}>
+                                          {memberSwapBadge(expandedDetail.swap_request.status, expandedDetail.swap_request.failure_reason, askingLoop(expandedDetail.swap_request)).label}
                                         </span>
                                       </div>
                                       <div>
@@ -1109,11 +1150,11 @@ export default function WithdrawBitcoin() {
                                       )}
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Created:</span>{" "}
-                                        {formatDate(expandedDetail.swap_request.created_at)}
+                                        {swapTime(expandedDetail.swap_request.created_at)}
                                       </div>
                                       <div>
                                         <span style={{ color: "var(--text-3)" }}>Updated:</span>{" "}
-                                        {formatDate(expandedDetail.swap_request.updated_at)}
+                                        {swapTime(expandedDetail.swap_request.updated_at)}
                                       </div>
                                       {expandedDetail.swap_request.destination_address && (
                                         <div style={{ gridColumn: "1 / -1" }}>
@@ -1127,7 +1168,7 @@ export default function WithdrawBitcoin() {
                                     {expandedDetail.swap_request.failure_reason && (
                                       <>
                                         <div style={{ color: "var(--red)", fontSize: "0.75rem" }}>
-                                          {loopFailureSentence(expandedDetail.swap_request.failure_reason, expandedDetail.swap_request.swap_type === "loop_in" ? "loop_in" : "loop_out")}
+                                          {loopFailureSentence(expandedDetail.swap_request.failure_reason, expandedDetail.swap_request.swap_type === "loop_in" ? "loop_in" : "loop_out", askingLoop(expandedDetail.swap_request), expandedDetail.lost_prepay_sat ?? null)}
                                         </div>
                                         <TechnicalDetails>
                                           <TechRow label="Failure code">{expandedDetail.swap_request.failure_reason}</TechRow>
@@ -1144,7 +1185,7 @@ export default function WithdrawBitcoin() {
                                         Bitcoin transaction: {expandedDetail.execution.onchain_txid}
                                       </div>
                                     )}
-                                    {!isTerminal(expandedDetail.swap_request.status) && (
+                                    {!isOver(expandedDetail.swap_request) && (
                                       <button
                                         className="btn btn-outline"
                                         style={{ alignSelf: "flex-start", fontSize: "0.75rem", padding: "4px 12px" }}

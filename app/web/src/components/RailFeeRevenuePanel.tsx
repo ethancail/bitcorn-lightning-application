@@ -131,10 +131,10 @@ function Figures({ data, doubted }: { data: RailFeeRevenueResponse; doubted: boo
       <div className="policy-card" style={{ cursor: "default" }}>
         <div>
           <div className="policy-card-label">Last 24h</div>
-          {/* "seen by this node": the window goes by when the node indexed a
-              settlement, so after an outage it holds what was caught up on. */}
+          {/* "seen by this node": one without its block's time counts by when the node
+              read it, so after an outage the window can hold what was caught up on. */}
           <div className="policy-card-meta">
-            seen by this node since{" "}
+            {last_24h.untimed_count > 0 && "seen by this node "}since{" "}
             {new Date(last_24h.from_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ·{" "}
             {last_24h.settlement_count} settlement{last_24h.settlement_count === 1 ? "" : "s"}
           </div>

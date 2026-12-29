@@ -27,6 +27,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: stubs.coinbase,
   placeMarketBuy: stubs.coinbase,
   pollOrder: stubs.coinbase,
@@ -35,7 +36,7 @@ vi.mock("./coinbaseClient", () => ({
 }));
 // The secret is never checked by the fetch stub; the label path is tested in krakenProvider.test.ts.
 vi.mock("./credentials", () => ({ decrypt: () => "kQH5HW/8p1uGOVjbgWA7FunAmGO8lsSUXNsu3eow76sz84Q18fWxnyRzBHCd3pd5nE9qa99HAZtuZuj6F1huXg==" }));
-vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })) }));
+vi.mock("../lightning/lnd", () => ({ createLndChainAddress: vi.fn(async () => ({ address: "bcrt1qstub" })), getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { clientOrderIdFor, runTick } from "./scheduler";
 import { seedToken, spotForMultiplier, spotRate } from "./__fixtures__/powerLawGates";

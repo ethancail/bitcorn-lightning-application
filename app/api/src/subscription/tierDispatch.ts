@@ -124,8 +124,11 @@ export function recomputeAllTiers(
       has_payment_row: 0 | 1;
     }>;
 
+  // `paid_through` as read: the operator's command (cli/count-payment.ts) credits from
+  // another process, and a tier worked out from the date before it would put a
+  // paid member back to lapsed until the next scan.
   const updateTier = db.prepare(
-    "UPDATE subscription SET current_tier = ? WHERE member_pubkey = ?",
+    "UPDATE subscription SET current_tier = ? WHERE member_pubkey = ? AND paid_through = ?",
   );
 
   for (const row of rows) {
@@ -138,8 +141,7 @@ export function recomputeAllTiers(
       graceDaysClose: policy.grace_days_close,
       nowMs: now,
     });
-    if (newTier !== row.old_tier) {
-      updateTier.run(newTier, row.member_pubkey);
+    if (newTier !== row.old_tier && updateTier.run(newTier, row.member_pubkey, row.paid_through).changes === 1) {
       summary.transitions.push({
         member_pubkey: row.member_pubkey,
         from: row.old_tier,

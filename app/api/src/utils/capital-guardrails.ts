@@ -1,6 +1,7 @@
 import { db } from "../db";
 import { getCapitalPolicy } from "../api/treasury-capital-policy";
 import { getLndChainBalance, getLndPendingChannels, getLndUtxos } from "../lightning/lnd";
+import { estimateOpenFeeSats } from "../fees/feeEstimates";
 
 const MIN_CHANNEL_SATS = 100_000;
 const MAX_CHANNEL_SATS = 16_777_215; // LND max channel size
@@ -28,7 +29,11 @@ export class CapitalGuardrailError extends Error {
  * using `getLndChainBalance()` directly; only the deploy-ratio
  * guardrail's numerator switches to this helper.
  */
-export async function getDeployableChainBalance(): Promise<{ chain_balance: number }> {
+export async function getDeployableChainBalance(): Promise<{
+  chain_balance: number;
+  /** Every coin of the wallet, receipts included: LND may spend any of them. */
+  utxos: Awaited<ReturnType<typeof getLndUtxos>>["utxos"];
+}> {
   const [{ chain_balance }, { utxos }] = await Promise.all([
     getLndChainBalance(),
     getLndUtxos(),
@@ -40,11 +45,11 @@ export async function getDeployableChainBalance(): Promise<{ chain_balance: numb
         .all() as Array<{ deposit_address: string }>
     ).map((r) => r.deposit_address),
   );
-  if (subscriptionAddresses.size === 0) return { chain_balance };
+  if (subscriptionAddresses.size === 0) return { chain_balance, utxos };
   const unsweptSats = utxos
     .filter((u) => subscriptionAddresses.has(u.address))
     .reduce((sum, u) => sum + (u.tokens ?? 0), 0);
-  return { chain_balance: chain_balance - unsweptSats };
+  return { chain_balance: chain_balance - unsweptSats, utxos };
 }
 
 /** Pending capacity from our own execution records (requested/submitted). */
@@ -196,12 +201,16 @@ function getLastPeerExpansionAt(peerPubkey: string): number | null {
 /**
  * Asserts that opening a channel to the given peer with the given capacity
  * does not violate any capital guardrail. Call immediately before openTreasuryChannel().
+ * @param feeRate - sat/vB the open will pay. null only for a preview that names no rate:
+ *                  the network fee is then left out.
+ * @returns the estimated network fee, or null when no rate was given
  * @throws CapitalGuardrailError with a descriptive message on policy violation
  */
 export async function assertCanExpand(
   peerPubkey: string,
-  capacitySats: number
-): Promise<void> {
+  capacitySats: number,
+  feeRate: number | null
+): Promise<number | null> {
   // Sanity: capacity in range
   if (!Number.isFinite(capacitySats) || capacitySats < MIN_CHANNEL_SATS || capacitySats > MAX_CHANNEL_SATS) {
     throw new CapitalGuardrailError(
@@ -210,11 +219,11 @@ export async function assertCanExpand(
   }
 
   const policy = getCapitalPolicy();
-  const [confirmedBalance, pendingChannels] = await Promise.all([
+  const [{ chain_balance: confirmedBalance, utxos }, pendingChannels] = await Promise.all([
     // Deploy-ratio numerator must net out unswept subscription
     // receipts; raw chain_balance would inflate available capital
     // with revenue that isn't deployable.
-    getDeployableChainBalance().then((r) => r.chain_balance),
+    getDeployableChainBalance(),
     getLndPendingChannels(),
   ]);
   const channels = pendingChannels.pending_channels ?? [];
@@ -232,12 +241,20 @@ export async function assertCanExpand(
   const dailyDeploySats = getDailyDeploySats();
   const lastPeerAt = getLastPeerExpansionAt(peerPubkey);
 
-  // A. Min on-chain reserve: after this open, (balance - pending) - new_capacity >= min_reserve
-  // We treat "after" as: confirmed - (pending + capacitySats) >= min_reserve
-  const balanceAfterReserving = confirmedBalance - pendingSats - capacitySats;
+  // A. Min on-chain reserve: what is left after the pending opens, this one and
+  // its network fee.
+  const openFeeSats = feeRate == null ? null : estimateOpenFeeSats(utxos, capacitySats, feeRate);
+  const balanceAfterReserving = confirmedBalance - pendingSats - capacitySats - (openFeeSats ?? 0);
   if (balanceAfterReserving < policy.min_onchain_reserve_sats) {
     throw new CapitalGuardrailError(
-      `Policy violation: min on-chain reserve would be breached (would have ${balanceAfterReserving} sats, min ${policy.min_onchain_reserve_sats})`
+      `Policy violation: min on-chain reserve would be breached (would have ${balanceAfterReserving} sats` +
+        (openFeeSats == null ? "" : ` after a network fee of about ${openFeeSats}`) +
+        `, min ${policy.min_onchain_reserve_sats})`
+    );
+  }
+  if (feeRate != null && openFeeSats == null) {
+    throw new CapitalGuardrailError(
+      "Not opened: the network fee can't be estimated, because the wallet's confirmed bitcoin doesn't cover this channel and its fee."
     );
   }
 
@@ -302,4 +319,5 @@ export async function assertCanExpand(
       `peer_after=${peerDeployedSats + capacitySats}/${policy.max_peer_capacity_sats} ` +
       `reserve_after=${balanceAfterReserving} (min ${policy.min_onchain_reserve_sats})`
   );
+  return openFeeSats;
 }

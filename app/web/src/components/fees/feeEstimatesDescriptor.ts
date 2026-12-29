@@ -26,9 +26,16 @@ export const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 /** P18: the data's age is shown beside the figures from this age on (P10 governs up to 30 min). */
 export const SHOW_DATA_AGE_FROM_MS = 10 * 60 * 1000;
 
+/** The server's own limit (api: FEE_RATE_CEILING_SAT_PER_VBYTE) and sizes (SIZE_VB),
+ *  for a typed rate: with no estimate there is no answer that carries them. */
+const MAX_RATE = 200;
+const SIZES_VB = { open: 155, close: 192 } as const;
+
 export const FEE_COPY = {
-  /** O7: no figure, submit blocked. */
+  /** O7: no figure, submit blocked; on the treasury, until it types a rate. */
   unavailable: "Fee estimate unavailable",
+  typeRate: "Type a fee rate (sat/vB)",
+  typeRateHint: `A whole number from 1 to ${MAX_RATE}. If it's too low, the transaction can wait for days.`,
   /** P15 (a): the option shows its figure, blocked, with the ceiling as the reason. */
   aboveCeiling: (ceiling: number) => `Above the ${ceiling} sat/vB limit — wait for fees to fall`,
   /** D6 ruling: LND refused the rate as below this node's relay floor. */
@@ -47,14 +54,38 @@ export const FEE_COPY = {
   }),
   /** R2: a cooperative close's rate is an offer to the peer. */
   closeRateHeading: "Fee rate proposed to the peer",
-  /** D3 / R2: the close cost's qualifier, after FeeCost's figure: "about $X
-   *  proposed — the final fee is often higher" (ruling 4 of member-first-run-ui's
-   *  review, 2026-11-18; it replaced "about $X, if accepted"). With no price,
-   *  FeeCost's sats fallback: "~N sats proposed — the final fee is often higher". */
-  closeCostQualifier: "proposed — the final fee is often higher",
-  /** R3: interim payer wording until Q8's config half is read. */
-  closePayer: "The fee is paid by whoever opened the channel.",
+  /** The box to tick when the other side pays. */
+  closeAgreed: (name: string) => `${name} has agreed to this close and to paying the fee.`,
 };
+
+/**
+ * Who pays a close, and about how much (Ethan, 2026-12-28). Whoever opened the
+ * channel pays: LND's rule for the closes our nodes make. `opener` is the
+ * channel's is_initiator: 1 this node, 0 the other side, null not read yet, when
+ * the close stays blocked. The server asks LND again before it closes.
+ */
+export function closePayer(p: {
+  opener: number | null | undefined;
+  name: string;
+  sats: number | null;
+  usdPerBtc: number | null;
+}): { payer: "us" | "them" | "unknown"; text: string } {
+  if (p.opener !== 0 && p.opener !== 1) {
+    return {
+      payer: "unknown",
+      text: "It isn't known yet who opened this channel, so who pays the fee can't be shown. Try again in a minute.",
+    };
+  }
+  const who = p.opener === 1 ? "BitCorn" : p.name;
+  const amount =
+    p.sats == null
+      ? "."
+      : `: about ${p.usdPerBtc != null ? `${formatUsd(p.sats, p.usdPerBtc).text} (${formatSats(p.sats)})` : formatSats(p.sats)} at this speed, often more.`;
+  const text = `${who} opened this channel, so ${who} pays the closing fee${amount}`;
+  return p.opener === 1
+    ? { payer: "us", text }
+    : { payer: "them", text: `${text} It comes out of ${p.name}'s balance.` };
+}
 
 /** P12: rounded ranges, arithmetic on block intervals; "estimate" under the LND fallback (O1). */
 export function timeText(o: Pick<FeeEstimateOption, "time_minutes" | "estimate">): string {
@@ -66,6 +97,20 @@ export function timeText(o: Pick<FeeEstimateOption, "time_minutes" | "estimate">
 export function feeOptions(est: FeeEstimates | null): FeeEstimateOption[] | null {
   if (!est || est.source === "unavailable" || !est.options) return null;
   return FEE_OPTION_ORDER.map((k) => est.options![k]);
+}
+
+/** What a card shows and sends: an estimate's option, or the rate the treasury typed. */
+export type ChosenFee = Pick<FeeEstimateOption, "rate" | "cost_sats"> & { label: string };
+
+export function chosenOption(o: FeeEstimateOption): ChosenFee {
+  return { rate: o.rate, cost_sats: o.cost_sats, label: FEE_OPTION_LABEL[o.key] };
+}
+
+/** The typed rate, or null when it isn't one the server takes. */
+export function typedFee(text: string): ChosenFee | null {
+  const rate = /^\d{1,3}$/.test(text) ? Number(text) : 0;
+  if (rate < 1 || rate > MAX_RATE) return null;
+  return { rate, cost_sats: { open: rate * SIZES_VB.open, close: rate * SIZES_VB.close }, label: "Typed by you" };
 }
 
 /** P15: an option above the ceiling is blocked. */

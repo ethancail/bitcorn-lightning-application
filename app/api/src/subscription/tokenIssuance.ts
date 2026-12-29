@@ -58,6 +58,7 @@ import { getTreasurySigningKeypair } from "./treasuryKeypair";
 import { allocateSubscriptionForMember } from "./addressAllocator";
 import { recomputeAllTiers } from "./tierDispatch";
 import { getSubscriptionPolicy } from "./policy";
+import { withinSignUpLimit } from "./signUpLimit";
 
 export type TokenScope = "full" | "payment";
 
@@ -68,10 +69,11 @@ export interface MintedToken {
   expires_at_sec: number;
 }
 
-// Post-v1.17.4 self-service, issuance never denies. Missing subscription
-// rows are auto-allocated; lapsed tiers mint payment-scope tokens. The
-// only failure paths are exceptions (treasury LND down, first-run not
-// acknowledged, DB write failure) which propagate up as 500.
+// Post-v1.17.4 self-service, issuance never denies a node that has a row; lapsed
+// tiers mint payment-scope tokens. A node without one gets a row, unless too many
+// newcomers came this hour: that throws SignUpsFullError (signUpLimit.ts), the
+// caller's 429. Other exceptions (treasury LND down, first-run not acknowledged,
+// DB write failure) propagate up as 500.
 export type IssuanceResult = { kind: "minted"; token: MintedToken };
 
 const TOKEN_LIFETIME_SEC = 24 * 60 * 60;
@@ -95,10 +97,13 @@ export function scopeForTier(tier: string): TokenScope {
 /**
  * Resolves a member pubkey to a tier + auxiliary state, then mints
  * a token per spec §6.3 as refined by the Stage 5a deltas record.
- * Pure of HTTP — caller wires the result to a 200, a throw to a 500.
+ * Pure of HTTP — caller wires the result to a 200, SignUpsFullError
+ * to a 429, and any other throw to a 500.
  */
 export async function issueTokenForPubkey(
   memberPubkey: string,
+  /** The caller's internet address, when it came through Cloudflare. */
+  ip: string | null = null,
 ): Promise<IssuanceResult> {
   const treasuryPubkey = (ENV.treasuryPubkey ?? "").toLowerCase();
   const requestedPubkey = memberPubkey.toLowerCase();
@@ -131,7 +136,7 @@ export async function issueTokenForPubkey(
   // request just created the row, the existing row is returned and
   // the recompute is a no-op.
   if (!row) {
-    await allocateSubscriptionForMember(requestedPubkey, "fresh");
+    await withinSignUpLimit(requestedPubkey, ip, () => allocateSubscriptionForMember(requestedPubkey, "fresh"));
     recomputeAllTiers(getSubscriptionPolicy());
     row = db
       .prepare(

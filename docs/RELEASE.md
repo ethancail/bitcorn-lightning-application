@@ -547,6 +547,13 @@ The `release` job re-points `latest` once per release, after the merge, so it la
 tag. Nothing consumes it: compose pins exact versions. A manual `workflow_dispatch` builds
 nothing; on `main` it does what the push does, on any other ref it only runs the checks.
 
+### A new settlement contract
+The web ships our SettlementRouter's address for each chain (`ROUTER_ADDRESS_BY_CHAIN` in
+`app/web/src/stablecoin/contract.ts`) and sends to no other. So a new contract goes: a release that
+names it, then the Worker's `SETTLEMENT_ROUTER_ADDRESS`. From that change on, nodes on an older
+release can't send, and nodes on the new one couldn't before it. Take the address from the deploy
+record in the rail's repository, not from the Worker.
+
 ### A new member-facing route goes in two lists
 A route that members' nodes call on the treasury arrives through its public tunnel,
 where two lists each let three routes through and refuse the rest:
@@ -667,26 +674,14 @@ content can change under a node on any container recreate — including during a
 unrelated release. **Prevents:** attributing a tunnel regression to your release
 when the tunnel image changed underneath it.
 
-### `scripts/init-secrets.sh` does nothing — do not add it to a checklist
-It generates `db.key`, `jwt.key`, `hmac.key` under `/data/secrets`. **All three are
-read nowhere in the repo**, and the script is **invoked nowhere** — not by compose,
-by any Dockerfile, by CI, or by any npm script. It also carries a `TODO` at the top
-("Generate and store required secrets"), which makes it read like pending work
-rather than dead code. It is dead code.
-
-Secrets that actually exist at runtime are written lazily by the API, on first need,
-mode `0600` under a `0700` directory:
+### Secrets and migrations need no step
+The API makes its secrets itself, on first need, mode `0600` under a `0700` directory:
 - `app/api/src/subscription/treasuryKeypair.ts` — Ed25519 signing key
 - `app/api/src/autoBuy/credentials.ts` — auto-buy master key
 
-**Prevents:** adding a "run init-secrets" step to a release or recovery checklist
-and believing the node is provisioned because it printed success.
-
-### `scripts/migrate.sh` is never invoked
-It exists; the only reference anywhere is prose in `scripts/README.md`. Migrations
-run via `runMigrations()` when the API starts (step 9). **Prevents:** a manual
-migration step in a release checklist that does nothing, or worse, is expected to
-have done something.
+Migrations run when the API starts (`runMigrations()`, step 9). The two scripts that
+looked like steps for this, `init-secrets.sh` and `migrate.sh`, were run by nothing and
+are gone.
 
 ---
 
@@ -721,7 +716,7 @@ end to end, farmers get a normal update prompt, and the fleet converges on one
 known build. Slower, but it is the only route with every past release behind it —
 `docs/release-history.md` has the run tally and the version → commit mapping.
 
-### The untested downgrade, if you cannot wait
+### The untested downgrade, if you cannot wait (to v1.18.9 or later only)
 
 Sketch only. Read every line before running any of it.
 
@@ -742,12 +737,11 @@ sudo umbreld client apps.restart.mutate --appId bitcorn-lightning-node
 `grep -c 'image: ghcr.io' docker-compose.yml` before assuming the three above are
 all of them.
 
-⚠ **The `loopd` line only swaps cleanly back to v1.18.9 or later.** Earlier
-releases ran Lightning Terminal in that service slot — same service *name*, a
-completely different command list and a required `LIT_PASSWORD` — so a target
-below v1.18.9 is **not** an image-tag swap at all; it is a whole-service-block
-restore. The identical service name makes two incompatible configurations look
-interchangeable. Do not `sed` your way across that boundary.
+⚠ **Below v1.18.9 there is no way back, only a new release.** Never run the lines
+above with a target below v1.18.9: ship the forward fix. Up to v1.18.8 the service
+named `loopd` ran Lightning Terminal, with another command list, a required
+`LIT_PASSWORD` and `LOOP_GRPC_PORT` 8443. The name is the same, so a changed image
+tag looks right and leaves a node that is half one release and half the other.
 
 ### ⚠ Genuinely unknown — do not guess at these
 
