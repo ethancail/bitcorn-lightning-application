@@ -336,26 +336,31 @@ export function bootSideEffects(): void {
     });
   }
 
+  // The payment scan runs after every sync round, one that failed too: members
+  // are answered only once a scan has looked (subscription/firstLook.ts), and it
+  // makes the LND reads it judges by itself. It never overlaps itself, and is a
+  // no-op (with a skipped_reason) until the operator has acknowledged the
+  // first-run gate (subscription/firstRunGate.ts).
+  const scanForPayments = () =>
+    scanSubscriptionDeposits().catch((err) =>
+      console.warn("[subscription] payment scan failed:", err?.message ?? String(err)));
+
   (async () => {
     try {
       const sync = await syncLndState();
-      // Subscription detection runs after LND sync resolves so the
-      // address-set / channel-state it joins on is fresh. No-op (with a
-      // skipped_reason) when the operator hasn't acknowledged the
-      // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
-      await scanSubscriptionDeposits();
       if (sync.ok) console.log("[lnd] initial sync complete");
       else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
+    await scanForPayments();
 
     setInterval(() => {
       syncLndState()
-        .then(() => scanSubscriptionDeposits())
         .catch(err =>
           console.warn("[lnd] periodic sync failed:", lndFaultDetail(err))
-        );
+        )
+        .then(scanForPayments);
       // Drive-mode P3 (R40(8)): a read-only fee-estimate sample for "calm",
       // at most one per 10 minutes (transfers/feeSamples.ts). Off the sync
       // chain, so it can neither delay nor fail it.
