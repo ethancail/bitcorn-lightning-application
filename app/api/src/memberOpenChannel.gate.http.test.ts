@@ -24,7 +24,7 @@ import path from "path";
 import crypto from "crypto";
 import { PassThrough } from "stream";
 import type http from "http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONFIRMATION_HEADER } from "./utils/action-confirmation";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-member-open-gate-"));
@@ -41,6 +41,8 @@ const m = vi.hoisted(() => ({
   openCalls: 0,
   connectCalls: 0,
   openRejectsWith: null as unknown,
+  /** Set: the funding call hangs until the test settles it. */
+  hang: null as Promise<unknown> | null,
   pending: [] as any[],
   channels: [] as any[],
 }));
@@ -60,16 +62,20 @@ vi.mock("./lightning/lnd", async (importOriginal) => {
     },
     openTreasuryChannel: async () => {
       m.openCalls++;
+      if (m.hang) return m.hang;
       if (m.openRejectsWith !== null) throw m.openRejectsWith;
       return { transaction_id: "ab".repeat(32), transaction_vout: 0 };
     },
   };
 });
 
+let db: typeof import("./db").db;
 let handleRequest: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
+  ({ db } = await import("./db"));
+  (await import("./db/migrate")).runMigrations();
   ({ handleRequest } = await import("./index"));
 });
 
@@ -78,6 +84,8 @@ beforeEach(() => {
   m.openCalls = 0;
   m.connectCalls = 0;
   m.openRejectsWith = null;
+  m.hang = null;
+  db.exec("DELETE FROM treasury_expansion_executions");
   m.pending = [];
   m.channels = [];
 });
@@ -258,5 +266,44 @@ describe("lightning-tx 1 — a member's second hub open is refused before any fu
     const r = await open();
     expect(r.status).toBe(200);
     expect(m.openCalls).toBe(1);
+  });
+});
+
+// An opening that hangs (backlog e0c0db6fe9). LND goes on with one whose caller is
+// gone, so a second one could fund a second connection: the first is written down
+// before it starts, and holds up the next until it ends, or for an hour.
+describe("a member's opening that hangs", () => {
+  const notes = () => db.prepare("SELECT status, funding_txid FROM treasury_expansion_executions").all();
+  afterEach(() => void vi.useRealTimers());
+
+  it("is written down and answered; a second is refused; the late result is kept", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    m.status = statusWith(true);
+    let finish!: (r: unknown) => void;
+    m.hang = new Promise((r) => (finish = r));
+    const first = open();
+    await vi.waitFor(() => expect(m.openCalls).toBe(1));
+    expect(notes()).toEqual([{ status: "requested", funding_txid: null }]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await first).toEqual({ status: 504, body: { error: "hub_open_unanswered" } });
+
+    expect(await open()).toEqual({ status: 409, body: { error: "hub_open_unfinished" } });
+    expect(m.openCalls).toBe(1);
+
+    finish({ transaction_id: "ef".repeat(32), transaction_vout: 0 });
+    await vi.waitFor(() => expect(notes()).toEqual([{ status: "succeeded", funding_txid: "ef".repeat(32) }]));
+  });
+
+  it("permit: a failed one lets the next start at once, and one without an end after an hour", async () => {
+    m.status = statusWith(true);
+    m.openRejectsWith = [503, "PeerIsNotOnline"];
+    await open();
+    m.openRejectsWith = null;
+    expect((await open()).status).toBe(200);
+
+    db.prepare("UPDATE treasury_expansion_executions SET status = 'requested', created_at = ?").run(Date.now() - 61 * 60_000);
+    expect((await open()).status).toBe(200);
+    expect(m.openCalls).toBe(3);
   });
 });

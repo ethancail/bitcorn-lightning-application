@@ -203,6 +203,10 @@ export default function WithdrawBitcoin() {
     setErrorState(text == null ? null : { text, code });
   }, []);
 
+  // From when the figures are that the last answer went by, when they were old and
+  // the node couldn't read them again (the API's figures_from_ms).
+  const [figuresFrom, setFiguresFrom] = useState<number | null>(null);
+
   // ─── Quote state ──────────────────────────────────────────────────────
   const [quoteResp, setQuoteResp] = useState<SwapQuoteResponse | null>(null);
   const [quoteDeadline, setQuoteDeadline] = useState<number | null>(null);
@@ -478,6 +482,7 @@ export default function WithdrawBitcoin() {
   // ─── Get Quote ────────────────────────────────────────────────────────
   async function handleGetQuote() {
     setError(null);
+    setFiguresFrom(null);
     if (amount <= 0) { setError("Enter an amount"); return; }
     if (minW != null && amount < minW) { setError(`Minimum withdrawal is ${minW.toLocaleString()} sats`); return; }
     if (!address) { setError("No destination address — try generating a new one"); return; }
@@ -488,12 +493,14 @@ export default function WithdrawBitcoin() {
         destination_address: address,
       });
       setQuoteResp(resp);
+      setFiguresFrom(resp.figures_from_ms ?? null);
       setQuoteDeadline(quoteDeadlineMs(resp.swap_request, Date.now()));
       setStage("quoted");
     } catch (e: any) {
       const running = e?.code === "swap_running" ? await runningSwap("loop_out") : null;
       if (running) return follow(running, e.detail ?? null);
       setError(memberSwapErrorText(e, "Failed to get quote"), typeof e?.code === "string" ? e.code : null);
+      setFiguresFrom(e?.body?.figures_from_ms ?? null);
       setStage("form");
     }
   }
@@ -540,6 +547,7 @@ export default function WithdrawBitcoin() {
       if ("follow" in outcome) return follow(outcome.follow, outcome.note);
       setStage("quoted");
       setError(outcome.error, typeof e?.code === "string" ? e.code : null);
+      setFiguresFrom(e?.body?.figures_from_ms ?? null);
     }
   }
 
@@ -547,6 +555,7 @@ export default function WithdrawBitcoin() {
   function handleReset() {
     setStage("form");
     setQuoteResp(null);
+    setFiguresFrom(null);
     setTrackingId(null);
     setTrackingSwap(null);
     setLostPrepay(null);
@@ -598,6 +607,9 @@ export default function WithdrawBitcoin() {
   // a loop_unavailable error would say it again, so it is not shown.
   const shownError =
     error && !(error.code === "loop_unavailable" && advisor?.loopAlert?.loop_out) ? error.text : null;
+  const oldFigures = figuresFrom != null && (
+    <div className="text-dim" style={{ fontSize: "0.8125rem" }}>{COPY.oldFigures(ageLabel(figuresFrom, Date.now()))}</div>
+  );
 
   return (
     <div>
@@ -724,6 +736,7 @@ export default function WithdrawBitcoin() {
                   </div>
                 )}
                 {shownError && <div className="withdraw-error">{shownError}</div>}
+                {oldFigures}
                 <button
                   className="btn btn-primary"
                   style={{ width: "100%" }}
@@ -810,6 +823,7 @@ export default function WithdrawBitcoin() {
             )}
 
             {shownError && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{shownError}</div>}
+            {oldFigures}
 
             <div style={{ display: "flex", gap: 8 }}>
               <button

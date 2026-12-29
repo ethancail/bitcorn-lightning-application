@@ -6,7 +6,9 @@
  * `provider_update` event (swapPoller.ts): cost_server (the swap service's
  * fee), cost_onchain (the Bitcoin network fee) and cost_offchain (Lightning
  * routing). The poller sets actual_fee_sat to their sum at completion, so the
- * receipt's total is that same sum, read from the same event.
+ * receipt's total is that same sum, read from the same event. A Top Up's
+ * cost_onchain is the fee of the node's own transaction when LND has it
+ * (swapPoller.ts, topUpNetworkFee); loopd's own figure is a little under it.
  *
  * Read-only. Null unless the swap completed AND a completed provider_update
  * carries the costs: a row from before the poller wrote them has a fee and no

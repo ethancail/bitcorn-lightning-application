@@ -424,9 +424,6 @@ curl -sS -X POST http://localhost:3101/lnd/sync \
 
 curl -sS -X POST http://localhost:3101/api/admin/subscription/acknowledge-first-run \
   -H 'Content-Type: application/json'
-
-curl -sS -X POST http://localhost:3101/api/treasury/rebalance/loop-out/auto \
-  -H 'Content-Type: application/json'
 ```
 
 Two `curl` habits now fail: `curl -X POST <url>` alone sends no Content-Type, and `curl -d '…' <url>` alone sends `application/x-www-form-urlencoded`. Add the header to both.

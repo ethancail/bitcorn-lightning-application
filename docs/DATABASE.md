@@ -138,7 +138,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 - `payments_inbound` — confirmed inbound invoices
 - `payments_outbound` — outbound attempts (pay endpoint + network pay; used for rate limiting)
 - `payments_forwarded` — forwarding history for routing revenue
-- `network_payments` — invoice-based payment records (direction, status, USD conversion, counterparty, memo; `max_fee_sats` since 063). The USD amount is stored only when the cached rate is fresh
+- `network_payments` — invoice-based payment records (direction, status, USD conversion, counterparty, memo; `max_fee_sats` since 063; `fee_msats`, the exact fee of a send, since 111, null on older rows: totals add up `fee_sats`). The USD amount is stored only when the cached rate is fresh
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied
@@ -193,6 +193,8 @@ The treasury push that used these tables was deleted by ruling D2 of `decisions/
 ⚠ **Changing the price.** There is no screen for it: `UPDATE subscription_policy SET price_sats = … WHERE id = 1`, or a migration. Read the number twice: a price counts from the next scan, 15 seconds later, so 5 instead of 50000 would give a payment made then hundreds of years. Corrected within the hour, the wrong price never counts for a payment after the correction.
 
 All timestamps are stored as milliseconds unless noted in a migration.
+
+A member's node writes each opening of its own connection to the treasury to `treasury_expansion_executions` too, before it starts (`src/lightning/memberOpening.ts`).
 
 ## Querying the DB on Umbrel
 

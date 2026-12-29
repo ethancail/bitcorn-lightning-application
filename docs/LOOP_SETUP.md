@@ -96,7 +96,6 @@ Treasury-side (all require treasury role):
 | GET | `/api/treasury/rebalance/loop-out/quote?amount_sats=N` | Cost breakdown |
 | GET | `/api/treasury/rebalance/loop-out/status` | Loop status + in-flight swaps |
 | POST | `/api/treasury/rebalance/loop-out` | Manual swap (`{ channel_id, amount_sats }`) |
-| POST | `/api/treasury/rebalance/loop-out/auto` | Auto-rebalance all critical channels |
 
 Member-side swaps are a separate family under `/api/swaps/loop-out` and
 `/api/swaps/loop-in` (quote + execute for each), served by `src/swaps/`. See
@@ -118,7 +117,6 @@ forward. That file is authoritative; this table is a copy and can drift.
 | `LOOP_MAX_SWAP_FEE_PCT` | `15` | Sanity check on a quote's **swap-fee component**, as a % of swap amount. Not a ceiling sent to loopd: `max_swap_fee` is the quoted swap fee |
 | `LOOP_ROUTING_FEE_CAP_PPM` | `10000` | Routing-fee cap (1%), applied separately to the swap payment and the prepay; sent as both routing ceilings, and the pre-initiation route probe refuses a route over it |
 | `LOOP_MINER_FEE_MARGIN_PCT` | `50` | Before initiation, a fresh quote's miner fee above the quoted one plus this % refuses the swap |
-| `LOOP_MIN_REBALANCE_SATS` | `50000` | Minimum swap amount of `POST …/loop-out/auto` |
 | `SWAP_TREASURY_EGRESS_RESERVE_SAT` | `100000` | What the channel a treasury Loop Out leaves by must keep |
 | `TREASURY_MAX_DAILY_LOOP_OUT_SAT` | `2000000` | The most the treasury may loop out in 24 hours (ruled 2026-12-22). Never off: unset or empty gives the default, and a malformed value gives **0, not the default**, which refuses every treasury swap |
 | `LOOP_CONF_TARGET` | `6` | On-chain confirmation target, in blocks |
@@ -130,7 +128,7 @@ silently (`app/api/src/config/numberEnv.ts`). Plain digits only — no sign,
 exponent or separator. The ranges: `LOOP_GRPC_PORT` 1–65,535;
 `LOOP_MAX_SWAP_FEE_PCT` above 0 and at most 100, decimals allowed;
 `LOOP_ROUTING_FEE_CAP_PPM` 1–1,000,000; `LOOP_MINER_FEE_MARGIN_PCT` 0–100,
-decimals allowed; `LOOP_MIN_REBALANCE_SATS` 0 or more; `LOOP_CONF_TARGET` 2 or
+decimals allowed; `LOOP_CONF_TARGET` 2 or
 more (loopd refuses a lower target).
 Before this, a malformed value became `NaN` and switched the check it fed off.
 
@@ -199,14 +197,13 @@ keeps its retries.
 ## Safety guardrails
 
 - **Every treasury Loop Out pays the treasury's own wallet**: the server makes
-  the address, on the manual button and the automatic paths alike. No request
+  the address, for the button and the API route alike. No request
   can name one.
 - **Daily loss cap** applies to every treasury Loop Out, whichever way it came,
   over its fees: swap + miner, not the prepay. The network fees of channels the
   treasury opens or closes count toward the same cap. The check and the record are one
-  step (`chargeDailyLoss`, `src/utils/loss-cap.ts`). `/auto` halts its whole
-  run when the cap is reached.
-- **The other limits, the same for the button and the two API routes** (`src/swaps/treasuryLoopOutGuards.ts`): the 50% rule below, an
+  step (`chargeDailyLoss`, `src/utils/loss-cap.ts`).
+- **The other limits, the same for the button and the API route** (`src/swaps/treasuryLoopOutGuards.ts`): the 50% rule below, an
   active channel, one running swap per channel, a floor of
   `SWAP_TREASURY_EGRESS_RESERVE_SAT` (100,000 sats) left in the channel, and a
   daily amount limit of `TREASURY_MAX_DAILY_LOOP_OUT_SAT` (2,000,000 sats).

@@ -138,10 +138,10 @@ const LOOP_IN_CEILING_FIELDS: Field[] = [
  * action-confirmation.coverage.test.ts, which re-derives this set from the
  * TypeScript AST and fails if it drifts from what is written here.
  *
- * TWO reachable routes are deliberately absent, and their absence is enforced
- * as EXEMPT_MUTATIONS entries rather than left implicit: /api/autobuy/execute-now
- * and /api/treasury/rebalance/loop-out/auto take NO consequential caller-supplied
- * parameter, so there is nothing to prove knowledge of. Ruled for both by
+ * ONE reachable route is deliberately absent, and its absence is enforced as an
+ * EXEMPT_MUTATIONS entry rather than left implicit: /api/autobuy/execute-now takes
+ * NO consequential caller-supplied parameter, so there is nothing to prove
+ * knowledge of. Ruled by
  * bitcorn-research/decisions/2026-11-10-treasury-price-trust-lnd-signed-status-
  * cap-address-pin-and-sibling-exemption-ground.md D8, which
  * decisions/2026-11-10-treasury-price-trust-no-parameter-outflow-routes-exempt-
@@ -369,10 +369,9 @@ export const EXEMPT_MUTATIONS: Array<{ method: string; match: Matcher; why: stri
   //    exemption inside the 2026-09-03 domain. (This comment used to cite a
   //    "decision 2026-08-18"; no vault record of it exists.) Pay-from-node's
   //    D4 (decisions/2026-11-05-pay-from-node-confirmation-by-echo-settlement-
-  //    guard-and-price-ceiling.md) left these two exactly as they are; pay-
-  //    from-node, once the third, left this group by its D1 and is in
-  //    CONFIRMED_ROUTES.
-  { method: "POST", match: { kind: "exact", url: "/api/treasury/rebalance/loop-out/auto" }, why: "group3-no-parameter" },
+  //    guard-and-price-ceiling.md) left this one as it is; pay-from-node, once
+  //    in this group, left it by its D1 and is in CONFIRMED_ROUTES. So did
+  //    the treasury's automatic Loop Out, whose route is gone.
   //    execute-now does carry one field since 2026-12-28, expected_next_run_at: which
   //    scheduled buy the press is for. It can only refuse (409), never choose what is
   //    bought, so it isn't a consequential parameter and nothing changes here.

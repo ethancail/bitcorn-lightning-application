@@ -1,6 +1,6 @@
 // The limits on every treasury Loop Out (Ethan's rulings, 2026-12-22): the Swap
-// Operations button (swapService.ts), POST /api/treasury/rebalance/loop-out and
-// its /auto twin (both lightning/rebalance-loop.ts).
+// Operations button (swapService.ts) and POST /api/treasury/rebalance/loop-out
+// (lightning/rebalance-loop.ts).
 //
 //   daily_amount_limit     ENV.treasuryMaxDailyLoopOutSat, in 24 hours. Always on.
 //   daily_loss_cap         capital policy max_daily_loss_sats, over the swap's

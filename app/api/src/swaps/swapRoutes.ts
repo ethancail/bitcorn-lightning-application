@@ -31,7 +31,10 @@ import { isLoopAvailable } from "./loopProvider";
 import { assertNoneRunning } from "./running";
 import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
-import { getLndChainAddresses } from "../lightning/lnd";
+import { getLndChainAddresses, getLndChannels } from "../lightning/lnd";
+import { getHubChannelForDisplay } from "../lightning/hubChannel";
+import { persistChannels } from "../lightning/persist-channels";
+import { channelDataFreshness } from "../api/memberStatsFreshness";
 import { LND_GOSSIP_CALL_TIMEOUT_MS } from "../lightning/callDeadline";
 import { ENV } from "../config/env";
 
@@ -115,6 +118,22 @@ async function refusedAddress(res: Res, address: unknown): Promise<boolean> {
   return true;
 }
 
+/** A withdrawal is judged by the connection's stored figures. When they are 5
+ *  minutes old or more, LND is asked again first. If it doesn't answer, nothing more
+ *  is refused (Ethan's ruling of 2026-08-25 for figures like these): the withdrawal
+ *  is judged as before, and the answer says from when the figures are. */
+async function refreshOldFigures(): Promise<{ figures_from_ms?: number }> {
+  const from = getHubChannelForDisplay()?.updated_at;
+  if (from === undefined || channelDataFreshness(from, Date.now()).staleness === "fresh") return {};
+  try {
+    await persistChannels((await getLndChannels()).channels);
+    return {};
+  } catch (e) {
+    console.warn("[swaps] member Loop Out: the connection's figures are old, and LND couldn't be read:", e);
+    return { figures_from_ms: from };
+  }
+}
+
 /** The body's text; an empty one reads as `{}`, so the route's own checks answer it. */
 function parseBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
@@ -165,6 +184,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
     return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
   }
 
+  const figures = await refreshOldFigures();
+
   // Phase 1: the pre-quote policy, before any swap_requests row or loopd quote
   // exists (drive-mode P1 item 7) — the shape Loop In already has.
   const preCheck = await checkMemberLoopOutPolicy({ nodePubkey: node.pubkey, amountSat });
@@ -173,7 +194,7 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
       console.error("[swaps] member Loop Out quote: Loop Out terms unavailable:", preCheck.reason);
       return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
     }
-    return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code });
+    return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code, ...figures });
   }
 
   if (destinationAddress && (await refusedAddress(res, destinationAddress))) return;
@@ -209,7 +230,7 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
     excludeSwapRequestId: swapRequest.id, // drive-mode P3, R26(1): not its own row twice
   });
 
-  json(res, 200, { swap_request: swapRequest, quote, ceilings: ceilingsFor(swapRequest), policy_check: policy });
+  json(res, 200, { swap_request: swapRequest, quote, ceilings: ceilingsFor(swapRequest), policy_check: policy, ...figures });
 }
 
 export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promise<void> {
@@ -236,6 +257,8 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
 
   if (refusedWhileRunning(res, node.pubkey, "loop_out", existing.id)) return;
 
+  const figures = await refreshOldFigures();
+
   // Enforce policy before execution
   const policy = await checkMemberLoopOutPolicy({
     nodePubkey: node.pubkey,
@@ -254,7 +277,7 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
       );
       return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
     }
-    return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
+    return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code, ...figures });
   }
 
   if (await refusedAddress(res, destinationAddress)) return;

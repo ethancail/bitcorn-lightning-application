@@ -596,7 +596,7 @@ function PayInvoiceForm({
           )}
         </div>
         <div>
-          <strong>Fee:</strong> {fmtSats(result.fee_sats)}
+          <strong>Fee:</strong> {result.fee_sats === 0 && result.fee_msats ? UNDER_ONE_SAT : fmtSats(result.fee_sats)}
         </div>
         <div>
           <strong>To:</strong> <span className="ident">{resolveContactName(result.destination, contacts)}</span>
@@ -792,11 +792,15 @@ function PayInvoiceForm({
 
 // ─── Fee text ────────────────────────────────────────────────────────────────
 
+/** A fee that isn't nothing and isn't a whole sat. */
+const UNDER_ONE_SAT = "Under 1 sat";
+
 /** One string per fee state (drive-mode P1 item 5): a zero fee, a pending
  *  payment and a failed one read differently, where all three used to be "—". */
 function feeText(p: NetworkPayment): string {
   switch (p.fee_state) {
     case "paid": return fmtSats(p.fee_sats);
+    case "under_one": return UNDER_ONE_SAT;
     case "zero": return fmtSats(0);
     case "pending": return "Pending";
     case "failed": return "None (failed)";

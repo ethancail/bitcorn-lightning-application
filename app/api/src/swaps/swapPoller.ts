@@ -2,7 +2,7 @@
 // Runs on a 15s interval, matching the existing sync loop pattern.
 
 import { db } from "../db";
-import { getLndPaymentsSince } from "../lightning/lnd";
+import { getLndChainTransactionsAfter, getLndPaymentsSince } from "../lightning/lnd";
 import { FAILED_BUT_PENDING } from "../lightning/loopPending";
 import { listLoopSwaps, loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
 import { normalizeLoopState, recordSwapEvent } from "./loopProvider";
@@ -79,6 +79,29 @@ async function lostPrepay(exec: FollowedExecution, endedMs: number): Promise<num
   return next === undefined ? 0 : null;
 }
 
+/** What a Top Up paid the Bitcoin network, from this node's own transactions: the
+ *  one that sent the bitcoin and, for a failed one, the one that brought it back.
+ *  loopd works the first out from the finished transaction's size, while LND paid
+ *  for its own estimate, about 1 vB more (loop v0.33 loopin.go, getTxFee). Null:
+ *  LND doesn't have them both, or can't be read. Two weeks of blocks, as
+ *  settleChannelFees: a refund comes after about one. */
+async function topUpNetworkFee(swap: SwapInfo): Promise<number | null> {
+  if (!swap.htlc_address) return null;
+  const node = db.prepare("SELECT block_height AS h FROM lnd_node_info WHERE id = 1").get() as { h: number | null } | undefined;
+  try {
+    const { transactions } = await getLndChainTransactionsAfter((node?.h ?? 0) - 2 * 7 * 144);
+    const sent = transactions.find((t) => t.is_outgoing && t.output_addresses.includes(swap.htlc_address));
+    if (!sent?.fee) return null;
+    if (swap.state === "SUCCESS") return sent.fee;
+    // It spends the swap's output, which isn't this wallet's; the change is.
+    const refund = transactions.find((t) => t.inputs.length === 1 && t.inputs[0].transaction_id === sent.id && !t.inputs[0].is_local);
+    return refund ? sent.fee + swap.amount - refund.tokens : null;
+  } catch (err: any) {
+    console.warn("[swap-poller] could not ask LND what a Top Up paid; keeping Loop's figure:", err.message);
+    return null;
+  }
+}
+
 /** The fee in dollars as of the swap's end, only when the rate is fresh and the
  *  swap ended within the hour (R40(5), R18(9)); otherwise NULL, and the record
  *  shows sats. */
@@ -143,7 +166,8 @@ async function recordFromLoop(exec: FollowedExecution, loopSwap: SwapInfo): Prom
   const endedMs = lastUpdate > 0 && lastUpdate < now ? lastUpdate : now;
 
   // What it cost, once it is over: a failed swap has paid its network fees too.
-  let fee: number | null = over ? loopSwap.cost_server + loopSwap.cost_onchain + loopSwap.cost_offchain : null;
+  const onchain = (over && exec.swap_type === "loop_in" ? await topUpNetworkFee(loopSwap) : null) ?? loopSwap.cost_onchain;
+  let fee: number | null = over ? loopSwap.cost_server + onchain + loopSwap.cost_offchain : null;
   let prepay: number | null = null;
   // With a server cost the swap payment went through, and loopd counted the prepay.
   if (over && status === "failed" && exec.swap_type === "loop_out" && loopSwap.cost_server === 0) {
@@ -174,7 +198,8 @@ async function recordFromLoop(exec: FollowedExecution, loopSwap: SwapInfo): Prom
       new_status: status,
       loop_state: loopSwap.state,
       cost_server: loopSwap.cost_server,
-      cost_onchain: loopSwap.cost_onchain,
+      cost_onchain: onchain,
+      ...(onchain !== loopSwap.cost_onchain ? { loop_cost_onchain: loopSwap.cost_onchain } : {}),
       cost_offchain: loopSwap.cost_offchain,
       ...(prepay !== null ? { lost_prepay_sat: prepay } : {}),
     }, exec.id);

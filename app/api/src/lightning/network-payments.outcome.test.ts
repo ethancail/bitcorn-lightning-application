@@ -46,7 +46,7 @@ vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline in test"); }
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { payNetworkInvoice, reconcilePendingSends } = await import("./network-payments");
+const { payNetworkInvoice, reconcilePendingSends, getNetworkPayments } = await import("./network-payments");
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
@@ -102,5 +102,29 @@ describe("A3 + A4 — an outcome LND has not reported is asked of LND, not assum
     expect(ln.getLndPayment).toHaveBeenCalledWith(HASH);
     expect(sendRow()).toEqual({ status: "succeeded", fee_sats: 7 });
     expect(outbound()).toEqual([{ status: "succeeded", fee: 7 }]);
+  });
+});
+
+// Backlog 9d5a4f9ae6: ln-service's `fee` is in whole sats, rounded down, so a fee
+// of half a sat was recorded as none. Both ways a send can settle.
+describe("a fee under 1 sat", () => {
+  const fees = () => getNetworkPayments().map(({ fee_sats, fee_msats, fee_state }) => ({ fee_sats, fee_msats, fee_state }));
+  const HALF = [{ fee_sats: 0, fee_msats: 500, fee_state: "under_one" }];
+
+  it("is kept exactly when the payment settles, and the whole-sat records stay as they were", async () => {
+    ln.payViaPaymentRequest.mockResolvedValue({ id: HASH, tokens: 1_000, fee: 0, fee_mtokens: "500" });
+    expect(await payNetworkInvoice("lnbcrt1test")).toMatchObject({ ok: true, fee_sats: 0, fee_msats: 500 });
+    expect(fees()).toEqual(HALF);
+    expect(outbound()).toEqual([{ status: "succeeded", fee: 0 }]);
+  });
+
+  it("is kept exactly when LND is asked later", async () => {
+    ln.payViaPaymentRequest.mockRejectedValue([503, "UnexpectedPaymentError", {}]);
+    ln.getLndPayment.mockResolvedValue({
+      is_confirmed: true, is_failed: false, is_pending: false,
+      payment: { id: HASH, tokens: 1_000, fee: 0, fee_mtokens: "500", confirmed_at: new Date().toISOString() },
+    });
+    expect(await payNetworkInvoice("lnbcrt1test")).toMatchObject({ ok: true, fee_msats: 500 });
+    expect(fees()).toEqual(HALF);
   });
 });

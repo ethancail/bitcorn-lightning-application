@@ -40,6 +40,8 @@ export const WITHDRAW_COPY = {
   review: "Review withdrawal",
   reviewing: "Getting the fee…",
   reviewLine: "You'll see the exact fee before anything moves.",
+  /** The connection's figures are old and couldn't be read again; `age` as "20m ago". */
+  oldFigures: (age: string) => `Your node's Lightning app didn't respond just now, so this goes by figures from ${age}.`,
 
   // R3: the tip, whenever the server recommends waiting. Ruled 2026-11-18: one
   // plain line with the clock icon, no box; $X and N are the server's bigger

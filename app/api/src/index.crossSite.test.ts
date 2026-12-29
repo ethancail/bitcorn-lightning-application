@@ -38,7 +38,6 @@ const probe = vi.hoisted(() => ({
   stopAtGate: false,
   payFromNode: 0,
   autobuyTick: 0,
-  autoLoopOut: 0,
 }));
 
 vi.mock("./utils/action-confirmation", async (importOriginal) => {
@@ -73,13 +72,6 @@ vi.mock("./autoBuy/scheduler", async (importOriginal) => ({
     probe.autobuyTick++;
   },
 }));
-vi.mock("./lightning/rebalance-loop", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./lightning/rebalance-loop")>()),
-  autoLoopOutRebalance: async () => {
-    probe.autoLoopOut++;
-    return { ok: true };
-  },
-}));
 vi.mock("./lightning/loop", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lightning/loop")>()),
   isLoopAvailable: async () => ({ available: true }),
@@ -103,7 +95,6 @@ beforeEach(() => {
   probe.stopAtGate = false;
   probe.payFromNode = 0;
   probe.autobuyTick = 0;
-  probe.autoLoopOut = 0;
   db.prepare("DELETE FROM contacts").run();
 });
 
@@ -252,13 +243,12 @@ describe("unclassified mutations go through the guard too", () => {
   });
 });
 
-// ─── The two bodiless capital routes, by name ───────────────────────────────
-// Each moves funds, takes no parameter it acts on, and is exempt from confirmation —
+// ─── The capital route without a parameter, by name ─────────────────────────
+// It moves funds, takes no parameter it acts on, and is exempt from confirmation —
 // so before this guard a bodiless text/plain POST from any site ran it. The body is
 // what the permitting control sends (execute-now: the scheduled buy it is for).
-const CAPITAL: Array<[url: string, counter: "autobuyTick" | "autoLoopOut", body: string | undefined]> = [
+const CAPITAL: Array<[url: string, counter: "autobuyTick", body: string]> = [
   ["/api/autobuy/execute-now", "autobuyTick", '{"expected_next_run_at":null}'],
-  ["/api/treasury/rebalance/loop-out/auto", "autoLoopOut", undefined],
 ];
 
 // ─── pay-from-node: confirmed by echo, no longer bodiless (2026-11-05 D1) ───

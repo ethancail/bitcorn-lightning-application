@@ -10,13 +10,14 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/lightning/sync.ts` | Main sync orchestrator (15s loop). `membership_status`'s "active" follows the hub rule (`getHubChannel`) over the channels just persisted, not the first treasury channel lnd lists (drive-mode P3) |
 | `src/lightning/persist-channels.ts` | Channel + peer sync to SQLite (upsert current, DELETE stale); stores reserves, commit fee, commitment type, in-flight HTLC totals |
 | `src/lightning/hubChannel.ts` | The hub channel, one definition for every site: largest active channel to the treasury, lowest short channel ID (numeric) between equals; `getHubChannelForDisplay()` falls back to the largest inactive for stats only |
+| `src/lightning/memberOpening.ts` | A member's opening of their connection: written down before it starts, one at a time, answered within 55 s, its end recorded whenever it comes |
 | `src/lightning/capacity.ts` | One capacity computation: room to send / room to receive from lnd's reserves; for a channel this node opened, room to send also subtracts lnd's fee headroom (derived from lnd v0.20.1-beta, never above what lnd sends); in-flight HTLCs reported, not subtracted |
 | `src/lightning/payFeeLimit.ts` | Member payment fee limit (10 sats + 1%, exact in msat; members only) |
 | `src/price/btcUsdCache.ts` | In-memory BTC/USD cache: 60 s background refresh, 2 s timeout, fresh/stale/none states |
 | `src/lightning/lnd.ts` | LND client, TLS + macaroon setup |
 | `src/lightning/pay.ts` | Pay invoice — pins `outgoing_channel` to the hub channel (`hubChannel.ts`) and, for members, sends `max_fee_mtokens` (`payFeeLimit.ts`) |
 | `src/lightning/loop.ts` | loopd gRPC client (standalone loopd sidecar, port 11010) |
-| `src/lightning/rebalance-loop.ts` | Loop Out rebalance execution + auto-select + monitoring |
+| `src/lightning/rebalance-loop.ts` | One treasury Loop Out over a named channel (`POST /api/treasury/rebalance/loop-out`), and its checks |
 | `src/lightning/network-payments.ts` | Network payment business logic (create invoice, pay, history with `fee_state`, settlement sync); the pay pre-check against room to send; the read-only route query that explains a fee refusal; the already-paid / in-flight refusal; `reconcilePendingSends`, which settles pending sends against LND's `getPayment` on the sync tick; `reconcilePendingReceives`, which settles or expires pending receives against LND's `getInvoice` on the same tick |
 | `src/autoBuy/scheduler.ts` | Auto-Buy's 15-minute tick: whose wallet the withdrawal address is (`checkWallet`), the due buy, whose account each buy is in (`stepCheckAccount`), the fills, a withdrawal the app stopped in (`stepFinishWithdrawal`), the weekly withdrawal, and its end |
 | `src/autoBuy/exchange.ts`, `coinbaseProvider.ts`, `krakenProvider.ts` | One door to both exchanges, and what differs between them: account and order lookups, repeat protection, status words |
@@ -24,7 +25,7 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/swaps/effectiveLimits.ts` | Pure: the stricter of env limits and loopd's terms, per direction (used by the advisor and `swapLimits.ts`) |
 | `src/swaps/swapLimits.ts` | `GET /api/swaps/limits`: effective limits, daily remaining, Withdraw's `available_now_sats` and `always_stays` (what a withdrawal never takes, with its parts), Top Up's on-chain rule (`loopInOnchainRule`) |
 | `src/swaps/swapReceipt.ts` | Pure: a completed swap's fee receipt (`receipt` on `GET /api/swaps/:id`) from the poller's stored loopd costs; no migration |
-| `src/swaps/treasuryLoopOutGuards.ts` | The limits on every treasury Loop Out, manual and automatic (loss cap, floor, 50%, one running swap per channel, daily amount), and the lock that starts one at a time. Shown by both quotes, enforced in `initiateSwap` and `executeLoopOut` |
+| `src/swaps/treasuryLoopOutGuards.ts` | The limits on every treasury Loop Out, the button's and the API route's (loss cap, floor, 50%, one running swap per channel, daily amount), and the lock that starts one at a time. Shown by both quotes, enforced in `initiateSwap` and `executeLoopOut` |
 | `src/swaps/loopCallError.ts` | `LoopCallError`: thrown only at swapService's loop-provider calls (the Loop Out quotes, LoopOut, LoopIn); `message` is the raw daemon text. The member handlers answer it 502 `loop_failed` with `LOOP_FAILED_SENTENCE`, or `LOOP_UNCONFIRMED_SENTENCE` when loopd gave no answer (`loopdRefused()` tells them apart); the admin routes see the raw text, as before |
 | `src/swaps/unconfirmed.ts` | Swaps that may have started without the API hearing of it: loopd's label per request, asking loopd for it, correcting the record, and counting them toward the daily limit |
 | `src/swaps/loopOutUnavailable.ts` | Pure: the member Loop Out routes' `loop_unavailable` sentence, `loopAlertFor`'s `loop_out` copy built from a `lightning/loop.ts` daemon check |

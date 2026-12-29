@@ -95,6 +95,7 @@ declare module "ln-service" {
     id: string;
     tokens: number;
     fee: number;
+    fee_mtokens: string;
     confirmed_at?: string;
   }>;
 
@@ -453,7 +454,7 @@ declare module "ln-service" {
     is_confirmed: boolean;
     is_failed: boolean;
     is_pending: boolean;
-    payment?: { confirmed_at: string; fee: number; id: string; tokens: number };
+    payment?: { confirmed_at: string; fee: number; fee_mtokens: string; id: string; tokens: number };
   }>;
 
   // LND CancelInvoice: any open invoice, not only hold invoices; fails on a
