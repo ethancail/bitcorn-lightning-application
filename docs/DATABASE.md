@@ -24,7 +24,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `016_channel_fee_log.sql` | Per-channel fee adjustment history (target/applied rates, classification snapshot). Written only by a route that is gone, so nothing writes or reads it now |
 | `017_rotation_executions.sql` | Channel rotation audit log (capacity, ROI, reason, outcome) |
 | `018_add_loss_cap.sql` | Adds `max_daily_loss_sats` column to `treasury_capital_policy` |
-| `019_coinbase_onramp_sessions.sql` | Coinbase Onramp sessions table — **no longer written** (code-audit-2 S7: the stored URL carried the session token and nothing read it); rows written before the change remain |
+| `019_coinbase_onramp_sessions.sql` | Coinbase Onramp sessions table (code-audit-2 S7: the stored URL carried the session token and nothing read it). Dropped by `106` |
 | `020_contacts.sql` | Contacts address book (pubkey UNIQUE, tags as comma-string) |
 | `021_member_keysend_status.sql` | Tracks peers that reject keysend (24h skip window) |
 | `022_network_payments.sql` | Invoice-based payment records (direction, status, USD, counterparty, memo) |
@@ -99,6 +99,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `103_autobuy_failed_withdrawal_notices.sql` | Data only: every `failed` sweep that no open or dismissed `AUTOBUY_SWEEP_FAILED` notice names gets one of its own, and open ones get their sweep's date and exchange |
 | `105_base_settlement_block_time.sql` | Stablecoin rail: `base_settlement_event.block_made_at`, when the network made the payment's block, Unix ms, from the Worker's `/base/events`. NULL: not known, as for every row stored before it; the second reading (095) fills it in for a row it reads again. `settled_at` and `discovered_at` both stay when this node read the payment. An older version on this database ignores it |
 | `099_rebalance_cost_chain_txid.sql` | `treasury_rebalance_costs.chain_txid`: the opening or closing transaction of a `channel_open` or `channel_close` row (`tokens` is the channel's capacity) while its fee is an estimate, NULL once the real fee is in (`utils/loss-cap.ts`, `settleChannelFees`). Older rows are untouched, and an older version counts the new ones like any other cost |
+| `106_drop_coinbase_onramp_sessions.sql` | Drops `coinbase_onramp_sessions` (019): old purchase links nobody read, their session tokens long expired |
 | `110_subscription_deposits_seen.sql` | `subscription_deposits_seen`: on the treasury, one row, the block up to which every membership payment is counted or set aside. The scan reads LND's transactions from there for payments its wallet has already spent (`subscription/spentDeposits.ts`). Empty until the first scan with this version, which only sets the mark. An older version ignores it |
 | `084_autobuy_config_provider.sql` | Kraken auto-buy P2: `autobuy_config.provider` — `'coinbase'` or `'kraken'`, NOT NULL DEFAULT `'coinbase'` (existing rows read `'coinbase'`) |
 | `085_autobuy_runs_provider.sql` | Kraken auto-buy P2: `autobuy_runs.provider`, same shape. The API reports each run's `hold_ends_at` from it (`autoBuy/hold.ts`) |
