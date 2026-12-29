@@ -31,6 +31,7 @@ import {
   updateRotationExecution,
   getRotationExecutions,
 } from "./api/treasury-rotation";
+import { getClosedChannels } from "./api/closedChannels";
 import { getTreasuryAlerts } from "./api/treasury-alerts";
 import { assertDailyLossCapNotExceeded, chargeDailyLoss, DailyLossCapError, refundChannelFeeIfNotStarted } from "./utils/loss-cap";
 import { linkCostToTransaction } from "./api/treasury-rebalance-costs";
@@ -2701,6 +2702,22 @@ async function dispatchRequest(
     return;
   }
 
+  // What each close cost (api/closedChannels.ts). Only the treasury's page shows it.
+  if (req.method === "GET" && req.url === "/api/treasury/closed-channels") {
+    try {
+      assertTreasury(getNodeInfo()?.node_role);
+      const closed = await getClosedChannels();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(closed));
+    } catch (err: any) {
+      const forbidden = String(err?.message).includes("Treasury privileges required");
+      if (!forbidden) console.warn("[closed-channels] failed:", lndFaultDetail(err));
+      res.writeHead(forbidden ? 403 : 500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: forbidden ? err.message : "failed_to_fetch_closed_channels" }));
+    }
+    return;
+  }
+
   if (req.method === "GET" && req.url === "/api/treasury/rotation/candidates") {
     try {
       const node = getNodeInfo();
@@ -4079,7 +4096,7 @@ async function dispatchRequest(
   // POST /api/contacts/sync-peers  (must be before POST /api/contacts)
   if (req.method === "POST" && req.url === "/api/contacts/sync-peers") {
     try {
-      // Collect pubkeys from both channels AND live connected peers
+      // Collect pubkeys from channels, live connected peers and paying members
       const channelPubkeys = db
         .prepare("SELECT DISTINCT peer_pubkey FROM lnd_channels")
         .all() as Array<{ peer_pubkey: string }>;
@@ -4092,9 +4109,16 @@ async function dispatchRequest(
         console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
       }
 
+      // On the treasury, members who have paid but have no connection. A sign-up
+      // that never paid stays out: anyone can sign up. Empty on a member's node.
+      const paidMembers = db
+        .prepare("SELECT member_pubkey FROM subscription WHERE current_tier <> 'prepay'")
+        .all() as Array<{ member_pubkey: string }>;
+
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
         ...livePeerPubkeys,
+        ...paidMembers.map((r) => r.member_pubkey),
       ]);
 
       // Lowercased on both sides: a contact entered in uppercase is the same

@@ -417,35 +417,49 @@ describe("H3 — the 10-min bound at confirm, on both treasury cards", () => {
 
 // ─── H6: unavailable (O7) ────────────────────────────────────────────────────
 
-describe("H6 — unavailable: no number, nothing sent", () => {
-  for (const [why, setUp] of [
-    ["the API answers unavailable", () => stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE)],
-    ["the read fails", () => stub.getFeeEstimates.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }))],
-  ] as const) {
-    it(`close dialog, ${why}: "Fee estimate unavailable", no figure, Close blocked`, async () => {
-      setUp();
-      await openCloseDialog();
-      const area = dialog().querySelector("#close-fee-rate-label")!.parentElement!;
-      expect(area.textContent).toContain(FEE_COPY.unavailable);
-      expect(area.textContent).not.toMatch(/sat\/vB|~|\$/);
-      expect(area.querySelectorAll("input[type=radio]")).toHaveLength(0);
-      await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
-      expect(closeButton().disabled).toBe(true);
-      await click(closeButton());
-      expect(stub.treasuryCloseChannel).not.toHaveBeenCalled();
-    });
+describe("H6 — unavailable: no figure, and nothing sent until the treasury types a rate", () => {
+  const box = (scope: HTMLElement) => scope.querySelector<HTMLInputElement>(".typed-fee input")!;
+  const REFUSED = ["", "0", "201", "2.5", "abc"];
 
-    it(`open panel, ${why}: "Fee estimate unavailable", no figure, submit blocked`, async () => {
-      setUp();
-      await showOpenForm();
-      expect(openPanel().textContent).toContain(FEE_COPY.unavailable);
-      expect(openPanel().querySelectorAll('input[name="treasury-open-fee"]')).toHaveLength(0);
-      expect(openSubmit().disabled).toBe(true);
-      await click(openSubmit());
-      expect(document.body.querySelector("#action-confirm-challenge")).toBeNull();
-      expect(stub.treasuryOpenChannel).not.toHaveBeenCalled();
-    });
-  }
+  it("close dialog: blocked without a rate the server takes; a typed one is shown and proposed", async () => {
+    stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE);
+    await openCloseDialog();
+    expect(dialog().querySelectorAll("input[type=radio]")).toHaveLength(0);
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    for (const bad of REFUSED) {
+      await type(box(dialog()), bad);
+      expect(closeButton().disabled, `"${bad}"`).toBe(true);
+    }
+    await type(box(dialog()), "7");
+    expect(closeSummaryLine()).toMatch(/~7 sat\/vB$/);
+    expect(dialog().querySelector(".close-fee-payer")!.textContent).toContain(formatSats(7 * 192));
+    expect((await confirmClose()).fee_rate).toBe(7);
+  });
+
+  it("open panel, a failed read: blocked without a rate the server takes; a typed one is shown and sent", async () => {
+    stub.getFeeEstimates.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }));
+    await showOpenForm();
+    expect(openPanel().querySelectorAll('input[name="treasury-open-fee"]')).toHaveLength(0);
+    for (const bad of REFUSED) {
+      await type(box(openPanel()), bad);
+      expect(openSubmit().disabled, `"${bad}"`).toBe(true);
+    }
+    await type(box(openPanel()), "200");
+    await openOpenModal();
+    expect(feeRateRow()).toMatch(/~200 sat\/vB$/);
+    await confirmOpenModal();
+    expect(stub.treasuryOpenChannel.mock.calls[0][0].fee_rate).toBe(200);
+  });
+
+  it("an estimate that arrives after typing doesn't replace the typed rate", async () => {
+    const tick = captureRefreshTicks();
+    stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE);
+    await openCloseDialog();
+    await type(box(dialog()), "7");
+    stub.getFeeEstimates.mockResolvedValue(STUB);
+    await tick();
+    expect((await confirmClose()).fee_rate).toBe(7);
+  });
 });
 
 // ─── F3: the option key ──────────────────────────────────────────────────────

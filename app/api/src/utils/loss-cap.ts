@@ -14,7 +14,7 @@ import {
 import { getLndChainTransactionsAfter, getLndPaymentsSince, getLndPendingChannels } from "../lightning/lnd";
 import { loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
 import { loopdRefused } from "../swaps/loopCallError";
-import { rawTxOutputs } from "./raw-tx";
+import { outputsTotalSats } from "./raw-tx";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -160,9 +160,4 @@ export async function settleChannelFees(): Promise<void> {
       row.type === "channel_open" ? tx?.fee : tx?.transaction ? row.tokens - outputsTotalSats(tx.transaction) : undefined;
     if (fee !== undefined && fee >= 0) closeChannelFee(row.id, fee);
   }
-}
-
-/** What a raw transaction (hex) pays out, over all its outputs. */
-function outputsTotalSats(rawHex: string): number {
-  return rawTxOutputs(rawHex).reduce((sum, output) => sum + output.tokens, 0);
 }

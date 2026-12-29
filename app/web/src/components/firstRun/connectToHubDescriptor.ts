@@ -68,8 +68,8 @@ export const CONNECT_TO_HUB_COPY = {
   openFailed: "Couldn't connect to BitCorn",
 
   submittedTitle: "Connection submitted",
-  // F5: the treasury requires 2 confirmations of member channels
-  // (bitcoin.defaultchanconfs=2, Q6). The card itself shows the
+  // F5: the treasury asks for 2 confirmations of member channels itself
+  // (api: OPEN_CONFIRMATIONS in lightning/channelAcceptor.ts). The card itself shows the
   // first-confirmation range (P13 (a)).
   submittedMessage:
     "Your connection to BitCorn is being set up. It's usable after 2 " +

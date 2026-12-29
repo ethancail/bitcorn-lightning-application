@@ -17,6 +17,7 @@ import {
   openChannel,
   closeChannel,
   getPendingChannels,
+  getClosedChannels,
   createInvoice,
   getRouteToDestination,
   createChainAddress,
@@ -416,6 +417,16 @@ export async function getLndPendingChannels() {
   return withDeadline(
     "getLndPendingChannels",
     () => getPendingChannels({ lnd }),
+    LND_FAST_CALL_TIMEOUT_MS,
+  );
+}
+
+/** The channels whose close is finished, with their closing transactions' ids. */
+export async function getLndClosedChannels() {
+  const { lnd } = getLndClient();
+  return withDeadline(
+    "getLndClosedChannels",
+    () => getClosedChannels({ lnd }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }

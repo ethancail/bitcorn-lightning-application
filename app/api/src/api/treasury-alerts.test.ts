@@ -419,17 +419,17 @@ describe("the producer's deadline protects the probe", () => {
     expect(outcome).toContain("ONCHAIN_RESERVE_CHECK_SKIPPED");
   }, 20_000);
 
-  it("the wedged scope is reported as connectivity with ETIMEDOUT in detail", async () => {
+  it("the wedged scope is reported as unresponsive with ETIMEDOUT in detail", async () => {
     s.chainBalanceThrows = PERMISSION_FAULT;
     s.channelsHang = true;
     const fault = (await getTreasuryAlerts()).find((a) => a.type === "LND_FAULT")!;
     const offchain = fault.data.scopes.find((x: any) => x.scope === "offchain:read");
 
-    expect(offchain.kind).toBe("connectivity");
+    expect(offchain.kind).toBe("unresponsive");
     expect(offchain.detail).toContain("ETIMEDOUT");
     // Both kinds survive alongside each other.
-    expect(fault.data.kinds).toEqual(["connectivity", "permission"]);
-    expect(fault.severity).toBe("critical"); // permission outranks connectivity
+    expect(fault.data.kinds).toEqual(["permission", "unresponsive"]);
+    expect(fault.severity).toBe("critical"); // permission outranks a first silence
   }, 20_000);
 
   it("the producer itself imposes no deadline on the reserve call", async () => {
@@ -466,7 +466,7 @@ describe("the producer's deadline protects the probe", () => {
     // reached and the guardrail's failure is REPORTED rather than silent.
     //
     // The error shape is the one lnd.ts's withDeadline actually constructs, so
-    // this exercises the same string CONNECTIVITY_RE keys on rather than an
+    // this exercises the same string UNRESPONSIVE_RE keys on rather than an
     // invented stand-in.
     s.chainBalanceThrows = new Error(
       "ETIMEDOUT: getLndChainBalance exceeded 3000ms deadline",
@@ -481,7 +481,7 @@ describe("the producer's deadline protects the probe", () => {
 
     // And the fault itself is classified rather than discarded.
     const fault = alerts.find((a) => a.type === "LND_FAULT")!;
-    expect(fault.data.kinds).toContain("connectivity");
+    expect(fault.data.kinds).toContain("unresponsive");
   }, 20_000);
 });
 

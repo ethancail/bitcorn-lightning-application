@@ -36,6 +36,7 @@ import BitcornNamePanel from "./components/BitcornNamePanel";
 import ChannelRolePanel from "./components/firstRun/ChannelRolePanel";
 import { SET_ROLE_PATH } from "./components/firstRun/useChannelRole";
 import { Choice } from "./components/Choice";
+import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
 import { NoRateNote } from "./components/amount/NoRateNote";
@@ -43,12 +44,16 @@ import {
   DEFAULT_FEE_OPTION,
   FEE_COPY,
   FEE_OPTION_LABEL,
+  chosenOption,
   closePayer,
   feeOptions,
   isAboveCeiling,
   shownDataAgeMinutes,
   timeText,
+  typedFee,
+  type ChosenFee,
 } from "./components/fees/feeEstimatesDescriptor";
+import { TypedFeeRate } from "./components/fees/TypedFeeRate";
 import { isStaleAtConfirm, useFeeEstimates } from "./components/fees/useFeeEstimates";
 import LoadingSplash from "./components/shell/LoadingSplash";
 import ApiUnreachableScreen from "./components/shell/ApiUnreachableScreen";
@@ -1134,7 +1139,6 @@ function FeePolicyPanel() {
               meta="Flat fee per routed payment"
               value={baseFee}
               unit="msat"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "base_fee_msat"}
               onEditRequest={startEdit}
@@ -1146,7 +1150,6 @@ function FeePolicyPanel() {
               meta={`Proportional fee per routed sat (${pctDisplay}%)`}
               value={feeRate}
               unit="ppm"
-              inputWidth={120}
               isEditing={isEditing}
               isFocused={focusedField === "fee_rate_ppm"}
               onEditRequest={startEdit}
@@ -1389,6 +1392,9 @@ function ChannelsPage() {
   // fee-estimates: the option is held by KEY (F3); its rate is live and is a
   // proposal to the peer (R2). The estimate is fetched while the dialog is open.
   const [closeFeeKey, setCloseFeeKey] = useState<FeeOptionKey>(DEFAULT_FEE_OPTION);
+  // With no estimate, the operator types a rate. Once they did, a late estimate
+  // doesn't take its place: the rate typed is the rate sent.
+  const [closeRateText, setCloseRateText] = useState("");
   const [closeNotice, setCloseNotice] = useState<string | null>(null);
   const closeFees = useFeeEstimates({ enabled: closeConfirm != null });
   // The figure is FROZEN when the dialog opens, like the modal's summary (Ethan,
@@ -1399,25 +1405,27 @@ function ChannelsPage() {
   // live read, so a later answer can still arrive.
   const [closeFrozen, setCloseFrozen] = useState<{ estimates: FeeEstimates; fetchedAtMs: number } | null>(null);
   const closeFresh = closeConfirm != null && closeFees.fetchedAtMs != null && closeFees.fetchedAtMs >= closeConfirm.openedAtMs;
-  const closeShown = closeFrozen
+  const closeShown = closeRateText !== "" ? null : closeFrozen
     ?? (closeFresh && closeFees.status === "ready" && closeFees.estimates
       ? { estimates: closeFees.estimates, fetchedAtMs: closeFees.fetchedAtMs! }
       : null);
   useEffect(() => {
     if (closeConfirm && !closeFrozen && closeShown) setCloseFrozen(closeShown);
   }, [closeConfirm, closeFrozen, closeShown]);
-  const closeStatus = closeShown ? "ready" : closeFresh ? closeFees.status : "loading";
+  const closeStatus = closeShown ? "ready" : closeRateText !== "" ? "unavailable" : closeFresh ? closeFees.status : "loading";
   const closeOptions = feeOptions(closeShown?.estimates ?? null);
-  const closeSelected = closeOptions?.find((o) => o.key === closeFeeKey) ?? null;
+  const closeOption = closeOptions?.find((o) => o.key === closeFeeKey) ?? null;
+  const closeSelected = closeOption ? chosenOption(closeOption) : typedFee(closeRateText);
   const closeFeeBlocked: string | null =
     closeStatus === "loading" ? null
-    : !closeSelected || !closeShown ? FEE_COPY.unavailable
-    : isAboveCeiling(closeShown.estimates, closeSelected) ? FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte)
+    : !closeSelected ? FEE_COPY.unavailable
+    : closeShown && closeOption && isAboveCeiling(closeShown.estimates, closeOption) ? FEE_COPY.aboveCeiling(closeShown.estimates.ceiling_sat_per_vbyte)
     : null;
   function resetCloseDialog() {
     setCloseConfirm(null);
     setCloseFrozen(null);
     setCloseFeeKey(DEFAULT_FEE_OPTION); // F3: the reset is to Economy, the key
+    setCloseRateText("");
     setCloseTyped("");
     setCloseNotice(null);
     setCloseAgreed(false);
@@ -1496,7 +1504,7 @@ function ChannelsPage() {
     if (!closeConfirm || !closeSelected || closeFeeBlocked || !closeMayGo) return;
     // O6 / P18: the shown estimate is over 10 min old (since the dialog fetched
     // it). Refresh, re-show, ask again: clear the typed word, send nothing.
-    if (isStaleAtConfirm(closeShown!.fetchedAtMs, Date.now())) {
+    if (closeShown && isStaleAtConfirm(closeShown.fetchedAtMs, Date.now())) {
       const next = await closeFees.refresh();
       setCloseFrozen(next.estimates ? { estimates: next.estimates, fetchedAtMs: next.fetchedAtMs } : null);
       setCloseTyped("");
@@ -1565,7 +1573,7 @@ function ChannelsPage() {
                   }))}
                 />
               ) : closeStatus === "unavailable" ? (
-                <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
+                <TypedFeeRate id="close-fee-typed" value={closeRateText} onChange={setCloseRateText} act="close" rate={feeRateInfo} />
               ) : null}
               {/* The costs above are in sats alone: say why, once. */}
               {closeOptions && closeShown && <NoRateNote rate={feeRateInfo} />}
@@ -1576,7 +1584,7 @@ function ChannelsPage() {
               {closeSelected && (
                 <div className="close-fee-summary" style={{ fontSize: "0.8125rem", marginTop: 8 }}>
                   {/* CONFIRM-RULING: the confirm summary's live-rate row. */}
-                  {summarizeCloseChannel({ channelId: closeConfirm.channelId, fee: { label: FEE_OPTION_LABEL[closeSelected.key], rate: closeSelected.rate } })
+                  {summarizeCloseChannel({ channelId: closeConfirm.channelId, fee: closeSelected })
                     .rows.filter((r) => r.label === "Fee rate proposed")
                     .map((r) => <span key={r.label}>{r.label}: {r.value}</span>)}
                 </div>
@@ -2226,6 +2234,7 @@ function ChannelsPage() {
 
       {/* Treasury: Open Channel panel */}
       {nodeRole === "treasury" && <TreasuryOpenChannelPanel contacts={contacts} rate={feeRateInfo} onChannelOpened={refreshChannels} />}
+      {nodeRole === "treasury" && <ClosedChannelsPanel contacts={contacts} refreshKey={channels} />}
 
       {/* RecommendedPeersPanel removed — hub-and-spoke model uses intentionally
          unbalanced merchant/farmer lanes; members don't need external peers */}
@@ -2255,15 +2264,20 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
   const [showForm, setShowForm] = useState(false);
   const [pending, setPending] = useState<PendingChannel[]>([]);
   const fees = useFeeEstimates({ enabled: showForm });
-  const openOptions = feeOptions(fees.estimates);
-  const openSelected = openOptions?.find((o) => o.key === feeKey) ?? null;
+  // As in the close dialog: a rate typed for want of an estimate stays.
+  const [rateText, setRateText] = useState("");
+  const openEstimates = rateText !== "" ? null : fees.estimates;
+  const openOptions = feeOptions(openEstimates);
+  const openOption = openOptions?.find((o) => o.key === feeKey) ?? null;
+  const openSelected = openOption ? chosenOption(openOption) : typedFee(rateText);
   const openFeeBlocked: string | null =
     fees.status === "loading" ? null
-    : !openSelected || !fees.estimates ? FEE_COPY.unavailable
-    : isAboveCeiling(fees.estimates, openSelected) ? FEE_COPY.aboveCeiling(fees.estimates.ceiling_sat_per_vbyte)
+    : !openSelected ? FEE_COPY.unavailable
+    : openEstimates && openOption && isAboveCeiling(openEstimates, openOption) ? FEE_COPY.aboveCeiling(openEstimates.ceiling_sat_per_vbyte)
     : null;
-  // The option the open summary showed, its rate, and when the panel fetched it.
-  const shownFee = useRef<{ key: FeeOptionKey; rate: number; fetchedAtMs: number | null } | null>(null);
+  // The option the open summary showed (null: a typed rate), its rate, and when
+  // the panel fetched it.
+  const shownFee = useRef<{ key: FeeOptionKey | null; rate: number; fetchedAtMs: number | null } | null>(null);
 
   // To choose from: the address book, not every node that sent a name (id 0).
   const contacts = named.filter((c) => c.id !== 0);
@@ -2281,11 +2295,11 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
   // Confirmation step for the treasury channel open (on-chain funding).
   const openConfirm = useActionConfirm();
 
-  function openSummary(opt: { key: FeeOptionKey; rate: number }) {
+  function openSummary(fee: ChosenFee) {
     return summarizeTreasuryOpenChannel({
       peerPubkey: activePubkey,
       capacitySats: capacity,
-      fee: { label: FEE_OPTION_LABEL[opt.key], rate: opt.rate },
+      fee,
     });
   }
 
@@ -2294,7 +2308,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
     if (capacity < 100_000) { setError("Minimum 100,000 sats"); return; }
     if (!openSelected || openFeeBlocked) return;
     setError(null);
-    shownFee.current = { key: openSelected.key, rate: openSelected.rate, fetchedAtMs: fees.fetchedAtMs };
+    shownFee.current = { key: openOption?.key ?? null, rate: openSelected.rate, fetchedAtMs: fees.fetchedAtMs };
     openConfirm.open(openSummary(openSelected));
   }
 
@@ -2305,7 +2319,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
     if (!shown) return;
     // O6 / P18: the shown estimate is over 10 min old (since the panel fetched
     // it). Refresh, re-show, ask again; send nothing now.
-    if (isStaleAtConfirm(shown.fetchedAtMs, Date.now())) {
+    if (shown.key !== null && isStaleAtConfirm(shown.fetchedAtMs, Date.now())) {
       const next = await fees.refresh();
       const fresh = feeOptions(next.estimates)?.find((o) => o.key === shown.key);
       if (!fresh || isAboveCeiling(next.estimates!, fresh)) {
@@ -2314,7 +2328,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
         return RESHOWN;
       }
       shownFee.current = { key: shown.key, rate: fresh.rate, fetchedAtMs: next.fetchedAtMs };
-      openConfirm.dispatch({ t: "reshow", summary: openSummary(fresh), notice: FEE_COPY.refreshed });
+      openConfirm.dispatch({ t: "reshow", summary: openSummary(chosenOption(fresh)), notice: FEE_COPY.refreshed });
       return RESHOWN;
     }
     setOpening(true);
@@ -2346,6 +2360,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
     setUseManual(false);
     setCapacity(5_000_000);
     setFeeKey(DEFAULT_FEE_OPTION); // F3: the reset is to Economy, the key
+    setRateText("");
     setResult(null);
     setError(null);
   }
@@ -2597,9 +2612,10 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                 its rate, "~N sat/vB", then its time, as the close dialog's do
                 (member-first-run-ui's review, ruling 2, 2026-11-18); the cost
                 is the live rate × 155 vB (P14), "about $0.59" over "~770 sats"
-                (FeeCost). No estimate → no figure, submit blocked (O7); above
+                (FeeCost). No estimate → a box to type the rate, submit blocked
+                until it holds one (O7); above
                 200 sat/vB → the figure, disabled, with the reason (P15). */}
-            {openOptions && fees.estimates ? (
+            {openOptions && openEstimates ? (
               <Choice<FeeOptionKey>
                 name="treasury-open-fee"
                 labelledBy="treasury-open-fee-label"
@@ -2611,16 +2627,16 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                   description: `~${opt.rate} sat/vB`,
                   meta: timeText(opt),
                   cost: <FeeCost sats={opt.cost_sats.open} rate={rate} />,
-                  disabled: isAboveCeiling(fees.estimates!, opt),
-                  disabledReason: FEE_COPY.aboveCeiling(fees.estimates!.ceiling_sat_per_vbyte),
+                  disabled: isAboveCeiling(openEstimates, opt),
+                  disabledReason: FEE_COPY.aboveCeiling(openEstimates.ceiling_sat_per_vbyte),
                 }))}
               />
-            ) : fees.status === "unavailable" ? (
-              <div className="fee-unavailable" style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{FEE_COPY.unavailable}</div>
+            ) : fees.status === "unavailable" || rateText !== "" ? (
+              <TypedFeeRate id="treasury-open-fee-typed" value={rateText} onChange={setRateText} act="open" rate={rate} />
             ) : null}
             {openOptions && <NoRateNote rate={rate} />}
             {(() => {
-              const age = shownDataAgeMinutes(fees.estimates, fees.fetchedAtMs, Date.now());
+              const age = shownDataAgeMinutes(openEstimates, fees.fetchedAtMs, Date.now());
               return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
             })()}
             {openFeeBlocked && openFeeBlocked !== FEE_COPY.unavailable && (

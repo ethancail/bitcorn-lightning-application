@@ -27,26 +27,15 @@
 //
 // The fix goes at the DEPS layer, not in the classifier. runLndHealthProbe
 // takes its three calls as injected dependencies, so wrapping the deps bounds
-// every probe without touching the classifier at all. That matters concretely:
-// lndHealth.ts's own suite pins LndFaultKind to exactly six values
-// (lndHealth.test.ts "never returns a kind outside the six-value union"), and a
-// seventh kind would widen the union that test exists to hold.
+// every probe without touching the runner at all.
 //
-// So a timed-out probe is reported as `connectivity`, via the classifier's
-// EXISTING single funnel: withProbeTimeout rejects with a message beginning
-// "ETIMEDOUT:", probeScope catches it like any other thrown value, and
-// CONNECTIVITY_RE (lndHealth.ts) already lists ETIMEDOUT. No new kind,
-// no new classification rule, no edit to lndHealth.ts.
+// A timed-out probe is reported as `unresponsive`: withProbeTimeout rejects with
+// a message beginning "ETIMEDOUT:", probeScope catches it like any other thrown
+// value, and UNRESPONSIVE_RE (lndHealth.ts) recognises our own deadline's words.
+// A refused or unreachable port fails before the deadline and stays
+// `connectivity`.
 //
-// ⚠ THE COST OF THAT CHOICE, STATED RATHER THAN BURIED: a consumer switching
-// only on `kind` cannot distinguish "LND is wedged" from "the port is refused"
-// — both read `connectivity`. The distinction survives in `detail`, which is
-// why the classifier preserves it (classifyLndError — kind is coarse,
-// code/detail are kept so the case stays diagnosable). Where the distinction
-// changes what an operator would DO, the caller is expected to read `detail`
-// rather than infer from `kind`.
-//
-// ⚠ A SECOND LIMIT, ALSO NOT SOLVED HERE: Promise.race bounds how long WE
+// ⚠ A LIMIT, NOT SOLVED HERE: Promise.race bounds how long WE
 // wait; it cannot cancel the underlying gRPC call, because ln-service exposes
 // no abort handle. A raced-out call stays pending in the background until it
 // settles on its own (TCP keepalive, server-side timeout). The timer itself is
@@ -75,8 +64,8 @@ export const LND_PROBE_TIMEOUT_MS = 3000;
  * Bound one probe call with a deadline.
  *
  * The rejection message deliberately LEADS WITH "ETIMEDOUT:" so that
- * classifyLndError routes it to `connectivity` through CONNECTIVITY_RE. Do not
- * reword the token out of it: the classification depends on that string, and
+ * classifyLndError routes it to `unresponsive` through UNRESPONSIVE_RE. Do not
+ * reword it: the classification depends on that string, and
  * lndProbeRoute.test.ts pins that dependency rather than assuming it.
  *
  * The timer is cleared on every settle path, so a bounded call leaves no

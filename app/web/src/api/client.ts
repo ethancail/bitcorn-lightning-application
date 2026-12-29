@@ -263,6 +263,7 @@ export const api = {
   // Pending channels
   getPendingChannels: () => apiFetch<PendingChannel[]>("/api/channels/pending"),
   // Treasury channel operations
+  getClosedChannels: () => apiFetch<ClosedChannel[]>("/api/treasury/closed-channels"),
   treasuryOpenChannel: (body: { peer_pubkey: string; capacity_sats: number; is_private?: boolean; fee_rate?: number }) =>
     apiFetch<{ ok: boolean; funding_txid: string | null }>("/api/treasury/expansion/execute", {
       method: "POST",
@@ -1277,6 +1278,18 @@ export interface Channel {
   /** 1: this node opened it, 0: the other side did, null: not read from LND yet. */
   is_initiator?: number | null;
 }
+
+/** One close and what it cost (api: closedChannels.ts). */
+export type ClosedChannel = {
+  peer_pubkey: string;
+  capacity_sat: number;
+  closed_at: number | null;
+  closing_txid: string | null;
+  /** null: not known yet, or, when `confirmed`, not known to this node at all. */
+  fee_sats: number | null;
+  confirmed: boolean;
+  paid_by: "us" | "them" | null;
+};
 
 export type PendingChannel = {
   peer_pubkey: string;

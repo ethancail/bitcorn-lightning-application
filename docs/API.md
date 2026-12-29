@@ -47,7 +47,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | POST | `/api/contacts` | Create contact |
 | PATCH | `/api/contacts/:pubkey` | Update contact |
 | DELETE | `/api/contacts/:pubkey` | Delete contact |
-| POST | `/api/contacts/sync-peers` | Import channel peers + live connected peers. A contact is added ONLY for a peer announcing a real alias — none for an empty alias, LND's 20-hex default, a node not in the graph, or a failed lookup. Response: `{ ok, added, skipped, none_announced, not_in_graph, failed }` (`skipped` = already in contacts). Not role-gated |
+| POST | `/api/contacts/sync-peers` | Import channel peers + live connected peers and, on the treasury, members who have paid at least once, connected or not (a sign-up that never paid is left out). A contact is added ONLY for a peer announcing a real alias — none for an empty alias, LND's 20-hex default, a node not in the graph, or a failed lookup. Response: `{ ok, added, skipped, none_announced, not_in_graph, failed }` (`skipped` = already in contacts). Not role-gated |
 | GET | `/api/exchange-rate` | The cached BTC/USD rate (`price/btcUsdCache.ts`, in memory, refreshed every 60 s): `{ usd, source, fetched_at, age_ms, state, last_attempt_at, last_error }`. `state` is `fresh` (≤ 10 min), `stale` (older) or `none` (> 6 h, or no rate yet), and in `none` `usd` is null. Always 200, never a 502 |
 | GET | `/api/treasury-info` | How to reach the treasury (proxied from Worker). 503 `worker_not_configured`; 502 or 503 `treasury_info_unavailable` |
 | GET | `/api/network/recommended-peers` | The Worker's list of outside peers, each with this node's own state: `connected`, `has_channel`, `channels`. 503 `lnd_unavailable` when LND can't be read, never an empty state; 503 `worker_not_configured`, 502 `recommended_peers_unavailable`. Reads only: nothing opens a channel from it |
@@ -63,7 +63,7 @@ The list is `PUBLIC_NAME_ROUTES` in `app/api/src/index.ts`, and it is the source
 | PATCH | `/api/transfers/settings` | Drive-mode P3: save any of `strategy` (`save`/`open`; `manual` was dropped by R59(4) and is a 400; a stored `manual` reads as `save`), `fee_limit_usd_cents` (the one per-transfer fee limit; the percent was removed by R59(1), and sending `fee_limit_pct_bps` is a 400 unknown field), `daily_fee_budget_usd_cents`, `max_moved_per_day_usd_cents` (positive integers); `null` resets a field to the default. Any bad or unknown field, or none: 400 `invalid_transfer_settings` with `details`, nothing written. Returns the GET body. **Exempt** from action-confirmation ("policy config", R40(4); the 2026-09-03 decision). Nothing in P3 reads these values to move money |
 | POST | `/api/coinbase/onramp-session` | Buy bitcoin through Coinbase, sent to this node's own on-chain wallet. No body → `{ url, wallet_address }`: a single-use Coinbase page (expires after 5 minutes) that delivers to `wallet_address`, a new address on every call. Failures: the table in `docs/COINBASE_INTEGRATION.md` § When Coinbase can't be opened. A POST so the cross-site guard covers it; it replaced `GET /api/coinbase/onramp-url`, which is gone |
 | GET | `/api/commodity-prices` | Gold / corn / soybeans / wheat (proxied from Worker) |
-| GET | `/api/fee-estimates` | The one fee-estimate source for the three confirmation-speed cards (`fees/feeEstimates.ts`). On mainnet only, the Worker's public `GET /fees` first: used when valid and no older than 30 min, its data's age measured from the body's `fetched_at`. Otherwise LND's curve at targets 2 / 3 / 6 (`estimate: true`). Unavailable when that fallback is flat at exactly 25 at every target or any target errors. Rates: Priority projected block 1, Normal 3, Economy 6 (`medianFee`; a missing block takes the last present one; zero blocks → every option the minimum), rounded up except within 0.05 of an integer, minimum 1. Body: `{ source: "worker"\|"lnd"\|"unavailable", worker_source, data_fetched_at, data_age_seconds, unavailable_reason: null\|"lnd_flat_25"\|"lnd_error", ceiling_sat_per_vbyte: 200, sizes_vb: { open: 155, close: 192 }, options: { priority, normal, economy } \| null }`, each option `{ key, rate, block, target, time_minutes: { min, max }, estimate, cost_sats: { open, close } }`. Always 200; read-only |
+| GET | `/api/fee-estimates` | The one fee-estimate source for the three confirmation-speed cards (`fees/feeEstimates.ts`). On mainnet only, the Worker's public `GET /fees` first: used when valid and no older than 30 min, its data's age measured from the body's `fetched_at`. Otherwise LND's curve at targets 2 / 3 / 6 (`estimate: true`). Unavailable when that fallback is flat at exactly 25 at every target or any target errors. The treasury's two cards then take a typed rate (a whole number, 1 to 200, the server's own limit); a member's card waits. Rates: Priority projected block 1, Normal 3, Economy 6 (`medianFee`; a missing block takes the last present one; zero blocks → every option the minimum), rounded up except within 0.05 of an integer, minimum 1. Body: `{ source: "worker"\|"lnd"\|"unavailable", worker_source, data_fetched_at, data_age_seconds, unavailable_reason: null\|"lnd_flat_25"\|"lnd_error", ceiling_sat_per_vbyte: 200, sizes_vb: { open: 155, close: 192 }, options: { priority, normal, economy } \| null }`, each option `{ key, rate, block, target, time_minutes: { min, max }, estimate, cost_sats: { open, close } }`. Always 200; read-only |
 | GET | `/api/corn-history` | Historical monthly corn price (proxied from Worker) |
 
 ## App release (Worker `GET /app-release`, read by every node)
@@ -433,17 +433,13 @@ distinguish a narrowed credential from a broken one). `data.kinds` lists the dis
 fault kinds and `data.scopes` carries the full per-scope report **including the healthy
 scopes**, so a partial fault stays legible. Severity is the worst among faulted scopes:
 `auth` / `permission` / `files_absent` → `critical`; `malformed` / `connectivity` →
-`warning`. That single severity is a display priority forced by the alert shape — no
+`warning`; `unresponsive` → `warning`, and `critical` once the last full reading of LND
+(`lnd_node_info.updated_at`) is 5 minutes old. That single severity is a display priority forced by the alert shape — no
 kind is collapsed.
 
-⚠ A **wedged-but-connected** LND surfaces as `connectivity`/`warning`, which
-under-weights it: a permanently wedged LND is as serious as a broken credential. The
-distinction is readable in `data.scopes[].detail` (`ETIMEDOUT` for wedged,
-`ECONNREFUSED` for refused). The remedy is a distinct seventh fault kind, deferred.
-
-⚠ The probe is deadline-bound (3s), but `getLndChainBalance()` — the reserve call
-itself, which runs *before* this path — still carries no deadline, so a wedged LND can
-still hang this endpoint. Pre-existing, not addressed by these alert types.
+`unresponsive` is an LND that is there but doesn't answer (it needs a restart by hand);
+`connectivity` is one that isn't there, or is starting (it comes back by itself). Both the
+probe and the reserve call before it are bound at 3s, so neither hangs this endpoint.
 
 **`CHANNEL_PEERS_UNCLASSIFIED`** — every peer in `lnd_channels`, whatever its `active`
 value, that the server classifier (`classifyLanePurpose`) calls `unclassified`. Such a
@@ -475,7 +471,7 @@ absence is deliberate: the dangerous state is PARTIAL (`onchain:read` alive,
 number and one silently-frozen one. Any rollup hides exactly that case, so a consumer
 computes its own.
 
-Each scope reports one `kind` — `ok` · `files_absent` · `connectivity` · `auth` ·
+Each scope reports one `kind` — `ok` · `files_absent` · `connectivity` · `unresponsive` · `auth` ·
 `permission` · `malformed` — plus the raw gRPC `code` and `detail`, which are
 preserved rather than discarded so an unrecognised fault stays diagnosable. On LND
 0.20.0-beta every credential fault arrives as gRPC 2 UNKNOWN, so `auth` and
@@ -483,9 +479,8 @@ preserved rather than discarded so an unrecognised fault stays diagnosable. On L
 
 Each probe is bound by a 3s deadline (`lightning/lndProbeRoute.ts`). Without it a
 wedged-but-connected LND would hang the request, since neither the LND client nor the
-classifier carries a timeout. A timed-out probe reports `connectivity` with
-`ETIMEDOUT` in `detail` — no seventh kind — so a caller distinguishing "wedged" from
-"refused" must read `detail`, not `kind`.
+classifier carries a timeout. A timed-out probe reports `unresponsive`, with
+`ETIMEDOUT` in `detail`; a refused or unreachable port fails sooner and is `connectivity`.
 
 ```
 GET /api/node/lnd-probe
@@ -522,6 +517,7 @@ mechanism, not introduced here.
 |--------|------|---------|
 | GET | `/api/treasury/rotation/candidates` | Channels worth closing, never a member's (tagged merchant or farmer, or with a subscription row, paid up or not), each with its earnings, `payback_days`, `rotation_score` (higher: more urgent) and `reason` |
 | POST | `/api/treasury/rotation/execute` | Close one: `{ channel_id, is_force_close?, fee_rate?, dry_run?, member_agreed?, started_from? }`. `started_from: "channel_list"` (what the Channels page sends) only sets the words kept in `reason`. Confirmed; the fields and the `fee_rate` rule are under Per-Action Confirmation. Whoever opened a channel pays its closing fee, so when LND says the other side did, a real close needs `member_agreed: true`, the operator's word that they agreed: 409 `member_agreement_required` without it, and the record's `reason` keeps it. Refuses an inactive channel and the treasury channel (400), and an unknown one (404). 429 once `max_daily_loss_sats` is reached, or when the treasury pays this close and its fee would reach it |
+| GET | `/api/treasury/closed-channels` | What each close cost (`api/closedChannels.ts`): closes under way, then the 50 newest finished ones, whoever started them. `{ peer_pubkey, capacity_sat, closed_at, closing_txid, fee_sats, confirmed, paid_by: "us"\|"them"\|null }`. `fee_sats` is the capacity less what the closing transaction pays out; `null` until LND reports the close finished (`confirmed`), and for good when LND doesn't have that transaction (none of it came to this node). Read from LND each time, nothing stored |
 | GET | `/api/treasury/rotation/executions` | Past closes with `status` (`requested`, `submitted`, `failed`), `closing_txid` and `error` (query: `limit` default 50, max 500) |
 
 **Rebalance executions**

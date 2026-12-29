@@ -5,12 +5,12 @@ import { syncInboundPayments } from "./persist-inbound";
 import { syncForwardingHistory } from "./persist-forwarded";
 import { reconcilePendingReceives, reconcilePendingSends, syncNetworkInvoiceSettlements } from "./network-payments";
 import { ENV } from "../config/env";
-import { db } from "../db";
 import type { NodeRole } from "../types/node";
 import { createTickTimer, formatTickTiming } from "./syncTiming";
 import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
 import { settleChannelFees } from "../utils/loss-cap";
+import { settleStaleExpansions } from "../api/treasury-expansion";
 
 export function deriveNodeRole(
   pubkey: string,
@@ -134,14 +134,8 @@ async function runRound(): Promise<SyncResult> {
     await timer.time("settleChannelFees", () => settleChannelFees()).catch((err) =>
       console.warn("[sync] could not settle a channel's network fee:", err?.message ?? err));
 
-    // Clean up stale expansion executions stuck in requested/submitted for >1 hour.
-    // These block capital guardrails by inflating pending sats.
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    db.prepare(
-      `UPDATE treasury_expansion_executions
-       SET status = 'failed', error = 'stale — auto-cleaned by sync loop'
-       WHERE status IN ('requested', 'submitted') AND created_at < ?`
-    ).run(oneHourAgo);
+    await timer.time("settleStaleExpansions", () => settleStaleExpansions(channels)).catch((err) =>
+      console.warn("[sync] could not ask LND about an unfinished channel opening:", err?.message ?? err));
 
     return { ok: true };
   } finally {

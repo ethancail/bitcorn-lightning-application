@@ -98,6 +98,7 @@ SQLite (single file under `/data/db` in the container). Migrations run on API st
 | `102_autobuy_runs_account_key.sql` | `autobuy_runs.account_key_since`: the `connected_at` of the newer key whose account was found to hold this buy. NULL when never asked |
 | `103_autobuy_failed_withdrawal_notices.sql` | Data only: every `failed` sweep that no open or dismissed `AUTOBUY_SWEEP_FAILED` notice names gets one of its own, and open ones get their sweep's date and exchange |
 | `105_base_settlement_block_time.sql` | Stablecoin rail: `base_settlement_event.block_made_at`, when the network made the payment's block, Unix ms, from the Worker's `/base/events`. NULL: not known, as for every row stored before it; the second reading (095) fills it in for a row it reads again. `settled_at` and `discovered_at` both stay when this node read the payment. An older version on this database ignores it |
+| `107_capital_policy_no_zero_protection.sql` | Data only: in `treasury_capital_policy`, a stored `peer_cooldown_minutes` or `min_onchain_reserve_sats` of 0, which switches that protection off, becomes the standard value (720, 300000). Any other value stays |
 | `099_rebalance_cost_chain_txid.sql` | `treasury_rebalance_costs.chain_txid`: the opening or closing transaction of a `channel_open` or `channel_close` row (`tokens` is the channel's capacity) while its fee is an estimate, NULL once the real fee is in (`utils/loss-cap.ts`, `settleChannelFees`). Older rows are untouched, and an older version counts the new ones like any other cost |
 | `106_drop_coinbase_onramp_sessions.sql` | Drops `coinbase_onramp_sessions` (019): old purchase links nobody read, their session tokens long expired |
 | `110_subscription_deposits_seen.sql` | `subscription_deposits_seen`: on the treasury, one row, the block up to which every membership payment is counted or set aside. The scan reads LND's transactions from there for payments its wallet has already spent (`subscription/spentDeposits.ts`). Empty until the first scan with this version, which only sets the mark. An older version ignores it |
@@ -140,7 +141,7 @@ for b in $(git for-each-ref --format='%(refname)' refs/heads refs/remotes/origin
 
 **Treasury policy & audit**
 - `treasury_fee_policy` — routing fee settings + last applied
-- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed)
+- `treasury_expansion_executions` — per-attempt audit of treasury channel opens (requested/submitted/succeeded/failed). One still `requested` after an hour is settled by the sync loop, which asks LND first: `succeeded` when LND has the channel, `failed` when it has none, unchanged while LND doesn't answer
 - `treasury_expansion_recommendations` — kept, no longer written: its only writer, the uncalled `GET /api/treasury/expansion/recommendations`, was removed (code-audit-2 F04); existing rows stay
 - `treasury_capital_policy` — capital guardrail limits (reserve, deploy ratio, per-peer, daily caps)
 - `treasury_rebalance_costs` — rebalance cost ledger (type, tokens, fee_paid_sats, related_channel; swap_id and prepay_sat while a Loop Out is unsettled; chain_txid while the network fee of a channel open or close is an estimate)

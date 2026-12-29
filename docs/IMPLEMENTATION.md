@@ -52,7 +52,8 @@ Where things live. For architecture and data flow, see `ARCHITECTURE.md`.
 | `src/api/treasury.ts` | Aggregate treasury metrics |
 | `src/api/treasury-liquidity-health.ts` | Per-channel liquidity assessment |
 | `src/api/treasury-channel-metrics.ts` | Per-channel profitability and payback |
-| `src/api/treasury-expansion.ts` | Channel expansion execution audit (`treasury_expansion_executions`) |
+| `src/api/treasury-expansion.ts` | Channel expansion execution audit (`treasury_expansion_executions`); settles an open left unfinished for an hour by asking LND |
+| `src/api/closedChannels.ts` | The real network fee of each closed channel, from LND's own records (Channels page, treasury) |
 | `src/utils/capital-guardrails.ts` | Pre-expansion policy enforcement |
 | `src/config/env.ts` | All environment variables with defaults — authoritative |
 | `src/memberAdvisor/channelClassifier.ts` | Member-side: classifies treasury channel state (5 states × 3 urgencies) |
