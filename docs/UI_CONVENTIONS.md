@@ -40,7 +40,7 @@ The values are in `styles.css` (`:root` for dark, `[data-theme="light"]`); read 
 | `--green` | Healthy, success |
 | `--amber` | **A mark only — never a word.** Bars, dots, fills, rules and glyph markers (✓ ◈ ⚠ ↗). A warning is an amber mark beside `--text` (`.badge-amber`, `.badge-caution`, `.warn-mark`); the brand accent is `--text` with an amber marker (the active nav edge, the active tab's rule, the selected option's border) |
 | `--orange` | `routing_lapsed` only |
-| `--yellow` | The warning alert (`.alert.warning`) |
+| `--yellow` | The warning alert's icon and border (`.alert.warning`); its words are `--text` |
 | `--chart-*` | Chart series, per theme (3:1). Charts read these, never hex |
 
 Glow variants (`--green-glow`, `--red-glow`, etc.) are 10–12% backgrounds for coloured badges and alerts; each state colour passes 4.5:1 on its own glow.

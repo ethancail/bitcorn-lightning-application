@@ -2157,11 +2157,10 @@ function ChannelsPage() {
                           gap: 6,
                           cursor: "pointer",
                           fontSize: "0.75rem",
-                          color: "var(--yellow)",
                           fontFamily: "var(--mono)",
                         }}
                       >
-                        <span>⚠</span>
+                        <span style={{ color: "var(--yellow)" }}>⚠</span>
                         <span>Upgrade recommended → {upgradeSize.toLocaleString()} sats</span>
                         <span style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginLeft: 4 }}>
                           {isExpanded ? "▲" : "▼"}

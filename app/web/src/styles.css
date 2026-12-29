@@ -835,11 +835,13 @@ p + .settings-section-label { margin-top: 8px; }
   color: #fca5a5;
 }
 
+/* A warning's words are plain; only its icon and border are yellow (Ethan, 2026-12-28). */
 .alert.warning {
   background: var(--yellow-glow);
   border-color: var(--yellow);
-  color: #fde68a;
+  color: var(--text);
 }
+.alert.warning .alert-icon { color: var(--yellow); }
 
 .alert.info {
   background: var(--blue-glow);
@@ -1971,7 +1973,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 
 /* Alert text — dark mode uses pastel text on dark bg; light mode uses accent color directly */
 [data-theme="light"] .alert.critical { color: var(--red); }
-[data-theme="light"] .alert.warning  { color: var(--yellow); }
 [data-theme="light"] .alert.info     { color: var(--blue); }
 [data-theme="light"] .alert.healthy  { color: var(--green); }
 [data-theme="light"] .alert.orange   { color: var(--orange); }
