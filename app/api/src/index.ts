@@ -156,8 +156,8 @@ function applyKrakenAddress(resolution: AddressResolution): void {
   db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = ?, withdraw_address_id = ? WHERE id = 1`)
     .run(matched?.methodId ?? null, matched?.addressId ?? null);
   if (activeProvider(db) === "kraken") {
-    db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
-      .run(matched ? Math.floor(Date.now() / 1000) : null);
+    if (matched) caps.addressConfirmed(db);
+    else db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = NULL WHERE id = 1`).run();
   }
 }
 import {
@@ -5201,6 +5201,8 @@ async function dispatchRequest(
           currency_preference: cfg.currency_preference,
           withdraw_address: cfg.withdraw_address,
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
+          // The exchange refused the address: nothing is withdrawn until it is confirmed again.
+          withdrawals_wait: cfg.withdrawals_wait === 1,
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
           // F-E: the auto-pause threshold the web names (env-driven); null
@@ -5512,19 +5514,16 @@ async function dispatchRequest(
           updates.push("sweep_day_of_week = ?");
           params.push(d);
         }
-        if (parsed.whitelist_confirmed === true) {
-          updates.push("withdraw_address_whitelisted_at = ?");
-          params.push(Math.floor(Date.now() / 1000));
-        }
+        const addressConfirmed = parsed.whitelist_confirmed === true;
 
-        if (updates.length === 0) {
+        if (updates.length === 0 && !addressConfirmed) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "no_fields_to_update" }));
           return;
         }
 
-        params.push(1);
-        db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
+        if (updates.length > 0) db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = 1`).run(...params);
+        if (addressConfirmed) caps.addressConfirmed(db);
         const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get() as Record<string, unknown> & {
           base_unit_usd: number; frequency: string;
         };

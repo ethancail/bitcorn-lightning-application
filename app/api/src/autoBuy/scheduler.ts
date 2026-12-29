@@ -257,7 +257,7 @@ function readConfig(db: Database.Database) {
     /** Migration 101: the node whose wallet made withdraw_address; NULL until known. */
     withdraw_address_pubkey?: string | null;
     withdraw_address_whitelisted_at: number | null;
-    /** Migration 112: 1 from an address refusal until Auto-Buy is turned on again. */
+    /** Migration 112: 1 from an address refusal until the address is confirmed or Auto-Buy is turned on. */
     withdrawals_wait?: number;
     sweep_day_of_week: number;
     consecutive_failures: number;
@@ -1918,8 +1918,9 @@ async function stepAssignToSweep(db: Database.Database): Promise<void> {
 async function stepRunSweep(db: Database.Database): Promise<void> {
   const cfg = readConfig(db);
   if (!cfg.withdraw_address_whitelisted_at) return;
-  // The exchange refused the address: what comes free waits until the member has turned
-  // Auto-Buy on again (caps.turnOn), or it would be refused, and given up, week by week.
+  // The exchange refused the address: what comes free waits until the member has confirmed it
+  // (caps.addressConfirmed) or turned Auto-Buy on again (caps.turnOn), or it would be refused,
+  // and given up, week by week.
   if (cfg.withdrawals_wait) return;
 
   const nowDate = new Date();

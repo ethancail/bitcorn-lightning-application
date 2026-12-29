@@ -232,6 +232,19 @@ export function resetFailureCounter(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET consecutive_failures = 0 WHERE id = 1`).run();
 }
 
+/**
+ * The withdrawal address is confirmed, by the member (Coinbase) or by Kraken's own list:
+ * after a refusal the wait ends, and so does the pause that named the address. Auto-Buy
+ * itself stays off, so that nothing is bought only to get the bitcoin home.
+ */
+export function addressConfirmed(db: Database.Database): void {
+  db.prepare(
+    `UPDATE autobuy_config SET withdraw_address_whitelisted_at = ?, withdrawals_wait = 0,
+        paused_reason = CASE WHEN paused_reason = 'address_not_whitelisted' THEN NULL ELSE paused_reason END
+      WHERE id = 1`,
+  ).run(Math.floor(Date.now() / 1000));
+}
+
 /** The member turns Auto-Buy on (POST /enable): the pause, the count of failures and a wait for the address end. */
 export function turnOn(db: Database.Database): void {
   db.prepare(`UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0, withdrawals_wait = 0 WHERE id = 1`).run();

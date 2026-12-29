@@ -66,7 +66,7 @@ vi.mock("./credentials", () => ({ decrypt: stubs.decrypt }));
 vi.mock("../lightning/lnd", () => ({ createLndChainAddress: stubs.createLndChainAddress, getLndInfo: async () => ({ public_key: "02node" }), ownsLndChainAddress: async () => false, getLndChainAddresses: async () => { throw new Error("unsupported"); } }));
 
 import { dismissAlert } from "./alertStore";
-import { turnOn } from "./caps";
+import { addressConfirmed, turnOn } from "./caps";
 type Scheduler = typeof import("./scheduler");
 let sched: Scheduler;
 let db: Database.Database;
@@ -561,6 +561,21 @@ describe("B · a failed withdrawal", () => {
     turnOn(db); // what POST /enable does
     await sched.runTick(db);
     expect(run(id).status).toBe("withdraw_placed");
+  });
+
+  it("B23d after an address refusal, confirming the address sends what waits, and buys nothing", async () => {
+    seed(); // a buy is due by the next withdrawal day
+    assigned(0.001);
+    stubs.placeWithdraw.mockResolvedValue({ ok: false, status: 400, error: "not whitelisted" });
+    await sched.runTick(db);
+    const id = assigned(0.002);
+    at(nowSec() + WEEK);
+    stubs.placeWithdraw.mockResolvedValue({ ok: true, transaction_id: "cb-tx-1" });
+    addressConfirmed(db); // what PATCH /config whitelist_confirmed does
+    await sched.runTick(db);
+    expect(run(id).status).toBe("withdraw_placed");
+    expect(stubs.placeMarketBuy).not.toHaveBeenCalled();
+    expect(cfg()).toMatchObject({ enabled: 0, paused_reason: null });
   });
 
   it("B26 a 400 as the third failure in a row -> the pause still names the address, not the count", async () => {

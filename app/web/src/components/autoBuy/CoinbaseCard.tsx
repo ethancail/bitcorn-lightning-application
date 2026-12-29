@@ -18,7 +18,8 @@ type Toast = { kind: "success" | "error"; message: string } | null;
 
 export default function CoinbaseCard({ status, onRefresh }: Props) {
   const connected = !!status.credentials;
-  const whitelisted = !!status.config?.withdraw_address_whitelisted_at;
+  // After Coinbase refused the address it is confirmed again here, with the same steps.
+  const whitelisted = !!status.config?.withdraw_address_whitelisted_at && !status.config.withdrawals_wait;
 
   if (!connected) return <DisconnectedState holdSeconds={status.config?.hold_seconds} onRefresh={onRefresh} />;
   if (!whitelisted) return <ConnectedNotWhitelistedState status={status} onRefresh={onRefresh} />;

@@ -247,8 +247,10 @@ describe("verify and delete", () => {
     expect(await call("POST", "/api/autobuy/kraken/credentials/verify")).toEqual({ status: 400, body: { error: "no_credentials" } });
     await save();
     db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = NULL, withdraw_address_id = NULL, last_verified_at = 1 WHERE id = 1`).run();
+    db.prepare(`UPDATE autobuy_config SET withdrawals_wait = 1`).run(); // Kraken had refused the address
     const r = await call("POST", "/api/autobuy/kraken/credentials/verify");
     expect(r.status).toBe(200);
+    expect(db.prepare(`SELECT withdrawals_wait AS w FROM autobuy_config`).get()).toEqual({ w: 0 });
     expect(r.body).toMatchObject({ ok: true, address_status: "matched", balances: { usd: 200, usdc: 0, btc: 0.002 } });
     expect(credsRow()).toMatchObject({ withdraw_address_id: ADDRESS_ID });
     expect(credsRow().last_verified_at).toBeGreaterThan(1);
