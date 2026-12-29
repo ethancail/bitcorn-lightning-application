@@ -462,6 +462,8 @@ export type SwapInfo = {
   outgoing_channels: string[];
   /** What the swap was started with; "" when it had none. */
   label: string;
+  /** Where a Loop In's bitcoin was sent; "" when loopd names none. */
+  htlc_address: string;
 };
 
 /** Whether loopd may still move sats for this swap. */
@@ -498,6 +500,7 @@ export async function listLoopSwaps(): Promise<SwapInfo[]> {
         : null,
     outgoing_channels: (s.outgoing_chan_set || []).map((id: unknown) => uint64ToShortChannelId(String(id))),
     label: typeof s.label === "string" ? s.label : "",
+    htlc_address: s.htlc_address_p2tr || s.htlc_address_p2wsh || s.htlc_address || "",
   }));
 }
 

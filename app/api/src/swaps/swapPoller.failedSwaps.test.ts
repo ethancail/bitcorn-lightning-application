@@ -8,12 +8,13 @@ import os from "os";
 import path from "path";
 import crypto from "crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { receiptFor } from "./swapReceipt";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-poller-failed-"));
 process.env.DB_DIR = TMP_DB;
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
-const live = vi.hoisted(() => ({ swaps: [] as any[], payments: [] as any[], lndDown: false }));
+const live = vi.hoisted(() => ({ swaps: [] as any[], payments: [] as any[], transactions: [] as any[], lndDown: false }));
 vi.mock("../lightning/loop", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lightning/loop")>()),
   listLoopSwaps: async () => live.swaps,
@@ -24,11 +25,16 @@ vi.mock("../lightning/lnd", async (importOriginal) => ({
     if (live.lndDown) throw new Error("LND unreachable");
     return { payments: live.payments };
   },
+  getLndChainTransactionsAfter: async () => {
+    if (live.lndDown) throw new Error("LND unreachable");
+    return { transactions: live.transactions };
+  },
 }));
 
 const NODE = "02aa";
 const AMOUNT = 500_000;
 const PREPAY = 30_000;
+const HTLC = "bcrt1phtlc";
 const DAY = 86_400_000;
 let db: typeof import("../db").db;
 let poll: () => Promise<void>;
@@ -47,7 +53,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   for (const t of ["swap_events", "swap_executions", "swap_requests", "network_payments"]) db.prepare(`DELETE FROM ${t}`).run();
-  Object.assign(live, { swaps: [], payments: [], lndDown: false });
+  Object.assign(live, { swaps: [], payments: [], transactions: [], lndDown: false });
 });
 
 function started(type: "loop_out" | "loop_in", o: { status?: string; reason?: string; at?: number } = {}) {
@@ -66,7 +72,7 @@ function started(type: "loop_out" | "loop_in", o: { status?: string; reason?: st
 const says = (id: string, state: string, failure_reason: string | null, cost: Partial<Record<"server" | "onchain" | "offchain", number>> = {}, endedMs = Date.now()) => {
   live.swaps = [{
     id, type: "", state, failure_reason, amount: AMOUNT, cost_server: cost.server ?? 0, cost_onchain: cost.onchain ?? 0,
-    cost_offchain: cost.offchain ?? 0, initiation_time: 0, last_update_time: endedMs * 1e6, outgoing_channels: [], label: "",
+    cost_offchain: cost.offchain ?? 0, initiation_time: 0, last_update_time: endedMs * 1e6, outgoing_channels: [], label: "", htlc_address: HTLC,
   }];
   return poll();
 };
@@ -145,5 +151,41 @@ describe("what a failed swap cost", () => {
     live.lndDown = false;
     await poll();
     expect(row(id)).toMatchObject({ actual_fee_sat: PREPAY + 12 });
+  });
+});
+
+// Loop works out a top-up's network fee from the size of the finished transaction;
+// LND paid for its estimate, about 1 vB more (loop v0.33 loopin.go, getTxFee).
+// The figures are those of the Polar gate, 25 sats/vB.
+describe("what a top-up paid the network", () => {
+  const sent = { id: "f1", is_outgoing: true, fee: 3_875, tokens: AMOUNT + 3_875, output_addresses: ["bcrt1qchange", HTLC], inputs: [{ is_local: true, transaction_id: "e0", transaction_vout: 0 }] };
+  const refund = { id: "f2", is_outgoing: false, tokens: AMOUNT - 3_781, output_addresses: ["bcrt1qback"], inputs: [{ is_local: false, transaction_id: "f1", transaction_vout: 1 }] };
+  /** A later payment out of the change, in the same list. */
+  const other = { id: "f3", is_outgoing: true, fee: 200, tokens: 9_000, output_addresses: ["bcrt1qshop"], inputs: [{ is_local: true, transaction_id: "f1", transaction_vout: 0 }] };
+
+  it("finished: the fee of the node's own transaction, in the record and in its parts", async () => {
+    live.transactions = [other, sent];
+    const id = started("loop_in");
+    await says(id, "SUCCESS", null, { server: 171, onchain: 3_850 });
+    expect(row(id)).toMatchObject({ status: "completed", actual_fee_sat: 171 + 3_875 });
+    const events = db.prepare("SELECT event_type, event_json FROM swap_events WHERE swap_request_id = ?").all(id) as any[];
+    expect(receiptFor({ status: "completed" }, events)).toMatchObject({ total_sat: 171 + 3_875, network_fee_sat: 3_875 });
+  });
+
+  it("refunded: both transactions' fees", async () => {
+    live.transactions = [other, refund, sent];
+    const id = started("loop_in");
+    await says(id, "FAILED", "FAILURE_REASON_TIMEOUT", { onchain: 7_631 });
+    expect(row(id)).toMatchObject({ status: "failed", actual_fee_sat: 7_656 });
+  });
+
+  it.each([
+    ["LND can't be read", () => void (live.lndDown = true)],
+    ["the refund isn't in LND's list", () => void (live.transactions = [sent])],
+  ])("%s: Loop's figure stands, never a smaller one", async (_, arrange) => {
+    arrange();
+    const id = started("loop_in");
+    await says(id, "FAILED", "FAILURE_REASON_TIMEOUT", { onchain: 7_631 });
+    expect(row(id)).toMatchObject({ status: "failed", actual_fee_sat: 7_631 });
   });
 });
