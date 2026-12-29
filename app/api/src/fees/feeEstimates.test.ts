@@ -13,7 +13,9 @@ import {
   OPTION_KEYS,
   SIZE_VB,
   WORKER_STALE_AFTER_MS,
+  PAYMENT_FIXED_VB,
   computeFeeEstimates,
+  estimateSpendFeeSats,
   readFeeEstimates,
   toSendableRate,
   type LndRead,
@@ -249,5 +251,19 @@ describe("readFeeEstimates — what gets read (P11, O1)", () => {
     const out = await readFeeEstimates({ now: () => NOW, network: "mainnet", fetchWorkerFees, getChainFeeRate });
     expect(out.source).toBe("unavailable");
     expect(out.unavailable_reason).toBe("lnd_error");
+  });
+});
+
+describe("the size of a payment is the one LND pays for", () => {
+  const coin = (address_format: string, tokens = 30_000) => ({ tokens, confirmation_count: 1, address_format });
+
+  // The two payments of the test nodes, 2026-12-28 (LND's own transactions).
+  it.each([
+    ["900 sats' payment: a deposit and an earlier change", [coin("p2wpkh"), coin("p2tr")], 211],
+    ["6,975 sats' payment at 25 sat/vB", [coin("p2wpkh"), coin("p2wpkh"), coin("p2tr", 10_000)], 279],
+  ])("%s", (_name, coins, vbytes) => {
+    const all = coins.reduce((n, c) => n + c.tokens, 0);
+    expect(estimateSpendFeeSats(coins, all - vbytes, 1, PAYMENT_FIXED_VB)).toBe(vbytes);
+    expect(estimateSpendFeeSats(coins, all - vbytes + 1, 1, PAYMENT_FIXED_VB)).toBeNull();
   });
 });

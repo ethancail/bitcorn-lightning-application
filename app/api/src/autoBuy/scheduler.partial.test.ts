@@ -34,6 +34,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   getPublicProductMinimum: stubs.cbMinimum,
   listAccounts: stubs.listAccounts,
   placeMarketBuy: stubs.placeMarketBuy,
@@ -174,7 +175,7 @@ describe("a full buy: base × tier, never more (R45)", () => {
     setup("coinbase");
     await tick();
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
-    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([100, "USD"]);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1, 3)).toEqual([100, "USD"]);
     expect(runs()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: null, currency_used: "USD" }]);
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toEqual([]);
   });
@@ -195,7 +196,7 @@ describe("a partial above the minimum (R32, R35, R40, R45)", () => {
     cbBalances(50);
     await tick();
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
-    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([49.4, "USD"]);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1, 3)).toEqual([49.4, "USD"]);
     expect(runs()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: "partial_funds:ordered=49.40", multiplier: 1 }]);
     const [a] = alertsOf("AUTOBUY_PARTIAL_BUY");
     expect(a).toMatchObject({ status: "active", severity: "warning", consecutive_count: 1, latest_run_id: runs()[0].id });
@@ -342,6 +343,7 @@ describe("R38, R48: which alerts a partial clears, and what clears the partial a
     // A second partial increments it (the shared dedupe rule).
     stubs.pollOrder.mockResolvedValue({ ok: true, order: { order_id: "cb-order-1", status: "OPEN", filled_size: "0", filled_value: "0" } });
     dueAgain();
+    stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "cb-order-2" });
     cbBalances(20);
     await tick();
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toMatchObject([{ status: "active", consecutive_count: 2 }]);
@@ -349,6 +351,7 @@ describe("R38, R48: which alerts a partial clears, and what clears the partial a
 
     // A full buy ends it.
     dueAgain();
+    stubs.placeMarketBuy.mockResolvedValue({ ok: true, order_id: "cb-order-3" });
     cbBalances(10_000);
     await tick();
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toMatchObject([{ status: "resolved" }]);
@@ -395,16 +398,17 @@ describe("R53: catch-up weighs the same fee room, and refuses rather than send a
   });
 });
 
-describe("R51: a partial leaves the failure counter alone", () => {
-  it("R a partial placed and filled neither increments nor resets consecutive_failures", async () => {
+describe("R51: a partial has no rule of its own for the failure counter", () => {
+  it("R placed, it leaves consecutive_failures alone; filled, it resets it, as any buy", async () => {
     setup("kraken");
     db.prepare(`UPDATE autobuy_config SET consecutive_failures = 1 WHERE id = 1`).run();
     kr.usd = "50";
     await tick();
     expect(krAddOrders()).toHaveLength(1);
+    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 1 });
     kr.filled = true;
     await tick();
     expect(runs()[0].filled_usd).toBeCloseTo(49.99, 9); // cost 49.60 + fee 0.39: the actual (R40)
-    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 1 });
+    expect(db.prepare(`SELECT consecutive_failures FROM autobuy_config`).get()).toEqual({ consecutive_failures: 0 });
   });
 });

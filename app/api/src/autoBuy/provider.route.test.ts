@@ -22,6 +22,7 @@ process.env.DB_DIR = TMP_DB;
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: () => ({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none", last_attempt_at: null, last_error: null }) })); // powerlaw-dca: no spot price, and never the network
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   listAccounts: vi.fn(), placeMarketBuy: vi.fn(), pollOrder: vi.fn(), placeWithdraw: vi.fn(), pollWithdraw: vi.fn(),
 }));
 
@@ -103,7 +104,7 @@ describe("POST /api/autobuy/provider — the switch and the drain guard", () => 
     expect(config()).toMatchObject({ provider: "coinbase", enabled: 1 });
   });
 
-  it.each(["placed", "awaiting_approval"])("P4 a sweep in %s refuses the switch (409)", async (status) => {
+  it.each(["sending", "placed", "awaiting_approval"])("P4 a sweep in %s refuses the switch (409)", async (status) => {
     db.prepare(`INSERT INTO autobuy_sweeps (swept_at, btc_amount, status, provider) VALUES (1, 0.001, ?, 'coinbase')`).run(status);
     expect(await call("POST", "/api/autobuy/provider", { provider: "kraken" })).toEqual({
       status: 409, body: { error: "provider_switch_in_flight", in_flight_runs: 0, in_flight_sweeps: 1 },
@@ -236,7 +237,7 @@ describe("every INSERT into autobuy_runs / autobuy_sweeps writes provider explic
       };
       visit(sf);
     }
-    expect(found.length, "the scan must find the scheduler's seven inserts (not a vacuous pass)").toBeGreaterThanOrEqual(7);
+    expect(found.length, "the scan must find the scheduler's five inserts (not a vacuous pass)").toBeGreaterThanOrEqual(5);
     expect(missing, "inserts that omit provider:").toEqual([]);
   });
 });

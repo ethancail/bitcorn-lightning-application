@@ -1,6 +1,6 @@
 # scripts/
 
-Operational shell scripts (`init-secrets.sh`, `migrate.sh`) and dev tools.
+Dev tools.
 
 ## state-snapshot.mjs — STATE.md generator
 

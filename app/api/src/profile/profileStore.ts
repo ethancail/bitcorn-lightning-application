@@ -26,7 +26,8 @@ export interface MemberProfileRow {
   bitcorn_name_set_at: number | null; // epoch seconds
 }
 
-/** All operator-blocked alias strings (full-table scan; handful-of-rows scale). */
+/** The names the treasury's operator reserved. Read on the treasury only: on a
+ *  member's node the table is the member's own, and always empty. */
 export function getBlockedAliasList(): string[] {
   return db
     .prepare("SELECT alias FROM blocked_aliases")

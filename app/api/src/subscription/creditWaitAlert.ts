@@ -82,10 +82,10 @@ export function subscriptionCreditWaitAlert(
     type: UNCREDITED_ALERT_TYPE,
     // Names no cause and no remedy: the type proves neither (heading rule,
     // treasury-alerts.ts). Each output's cause is in data.
-    heading: "Subscription payments not credited yet",
+    heading: "Membership payments not credited yet",
     severity: max >= UNCREDITED_CRITICAL_CONFIRMATIONS ? "critical" : "warning",
     message:
-      `${count} confirmed subscription payment(s) at member deposit addresses are not credited yet. ` +
+      `${count} confirmed membership payment(s) at member deposit addresses are not credited yet. ` +
       `The oldest has ${max} confirmations. Each scan retries them; this alert's data names each one and why it is waiting.`,
     data: {
       count,

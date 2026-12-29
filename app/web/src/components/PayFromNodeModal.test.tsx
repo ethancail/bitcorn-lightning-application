@@ -213,7 +213,8 @@ describe("R6 and R10: repeat_ack and details-changed as ruled", () => {
 });
 
 describe("R8: this modal's confirmation errors", () => {
-  const errorText = () => document.querySelector(".sub-pay-modal .sub-alert-body")?.textContent;
+  /** The sentence, without what "Details" holds. */
+  const errorText = () => document.querySelector(".sub-pay-modal .sub-alert-body")?.firstChild?.textContent;
 
   it("confirmation_required reads as this modal's sentence, with Try again", async () => {
     await mountInCard();
@@ -245,7 +246,7 @@ describe("R8: this modal's confirmation errors", () => {
     await mountInCard();
     await confirmRefusedWith(refusal(503, { error: "status_incomplete", detail: "treasury status has no numeric paid_through" }));
     expect(document.querySelector(".dialog-title")?.textContent).toBe("Payment failed");
-    expect(errorText()).toBe("Nothing was sent. Your node couldn't read your subscription status; try again later.");
+    expect(errorText()).toBe("Nothing was sent. Your node couldn't read your membership status; try again later.");
   });
 });
 

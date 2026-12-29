@@ -20,7 +20,7 @@ export type AlertType =
   | "AUTOBUY_BUY_BELOW_MINIMUM"
   /** A withdrawal the exchange parked for approval (Kraken's approval_request_id; G1: a warning). */
   | "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"
-  /** The Kraken balance covers fewer than 2 next buys at the current multiplier (P5, E3/G3; D-P5-2: a warning). */
+  /** The balance covers fewer than 2 next buys at the current multiplier (P5, E3/G3; D-P5-2: a warning). */
   | "AUTOBUY_LOW_FUNDS"
   /** A due buy skipped: the node holds no full-scope entitlement token (powerlaw-dca R2, R18). */
   | "AUTOBUY_NOT_ENTITLED"
@@ -31,7 +31,27 @@ export type AlertType =
   /** A due buy placed for less than base × tier because the funds were short (powerlaw-dca R32, R38, R45). */
   | "AUTOBUY_PARTIAL_BUY"
   /** The sweep found no BTC withdrawal method on the account (Kraken): nothing sent, Auto-Buy paused. */
-  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE";
+  | "AUTOBUY_WITHDRAWALS_UNAVAILABLE"
+  /** An unknown buy closed because the key changed and the new one can't find it. No success
+   *  clears it: only the member, who has to look at the old account, can. */
+  | "AUTOBUY_BUY_NOT_KNOWN"
+  /** Bought under an earlier key, in an account the key connected since doesn't open: never
+   *  withdrawn by Auto-Buy. Only the member can move it, and end the notice. */
+  | "AUTOBUY_OLD_ACCOUNT_BTC"
+  /** A withdrawal is due, and Coinbase lists no bitcoin account to send it from. */
+  | "AUTOBUY_NO_BTC_ACCOUNT"
+  /** A withdrawal is due, and the Coinbase account has less bitcoin than Auto-Buy bought:
+   *  nothing is sent, and the buys wait for the next withdrawal day. */
+  | "AUTOBUY_NOT_ENOUGH_BTC"
+  /** A due buy waits: the membership token is missing or out of date. One per outage. */
+  | "AUTOBUY_MEMBERSHIP_UNCONFIRMED"
+  /** The node has another Lightning wallet than the one its withdrawal address came from:
+   *  nothing is sent there any more, and Auto-Buy has stopped. */
+  | "AUTOBUY_WALLET_CHANGED"
+  /** Coinbase has said nothing about a withdrawal for a day. */
+  | "AUTOBUY_WITHDRAWAL_UNCHECKED"
+  /** Kraken won't release the bitcoin yet: its buys wait for the next withdrawal day. */
+  | "AUTOBUY_WITHDRAWAL_ON_HOLD";
 
 /** Phase 2 emits warning or critical only — never info, even though the
  *  shared AlertSeverity vocabulary allows it (spec §1). */
@@ -57,7 +77,24 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
   AUTOBUY_CAP_HIT: "warning",
   AUTOBUY_PARTIAL_BUY: "warning",
   AUTOBUY_WITHDRAWALS_UNAVAILABLE: "critical",
+  AUTOBUY_BUY_NOT_KNOWN: "warning",
+  AUTOBUY_OLD_ACCOUNT_BTC: "critical",
+  AUTOBUY_NO_BTC_ACCOUNT: "warning",
+  AUTOBUY_NOT_ENOUGH_BTC: "warning",
+  AUTOBUY_MEMBERSHIP_UNCONFIRMED: "warning",
+  AUTOBUY_WALLET_CHANGED: "critical",
+  AUTOBUY_WITHDRAWAL_UNCHECKED: "warning",
+  AUTOBUY_WITHDRAWAL_ON_HOLD: "warning",
 };
+
+/**
+ * Types where every raise is its own notice, never folded into an open one (Ethan,
+ * 2026-12-28): each is about bitcoin or a buy that only the member can look after, with
+ * its own amount and date. No success ends one either; the member dismisses it.
+ */
+export const ONE_EACH_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
+  "AUTOBUY_SWEEP_FAILED", "AUTOBUY_BUY_NOT_KNOWN", "AUTOBUY_OLD_ACCOUNT_BTC",
+]);
 
 /**
  * Types raised at most once per episode (powerlaw-dca R11, R20). An episode
@@ -67,7 +104,14 @@ export const SEVERITY_BY_TYPE: Record<AlertType, AlertSeverity> = {
  * `resolved_at` on the dismissed row too, and the next outage opens a fresh
  * alert. Every other type keeps the create-after-dismissal rule (§3).
  */
-export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>(["AUTOBUY_PRICE_UNAVAILABLE"]);
+export const EPISODE_TYPES: ReadonlySet<AlertType> = new Set<AlertType>([
+  "AUTOBUY_PRICE_UNAVAILABLE", "AUTOBUY_MEMBERSHIP_UNCONFIRMED", "AUTOBUY_NO_BTC_ACCOUNT",
+  "AUTOBUY_NOT_ENOUGH_BTC", "AUTOBUY_WITHDRAWAL_UNCHECKED", "AUTOBUY_WITHDRAWAL_ON_HOLD",
+  // A withdrawal under way asks every 15 minutes, also while paused (2026-12-28).
+  "AUTOBUY_AUTH_FAILURE",
+  // Evaluated every 15 minutes: a dismissed one came back at the next.
+  "AUTOBUY_LOW_FUNDS",
+]);
 
 /** The minimal shape of an existing active alert the decision functions need.
  *  The store reads full rows; only these fields drive the create-or-dedup and
@@ -125,7 +169,21 @@ export type SuccessKind =
    * partial is a "buy" for the clears R48 names, but only a full buy ends the
    * partial-buy alert, so it has its own kind.
    */
-  | "full_buy";
+  | "full_buy"
+  /** An unknown buy closed: "it checks on its next run" is no longer so. */
+  | "unknown_closed"
+  /** A due tick read a token that says what the membership is, paid up or lapsed. */
+  | "membership_known"
+  /** A withdrawal found the bitcoin account. */
+  | "btc_account_found"
+  /** No withdrawal waits for bitcoin any more: it is there, or was given up, or nothing is due. */
+  | "btc_wait_over"
+  /** No withdrawal waits for Kraken to release it: it went out, was given up, or nothing is due. */
+  | "hold_over"
+  /** No withdrawal has gone without an answer for a day any more. */
+  | "withdrawal_checked"
+  /** The member turned Auto-Buy on again. */
+  | "enabled";
 
 // ───────────────────────────────────────────────────────────────────────
 // classifyCoinbaseError
@@ -157,7 +215,8 @@ export function classifyCoinbaseError(httpStatus: number, _errorText: string): C
 
 /**
  * Apply the shared create-or-dedup rule (spec §2):
- *   - if an `active` alert of the same `type` exists → increment it;
+ *   - if an `active` alert of the same `type` exists → increment it
+ *     (never for ONE_EACH_TYPES: each of those is its own notice);
  *   - otherwise → create a new active row.
  * A `dismissed` or `resolved` alert of the same type does NOT suppress a new
  * create — a recurrence after dismissal opens a fresh active row (§3) —
@@ -176,9 +235,9 @@ export function decideAlertForFailure(
 ): AlertIntent {
   if (!signal) return { action: "noop" };
 
-  const existing = activeAlerts.find(
-    (a) => a.type === signal.type && a.status === "active",
-  );
+  const existing = ONE_EACH_TYPES.has(signal.type)
+    ? undefined
+    : activeAlerts.find((a) => a.type === signal.type && a.status === "active");
   const latestRunId = signal.latestRunId ?? null;
 
   if (!existing && EPISODE_TYPES.has(signal.type)) {
@@ -214,7 +273,8 @@ export function decideAlertForFailure(
 const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   buy: ["AUTOBUY_INSUFFICIENT_FUNDS", "AUTOBUY_ORDER_FAILED", "AUTOBUY_BUY_BELOW_MINIMUM", "AUTOBUY_CAP_HIT"],
   api_ok: ["AUTOBUY_AUTH_FAILURE", "AUTOBUY_RATE_LIMITED"],
-  sweep: ["AUTOBUY_SWEEP_FAILED", "AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL", "AUTOBUY_WITHDRAWALS_UNAVAILABLE"],
+  // Not AUTOBUY_SWEEP_FAILED: another withdrawal going well doesn't move that bitcoin.
+  sweep: ["AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL", "AUTOBUY_WITHDRAWALS_UNAVAILABLE"],
   // A parked withdrawal resolved either way (granted → confirmed, or refused →
   // failed): the "awaiting approval" alert no longer describes anything.
   approval_decided: ["AUTOBUY_WITHDRAWAL_AWAITING_APPROVAL"],
@@ -228,6 +288,14 @@ const RESOLVES_BY_SUCCESS: Record<SuccessKind, AlertType[]> = {
   // clear (R48), and the fill poll calls it again, so listing it there would
   // resolve a partial's own alert the moment it was raised.
   full_buy: ["AUTOBUY_PARTIAL_BUY"],
+  unknown_closed: ["AUTOBUY_ORDER_FAILED"],
+  membership_known: ["AUTOBUY_MEMBERSHIP_UNCONFIRMED"],
+  btc_account_found: ["AUTOBUY_NO_BTC_ACCOUNT"],
+  btc_wait_over: ["AUTOBUY_NOT_ENOUGH_BTC"],
+  hold_over: ["AUTOBUY_WITHDRAWAL_ON_HOLD"],
+  withdrawal_checked: ["AUTOBUY_WITHDRAWAL_UNCHECKED"],
+  // Not "paused: key refused" any more; if the key is still refused, it is told afresh.
+  enabled: ["AUTOBUY_WALLET_CHANGED", "AUTOBUY_AUTH_FAILURE"],
 };
 
 /**

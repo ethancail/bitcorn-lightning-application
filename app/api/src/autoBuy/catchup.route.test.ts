@@ -53,6 +53,7 @@ const stubs = vi.hoisted(() => ({
 
 vi.mock("../price/btcUsdCache", () => ({ getBtcUsd: stubs.getBtcUsd }));
 vi.mock("./coinbaseClient", () => ({
+  findOrderByClientId: async () => ({ ok: true as const, orderId: null }),
   // powerlaw-dca R36: the public product minimum (a $1 quote_min_size).
   getPublicProductMinimum: async () => ({ ok: true as const, quoteMinSize: 1 }),
   listAccounts: stubs.listAccounts,
@@ -617,7 +618,11 @@ describe("status · a computeMissedSummary failure is distinguishable from an em
 // gate (a skip row and an alert) and the spot gate (pending, an alert, no row).
 // ─────────────────────────────────────────────────────────────────────────────
 describe("execute-now · the entitlement and spot gates apply", () => {
-  const execNow = () => call("POST", "/api/autobuy/execute-now", undefined);
+  const execNow = () => {
+    const n = Math.floor(Date.now() / 1000) + 3600; // the next scheduled buy; reset() leaves a long overdue one
+    db.prepare(`UPDATE autobuy_config SET next_run_at = ? WHERE id = 1`).run(n);
+    return call("POST", "/api/autobuy/execute-now", { expected_next_run_at: n });
+  };
   const allRuns = () => db.prepare(`SELECT * FROM autobuy_runs ORDER BY id`).all() as any[];
   const alertsOf = (type: string) => db.prepare(`SELECT * FROM autobuy_alerts WHERE type = ?`).all(type) as any[];
 
@@ -637,7 +642,7 @@ describe("execute-now · the entitlement and spot gates apply", () => {
     await execNow();
     // The larger allowed balance (R37), less Coinbase's 1.20% fee room: floor(50 ÷ 1.012) = 49.40.
     expect(stubs.placeMarketBuy).toHaveBeenCalledTimes(1);
-    expect(stubs.placeMarketBuy.mock.calls[0].slice(1)).toEqual([49.4, "USDC"]);
+    expect(stubs.placeMarketBuy.mock.calls[0].slice(1, 3)).toEqual([49.4, "USDC"]);
     expect(allRuns()).toMatchObject([{ status: "buy_placed", intended_buy_usd: 100, error_code: "partial_funds:ordered=49.40" }]);
     expect(alertsOf("AUTOBUY_PARTIAL_BUY")).toHaveLength(1);
   });

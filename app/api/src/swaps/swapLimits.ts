@@ -8,27 +8,37 @@
 // these figures offers nothing the policy refuses for bounds. With loopd
 // unreachable, the env limits alone, and loop_available: false.
 //
-// The daily remaining amount counts the member's swaps of the last 24 hours in
-// the same statuses the policy counts.
+// The daily remaining amount counts the member's swaps of the last 24 hours, not
+// quotes; the policy and the start of a swap check it with dailyLimitRefusal.
 
 import { db } from "../db";
 import { ENV } from "../config/env";
 import { getLoopInTerms, getLoopOutTerms } from "../lightning/loop";
 import { getHubChannel } from "../lightning/hubChannel";
 import { capacityOf } from "../lightning/capacity";
+import { COUNTS_TOWARD_DAILY_LIMIT } from "./unconfirmed";
 import { getLndChainBalance, getLndChainFeeRate } from "../lightning/lnd";
 
 import { effectiveLimits, envLimits, type SwapDirection, type LoopTermsLike } from "./effectiveLimits";
 
-function dailyUsed(nodePubkey: string, direction: SwapDirection): number {
+function dailyUsed(nodePubkey: string, direction: SwapDirection, exceptId = ""): number {
   const row = db.prepare(`
     SELECT COALESCE(SUM(amount_sat), 0) AS total
     FROM swap_requests
     WHERE node_pubkey = ? AND role = 'member' AND swap_type = ?
-      AND status NOT IN ('failed', 'expired', 'blocked_policy')
+      AND ${COUNTS_TOWARD_DAILY_LIMIT}
       AND created_at > ?
-  `).get(nodePubkey, direction, Date.now() - 86_400_000) as { total: number };
+      AND id != ?
+  `).get(nodePubkey, direction, Date.now() - 86_400_000, exceptId) as { total: number };
   return row.total;
+}
+
+/** Why a member's swap would pass the daily limit, or null. `exceptId`: the swap's
+ *  own request, which is not counted twice. */
+export function dailyLimitRefusal(nodePubkey: string, direction: SwapDirection, amountSat: number, exceptId?: string): string | null {
+  const { daily } = envLimits(direction);
+  if (dailyUsed(nodePubkey, direction, exceptId) + amountSat <= daily) return null;
+  return `Daily ${direction === "loop_out" ? "withdrawal" : "refill"} limit exceeded (${daily.toLocaleString()} sats/day)`;
 }
 
 // ─── Top Up's on-chain rule (drive-mode P1 item 8; R16(9), R18(10)) ─────────

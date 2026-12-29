@@ -74,20 +74,25 @@ describe("unknown outcomes and the too-short hold (G6, D-P6-3)", () => {
       "Kraken didn't confirm whether the $100.00 buy went through. Auto-Buy won't buy twice: it checks on its next run. Three unknowns in a row pause Auto-Buy.",
     );
   });
+  it("the same on Coinbase: it may be on its way, so never that it stayed behind or that it will be sent again", () => {
+    const s = summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { error_code: "withdraw_outcome_unknown", btc_amount: 0.0012 }));
+    expect(s.title).toBe("Withdrawal outcome unknown");
+    expect(s.message).toMatch(/^Coinbase didn't confirm whether 0\.0012 BTC was sent/);
+    expect(s.message).toMatch(/won't send it again/);
+    expect(s.message).not.toMatch(/not swept|safe/);
+  });
+
   it("SWEEP_FAILED withdraw_outcome_unknown says check first; it never says the BTC is safe", () => {
     const s = summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { ...K, error_code: "withdraw_outcome_unknown", btc_amount: 0.002 }, { severity: "critical" }));
     expect(s.title).toBe("Withdrawal outcome unknown");
-    expect(s.message).toBe(
-      "Kraken didn't confirm whether 0.002 BTC was sent to your node, and Auto-Buy won't send it again. Check Withdrawals in Kraken. If it's listed, it's on its way. If not, the BTC is still on Kraken; withdraw it yourself to your node's saved address.",
-    );
+    expect(s.message).toMatch(/^Kraken didn't confirm whether 0\.002 BTC was sent to your node on .+, and Auto-Buy won't send it again\. Check Withdrawals in Kraken\./);
     expect(s.message).not.toContain("safe");
   });
   it("SWEEP_FAILED with any other code is G6's text, with edit (b)", () => {
     const s = summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { ...K, error_code: "failed", btc_amount: 0.002 }, { severity: "critical" }));
     expect(s.title).toBe("Withdrawal failed: your BTC is safe on Kraken");
-    expect(s.message).toBe(
-      "0.002 BTC was bought but Kraken didn't send it to your node (failed). For example, Kraken may be holding the funds for review. To move it yourself, in Kraken go to Withdraw → Bitcoin, pick your node's saved address, and withdraw 0.002 BTC. Auto-Buy won't retry this withdrawal.",
-    );
+    expect(s.message).toMatch(/^0\.002 BTC was bought but Kraken didn't send it to your node on .+ \(failed\)\./);
+    expect(s.message).toContain("withdraw 0.002 BTC. Auto-Buy won't retry this withdrawal.");
     expect(s.icon).toBe("✕");
   });
 });
@@ -114,14 +119,14 @@ describe("the shared alert types, worded for Kraken", () => {
   });
 });
 
-describe("an alert WITHOUT a provider is Coinbase's: its text is unchanged", () => {
+describe("an alert WITHOUT a provider is Coinbase's", () => {
   it("auth, rate limit, sweep and order failures keep the Coinbase wording", () => {
     expect(summarizeAlert(alert("AUTOBUY_AUTH_FAILURE", {}, { severity: "critical" })).title).toBe("Auto-Buy paused — Coinbase credentials rejected");
     expect(summarizeAlert(alert("AUTOBUY_RATE_LIMITED", { http_status: 429 })).message).toBe(
       "A Coinbase call returned 429. Usually transient — the scheduler retries on the next tick.",
     );
     expect(summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { btc_amount: 0.01, error_code: "address_not_whitelisted" }, { severity: "critical" })).title)
-      .toBe("Sweep failed — BTC held on Coinbase");
+      .toBe("Withdrawal failed: your bitcoin is still at Coinbase");
     expect(summarizeAlert(alert("AUTOBUY_ORDER_FAILED", { error_message: "bad order" })).message).toContain("Coinbase rejected the buy order: bad order.");
     expect(summarizeAlert(alert("AUTOBUY_INSUFFICIENT_FUNDS", { intended_buy_usd: 25, currencies_checked: "USD,USDC" })).message)
       .not.toContain("Kraken");

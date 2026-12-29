@@ -1,15 +1,20 @@
 import { db } from "../db";
 import { getCapitalPolicy } from "../api/treasury-capital-policy";
 import {
+  closeChannelFee,
   closeLoopOutCost,
   deleteRebalanceCost,
   insertRebalanceCost,
+  linkCostToTransaction,
+  openChannelFees,
   openLoopOutCosts,
   type OpenLoopOutCost,
   type RebalanceCostType,
 } from "../api/treasury-rebalance-costs";
-import { getLndPaymentsSince } from "../lightning/lnd";
+import { getLndChainTransactionsAfter, getLndPaymentsSince, getLndPendingChannels } from "../lightning/lnd";
 import { loopSwapMayBeRunning, type SwapInfo } from "../lightning/loop";
+import { loopdRefused } from "../swaps/loopCallError";
+import { outputsTotalSats } from "./raw-tx";
 
 /** Thrown when the daily loss cap would be exceeded. Results in a 429 response. */
 export class DailyLossCapError extends Error {
@@ -20,7 +25,8 @@ export class DailyLossCapError extends Error {
 }
 
 /**
- * Returns total rebalance fees paid in the last 24 hours.
+ * Returns the fees of the last 24 hours: the treasury's Loop Outs, and the network
+ * fees of the channels it opened or closed.
  * This is the primary metric for the daily loss cap.
  */
 export function getDailyLossSats(): number {
@@ -37,7 +43,7 @@ export function getDailyLossSats(): number {
 
 /**
  * Asserts that the daily loss cap has not been (or would not be) exceeded.
- * Call before any operation that incurs fees (rebalance, channel close).
+ * Call before any operation that incurs fees (rebalance, channel open or close).
  *
  * @param additionalSats - Expected fees of the pending operation. For a Loop Out:
  *                         swap + miner, never the prepay (it is principal).
@@ -60,10 +66,14 @@ export function assertDailyLossCapNotExceeded(additionalSats: number = 0): void 
 }
 
 /**
- * Check the cap and record the fees in one step, just before the swap starts.
- * There is no await between the two, so two swaps at the same moment cannot
- * both pass on the same room. This is the one place a swap's loss is recorded.
- * If the start fails, call refundIfNotStarted.
+ * Check the cap and record the fees in one step, just before the swap, the open
+ * or the close starts. There is no await between the two, so two at the same
+ * moment cannot both pass on the same room. This is the one place a loss is
+ * recorded. If the start fails, call refundIfNotStarted (a swap) or
+ * refundChannelFeeIfNotStarted.
+ *
+ * A Loop Out gives its swap's label, so that after a stop or a lost answer the poller
+ * still finds which swap the charge is for (swaps/unconfirmed.ts).
  *
  * @returns the recorded row's id
  * @throws DailyLossCapError if the fees would reach the cap; nothing is recorded.
@@ -72,21 +82,17 @@ export function chargeDailyLoss(
   type: RebalanceCostType,
   tokens: number,
   feeSats: number,
-  channelId: string | null
+  channelId: string | null,
+  swap?: { label: string; prepaySat: number }
 ): number {
   assertDailyLossCapNotExceeded(feeSats);
-  return insertRebalanceCost(type, tokens, feeSats, channelId);
+  return insertRebalanceCost(type, tokens, feeSats, channelId, swap);
 }
-
-/** gRPC UNKNOWN: loopd answered, and its answer was an error (its handlers
- *  return plain errors). A deadline (4), a lost connection (14) or an error
- *  with no status says nothing about whether loopd started the swap. */
-const LOOPD_ANSWERED_WITH_AN_ERROR = 2;
 
 /** After a failed start: take the charge back only when loopd itself refused.
  *  Otherwise the swap may be running, so its fees stay counted. */
 export function refundIfNotStarted(costId: number, err: unknown): void {
-  if ((err as { code?: unknown } | null)?.code === LOOPD_ANSWERED_WITH_AN_ERROR) deleteRebalanceCost(costId);
+  if (loopdRefused(err)) deleteRebalanceCost(costId);
 }
 
 /** The one failure loopd reports only after both off-chain payments have ended
@@ -96,7 +102,8 @@ const FAILED_WITH_PAYMENTS_ENDED = "FAILURE_REASON_OFFCHAIN";
 /**
  * Settle the charge of each treasury Loop Out that loopd reports over, once. The
  * charge is taken back only when the swap failed at no cost. Otherwise it stays,
- * or rises to loopd's cost when that is higher.
+ * or rises to loopd's cost when that is final and higher: after a success that is
+ * the Lightning routing, which the quoted charge leaves out.
  */
 export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
   for (const cost of openLoopOutCosts()) {
@@ -108,7 +115,7 @@ export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
     if (ended && reported === 0 && !(await prepayWasPaid(cost))) {
       deleteRebalanceCost(cost.id);
     } else {
-      closeLoopOutCost(cost.id, ended ? Math.max(cost.fee_paid_sats, reported) : cost.fee_paid_sats);
+      closeLoopOutCost(cost.id, ended || swap.state === "SUCCESS" ? Math.max(cost.fee_paid_sats, reported) : cost.fee_paid_sats);
     }
   }
 }
@@ -118,4 +125,47 @@ export async function settleLoopOutLosses(swaps: SwapInfo[]): Promise<void> {
 async function prepayWasPaid(cost: OpenLoopOutCost): Promise<boolean> {
   const { payments, next } = await getLndPaymentsSince(new Date(cost.created_at).toISOString());
   return next !== undefined || payments.some((p) => p.is_confirmed && p.tokens === cost.prepay_sat);
+}
+
+type PendingChannel = Awaited<ReturnType<typeof getLndPendingChannels>>["pending_channels"][number];
+
+/**
+ * After a failed open or close: take the charge back only when LND says nothing
+ * started. A call can fail after LND has sent the transaction (a lost
+ * connection), so `txidIfStarted` looks for this one among LND's pending
+ * channels. Found, it keeps the charge; so does an LND that does not answer.
+ *
+ * @returns whether LND answered
+ */
+export async function refundChannelFeeIfNotStarted(
+  costId: number,
+  txidIfStarted: (pending: PendingChannel[]) => { txid: string | undefined } | null
+): Promise<boolean> {
+  try {
+    const started = txidIfStarted((await getLndPendingChannels()).pending_channels);
+    if (!started) deleteRebalanceCost(costId);
+    else if (started.txid) linkCostToTransaction(costId, started.txid);
+    return true;
+  } catch (err) {
+    console.warn("[loss-cap] could not ask LND whether a channel's open or close started; its fee stays counted:", err);
+    return false;
+  }
+}
+
+/** Put the real fee in place of each channel fee that is still an estimate, once
+ *  LND lists the transaction. Two weeks of blocks cover the week openChannelFees
+ *  looks back. */
+export async function settleChannelFees(): Promise<void> {
+  const estimates = openChannelFees();
+  if (estimates.length === 0) return;
+  const node = db.prepare("SELECT block_height AS h FROM lnd_node_info WHERE id = 1").get() as { h: number | null } | undefined;
+  const { transactions } = await getLndChainTransactionsAfter((node?.h ?? 0) - 2 * 7 * 144);
+  for (const row of estimates) {
+    const tx = transactions.find((t) => t.id === row.chain_txid);
+    // LND knows the fee only of a transaction that spends its own coins: an
+    // opening. A close spends the channel, so its fee is what it does not pay out.
+    const fee =
+      row.type === "channel_open" ? tx?.fee : tx?.transaction ? row.tokens - outputsTotalSats(tx.transaction) : undefined;
+    if (fee !== undefined && fee >= 0) closeChannelFee(row.id, fee);
+  }
 }

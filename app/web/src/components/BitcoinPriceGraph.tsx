@@ -17,6 +17,8 @@ import {
   type Period,
 } from "./priceChartFormat";
 import ChartTooltip from "./ChartTooltip";
+import ChartMessage from "./ChartMessage";
+import type { ExchangeRate } from "../api/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -30,10 +32,6 @@ type CoinbaseHistoricResponse = {
   data: {
     prices: Array<{ price: string; time: string }>;
   };
-};
-
-type CoinbaseSpotResponse = {
-  data: { amount: string; base: string; currency: string };
 };
 
 // ─── Constants ───────────────────────────────────────────────────────────
@@ -84,13 +82,6 @@ function formatTooltipTime(unixSeconds: number, period: Period): string {
 }
 
 // ─── Data Fetching ───────────────────────────────────────────────────────
-
-async function fetchSpotPrice(): Promise<number> {
-  const res = await fetch(`${COINBASE_BASE}/spot`);
-  if (!res.ok) throw new Error("Spot price fetch failed");
-  const json: CoinbaseSpotResponse = await res.json();
-  return parseFloat(json.data.amount);
-}
 
 async function fetchHistoricPrices(period: Period): Promise<PricePoint[]> {
   const res = await fetch(`${COINBASE_BASE}/historic?period=${PERIOD_MAP[period]}`);
@@ -189,9 +180,11 @@ const PLOT_MARGIN_TOP = 4;
 
 // ─── Component ───────────────────────────────────────────────────────────
 
-export default function BitcoinPriceGraph() {
+/** `rate` is the node's own price, the one the page's dollars use: the big number
+ *  is that price, or a dash. Only the line behind it comes from Coinbase. */
+export default function BitcoinPriceGraph({ rate }: { rate: ExchangeRate | null | undefined }) {
   const [period, setPeriod] = useState<Period>("24h");
-  const [spot, setSpot] = useState<number | null>(null);
+  const spot = rate?.usd ?? null;
   const [data, setData] = useState<PricePoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -199,12 +192,7 @@ export default function BitcoinPriceGraph() {
 
   const load = useCallback(async () => {
     try {
-      const [spotPrice, historic] = await Promise.all([
-        fetchSpotPrice(),
-        fetchHistoricPrices(period),
-      ]);
-      setSpot(spotPrice);
-      setData(historic);
+      setData(await fetchHistoricPrices(period));
       setError(false);
     } catch {
       setError(true);
@@ -220,8 +208,9 @@ export default function BitcoinPriceGraph() {
     return () => clearInterval(id);
   }, [load]);
 
-  // Price change calculation
-  const oldest = data.length > 0 ? data[0].price : null;
+  // Price change calculation. None without the history, or from an old price: it
+  // would not be the change up to now.
+  const oldest = !error && rate?.state !== "stale" && data.length > 0 ? data[0].price : null;
   const changeAmt = spot != null && oldest != null ? spot - oldest : null;
   const changePct =
     changeAmt != null && oldest != null && oldest !== 0
@@ -294,8 +283,6 @@ export default function BitcoinPriceGraph() {
                 it holds the chart's height in both layouts. */}
             <div className="loading-shimmer price-plot" />
           </div>
-        ) : error ? (
-          <div className="error-state">Price data unavailable</div>
         ) : (
           <>
             {/* Spot price + change */}
@@ -318,6 +305,9 @@ export default function BitcoinPriceGraph() {
             </div>
 
             {/* Chart */}
+            {error ? (
+            <div className="price-plot"><ChartMessage text="The price history isn't available right now." /></div>
+            ) : (
             <div className="price-plot" ref={plotRef}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data} margin={{ top: PLOT_MARGIN_TOP, right: 4, bottom: 0, left: 0 }}>
@@ -368,6 +358,7 @@ export default function BitcoinPriceGraph() {
               </AreaChart>
             </ResponsiveContainer>
             </div>
+            )}
           </>
         )}
       </div>

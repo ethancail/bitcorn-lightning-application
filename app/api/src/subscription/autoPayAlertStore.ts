@@ -157,6 +157,24 @@ export function recordAutoPayFailure(
   }
 }
 
+/** Resolve every active send-failure alert: the member is paid up, or auto-pay
+ *  has just sent. Never throws into the scheduler tick. */
+export function resolveSendFailures(db: Database.Database, memberPubkey: string): void {
+  try {
+    const resolutions = resolveOnSuccess(listActiveAlertRows(db, memberPubkey));
+    if (resolutions.length === 0) return;
+    const now = nowSec();
+    const stmt = db.prepare(
+      `UPDATE subscription_autopay_alerts
+       SET status = 'resolved', resolved_at = ?, updated_at = ?
+       WHERE id = ? AND status = 'active'`,
+    );
+    for (const r of resolutions) stmt.run(now, now, r.alertId);
+  } catch (err) {
+    console.error("[autopay-alerts] resolveSendFailures failed:", err instanceof Error ? err.message : err);
+  }
+}
+
 /**
  * Record a successful auto-pay: resolve all active warning alerts for the
  * member (§5 auto-clear), then raise the info-level AUTOPAY_SUCCEEDED
@@ -167,18 +185,8 @@ export function recordAutoPaySuccess(
   memberPubkey: string,
   context: Record<string, unknown>,
 ): void {
+  resolveSendFailures(db, memberPubkey);
   try {
-    const active = listActiveAlertRows(db, memberPubkey);
-    const resolutions = resolveOnSuccess(active);
-    const now = nowSec();
-    if (resolutions.length > 0) {
-      const stmt = db.prepare(
-        `UPDATE subscription_autopay_alerts
-         SET status = 'resolved', resolved_at = ?, updated_at = ?
-         WHERE id = ? AND status = 'active'`,
-      );
-      for (const r of resolutions) stmt.run(now, now, r.alertId);
-    }
     applySignal(db, memberPubkey, { type: "AUTOPAY_SUCCEEDED", context });
   } catch (err) {
     console.error(

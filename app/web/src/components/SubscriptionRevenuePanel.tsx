@@ -1,16 +1,16 @@
 // Subscription Revenue — treasury dashboard widget.
 //
-// Data: GET /api/admin/subscription/revenue (treasury-only) + contacts
-// for display names. Contacts are best-effort, same as AdminMembers:
+// Data: GET /api/admin/subscription/revenue (treasury-only) + the peers'
+// names (getContacts("named")). Those are best-effort, same as AdminMembers:
 // a failure there falls back to truncated pubkeys, never hides revenue.
 //
 // Headline row shows the current recurring cycle BOTH ways — the
 // entitlement projection (ACTIVE paying members × policy price;
 // lapsed once-paid members drop out of the basis) next to what
 // actually confirmed inside the window — plus all-time earnings and
-// the paying/enrolled member count. "Paying" = has actually paid (≥1
-// confirmed on-chain payment; see revenueHandler.ts), NOT tier
-// 'current' — founding-member credited rows, which never paid on chain, don't count. Below it, the top earners by
+// how many of the members have paid. A member is whoever the Members page
+// counts; "paying" = of those, ≥1 confirmed on-chain payment (see
+// revenueHandler.ts), so a founding member credited time isn't. Below it, the top earners by
 // all-time revenue, named via the case-normalized contacts join in
 // subscriptionRevenueView.ts. "View all" lands on /admin/members,
 // which carries the full per-member breakdown.
@@ -39,7 +39,7 @@ export default function SubscriptionRevenuePanel() {
     try {
       const [revenue, contacts] = await Promise.all([
         api.getAdminSubscriptionRevenue(),
-        api.getContacts().catch(() => [] as Contact[]),
+        api.getContacts("named").catch(() => [] as Contact[]),
       ]);
       setView({ kind: "ok", revenue, contacts });
     } catch {
@@ -58,7 +58,7 @@ export default function SubscriptionRevenuePanel() {
   return (
     <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">◆</span>Subscription Revenue</span>
+        <span className="panel-title"><span className="icon">◆</span>Membership Revenue</span>
         <Link className="sub-link" to="/admin/members">
           View all <span aria-hidden>→</span>
         </Link>
@@ -72,7 +72,7 @@ export default function SubscriptionRevenuePanel() {
           </div>
         )}
         {view.kind === "error" && (
-          <div className="empty-state">Unable to load subscription revenue.</div>
+          <div className="empty-state">Unable to load membership revenue.</div>
         )}
         {view.kind === "ok" && (
           <RevenueBody
@@ -137,10 +137,10 @@ function RevenueBody({
         <div className="stat-card" style={{ flex: "1 1 150px" }}>
           <div className="stat-label">Paying Members</div>
           <div className="stat-value" style={{ fontSize: "1.125rem" }}>
-            {totals.paying_member_count}
+            {totals.active_paid_member_count}
           </div>
           <div className="stat-sub">
-            of {totals.member_count} enrolled · ≥1 confirmed payment
+            of {totals.member_count} member{totals.member_count === 1 ? "" : "s"} · ≥1 confirmed payment
           </div>
         </div>
       </div>
@@ -170,7 +170,7 @@ function RevenueBody({
       )}
       {earners.length === 0 && (
         <div className="empty-state" style={{ marginTop: 8 }}>
-          No on-chain subscription payments recorded yet.
+          No on-chain membership payments recorded yet.
         </div>
       )}
     </div>

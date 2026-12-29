@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { Balances } from "./exchangeProvider";
+import { currenciesCheckedFor, type CurrencyPreference } from "./currency";
 
 // The Kraken balance snapshot and the funds coverage both the low-funds
 // warning and the "buys left" display read (kraken-autobuy P5; rulings S3, E3,
@@ -11,8 +12,11 @@ import type { Balances } from "./exchangeProvider";
 // · ONE BASIS (G11): fundsCoverage is the only place coverage is computed. The
 //   warning (scheduler) and the display (GET /status) both call it, so they
 //   cannot disagree.
-// · USD ONLY (G3 + D-P4-8): on Kraken the next buy draws only from USD, so
-//   only USD counts. USDC is stored and shown, never counted.
+// · WHAT THE NEXT BUY MAY DRAW FROM (G3): on Kraken only USD (D-P4-8); USDC is stored
+//   and shown, never counted. On Coinbase the member's currency preference decides. A
+//   buy is paid from one currency, so each covers its own whole buys.
+// · COINBASE has the warning only (Ethan, 2026-12-28): its balance is neither stored
+//   nor shown.
 // · STALE (D-P5-5): older than an hour (four missed ticks) is stale. The
 //   warning never fires from a stale snapshot; the display says it is old.
 
@@ -62,7 +66,8 @@ export function isStale(snapshot: BalanceSnapshot, nowSec: number): boolean {
 }
 
 export interface FundsCoverage {
-  currency: "USD";
+  /** The currencies counted: "USD", "USDC" or "USD,USDC" (currenciesCheckedFor). */
+  currency: string;
   usd_available: number;
   next_buy_usd: number;
   multiplier: number;
@@ -72,22 +77,24 @@ export interface FundsCoverage {
   stale: boolean;
 }
 
-/** Coverage of the next buys by the snapshot's USD, at the current multiplier. Null without a snapshot. */
+/** Coverage of the next buys by what they may draw from, at the current multiplier. Null without a snapshot. */
 export function fundsCoverage(
   snapshot: BalanceSnapshot | null,
   baseUnitUsd: number,
   multiplier: number,
   nowSec: number,
+  preference: CurrencyPreference = "usd_only",
 ): FundsCoverage | null {
   if (!snapshot) return null;
   const next = intendedBuyUsd(baseUnitUsd, multiplier);
-  const usd = snapshot.usd_available;
+  const currency = currenciesCheckedFor(preference);
+  const covered = (c: string, available: number) => (currency.split(",").includes(c) ? Math.floor(available / next) : 0);
   return {
-    currency: "USD",
-    usd_available: usd,
+    currency,
+    usd_available: snapshot.usd_available,
     next_buy_usd: next,
     multiplier,
-    buys_covered: next > 0 ? Math.floor(usd / next) : null,
+    buys_covered: next > 0 ? covered("USD", snapshot.usd_available) + covered("USDC", snapshot.usdc_available) : null,
     read_at: snapshot.read_at,
     stale: isStale(snapshot, nowSec),
   };

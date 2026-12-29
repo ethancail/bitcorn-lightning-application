@@ -16,7 +16,7 @@ import {
   type SwapRequest,
 } from "./swapService";
 import { SwapRefusalError } from "./swapRefusal";
-import { LoopCallError, LOOP_FAILED_SENTENCE } from "./loopCallError";
+import { LoopCallError, LOOP_FAILED_SENTENCE, LOOP_UNCONFIRMED_SENTENCE, loopdRefused } from "./loopCallError";
 import { loopOutUnavailableSentence } from "./loopOutUnavailable";
 import { memberSwapEvents, memberSwapRequest } from "./memberFailureReason";
 import { ceilingsFor } from "./swapCeilings";
@@ -28,8 +28,14 @@ import {
 } from "./swapPolicy";
 import { checkTreasuryLoopOutGuards } from "./treasuryLoopOutGuards";
 import { isLoopAvailable } from "./loopProvider";
-import { receiptFor } from "./swapReceipt";
+import { assertNoneRunning } from "./running";
+import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
+import { getLndChainAddresses, getLndChannels, ownsLndChainAddress } from "../lightning/lnd";
+import { getHubChannelForDisplay } from "../lightning/hubChannel";
+import { persistChannels } from "../lightning/persist-channels";
+import { channelDataFreshness } from "../api/memberStatsFreshness";
+import { LND_GOSSIP_CALL_TIMEOUT_MS } from "../lightning/callDeadline";
 import { ENV } from "../config/env";
 
 type Res = ServerResponse;
@@ -60,26 +66,98 @@ async function initiateOrRefuse(
   }
 }
 
-/** A member Loop Out route's answer to a failed Loop call (loop-out-errors
- *  R9, R10): a code and a sentence; the daemon text to the log only (R5). */
-function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
-  console.error(`[swaps] member Loop Out ${route}: Loop call failed (${e.site}):`, e.message);
-  json(res, 502, { error: "loop_failed", detail: LOOP_FAILED_SENTENCE[e.site] });
+/** A second swap in the same direction, answered before the balance checks: the
+ *  running one holds sats, and their words would hide why. initiateSwap checks
+ *  again as it starts. */
+function refusedWhileRunning(res: Res, nodePubkey: string, swapType: "loop_out" | "loop_in", exceptId?: string): boolean {
+  try {
+    assertNoneRunning(nodePubkey, swapType, exceptId);
+    return false;
+  } catch (e) {
+    if (!(e instanceof SwapRefusalError)) throw e;
+    json(res, 409, { error: e.code, detail: e.message });
+    return true;
+  }
 }
 
+/** A member route's answer to a failed Loop call (loop-out-errors R9, R10): a
+ *  code and a sentence; the daemon text to the log only (R5). */
+function answerLoopFailed(res: Res, route: string, e: LoopCallError): void {
+  console.error(`[swaps] member ${e.site === "loop_in" ? "Loop In" : "Loop Out"} ${route}: Loop call failed (${e.site}):`, e.message);
+  const unconfirmed = e.site !== "quote" && !loopdRefused(e);
+  json(res, 502, {
+    error: "loop_failed",
+    detail: unconfirmed ? LOOP_UNCONFIRMED_SENTENCE[e.site as "loop_out" | "loop_in"] : LOOP_FAILED_SENTENCE[e.site],
+  });
+}
+
+/** A member's withdrawal goes only to the node's own wallet (Ethan's yes,
+ *  2026-12-28). The page always sends an address it has just made, which LND lists
+ *  at once; this stops any other caller. True when it has already answered: the
+ *  address is another wallet's, or LND couldn't say. LND is asked to sign with the
+ *  address first, which is as quick with 50,000 addresses as with one. Only when it
+ *  can't is the whole list read, which takes longer than a fast read. */
+async function refusedAddress(res: Res, address: unknown): Promise<boolean> {
+  // Bech32 may be written in capitals; LND knows it in small letters.
+  const wanted = typeof address === "string" ? address.toLowerCase() : null;
+  if (wanted !== null && (await ownsLndChainAddress(wanted))) return false;
+  let own: string[];
+  try {
+    own = await getLndChainAddresses(LND_GOSSIP_CALL_TIMEOUT_MS);
+  } catch (e) {
+    console.error("[swaps] member Loop Out: LND couldn't list the wallet's addresses:", e);
+    json(res, 503, {
+      error: "address_unchecked",
+      detail: "Your node couldn't check that this address is its own, so nothing was sent. Try again in a few minutes.",
+    });
+    return true;
+  }
+  if (wanted !== null && own.includes(wanted)) return false;
+  console.warn("[swaps] member Loop Out refused: the address isn't this node's own");
+  json(res, 400, {
+    error: "address_not_own",
+    detail: "A withdrawal goes only to your node's own bitcoin wallet, and this address isn't in it. Nothing was sent. Reload the page to get a new address.",
+  });
+  return true;
+}
+
+/** A withdrawal is judged by the connection's stored figures. When they are 5
+ *  minutes old or more, LND is asked again first. If it doesn't answer, nothing more
+ *  is refused (Ethan's ruling of 2026-08-25 for figures like these): the withdrawal
+ *  is judged as before, and the answer says from when the figures are. */
+async function refreshOldFigures(): Promise<{ figures_from_ms?: number }> {
+  const from = getHubChannelForDisplay()?.updated_at;
+  if (from === undefined || channelDataFreshness(from, Date.now()).staleness === "fresh") return {};
+  try {
+    await persistChannels((await getLndChannels()).channels);
+    return {};
+  } catch (e) {
+    console.warn("[swaps] member Loop Out: the connection's figures are old, and LND couldn't be read:", e);
+    return { figures_from_ms: from };
+  }
+}
+
+/** The body's text; an empty one reads as `{}`, so the route's own checks answer it. */
 function parseBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
     let body = "";
     req.on("data", (c: Buffer) => { body += c.toString(); });
-    req.on("end", () => resolve(body));
+    req.on("end", () => resolve(body || "{}"));
   });
 }
 
-/** The member Loop Out takes any address, so it is closed on the treasury,
- *  whose Loop Out pays only its own wallet (Ethan's ruling, 2026-12-22). */
+/** The member Loop Out has none of the treasury's limits, so it is closed on the
+ *  treasury, which has its own (Ethan's ruling, 2026-12-22). */
 const TREASURY_USES_SWAP_OPERATIONS = {
   error: "treasury_uses_swap_operations",
   detail: "The treasury's Loop Out runs from Swap Operations and pays only the treasury's own wallet.",
+};
+
+/** The treasury doesn't Loop In (v1.7.1), and the member's daily limit counts
+ *  none of its swaps, so Top Up is closed on it. */
+const TREASURY_DOES_NOT_TOP_UP = {
+  error: "treasury_does_not_top_up",
+  detail: "Top Up is for members' nodes. The treasury gets room to receive with Loop Out, from Swap Operations.",
 };
 
 // ─── Member endpoints ────────────────────────────────────────────────────
@@ -98,6 +176,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
 
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
 
+  if (refusedWhileRunning(res, node.pubkey, "loop_out")) return;
+
   // Loop down (paths 1–2) or its terms failing (path 3): one code, and
   // loopAlertFor's sentence from the check already made (loop-out-errors R1,
   // R11). The daemon text goes to the log only (R5).
@@ -107,6 +187,8 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
     return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
   }
 
+  const figures = await refreshOldFigures();
+
   // Phase 1: the pre-quote policy, before any swap_requests row or loopd quote
   // exists (drive-mode P1 item 7) — the shape Loop In already has.
   const preCheck = await checkMemberLoopOutPolicy({ nodePubkey: node.pubkey, amountSat });
@@ -115,8 +197,10 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
       console.error("[swaps] member Loop Out quote: Loop Out terms unavailable:", preCheck.reason);
       return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
     }
-    return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code });
+    return json(res, 429, { error: "policy_violation", detail: preCheck.reason, code: preCheck.code, ...figures });
   }
+
+  if (destinationAddress && (await refusedAddress(res, destinationAddress))) return;
 
   let created: Awaited<ReturnType<typeof createLoopOutQuote>>;
   try {
@@ -149,7 +233,7 @@ export async function handleMemberLoopOutQuote(req: IncomingMessage, res: Res): 
     excludeSwapRequestId: swapRequest.id, // drive-mode P3, R26(1): not its own row twice
   });
 
-  json(res, 200, { swap_request: swapRequest, quote, ceilings: ceilingsFor(swapRequest), policy_check: policy });
+  json(res, 200, { swap_request: swapRequest, quote, ceilings: ceilingsFor(swapRequest), policy_check: policy, ...figures });
 }
 
 export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promise<void> {
@@ -174,6 +258,10 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
   if (!existing) return json(res, 404, { error: "swap_request_not_found" });
   if (existing.node_pubkey !== node.pubkey) return json(res, 403, { error: "not_your_swap" });
 
+  if (refusedWhileRunning(res, node.pubkey, "loop_out", existing.id)) return;
+
+  const figures = await refreshOldFigures();
+
   // Enforce policy before execution
   const policy = await checkMemberLoopOutPolicy({
     nodePubkey: node.pubkey,
@@ -192,8 +280,10 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
       );
       return json(res, 503, { error: "loop_unavailable", detail: loopOutUnavailableSentence(loopStatus) });
     }
-    return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
+    return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code, ...figures });
   }
+
+  if (await refusedAddress(res, destinationAddress)) return;
 
   let result: SwapRequest | null;
   try {
@@ -211,11 +301,13 @@ export async function handleMemberLoopOut(req: IncomingMessage, res: Res): Promi
 export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_DOES_NOT_TOP_UP);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const amountSat = Number(body.amount_sat);
   if (!amountSat || amountSat <= 0) return json(res, 400, { error: "invalid_amount" });
+  if (refusedWhileRunning(res, node.pubkey, "loop_in")) return;
 
   const loopStatus = await isLoopAvailable();
   if (!loopStatus.available) return json(res, 503, { error: "loop_unavailable", detail: loopStatus.error });
@@ -236,7 +328,7 @@ export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): P
   try {
     created = await createLoopInQuote({
       nodePubkey: node.pubkey,
-      role: node.node_role === "treasury" ? "treasury" : "member",
+      role: "member",
       amountSat,
     });
   } catch (e) {
@@ -269,7 +361,8 @@ export async function handleMemberLoopInQuote(req: IncomingMessage, res: Res): P
 export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
-  if (node.node_role !== "treasury") assertActiveMember(node.membership_status);
+  if (node.node_role === "treasury") return json(res, 403, TREASURY_DOES_NOT_TOP_UP);
+  assertActiveMember(node.membership_status);
 
   const body = JSON.parse(await parseBody(req));
   const swapRequestId = body.swap_request_id as string;
@@ -278,6 +371,8 @@ export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promis
   const existing = getSwapRequest(swapRequestId);
   if (!existing) return json(res, 404, { error: "swap_request_not_found" });
   if (existing.node_pubkey !== node.pubkey) return json(res, 403, { error: "not_your_swap" });
+
+  if (refusedWhileRunning(res, node.pubkey, "loop_in", existing.id)) return;
 
   // Full policy enforcement (with stored fee)
   const policy = await checkMemberLoopInPolicy({
@@ -290,7 +385,14 @@ export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promis
   });
   if (!policy.ok) return json(res, 429, { error: "policy_violation", detail: policy.reason, code: policy.code });
 
-  const result = await initiateOrRefuse(res, swapRequestId, undefined, body);
+  let result: SwapRequest | null;
+  try {
+    result = await initiateOrRefuse(res, swapRequestId, undefined, body);
+  } catch (e) {
+    // A refusal by loopd keeps its own words here, as before (R4).
+    if (e instanceof LoopCallError && !loopdRefused(e)) return answerLoopFailed(res, "execute", e);
+    throw e;
+  }
   if (!result) return;
   json(res, 200, { swap_request: result, execution: getSwapExecution(swapRequestId) });
 }
@@ -312,8 +414,9 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
   // drive-mode P2 item 14 (D2.6): a completed swap's fee summary and its parts,
   // from the poller's stored costs; null otherwise (swapReceipt.ts).
   const receipt = receiptFor(swap, events);
+  const lost_prepay_sat = lostPrepayOf(events);
   if (node.node_role === "treasury") {
-    return json(res, 200, { swap_request: swap, execution, events, receipt });
+    return json(res, 200, { swap_request: swap, execution, events, receipt, lost_prepay_sat });
   }
   // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
   json(res, 200, {
@@ -321,6 +424,7 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
     execution,
     events: memberSwapEvents(swap, events),
     receipt,
+    lost_prepay_sat,
   });
 }
 

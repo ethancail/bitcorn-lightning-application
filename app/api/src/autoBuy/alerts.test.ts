@@ -132,9 +132,8 @@ describe("updateAlertOnSuccess — auto-clear table (spec §3)", () => {
     const ids = updateAlertOnSuccess("api_ok", all).map((r) => r.alertId).sort();
     expect(ids).toEqual([2, 3]);
   });
-  it("sweep resolves sweep-failed only", () => {
-    const ids = updateAlertOnSuccess("sweep", all).map((r) => r.alertId);
-    expect(ids).toEqual([5]);
+  it("nothing resolves a failed withdrawal's notice: a later one going well doesn't move its bitcoin", () => {
+    expect(updateAlertOnSuccess("sweep", all)).toEqual([]);
   });
   it("non-matching success is a no-op (no active alerts of that kind)", () => {
     const onlySweep = active([{ id: 9, type: "AUTOBUY_SWEEP_FAILED" }]);

@@ -34,7 +34,7 @@ vi.mock("./lnd", async (importOriginal) => {
     }),
   };
 });
-vi.mock("./persist", () => ({ persistNodeInfo: vi.fn(async (_has: boolean, status: string) => { scene.status.push(status); }) }));
+vi.mock("./persist", () => ({ persistNodeInfo: vi.fn(async (_info: unknown, _has: boolean, status: string) => { scene.status.push(status); }) }));
 vi.mock("./persist-channels", async () => {
   const { db } = await import("../db");
   return {
@@ -61,6 +61,7 @@ vi.mock("./network-payments", () => ({
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { syncLndState } = await import("./sync");
+const { ENV } = await import("../config/env");
 
 async function statusFor(channels: Ch[]): Promise<string> {
   scene.channels = channels;
@@ -94,5 +95,15 @@ describe("membership_status follows the hub rule", () => {
       { id: "700000x1x0", peer: OTHER, capacity: 900_000, active: true },
       { id: "800000x1x0", peer: TREASURY, capacity: 500_000, active: false },
     ])).toBe("treasury_channel_inactive");
+  });
+
+  // Catches: "" matching "", so that a node with no treasury key set counts as a member.
+  it("no treasury key set: a channel without a peer key isn't one to the treasury", async () => {
+    ENV.treasuryPubkey = "";
+    try {
+      expect(await statusFor([{ id: "700000x1x0", peer: "", capacity: 500_000, active: true }])).toBe("no_treasury_channel");
+    } finally {
+      ENV.treasuryPubkey = TREASURY;
+    }
   });
 });

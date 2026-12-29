@@ -175,7 +175,7 @@ In the root `package.json`, add:
 
 If the repo doesn't have a root `package.json` yet, create one with `npm init -y` first.
 
-A note on `VITE_API_BASE`: each web instance is pinned to a specific API port via this env var. Without it, all three web tabs would default to `localhost:3101` (treasury API) regardless of which Vite instance they came from, because `app/web/src/config/api.ts` falls back to port 3101 when no override is provided. Setting `VITE_API_BASE` per role tells Vite to expose `import.meta.env.VITE_API_BASE` to the client bundle, which `api.ts` reads as the second-priority resolution branch.
+A note on `VITE_API_BASE`: each web instance is pinned to a specific API port via this env var. Without it, all three web tabs would default to `localhost:3101` (treasury API) regardless of which Vite instance they came from, because `app/web/src/config/api.ts` falls back to port 3101 when no override is provided. Setting `VITE_API_BASE` per role tells Vite to expose `import.meta.env.VITE_API_BASE` to the client bundle, which `api.ts` reads as the second-priority resolution branch. Open the page at the same address as in `VITE_API_BASE` (`localhost`, not `127.0.0.1`): the API answers only a page opened at the address it is called at.
 
 ## Step 5: Run and validate
 
@@ -561,7 +561,7 @@ To wait for a slot's API, probe only routes with no side effects. A probe that m
 - **SAFE — API up:** `GET /health`. One `SELECT 1`; no role, LND or Worker (`app/api/src/index.ts:565`, the first route in `dispatchRequest`). 200 `{"status":"ok","db":"ok"}`, 500 if the DB fails.
 - **SAFE — Auto-Buy routes live:** `GET /api/autobuy/alerts/badge-count`. One `SELECT` (a `COUNT(*)`) on `autobuy_alerts` after the role read (`index.ts:5182`, `getBadgeCount` in `app/api/src/autoBuy/alertStore.ts:175`). 403 `Node role required` until `lnd_node_info` has a row. The first LND read writes one (`persistNodeInfo`, `app/api/src/lightning/persist.ts:6`), with role `external` until the sync loop classifies the node. So a 200 means the row exists, not that the role is treasury or member.
 - **NEVER — `GET /api/autobuy/status`:** when `autobuy_config.withdraw_address` is empty, it mints an LND address and writes it to that column (`index.ts:5015`, `ensureWithdrawAddress` in `app/api/src/autoBuy/scheduler.ts:1475`).
-- **NEVER — `GET /api/node/address`:** mints a new address on every call (`index.ts:635`, `createLndChainAddress` in `app/api/src/lightning/lnd.ts:548`).
+- **NEVER — `POST /api/node/address`:** mints a new address on every call (`createLndChainAddress` in `app/api/src/lightning/lnd.ts`).
 - **NEVER — `POST /api/coinbase/onramp-session`:** mints a new address on every call and asks the Worker for a session token (`handleBitcoinOnrampSession` in `app/api/src/api/coinbase-onramp.ts`). When `COINBASE_APP_ID` or `COINBASE_WORKER_URL` is unset it returns 503 before minting, but don't rely on that.
 - **NEVER, on a member's API — `GET /api/subscription/status`, `GET /api/subscription/pay-from-node/quote` and `GET /api/profile/auto-pay`:** each fetches the treasury's status and, when it verifies and the node has no deposit-address pin yet, writes the first one (`ensurePin` in `app/api/src/subscription/depositAddressPin.ts`, called from `memberStatusClient.ts` and `payFromNode.ts`). That fixes the address the node will pay. The auto-pay scheduler's tick writes it the same way with no probe at all, so a gate about the first pin reads `subscription_deposit_address_pin` before it starts the member's API.
 
@@ -680,6 +680,10 @@ cp "$D/bitcorn.sqlite" "$T/"; if [ -e "$D/bitcorn.sqlite-wal" ]; then cp "$D/bit
 after=$(stat -c '%n %s %y' "$D/bitcorn.sqlite" "$D/bitcorn.sqlite-wal" 2>/dev/null)
 if [ "$before" = "$after" ]; then sqlite3 -readonly "$T/bitcorn.sqlite" "SELECT deposit_address FROM subscription"; else echo "the DB changed during the copy: is an API still running?"; fi
 rm -rf "$T"
+# The scan also looks for payments already spent, from the block in this table on (migration 110).
+# Empty it, or the first start counts the gate's payments although the sweep spends them. "no such
+# table" is fine: the restored copy is older, and the first start begins at today's block.
+sqlite3 "$D/bitcorn.sqlite" "DELETE FROM subscription_deposits_seen"
 
 # 2. Treasury's UTXOs. Note the outpoint of each one whose address is in that list.
 docker exec -u lnd polar-n1-Treasury lncli --network regtest listunspent
@@ -701,7 +705,7 @@ docker exec -u bitcoin polar-n1-backend1 bitcoin-cli -regtest generatetodescript
 
 The gate session saves the pre-flight's full output to a dated file outside the repo. The gate record is a vault `investigations/` record. It holds that output verbatim, the DB backup path, its sha256 values and the session transcript id. If a run allocated (gate 1 advanced Treasury's regtest wallet address index by one) or mined a block under `--repair`, its record says the run is not fully restorable.
 
-**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses) leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
+**What a restore cannot put back: the wallets.** After a restore, wallet payments made since the snapshot are re-processed at the first scan. The vault's `decisions/2026-11-13-recredit-check-ruling-b-credit-from-confirmation-time.md` governs both: its "## 2. What the recon found" describes the restore-replay mechanism, and its "## 3. The ruling, in two steps" says how those credits are dated, which it is changing. The [deposit sweep](#teardown-sweep-the-deposit-addresses), with the emptied `subscription_deposits_seen`, leaves that scan nothing to re-process, and the pre-flight's `deposit-utxos-unledgered` line reports any it missed. So a brief that tests tier behaviour seeds the tier state it needs after that first scan, not before it: the scan can move it.
 
 ### Gate prompt template
 

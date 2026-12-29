@@ -21,7 +21,7 @@ import type { WalletStatusResponse } from "./client";
  * Being conservative here avoids showing "Syncing…" indefinitely for a wallet
  * that is genuinely uncached for some other reason. (Item 31c)
  */
-export const FIRST_SYNC_WINDOW_MS = 5 * 60 * 1000;
+export const FIRST_SYNC_WINDOW_S = 5 * 60;
 
 /**
  * Does this member have a usable registered wallet?
@@ -33,7 +33,7 @@ export const FIRST_SYNC_WINDOW_MS = 5 * 60 * 1000;
  * than of the type. `handleWalletStatus` (app/api/src/stablecoin/handlers.ts:246)
  * reads `listActiveBaseWallets()`, whose query filters `WHERE is_active = 1`
  * (base/store.ts:31) — so a deregistered wallet is simply not found and the
- * response is `{ wallet_address: null, registered_at: null, is_active: false }`.
+ * response has every one of them null and `is_active: false`.
  * Deregistration IS a soft delete in the DB (handlers.ts:259 sets `is_active =
  * 0`), but that inactive row never reaches the client.
  *
@@ -52,29 +52,16 @@ export function hasRegisteredWallet(status: WalletStatusResponse | null): boolea
  * Is this wallet new enough that an absent cached balance means "not synced
  * yet" rather than "unavailable"?
  *
- * `now` is injectable so this is testable without freezing the clock; callers
- * in the app omit it. Requires a registered wallet — an unregistered member is
- * never "awaiting first sync", they are awaiting registration.
+ * Requires a registered wallet: an unregistered member is never "awaiting first
+ * sync", they are awaiting registration.
  *
- * ⚠ This subtraction CROSSES TWO CLOCKS. `registered_at` is minted by Date.now()
- * on the API host (app/api/src/stablecoin/handlers.ts:231) and returned
- * unmodified; `now` defaults to the browser's clock. They can disagree, so
- * elapsed is clamped at zero: a browser running behind the node would otherwise
- * produce a negative elapsed, which is < the window, pinning "Syncing…" for
- * skew + 5 minutes over what may be a genuinely stalled sync. Same discipline as
- * app/api/src/stablecoin/staleness.ts:44-46 and components/freshness.ts:54.
- *
- * The clamp only closes the browser-behind direction. Browser-AHEAD inflates
- * elapsed and expires the window early — see the `DOCUMENTS a gap:` test in
- * walletStatusView.test.ts for why that needs a server-computed elapsed instead.
+ * The age is the node's own (`registered_seconds_ago`), never this computer's
+ * clock against the node's `registered_at`: one that ran fast ended the window
+ * early. Below 0 the node's clock was set back and the age is unknown, so no
+ * window: it could otherwise stay open over a sync that really stalled.
  */
-export function isAwaitingFirstSync(
-    status: WalletStatusResponse | null,
-    now: number = Date.now(),
-): boolean {
+export function isAwaitingFirstSync(status: WalletStatusResponse | null): boolean {
     if (!hasRegisteredWallet(status)) return false;
-    const registeredAt = status?.registered_at;
-    if (!registeredAt) return false;
-    const elapsed = now - registeredAt;
-    return elapsed >= 0 && elapsed < FIRST_SYNC_WINDOW_MS;
+    const elapsed = status?.registered_seconds_ago;
+    return elapsed != null && elapsed >= 0 && elapsed < FIRST_SYNC_WINDOW_S;
 }

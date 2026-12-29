@@ -835,11 +835,13 @@ p + .settings-section-label { margin-top: 8px; }
   color: #fca5a5;
 }
 
+/* A warning's words are plain; only its icon and border are yellow (Ethan, 2026-12-28). */
 .alert.warning {
   background: var(--yellow-glow);
   border-color: var(--yellow);
-  color: #fde68a;
+  color: var(--text);
 }
+.alert.warning .alert-icon { color: var(--yellow); }
 
 .alert.info {
   background: var(--blue-glow);
@@ -1141,6 +1143,13 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 .daybreak-editor-field { font-size: 1rem; }
 .identity-input { font-size: 0.875rem; }
 .autobuy-filter { font-size: 0.75rem; }
+
+/* Auto-Buy's purchases and alerts; cards on a phone (.phone-card, below). */
+.autobuy-table { width: 100%; font-size: 0.8125rem; border-collapse: collapse; }
+.autobuy-table tr { border-bottom: 1px solid var(--border); }
+.autobuy-table :is(th, td) { padding: 8px 12px; text-align: left; }
+.autobuy-table th { color: var(--text-2); }
+.autobuy-table .num { text-align: right; }
 .coinbase-key-input { font-size: 0.75rem; }
 
 /* Auto-Buy's help links (Kraken and Coinbase cards). Bare <a> drew the
@@ -1971,7 +1980,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 
 /* Alert text — dark mode uses pastel text on dark bg; light mode uses accent color directly */
 [data-theme="light"] .alert.critical { color: var(--red); }
-[data-theme="light"] .alert.warning  { color: var(--yellow); }
 [data-theme="light"] .alert.info     { color: var(--blue); }
 [data-theme="light"] .alert.healthy  { color: var(--green); }
 [data-theme="light"] .alert.orange   { color: var(--orange); }
@@ -2054,18 +2062,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .choice-meta { font-size: 0.75rem; color: var(--text-3); font-family: var(--mono); }
 /* A cost on its own line that never splits: "~192 sats" stays whole. */
 .choice-cost { font-size: 0.75rem; color: var(--text-3); font-family: var(--mono); white-space: nowrap; }
-/* ...but a WORDED cost may wrap, balanced so it breaks cleanly (Ethan's ruling
-   "fix the five" items 1 and 2, 2026-11-16). "Fee set by your node" is retired;
-   the worded cost now is the close card's "about $X proposed — the final fee
-   is often higher" (FeeCost).
-   Figures are Amounts, whose lines are nowrap on their own. A block, because
-   balance evens out the lines of a block, not of an inline span. */
-.fee-cost-words { display: block; white-space: normal; text-wrap: balance; }
-/* fee-estimates D3: the close card's "about $X proposed — …" is a worded cost,
-   so its line is a .fee-cost-words block; the figure inside keeps its line
-   (.amount-figure is nowrap) and the qualifier after it may wrap. The
-   qualifier wears the figure's weight and colour, as it did inline. */
-.fee-cost-qualifier { white-space: normal; font-weight: 600; color: var(--text); }
 .choice-reason { font-size: 0.75rem; color: var(--text-2); }
 
 /* ─── Amount (components/amount/Amount.tsx, NoRateNote.tsx) ───────
@@ -2080,7 +2076,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .amount-hero .amount-figure { font-size: 2.25rem; line-height: 1.1; letter-spacing: -0.02em; }
 .amount-hero .amount-sub { font-size: 1.25rem; color: var(--text-2); }
 .amount-page-note { margin: 0; font-size: 0.8125rem; color: var(--text-2); }
-.dialog-card .amount-page-note { margin-top: 8px; }
+.dialog-card .amount-page-note, .open-channel-fee .amount-page-note { margin-top: 8px; }
 
 /* ─── Connect card (components/firstRun/ConnectToHub.tsx) ─────────
    Member-first-run-ui slice 2. ONE container (the panel): no nested
@@ -3767,15 +3763,15 @@ div:has(> .action-confirm-input) + .dialog-actions {
    on its own line, then each value with its column's name (data-label)
    beside it, nothing hidden. Opt-in, by class, on the J2 tables (R4) and,
    by drive-mode P2's R34 item 4, Payments' history (.phone-card) and
-   Withdraw's history (.phone-fit, below): .phone-card is always a card on a
-   phone. The other tables keep today's sideways scroll (.data-table's 600px
+   Withdraw's history (.phone-fit, below), and Auto-Buy's purchases and alerts
+   (Ethan, 2026-12-28): .phone-card is always a card on a phone. The other tables keep today's sideways scroll (.data-table's 600px
    minimum above). Kept after every
    table rule so it wins on order as well as specificity. */
 @media (max-width: 767px) {
-  :is(.data-table, .sub-history-table).phone-card { display: block; width: 100%; min-width: 0; }
-  :is(.data-table, .sub-history-table).phone-card :is(thead, colgroup) { display: none; }
-  :is(.data-table, .sub-history-table).phone-card tbody { display: block; width: 100%; }
-  :is(.data-table, .sub-history-table).phone-card tr {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card { display: block; width: 100%; min-width: 0; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card :is(thead, colgroup) { display: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tbody { display: block; width: 100%; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -3783,10 +3779,10 @@ div:has(> .action-confirm-input) + .dialog-actions {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
   }
-  :is(.data-table, .sub-history-table).phone-card tr:last-child { border-bottom: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr:last-child { border-bottom: none; }
   /* Each cell is one unit, label beside value: in round 1 a label floated
      away from its value when the cell shrank and wrapped between the two. */
-  :is(.data-table, .sub-history-table).phone-card td {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td {
     display: flex;
     align-items: baseline;
     gap: 6px;
@@ -3796,20 +3792,22 @@ div:has(> .action-confirm-input) + .dialog-actions {
     border: none;
     white-space: nowrap;
   }
-  :is(.data-table, .sub-history-table).phone-card td.td-primary { flex: 1 0 100%; font-weight: 600; white-space: normal; }
-  :is(.data-table, .sub-history-table).phone-card td:not(.td-primary)::before {
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td.td-primary { flex: 1 0 100%; font-weight: 600; white-space: normal; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td:not(.td-primary)::before {
     content: attr(data-label);
     flex: none;
     font-family: var(--mono);
     font-size: var(--d-label);
     color: var(--text-3);
   }
-  :is(.data-table, .sub-history-table).phone-card tr.row-detail td { flex: 1 0 100%; white-space: normal; }
-  :is(.data-table, .sub-history-table).phone-card tr.row-detail td::before { content: none; }
-  :is(.data-table, .sub-history-table).phone-card td:empty { display: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr.row-detail td { flex: 1 0 100%; white-space: normal; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card tr.row-detail td::before { content: none; }
+  :is(.data-table, .sub-history-table, .autobuy-table).phone-card td:empty { display: none; }
+  .autobuy-table.phone-card td.td-wrap { white-space: normal; }
   /* R34 item 4: Payments' history panel body has no padding (its desktop
-     table's cells carry the inset); as cards the rows need the panel's own. */
-  .payments-history-wrap { padding: 0 var(--d-tile-pad-ph); }
+     table's cells carry the inset); as cards the rows need the panel's own.
+     Auto-Buy's two tables are the same. */
+  .payments-history-wrap, .autobuy-table-wrap { padding: 0 var(--d-tile-pad-ph); }
 
   /* X4c: Top Up's history (.phone-fit) — and Withdraw's, which has the same
      columns, date format and badges (R34 item 4) — is one line wherever every row fits

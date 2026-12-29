@@ -59,29 +59,35 @@
 //     such as the error text around the loopd call itself
 //     (swapService.ts:327-330): no money claim; loopd may have started the
 //     swap (loop-out-errors R2).
+//   "outcome_unknown" — the call that starts the swap ended without loopd's
+//     answer, and loopd stores a swap before it answers: no money claim.
 
 export type SwapDirection = "loop_out" | "loop_in";
 
 const NOUN: Record<SwapDirection, string> = { loop_out: "withdrawal", loop_in: "top-up" };
+
+/** In a failed withdrawal's sentence until LND has said whether the prepay was
+ *  paid; then what it said (loopFailureSentence's `lostPrepaySat`). */
+const PREPAY_UNKNOWN = ", but the prepay may not come back";
 
 /** The sentences only one direction's loopd can produce. */
 const LOOPD: Record<SwapDirection, Record<string, string>> = {
   loop_out: {
     FAILURE_REASON_OFFCHAIN:
       "Loop couldn't route the withdrawal's Lightning payment within its fee limit, so it stopped. " +
-      "The amount stayed in your connection, but the prepay may not come back. Try again later or with a smaller amount.",
+      `The amount stayed in your connection${PREPAY_UNKNOWN}. ` + "Try again later or with a smaller amount.",
     FAILURE_REASON_TIMEOUT:
       "The withdrawal ran out of time before your node could claim the bitcoin, so it stopped. " +
-      "The amount stayed in your connection, but the prepay may not come back. Try again.",
+      `The amount stayed in your connection${PREPAY_UNKNOWN}. Try again.`,
     FAILURE_REASON_SWEEP_TIMEOUT:
       "Your node didn't claim the bitcoin in time, and the swap service took it back. " +
       "The amount may have left your connection without reaching your wallet; check your Bitcoin balance.",
     FAILURE_REASON_INSUFFICIENT_VALUE:
       "The swap service sent less bitcoin than agreed, so your node refused it. " +
-      "The amount stayed in your connection, but the prepay may not come back. Try again.",
+      `The amount stayed in your connection${PREPAY_UNKNOWN}. Try again.`,
     FAILURE_REASON_TEMPORARY:
       "The withdrawal stopped partway because of an error on this node and isn't finished. " +
-      "Restart BitCorn so Loop can pick it up, and don't start another until this one completes or fails.",
+      "Restart BitCorn so Loop can pick it up. If nothing changes for a day, you can start another.",
   },
   loop_in: {
     FAILURE_REASON_TIMEOUT:
@@ -89,7 +95,7 @@ const LOOPD: Record<SwapDirection, Record<string, string>> = {
       "Your bitcoin is in your Bitcoin balance, less any network fees already paid. Try again.",
     FAILURE_REASON_TEMPORARY:
       "The top-up stopped partway because of an error on this node and isn't finished. " +
-      "Restart BitCorn so Loop can pick it up, and don't start another until this one completes or fails.",
+      "Restart BitCorn so Loop can pick it up. If nothing changes for a day, you can start another.",
     FAILURE_REASON_INCORRECT_AMOUNT:
       "The bitcoin sent for the top-up didn't match the agreed amount, so the swap stopped. " +
       "Your node takes it back to your Bitcoin balance once the swap's time limit passes; nothing else is needed.",
@@ -125,17 +131,37 @@ function bitcorn(reason: string, noun: string): string | null {
       return `Loop ended the ${noun} without giving a reason. Check your balances before trying again.`;
     case "loop_failed":
       return `BitCorn couldn't confirm this ${noun}.`;
+    case "outcome_unknown":
+      return (
+        `BitCorn couldn't confirm this ${noun} with Loop. Check your balances before you try again. ` +
+        "If it did start, this record corrects itself."
+      );
   }
   return null;
 }
 
 /** The sentence for a failure_reason. An unknown or missing value gets a
- *  generic sentence that makes no claim about where the money is. */
-export function loopFailureSentence(reason: string | null, direction: SwapDirection): string {
+ *  generic sentence that makes no claim about where the money is. `asking`:
+ *  askingLoop(swap), BitCorn is still asking Loop whether the swap started.
+ *  `lostPrepaySat`: GET /api/swaps/:id's lost_prepay_sat, when the page has it. */
+export function loopFailureSentence(
+  reason: string | null,
+  direction: SwapDirection,
+  asking = false,
+  lostPrepaySat: number | null = null,
+): string {
   const noun = NOUN[direction];
+  if (asking) {
+    return reason === "interrupted"
+      ? `BitCorn restarted while the ${noun} was starting. It's checking with Loop whether it began. Don't start another one until this changes.`
+      : `BitCorn is checking with Loop whether this ${noun} started. Don't start another one until this changes.`;
+  }
   if (reason) {
     const fromLoopd = LOOPD[direction][reason];
-    if (fromLoopd) return fromLoopd;
+    if (fromLoopd) {
+      if (lostPrepaySat === null) return fromLoopd;
+      return fromLoopd.replace(PREPAY_UNKNOWN, lostPrepaySat > 0 ? `, but the prepay of ${lostPrepaySat.toLocaleString()} sats is lost` : "");
+    }
     const own = bitcorn(reason, noun);
     if (own) return own;
   }

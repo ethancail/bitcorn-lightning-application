@@ -75,48 +75,27 @@ const workingCalls = {
   onchain: async () => OK_BALANCE,
 };
 
-// ═══════════════════════════════════════════════════════════════════════════
-// DEPENDENCY PIN — not a proof of this change.
-//
-// The timeout design routes a deadline to `connectivity` through the EXISTING
-// classifier rather than adding a seventh kind. That works only because
-// CONNECTIVITY_RE lists ETIMEDOUT. This block pins that dependency so the
-// design breaks loudly if the regex is ever narrowed. It is green against
-// pre-change code BY CONSTRUCTION — it asserts existing behaviour — and is
-// labelled as such rather than counted as evidence for the new code.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("dependency pin: the classifier already routes ETIMEDOUT to connectivity", () => {
-  it("classifies an ETIMEDOUT-leading message as connectivity", () => {
-    expect(
-      classifyLndError(new Error("ETIMEDOUT: info:read probe exceeded 3000ms deadline")),
-    ).toBe("connectivity");
-  });
-
-  it("does NOT reach auth, permission or malformed on that message", () => {
-    const kind = classifyLndError(
-      new Error("ETIMEDOUT: offchain:read probe exceeded 3000ms deadline"),
-    );
-    expect(kind).not.toBe("auth");
-    expect(kind).not.toBe("permission");
-    expect(kind).not.toBe("malformed");
+describe("a call that ran into our deadline is LND silent, not LND gone", () => {
+  it("our own deadline reads unresponsive; a socket that could not connect reads connectivity", () => {
+    expect(classifyLndError(new Error("ETIMEDOUT: info:read probe exceeded 3000ms deadline"))).toBe("unresponsive");
+    expect(classifyLndError(new Error("connect ETIMEDOUT 10.21.21.9:10009"))).toBe("connectivity");
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
 // THE TIMEOUT — wrapped deps REPORT instead of hanging. A wrapper that reported
-// connectivity for anything would pass these; the transparency block below is
+// unresponsive for anything would pass these; the transparency block below is
 // what rules that out.
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("timeout — with the wrapper the probe reports instead of hanging", () => {
-  it("a wedged scope settles as connectivity, with ETIMEDOUT in detail", async () => {
+  it("a wedged scope settles as unresponsive, with ETIMEDOUT in detail", async () => {
     const deps = timedDeps({ ...workingCalls, offchain: neverSettles }, 40);
     const report = await runLndHealthProbe(deps, NOW);
 
     expect(kindsByScope(report.scopes)).toEqual({
       "info:read": "ok",
-      "offchain:read": "connectivity",
+      "offchain:read": "unresponsive",
       "onchain:read": "ok",
     });
 
@@ -134,10 +113,10 @@ describe("timeout — with the wrapper the probe reports instead of hanging", ()
     );
 
     expect(kindsByScope(offchainWedged.scopes)).toEqual({
-      "info:read": "ok", "offchain:read": "connectivity", "onchain:read": "ok",
+      "info:read": "ok", "offchain:read": "unresponsive", "onchain:read": "ok",
     });
     expect(kindsByScope(onchainWedged.scopes)).toEqual({
-      "info:read": "ok", "offchain:read": "ok", "onchain:read": "connectivity",
+      "info:read": "ok", "offchain:read": "ok", "onchain:read": "unresponsive",
     });
     expect(
       onchainWedged.scopes.find((s) => s.scope === "onchain:read")!.detail,
@@ -151,7 +130,7 @@ describe("timeout — with the wrapper the probe reports instead of hanging", ()
     const report = await runLndHealthProbe(deps, NOW);
 
     expect(report.scopes.map((s) => s.kind)).toEqual([
-      "connectivity", "connectivity", "connectivity",
+      "unresponsive", "unresponsive", "unresponsive",
     ]);
     expect(report.files_present).toBe(true);
     expect(report.probe_calls_attempted).toBe(3);
@@ -164,7 +143,7 @@ describe("timeout — with the wrapper the probe reports instead of hanging", ()
 // This is the assertion that is genuinely NEW here. The classifier's own suite
 // proves these fixtures classify correctly when called directly; what it cannot
 // know is whether wrapping the deps mangles, replaces or swallows the thrown
-// value on its way through. A wrapper that reported `connectivity` for every
+// value on its way through. A wrapper that reported `unresponsive` for every
 // fault would satisfy the timeout tests above and fail these.
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -227,7 +206,7 @@ describe("transparency: timeout-bound deps preserve every non-timeout kind", () 
     expect(onchain.code).toBe(14);
   });
 
-  it("a real fault is distinguishable from a timeout, though both are connectivity", async () => {
+  it("an LND that isn't there is told apart from one that doesn't answer", async () => {
     const refused = await runLndHealthProbe(
       timedDeps({ ...workingCalls, onchain: async () => { throw CONNECTIVITY_FAULT; } }, 5000), NOW,
     );
@@ -238,10 +217,8 @@ describe("transparency: timeout-bound deps preserve every non-timeout kind", () 
     const refusedScope = refused.scopes.find((s) => s.scope === "onchain:read")!;
     const wedgedScope = wedged.scopes.find((s) => s.scope === "onchain:read")!;
 
-    // Same KIND by design — the union is not widened. The DETAIL separates them,
-    // which is the documented cost of not adding a seventh kind.
     expect(refusedScope.kind).toBe("connectivity");
-    expect(wedgedScope.kind).toBe("connectivity");
+    expect(wedgedScope.kind).toBe("unresponsive");
     expect(refusedScope.code).toBe(14);
     expect(wedgedScope.code).toBeNull();
     expect(refusedScope.detail).toContain("ECONNREFUSED");

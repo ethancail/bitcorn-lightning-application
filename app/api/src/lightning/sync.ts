@@ -5,11 +5,13 @@ import { syncInboundPayments } from "./persist-inbound";
 import { syncForwardingHistory } from "./persist-forwarded";
 import { reconcilePendingReceives, reconcilePendingSends, syncNetworkInvoiceSettlements } from "./network-payments";
 import { ENV } from "../config/env";
-import { db } from "../db";
 import type { NodeRole } from "../types/node";
 import { createTickTimer, formatTickTiming } from "./syncTiming";
 import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
+import { settleChannelFees } from "../utils/loss-cap";
+import { settleStaleExpansions } from "../api/treasury-expansion";
+import { settleStaleRotations } from "../api/treasury-rotation";
 
 export function deriveNodeRole(
   pubkey: string,
@@ -30,7 +32,29 @@ export function deriveNodeRole(
   return "external";
 }
 
-export async function syncLndState() {
+type SyncResult = { ok: true } | { ok: false; reason: string };
+
+let round: Promise<SyncResult> | null = null;
+
+/**
+ * Bring SQLite up to date with LND. One round at a time: a start while one runs
+ * gets that round. A slow LND used to have two or more writing over each other,
+ * so an older reading could land last. A round always ends (every read in it has
+ * a deadline), so a stuck LND cannot hold the next one up for good.
+ */
+export function syncLndState(): Promise<SyncResult> {
+  round ??= runRound().finally(() => { round = null; });
+  return round;
+}
+
+/** A round that starts after this call, for a caller who wants what is true now:
+ *  the one already running may have read LND before they asked. */
+export async function syncLndStateFromNow(): Promise<SyncResult> {
+  if (round) await round.catch(() => {});
+  return syncLndState();
+}
+
+async function runRound(): Promise<SyncResult> {
   if (!isLndAvailable()) {
     return { ok: false, reason: "lnd_unavailable" };
   }
@@ -39,14 +63,14 @@ export async function syncLndState() {
   // tick is the one where a call hit its deadline; a timer that only recorded
   // clean runs would omit exactly the measurement this exists to collect.
   //
-  // ⚠ WHAT THIS DOES AND DOES NOT BOUND. Every LND call below now carries a
-  // per-call deadline, which makes this tick FINITE. It does NOT bound the tick
-  // within its 15s period: six sequential calls at 3s is 18s, and
-  // syncForwardingHistory walks an unbounded number of pages at 3s each. Still
-  // strictly better than before — the overlap is now ⌈tick/15s⌉ concurrent runs
-  // rather than unbounded accumulation, because a wedge can no longer produce a
-  // run that never ends. The per-tick budget is deferred, and these numbers are
-  // what make it derivable rather than argued.
+  // ⚠ WHAT THIS DOES AND DOES NOT BOUND. Every LND call below carries a per-call
+  // deadline, which makes this tick FINITE. It does NOT bound it within its 15s
+  // period: the four reads every tick makes are 12s at worst, and
+  // syncForwardingHistory walks an unbounded number of pages at 3s each (one or
+  // two once the history is stored). A tick
+  // that outlasts the period is not overlapped; the first timer after it ends
+  // starts the next. The per-tick budget is deferred, and these numbers are what
+  // make it derivable rather than argued.
   const timer = createTickTimer();
   try {
     const walletInfo = await timer.time("getLndInfo", () => getLndInfo());
@@ -60,14 +84,14 @@ export async function syncLndState() {
     }
 
     await timer.time("persistPeers", () => persistPeers());
-    await timer.time("persistChannels", () => persistChannels());
+    const { channels } = await timer.time("getLndChannels", () => getLndChannels());
+    await timer.time("persistChannels", () => persistChannels(channels));
 
     // Check for treasury channel after channels are persisted
-    const { channels } = await timer.time("getLndChannels", () => getLndChannels());
     const treasuryPubkey = ENV.treasuryPubkey;
 
     const hasTreasuryChannel = channels.some(
-      c => c.partner_public_key === treasuryPubkey
+      c => !!treasuryPubkey && c.partner_public_key === treasuryPubkey
     );
     // Drive-mode P3 (R39; plan item 5): "active" follows the hub rule over the
     // channels persistChannels just wrote — any ACTIVE treasury channel, the
@@ -92,7 +116,7 @@ export async function syncLndState() {
 
     const nodeRole = deriveNodeRole(walletInfo.public_key ?? "", hasTreasuryChannel);
     await timer.time("persistNodeInfo", () =>
-      persistNodeInfo(hasTreasuryChannel, membershipStatus, nodeRole),
+      persistNodeInfo(walletInfo, hasTreasuryChannel, membershipStatus, nodeRole),
     );
     await timer.time("syncInboundPayments", () => syncInboundPayments());
     // Paginated: this is pages × the per-page deadline, not one bounded call.
@@ -106,15 +130,15 @@ export async function syncLndState() {
     // Settle pending sends against LND's own record: a broken payment stream,
     // or an API restart mid-payment (lightning-tx A3, A4).
     await timer.time("reconcilePendingSends", () => reconcilePendingSends());
+    // The real network fee of a channel the treasury opened or closed. A failed
+    // read settles nothing; the next round asks again.
+    await timer.time("settleChannelFees", () => settleChannelFees()).catch((err) =>
+      console.warn("[sync] could not settle a channel's network fee:", err?.message ?? err));
 
-    // Clean up stale expansion executions stuck in requested/submitted for >1 hour.
-    // These block capital guardrails by inflating pending sats.
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    db.prepare(
-      `UPDATE treasury_expansion_executions
-       SET status = 'failed', error = 'stale — auto-cleaned by sync loop'
-       WHERE status IN ('requested', 'submitted') AND created_at < ?`
-    ).run(oneHourAgo);
+    await timer.time("settleStaleExpansions", () => settleStaleExpansions(channels)).catch((err) =>
+      console.warn("[sync] could not ask LND about an unfinished channel opening:", err?.message ?? err));
+    await timer.time("settleStaleRotations", () => settleStaleRotations(channels)).catch((err) =>
+      console.warn("[sync] could not ask LND about an unfinished channel close:", err?.message ?? err));
 
     return { ok: true };
   } finally {

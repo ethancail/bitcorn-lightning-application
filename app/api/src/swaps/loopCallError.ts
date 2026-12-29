@@ -12,8 +12,19 @@
 // the member Loop Out handlers map the type to a code and a sentence
 // (swapRoutes.ts), and send the text to the server log (R5).
 
-/** Which call failed: a quote (either one), or the LoopOut call itself. */
-export type LoopCallSite = "quote" | "loop_out";
+/** Which call failed: a quote (either one), or the call that starts the swap. */
+export type LoopCallSite = "quote" | "loop_out" | "loop_in";
+
+/** gRPC UNKNOWN: loopd answered, and its answer was an error (its handlers
+ *  return plain errors). It gives one only before it stores the swap, so the
+ *  swap did not start. A deadline (4), a lost connection (14) or an error with no
+ *  status says nothing about whether loopd started it. */
+const LOOPD_ANSWERED_WITH_AN_ERROR = 2;
+
+/** Did loopd itself refuse to start the swap? */
+export function loopdRefused(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === LOOPD_ANSWERED_WITH_AN_ERROR;
+}
 
 export class LoopCallError extends Error {
   readonly site: LoopCallSite;
@@ -44,4 +55,11 @@ export async function loopCall<T>(site: LoopCallSite, call: () => Promise<T>): P
 export const LOOP_FAILED_SENTENCE: Record<LoopCallSite, string> = {
   quote: "BitCorn couldn't get a withdrawal quote right now. Try again in a few minutes.",
   loop_out: "BitCorn couldn't confirm this withdrawal. Check Recent withdrawals before you try again.",
+  loop_in: "BitCorn couldn't confirm this top-up. Check Recent Top Ups before you try again.",
+};
+
+/** When loopd gave no answer: the poller is asking it (unconfirmed.ts). */
+export const LOOP_UNCONFIRMED_SENTENCE: Record<Exclude<LoopCallSite, "quote">, string> = {
+  loop_out: "BitCorn couldn't confirm this withdrawal yet. It's checking with Loop. See Recent withdrawals before you try again.",
+  loop_in: "BitCorn couldn't confirm this top-up yet. It's checking with Loop. See Recent Top Ups before you try again.",
 };

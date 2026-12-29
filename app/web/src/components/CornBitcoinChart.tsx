@@ -8,16 +8,16 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { format, parseISO } from "date-fns";
-import ChartTooltip, { type ChartTooltipRow } from "./ChartTooltip";
+import { parseISO } from "date-fns";
+import ChartTooltip, { chartDay, type ChartTooltipRow } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
-import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
+import ChartMessage, { NO_BTC_PRICE, NO_CORN_PRICE } from "./ChartMessage";
 import { api, type CornHistoryEntry } from "../api/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
-type CBPeriod = "1M" | "1Y" | "5Y" | "10Y";
+type CBPeriod = "1Y" | "5Y" | "10Y";
 
 type ChartPoint = {
   date: string;
@@ -62,9 +62,6 @@ function getDateRange(period: CBPeriod): { start: string; end: string } {
   const todayStr = today.toISOString().slice(0, 10);
   const start = new Date(today);
   switch (period) {
-    case "1M":
-      start.setDate(start.getDate() - 30);
-      break;
     case "1Y":
       start.setFullYear(start.getFullYear() - 1);
       break;
@@ -78,7 +75,8 @@ function getDateRange(period: CBPeriod): { start: string; end: string } {
   return { start: start.toISOString().slice(0, 10), end: todayStr };
 }
 
-/** Interpolate monthly corn prices to daily using linear interpolation. */
+/** Interpolate monthly corn prices to daily using linear interpolation. A day
+ *  after the last month the USDA published has no price, so the line ends there. */
 export function interpolateCornPrices(
   entries: CornHistoryEntry[],
   dates: string[],
@@ -103,7 +101,9 @@ export function interpolateCornPrices(
   }));
 
   const result = new Map<string, number>();
+  const lastMonth = months[months.length - 1];
   for (const dateStr of dates) {
+    if (dateStr.slice(0, 7) > lastMonth) continue;
     const ts = parseISO(dateStr).getTime();
 
     // Before first anchor — use first price
@@ -111,7 +111,7 @@ export function interpolateCornPrices(
       result.set(dateStr, anchors[0].price);
       continue;
     }
-    // After last anchor — use last price
+    // The rest of the last published month — its own price
     if (ts >= anchors[anchors.length - 1].ts) {
       result.set(dateStr, anchors[anchors.length - 1].price);
       continue;
@@ -181,7 +181,7 @@ export function CBTooltip({
   if (point.ratio != null) {
     rows.push({ name: "Bushels / BTC", value: Math.round(point.ratio).toLocaleString(), dot: LINE_COLOR, total: true });
   }
-  return <ChartTooltip date={format(parseISO(point.date), "MMMM d, yyyy")} rows={rows} />;
+  return <ChartTooltip date={chartDay(point.date)} rows={rows} />;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────
@@ -228,14 +228,7 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
     const last = chartData[chartData.length - 1].ts;
     const ticks: number[] = [];
 
-    if (period === "1M") {
-      const d = new Date(first);
-      d.setDate(d.getDate() + (7 - d.getDay()) % 7);
-      while (d.getTime() <= last) {
-        ticks.push(d.getTime());
-        d.setDate(d.getDate() + 7);
-      }
-    } else if (period === "1Y") {
+    if (period === "1Y") {
       const d = new Date(first);
       d.setDate(1);
       d.setMonth(d.getMonth() + 1);
@@ -285,6 +278,7 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
   }
 
   if (chartData.length === 0) return <ChartMessage text="No corn price data available" />;
+  if (chartData.filter((d) => d.cornPrice != null).length < 2) return <ChartMessage text={NO_CORN_PRICE} />;
   if (allValues.length < 2) return <ChartMessage text={NO_BTC_PRICE} />;
 
   return (
@@ -298,9 +292,6 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
           ticks={xTicks}
           tickFormatter={(ts: number) => {
             const d = new Date(ts);
-            if (period === "1M") {
-              return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-            }
             if (period === "1Y") {
               return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
             }

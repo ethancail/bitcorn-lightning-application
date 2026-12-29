@@ -48,6 +48,10 @@ vi.mock("./swapService", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./swapService")>();
   return { ...actual, initiateSwap };
 });
+vi.mock("../lightning/lnd", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lightning/lnd")>()),
+  ownsLndChainAddress: async () => true, // the node's own wallet
+}));
 vi.mock("../utils/btc-address", () => ({ validateOnchainAddress: () => ({ ok: true }) }));
 
 const { runMigrations } = await import("../db/migrate");
@@ -84,7 +88,7 @@ describe("the fee phase does not count the new quote twice", () => {
   it("2,000,000 already today + a 2,000,000 quote → policy_check ok", async () => {
     db.prepare(`
       INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, quoted_fee_sat)
-      VALUES ('earlier', ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', 'succeeded', 2000000, 8000)
+      VALUES ('earlier', ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', 'completed', 2000000, 8000)
     `).run(Date.now(), Date.now(), ME);
     const r = await quote(2_000_000);
     expect(r.status).toBe(200);
@@ -96,7 +100,7 @@ describe("the fee phase does not count the new quote twice", () => {
       INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, quoted_fee_sat)
       VALUES (?, ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', ?, 2000000, 8000)
     `);
-    insert.run("first", Date.now(), Date.now(), ME, "succeeded");
+    insert.run("first", Date.now(), Date.now(), ME, "completed");
     insert.run("second", Date.now(), Date.now(), ME, "quote_created");
     const req: any = new EventEmitter();
     req.headers = { "content-type": "application/json" };
@@ -115,7 +119,7 @@ describe("the fee phase does not count the new quote twice", () => {
   it("anti-vacuity: 4,000,000 already today + a 2,000,000 quote is still refused at the fee phase", async () => {
     db.prepare(`
       INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, quoted_fee_sat)
-      VALUES ('earlier', ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', 'succeeded', 4000000, 8000)
+      VALUES ('earlier', ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', 'completed', 4000000, 8000)
     `).run(Date.now(), Date.now(), ME);
     const r = await quote(2_000_000);
     expect(r.status).toBeGreaterThanOrEqual(400); // the pre-quote phase refuses before any row

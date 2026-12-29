@@ -157,7 +157,7 @@ export async function acknowledgePriceChange(
     return {
       ok: false,
       code: "status_unverified",
-      detail: "the subscription price could not be verified as the treasury's; nothing was recorded",
+      detail: "the membership price could not be verified as the treasury's; nothing was recorded",
       reason: live.verdict,
       ...(live.verification_reason ? { verification_reason: live.verification_reason } : {}),
     };
@@ -170,7 +170,7 @@ export async function acknowledgePriceChange(
     return {
       ok: false,
       code: "status_unavailable",
-      detail: "could not read the current subscription price from the treasury",
+      detail: "could not read the current membership price from the treasury",
     };
   }
   const current = live.price;
@@ -178,7 +178,7 @@ export async function acknowledgePriceChange(
     return {
       ok: false,
       code: "acknowledged_price_mismatch",
-      detail: "the subscription price changed since it was shown; nothing was recorded",
+      detail: "the membership price changed since it was shown; nothing was recorded",
     };
   }
   // Never lowers the ceiling (ruled 2026-11-05): store the higher of the

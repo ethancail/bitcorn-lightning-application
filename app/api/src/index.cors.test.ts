@@ -10,6 +10,10 @@
 // names; they were run against the pre-change prefix check and went red (see the
 // commit message for the recorded output). Re-run them that way before trusting
 // a green here.
+//
+// Since 2026-12-28 private is not enough: the page must be at the address the
+// API itself was called at. Host is therefore part of every call here; by
+// default it is the Origin's own host on :3101, as the web app's calls are.
 
 import fs from "fs";
 import os from "os";
@@ -30,12 +34,18 @@ beforeAll(async () => {
 
 type Captured = { status: number; headers: Record<string, string> };
 
+/** The API's address as the page at `origin` calls it (app/web/src/config/api.ts). */
+function apiHostOf(origin: string | undefined): string {
+  try { return `${new URL(origin!).hostname}:3101`; } catch { return "umbrel.local:3101"; }
+}
+
 /** Drive handleRequest; capture the status and every header set on the response. */
-function call(method: string, url: string, origin: string | undefined): Promise<Captured> {
+function call(method: string, url: string, origin: string | undefined, host = apiHostOf(origin)): Promise<Captured> {
   const req = new PassThrough() as unknown as http.IncomingMessage;
   (req as any).method = method;
   (req as any).url = url;
   (req as any).headers = {
+    host,
     ...(origin !== undefined && { origin }),
     ...(method === "OPTIONS" && {
       "access-control-request-method": "POST",
@@ -128,13 +138,23 @@ describe("CORS: private origins get Access-Control-Allow-Origin", () => {
 
 describe("CORS: everything else gets no Access-Control-Allow-Origin", () => {
   it.each(REJECTED)("FORBIDS %s (%s)", async (_label, origin) => {
-    const r = await preflight(origin);
+    const r = await call("OPTIONS", "/api/pay", origin, "umbrel.local:3101");
     expect(r.headers["access-control-allow-origin"]).toBeUndefined();
     expect(r.headers["vary"]).toBe("Origin");
   });
 
+  it("FORBIDS a public address, even the one the API was called at", async () => {
+    const r = await preflight("http://8.8.8.8:3200");
+    expect(r.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("FORBIDS a page of another device on the same network", async () => {
+    const r = await call("OPTIONS", "/api/pay", "http://192.168.1.20:3200", "192.168.1.5:3101");
+    expect(r.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
   it("FORBIDS a spoofed name on a non-preflight request too", async () => {
-    const r = await call("GET", "/health", "http://10.attacker.example");
+    const r = await call("GET", "/health", "http://10.attacker.example", "umbrel.local:3101");
     expect(r.headers["access-control-allow-origin"]).toBeUndefined();
   });
 });

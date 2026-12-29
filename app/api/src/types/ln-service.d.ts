@@ -74,6 +74,12 @@ declare module "ln-service" {
     lnd: any;
   }): Promise<{ channels: Channel[] }>;
 
+  /** One channel as the graph has it: each side's own policy. */
+  export function getChannel(options: {
+    lnd: any;
+    id: string;
+  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number }> }>;
+
   export function payViaPaymentRequest(options: {
     lnd: any;
     request: string;
@@ -89,6 +95,7 @@ declare module "ln-service" {
     id: string;
     tokens: number;
     fee: number;
+    fee_mtokens: string;
     confirmed_at?: string;
   }>;
 
@@ -122,7 +129,8 @@ declare module "ln-service" {
   export function getPayments(options: {
     lnd: any;
     created_after?: string;
-  }): Promise<{ payments: Array<{ is_confirmed: boolean; tokens: number }>; next?: string }>;
+    created_before?: string;
+  }): Promise<{ payments: Array<{ id: string; is_confirmed: boolean; tokens: number }>; next?: string }>;
 
   export interface Forward {
     created_at: string;
@@ -157,6 +165,7 @@ declare module "ln-service" {
     lnd: any;
     base_fee_mtokens?: string;
     fee_rate?: number;
+    cltv_delta?: number;
     transaction_id?: string;
     transaction_vout?: number;
   }): Promise<{ failures?: Array<{ failure: string }> }>;
@@ -180,7 +189,12 @@ declare module "ln-service" {
     is_confirmed: boolean;
     is_outgoing: boolean;
     output_addresses: string[];
+    /** What the wallet gained or, when is_outgoing, lost. */
     tokens: number;
+    /** The raw transaction, hex. */
+    transaction?: string;
+    /** What it spends; is_local: an output of this wallet. */
+    inputs: Array<{ is_local: boolean; transaction_id: string; transaction_vout: number }>;
   }
 
   export function getChainTransactions(options: {
@@ -290,7 +304,38 @@ declare module "ln-service" {
     is_opening?: boolean;
     is_closing?: boolean;
     partner_public_key: string;
+    // lightning/lnd_responses/pending_as_pending_channels.js, read by api/onTheWay.ts.
+    is_partner_initiated: boolean;
+    /** True only for a forced close whose transaction has confirmed. */
+    is_timelocked: boolean;
+    local_balance: number;
+    /** LND's limbo_balance; undefined when it is 0. */
+    pending_balance?: number;
+    /** The payments still in a forced close, and the output that holds each. */
+    pending_payments?: Array<{ tokens: number; transaction_id: string; transaction_vout: number }>;
+    close_transaction_id?: string;
+    /** The funding output. */
+    transaction_id: string;
+    transaction_vout: number;
   }
+
+  /** A finished close (lightning/lnd_responses/rpc_closed_channel_as_closed.js); only what the app reads. */
+  export interface ClosedChannel {
+    capacity: number;
+    close_confirm_height?: number;
+    /** Absent when no closing transaction exists. */
+    close_transaction_id?: string;
+    /** The opening never went through. */
+    is_funding_cancel: boolean;
+    /** The channel's id; absent for one that never confirmed. */
+    id?: string;
+    is_partner_initiated?: boolean;
+    partner_public_key: string;
+    /** The funding transaction. */
+    transaction_id: string;
+  }
+
+  export function getClosedChannels(options: { lnd: any }): Promise<{ channels: ClosedChannel[] }>;
 
   export function getPendingChannels(options: {
     lnd: any;
@@ -354,6 +399,13 @@ declare module "ln-service" {
     is_unused?: boolean;
   }): Promise<{ address: string }>;
 
+  // lnd_methods/onchain/sign_chain_address_message.d.ts
+  export function signChainAddressMessage(options: { lnd: any; address: string; message: string }): Promise<{ signature: string }>;
+
+  export function getChainAddresses(options: { lnd: any }): Promise<{
+    addresses: Array<{ address: string; is_change: boolean; tokens: number }>;
+  }>;
+
   // Transcribed verbatim from the `lightning` package typedefs
   // (lnd_methods/onchain/send_to_chain_address.d.ts and
   // .../get_chain_fee_rate.d.ts), which ln-service@58 re-exports.
@@ -409,7 +461,7 @@ declare module "ln-service" {
     is_confirmed: boolean;
     is_failed: boolean;
     is_pending: boolean;
-    payment?: { confirmed_at: string; fee: number; id: string; tokens: number };
+    payment?: { confirmed_at: string; fee: number; fee_mtokens: string; id: string; tokens: number };
   }>;
 
   // LND CancelInvoice: any open invoice, not only hold invoices; fails on a

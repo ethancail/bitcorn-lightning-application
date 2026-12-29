@@ -6,10 +6,8 @@
 //
 // Opens and closes pin different things (§13 item 9, R2): sent = shown for the
 // open panel; PROPOSED = shown for the close dialog, whose rate is an offer to
-// the peer — its cost "about $X proposed — the final fee is often higher"
-// (ruling 4 of member-first-run-ui's review, 2026-11-18). The ruled words are
-// pinned as a literal (PROPOSED), not read back from FEE_COPY, so a copy edit
-// goes red here.
+// the peer. That the final fee is often more stands once, in the line below the
+// cards (Ethan, 2026-12-28).
 //
 // Here: the labels (H1), the default (H4), the value sent or proposed (H2), the
 // 10-min bound at confirm (H3), unavailable (H6), the option key with tied rates
@@ -68,7 +66,7 @@ vi.mock("./stablecoin/RailScope", () => ({
 const pk = (c: string) => "02" + c.repeat(64);
 const MERCHANT = pk("b");
 const CHANNELS = [
-  { channel_id: "1", peer_pubkey: MERCHANT, capacity_sat: 2_000_000, local_balance_sat: 1_000_000, remote_balance_sat: 1_000_000, active: 1 },
+  { channel_id: "1", peer_pubkey: MERCHANT, capacity_sat: 2_000_000, local_balance_sat: 1_000_000, remote_balance_sat: 1_000_000, active: 1, is_initiator: 1 as number | null },
 ];
 const CONTACTS = [{ pubkey: MERCHANT, name: "Merchant1", tags: ["merchant"] }];
 
@@ -77,12 +75,10 @@ const STUB = feeEstimatesStub({ economy: 2, normal: 4, priority: 9 });
 const KEYS = ["economy", "normal", "priority"] as const;
 const LABELS = ["Economy", "Normal", "Priority"] as const;
 
-/** The close cost's qualifier, as ruled (ruling 4, 2026-11-18). */
-const PROPOSED = "proposed — the final fee is often higher";
-/** Close card text, price still loading: label, rate, time, "~N sats proposed — …". */
+/** Close card text, price still loading: label, rate, time, "~N sats". */
 const closeText = (est: FeeEstimates, i: number) => {
   const o = est.options![KEYS[i]];
-  return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.close)} ${PROPOSED}`;
+  return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.close)}`;
 };
 /** Open card text, price still loading: label, rate, time, "~N sats".
  *  REWRITTEN DELIBERATELY (member-first-run-ui's review, ruling 2, relayed
@@ -98,6 +94,7 @@ let root: Root | null = null;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  CHANNELS[0].is_initiator = 1;
   localStorage.removeItem("bitcorn_setup_done");
   stub.getBitcornName.mockResolvedValue({ bitcorn_name: null, bitcorn_name_set_at: null });
   stub.getProfileAlias.mockImplementation(never);
@@ -228,9 +225,38 @@ describe("ChannelsPage close dialog: live labels, keys, default and proposed rat
     });
   });
 
-  it("states who pays (R3, interim): \"paid by whoever opened the channel\"", async () => {
+  // Ethan, 2026-12-28: who pays, how much, and whether they agreed.
+  const agreeBox = () => dialog().querySelector<HTMLInputElement>(".close-fee-agreed input");
+  const payerText = () => dialog().querySelector(".close-fee-payer")!.textContent!;
+
+  it("we opened it: BitCorn pays the shown fee, no box, and the request claims no agreement", async () => {
     await openCloseDialog();
-    expect(dialog().textContent).toContain(FEE_COPY.closePayer);
+    expect(payerText()).toMatch(/^BitCorn opened this channel, so BitCorn pays/);
+    expect(payerText()).toContain(formatSats(STUB.options!.economy.cost_sats.close));
+    expect(agreeBox()).toBeNull();
+    expect(await confirmClose()).not.toHaveProperty("member_agreed");
+  });
+
+  it("the member opened it: named as the payer of the shown fee, and Close waits for the box", async () => {
+    CHANNELS[0].is_initiator = 0;
+    await openCloseDialog();
+    await choose(closeOptions, "Priority");
+    expect(payerText()).toMatch(/^Merchant1 opened this channel, so Merchant1 pays/);
+    expect(payerText()).toContain(formatSats(STUB.options!.priority.cost_sats.close));
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    expect(closeButton().disabled).toBe(true);
+    await click(agreeBox()!);
+    expect(closeButton().disabled).toBe(false);
+    await click(closeButton());
+    expect(stub.treasuryCloseChannel.mock.calls[0][0]).toMatchObject({ channel_id: "1", member_agreed: true, started_from: "channel_list" });
+  });
+
+  it("who opened it isn't known yet: no payer is named and Close stays off", async () => {
+    CHANNELS[0].is_initiator = null;
+    await openCloseDialog();
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    expect(payerText()).not.toMatch(/pays the closing fee/);
+    expect(closeButton().disabled).toBe(true);
   });
 });
 
@@ -391,35 +417,49 @@ describe("H3 — the 10-min bound at confirm, on both treasury cards", () => {
 
 // ─── H6: unavailable (O7) ────────────────────────────────────────────────────
 
-describe("H6 — unavailable: no number, nothing sent", () => {
-  for (const [why, setUp] of [
-    ["the API answers unavailable", () => stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE)],
-    ["the read fails", () => stub.getFeeEstimates.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }))],
-  ] as const) {
-    it(`close dialog, ${why}: "Fee estimate unavailable", no figure, Close blocked`, async () => {
-      setUp();
-      await openCloseDialog();
-      const area = dialog().querySelector("#close-fee-rate-label")!.parentElement!;
-      expect(area.textContent).toContain(FEE_COPY.unavailable);
-      expect(area.textContent).not.toMatch(/sat\/vB|~|\$/);
-      expect(area.querySelectorAll("input[type=radio]")).toHaveLength(0);
-      await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
-      expect(closeButton().disabled).toBe(true);
-      await click(closeButton());
-      expect(stub.treasuryCloseChannel).not.toHaveBeenCalled();
-    });
+describe("H6 — unavailable: no figure, and nothing sent until the treasury types a rate", () => {
+  const box = (scope: HTMLElement) => scope.querySelector<HTMLInputElement>(".typed-fee input")!;
+  const REFUSED = ["", "0", "201", "2.5", "abc"];
 
-    it(`open panel, ${why}: "Fee estimate unavailable", no figure, submit blocked`, async () => {
-      setUp();
-      await showOpenForm();
-      expect(openPanel().textContent).toContain(FEE_COPY.unavailable);
-      expect(openPanel().querySelectorAll('input[name="treasury-open-fee"]')).toHaveLength(0);
-      expect(openSubmit().disabled).toBe(true);
-      await click(openSubmit());
-      expect(document.body.querySelector("#action-confirm-challenge")).toBeNull();
-      expect(stub.treasuryOpenChannel).not.toHaveBeenCalled();
-    });
-  }
+  it("close dialog: blocked without a rate the server takes; a typed one is shown and proposed", async () => {
+    stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE);
+    await openCloseDialog();
+    expect(dialog().querySelectorAll("input[type=radio]")).toHaveLength(0);
+    await type(dialog().querySelector("#close-channel-challenge") as HTMLInputElement, "CLOSE");
+    for (const bad of REFUSED) {
+      await type(box(dialog()), bad);
+      expect(closeButton().disabled, `"${bad}"`).toBe(true);
+    }
+    await type(box(dialog()), "7");
+    expect(closeSummaryLine()).toMatch(/~7 sat\/vB$/);
+    expect(dialog().querySelector(".close-fee-payer")!.textContent).toContain(formatSats(7 * 192));
+    expect((await confirmClose()).fee_rate).toBe(7);
+  });
+
+  it("open panel, a failed read: blocked without a rate the server takes; a typed one is shown and sent", async () => {
+    stub.getFeeEstimates.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }));
+    await showOpenForm();
+    expect(openPanel().querySelectorAll('input[name="treasury-open-fee"]')).toHaveLength(0);
+    for (const bad of REFUSED) {
+      await type(box(openPanel()), bad);
+      expect(openSubmit().disabled, `"${bad}"`).toBe(true);
+    }
+    await type(box(openPanel()), "200");
+    await openOpenModal();
+    expect(feeRateRow()).toMatch(/~200 sat\/vB$/);
+    await confirmOpenModal();
+    expect(stub.treasuryOpenChannel.mock.calls[0][0].fee_rate).toBe(200);
+  });
+
+  it("an estimate that arrives after typing doesn't replace the typed rate", async () => {
+    const tick = captureRefreshTicks();
+    stub.getFeeEstimates.mockResolvedValue(UNAVAILABLE);
+    await openCloseDialog();
+    await type(box(dialog()), "7");
+    stub.getFeeEstimates.mockResolvedValue(STUB);
+    await tick();
+    expect((await confirmClose()).fee_rate).toBe(7);
+  });
 });
 
 // ─── F3: the option key ──────────────────────────────────────────────────────
@@ -489,16 +529,17 @@ describe("FeeCost on the treasury's two fee pickers", () => {
   const lines = (opts: HTMLElement[], label: string) =>
     [...card(opts, label).querySelectorAll(".choice-cost [data-line]")].map((l) => `${l.getAttribute("data-line")}:${l.textContent}`);
 
-  it("5 — the close dialog: \"about $X proposed — the final fee is often higher\" over \"~N sats\" (D3; ruling 4)", async () => {
+  it("5 — the close dialog: dollars over sats; the line below says that the final fee is often more", async () => {
     stub.getExchangeRate.mockResolvedValue(FRESH);
     await openCloseDialog();
     for (const [i, key] of KEYS.entries()) {
       const sats = STUB.options![key].cost_sats.close;
       expect(lines(closeOptions(), LABELS[i])).toEqual([
-        `usd:about ${formatUsd(sats, 60_000).text} ${PROPOSED}`,
+        `usd:about ${formatUsd(sats, 60_000).text}`,
         `sats:~${formatSats(sats)}`,
       ]);
     }
+    expect(dialog().querySelector(".close-fee-payer")?.textContent).toMatch(/often more/);
   });
 
   it("5 — the open panel: dollars over sats", async () => {
@@ -518,8 +559,7 @@ describe("FeeCost on the treasury's two fee pickers", () => {
       setRate();
       await openCloseDialog();
       for (const [i, key] of KEYS.entries()) {
-        // FeeCost's sats fallback: the sats take the dollars' place, qualifier and all.
-        expect(lines(closeOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.close)} ${PROPOSED}`]);
+        expect(lines(closeOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.close)}`]);
       }
       await click(buttons(dialog()).find((b) => b.textContent?.trim() === "Cancel")!);
       await click(buttons(openPanel()).find((b) => b.textContent?.trim() === "New Channel")!);

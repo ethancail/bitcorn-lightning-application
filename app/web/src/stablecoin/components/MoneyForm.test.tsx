@@ -32,7 +32,7 @@ const open = async (went: object[] = [], pending: object[] = [], others: object 
   await act(async () => root.render(
     <MoneyForm
       out={false} to={{ address: DAVE, name: null }} memberPubkey={ME} walletAddress={WALLET} cursor={null} subscriptionStatus={null} balanceUnits={null} disabled={false}
-      contractState={{ settlement_router_address: "0x" + "2".repeat(40), current_fee_bps: 25, is_paused: false } as never} names={{ loaded: true, list: [], of: () => null } as never}
+      contractState={{ settlement_router_address: "0x72Bc8c93C9b9b606bc0307cf6Ad3a5bf58a1daaf", current_fee_bps: 25, is_paused: false } as never} names={{ loaded: true, list: [], of: () => null } as never}
       bitcorn={{ trip: null, inDoubt: [], movesInDoubt: [], moves: [], went, others, readOthers } as never} movesInDoubt={[]} people={[]} rows={rows as never} pending={pending as never} readBalance={async () => null} timeOf={() => undefined} onClose={() => {}} onAddMoney={() => {}}
     />,
   ));

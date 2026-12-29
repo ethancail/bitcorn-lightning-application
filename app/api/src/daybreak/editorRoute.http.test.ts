@@ -432,8 +432,9 @@ describe("test 72 (proxy half): no caller-identifying header is forwarded", () =
     "x-real-ip": "100.64.0.9",
     cookie: "session=abc",
     authorization: "Bearer something-the-browser-sent",
-    // A private origin, as the dashboard's really is: handleRequest refuses a
+    // The node's own page, as the dashboard really is: handleRequest refuses a
     // write from any other (cross-site guard) before the proxy ever runs.
+    host: "umbrel.local:3101",
     referer: "http://umbrel.local:3200/daybreak-editor",
     origin: "http://umbrel.local:3200",
   };

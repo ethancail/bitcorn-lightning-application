@@ -108,8 +108,8 @@ const SURELY_OLD_DEPTH = 100_000;
 const AGAIN_PER_TICK = 10;
 
 // Where the first reading stood, and when, until that is 30 minutes ago; and the
-// newest block that is therefore old. The Worker sends no block time, and a number
-// of blocks isn't a time: Base went from one in 2 s to five a second. By
+// newest block that is therefore old. The Worker sends the time only of a block with a
+// payment in it, and a number of blocks isn't a time: Base went from one in 2 s to five a second. By
 // performance.now(), which a corrected clock doesn't move, and in memory: after a
 // restart the wait begins again.
 let ageing: { block: number; at: number } | null = null;
@@ -569,6 +569,11 @@ interface EventSyncResult {
     chunksAttempted: number;
 }
 
+/** A block's time as the Worker gives it, in seconds, as Unix ms. What can't be one (milliseconds, say) is null: not known. */
+function madeAtMs(seconds: unknown): number | null {
+    return Number.isInteger(seconds) && (seconds as number) > 1e9 && (seconds as number) < 1e10 ? (seconds as number) * 1000 : null;
+}
+
 /**
  * One /base/events call. Throws when the Worker searched another router than the
  * one the place belongs to: it can be moved between two ticks, or between two
@@ -597,6 +602,7 @@ async function readSettled(
             amountUnits: BigInt(d.amount),
             feeUnits: BigInt(d.fee),
             tradeRef: d.trade_ref,
+            blockMadeAt: madeAtMs(log.block_timestamp),
         };
     });
     return { events, undecoded: response.decode_errors.length };

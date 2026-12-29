@@ -10,25 +10,19 @@
 // classify it (credit vs pending-attribution), and write the ledger
 // rows.
 //
-// `getUtxos` is the ONLY source of which outputs exist, their amounts and
-// their addresses — not `getChainTransactions`, because chain-transactions
-// returns net per-tx amounts, not per-output, which can't disambiguate when
-// one tx pays two members. UTXOs give per-output amounts cleanly.
-// `getChainTransactions` IS used, but only as a txid → (confirming block,
-// height) lookup for each candidate (confirmationTime.ts). A confirmation
-// time is a property of a transaction, not an output, and no amount or
-// attribution is read from that call, so the per-output problem does not
-// return.
+// Outputs that LND's wallet has spent already are not in `getUtxos`; those come
+// from the raw transactions (spentDeposits.ts) and join the same list. The
+// amounts are always per output, never `getChainTransactions`' own, which are
+// net per transaction and can't tell two members paid by one apart. That call
+// is otherwise only a txid → (confirming block, height) lookup for each
+// candidate (confirmationTime.ts).
 //
 // Every credit computes from the deposit output's CONFIRMATION TIME (the
 // confirming block's header nTime), never the wall clock — recredit-check,
 // bitcorn-research specs/2026-11-13-recredit-check-credit-from-confirmation-
 // time-spec.md. With a member's outputs folded in ascending confirmation
-// height, a DB restore that replays still-unspent outputs reproduces the
-// original paid_through exactly (spec §5). Once a UTXO is later swept by an admin
-// action, it disappears from `getUtxos`, but by then the credit row
-// is durable in `subscription_payment`. The 15-second sync cadence
-// vs weeks-apart manual sweeps makes the race window negligible.
+// height, a DB restore that replays the outputs confirmed since reproduces the
+// original paid_through exactly (spec §5).
 //
 // Also handles per-tick member discovery: any peer present in
 // `lnd_channels` but missing from `subscription` is allocated a fresh
@@ -40,9 +34,10 @@ import { db } from "../db";
 import { ENV } from "../config/env";
 import { getLndInfo, getLndUtxos } from "../lightning/lnd";
 import { isFirstRunAcknowledged } from "./firstRunGate";
-import { getSubscriptionPolicy } from "./policy";
+import { getPolicyAndPrices, type SubscriptionPolicy } from "./policy";
 import { allocateSubscriptionForMember } from "./addressAllocator";
-import { attributePayment, computeNewPaidThrough } from "./paymentMath";
+import { creditOnchainPayment } from "./creditPayment";
+import { attributePayment, pricesForPayment, type PriceChange } from "./paymentMath";
 import { fetchBtcUsdSpotCents, satsToUsdCents } from "./btcUsdSpot";
 import { isInSubscriptionScope } from "./lanePurpose";
 import { recomputeAllTiers, type RecomputeSummary } from "./tierDispatch";
@@ -53,6 +48,8 @@ import {
   type UncreditedEntry,
 } from "./creditWaitAlert";
 import { hasLookedForPayments, recordScanFinished } from "./firstLook";
+import { lookForCountedPayments, watchCountedPayment } from "./paymentInChain";
+import { findSpentDeposits, markDepositsSeen } from "./spentDeposits";
 
 export interface ScanSummary {
   skipped_reason?: "first_run_not_acknowledged" | "lnd_unavailable" | "scan_in_flight";
@@ -75,21 +72,22 @@ const zeroSummary = (): Omit<ScanSummary, "skipped_reason"> => ({
 });
 
 /**
- * Runs the subscription deposit-scan step. Designed to be called from
- * the same setInterval callback that drives `syncLndState()`, after
- * that function resolves so chain state is fresh.
+ * Runs the subscription deposit-scan step. Called after each `syncLndState()`
+ * round, one that failed too (index.ts): everything about payments is read from
+ * LND here. Only new members come from the round's channel list.
  *
  * Never throws — errors are collected in `summary.errors` so a single
  * bad UTXO doesn't kill the whole pass. The caller is expected to
- * `.catch()` on the promise as a final safety net. ⚠ Both callers
- * (index.ts) discard the summary, so anything that must be VISIBLE is
+ * `.catch()` on the promise as a final safety net. ⚠ The caller
+ * (index.ts) discards the summary, so anything that must be VISIBLE is
  * logged directly (warnUncredited) and surfaced as a treasury alert
  * (creditWaitAlert.ts), not only pushed into `summary.errors`.
  *
  * ⚠ IN-FLIGHT GUARD. The 15 s tick can outlast its period (callDeadline.ts
  * header), so a tick that finds the previous scan still running is skipped.
  * Within a scan, every confirmation-time lookup completes before any write,
- * and each member's paid_through is read and written with no await between.
+ * and each member's paid_through is read and written in one locked transaction
+ * (creditPayment.ts), because the operator's command writes it from another process.
  */
 let scanInFlight = false;
 
@@ -167,7 +165,7 @@ async function runScan(): Promise<ScanSummary> {
 
   // Members are not answered until a scan has seen the whole chain
   // (firstLook.ts). Read before the coins, so "synced" covers what they show.
-  const lndSynced = hasLookedForPayments() || (await isLndSynced());
+  const syncedHeight = await readSyncedHeight();
 
   // Step 2: pull current UTXO set from LND. Confirmation filter
   // applied client-side because we want to count even unconfirmed
@@ -194,11 +192,24 @@ async function runScan(): Promise<ScanSummary> {
   }
 
   // Step 4: the candidates — confirmed, at a deposit address, in neither
-  // table. getUtxos order is never relied on.
-  const policy = getSubscriptionPolicy();
-  const deposits = utxos.filter(
-    (u) => (u.confirmation_count ?? 0) >= 1 && addressToMember.has(u.address),
-  );
+  // table. getUtxos order is never relied on. A failed look for spent ones
+  // holds nobody else up: the mark stays, and the next scan looks again.
+  const { policy, prices } = getPolicyAndPrices();
+  let lookedForSpent = syncedHeight !== null;
+  let spent: Utxo[] = [];
+  if (syncedHeight !== null) {
+    try {
+      spent = await findSpentDeposits(addressToMember.keys(), utxos, syncedHeight);
+    } catch (err: any) {
+      lookedForSpent = false;
+      summary.errors.push({ context: "findSpentDeposits", error: err?.message ?? String(err) });
+      console.warn(`[subscription] could not look for payments already spent; the next scan tries again: ${err?.message ?? err}`);
+    }
+  }
+  const deposits = [
+    ...utxos.filter((u) => (u.confirmation_count ?? 0) >= 1 && addressToMember.has(u.address)),
+    ...spent,
+  ];
   const candidates = deposits.filter(
     (u) => !alreadyRecorded(u.transaction_id, u.transaction_vout),
   );
@@ -265,11 +276,13 @@ async function runScan(): Promise<ScanSummary> {
       .sort(compareForCredit);
 
     for (let i = 0; i < ordered.length; i++) {
-      const { u, timeMs } = ordered[i];
+      const { u, height, timeMs } = ordered[i];
       try {
-        const result = await processConfirmedUtxo(u, memberPubkey, policy, timeMs, summary);
-        if (result === "credited") summary.credits_written++;
-        else if (result === "pending") summary.pending_attribution_written++;
+        const result = await processConfirmedUtxo(u, memberPubkey, policy, prices, timeMs, summary);
+        if (result === "credited") {
+          summary.credits_written++;
+          watchCountedPayment(u.transaction_id, u.transaction_vout, height, syncedHeight);
+        } else if (result === "pending") summary.pending_attribution_written++;
       } catch (err: any) {
         const detail = err?.message ?? String(err);
         const rest = ordered.slice(i + 1);
@@ -301,6 +314,7 @@ async function runScan(): Promise<ScanSummary> {
     });
   }
   setUncreditedSnapshot({ as_of: Date.now(), entries });
+  if (syncedHeight !== null && lookedForSpent && entries.length === 0) markDepositsSeen(syncedHeight);
   for (const outpoint of [...uncreditedWarnLog.keys()]) {
     const why = left.get(outpoint);
     if (!why || why.cause === "held_behind") uncreditedWarnLog.delete(outpoint);
@@ -308,19 +322,29 @@ async function runScan(): Promise<ScanSummary> {
 
   // Step 5: recompute current_tier for every subscription row per §5, for the
   // members whose time ran out: a credit already moved its member's tier
-  // (writeCredit). Cheap (single SELECT + per-row UPDATE-on-change).
+  // (creditPayment.ts). Cheap (single SELECT + per-row UPDATE-on-change).
   try {
     const tiers = recomputeAllTiers(policy);
     noteTransitions(summary, tiers);
-    if (lndSynced && !hasLookedForPayments()) {
+    if (lookedForSpent && !hasLookedForPayments()) {
       console.log("[subscription] first look for payments done; members are answered from now on");
     }
-    recordScanFinished(lndSynced);
+    recordScanFinished(lookedForSpent);
   } catch (err: any) {
     summary.errors.push({
       context: "recomputeAllTiers",
       error: err?.message ?? String(err),
     });
+  }
+
+  // Last, so that nothing above waits for it: are the payments counted lately
+  // still in the chain?
+  if (syncedHeight !== null) {
+    try {
+      await lookForCountedPayments(syncedHeight);
+    } catch (err: any) {
+      summary.errors.push({ context: "lookForCountedPayments", error: err?.message ?? String(err) });
+    }
   }
 
   return summary;
@@ -335,11 +359,13 @@ function noteTransitions(summary: ScanSummary, tiers: RecomputeSummary): void {
   }
 }
 
-async function isLndSynced(): Promise<boolean> {
+/** LND's block height, or null while it is not synced or gives no answer. */
+async function readSyncedHeight(): Promise<number | null> {
   try {
-    return (await getLndInfo()).synced_to_chain === true;
+    const info = await getLndInfo();
+    return info.synced_to_chain === true ? info.block_height ?? null : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -400,7 +426,7 @@ function alreadyRecorded(txid: string, vout: number): boolean {
 
 /**
  * Writes one output's ledger row (or pending row) and advances paid_through and
- * the tier with it.
+ * the tier with it (creditPayment.ts).
  *
  * `confirmedAtMs` is the output's confirmation time (T_conf). It is the time
  * basis of the credit (computeNewPaidThrough's creditTimeMs) and is stored in
@@ -412,19 +438,20 @@ function alreadyRecorded(txid: string, vout: number): boolean {
 async function processConfirmedUtxo(
   utxo: { transaction_id: string; transaction_vout: number; tokens: number },
   memberPubkey: string,
-  policy: ReturnType<typeof getSubscriptionPolicy>,
+  policy: SubscriptionPolicy,
+  prices: readonly PriceChange[],
   confirmedAtMs: number,
   summary: ScanSummary,
 ): Promise<"credited" | "pending"> {
-  const outcome = attributePayment(utxo.tokens, policy);
+  const outcome = attributePayment(utxo.tokens, policy, pricesForPayment(confirmedAtMs, policy.price_sats, prices));
   const detectedAt = Date.now();
 
   if (outcome.kind === "pending_attribution") {
     db.prepare(
       `INSERT INTO subscription_pending_attribution (
           txid, vout, amount_sats, member_pubkey,
-          received_at, confirmed_at, reason
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          received_at, confirmed_at, reason, price_sats
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       utxo.transaction_id,
       utxo.transaction_vout,
@@ -433,6 +460,7 @@ async function processConfirmedUtxo(
       detectedAt,
       confirmedAtMs,
       outcome.reason,
+      policy.price_sats,
     );
     return "pending";
   }
@@ -449,67 +477,19 @@ async function processConfirmedUtxo(
     );
   }
 
-  // ⚠ NO AWAIT BETWEEN HERE AND writeCredit() BELOW. The paid_through read,
-  // the computation and the write must be one synchronous run, so nothing
-  // can interleave a credit for the same member between them.
-  const member = db
-    .prepare(
-      "SELECT paid_through FROM subscription WHERE member_pubkey = ?",
-    )
-    .get(memberPubkey) as { paid_through: number } | undefined;
-  if (!member) {
-    throw new Error(
-      `Member row vanished mid-scan: ${memberPubkey}`,
-    );
-  }
-
-  const newPaidThrough = computeNewPaidThrough(
-    member.paid_through,
-    outcome.period_extension_days,
-    confirmedAtMs,
+  const { tiers } = creditOnchainPayment(
+    {
+      member_pubkey: memberPubkey,
+      txid: utxo.transaction_id,
+      vout: utxo.transaction_vout,
+      amount_sats: utxo.tokens,
+      amount_usd_cents: usdCentsOfPayment,
+      detected_at_ms: detectedAt,
+      confirmed_at_ms: confirmedAtMs,
+      days: outcome.period_extension_days,
+    },
+    policy,
   );
-
-  const writeCredit = db.transaction(() => {
-    db.prepare(
-      `INSERT INTO subscription_payment (
-          member_pubkey, txid, vout, amount_sats,
-          amount_usd_cents_at_receipt,
-          received_at, confirmed_at,
-          period_extension_days, kind
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'onchain')`,
-    ).run(
-      memberPubkey,
-      utxo.transaction_id,
-      utxo.transaction_vout,
-      utxo.tokens,
-      usdCentsOfPayment,
-      detectedAt,
-      confirmedAtMs,
-      outcome.period_extension_days,
-    );
-    // last_payment_at keeps the later of the stored value and this T_conf, so
-    // the rescan residual (spec §5 (1)) cannot move it backwards; the txid
-    // moves only with it, so the pair stays coherent. SQLite evaluates every
-    // SET expression against the row as it was before this UPDATE.
-    db.prepare(
-      `UPDATE subscription
-       SET last_payment_txid = CASE WHEN last_payment_at IS NULL OR last_payment_at <= ? THEN ? ELSE last_payment_txid END,
-           last_payment_at   = CASE WHEN last_payment_at IS NULL OR last_payment_at <= ? THEN ? ELSE last_payment_at END,
-           paid_through = ?
-       WHERE member_pubkey = ?`,
-    ).run(
-      confirmedAtMs,
-      utxo.transaction_id,
-      confirmedAtMs,
-      confirmedAtMs,
-      newPaidThrough,
-      memberPubkey,
-    );
-    // ⚠ In the same transaction: the scan awaits between credits, and a
-    // member's auto-pay that reads the new date beside the old, lapsed tier
-    // takes its own payment as credited and pays again.
-    return recomputeAllTiers(policy);
-  });
-  noteTransitions(summary, writeCredit());
+  noteTransitions(summary, tiers);
   return "credited";
 }

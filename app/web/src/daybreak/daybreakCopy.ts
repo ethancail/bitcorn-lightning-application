@@ -39,11 +39,11 @@ const PROXY_COPY: Record<string, Copy> = {
   },
   auth_missing: {
     headline: "Daybreak is waiting on your node",
-    body: `This node doesn't have its subscription pass yet. If you've just installed or restarted, give it a minute. ${RETRY} You can check your subscription in Settings.`,
+    body: `This node doesn't have its membership pass yet. If you've just installed or restarted, give it a minute. ${RETRY} You can check your membership in Settings.`,
   },
   auth_invalid: {
-    headline: "Daybreak couldn't confirm your subscription",
-    body: `BitCorn didn't accept this node's subscription pass. It renews itself, so this usually clears within a few minutes. ${RETRY} You can check your subscription in Settings.`,
+    headline: "Daybreak couldn't confirm your membership",
+    body: `BitCorn didn't accept this node's membership pass. It renews itself, so this usually clears within a few minutes. ${RETRY} You can check your membership in Settings.`,
   },
   // scope_insufficient is deliberately ABSENT, so it gets GENERIC_ERROR (ruled
   // 2026-09-25): the Worker gates this route at payment scope, so it cannot

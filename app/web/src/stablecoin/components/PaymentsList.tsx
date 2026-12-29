@@ -6,10 +6,10 @@
 // has the exact figures, which add up.
 //
 // On the MetaMask page a payment's date and time are in its details: its block's own,
-// read from the network when they are opened. The node stores only when it SAW it, which
-// can be days later, and that is what is said when the network doesn't answer.
-// With the BitCorn wallet each has the day of its block, read from
-// the network (useBlockTimes.ts), money moved out and brought in stands among the
+// from the node, or from the network for one the node has no time for (useBlockTimes.ts).
+// When neither says, it is when the node SAW the payment, which can be days later, and
+// the line says that.
+// With the BitCorn wallet each has the day of its block, money moved out and brought in stands among the
 // payments (moves.ts), and the older ones can be had.
 // "Pay again" only on payments the member SENT: anyone can send them a tiny
 // payment from an address made to look like a seller's.
@@ -436,9 +436,9 @@ function SettledRow({
   );
 }
 
-/** The time of its block, asked for only now that the details are open. */
+/** The time of its block: the node's, or asked of the network now that the details are open. */
 function WhenOf({ row }: { row: SettlementRow }) {
-  const at = useBlockTimes([row.block_number])(row.block_number);
+  const at = useBlockTimes([row])(row.block_number);
   return at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : <Detail label="Your node saw it">{dayAndTime(row.discovered_at)}</Detail>;
 }
 

@@ -4,7 +4,7 @@ import { PORTS, serverErrorLine } from "./config/ports";
 import { initDb, db } from "./db";
 import { runMigrations } from "./db/migrate";
 import { persistNodeInfo } from "./lightning/persist";
-import { syncLndState } from "./lightning/sync";
+import { syncLndState, syncLndStateFromNow } from "./lightning/sync";
 import { payInvoice } from "./lightning/pay";
 import { getHubChannelForDisplay } from "./lightning/hubChannel";
 import { capacityOf } from "./lightning/capacity";
@@ -24,16 +24,17 @@ import type { NodeInfo } from "./types/node";
 import { getTreasuryMetrics } from "./api/treasury";
 import { getChannelMetrics } from "./api/treasury-channel-metrics";
 import { getPeerScores } from "./api/treasury-peer-scoring";
-import { computeDynamicFeeAdjustments, logChannelFeeAdjustments } from "./api/treasury-dynamic-fees";
-import { applyDynamicFees } from "./lightning/fees";
+import { computeDynamicFeeAdjustments } from "./api/treasury-dynamic-fees";
 import {
   getRotationCandidates,
   createRotationExecution,
   updateRotationExecution,
   getRotationExecutions,
 } from "./api/treasury-rotation";
+import { getClosedChannels } from "./api/closedChannels";
 import { getTreasuryAlerts } from "./api/treasury-alerts";
-import { assertDailyLossCapNotExceeded, DailyLossCapError } from "./utils/loss-cap";
+import { assertDailyLossCapNotExceeded, chargeDailyLoss, DailyLossCapError, refundChannelFeeIfNotStarted } from "./utils/loss-cap";
+import { linkCostToTransaction } from "./api/treasury-rebalance-costs";
 import {
   getTreasuryFeePolicy,
   setTreasuryFeePolicy,
@@ -42,6 +43,7 @@ import {
 import { getLiquidityHealth } from "./api/treasury-liquidity-health";
 import {
   createExpansionExecution,
+  isRecordedFunding,
   updateExpansionExecution,
   getExpansionExecution,
 } from "./api/treasury-expansion";
@@ -54,7 +56,7 @@ import {
   assertCanExpand,
   CapitalGuardrailError,
 } from "./utils/capital-guardrails";
-import { getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
+import { isLndAvailable, getLndInfo, getLndClient, getLndChainBalance, getLndPendingChainBalance, getLndChainTransactions, getLndPeers, getLndChannels, getLndPendingChannels, openTreasuryChannel, closeTreasuryChannel, connectToPeer, createLndChainAddress, isKeysendEnabled, getLndChainFeeRate, updateNodeAlias, clearNodeAlias, lndSignMessage, cancelLndInvoice } from "./lightning/lnd";
 // One route handler in this file calls ln-service DIRECTLY off getLndClient()'s
 // handle instead of through an lnd.ts wrapper (POST /api/pay's decode). It
 // bypasses the wrappers' deadlines, so it binds its own. (The gossip alias
@@ -70,11 +72,12 @@ import { channelDataFreshness } from "./api/memberStatsFreshness";
 import { getMemberCosts } from "./api/member-costs";
 import { readLocalCertExpiry } from "./lightning/readCertExpiry";
 import { certExpiryLevel, certExpiryMessage } from "./lightning/certExpiry";
-import { getLndVersion, nodeUpdateNoticeText } from "./lightning/lndVersion";
+import { getLndVersion, nodeUpdateNoticeText, parseLndVersion } from "./lightning/lndVersion";
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
-import { normalizeAlias, validateAliasFormat, isAliasBlocked, lndDefaultAlias } from "./profile/aliasValidation";
-import { getBlockedAliasList, getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
+import { knownPeerNames } from "./utils/peer-name";
+import { normalizeAlias, validateAliasFormat, lndDefaultAlias } from "./profile/aliasValidation";
+import { getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
 import { normalizeBitcornName, validateBitcornName } from "./profile/nameValidation";
 import { ENV } from "./config/env";
 import { applyTreasuryFeePolicy } from "./lightning/fees";
@@ -82,9 +85,9 @@ import { assertTreasury, assertNonEmpty, assertMember } from "./utils/role";
 import { getRebalanceExecutions } from "./api/treasury-rebalance-executions";
 import { handleBitcoinOnrampSession } from "./api/coinbase-onramp";
 import { isLoopAvailable, getLoopOutTerms, getLoopOutQuote } from "./lightning/loop";
-import { executeLoopOut, autoLoopOutRebalance, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
-import { startRebalanceScheduler } from "./lightning/rebalance-scheduler";
-import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy } from "./autoBuy/scheduler";
+import { openAndRecord, openingCutOff, openingUnfinished, STILL_OPENING } from "./lightning/memberOpening";
+import { executeLoopOut, LoopOutError, checkLoopOutPreconditions } from "./lightning/rebalance-loop";
+import { startScheduler, runTick, ensureWithdrawAddress, runCatchUp, computeMissedSummary, currentDecision, prepareExecuteNow, hasHeldBuy, isTickInFlight } from "./autoBuy/scheduler";
 import { fundsCoverage, intendedBuyUsd, isStale as isSnapshotStale, readKrakenSnapshot, writeKrakenSnapshot } from "./autoBuy/balanceSnapshot";
 import { entitlementOf } from "./autoBuy/entitlement";
 import {
@@ -92,6 +95,7 @@ import {
   fairValueUsd, tierForRatio, usableSpotUsd,
 } from "./autoBuy/powerLaw";
 import {
+  clearAlerts,
   getActiveAlerts,
   getAlertHistory,
   getBadgeCount,
@@ -152,8 +156,8 @@ function applyKrakenAddress(resolution: AddressResolution): void {
   db.prepare(`UPDATE kraken_credentials SET withdraw_method_id = ?, withdraw_address_id = ? WHERE id = 1`)
     .run(matched?.methodId ?? null, matched?.addressId ?? null);
   if (activeProvider(db) === "kraken") {
-    db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = ? WHERE id = 1`)
-      .run(matched ? Math.floor(Date.now() / 1000) : null);
+    if (matched) caps.addressConfirmed(db);
+    else db.prepare(`UPDATE autobuy_config SET withdraw_address_whitelisted_at = NULL WHERE id = 1`).run();
   }
 }
 import {
@@ -191,15 +195,17 @@ import {
 import { verifyChallengeSignature, ChallengeAuthError, type ChallengeVerificationResult } from "./subscription/challengeAuth";
 import { processMemberName, listPrivateNames, getTreasuryNameStatus } from "./subscription/memberName";
 import { issueTokenForPubkey } from "./subscription/tokenIssuance";
+import { SIGN_UPS_FULL, SignUpsFullError } from "./subscription/signUpLimit";
 import { getTreasuryPublicKeyForCloudflare } from "./subscription/treasuryKeypair";
 import {
   startTokenRefreshScheduler,
   getResolvedTreasuryBaseUrl,
+  isWaitingForAPlace,
   getCachedToken,
   refreshLocalToken,
 } from "./subscription/tokenRefresh";
 import { workerFetch, WorkerFetchError } from "./lib/workerFetch";
-import { readFeeEstimates, WORKER_FEES_TIMEOUT_MS } from "./fees/feeEstimates";
+import { readFeeEstimates, SIZE_VB, WORKER_FEES_TIMEOUT_MS } from "./fees/feeEstimates";
 import { checkFeeRate, isFeeRateTooLowRefusal, FEE_RATE_BELOW_NETWORK_MINIMUM } from "./fees/feeRateRule";
 import { lookupNodeAlias } from "./lightning/nodeAlias";
 import {
@@ -240,6 +246,7 @@ import {
 } from "./subscription/memberStatusClient";
 import { STATUS_NONCE_HEADER, buildSignedStatusResponse, parseStatusBytes } from "./subscription/statusSignature";
 import { getCurrentPin } from "./subscription/depositAddressPin";
+import { offlineMembership } from "./subscription/offlineMembership";
 import { SUBSCRIPTION_PRICE_CAP_SATS } from "./subscription/priceCap";
 import {
   isAdminMemberQuery,
@@ -262,15 +269,18 @@ import {
 import {
   computeSubscriptionStatusForPubkey,
   mapJwtErrorToFastPath,
+  OWN_TOKEN_RAN_OUT_BODY,
+  saysTokenRanOut,
 } from "./subscription/statusHandler";
 import { computePaymentHistoryForPubkey } from "./subscription/paymentsHandler";
 import {
   deriveLocalMemberStatus,
-  estimateFeeSats,
+  checkWallet,
   errorHttpStatus,
   executePayFromNode,
   parseStatusForPayment,
   payTargetRefusal,
+  readWalletForPayment,
 } from "./subscription/payFromNode";
 import { pendingPaymentOf } from "./subscription/pendingPayment";
 import { computeMembersListForTreasury } from "./subscription/adminMembersHandler";
@@ -292,6 +302,7 @@ import {
 } from "./swaps/swapRoutes";
 import { startSwapPoller } from "./swaps/swapPoller";
 import { nodeLightningBalances } from "./api/nodeBalances";
+import { memberTotal } from "./api/onTheWay";
 import { handleTransferSettingsGet, handleTransferSettingsPatch } from "./transfers/transferSettingsRoutes";
 import { maybeSampleFeeEstimate } from "./transfers/feeSamples";
 import { handleSwapOptions } from "./swaps/swapOptions";
@@ -321,30 +332,37 @@ export function bootSideEffects(): void {
   sweepChallenges();
   setInterval(sweepChallenges, 60 * 60 * 1000).unref();
 
-  persistNodeInfo().catch(err => {
-    console.warn("[lnd] unable to persist node info:", err.message);
-  });
+  if (isLndAvailable()) {
+    getLndInfo().then((info) => persistNodeInfo(info)).catch(err => {
+      console.warn("[lnd] unable to persist node info:", err.message);
+    });
+  }
+
+  // The payment scan runs after every sync round, one that failed too: members
+  // are answered only once a scan has looked (subscription/firstLook.ts), and it
+  // makes the LND reads it judges by itself. It never overlaps itself, and is a
+  // no-op (with a skipped_reason) until the operator has acknowledged the
+  // first-run gate (subscription/firstRunGate.ts).
+  const scanForPayments = () =>
+    scanSubscriptionDeposits().catch((err) =>
+      console.warn("[subscription] payment scan failed:", err?.message ?? String(err)));
 
   (async () => {
     try {
       const sync = await syncLndState();
-      // Subscription detection runs after LND sync resolves so the
-      // address-set / channel-state it joins on is fresh. No-op (with a
-      // skipped_reason) when the operator hasn't acknowledged the
-      // first-run gate yet — see app/api/src/subscription/firstRunGate.ts.
-      await scanSubscriptionDeposits();
       if (sync.ok) console.log("[lnd] initial sync complete");
       else console.warn(`[lnd] initial sync skipped: ${sync.reason}`);
     } catch (err: any) {
       console.warn("[lnd] initial sync failed:", err?.message ?? String(err), err?.details ?? "", err?.code ?? "");
     }
+    await scanForPayments();
 
     setInterval(() => {
       syncLndState()
-        .then(() => scanSubscriptionDeposits())
         .catch(err =>
           console.warn("[lnd] periodic sync failed:", lndFaultDetail(err))
-        );
+        )
+        .then(scanForPayments);
       // Drive-mode P3 (R40(8)): a read-only fee-estimate sample for "calm",
       // at most one per 10 minutes (transfers/feeSamples.ts). Off the sync
       // chain, so it can neither delay nor fail it.
@@ -416,8 +434,24 @@ function arrivedByPublicName(req: http.IncomingMessage): boolean {
   return net.isIP(hostname.replace(/^\[(.*)\]$/, "$1")) === 0 && !isPrivateName(hostname);
 }
 
+// True when the page that sent this request was opened at the address the API was
+// called at: `http://umbrel.local:3200` calls `umbrel.local:3101`, by number the
+// same (app/web/src/config/api.ts). So a page of another device on the same
+// network is refused. The port is not compared: the web app has its own, and
+// others in development. So a page of another app on this same machine still
+// passes. The address must be private too, or a page opened by a public one would
+// match itself.
+function isOwnPage(req: http.IncomingMessage, origin: string): boolean {
+  if (req.headers.host === undefined || !isPrivateOrigin(origin)) return false;
+  try {
+    return new URL(origin).hostname === new URL(`http://${req.headers.host}`).hostname;
+  } catch {
+    return false;
+  }
+}
+
 // The refusal for a mutation that a cross-site page could have sent, or null to
-// let it through. A present Origin must pass isPrivateOrigin — the same rule the
+// let it through. A present Origin must pass isOwnPage — the same rule the
 // preflight uses — and the Content-Type's media type must be application/json,
 // compared without parameters (`; charset=…`) and without case. A missing
 // Content-Type is refused: it is exactly what a bodiless cross-site POST sends.
@@ -425,7 +459,7 @@ function refuseCrossSiteMutation(
   req: http.IncomingMessage
 ): { status: 403 | 415; error: string } | null {
   const origin = req.headers.origin;
-  if (origin !== undefined && !isPrivateOrigin(origin)) {
+  if (origin !== undefined && !isOwnPage(req, origin)) {
     return { status: 403, error: "cross_site_refused" };
   }
   const mediaType = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
@@ -456,22 +490,23 @@ function applyCorsAndPreflight(
   req: http.IncomingMessage,
   res: http.ServerResponse
 ): boolean {
-  // CORS — allow private/local network origins (Umbrel, Tailscale, LAN, localhost).
+  // CORS — allow this node's own page, at whichever private address it was opened.
   // This is a BROWSER boundary, not a network one: the API is not only reachable
   // privately (a treasury on the `tunnel` compose profile serves it at a public
   // hostname), and port 3101 has no caller authentication — so this check is
-  // what keeps a page on someone else's site from reading responses or passing
-  // the preflight that x-bitcorn-confirm forces on capital routes.
+  // what keeps any other page, a public site's or another device's, from reading
+  // responses or passing the preflight that x-bitcorn-confirm forces on capital
+  // routes.
   const origin = req.headers.origin;
   // The answer depends on Origin, so caches must key on it.
   res.setHeader("Vary", "Origin");
   if (!origin) {
     // No Origin header = same-origin or non-browser client — always allow
     res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (isPrivateOrigin(origin)) {
+  } else if (isOwnPage(req, origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   }
-  // Public origins get no Access-Control-Allow-Origin → browser blocks them
+  // Every other origin gets no Access-Control-Allow-Origin → browser blocks them
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
   // CONFIRMATION_HEADER must be listed or the browser blocks the very request
   // the gate exists to check — the preflight would fail before it is sent.
@@ -566,9 +601,9 @@ async function gateRequest(
   // body valid. So every mutation, confirmed, exempt or unclassified, must carry
   // a JSON Content-Type (which a browser cannot send cross-site without a
   // preflight that applyCorsAndPreflight answers by origin), and a browser
-  // Origin that is present must be private. No Origin is a non-browser caller —
-  // the member-to-treasury token call and the treasury's own self-mint — and
-  // passes. Runs before any body is read.
+  // Origin that is present must be this node's own page. No Origin is a
+  // non-browser caller — the member-to-treasury token call and the treasury's own
+  // self-mint — and passes. Runs before any body is read.
   const refusal = refuseCrossSiteMutation(req);
   if (refusal) {
     res.writeHead(refusal.status, { "Content-Type": "application/json" });
@@ -610,23 +645,27 @@ async function gateRequest(
     return;
   }
 
+  // ONE CHECK FOR A BROKEN BODY, ahead of every route. Each route parses the body
+  // inside the same try as its work, so a body that is not JSON, or is a bare
+  // `null`, came back as the node's own failure: a 500 with JavaScript's error
+  // text. An empty body passes: many routes take none.
+  let parsedBody: unknown = null;
+  if (raw.length > 0) {
+    try {
+      parsedBody = JSON.parse(raw.toString("utf8"));
+    } catch { /* refused below */ }
+    if (parsedBody === null || typeof parsedBody !== "object") {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "invalid_json", detail: "This request couldn't be read, so nothing was done." }));
+      return;
+    }
+  }
+
   const replayable = withReplayableBody(req, raw, (err) => answerThrown(req, res, err));
 
   if (verdict === "exempt") return dispatchRequest(replayable, res);
 
   const route = findConfirmedRoute(method, url)!;
-
-  let parsedBody: unknown = null;
-  if (raw.length > 0) {
-    try {
-      parsedBody = JSON.parse(raw.toString("utf8"));
-    } catch {
-      // Leave it null: deriveConfirmation reports not_an_object, which surfaces
-      // as confirmation_required. The route's own parser reports the malformed
-      // body if the caller retries with a valid confirmation.
-      parsedBody = null;
-    }
-  }
 
   const refusedField = findRefusedField(route, parsedBody);
   if (refusedField) {
@@ -683,7 +722,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/lnd/sync") {
     try {
-      const result = await syncLndState();
+      const result = await syncLndStateFromNow();
 
       if (!result.ok) {
         res.writeHead(503, { "Content-Type": "application/json" });
@@ -728,12 +767,22 @@ async function dispatchRequest(
       // it); drive-mode P3 adds the inactive channels' balance beside it.
       const { lightning_sats, lightning_inactive_sats } = nodeLightningBalances();
       const onchain_sats = chain_balance ?? 0;
+      // A member's own total, with what is on its way (api/onTheWay.ts). The
+      // treasury's figures stay as they are. Unreadable: null, never a smaller number.
+      // Not "is a member": with its only connection opening or closing, a node is "external".
+      const own = getNodeInfo()?.node_role !== "treasury"
+        ? await memberTotal().catch((err) => {
+            console.warn("[node/balances] what is on its way could not be read:", lndFaultDetail(err));
+            return { member_total_sats: null, on_the_way_sats: null, on_the_way: null };
+          })
+        : {};
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         onchain_sats,
         lightning_sats,
         lightning_inactive_sats,
         total_sats: onchain_sats + lightning_sats,
+        ...own,
       }));
     } catch (err) {
       // Was a bare `catch {`: the 500 went out and NOTHING was logged, so
@@ -747,8 +796,10 @@ async function dispatchRequest(
     return;
   }
 
-  // Public — generates a fresh on-chain address for receiving bitcoin deposits.
-  if (req.method === "GET" && req.url === "/api/node/address") {
+  // Generates a fresh on-chain address for receiving bitcoin deposits. Every call
+  // makes one, so it is a POST and gets the check every change gets
+  // (refuseCrossSiteMutation).
+  if (req.method === "POST" && req.url === "/api/node/address") {
     try {
       const { address } = await createLndChainAddress();
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -863,21 +914,30 @@ async function dispatchRequest(
           }
           throw err;
         }
+        // First the token: a newcomer refused by the sign-up limit leaves nothing
+        // behind, no name either.
+        const cfIp = req.headers["cf-connecting-ip"];
+        const result = await issueTokenForPubkey(verified.verified_pubkey, typeof cfIp === "string" ? cfIp : null);
         // The member's Bitcorn-level name, under its own signature (D8; spec
         // 2026-09-25-member-name-signed-transport §5). Never throws, and the
-        // mint below reads only the verified pubkey — so a bad, blocked or
+        // mint above read only the verified pubkey — so a bad, blocked or
         // rejected name can never cost the member their token. `undefined`
         // (an internal error) omits name_status from the 200.
         const nameStatus = await processMemberName(
           { challenge: parsed.challenge, name: parsed.name, name_signature: parsed.name_signature },
           verified,
         );
-        const result = await issueTokenForPubkey(verified.verified_pubkey);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(
           nameStatus === undefined ? result.token : { ...result.token, name_status: nameStatus },
         ));
       } catch (err: any) {
+        if (err instanceof SignUpsFullError) {
+          console.warn("[subscription] a new node was told to wait: this hour's sign-ups are used up");
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: SIGN_UPS_FULL, detail: err.message }));
+          return;
+        }
         console.error("[subscription] /token failed:", err);
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "token_issuance_failed" }));
@@ -1022,6 +1082,7 @@ async function dispatchRequest(
       const ownPubkey = await ownNodePubkey();
       let expectedMember: string | null = ownPubkey;
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           expectedMember = (await verifyEntitlementToken(bearer)).sub.toLowerCase();
@@ -1034,13 +1095,23 @@ async function dispatchRequest(
           }
           throw err;
         }
+      } else if (arrivedByPublicName(req)) {
+        // The node's own token is for its own page, which is never served by a public name.
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "missing", detail: "missing Bearer JWT" }));
+        return;
       } else {
         const cached = getCachedToken();
         if (!cached || !cached.jwt) {
+          if (isWaitingForAPlace()) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: SIGN_UPS_FULL, detail: "BitCorn has let in as many new members as it does in an hour" }));
+            return;
+          }
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "no_local_token",
-            detail: "no Authorization header and no cached subscription token; tokenRefresh has not yet completed a successful tick",
+            detail: "no Authorization header and no cached membership token; tokenRefresh has not yet completed a successful tick",
           }));
           return;
         }
@@ -1074,14 +1145,26 @@ async function dispatchRequest(
         pinFor: isOwn ? ownPubkey : null,
       });
       if (!fetched.ok && fetched.code !== "status_unverified") {
-        if (fetched.httpStatus != null && fetched.httpStatus !== 200 && fetched.bytes) {
-          // A treasury non-2xx: its status and body, forwarded as before.
+        if (!fetched.no_answer && fetched.httpStatus != null && fetched.httpStatus !== 200 && fetched.bytes) {
+          // A treasury non-2xx: its status and body, forwarded as before. The one
+          // code this proxy uses too is marked as the treasury's own.
+          const body = parseStatusBytes(fetched.bytes) ?? {};
+          if (usesOwnToken && saysTokenRanOut(fetched.httpStatus, body)) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(OWN_TOKEN_RAN_OUT_BODY));
+            return;
+          }
           res.writeHead(fetched.httpStatus, { "Content-Type": "application/json" });
-          res.end(JSON.stringify(parseStatusBytes(fetched.bytes) ?? {}));
+          res.end(JSON.stringify(body.error === "treasury_unreachable" ? { ...body, answered: true } : body));
           return;
         }
+        // No answer at all: what this node knows itself, for its own membership only.
+        const offline =
+          fetched.no_answer && isOwn && ownPubkey
+            ? await offlineMembership(db, ownPubkey, Date.now(), getLndChainTransactions)
+            : null;
         res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "treasury_unreachable", detail: fetched.detail }));
+        res.end(JSON.stringify({ error: "treasury_unreachable", detail: fetched.detail, offline }));
         return;
       }
       // For display only. An unverified body is parsed here and nowhere else,
@@ -1196,6 +1279,7 @@ async function dispatchRequest(
         return;
       }
       let bearer = extractBearerToken(req.headers["authorization"] ?? null);
+      const usesOwnToken = !bearer;
       if (bearer) {
         try {
           await verifyEntitlementToken(bearer);
@@ -1208,13 +1292,18 @@ async function dispatchRequest(
           }
           throw err;
         }
+      } else if (arrivedByPublicName(req)) {
+        // The node's own token is for its own page, which is never served by a public name.
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "missing", detail: "missing Bearer JWT" }));
+        return;
       } else {
         const cached = getCachedToken();
         if (!cached || !cached.jwt) {
           res.writeHead(503, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
             error: "no_local_token",
-            detail: "no Authorization header and no cached subscription token; tokenRefresh has not yet completed a successful tick",
+            detail: "no Authorization header and no cached membership token; tokenRefresh has not yet completed a successful tick",
           }));
           return;
         }
@@ -1248,8 +1337,9 @@ async function dispatchRequest(
         return;
       }
       const treasuryBody = await treasuryRes.json().catch(() => ({}));
-      res.writeHead(treasuryRes.status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(treasuryBody));
+      const ranOut = usesOwnToken && saysTokenRanOut(treasuryRes.status, treasuryBody);
+      res.writeHead(ranOut ? 503 : treasuryRes.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(ranOut ? OWN_TOKEN_RAN_OUT_BODY : treasuryBody));
     } catch (err: any) {
       console.error("[subscription] payments read failed:", err);
       res.writeHead(500, { "Content-Type": "application/json" });
@@ -1291,20 +1381,17 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: code, ...rest }));
         return;
       }
-      let rate: { tokens_per_vbyte: number };
-      try {
-        rate = await getLndChainFeeRate(6);
-      } catch (err: any) {
-        const detail = err?.message ?? String(err);
+      const wallet = await readWalletForPayment();
+      if (!wallet.ok) {
         res.writeHead(errorHttpStatus("fee_estimate_failed"), { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "fee_estimate_failed", detail }));
+        res.end(JSON.stringify({ error: "fee_estimate_failed", detail: wallet.detail }));
         return;
       }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         amount_sats: status.target.price_sats,
         deposit_address: status.target.deposit_address,
-        estimated_fee_sats: estimateFeeSats(rate.tokens_per_vbyte),
+        estimated_fee_sats: checkWallet(wallet, status.target.price_sats).fee_sats,
       }));
     } catch (err: any) {
       console.error("[subscription] pay-from-node quote failed:", err);
@@ -1400,6 +1487,11 @@ async function dispatchRequest(
             : {}),
           ...(result.code === "deposit_address_changed"
             ? { pinned_address: result.pinned_address ?? null, stated_address: result.stated_address }
+            : {}),
+          // Whether the payment may be out, and what the wallet is short of.
+          ...(result.may_have_been_sent ? { may_have_been_sent: true } : {}),
+          ...(result.code === "insufficient_funds"
+            ? { shortfall_sats: result.shortfall_sats ?? null, reserve_sats: result.reserve_sats ?? null }
             : {}),
         }));
       }
@@ -1589,11 +1681,9 @@ async function dispatchRequest(
           return;
         }
         const normalized = normalizeAlias(parsed.alias);
-        // Generic rejection for ALL set-path failures (format + blocklist) so
-        // the blocklist is never explained (Gate-1 decision 3).
-        const fmt = validateAliasFormat(normalized);
-        const blocked = fmt.valid && isAliasBlocked(normalized, getBlockedAliasList());
-        if (!fmt.valid || blocked) {
+        // No blocked names here: that list is the treasury's, checked where members
+        // send it their names (subscription/memberName.ts).
+        if (!validateAliasFormat(normalized).valid) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "alias_not_available", detail: "This alias is not available, please choose another" }));
           return;
@@ -2307,11 +2397,11 @@ async function dispatchRequest(
           }
 
           setTreasuryFeePolicy(base_fee_msat, fee_rate_ppm);
-          await applyTreasuryFeePolicy(base_fee_msat, fee_rate_ppm);
+          const not_applied = await applyTreasuryFeePolicy(base_fee_msat, fee_rate_ppm);
           const applied = markTreasuryFeePolicyApplied();
 
           res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, policy: applied }));
+          res.end(JSON.stringify({ ok: true, policy: applied, not_applied }));
         } catch (err: any) {
           res.writeHead(500, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: String(err?.message ?? err) }));
@@ -2348,27 +2438,6 @@ async function dispatchRequest(
       const adjustments = computeDynamicFeeAdjustments();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(adjustments));
-    } catch (err: any) {
-      const msg = String(err?.message ?? err);
-      const code = msg.includes("Treasury privileges required") ? 403 : 400;
-      res.writeHead(code, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: msg }));
-    }
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/treasury/fees/apply-dynamic") {
-    try {
-      const node = getNodeInfo();
-      assertTreasury(node?.node_role);
-      const adjustments = computeDynamicFeeAdjustments();
-      const results = await applyDynamicFees(adjustments);
-      logChannelFeeAdjustments(adjustments.filter(adj =>
-        results.find(r => r.channel_id === adj.channel_id && r.applied)
-      ));
-      const applied = results.filter(r => r.applied).length;
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, applied, total: adjustments.length, results }));
     } catch (err: any) {
       const msg = String(err?.message ?? err);
       const code = msg.includes("Treasury privileges required") ? 403 : 400;
@@ -2538,8 +2607,9 @@ async function dispatchRequest(
           }
 
           // Capital guardrails (policy limits) — enforce before any LND call
+          let openFeeSats: number | null;
           try {
-            await assertCanExpand(peerPubkey, capacitySats);
+            openFeeSats = await assertCanExpand(peerPubkey, capacitySats, feeRate ?? null);
           } catch (err: any) {
             const isGuardrail = err instanceof CapitalGuardrailError;
             const statusCode = isGuardrail ? 429 : 500;
@@ -2574,8 +2644,19 @@ async function dispatchRequest(
             return;
           }
 
+          // The network fee counts toward the daily loss cap; settleChannelFees
+          // puts the real one in place of this estimate.
+          let costId: number;
+          try {
+            costId = chargeDailyLoss("channel_open", capacitySats, openFeeSats ?? 0, null);
+          } catch (err: any) {
+            res.writeHead(err instanceof DailyLossCapError ? 429 : 500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: String(err?.message ?? err) }));
+            return;
+          }
+
           // Create execution record
-          const execId = createExpansionExecution(peerPubkey, capacitySats);
+          const execId = createExpansionExecution(peerPubkey, capacitySats, costId);
 
           try {
             // Open channel
@@ -2592,6 +2673,7 @@ async function dispatchRequest(
               result.transaction_id,
               null
             );
+            linkCostToTransaction(costId, result.transaction_id);
 
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
@@ -2603,8 +2685,17 @@ async function dispatchRequest(
               })
             );
           } catch (openErr: any) {
-            // Update execution as failed
-            updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
+            // Failed only when it's known: when the line to LND broke, or LND doesn't answer
+            // now, it may still be opening. The record then stays open, with its charge, and
+            // after an hour LND is asked about both (settleStaleExpansions).
+            const known = !openingCutOff(openErr) && await refundChannelFeeIfNotStarted(costId, (pending) => {
+              const started = pending.find((c) =>
+                c.is_opening && !c.is_partner_initiated && c.partner_public_key === peerPubkey &&
+                c.capacity === capacitySats && !isRecordedFunding(c.transaction_id));
+              return started ? { txid: started.transaction_id } : null;
+            });
+            if (known) updateExpansionExecution(execId, "failed", null, String(openErr?.message ?? openErr));
+            else console.warn(`[expansion] opening ${execId} ended without LND's word; asked again in an hour:`, openErr);
             // LND refused the rate as below this node's relay floor (D6 ruling).
             if (isFeeRateTooLowRefusal(openErr)) {
               res.writeHead(400, { "Content-Type": "application/json" });
@@ -2624,6 +2715,22 @@ async function dispatchRequest(
       const code = msg.includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(code, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: msg }));
+    }
+    return;
+  }
+
+  // What each close cost (api/closedChannels.ts). Only the treasury's page shows it.
+  if (req.method === "GET" && req.url === "/api/treasury/closed-channels") {
+    try {
+      assertTreasury(getNodeInfo()?.node_role);
+      const closed = await getClosedChannels();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(closed));
+    } catch (err: any) {
+      const forbidden = String(err?.message).includes("Treasury privileges required");
+      if (!forbidden) console.warn("[closed-channels] failed:", lndFaultDetail(err));
+      res.writeHead(forbidden ? 403 : 500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: forbidden ? err.message : "failed_to_fetch_closed_channels" }));
     }
     return;
   }
@@ -2733,16 +2840,43 @@ async function dispatchRequest(
             return;
           }
 
+          // Whoever opened a channel pays its closing fee (LND's CoopCloseBalance;
+          // on a force close, the commitment's fee). LND's own word, read now. When
+          // the other side did, the operator must have said that they agreed.
+          const otherSidePays = lndChannel.is_partner_initiated !== false;
+          if (otherSidePays && !isDryRun && parsed.member_agreed !== true) {
+            res.writeHead(409, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              error: "member_agreement_required",
+              detail: "Not closed. The other side pays this fee, and you haven't confirmed that they agreed.",
+            }));
+            return;
+          }
+
           // Get rotation candidate info for the audit record
           const candidates = getRotationCandidates();
           const candidate = candidates.find(c => c.channel_id === channelId);
-          const roiPpm = candidate?.roi_ppm ?? 0;
-          const reason = candidate?.reason ?? "manual rotation";
+          const roiPpm = getChannelMetrics().find(c => c.channel_id === channelId)?.roi_ppm ?? 0;
+          // The channel list says so in the body; for the record only, so it is
+          // not part of the confirmation and changes nothing about the close.
+          const why = parsed.started_from !== "channel_list" ? candidate?.reason ?? "manual rotation"
+            : "started from the channel list" + (candidate ? `; also a rotation candidate: ${candidate.reason}` : "");
+          const reason =
+            why +
+            (otherSidePays && !isDryRun ? "; operator confirmed the member agreed to the closing fee" : "");
 
-          // Daily loss cap check (skip for dry runs)
+          // Daily loss cap check (skip for dry runs). A close the treasury pays for
+          // charges its network fee: a force close pays the fee already in the
+          // commitment transaction; for a cooperative one this is an estimate,
+          // which settleChannelFees replaces with the real fee.
+          let costId: number | null = null;
           if (!isDryRun) {
             try {
-              assertDailyLossCapNotExceeded(0);
+              if (otherSidePays) assertDailyLossCapNotExceeded(0);
+              else {
+                const closeFeeSats = isForceClose ? lndChannel.commit_transaction_fee : SIZE_VB.close * feeRate!;
+                costId = chargeDailyLoss("channel_close", channel.capacity_sat, closeFeeSats ?? 0, channelId);
+              }
             } catch (err: any) {
               const isCapError = err instanceof DailyLossCapError;
               res.writeHead(isCapError ? 429 : 500, { "Content-Type": "application/json" });
@@ -2775,7 +2909,8 @@ async function dispatchRequest(
             channel.local_balance_sat,
             roiPpm,
             reason,
-            isForceClose
+            isForceClose,
+            costId
           );
 
           try {
@@ -2786,6 +2921,7 @@ async function dispatchRequest(
             );
 
             updateRotationExecution(execId, "submitted", result.transaction_id ?? null, null);
+            if (costId !== null && !isForceClose && result.transaction_id) linkCostToTransaction(costId, result.transaction_id);
 
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({
@@ -2796,6 +2932,13 @@ async function dispatchRequest(
             }));
           } catch (closeErr: any) {
             updateRotationExecution(execId, "failed", null, String(closeErr?.message ?? closeErr));
+            if (costId !== null) {
+              await refundChannelFeeIfNotStarted(costId, (pending) => {
+                const started = pending.find((c) =>
+                  c.is_closing && c.transaction_id === lndChannel.transaction_id && c.transaction_vout === lndChannel.transaction_vout);
+                return started ? { txid: isForceClose ? undefined : started.close_transaction_id } : null;
+              });
+            }
             // LND refused the proposed rate as below this node's relay floor,
             // before anything reached the peer (D6 ruling, extended to the close).
             // A force close sends no rate, so it cannot get this refusal.
@@ -2922,32 +3065,6 @@ async function dispatchRequest(
       const code = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
       res.writeHead(code, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: err?.message ?? "failed_to_get_loop_status" }));
-    }
-    return;
-  }
-
-  if (req.method === "POST" && req.url === "/api/treasury/rebalance/loop-out/auto") {
-    try {
-      const node = getNodeInfo();
-      assertTreasury(node?.node_role);
-      const loop = await isLoopAvailable();
-      if (!loop.available) {
-        res.writeHead(503, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Loop not available", details: loop.error }));
-        return;
-      }
-      const result = await autoLoopOutRebalance();
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(result));
-    } catch (err: any) {
-      if (err instanceof DailyLossCapError) {
-        res.writeHead(429, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: err.message }));
-        return;
-      }
-      const code = String(err?.message).includes("Treasury privileges required") ? 403 : 500;
-      res.writeHead(code, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: err?.message ?? "auto_loop_out_failed" }));
     }
     return;
   }
@@ -3436,6 +3553,15 @@ async function dispatchRequest(
         // minimum, else null. From the sync loop's in-memory read, so it needs
         // no LND this request (lightning/lndVersion.ts).
         node_update_notice: nodeUpdateNoticeText(getLndVersion()),
+        // The dashboard's one line about this node: what the sync loop last read
+        // from LND, and how long ago. Null before the first read.
+        node_health: node
+          ? {
+              lnd_version: parseLndVersion(getLndVersion())?.join(".") ?? null,
+              synced_to_chain: Boolean(node.synced_to_chain),
+              read: channelDataFreshness(node.updated_at, Date.now()),
+            }
+          : null,
         // app-update-notice B2: the dashboard's "newer BitCorn Lightning" body
         // when the Worker reports a newer release than this node runs, else
         // null. In memory, read every 12 h (appRelease.ts).
@@ -3546,16 +3672,30 @@ async function dispatchRequest(
           return;
         }
 
-        // Connect to peer first if socket address provided
-        if (partnerSocket) {
-          await connectToPeer(hubPubkey, partnerSocket);
+        // One at a time: LND lists an opening only once the other side has agreed.
+        // No await between this look and the note openAndRecord writes.
+        if (openingUnfinished(hubPubkey)) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_open_unfinished" }));
+          return;
         }
 
-        const result = await openTreasuryChannel(hubPubkey, capacitySats, {
-          isPrivate: false,
-          partnerSocket,
-          chainFeeTokensPerVbyte: feeRate,
+        const result = await openAndRecord(hubPubkey, capacitySats, async () => {
+          // Connect to peer first if socket address provided
+          if (partnerSocket) {
+            await connectToPeer(hubPubkey, partnerSocket);
+          }
+          return openTreasuryChannel(hubPubkey, capacitySats, {
+            isPrivate: false,
+            partnerSocket,
+            chainFeeTokensPerVbyte: feeRate,
+          });
         });
+        if (result === STILL_OPENING) {
+          res.writeHead(504, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "hub_open_unanswered" }));
+          return;
+        }
 
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, funding_txid: result.transaction_id ?? null }));
@@ -3933,12 +4073,22 @@ async function dispatchRequest(
     }
   }
 
-  // GET /api/contacts
-  if (req.method === "GET" && req.url === "/api/contacts") {
+  // GET /api/contacts: the address book. With ?named=1, what a page shows where
+  // only one name fits (utils/peer-name.ts): each contact under that name, and a
+  // row of id 0 for a peer that has a name but no contact.
+  if (req.method === "GET" && (req.url === "/api/contacts" || req.url === "/api/contacts?named=1")) {
     try {
       const rows = db
         .prepare("SELECT * FROM contacts ORDER BY name COLLATE NOCASE ASC")
         .all() as any[];
+      if (req.url !== "/api/contacts") {
+        const names = knownPeerNames();
+        for (const row of rows) row.name = names.get(row.pubkey.toLowerCase()) ?? row.name;
+        const saved = new Set(rows.map((r) => r.pubkey.toLowerCase()));
+        for (const [pubkey, name] of names) {
+          if (!saved.has(pubkey)) rows.push({ id: 0, pubkey, name, source: "auto", created_at: 0, updated_at: 0 });
+        }
+      }
       const contacts = rows.map(contactRow);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(contacts));
@@ -3952,7 +4102,7 @@ async function dispatchRequest(
   // POST /api/contacts/sync-peers  (must be before POST /api/contacts)
   if (req.method === "POST" && req.url === "/api/contacts/sync-peers") {
     try {
-      // Collect pubkeys from both channels AND live connected peers
+      // Collect pubkeys from channels, live connected peers and paying members
       const channelPubkeys = db
         .prepare("SELECT DISTINCT peer_pubkey FROM lnd_channels")
         .all() as Array<{ peer_pubkey: string }>;
@@ -3965,9 +4115,16 @@ async function dispatchRequest(
         console.warn("[contacts] sync: live peers not read, using channels only:", lndFaultDetail(err));
       }
 
+      // On the treasury, members who have paid but have no connection. A sign-up
+      // that never paid stays out: anyone can sign up. Empty on a member's node.
+      const paidMembers = db
+        .prepare("SELECT member_pubkey FROM subscription WHERE current_tier <> 'prepay'")
+        .all() as Array<{ member_pubkey: string }>;
+
       const allPubkeys = new Set([
         ...channelPubkeys.map((r) => r.peer_pubkey),
         ...livePeerPubkeys,
+        ...paidMembers.map((r) => r.member_pubkey),
       ]);
 
       // Lowercased on both sides: a contact entered in uppercase is the same
@@ -4204,7 +4361,7 @@ async function dispatchRequest(
   // Member swap endpoints
   if (req.method === "POST" && req.url === "/api/swaps/loop-out/quote") {
     try { await handleMemberLoopOutQuote(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4212,7 +4369,7 @@ async function dispatchRequest(
 
   if (req.method === "POST" && req.url === "/api/swaps/loop-out") {
     try { await handleMemberLoopOut(req, res); } catch (e: any) {
-      res.writeHead(e.message?.includes("privileges") || e.message?.includes("authorized") ? 403 : 500, { "Content-Type": "application/json" });
+      res.writeHead(e.message?.includes("privileges") || isMembershipRefusal(e) ? 403 : 500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: e.message }));
     }
     return;
@@ -4358,9 +4515,8 @@ async function dispatchRequest(
         res.end(JSON.stringify({ error: "address_not_whitelisted" }));
         return;
       }
-      db.prepare(
-        `UPDATE autobuy_config SET enabled = 1, paused_reason = NULL, consecutive_failures = 0 WHERE id = 1`,
-      ).run();
+      caps.turnOn(db);
+      clearAlerts(db, "enabled"); // "Auto-Buy has stopped" is no longer so
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, enabled: true }));
     } catch (err: any) {
@@ -4378,8 +4534,8 @@ async function dispatchRequest(
   // row is finished by the adapter that started it. In flight = a run that is
   // buy_placed, buy_filled, awaiting_withdraw_hold, sweep_assigned,
   // withdraw_placed or buy_outcome_unknown (its order may exist on the current
-  // exchange: kraken-unknown-outcome, 2026-12-14), or a sweep that is placed or
-  // awaiting_approval (D-P4-4).
+  // exchange: kraken-unknown-outcome, 2026-12-14), or a sweep that is sending (its
+  // answer isn't written down yet), placed or awaiting_approval (D-P4-4).
   //
   // A switch PAUSES Auto-Buy and clears withdraw_address_whitelisted_at: the
   // address stays, but its approval on the old exchange says nothing about the
@@ -4415,7 +4571,7 @@ async function dispatchRequest(
           `SELECT
              (SELECT COUNT(*) FROM autobuy_runs WHERE status IN
                 ('buy_placed','buy_filled','awaiting_withdraw_hold','sweep_assigned','withdraw_placed','buy_outcome_unknown')) AS runs,
-             (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('placed','awaiting_approval')) AS sweeps`,
+             (SELECT COUNT(*) FROM autobuy_sweeps WHERE status IN ('sending','placed','awaiting_approval')) AS sweeps`,
         ).get() as { runs: number; sweeps: number };
         if (inFlight.runs > 0 || inFlight.sweeps > 0) {
           res.writeHead(409, { "Content-Type": "application/json" });
@@ -4479,21 +4635,37 @@ async function dispatchRequest(
     // buy's outcome is unknown, and in each case the cursor is left alone:
     // moving it while a buy is held keyed a new client order id, so the held
     // order was never looked up and a second was placed (G1).
-    try {
-      const refusal = prepareExecuteNow(db);
-      if (refusal) {
-        res.writeHead(409, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: refusal }));
-        return;
+    //
+    // The body says which scheduled buy the press is for: expected_next_run_at, as the
+    // page showed it (null before the first buy). Refused once that has moved, so a
+    // press repeated after a lost answer buys nothing (bug hunt 3, finding 3). It can
+    // only refuse, never choose what is bought, so the route stays unconfirmed.
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", async () => {
+      try {
+        const expected = (() => { try { return JSON.parse(body || "{}")?.expected_next_run_at; } catch { return undefined; } })();
+        if (expected !== null && !Number.isInteger(expected)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          // For a page from before the update, which shows this as it stands.
+          res.end(JSON.stringify({ error: "scheduled_buy_required", detail: "Reload this page, then press Execute Now again. Nothing was bought." }));
+          return;
+        }
+        const refusal = prepareExecuteNow(db, expected);
+        if (refusal) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: refusal }));
+          return;
+        }
+        await runTick(db);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err: any) {
+        console.error("[autobuy-execute-now]", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal_error" }));
       }
-      await runTick(db);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err: any) {
-      console.error("[autobuy-execute-now]", err);
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "internal_error" }));
-    }
+    });
     return;
   }
 
@@ -4541,7 +4713,7 @@ async function dispatchRequest(
         // misdescribe it. 503 for a dependency that is simply not answering.
         // powerlaw-dca R22: not_entitled 403, price_unavailable 503.
         const status =
-          result.code === "amount_changed" || result.code === "buy_outcome_unknown" ? 409
+          result.code === "amount_changed" || result.code === "buy_outcome_unknown" || result.code === "tick_in_flight" ? 409
           : result.code === "not_entitled" ? 403
           : result.code === "price_unavailable" || result.code === "account_check_failed" ? 503
           : result.code === "order_failed" || result.code === "order_outcome_unknown" ? 502
@@ -4606,7 +4778,15 @@ async function dispatchRequest(
           res.end(JSON.stringify({ error: "invalid_private_key_format" }));
           return;
         }
-        const verifyResult = await listAccounts({ keyName, privateKeyPem });
+        let verifyResult: Awaited<ReturnType<typeof listAccounts>>;
+        try {
+          verifyResult = await listAccounts({ keyName, privateKeyPem });
+        } catch {
+          // It throws only when the key can't sign: cut short, or not ECDSA (coinbaseClient signJwt).
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_private_key_format" }));
+          return;
+        }
         if (!verifyResult.ok) {
           console.error(
             `[autobuy-credentials-post] verification failed: coinbase HTTP ${verifyResult.status} — ${verifyResult.error}`,
@@ -4634,6 +4814,7 @@ async function dispatchRequest(
              ELSE paused_reason END
            WHERE id = 1`,
         ).run();
+        if (activeProvider(db) === "coinbase") clearAlerts(db, "api_ok"); // Coinbase has just taken this key
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, key_name: keyName, connected_at: now }));
       } catch (err: any) {
@@ -4806,6 +4987,7 @@ async function dispatchRequest(
                ELSE paused_reason END
              WHERE id = 1`,
           ).run();
+          clearAlerts(db, "api_ok"); // Kraken has just taken this key
         }
         const minimumWarning = await krakenMinimumWarning();
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -5022,6 +5204,8 @@ async function dispatchRequest(
           currency_preference: cfg.currency_preference,
           withdraw_address: cfg.withdraw_address,
           withdraw_address_whitelisted_at: cfg.withdraw_address_whitelisted_at,
+          // The exchange refused the address: nothing is withdrawn until it is confirmed again.
+          withdrawals_wait: cfg.withdrawals_wait === 1,
           sweep_day_of_week: cfg.sweep_day_of_week,
           consecutive_failures: cfg.consecutive_failures,
           // F-E: the auto-pause threshold the web names (env-driven); null
@@ -5029,6 +5213,8 @@ async function dispatchRequest(
           failure_pause_threshold: ENV.autoBuyFailurePauseThreshold,
           // F-G: a buy's outcome is unknown and is being looked up.
           buy_outcome_unknown: hasHeldBuy(db),
+          // A tick is running: after a lost answer the page waits for its end.
+          tick_in_flight: isTickInFlight(),
           paused_reason: cfg.paused_reason,
           last_run_at: cfg.last_run_at,
           next_run_at: cfg.next_run_at,
@@ -5331,19 +5517,16 @@ async function dispatchRequest(
           updates.push("sweep_day_of_week = ?");
           params.push(d);
         }
-        if (parsed.whitelist_confirmed === true) {
-          updates.push("withdraw_address_whitelisted_at = ?");
-          params.push(Math.floor(Date.now() / 1000));
-        }
+        const addressConfirmed = parsed.whitelist_confirmed === true;
 
-        if (updates.length === 0) {
+        if (updates.length === 0 && !addressConfirmed) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "no_fields_to_update" }));
           return;
         }
 
-        params.push(1);
-        db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = ?`).run(...params);
+        if (updates.length > 0) db.prepare(`UPDATE autobuy_config SET ${updates.join(", ")} WHERE id = 1`).run(...params);
+        if (addressConfirmed) caps.addressConfirmed(db);
         const cfg = db.prepare(`SELECT * FROM autobuy_config WHERE id = 1`).get() as Record<string, unknown> & {
           base_unit_usd: number; frequency: string;
         };
@@ -5411,9 +5594,6 @@ function main(): void {
     // Re-assert the member's stored alias once LND is reachable (~5s, matching
     // the member advisor's startup delay). Member-scoped inside the function.
     setTimeout(() => { void reassertMemberAlias(); }, 5000);
-    // Loop Out rebalance scheduler — requires REBALANCE_SCHEDULER_ENABLED=true
-    // and the loopd sidecar to be running (included in the Bitcorn app stack).
-    startRebalanceScheduler();
     // Member liquidity advisor — classifies treasury channel health on member nodes.
     // Runs on all nodes but only acts on non-treasury nodes.
     startMemberAdvisorScheduler();

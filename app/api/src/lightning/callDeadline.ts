@@ -35,10 +35,10 @@
 // ⚠ COMPOSITION — A PER-CALL DEADLINE IS NOT A PER-OPERATION BOUND. Applying
 // this to N sequential calls makes the operation FINITE, not bounded by one
 // deadline: it bounds each call, so the operation is bounded by N × deadline.
-// The 15s sync tick makes six guaranteed sequential calls plus one per page of
+// The 15s sync tick makes four guaranteed sequential calls plus one per page of
 // forwarding history, so at 3s each it is finite but can still exceed its own
-// 15s period. That is strictly better than today — the pile-up becomes
-// ⌈tick/15s⌉ concurrent runs instead of unbounded accumulation — but it is NOT
+// 15s period. A second tick never starts beside it (sync.ts), so a slow LND
+// makes the next one late instead of piling them up. That lateness is NOT
 // solved. A per-tick budget is deliberately deferred; lightning/syncTiming.ts
 // exists to make that budget DERIVABLE from measurement instead of argued.
 
@@ -82,6 +82,15 @@ export const LND_FAST_CALL_TIMEOUT_MS = 3_000;
  * getNode makes a second call, getWalletVersion, inside the same 10s.
  */
 export const LND_GOSSIP_CALL_TIMEOUT_MS = 10_000;
+
+/**
+ * Deadline for Auto-Buy's one read of the wallet's whole address list (checkWallet).
+ * MEASURED on the OptiPlex, 2026-12-29: 5,002 addresses took LND 3.9 s, about 0.8 ms each;
+ * 30 s is some 37,000 there, or 6,000 on a node six times slower. Read only when LND
+ * couldn't sign with the address (ownsLndChainAddress), so not on a healthy node, and a
+ * scheduler tick, one every 15 minutes, may wait that long.
+ */
+export const LND_ADDRESS_LIST_TIMEOUT_MS = 30_000;
 
 /**
  * Deadline for fetching one whole block (`getLndBlock`).

@@ -15,6 +15,7 @@ import {
   fmtMultiplier,
   inTier,
   isMembershipInactive,
+  waitsForMembership,
   largestMultiplier,
   missingKeyFor,
   pctOfFairValue,
@@ -25,7 +26,7 @@ import {
 } from "../../autoBuy/modelView";
 
 /** Ethan's ruling, capture review item 1: at or under this width, one row per tier. */
-export const NARROW_QUERY = "(max-width: 480px)";
+export const NARROW_QUERY = "(max-width: 767px)";
 
 /** Does `query` match now, following changes? False where matchMedia is absent. */
 function useMediaQuery(query: string): boolean {
@@ -110,7 +111,9 @@ export default function ValuationTab({ model, status }: Props) {
         <p data-testid="model-sentence" style={{ marginTop: 0, marginBottom: 16 }}>
           Bitcoin is at {pctOfFairValue(ratio)} of fair value.{" "}
           {isMembershipInactive(status?.entitlement)
-            ? "Auto-Buy is paused while the membership is inactive."
+            ? waitsForMembership(status?.entitlement)
+              ? "Auto-Buy waits until the membership is confirmed."
+              : "Auto-Buy is paused while the membership is inactive."
             : mult === 0
             ? "At this tier Auto-Buy buys nothing."
             : today.next_buy_usd != null && !noKeyFor

@@ -191,7 +191,8 @@ describe("DW7/DW8 — the acceptor admits paid members and peers classified exte
     seedPopulation();
     const req = fakeRequest(pubkey);
     expect(gate.handleOpenRequest(req as any)).toBe("accepted");
-    expect(req.accept).toHaveBeenCalledTimes(1);
+    // The depth travels with the answer: without it LND's own setting decides.
+    expect(req.accept.mock.calls).toEqual([[{ min_confirmations: gate.OPEN_CONFIRMATIONS }]]);
     expect(req.reject).not.toHaveBeenCalled();
   });
 
@@ -229,7 +230,7 @@ describe("R6 — a throwing predicate accepts the open and counts toward the ale
       db.exec("ALTER TABLE subscription_away RENAME TO subscription");
     }
     expect(outcome).toBe("accepted_on_error");
-    expect(req.accept).toHaveBeenCalledTimes(1);
+    expect(req.accept.mock.calls).toEqual([[{ min_confirmations: gate.OPEN_CONFIRMATIONS }]]);
     expect(req.reject).not.toHaveBeenCalled();
     const health = { ...gate.getChannelAcceptorHealth(), applicable: true, stream_open: true };
     expect(health.last_predicate_error_at).toBe(now);

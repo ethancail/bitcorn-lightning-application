@@ -6,7 +6,8 @@
 //
 //   TREASURY — processMemberName(): verify → normalize → validate → block →
 //   store, into member_private_name (058). Runs in the /token handler AFTER the
-//   challenge verified and BEFORE the mint.
+//   challenge verified and AFTER the mint, so a node the sign-up limit turns away
+//   (signUpLimit.ts) leaves no name behind.
 //
 //   MEMBER — the member_name_status store (059): what the treasury last said
 //   about the name this node sent, for Settings' generic rejected message.
@@ -14,9 +15,9 @@
 // ⚠ NOTHING HERE MAY COST THE MEMBER THEIR TOKEN (D8 call 5). processMemberName
 // never throws: every outcome is a status, and an unexpected error is logged
 // as a short code — never the name, never LND text (057's last_error
-// precedent) — and yields NO status. It returns before the mint and the
-// handler mints on the verified pubkey alone, so no outcome here can change
-// whether or which token is minted.
+// precedent) — and yields NO status. The token is minted before it runs, on the
+// verified pubkey alone, so no outcome here can change whether or which token is
+// minted.
 //
 // ⚠ ORDER (D8 call 5): the name signature is verified over the EXACT received
 // bytes FIRST; only then is the name normalized. Normalizing first and

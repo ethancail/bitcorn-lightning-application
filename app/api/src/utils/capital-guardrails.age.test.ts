@@ -31,6 +31,8 @@ const s = vi.hoisted(() => ({
   /** Rows in lnd_channels, as (capacity, peer, updated_at). */
   channels: [] as Array<{ capacity_sat: number; peer_pubkey: string; updated_at: number }>,
   chainBalance: 10_000_000,
+  /** The wallet's coins, which the opening's fee is estimated from. */
+  utxos: [] as Array<{ address: string; address_format: string; confirmation_count: number; tokens: number }>,
   policy: {
     id: 1,
     min_onchain_reserve_sats: 300_000,
@@ -76,7 +78,7 @@ vi.mock("../db", () => ({
 
 vi.mock("../lightning/lnd", () => ({
   getLndChainBalance: async () => ({ chain_balance: s.chainBalance }),
-  getLndUtxos: async () => ({ utxos: [] }),
+  getLndUtxos: async () => ({ utxos: s.utxos }),
   getLndPendingChannels: async () => ({ pending_channels: [] }),
 }));
 
@@ -85,11 +87,13 @@ import { assertCanExpand, CapitalGuardrailError } from "./capital-guardrails";
 
 const min = (n: number) => n * 60 * 1000;
 const PEER = "02aa";
+const coin = (tokens: number, confirmation_count = 6) =>
+  ({ address: "bc1qcoin", address_format: "p2wpkh", confirmation_count, tokens });
 
 /** Run assertCanExpand and reduce it to a comparable verdict. */
-async function verdict(peer: string, capacity: number) {
+async function verdict(peer: string, capacity: number, feeRate = 1) {
   try {
-    await assertCanExpand(peer, capacity);
+    await assertCanExpand(peer, capacity, feeRate);
     return { permitted: true, message: "" };
   } catch (e: any) {
     return {
@@ -104,6 +108,7 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
   s.channels = [];
   s.chainBalance = 10_000_000;
+  s.utxos = [coin(10_000_000)];
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -166,7 +171,7 @@ describe("data age never changes the verdict", () => {
 describe("the deploy-ratio and reserve guardrails refuse", () => {
   it("refuses a deploy-ratio breach", async () => {
     // Squeeze the ratio: tiny chain balance against a large deployed position.
-    s.chainBalance = 400_000;
+    s.chainBalance = 500_000;
     s.channels = [{ capacity_sat: 5_000_000, peer_pubkey: "02bb", updated_at: NOW - min(7) }];
     const v = await verdict(PEER, 100_000);
     expect(v.permitted).toBe(false);
@@ -179,5 +184,26 @@ describe("the deploy-ratio and reserve guardrails refuse", () => {
     const v = await verdict(PEER, 250_000);
     expect(v.permitted).toBe(false);
     expect(v.message).toContain("min on-chain reserve would be breached");
+  });
+
+  it("counts the opening's network fee, for as many coins as it has to spend", async () => {
+    // 550,000 − 250,000 leaves exactly the 300,000 floor: only a free open passes.
+    s.chainBalance = 550_000;
+    s.utxos = [coin(550_000)];
+    expect((await verdict(PEER, 250_000)).message).toContain("min on-chain reserve would be breached");
+
+    // Room for the fee of one coin at 10 sat/vB (1,650), not of six (5,050).
+    s.chainBalance = 553_000;
+    s.utxos = [coin(553_000)];
+    expect((await verdict(PEER, 250_000, 10)).permitted).toBe(true);
+    s.utxos = [...Array(11)].map(() => coin(50_000)).concat(coin(3_000));
+    expect((await verdict(PEER, 250_000, 10)).message).toContain("min on-chain reserve would be breached");
+  });
+
+  it("refuses when the fee can't be estimated: no confirmed coins to pay with", async () => {
+    s.utxos = [coin(10_000_000, 0)];
+    const v = await verdict(PEER, 250_000);
+    expect(v).toMatchObject({ permitted: false, isGuardrail: true });
+    expect(v.message).toContain("network fee can't be estimated");
   });
 });

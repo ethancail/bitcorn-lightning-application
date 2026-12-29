@@ -54,7 +54,7 @@ import { USDC_ADDRESS_BY_CHAIN } from "./stablecoin/contract";
 const LINKED = `0x${"1".repeat(40)}` as const;
 const OTHER = `0x${"2".repeat(40)}` as const;
 const RECIPIENT = `0x${"3".repeat(40)}` as const;
-const ROUTER = `0x${"4".repeat(40)}` as const;
+const ROUTER = "0xF1Bc89974f8520b7f98e7cF0C689a7077aF04c78" as const;
 const now = () => Math.floor(Date.now() / 1000);
 const word = (n: bigint) => `0x${n.toString(16).padStart(64, "0")}`;
 

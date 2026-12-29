@@ -5,6 +5,14 @@
 // draws gets one — a row that is context (the ratio chart's BTC and corn
 // prices) has no line to point at.
 
+import { format, parseISO } from "date-fns";
+
+/** A chart's day (UTC, as the prices are) in words. The newest is "Today": in a US
+ *  evening its own date is already tomorrow's. */
+export function chartDay(date: string): string {
+  return date === new Date().toISOString().slice(0, 10) ? "Today" : format(parseISO(date), "MMMM d, yyyy");
+}
+
 export type ChartTooltipRow = {
   /** Omitted for a chart's single value, e.g. the Bitcoin Price tile. */
   name?: string;

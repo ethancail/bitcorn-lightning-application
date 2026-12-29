@@ -179,7 +179,7 @@ export function trustCopy(
     case "S2_invalid":
       return split(
         "Payments are blocked.",
-        "The subscription details your node received failed a security check. Nothing has been sent. Don't pay from another wallet. Contact BitCorn.",
+        "The membership details your node received failed a security check. Nothing has been sent. Don't pay from another wallet. Contact BitCorn.",
       );
     case "S3_unverifiable":
       return s.reason === "key_unset"
@@ -194,7 +194,7 @@ export function trustCopy(
     case "S4_price_above_cap":
       return split(
         "Payments are paused.",
-        `The subscription price, ${priceText ?? "—"}, is above the limit built into this app. Nothing has been sent. Contact BitCorn.`,
+        `The membership price, ${priceText ?? "—"}, is above the limit built into this app. Nothing has been sent. Contact BitCorn.`,
       );
     case "S5_price_not_integer":
       return split(
@@ -206,7 +206,7 @@ export function trustCopy(
       // A changed address is confirmed only by the host command, with
       // Bitcorn's help (S6 design ruled (a), 2026-11-10).
       return split(
-        `Your subscription payment address has changed, from ${shortAddress(s.pinned)} to ${shortAddress(s.stated)}.`,
+        `Your membership payment address has changed, from ${shortAddress(s.pinned)} to ${shortAddress(s.stated)}.`,
         "Your node won't send to a new address until you confirm it on the node itself. Nothing has been sent. Don't pay until you've checked with BitCorn, from this node or any other wallet. Contact BitCorn and we'll help you confirm the new address.",
       );
   }

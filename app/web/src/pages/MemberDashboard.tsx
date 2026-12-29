@@ -8,7 +8,8 @@ import {
   type NodeBalances,
 } from "../api/client";
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
-import type { ExchangeRate, MemberCosts, SwapLimits } from "../api/client";
+import type { MemberCosts, SwapLimits } from "../api/client";
+import { useNodeRate } from "../components/useNodeRate";
 import BuyBitcoin from "../onramp/BuyBitcoin";
 import BitcoinPriceGraph from "../components/BitcoinPriceGraph";
 import MemberSubscriptionBanner from "../components/MemberSubscriptionBanner";
@@ -21,9 +22,11 @@ import {
 } from "../components/useSubscriptionStatus";
 import ErrorState from "../components/ErrorState";
 import ConnectToHub, { ConnectSubmitted, HUB_PUBKEY } from "../components/firstRun/ConnectToHub";
+import { SET_ROLE_PATH } from "../components/firstRun/useChannelRole";
 import StaleMarker from "../components/StaleMarker";
 import { channelStalenessNotice } from "../components/channelStaleness";
 import { capacityTone, capacityWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
+import { nodeLine } from "../components/nodeLine";
 import { certExpiryNotice } from "../components/certExpiryNotice";
 import { withdrawCtaGate } from "../components/withdrawCtaGate";
 import { memberNamePromptFor, type BitcornNameRead } from "../components/memberNamePrompt";
@@ -38,7 +41,7 @@ import {
 function statusBadge(s: string) {
   switch (s) {
     case "active_member":
-      return { text: "Active Member", cls: "badge-green" };
+      return { text: "Connected", cls: "badge-green" };
     case "treasury_channel_inactive":
       return { text: "Channel Inactive", cls: "badge-amber" };
     case "no_treasury_channel":
@@ -76,12 +79,12 @@ export default function MemberDashboard() {
   const [statsError, setStatsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [advisor, setAdvisor] = useState<MemberLiquidityStatusResponse | null>(null);
-  const [usdRate, setUsdRate] = useState<number | null>(null);
   // The effective Loop Out minimum, read from the server (drive-mode P1 item 6).
   const [swapLimits, setSwapLimits] = useState<SwapLimits | null>(null);
-  // The rate's state, for its note (drive-mode P1 item 3). undefined while it
-  // loads; null when the read failed (member-first-run-ui slice 2).
-  const [rateInfo, setRateInfo] = useState<ExchangeRate | null | undefined>(undefined);
+  // The page's one price, with its state for the note (drive-mode P1 item 3).
+  // reload is the no-price alert's "Check again".
+  const { rate: rateInfo, reload: loadRate } = useNodeRate();
+  const usdRate = rateInfo?.usd ?? null;
   // Fees paid over the last 30 days (drive-mode P2 item 14).
   const [costs, setCosts] = useState<MemberCosts | null>(null);
   // The node's pending channels: null until the first check answers. A failed
@@ -150,16 +153,11 @@ export default function MemberDashboard() {
       .catch(() => setNameRead({ state: "failed" }));
   }, []);
 
-  // Exchange rate for USD display. Also the no-price alert's "Check again".
-  const loadRate = useCallback(() => {
-    api.getExchangeRate().then((r) => { setRateInfo(r); setUsdRate(r.usd); }).catch(() => setRateInfo(null));
-  }, []);
   useEffect(() => {
-    loadRate();
     api.getSwapLimits().then(setSwapLimits).catch(() => {});
     // A failed read shows no costs panel; nothing else depends on it.
     api.getMemberCosts().then(setCosts).catch(() => {});
-  }, [loadRate]);
+  }, []);
 
   // Balance polling.
   // U24 H8: poll results feed the freshness tracker — on repeated failures
@@ -244,7 +242,12 @@ export default function MemberDashboard() {
   // Drive-mode P3: a member's Total counts the balance in inactive channels
   // too — it is still theirs. total_sats is active-only (the treasury
   // dashboard reads it), so the member page adds lightning_inactive_sats.
-  const memberTotal = balances ? balances.total_sats + (balances.lightning_inactive_sats ?? 0) : null;
+  // The node's own member_total_sats also counts what is on its way (bug hunt
+  // 1, finding 2); null there means unknown, so no smaller number is shown.
+  const memberTotal = !balances ? null
+    : balances.member_total_sats !== undefined ? balances.member_total_sats
+    : balances.total_sats + (balances.lightning_inactive_sats ?? 0);
+  const onTheWay = balances?.on_the_way_sats ? `Includes ${balances.on_the_way_sats.toLocaleString()} sats on the way` : null;
   // While the connection is down nothing can be sent, so a merchant's first
   // number is the farmer's: what is in their connection.
   const canSend = isMerchant && ch?.is_active !== false;
@@ -254,7 +257,7 @@ export default function MemberDashboard() {
   const hl2Sats = isMerchant
     ? memberTotal
     : ch ? ch.room_to_receive_sats : null;
-  const hl2Sub = isMerchant ? "Bitcoin + channel" : "Inbound on your hub channel";
+  const hl2Sub = isMerchant ? onTheWay ?? "Bitcoin + channel" : "Inbound on your hub channel";
 
   // J9 / J9a (P6-3): the subscription banner's slot. On a phone the top slot
   // stays above the headline; the info slot goes below it and the chart.
@@ -471,7 +474,7 @@ export default function MemberDashboard() {
           and before any other section (Ethan, round 1: "our customers and
           kevin want to know the price of bitcoin so I think they should be
           underneath the balance of the node"). ── */}
-      <BitcoinPriceGraph />
+      <BitcoinPriceGraph rate={rateInfo} />
 
       {/* ── ALERTS: drive-mode P2's alerts that involve no automatic transfer,
           one sentence and one action each (C6; the record :52). Directly
@@ -678,12 +681,16 @@ export default function MemberDashboard() {
                       <div className="alert-msg">
                         Set your channel role to get tailored capacity recommendations.
                       </div>
-                      <button
-                        className="btn btn-outline alert-action"
-                        onClick={() => navigate("/settings")}
-                      >
-                        Set Role in Settings →
-                      </button>
+                      {/* The menu asks for the role in Withdraw's place, so the
+                          way to the bitcoin is here. */}
+                      <div style={{ display: "flex", flexWrap: "wrap", columnGap: 8 }}>
+                        <button className="btn btn-outline alert-action" onClick={() => navigate(SET_ROLE_PATH)}>
+                          Set Role in Settings →
+                        </button>
+                        <button className="btn btn-outline alert-action" onClick={() => navigate("/cashout")}>
+                          Withdraw →
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -773,7 +780,7 @@ export default function MemberDashboard() {
           );
         })()}
 
-        {/* ── Your node: the detail behind the headline. The membership badge
+        {/* ── Your node: the detail behind the headline. The connection badge
             (it used to be its own row) sits in this tile's header. ── */}
         <div className="panel fade-in">
           <div className="panel-header">
@@ -781,7 +788,7 @@ export default function MemberDashboard() {
             {loading ? (
               <div className="loading-shimmer" style={{ height: 18, width: 100 }} />
             ) : (
-              <span className={`badge ${badge.cls}`} aria-label={`Membership status: ${badge.text}`}>{badge.text}</span>
+              <span className={`badge ${badge.cls}`} aria-label={`Connection to BitCorn: ${badge.text}`}>{badge.text}</span>
             )}
           </div>
           <div className="panel-body stack">
@@ -812,12 +819,18 @@ export default function MemberDashboard() {
               {/* The merchant's total is a headline number; nobody else's is. */}
               {!isMerchant && (
                 <div className="kv">
-                  <span className="kv-label">Total</span>
+                  <div>
+                    <div className="kv-label">Total</div>
+                    {onTheWay && <div className="kv-meta">{onTheWay}</div>}
+                  </div>
                   <NodeFigure sats={memberTotal} usd={toUsd} />
                 </div>
               )}
             </div>
             <BuyBitcoin buttonClassName="btn btn-primary btn-block" label="Fund Node →" />
+            {nodeLine(stats?.node_health, Date.now()) && (
+              <div className="kv-meta">{nodeLine(stats?.node_health, Date.now())}</div>
+            )}
           </div>
         </div>
 

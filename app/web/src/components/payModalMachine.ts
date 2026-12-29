@@ -52,7 +52,7 @@ export type PayModalState = (
   | { step: "confirm"; detailsChanged?: boolean }
   | { step: "sending" }
   | { step: "success"; txid: string }
-  | { step: "error"; message: string; code?: string }
+  | { step: "error"; message: string; code?: string; detail?: string }
   | { step: "bip21" }
   | { step: "repeat_ack"; marker: PayModalMarker }
   | { step: "price_ack"; previousPrice: number | null; newPrice: number }
@@ -62,7 +62,7 @@ export type PayModalEvent =
   | { t: "choose"; path: "this-node" | "elsewhere" }
   | { t: "confirm" }
   | { t: "success"; txid: string }
-  | { t: "error"; message: string; code?: string }
+  | { t: "error"; message: string; code?: string; detail?: string }
   | { t: "refused_repeat"; marker: PayModalMarker }
   | { t: "refused_price"; previousPrice: number | null; newPrice: number }
   | { t: "target_changed" }
@@ -106,7 +106,7 @@ export function reducePayModal(
 
     case "error":
       if (state.step !== "sending") return state;
-      return carry({ step: "error", message: event.message, code: event.code }, acks);
+      return carry({ step: "error", message: event.message, code: event.code, ...(event.detail ? { detail: event.detail } : {}) }, acks);
 
     case "refused_repeat":
       if (state.step !== "sending") return state;

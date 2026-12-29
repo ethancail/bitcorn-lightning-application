@@ -1,9 +1,8 @@
-// guards: protocol
+// guards: protocol, consent-text
 // POST /api/network/pay's status for its deliberate refusals, which answered
 // 500 like a fault: a send the hub channel cannot carry (lightning-tx low
 // gates, 2a) is 422, and a node that is not an active member is 403 (the
-// route's own mapping matched words nothing throws). Words unchanged; a real
-// fault stays 500.
+// route's own mapping matched words nothing throws). A real fault stays 500.
 //
 // Harness: capacity.sites.test.ts's — real migrations on a temp-dir DB; only
 // the LND boundary is stubbed. Driven through handleRequest, confirmation
@@ -79,13 +78,15 @@ beforeEach(() => {
 
 const sha = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
 
-function pay(bolt11: string): Promise<{ status: number; body: any }> {
+const pay = (bolt11: string) => send("/api/network/pay", { payment_request: bolt11 });
+
+function send(url: string, body: Record<string, unknown>): Promise<{ status: number; body: any }> {
   const req = new PassThrough() as unknown as http.IncomingMessage;
   (req as any).method = "POST";
-  (req as any).url = "/api/network/pay";
+  (req as any).url = url;
   (req as any).headers = {
     "content-type": "application/json",
-    [CONFIRMATION_HEADER]: sha(`payment_request=${bolt11}`),
+    [CONFIRMATION_HEADER]: sha(Object.entries(body).map(([k, v]) => `${k}=${v}`).join("&")),
   };
   (req as any).socket = { remoteAddress: "127.0.0.1" };
   return new Promise((resolve) => {
@@ -102,7 +103,7 @@ function pay(bolt11: string): Promise<{ status: number; body: any }> {
       },
     } as unknown as http.ServerResponse;
     void handleRequest(req, res);
-    setImmediate(() => (req as unknown as PassThrough).end(JSON.stringify({ payment_request: bolt11 })));
+    setImmediate(() => (req as unknown as PassThrough).end(JSON.stringify(body)));
   });
 }
 
@@ -121,13 +122,28 @@ describe("POST /api/network/pay — over the hub's room is 422, a non-member 403
     expect(db.prepare("SELECT COUNT(*) AS n FROM network_payments").get()).toEqual({ n: 0 });
   });
 
-  it("refuses with 403: a node without an active hub channel, its words unchanged", async () => {
-    ln.membership = "treasury_channel_inactive";
+  // Catches: a member told that they aren't one because LND was stopping or starting; and a payment let through then.
+  it.each([
+    ["treasury_channel_inactive", /isn't connected to BitCorn right now/],
+    ["no_treasury_channel", /isn't connected to BitCorn right now/],
+    ["unsynced", /still catching up/],
+  ])("refuses with 403, and says nothing about who is a member: %s", async (membership, words) => {
+    ln.membership = membership;
     ln.decode = async () => ({ id: "aa".repeat(32), destination: OTHER, tokens: 1_000, mtokens: "1000000", description: "t" });
     const r = await pay("lnbcrt1member");
     expect(r.status).toBe(403);
-    expect(r.body).toEqual({ error: "Node is not authorized to participate in BitCorn network" });
+    expect(r.body.error).toMatch(words);
+    expect(r.body.error).toMatch(/^Nothing was sent/);
     expect(ln.payViaPaymentRequest).not.toHaveBeenCalled();
+  });
+
+  it("the withdrawal routes answer it 403 too, not as a fault", async () => {
+    ln.membership = "treasury_channel_inactive";
+    for (const url of ["/api/swaps/loop-out/quote", "/api/swaps/loop-in/quote"]) {
+      const r = await send(url, { amount_sat: 250_000 });
+      expect(r.status, url).toBe(403);
+      expect(r.body.error).toMatch(/^Nothing was sent/);
+    }
   });
 
   it("keeps 500: the node failing to read the invoice is a fault, not a refusal", async () => {

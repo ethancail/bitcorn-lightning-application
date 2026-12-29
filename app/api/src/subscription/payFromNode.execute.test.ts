@@ -13,6 +13,7 @@ import os from "os";
 import path from "path";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LndFilesMissingError } from "../lightning/lndPaths";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-pfn-exec-"));
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -23,11 +24,42 @@ const h = vi.hoisted(() => ({
   status: null as unknown,
   statusOk: true,
   balance: 1_000_000,
+  unconfirmed: 0,
+  reserve: 0,
   feeThrows: null as unknown,
   balanceThrows: null as unknown,
   sendThrows: null as unknown,
+  rate: 2,
+  /** The wallet's coins; null: one p2wpkh coin of `balance`, one unconfirmed of `unconfirmed`. */
+  coins: null as Coin[] | null,
   nextTxid: 1,
 }));
+type Coin = { tokens: number; confirmation_count: number; address_format: string };
+const coin = (tokens: number, address_format = "p2wpkh", confirmation_count = 1): Coin =>
+  ({ tokens, address_format, confirmation_count });
+const coins = (): Coin[] =>
+  h.coins ?? [coin(h.balance), ...(h.unconfirmed ? [coin(h.unconfirmed, "p2wpkh", 0)] : [])];
+const sum = (cs: Coin[]) => cs.reduce((n, c) => n + c.tokens, 0);
+
+/** LND's own choice of coins and its two refusals, sized as btcwallet does
+ *  (txsizes.EstimateVirtualSize: p2wpkh payment, p2tr change). */
+function askLnd(tokens: number): void {
+  const picked: Coin[] = [];
+  const left = coins().filter((c) => c.confirmation_count > 0).sort((a, b) => b.tokens - a.tokens);
+  let fee = 0;
+  while (picked.length === 0 || sum(picked) < tokens + fee) {
+    const next = left.shift();
+    if (!next) throw [503, "InsufficientBalanceToSendToChainAddress"];
+    picked.push(next);
+    const witness = 3 + picked.reduce((n, c) => n + (c.address_format === "p2tr" ? 67 : 109), 0);
+    fee = h.rate * (8 + 2 + 41 * picked.length + 31 + 43 + Math.floor((witness + 3) / 4));
+  }
+  if (sum(coins()) - tokens - fee < h.reserve) throw [500, "UnexpectedSendCoinsError", { err: { code: 2, details: RESERVE } }];
+}
+// LND's whole text (lnwallet ErrReservedValueInvalidated), as ln-service passes it on.
+const RESERVE =
+  "reserved wallet balance invalidated: transaction would leave insufficient funds for " +
+  "fee bumping anchor channel closings (see debug log for details)";
 
 vi.mock("./memberStatusClient", () => ({
   fetchLocalSubscriptionStatus: async () =>
@@ -47,14 +79,17 @@ vi.mock("./priceCap", async (importOriginal) => ({
 vi.mock("../lightning/lnd", () => ({
   getLndChainFeeRate: vi.fn(async () => {
     if (h.feeThrows) throw h.feeThrows;
-    return { tokens_per_vbyte: 2 };
+    return { tokens_per_vbyte: h.rate };
   }),
-  getLndChainBalance: vi.fn(async () => {
+  getLndWalletFunds: vi.fn(async () => {
     if (h.balanceThrows) throw h.balanceThrows;
-    return { chain_balance: h.balance };
+    const all = coins();
+    return { confirmed_sats: sum(all.filter((c) => c.confirmation_count > 0)), total_sats: sum(all), reserve_sats: h.reserve };
   }),
+  getLndUtxos: vi.fn(async () => ({ utxos: coins() })),
   sendLndToChainAddress: vi.fn(async () => {
     if (h.sendThrows) throw h.sendThrows;
+    askLnd(PRICE);
     return { id: `tx${h.nextTxid++}` };
   }),
 }));
@@ -102,9 +137,13 @@ beforeEach(() => {
   h.status = applicable();
   h.statusOk = true;
   h.balance = 1_000_000;
+  h.unconfirmed = 0;
+  h.reserve = 0;
   h.feeThrows = null;
   h.balanceThrows = null;
   h.sendThrows = null;
+  h.rate = 2;
+  h.coins = null;
   h.nextTxid = 1;
   vi.mocked(lnd.sendLndToChainAddress).mockClear();
   // Default: the member has acknowledged the current price.
@@ -324,7 +363,7 @@ describe("C9 — the hold time (ruling 2: 48 hours, an env setting)", () => {
   });
 });
 
-describe("C13 — ruling 3: what clears or keeps a marker is WHERE the error arose", () => {
+describe("C13 — a refusal before the send leaves no marker; an unclear send keeps it", () => {
   // One case per refusal, each asserting no marker directly: a marker left by
   // one refusal must not be able to show up as a different refusal later.
   it("status unavailable → no active marker", async () => {
@@ -349,16 +388,96 @@ describe("C13 — ruling 3: what clears or keeps a marker is WHERE the error aro
     expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
   });
 
-  it("an error from the send call keeps the marker active", async () => {
-    h.sendThrows = new Error("rpc error: something unexpected");
-    expect(await manual()).toMatchObject({ ok: false, code: "send_failed" });
-    expect(active()).toHaveLength(1);
+  const lndAnswer = (code: number, details: string) => [500, "UnexpectedSendCoinsError", { err: { code, details } }];
+
+  it.each([
+    ["LND has no coins to pay with", [503, "InsufficientBalanceToSendToChainAddress"], "refused_by_lnd"],
+    ["LND would go under its reserve", lndAnswer(2, RESERVE), "refused_by_lnd"],
+    ["LND's files are missing, so no call was made", new LndFilesMissingError(), "not_called"],
+  ])("proof that nothing was sent releases the marker, and auto-pay may try again: %s", async (_name, thrown, reason) => {
+    h.sendThrows = thrown;
+    const r = await auto();
+    expect(r.ok).toBe(false);
+    expect(r).not.toHaveProperty("may_have_been_sent");
+    expect(db.prepare("SELECT cleared_reason, txid FROM subscription_send_marker").all()).toEqual([
+      { cleared_reason: reason, txid: null },
+    ]);
+    h.sendThrows = null;
+    expect(await auto()).toMatchObject({ ok: true });
   });
 
-  it("ruling 4: an 'insufficient funds' from the send call keeps the marker too — never decided by error text", async () => {
-    h.sendThrows = new Error("insufficient funds available to construct transaction");
-    expect(await manual()).toMatchObject({ ok: false, code: "insufficient_funds" });
+  it.each([
+    ["LND's words without LND's answer", new Error("insufficient funds available to construct transaction")],
+    ["LND's reserve words from a lost connection", lndAnswer(14, RESERVE)],
+    ["the reserve words with more behind them", lndAnswer(2, `${RESERVE}: rpc error`)],
+    ["a broadcast that failed for want of a fee", lndAnswer(2, "insufficient fee, rejecting replacement")],
+    ["a dropped connection", lndAnswer(14, "Connection dropped")],
+    ["a connection never made, as far as we can tell", lndAnswer(14, "No connection established")],
+    ["an answer without a txid", [500, "ExpectedTransactionIdForSendCoinsTransaction"]],
+    ["an unknown error", new Error("rpc error: something unexpected")],
+  ])("anything less keeps the marker, and the next auto try sends nothing: %s", async (_name, thrown) => {
+    h.sendThrows = thrown;
+    expect(await auto()).toMatchObject({ ok: false, may_have_been_sent: true });
     expect(active()).toHaveLength(1);
+    h.sendThrows = null;
+    vi.mocked(lnd.sendLndToChainAddress).mockClear();
+    expect(await auto()).toMatchObject({ code: "settlement_pending" });
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+  });
+});
+
+describe("the wallet must cover the price, the fee and what LND keeps back", () => {
+  const FEE = 306; // 2 sat/vB × 153 vB, one p2wpkh coin
+
+  it("one sat short of all three refuses before any marker; the exact sum sends", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE + 20_000 - 1;
+    expect(await auto()).toMatchObject({ code: "insufficient_funds", reserve_sats: 20_000 });
+    expect(active()).toHaveLength(0);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    h.balance += 1;
+    expect(await auto()).toMatchObject({ ok: true });
+  });
+
+  it("unconfirmed bitcoin counts toward the reserve, as LND counts it, but can't pay", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE;
+    h.unconfirmed = 20_000;
+    expect(await auto()).toMatchObject({ ok: true });
+    db.prepare("DELETE FROM subscription_send_marker").run();
+    h.balance -= 1;
+    h.unconfirmed += 200;
+    expect(await auto()).toMatchObject({ code: "insufficient_funds", shortfall_sats: 0 });
+  });
+
+  // The gate of 2026-12-28: a member added exactly what the notice named, twice, and LND refused.
+  it.each([
+    ["one coin, 4 sat/vB", 4, [coin(52_636)]],
+    ["one coin, 25 sat/vB", 25, [coin(52_636)]],
+    ["the change of an earlier payment beside it", 25, [coin(30_000, "p2tr"), coin(22_000)]],
+    ["many small coins", 25, Array.from({ length: 9 }, () => coin(6_000))],
+  ])("adding exactly the amount named pays, whatever kind of coin arrives: %s", async (_name, rate, held) => {
+    h.reserve = 20_000;
+    h.rate = rate;
+    for (const kind of ["p2wpkh", "p2tr"]) {
+      db.prepare("DELETE FROM subscription_send_marker").run();
+      h.coins = held;
+      const r = await auto();
+      expect(r).toMatchObject({ code: "insufficient_funds" });
+      const f = r as { shortfall_sats: number; estimated_fee_sats: number };
+      expect(f.shortfall_sats).toBe(PRICE + f.estimated_fee_sats + 20_000 - sum(held));
+      h.coins = [...held, coin(f.shortfall_sats, kind)];
+      expect(await auto()).toMatchObject({ ok: true });
+    }
+  });
+
+  it("LND refuses although our check passed: an amount is still named, and it is LND's refusal", async () => {
+    h.reserve = 20_000;
+    h.balance = PRICE + FEE + 20_000;
+    h.sendThrows = [500, "UnexpectedSendCoinsError", { err: { code: 2, details: RESERVE } }];
+    const r = await auto();
+    expect(r).toMatchObject({ code: "insufficient_funds", refused_by_lnd: true });
+    expect((r as { shortfall_sats: number }).shortfall_sats).toBeGreaterThan(0);
   });
 });
 
@@ -416,20 +535,46 @@ describe("C18 — a status without a numeric paid_through is refused before any 
 });
 
 describe("clearing on credit (§6 Q1(a)) — runs before the marker check", () => {
-  it("a marker whose txid the status now shows as last_payment_txid clears, and auto-pay proceeds", async () => {
+  it("a marker whose txid the status now shows as last_payment_txid clears; auto-pay stops there, and decides afresh at its next try", async () => {
     insertMarker(60, "txpaid");
     h.status = applicable({ last_payment_txid: "txpaid" });
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
+    expect(active()).toHaveLength(0);
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
     expect(await auto()).toMatchObject({ ok: true });
   });
 
   it("a txid-less marker clears once paid_through moves past the one it recorded", async () => {
     insertMarker(60, null);
     h.status = applicable({ paid_through: 2_000_000 });
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
     expect(await auto()).toMatchObject({ ok: true });
   });
 
   it("no credit → the marker holds", async () => {
     insertMarker(60, "txpending");
     expect(await auto()).toMatchObject({ ok: false, code: "settlement_pending" });
+  });
+});
+
+describe("an automatic payment needs a status that still says it is due", () => {
+  const DAY = 86_400_000;
+
+  it.each([
+    ["paid up", { current_tier: "current", paid_through: Date.now() + 30 * DAY }],
+    ["the date has moved but the tier not yet, as in the middle of a treasury scan", { paid_through: Date.now() + 30 * DAY }],
+    ["never paid", { current_tier: "prepay" }],
+    ["no tier", { current_tier: undefined }],
+  ])("%s → nothing sent, no marker", async (_name, over) => {
+    h.status = applicable(over);
+    expect(await auto()).toMatchObject({ code: "nothing_due" });
+    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
+    expect(active()).toHaveLength(0);
+  });
+
+  it("a member paying by hand, early and on purpose, still can", async () => {
+    h.status = applicable({ current_tier: "current", paid_through: Date.now() + 5 * DAY });
+    expect(await manual()).toMatchObject({ ok: true });
+    expect(lnd.sendLndToChainAddress).toHaveBeenCalledTimes(1);
   });
 });

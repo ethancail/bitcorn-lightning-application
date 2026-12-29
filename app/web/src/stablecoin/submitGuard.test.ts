@@ -16,6 +16,7 @@
 // interaction. Verified by reading, not by test.
 
 import { describe, expect, it } from "vitest";
+import { ROUTER_ADDRESS_BY_CHAIN } from "./contract";
 import { validateSettlementSubmit, type SubmitGuardInput } from "./submitGuard";
 import type {
   SubscriptionStatus,
@@ -44,7 +45,7 @@ function status(tier: SubscriptionTier, over: Record<string, unknown> = {}): Sub
   } as SubscriptionStatus;
 }
 
-const ROUTER = ("0x" + "1".repeat(40)) as `0x${string}`;
+const ROUTER = ROUTER_ADDRESS_BY_CHAIN[8453];
 const USDC = ("0x" + "2".repeat(40)) as `0x${string}`;
 const RECIPIENT = "0x" + "3".repeat(40);
 
@@ -74,6 +75,21 @@ const GATED_TIERS: SubscriptionTier[] = [
   "routing_lapsed",
   "close_due",
 ];
+
+// The contract a member approves for their USDC. Catches a send to one that only
+// the Worker named.
+describe("validateSettlementSubmit — BitCorn's own contract", () => {
+  const OTHER = "0x" + "1".repeat(40);
+  it.each([8453, 84532])("on chain %s it sends to the release's contract only", (chainId) => {
+    expect(validateSettlementSubmit(validInput({ chainId, routerAddress: OTHER })).ok).toBe(false);
+    const ours = ROUTER_ADDRESS_BY_CHAIN[chainId].toLowerCase();
+    expect(validateSettlementSubmit(validInput({ chainId, routerAddress: ours }))).toMatchObject({ ok: true, routerAddress: ours });
+  });
+
+  it("a chain without a contract of ours is as it was", () => {
+    expect(validateSettlementSubmit(validInput({ chainId: 31337, routerAddress: OTHER })).ok).toBe(true);
+  });
+});
 
 describe("validateSettlementSubmit — the entitlement guard", () => {
   it("permits an otherwise-valid submit at tier current", () => {

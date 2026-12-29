@@ -35,15 +35,6 @@ function startTimed(start: () => void, stop?: () => void) {
 
 const SCHEDULERS: Scheduler[] = [
   {
-    env: "REBALANCE_SCHEDULER_INTERVAL_MS",
-    def: 60_000,
-    start: async () => {
-      process.env.REBALANCE_SCHEDULER_ENABLED = "true";
-      const m = await import("../lightning/rebalance-scheduler");
-      return startTimed(() => m.startRebalanceScheduler());
-    },
-  },
-  {
     env: "AUTOPAY_POLL_INTERVAL_MS",
     def: 60_000,
     start: async () => {
@@ -63,7 +54,6 @@ const SCHEDULERS: Scheduler[] = [
 
 afterEach(() => {
   for (const s of SCHEDULERS) delete process.env[s.env];
-  delete process.env.REBALANCE_SCHEDULER_ENABLED;
   vi.clearAllTimers();
   vi.useRealTimers();
   intervalSpy = null;

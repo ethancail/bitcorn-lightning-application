@@ -12,13 +12,12 @@ import { capacityOf } from "./capacity";
 import { insertOutboundPayment } from "./persist-payments";
 import { assertRateLimit } from "../utils/rate-limit";
 import { ENV } from "../config/env";
-import { findContactByPubkey } from "../utils/contact-pubkey";
+import { knownPeerName } from "../utils/peer-name";
 import { getBtcUsd } from "../price/btcUsdCache";
 
-/** Resolve a pubkey to a contact name for error messages — the same row lane classification uses. */
+/** A peer's name for error messages. */
 function resolveContact(pubkey: string): string {
-  const row = findContactByPubkey(pubkey);
-  return row?.name ?? `${pubkey.slice(0, 12)}…`;
+  return knownPeerName(pubkey) ?? `${pubkey.slice(0, 12)}…`;
 }
 
 // ─── Exchange rate ───────────────────────────────────────────────────────────
@@ -92,6 +91,18 @@ export interface DecodedInvoice {
   max_fee_sats: number | null;
 }
 
+/** Refuse a request LND would refuse as well, in words a member can act on.
+ *  BitCorn has no way to choose an amount, so a request must name one. */
+function assertPayable(decoded: { tokens: number; mtokens: string; expires_at?: string }): void {
+  const reason =
+    !decoded.tokens && !Number(decoded.mtokens)
+      ? "This payment request doesn't say how much to pay. Ask for one with an amount."
+      : decoded.expires_at && Date.parse(decoded.expires_at) <= Date.now()
+        ? "This payment request has expired. Ask for a new one."
+        : null;
+  if (reason) throw Object.assign(new Error(reason), { name: "SendRefused" });
+}
+
 export async function decodeInvoice(paymentRequest: string): Promise<DecodedInvoice> {
   const { lnd } = getLndClient();
   const decoded = await withDeadline(
@@ -99,6 +110,7 @@ export async function decodeInvoice(paymentRequest: string): Promise<DecodedInvo
     () => decodePaymentRequest({ lnd, request: paymentRequest }),
     LND_GOSSIP_CALL_TIMEOUT_MS,
   );
+  assertPayable(decoded);
   return {
     id: decoded.id,
     destination: decoded.destination,
@@ -174,6 +186,8 @@ export interface PaymentResult {
   payment_hash: string;
   amount_sats: number;
   fee_sats: number;
+  /** The exact fee, on a payment that went through (see NetworkPayment). */
+  fee_msats?: number;
   amount_usd: number | null;
   destination: string;
   memo: string | null;
@@ -222,7 +236,7 @@ export function isPaymentOutcomeUnknown(err: unknown): boolean {
 }
 
 type SendOutcome =
-  | { outcome: "succeeded"; tokens: number; fee: number }
+  | { outcome: "succeeded"; tokens: number; fee: number; feeMsats: number }
   | { outcome: "failed" }
   | { outcome: "pending"; lndUnreachable: boolean };
 
@@ -268,11 +282,12 @@ async function resolveSendOutcome(rowId: number): Promise<SendOutcome | null> {
 
   if (lndState.is_confirmed && lndState.payment) {
     const { tokens, fee } = lndState.payment;
+    const feeMsats = Number(lndState.payment.fee_mtokens);
     const settledAt = Date.parse(lndState.payment.confirmed_at) || Date.now();
     const changed = db.prepare(`
-      UPDATE network_payments SET status = 'succeeded', fee_sats = ?, settled_at = ?
+      UPDATE network_payments SET status = 'succeeded', fee_sats = ?, fee_msats = ?, settled_at = ?
       WHERE id = ? AND status = 'pending'
-    `).run(fee, settledAt, rowId).changes;
+    `).run(fee, feeMsats, settledAt, rowId).changes;
     if (changed > 0) {
       insertOutboundPayment({
         payment_hash: row.payment_hash,
@@ -283,7 +298,7 @@ async function resolveSendOutcome(rowId: number): Promise<SendOutcome | null> {
         status: "succeeded",
       });
     }
-    return { outcome: "succeeded", tokens, fee };
+    return { outcome: "succeeded", tokens, fee, feeMsats };
   }
   if (lndState.is_failed) return markFailed();
   return { outcome: "pending", lndUnreachable: false };
@@ -348,6 +363,8 @@ export async function payNetworkInvoice(
     );
   }
 
+  // After the check above, so a paid request says that it is paid.
+  assertPayable(decoded);
   assertRateLimit(tokens);
 
   // Pre-flight: check if we have enough channel capacity to send this payment.
@@ -435,13 +452,14 @@ export async function payNetworkInvoice(
 
   try {
     const result = await payInvoice(paymentRequest, decoded.mtokens);
+    const feeMsats = Number(result.fee_mtokens);
 
     // Update to succeeded
     db.prepare(`
       UPDATE network_payments
-      SET status = 'succeeded', fee_sats = ?, settled_at = ?
+      SET status = 'succeeded', fee_sats = ?, fee_msats = ?, settled_at = ?
       WHERE id = ?
-    `).run(result.fee, Date.now(), rowId);
+    `).run(result.fee, feeMsats, Date.now(), rowId);
 
     // Also record in payments_outbound for compatibility
     insertOutboundPayment({
@@ -458,6 +476,7 @@ export async function payNetworkInvoice(
       payment_hash: result.id,
       amount_sats: result.tokens,
       fee_sats: result.fee,
+      fee_msats: feeMsats,
       amount_usd: amountUsd,
       destination,
       memo: description ?? null,
@@ -475,6 +494,7 @@ export async function payNetworkInvoice(
           payment_hash: paymentHash,
           amount_sats: r.tokens,
           fee_sats: r.fee,
+          fee_msats: r.feeMsats,
           amount_usd: amountUsd,
           destination,
           memo: description ?? null,
@@ -563,7 +583,11 @@ export interface NetworkPayment {
   direction: "send" | "receive";
   status: "pending" | "succeeded" | "failed" | "expired";
   amount_sats: number;
+  /** Whole sats, rounded down; what every total adds up. */
   fee_sats: number;
+  /** The exact fee in thousandths of a sat; null on a send from before migration
+   *  111, one that didn't go through, and a receive. */
+  fee_msats: number | null;
   exchange_rate_usd: number | null;
   amount_usd: number | null;
   memo: string | null;
@@ -576,16 +600,18 @@ export interface NetworkPayment {
   fee_state: FeeState;
 }
 
-/** paid: a send that settled with a fee > 0; zero: a send that settled for no
+/** paid: a send that settled with a fee of 1 sat or more; under_one: with less
+ *  than that; zero: a send that settled for no
  *  fee; pending: a send not yet settled; failed: a send that failed or
  *  expired, which pays no fee; none: a receive, which pays none. */
-export type FeeState = "paid" | "zero" | "pending" | "failed" | "none";
+export type FeeState = "paid" | "under_one" | "zero" | "pending" | "failed" | "none";
 
-export function feeStateOf(p: { direction: string; status: string; fee_sats: number }): FeeState {
+export function feeStateOf(p: { direction: string; status: string; fee_sats: number; fee_msats: number | null }): FeeState {
   if (p.direction !== "send") return "none";
   if (p.status === "pending") return "pending";
   if (p.status === "failed" || p.status === "expired") return "failed";
-  return p.fee_sats > 0 ? "paid" : "zero";
+  if (p.fee_sats > 0) return "paid";
+  return p.fee_msats ? "under_one" : "zero";
 }
 
 export function getNetworkPayments(options?: {

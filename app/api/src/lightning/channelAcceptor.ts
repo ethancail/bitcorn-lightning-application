@@ -69,6 +69,12 @@ export function isAcceptorRefusal(err: unknown): boolean {
   return typeof lndText === "string" && lndText.includes(ACCEPTOR_REJECT_REASON);
 }
 
+/** After how many confirmations a connection opened to the treasury is usable. The
+ *  member's page names this number (web: connectToHubDescriptor.ts), so the
+ *  treasury asks for it itself: LND's own default (bitcoin.defaultchanconfs)
+ *  then doesn't decide. */
+export const OPEN_CONFIRMATIONS = 2;
+
 /** Re-subscribe this long after the stream ends or errors. */
 export const RESUBSCRIBE_DELAY_MS = 5_000;
 /** Supervisor cadence: role re-read and LND-client rebuild check. */
@@ -135,11 +141,11 @@ export function handleOpenRequest(request: OpenRequest, nowMs: number = Date.now
       `[channel-gate] predicate failed for ${request.partner_public_key}; accepting (R6):`,
       err?.message ?? err,
     );
-    request.accept();
+    request.accept({ min_confirmations: OPEN_CONFIRMATIONS });
     return "accepted_on_error";
   }
   if (allowed) {
-    request.accept();
+    request.accept({ min_confirmations: OPEN_CONFIRMATIONS });
     return "accepted";
   }
   console.log(`[channel-gate] refused an open from ${request.partner_public_key}`);
