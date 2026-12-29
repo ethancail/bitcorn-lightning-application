@@ -23,9 +23,11 @@ import {
   basescanTxUrl,
   dollars,
   dollarsExact,
+  feeInCents,
   feeInDollars,
   formatUsdcGrouped,
   groupThousands,
+  inCents,
 } from "../contract";
 import type { PendingEntry } from "../pendingStore";
 import { netUnits, viewerDetailAmounts, viewerHeadlineAmount } from "../settlementAmounts";
@@ -351,7 +353,7 @@ function PendingRow({
         <div className="s2">
           {failed
             ? "still in your wallet"
-            : !paid && feeBps !== null && (names ? `they will get ${dollars(units - feeOn(units, feeBps))}` : `they'll get ${formatUsdcGrouped(units - feeOn(units, feeBps))}`)}
+            : !paid && feeBps !== null && (names ? `they will get ${dollars(units - feeOn(units, feeBps))}` : `they'll get ${inCents(units - feeOn(units, feeBps))}`)}
         </div>
       </div>
       {open && (
@@ -411,7 +413,7 @@ function SettledRow({
         <div className="s2">
           {names
             ? sent ? `they got ${dollars(netUnits(row))}` : fee > 0n && `after a ${feeInDollars(fee)} fee`
-            : sent ? `they got ${formatUsdcGrouped(netUnits(row))}` : fee > 0n && `after a ${formatUsdcGrouped(fee)} fee`}
+            : sent ? `they got ${inCents(netUnits(row))}` : fee > 0n && `after a ${feeInCents(fee)} fee`}
         </div>
       </div>
       {open && (

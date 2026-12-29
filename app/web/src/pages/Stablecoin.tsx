@@ -48,7 +48,7 @@ import StaleBanner from "../stablecoin/components/StaleBanner";
 import WalletLines from "../stablecoin/components/WalletLines";
 import WalletHome from "../stablecoin/components/WalletHome";
 import WalletTripPanel from "../stablecoin/components/WalletTripPanel";
-import { basescanTxUrl, formatUsdcGrouped, groupThousands } from "../stablecoin/contract";
+import { basescanTxUrl, formatUsdcGrouped, groupThousands, inCents } from "../stablecoin/contract";
 import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments";
 import type { Move } from "../stablecoin/moves";
 import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
@@ -458,7 +458,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
           <span>
             {failed
               ? `The payment didn't go through. Your ${formatUsdcGrouped(payment.amountUnits)} USDC is still in your wallet.`
-              : `${formatUsdcGrouped(payment.amountUnits)} USDC is on its way. They'll receive ${formatUsdcGrouped(payment.recipientGets)} USDC.`}
+              : `${formatUsdcGrouped(payment.amountUnits)} USDC is on its way. They'll receive ${inCents(payment.recipientGets)} USDC.`}
           </span>
         </div>
         {!failed && (

@@ -95,7 +95,7 @@ import type { ScreenResponse } from "./client";
 import type { ElsewhereHold } from "./twoWallets";
 import type { Hold, TryEnd, Went } from "./unclearTries";
 import { AMOUNT_TYPED, mostTheyCanGet } from "./amountTyped";
-import { formatUsdcGrouped } from "./contract";
+import { formatUsdcGrouped, inCents } from "./contract";
 import { LIST_UNAVAILABLE, OWN_WALLET_LISTED, RECIPIENT_LISTED } from "./sanctionsCopy";
 import {
   WALLET_TIMEOUT_MS,
@@ -299,7 +299,7 @@ function fundsRefusal(usdc: bigint | null, amountUnits: bigint): Refusal | null 
   if (usdc === null || usdc >= amountUnits) return null;
   return {
     kind: "refused",
-    message: `${withFee(amountUnits)}, and you have ${formatUsdcGrouped(usdc)} USDC. Nothing was sent.`,
+    message: `${withFee(amountUnits)}, and you have ${inCents(usdc)} USDC. Nothing was sent.`,
     fix: "add_usdc",
   };
 }
@@ -312,7 +312,7 @@ function fundsRefusalWithMost(usdc: bigint | null, { amountUnits, feeBps, wallet
   return {
     ...short,
     message:
-      `${withFee(amountUnits)}, and you have ${formatUsdcGrouped(usdc)} USDC. ` +
+      `${withFee(amountUnits)}, and you have ${inCents(usdc)} USDC. ` +
       (reserve > 0n ? `${walletName} takes its own fee in USDC too, so keep ${formatUsdcGrouped(reserve)} spare for it. ` : "") +
       `Nothing was sent. ` +
       (most > 0n ? `The most ${AMOUNT_TYPED === "what_they_get" ? "they can get" : "you can send"} is ${formatUsdcGrouped(most)} USDC.` : `You need to add some first.`),
@@ -333,7 +333,7 @@ function leftTodayRefusal(left: bigint | null, amountUnits: bigint): Refusal | n
     kind: "refused",
     message:
       `${withFee(amountUnits)}. All BitCorn payments share a limit for each 24 hours, and ` +
-      `${formatUsdcGrouped(left)} USDC of it is left right now. Send less, or try again ` +
+      `${inCents(left)} USDC of it is left right now. Send less, or try again ` +
       `later. Nothing was sent.`,
     fix: "try_again",
   };

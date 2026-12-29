@@ -27,8 +27,8 @@ import type { SubscriptionStatus } from "../../api/client";
 import { hasTypo, isOwn, OWN_ADDRESS, shortAddress, TYPO, typedAddress } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
-import { formatUsdcExact, formatUsdcGrouped, withoutThousandsCommas } from "../contract";
-import { feePreviewSplit } from "../feePreview";
+import { formatUsdcExact, formatUsdcGrouped, inCents, withoutThousandsCommas } from "../contract";
+import { feePreviewSplit, shownBill } from "../feePreview";
 import { timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isRailGated } from "../railAccess";
@@ -59,7 +59,7 @@ const SAID_NO_OTHERS = "Noted. This page checks your other earlier tries before 
 
 /** The last amount, as the form asks for it (what they got, or what left), and its day once that is known. */
 const lastOf = (p: PaidPerson, timeOf: Props["timeOf"]): string =>
-  (AMOUNT_TYPED === "what_they_get" ? ` they got ${formatUsdcGrouped(p.lastGot)}` : `: ${formatUsdcGrouped(p.lastUnits)}`) + onDay(timeOf(p.lastBlock));
+  (AMOUNT_TYPED === "what_they_get" ? ` they got ${inCents(p.lastGot)}` : `: ${formatUsdcGrouped(p.lastUnits)}`) + onDay(timeOf(p.lastBlock));
 
 export interface SentPayment {
   txHash: `0x${string}`;
@@ -160,7 +160,7 @@ export default function SettlementForm({
 
   const numbers = split && feeBps !== null && (
     <PaymentNumbers
-      bill={split}
+      bill={shownBill(split, plainAmount)}
       feeBps={feeBps}
       walletFeeFrom={settle.walletAddsFee ? settle.walletName : null}
     />

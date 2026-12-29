@@ -362,7 +362,7 @@ it("they get what was typed: the total with the fee is what the page shows, what
   w.write = async (a) => (asked.push(a), HASH);
   await open();
   await type("", "25");
-  expect(figures()).toEqual(["25.07", "0.062675", "25.007325"]);
+  expect(figures()).toEqual(["25.07", "0.07", "25.00"]);
   await sendIt("Send 25.07");
   expect(asked.map((a) => [a.functionName, a.args[1]])).toEqual([["approve", 25_070_000n], ["settle", 25_070_000n]]);
   expect(getPendingEntries(ME)[0].amount_units_raw).toBe("25070000");
@@ -376,7 +376,7 @@ it("the fee changed since the node read it: nothing is asked for until the new t
   await type("", "25");
   await sendIt("Send 25.07");
   expect(asked).toEqual([]);
-  expect(figures()).toEqual(["25.13", "0.12565", "25.00435"]);
+  expect(figures()).toEqual(["25.13", "0.13", "25.00"]);
   await press("Send 25.13"); // a second tap meant for the first figures
   expect(asked).toEqual([]);
   await sendIt("Send 25.13");
