@@ -90,6 +90,13 @@ describe("classifySendError — LND send error → app error code", () => {
     expect(classifySendError(new Error("connect ECONNREFUSED 127.0.0.1:10009")).code).toBe("lnd_unavailable");
   });
 
+  it("reads LND's error code before its words", () => {
+    const lnd = (code: number, details: string) => classifySendError([500, "UnexpectedSendCoinsError", { err: { code, details } }]).code;
+    expect(lnd(14, "insufficient resources")).toBe("lnd_unavailable");
+    expect(lnd(2, "insufficient fee, rejecting replacement")).toBe("send_failed");
+    expect(lnd(2, "publish failed: peer UNAVAILABLE")).toBe("send_failed");
+  });
+
   it("falls back to send_failed for unrecognized errors, preserving detail", () => {
     const r = classifySendError([500, "SomethingWeirdHappened", { foo: 1 }]);
     expect(r.code).toBe("send_failed");

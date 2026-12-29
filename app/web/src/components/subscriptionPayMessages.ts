@@ -2,9 +2,10 @@
 //
 // Source of truth: decisions/2026-06-11-subscription-panel-action-
 // button-behaviors.md § Backend endpoint design (pay-from-node error
-// contract). No silent failures: every code maps to a clear sentence, and
-// unknown codes surface the raw `detail` rather than swallowing it. The
-// Coinbase button's errors are in onramp/onrampError.ts.
+// contract). No silent failures: every code maps to a clear sentence. The raw
+// LND/backend `detail` is never in the sentence: the pay window shows it
+// behind "Details". "Nothing was sent" stands only where the API proves it.
+// The Coinbase button's errors are in onramp/onrampError.ts.
 //
 // Codes arrive on the thrown Error's `.code` field (apiFetch sets
 // `code = err.error`); `.detail` carries the raw LND/backend detail.
@@ -13,7 +14,20 @@ import { trustCopy, trustStateOfRefusal } from "./paymentTrust";
 import { renewalAmount } from "./subscriptionBanner";
 import { fmtSats } from "../api/client";
 
-export function payErrorMessage(code?: string, detail?: string, body?: unknown): string {
+/** Is it unknown whether the payment went out? The API says so itself; and no
+ *  answer, a proxy's page or the server's own failure say nothing either way.
+ *  Every other answer of the API's is a refusal from before the send. */
+export function payMayBeOut(e: { status?: number; code?: string; body?: unknown; message?: string } | null | undefined): boolean {
+  if ((e?.body as { may_have_been_sent?: unknown } | undefined)?.may_have_been_sent === true) return true;
+  if (e?.status == null) return true;
+  return e.status >= 500 && !(e.code != null && REFUSED_WITH_5XX.has(e.code));
+}
+/** errorHttpStatus's 502 and 503 codes (api payFromNode.ts). */
+const REFUSED_WITH_5XX = new Set([
+  "status_unavailable", "status_unverified", "status_incomplete", "lnd_unavailable", "fee_estimate_failed", "send_failed",
+]);
+
+export function payErrorMessage(code?: string, _detail?: string, body?: unknown): string {
   // treasury-price-trust S1–S6 (spec §8; DRAFT copy, paymentTrust.ts). S4's
   // price is in sats here: this map has no rate.
   const trust = trustStateOfRefusal(code, body);
@@ -43,13 +57,12 @@ export function payErrorMessage(code?: string, detail?: string, body?: unknown):
         : `Nothing was sent. Your node's wallet is short by ${fmtSats(short)} for the payment and the network fee.`;
     }
     case "fee_estimate_failed":
-      return "Couldn't estimate the network fee right now. Try again in a moment.";
+      return "Nothing was sent. Your node couldn't estimate the network fee. Try again in a moment.";
     case "lnd_unavailable":
-      return "Your node's wallet is unavailable right now. Try again in a moment.";
+      return "Nothing was sent. Your node's wallet is unavailable right now. Try again in a moment.";
+    // Without may_have_been_sent this one comes from reading the wallet.
     case "send_failed":
-      return detail
-        ? `The payment couldn't be sent: ${detail}`
-        : "The payment couldn't be sent. Try again.";
+      return "Nothing was sent. Your node couldn't read its wallet. Try again in a moment.";
     case "status_unavailable":
       // Slice 5, ruling (6): "…with BitCorn", not "…with the treasury".
       return "Couldn't confirm your subscription details with BitCorn. Try again in a moment.";
@@ -66,7 +79,6 @@ export function payErrorMessage(code?: string, detail?: string, body?: unknown):
     case "pay_target_changed":
       return "The payment details changed, and the new ones couldn't be loaded. Nothing was sent. Try again in a moment.";
     default:
-      // Unknown code: surface the detail rather than swallowing it.
-      return detail ?? "Something went wrong sending the payment.";
+      return "Something went wrong sending the payment.";
   }
 }

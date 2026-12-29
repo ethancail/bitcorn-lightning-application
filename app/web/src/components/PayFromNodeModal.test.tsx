@@ -213,7 +213,8 @@ describe("R6 and R10: repeat_ack and details-changed as ruled", () => {
 });
 
 describe("R8: this modal's confirmation errors", () => {
-  const errorText = () => document.querySelector(".sub-pay-modal .sub-alert-body")?.textContent;
+  /** The sentence, without what "Details" holds. */
+  const errorText = () => document.querySelector(".sub-pay-modal .sub-alert-body")?.firstChild?.textContent;
 
   it("confirmation_required reads as this modal's sentence, with Try again", async () => {
     await mountInCard();

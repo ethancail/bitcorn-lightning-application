@@ -210,21 +210,33 @@ export function lndErrorDetail(err: unknown): string {
   }
 }
 
+/** The gRPC status LND's answer (or the connection's end) came with, from
+ *  ln-service's `[number, name, {err}]`; null when the error carries none. */
+function grpcStatus(err: unknown): number | null {
+  const code = Array.isArray(err) ? (err[2] as { err?: { code?: unknown } } | undefined)?.err?.code : null;
+  return typeof code === "number" ? code : null;
+}
+/** gRPC DEADLINE_EXCEEDED and UNAVAILABLE: LND wasn't reached. */
+const NOT_REACHED = [4, 14];
+
 /** Shared LND connection-failure signature (used by both the send-phase and
- *  fee-rate classifiers). */
+ *  fee-rate classifiers), for errors without a gRPC status. */
 const LND_UNAVAILABLE_RE =
   /LND files not available|ECONNREFUSED|ECONNRESET|ETIMEDOUT|UNAVAILABLE|FailedToConnect|No connection established|14 UNAVAILABLE|Failed to initialize LND/i;
 
 /** Pure: classify a thrown LND error from the SEND phase into the
  *  app-level error contract. Insufficient balance and connection
- *  failures are recognized specifically; anything else is the generic
- *  `send_failed` (detail preserved so the UI can surface it rather than
- *  swallow it). */
+ *  failures are recognized specifically, by LND's status code when there is
+ *  one and by the error's words only when there is none; anything else is the
+ *  generic `send_failed` (detail preserved, for the UI's "Details"). */
 export function classifySendError(err: unknown): {
   code: PayFromNodeError;
   detail: string;
 } {
   const detail = lndErrorDetail(err);
+  if (provesNothingSent(err) === "refused_by_lnd") return { code: "insufficient_funds", detail };
+  const status = grpcStatus(err);
+  if (status != null) return { code: NOT_REACHED.includes(status) ? "lnd_unavailable" : "send_failed", detail };
   if (/insufficient|not\s*enough|InsufficientFunds|InsufficientBalance/i.test(detail)) {
     return { code: "insufficient_funds", detail };
   }
@@ -244,10 +256,9 @@ export function classifyFeeRateError(err: unknown): {
   detail: string;
 } {
   const detail = lndErrorDetail(err);
-  if (LND_UNAVAILABLE_RE.test(detail)) {
-    return { code: "lnd_unavailable", detail };
-  }
-  return { code: "fee_estimate_failed", detail };
+  const status = grpcStatus(err);
+  const away = status != null ? NOT_REACHED.includes(status) : LND_UNAVAILABLE_RE.test(detail);
+  return { code: away ? "lnd_unavailable" : "fee_estimate_failed", detail };
 }
 
 // ─── Proof that a failed send sent nothing (pure) ───────────────────────────
