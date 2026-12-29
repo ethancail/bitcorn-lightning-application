@@ -196,6 +196,7 @@ describe("registration verifies against the same derivation", () => {
 
   it.each([
     ["another port on the same host", "http://192.168.1.5:5174", 400, "domain_mismatch"],
+    ["the same page over https", "https://192.168.1.5:3200", 400, "uri_mismatch"],
     ["another device's page (refused at the door)", "http://192.168.1.6:3200", 403, "cross_site_refused"],
   ])("6. registering from %s is refused, nothing bound", async (_label, otherOrigin, status, error) => {
     const { message, signature } = await issueAndSign(LAN_API_HOST, LAN_PAGE);

@@ -125,11 +125,13 @@ function getLocalMemberPubkey(): string | null {
  * nothing it could be issued would name a page a wallet will be shown.
  *
  * A present Origin has already passed refuseCrossSiteMutation (index.ts), which
- * parses it and admits only private origins, so the URL parse here cannot throw
- * and the domain is always a private-network page.
+ * parses it and admits only this node's own page, so the URL parse here cannot
+ * throw and the domain is always a private-network page.
  *
  * No EIP-4361 `scheme` field is emitted (ruled out of this slice); `uri`
- * carries the page's real scheme instead of the old hard-coded https://.
+ * carries the page's real scheme, and verifySiwe compares it. That http or https
+ * is the browser's own word for the page it shows. The node has no other: what
+ * reaches it is always plain http, whatever stands in front of the page.
  */
 function siweSite(req: IncomingMessage): { domain: string; uri: string } | null {
     const origin = req.headers.origin;
@@ -296,6 +298,7 @@ export async function handleWalletRegister(req: IncomingMessage, res: ServerResp
         message: body.message,
         signature: body.signature as Hex,
         expectedDomain: site.domain,
+        expectedUri: site.uri,
         expectedChainId: readChainId(),
         expectedMemberPubkey: member,
         expectedWalletAddress: stored.walletAddress,

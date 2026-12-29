@@ -75,7 +75,7 @@ export async function serveNodePage(walletOrigin: string, rpcUrl: string, ticket
       }
       const wallet = /0x[0-9a-fA-F]{40}/.exec(body.message)![0].toLowerCase();
       send(200, await siwe.verifySiwe({
-        message: body.message, signature: body.signature, expectedDomain: domain, expectedChainId: CHAIN_ID,
+        message: body.message, signature: body.signature, expectedDomain: domain, expectedUri: origin, expectedChainId: CHAIN_ID,
         expectedMemberPubkey: member, expectedWalletAddress: wallet, expectedNonce: nonces.get(wallet) ?? "", baseRpcUrl: rpcUrl,
       }));
     } catch (err) {
