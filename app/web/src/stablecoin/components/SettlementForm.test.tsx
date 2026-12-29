@@ -9,7 +9,8 @@
 // the member's "another payment" about one bill taken for the next one; a list
 // that was never read taken for an empty one; the fee taken out of what was typed, or another total
 // asked of the wallet than the page showed; a bill tried before the fee went on top paid again after it; and the warning about an address nobody has paid taken away by a device on the farm's
-// network, which can tell the node that a payment went, or link a wallet of its own for a moment.
+// network, which can tell the node that a payment went, or link a wallet of its own for a moment;
+// and a payment to the member's own address, taken for the one of whoever they owe.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -469,4 +470,20 @@ it("no payment of another wallet takes away the warning about a new address, whe
     expect(/Check it with them, by phone or in person/.test(page.textContent!)).toBe(true);
     if (!indexed) await leave();
   }
+});
+
+it("the member's own address is refused before anything is asked of the wallet, and while an earlier try may have gone the page doesn't say that nothing was sent", async () => {
+  w.allowance = 10n ** 12n;
+  w.write = unclear;
+  await open();
+  await send();
+  expect(asked).toHaveLength(1);
+  await press("Back to the payment");
+  await press("Change");
+  await fill("#sc-who", WALLET);
+  await press("Next");
+  expect(page.querySelector("#sc-amount")).toBeNull();
+  expect(page.textContent).toMatch(/your own address.*This try sent nothing/);
+  expect(page.textContent).not.toMatch(/Nothing was sent/);
+  expect(asked).toHaveLength(1);
 });

@@ -41,7 +41,7 @@
 import type { SubscriptionStatus } from "../api/client";
 import { isRailGated } from "./railAccess";
 import { ROUTER_ADDRESS_BY_CHAIN, parseUsdcAmount } from "./contract";
-import { hasTypo, shortAddress, TYPO, typedAddress } from "./address";
+import { hasTypo, isOwn, OWN_ADDRESS, shortAddress, TYPO, typedAddress } from "./address";
 
 /**
  * On success the guard hands back every value it validated, already narrowed.
@@ -134,7 +134,7 @@ export interface SubmitGuardInput {
  *   3. router address known (contract state cached)
  *   3a. it is BitCorn's own contract on this chain (contract.ts)
  *   4. contract not paused
- *   5. recipient parses as an address, and its capitals fit (address.ts)
+ *   5. recipient parses as an address, its capitals fit, and it isn't the linked wallet's own (address.ts)
  *   6. amount parses and is positive
  *   7. public client available
  *
@@ -204,6 +204,7 @@ export function validateSettlementSubmit(input: SubmitGuardInput): SubmitGuardRe
   }
   // Before the lowercasing below, which throws away the only sign of a wrong letter.
   if (hasTypo(recipientTrimmed)) return { ok: false, message: TYPO };
+  if (isOwn(recipientTrimmed, input.registeredWalletAddress)) return { ok: false, message: OWN_ADDRESS };
   const amountUnits = parseUsdcAmount(input.amount);
   if (amountUnits === null || amountUnits === 0n) {
     return {

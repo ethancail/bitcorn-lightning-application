@@ -24,7 +24,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
-import { hasTypo, shortAddress, TYPO, typedAddress } from "../address";
+import { hasTypo, isOwn, OWN_ADDRESS, shortAddress, TYPO, typedAddress } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
 import type { ContractStateResponse, SyncCursorResponse } from "../client";
 import { formatUsdcExact, formatUsdcGrouped, withoutThousandsCommas } from "../contract";
@@ -183,6 +183,7 @@ export default function SettlementForm({
     if (disabled || settle.waiting) return;
     if (phase === "who") {
       if (isAddressLike(recipient) && hasTypo(recipient)) setProblem(TYPO);
+      else if (isAddressLike(recipient) && isOwn(recipient, registeredWalletAddress)) setProblem(OWN_ADDRESS);
       else if (isAddressLike(recipient)) goTo("amount");
       else setProblem("That isn't a full address. It starts with 0x and has 42 characters.");
       return;
@@ -470,7 +471,7 @@ export default function SettlementForm({
               }}
             />
           </div>
-          {problem && <Problem>{problem}</Problem>}
+          {problem && <Problem>{say(problem)}</Problem>}
           {people.length > 0 && (
             <div>
               <div className="hint">Or choose someone you've paid before</div>
@@ -547,7 +548,7 @@ export default function SettlementForm({
             </div>
           </div>
           {numbers}
-          {problem && <Problem>{problem}</Problem>}
+          {problem && <Problem>{say(problem)}</Problem>}
           {!linkedConnected && link.message && <Problem>{link.message}</Problem>}
           {!isConnected ? (
             <>
