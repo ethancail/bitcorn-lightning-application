@@ -138,7 +138,7 @@ export default function WalletLines({
                     <a className="txt" href={bitcorn.url} target="_blank" rel="noopener noreferrer">{new URL(bitcorn.url).host}&nbsp;↗</a>
                   </p>
                   <p>Another BitCorn wallet of yours? Copy this wallet's address below, then open that same page. If it shows this wallet, tap “Open another wallet” there. Then move the money to the address you copied.</p>
-                  <p>This page never needs your 12 words. If you ever have to type them, open {new URL(bitcorn.url).host} yourself first, not through this page. There you can also check that the words on your paper are right.</p>
+                  <p>If your wallet has 12 words, this page never needs them. If you ever have to type them, open {new URL(bitcorn.url).host} yourself first, not through this page. There you can also check that the words on your paper are right.</p>
                   {names && <SavedNames names={names} />}
                 </>
               )}
