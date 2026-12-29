@@ -1,6 +1,7 @@
-// guards: trust
+// guards: trust, logic
+// catches: a wallet just linked called unreadable, because this computer's clock and the node's differ
 import { describe, expect, it } from "vitest";
-import { hasRegisteredWallet } from "./walletStatusView";
+import { hasRegisteredWallet, isAwaitingFirstSync } from "./walletStatusView";
 import type { WalletStatusResponse } from "./client";
 
 // hasRegisteredWallet decides the FIRST thing a member sees on the rail: whether
@@ -10,6 +11,7 @@ import type { WalletStatusResponse } from "./client";
 const status = (over: Partial<WalletStatusResponse> = {}): WalletStatusResponse => ({
     wallet_address: "0x4842925CF6B6671e8e1A25892bdeA0807b4814fD",
     registered_at: 1_700_000_000_000,
+    registered_seconds_ago: 3_600,
     is_active: true,
     ...over,
 });
@@ -22,7 +24,7 @@ describe("hasRegisteredWallet", () => {
     it("is false for the unregistered response the API actually sends", () => {
         // Not a hypothetical shape: handleWalletStatus returns exactly this when
         // listActiveBaseWallets() finds no active row for the member.
-        expect(hasRegisteredWallet({ wallet_address: null, registered_at: null, is_active: false }))
+        expect(hasRegisteredWallet({ wallet_address: null, registered_at: null, registered_seconds_ago: null, is_active: false }))
             .toBe(false);
     });
 
@@ -40,4 +42,10 @@ describe("hasRegisteredWallet", () => {
         // hide the registration flow they need.
         expect(hasRegisteredWallet(status({ is_active: false }))).toBe(false);
     });
+});
+
+it("a wallet is awaiting its first sync by what the node says, whatever this computer's clock says", () => {
+    // The clock here is years past registered_at.
+    expect(isAwaitingFirstSync(status({ registered_seconds_ago: 90 }))).toBe(true);
+    expect(isAwaitingFirstSync(status({ registered_seconds_ago: 5 * 60 }))).toBe(false);
 });

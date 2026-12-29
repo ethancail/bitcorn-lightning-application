@@ -394,8 +394,13 @@ export function handleWalletStatus(_req: IncomingMessage, res: ServerResponse): 
     const mine = wallets.find((w) => w.memberPubkey === member);
     const response: WalletStatusResponse = {
         ...(mine
-            ? { wallet_address: mine.walletAddress, registered_at: mine.registeredAt, is_active: mine.isActive }
-            : { wallet_address: null, registered_at: null, is_active: false }),
+            ? {
+                wallet_address: mine.walletAddress,
+                registered_at: mine.registeredAt,
+                registered_seconds_ago: Math.floor((Date.now() - mine.registeredAt) / 1000),
+                is_active: mine.isActive,
+            }
+            : { wallet_address: null, registered_at: null, registered_seconds_ago: null, is_active: false }),
         ...walletStatusExtras(member),
     };
     res.writeHead(200, JSON_CT);

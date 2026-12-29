@@ -75,6 +75,8 @@ export interface WalletRegisterResponse {
 export interface WalletStatusResponse {
     wallet_address: string | null;
     registered_at: number | null;
+    /** Since registered_at, by this node's clock at the time of the answer: a browser's may differ. Below 0 when the node's was set back. */
+    registered_seconds_ago: number | null;
     is_active: boolean;
     /** All three only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). */
     bitcorn_wallet_url?: string;

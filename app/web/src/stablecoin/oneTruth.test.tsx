@@ -29,7 +29,7 @@ const pay = (tradeRef: typeof FIRST): PayAsk => ({ type: "pay", address: ME, rec
 const row = (trade_ref: typeof FIRST, state: "maybe" | "sent" = "maybe"): AskedPayment => ({ trade_ref, wallet_address: ME, recipient_address: DAVE, amount_units_raw: "75190000", note: null, asked_at: Date.now(), state, tx_hash: state === "sent" ? TX : null });
 
 let page: BitcornWallet, root: Root;
-const STATUS = { wallet_address: ME, registered_at: 1, is_active: true, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "bitcorn", test_network: true } as const;
+const STATUS = { wallet_address: ME, registered_at: 1, registered_seconds_ago: 3_600, is_active: true, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "bitcorn", test_network: true } as const;
 const ROWS: never[] = [], linked = () => {};
 function Page() { page = useBitcornWallet({ walletStatus: STATUS, contractState: null, onLinked: linked, rows: ROWS })!; return null; }
 beforeEach(async () => {

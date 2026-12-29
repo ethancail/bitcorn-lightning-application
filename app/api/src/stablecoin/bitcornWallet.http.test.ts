@@ -121,7 +121,7 @@ it("a lapsed member gets no ticket, and is told apart from a wallet that can't b
 });
 
 it("off, or on the treasury: no such routes, and the wallet status is exactly what it was", async () => {
-  const before = { wallet_address: LINKED, registered_at: 1, is_active: true };
+  const before = { wallet_address: LINKED, registered_at: 1, registered_seconds_ago: expect.any(Number), is_active: true };
   const off = async (address: object) => {
     expect((await ticket({ for: "new_wallet" })).status).toBe(404);
     expect((await call("GET", "/api/stablecoin/payments/asked")).status).toBe(404);
@@ -135,7 +135,7 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   await off(before);
   ENV.bitcornWalletUrl = "https://wallet.test";
   iAm(TREASURY);
-  await off({ wallet_address: null, registered_at: null, is_active: false });
+  await off({ wallet_address: null, registered_at: null, registered_seconds_ago: null, is_active: false });
   // A node that has just started and doesn't know who it is may be the treasury.
   db.prepare("DELETE FROM lnd_node_info").run();
   expect((await ticket({ for: "new_wallet" })).status).toBe(404);
@@ -143,6 +143,13 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   // On, for a member.
   iAm(MEMBER);
   expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other", test_network: true });
+});
+
+// Catches: seconds and milliseconds mixed up, or the time of linking sent in place of the time since.
+it("the wallet status says how many seconds ago the wallet was linked, by this node's own clock", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 1_700_000_090_000 });
+  upsertMemberBaseWallet(MEMBER, LINKED, 1_700_000_000_000);
+  expect((await call("GET", "/api/stablecoin/wallet")).body.registered_seconds_ago).toBe(90);
 });
 
 it("only a contract's signature is remembered as the BitCorn wallet's, and only where it is on", () => {
