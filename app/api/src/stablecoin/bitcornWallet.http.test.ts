@@ -156,6 +156,16 @@ it("a payment that came back under another hash is one line in the list, and one
   expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.block_number)).toEqual([3, 2]);
 });
 
+// Catches: a payment dated by when this node read it, with no word that it isn't the payment's own time; and one that a wallet linked before made, likewise.
+it("a payment comes with the time of its block, and null where that isn't known", async () => {
+  settled(ref(1));
+  upsertSettlementEvent({ blockNumber: 7, txHash: ref(907), logIndex: 0, senderAddress: LINKED, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 1n, tradeRef: ref(7), settledAt: Date.now(), discoveredAt: Date.now(), blockMadeAt: 1_798_519_708_000 });
+  expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => [s.block_number, s.block_made_at])).toEqual([[7, 1_798_519_708_000], [1, null]]);
+  upsertUsdcBalance(LINKED, 1n, 1, 1);
+  upsertMemberBaseWallet(MEMBER, FOREIGN, 2);
+  expect((await call("GET", "/api/stablecoin/payments/asked")).body.went.map((p: any) => [p.trade_ref, p.seen_at])).toEqual([[ref(7), 1_798_519_708_000]]);
+});
+
 // Catches: seconds and milliseconds mixed up, or the time of linking sent in place of the time since.
 it("the wallet status says how many seconds ago the wallet was linked, by this node's own clock", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: 1_700_000_090_000 });

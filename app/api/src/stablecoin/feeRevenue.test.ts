@@ -14,6 +14,7 @@ for (const file of [
     "047_base_contract_state_cache.sql",
     "053_base_sync_cursor_attempt_success.sql",
     "095_base_sync_second_reading.sql",
+    "105_base_settlement_block_time.sql",
 ]) {
     memDb.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8"));
 }
@@ -171,6 +172,22 @@ describe("buildRailFeeRevenue — the number never travels without its confidenc
         expect(payload.last_24h.from_block).toBe(75_403_531 - 23 * 18_000);
         expect(payload.last_24h.to_block).toBe(75_403_531);
         expect(payload.all_time.fee_units_raw).toBe("12499"); // both counted
+    });
+
+    // Catches: a node that was off for days counting all it catches up on as the last 24 hours.
+    it("the window goes by when the block was made, and by when this node saw it only where that isn't known", () => {
+        const HOUR = 3_600_000;
+        setCursor(75_403_531, NOW - 1_000);
+        const madeAt = (block: number, at: number) => memDb.prepare("UPDATE base_settlement_event SET block_made_at = ? WHERE block_number = ?").run(at, block);
+        settlement(1, "1000000", "2500", NOW - HOUR);
+        madeAt(1, NOW - 72 * HOUR); // three days ago, and read just now
+        settlement(2, "1000000", "2500", NOW - HOUR);
+        madeAt(2, NOW - 5 * HOUR);
+        expect(buildRailFeeRevenue(NOW).last_24h).toMatchObject({ settlement_count: 1, untimed_count: 0 });
+        settlement(3, "1000000", "2500", NOW - HOUR); // stored before migration 105
+        settlement(4, "1000000", "2500", NOW - 30 * HOUR);
+        expect(buildRailFeeRevenue(NOW).last_24h).toMatchObject({ settlement_count: 2, untimed_count: 1 });
+        expect(buildRailFeeRevenue(NOW).all_time.settlement_count).toBe(4);
     });
 
     it("anchors the window on the CURSOR, not the chain tip", () => {
