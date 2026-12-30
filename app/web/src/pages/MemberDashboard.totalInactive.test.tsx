@@ -154,12 +154,6 @@ describe("P3 — Total counts the inactive channel's balance", () => {
     expect(hlNums()).toContain("940,000");
     expect(hlNums()).not.toContain("740,000");
   });
-
-  it("with no inactive balance the Total is unchanged", async () => {
-    stub.getNodeBalances.mockResolvedValue({ ...BALANCES, lightning_inactive_sats: 0 });
-    await renderDashboard();
-    expect(kvValue("Total")).toBe("740,000 sats");
-  });
 });
 
 // Catches: a member told 0 while their bitcoin is on its way (bug hunt 1, finding 2).

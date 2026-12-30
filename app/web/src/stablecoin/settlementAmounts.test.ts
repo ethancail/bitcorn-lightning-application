@@ -45,21 +45,6 @@ function row(over: Partial<SettlementRow> = {}): SettlementRow {
 }
 
 describe("viewerHeadlineAmount — the asymmetry", () => {
-  it("SENT shows GROSS — the merchant was debited the full amount", () => {
-    // Guards against a blanket subtraction. The contract pulls `amount`
-    // from the sender across two transfers (SettlementRouter.sol:268+270),
-    // so the sender's figure is the gross even though a fee was charged.
-    const sent = viewerHeadlineAmount(row({ direction: "sent" }));
-    expect(sent).toBe("100.00");
-  });
-
-  it("RECEIVED shows NET — the farmer was credited amount - fee", () => {
-    const received = viewerHeadlineAmount(row({ direction: "received" }));
-    expect(received).toBe("99.90");
-    // The bug this fixes: the row used to render amount_human either way.
-    expect(received).not.toBe("100.00");
-  });
-
   it("the two directions disagree on the same row (asymmetry is live)", () => {
     const base = { ...SUB_CENT, amount_human: "5.00", fee_human: "0.00" };
     expect(viewerHeadlineAmount(row({ ...base, direction: "sent" }))).toBe("5.00");

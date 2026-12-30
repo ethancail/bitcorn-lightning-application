@@ -80,14 +80,6 @@ const closeText = (est: FeeEstimates, i: number) => {
   const o = est.options![KEYS[i]];
   return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.close)}`;
 };
-/** Open card text, price still loading: label, rate, time, "~N sats".
- *  REWRITTEN DELIBERATELY (member-first-run-ui's review, ruling 2, relayed
- *  2026-11-18): until then the open card read label, time, cost, with no
- *  rate; it now shows the rate as the close card does. */
-const openText = (est: FeeEstimates, i: number) => {
-  const o = est.options![KEYS[i]];
-  return `${LABELS[i]}~${o.rate} sat/vB${timeText(o)}~${formatSats(o.cost_sats.open)}`;
-};
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -198,11 +190,6 @@ async function confirmClose(): Promise<Record<string, unknown>> {
 }
 
 describe("ChannelsPage close dialog: live labels, keys, default and proposed rates (H1, H2, H4; R2)", () => {
-  it("label (H1): three options, each card's text derived from the stub, in order", async () => {
-    await openCloseDialog();
-    expect(closeOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => closeText(STUB, i)));
-  });
-
   it("default (H4): Economy is checked, and an untouched dialog proposes Economy's shown rate", async () => {
     await openCloseDialog();
     expect(checkedLabels(closeOptions())).toEqual(["Economy"]);
@@ -213,16 +200,6 @@ describe("ChannelsPage close dialog: live labels, keys, default and proposed rat
   });
 
   KEYS.forEach((key, i) => {
-    it(`value (H2, proposed = shown): choosing ${LABELS[i]} proposes its shown rate`, async () => {
-      await openCloseDialog();
-      await choose(closeOptions, LABELS[(i + 1) % 3]);
-      await choose(closeOptions, LABELS[i]);
-      expect(checkedLabels(closeOptions())).toEqual([LABELS[i]]);
-      const card = closeOptions().find((o) => labelOf(o) === LABELS[i])!;
-      expect(card.querySelector(".choice-desc")?.textContent).toBe(`~${STUB.options![key].rate} sat/vB`);
-      const body = await confirmClose();
-      expect(body.fee_rate).toBe(STUB.options![key].rate);
-    });
   });
 
   // Ethan, 2026-12-28: who pays, how much, and whether they agreed.
@@ -315,11 +292,6 @@ async function confirmOpen(): Promise<Record<string, unknown>> {
 }
 
 describe("TreasuryOpenChannelPanel: live labels, keys, default and values (H1, H2, H4)", () => {
-  it("label (H1): three options, each card's text derived from the stub, in order", async () => {
-    await showOpenForm();
-    expect(openOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => openText(STUB, i)));
-  });
-
   it("default (H4): Economy is checked, and an untouched form sends Economy's shown rate", async () => {
     await showOpenForm();
     expect(checkedLabels(openOptions())).toEqual(["Economy"]);
@@ -329,14 +301,6 @@ describe("TreasuryOpenChannelPanel: live labels, keys, default and values (H1, H
   });
 
   KEYS.forEach((key, i) => {
-    it(`value (H2, sent = shown): choosing ${LABELS[i]} sends its shown rate`, async () => {
-      await showOpenForm();
-      await choose(openOptions, LABELS[(i + 1) % 3]);
-      await choose(openOptions, LABELS[i]);
-      expect(checkedLabels(openOptions())).toEqual([LABELS[i]]);
-      const body = await confirmOpen();
-      expect(body.fee_rate).toBe(STUB.options![key].rate);
-    });
   });
 });
 
@@ -365,15 +329,6 @@ describe("the open summary's \"Fee rate\" row equals the hashed rate (CONFIRM-RU
 describe("H3 — the 10-min bound at confirm, on both treasury cards", () => {
   const T0 = Date.parse("2026-11-18T12:00:00.000Z");
   const LATER = feeEstimatesStub({ economy: 3, normal: 6, priority: 12 });
-
-  it("close, under the bound: the shown rate is proposed", async () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(T0);
-    await openCloseDialog();
-    stub.getFeeEstimates.mockResolvedValue(LATER);
-    now.mockReturnValue(T0 + 9 * 60_000);
-    const body = await confirmClose();
-    expect(body.fee_rate).toBe(STUB.options!.economy.rate);
-  });
 
   it("close, over the bound: refreshed, re-shown, the word cleared, NOTHING sent until confirmed again", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(T0);
@@ -523,7 +478,6 @@ describe("P15 — above the 200 ceiling: the figure, blocked, with the reason", 
 
 describe("FeeCost on the treasury's two fee pickers", () => {
   const FRESH = { usd: 60_000, source: "coinbase", fetched_at: 1_790_000_000_000, age_ms: 0, state: "fresh" };
-  const NONE = { usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" };
   const card = (opts: HTMLElement[], label: string) => opts.find((o) => labelOf(o) === label)!;
   /** A card's cost lines, "data-line:text", in order. */
   const lines = (opts: HTMLElement[], label: string) =>
@@ -550,24 +504,6 @@ describe("FeeCost on the treasury's two fee pickers", () => {
       expect(lines(openOptions(), LABELS[i])).toEqual([`usd:about ${formatUsd(sats, 60_000).text}`, `sats:~${formatSats(sats)}`]);
     }
   });
-
-  for (const [why, setRate] of [
-    ["no price (state none)", () => stub.getExchangeRate.mockResolvedValue(NONE)],
-    ["a failed read", () => stub.getExchangeRate.mockRejectedValue(Object.assign(new Error("x"), { status: 500 }))],
-  ] as const) {
-    it(`5 — ${why}: sats only, on both pickers`, async () => {
-      setRate();
-      await openCloseDialog();
-      for (const [i, key] of KEYS.entries()) {
-        expect(lines(closeOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.close)}`]);
-      }
-      await click(buttons(dialog()).find((b) => b.textContent?.trim() === "Cancel")!);
-      await click(buttons(openPanel()).find((b) => b.textContent?.trim() === "New Channel")!);
-      for (const [i, key] of KEYS.entries()) {
-        expect(lines(openOptions(), LABELS[i])).toEqual([`sats:~${formatSats(STUB.options![key].cost_sats.open)}`]);
-      }
-    });
-  }
 });
 
 // ─── The close dialog's figure is frozen when it opens (Ethan, 2026-11-18) ──

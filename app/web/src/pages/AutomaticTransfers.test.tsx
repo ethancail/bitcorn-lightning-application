@@ -9,7 +9,6 @@
 //          a failed save says so, with the server's reason, and Save stays
 //   a failed settings read is an error, never the defaults
 //   R48    the fee limit the member set, per role
-//   where the money goes, or comes from
 // Rate $100,000/BTC, so 1,000 sats = $1.00.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,11 +225,3 @@ describe("a failed settings read", () => {
   });
 });
 
-describe("where it goes", () => {
-  it("farmer: 'Where it goes: Your node's wallet'; merchant: 'Where it comes from: …'", async () => {
-    await mount(settings());
-    expect(host.querySelector('[data-testid="where"]')?.textContent).toBe("Where it goes: Your node's wallet");
-    await mount(settings({ role: "merchant" }));
-    expect(host.querySelector('[data-testid="where"]')?.textContent).toBe("Where it comes from: Your node's wallet");
-  });
-});

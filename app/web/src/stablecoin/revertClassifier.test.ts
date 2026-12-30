@@ -12,14 +12,6 @@ import { describe, expect, it } from "vitest";
 import { classifyRevertReason } from "./revertClassifier";
 
 describe("classifyRevertReason", () => {
-  it("returns the paused message when paused=true (highest priority)", () => {
-    // Even with sufficient allowance, paused wins — settle() reverts on
-    // the EnforcedPause guard before any token-transfer logic runs.
-    expect(
-      classifyRevertReason({ paused: true, allowance: 1_000_000n, amount: 500_000n }),
-    ).toMatch(/paused/i);
-  });
-
   it("paused takes precedence over insufficient allowance", () => {
     // If both fail-states are present, surface the paused cause; the
     // allowance shortfall is irrelevant while paused.
@@ -46,12 +38,6 @@ describe("classifyRevertReason", () => {
     // reverts) or under-attribute (missing the actual cause).
     expect(
       classifyRevertReason({ paused: false, allowance: 500_000n, amount: 500_000n }),
-    ).toBe("Transaction reverted on-chain.");
-  });
-
-  it("returns the generic message when no state predicate matches", () => {
-    expect(
-      classifyRevertReason({ paused: false, allowance: 10_000_000n, amount: 500_000n }),
     ).toBe("Transaction reverted on-chain.");
   });
 

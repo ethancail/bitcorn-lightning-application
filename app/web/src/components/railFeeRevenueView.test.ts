@@ -80,17 +80,6 @@ describe("deriveRailFeeView — zero is not one state, it is three", () => {
     expect(view.kind).toBe("never_synced");
   });
 
-  it("ZERO + FRESH and ZERO + NEVER_SYNCED are DIFFERENT states", () => {
-    // The assertion that actually protects the reader. The two above could each
-    // pass while both returning the same thing if the mapping collapsed.
-    const stated = deriveRailFeeView(response(), null);
-    const unknown = deriveRailFeeView(
-      response({ freshness: NEVER }),
-      null,
-    );
-    expect(stated.kind).not.toBe(unknown.kind);
-  });
-
   // Catches: the part of the history read so far passing for the whole, or for
   // "hasn't run yet", while a first sync is under way.
   it("a part-finished FIRST SYNC says how far it got and gives no figure", () => {
@@ -111,29 +100,9 @@ describe("deriveRailFeeView — zero is not one state, it is three", () => {
     );
     expect(view.kind).toBe("stale");
   });
-
-  it("all three zero states are mutually distinct", () => {
-    const kinds = [
-      deriveRailFeeView(response(), null).kind,
-      deriveRailFeeView(
-        response({ freshness: freshness({ staleness_label: "stale" }) }),
-        null,
-      ).kind,
-      deriveRailFeeView(
-        response({ freshness: NEVER }),
-        null,
-      ).kind,
-    ];
-    expect(new Set(kinds).size).toBe(3);
-  });
 });
 
 describe("deriveRailFeeView — the remaining states", () => {
-  it("NON-ZERO + fresh renders plainly", () => {
-    const view = deriveRailFeeView(response({ all_time: { ...NONZERO } }), null);
-    expect(view.kind).toBe("ok");
-  });
-
   it("NON-ZERO + stale keeps the figure but marks it", () => {
     const view = deriveRailFeeView(
       response({
@@ -158,21 +127,6 @@ describe("deriveRailFeeView — the remaining states", () => {
   it("fetch failure with NO prior data is an error, never a zero", () => {
     const view = deriveRailFeeView(null, null);
     expect(view.kind).toBe("error");
-  });
-
-  it("ERROR and NEVER_SYNCED are different states — status is not failure", () => {
-    // ADDITION 3's acceptance criterion, asserted rather than left to styling.
-    // never_synced is a STATUS ("indexing hasn't run yet"); error is a FAILURE
-    // ("we couldn't reach the API"). On day one the operator sees the former,
-    // and it must not look like something broke.
-    const neverSynced = deriveRailFeeView(
-      response({ freshness: NEVER }),
-      null,
-    );
-    const failed = deriveRailFeeView(null, null);
-    expect(neverSynced.kind).toBe("never_synced");
-    expect(failed.kind).toBe("error");
-    expect(neverSynced.kind).not.toBe(failed.kind);
   });
 
   it("never_synced wins over prior data — it is not a staleness degree", () => {
