@@ -210,5 +210,5 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 ## Reference
 
 - `docs/COINBASE_INTEGRATION.md` — Cloudflare Worker + Onramp architecture
-- `docs/AUTOBUY_HANDOFF.md` — engineering handoff with deeper context
+- `docs/AUTOBUY_HANDOFF.md` — how it works inside: the limits, and the states of a buy
 - `app/api/src/autoBuy/scheduler.ts` — 5-step state machine

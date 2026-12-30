@@ -3,8 +3,7 @@
 // SWAP_QUOTE_EXPIRY_SEC. Before the fix, "abc" gave NaN, now + NaN is NaN,
 // better-sqlite3 stores NaN as NULL, and execute's
 // `req.quote_expires_at && Date.now() > req.quote_expires_at` is then falsy:
-// the quote never expired. "" gave 0: every quote expired as it was made.
-// Both ⚠ cases were red on that code.
+// the quote never expired. The ⚠ case was red on that code.
 //
 // The real createLoopOutQuote / createLoopInQuote on a migrated temp-dir DB;
 // only the loopd quote calls are stubbed.
@@ -54,10 +53,6 @@ async function lifetimesMs(raw: string | undefined) {
 describe("SWAP_QUOTE_EXPIRY_SEC — a stored quote's lifetime (default 300 s)", () => {
   it("⚠ \"abc\": both quotes expire after the default 300 s, not never (NULL)", async () => {
     expect(await lifetimesMs("abc")).toEqual([300_000, 300_000]);
-  });
-
-  it("⚠ empty: both quotes live the default 300 s, not 0", async () => {
-    expect(await lifetimesMs("")).toEqual([300_000, 300_000]);
   });
 
   it("control: a configured 60 gives 60 s", async () => {

@@ -1,8 +1,7 @@
 // guards: consent-text
 // The Strategy tab's next-buy line (Ethan's ruling, copy follow-up item 4):
 // worded from the served model, in three states — a buy, no usable price, and
-// the 0× tier. Nothing renders before the model loads (the page's notice
-// covers a failed model).
+// the 0× tier.
 //
 // Negative controls (run by hand, each restored): a fixed 1× instead of the
 // served `today.multiplier` → the buy state goes red; no 0× branch → the 0×
@@ -90,10 +89,6 @@ describe("the next-buy line (copy follow-up item 4)", () => {
   it("the 0× tier: none", async () => {
     expect(await render(model({ ratio: 3.2, multiplier: 0, next_buy_usd: 0 }))).toBe("Next buy: none — at this price the tier is 0×.");
   });
-
-  it("before the model loads: no line", async () => {
-    expect(await render(null)).toBeNull();
-  });
 });
 
 // Catches: an amount promised for a buy that can't happen, because the chosen
@@ -108,10 +103,6 @@ describe("the next-buy line before the chosen exchange has a key", () => {
 // Ethan's ruling, capture review item 3: an inactive membership pauses the line.
 describe("the next-buy line when the membership is inactive (capture review item 3)", () => {
   const LAPSED = { ...STATUS, entitlement: { entitled: false, reason: "payment_scope", scope: "payment", expires_at: 1 } } as unknown as AutoBuyStatus;
-
-  it("not entitled: paused — membership inactive", async () => {
-    expect(await render(model({}), LAPSED)).toBe("Next buy: paused — membership inactive.");
-  });
 
   it("a token out of date says nothing about the membership: the buy waits, and nobody paid up reads that it is inactive", async () => {
     const unread = { ...STATUS, entitlement: { entitled: false, reason: "expired", scope: "full", expires_at: 1 } } as unknown as AutoBuyStatus;

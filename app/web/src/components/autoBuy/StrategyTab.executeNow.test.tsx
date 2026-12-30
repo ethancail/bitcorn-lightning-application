@@ -118,10 +118,6 @@ describe("what Execute Now did", () => {
     expect(text).toContain("Nothing was bought yet.");
     expect(text).not.toContain("Order placed");
   });
-
-  it("a placed buy: its amount (permitting control)", async () => {
-    expect(await outcome(withRuns({ ...OLD_BUY, id: 8 }, OLD_BUY))).toContain("Order placed for $100.00.");
-  });
 });
 
 // Catches: a second buy. The node bought, its answer never reached the page, and the

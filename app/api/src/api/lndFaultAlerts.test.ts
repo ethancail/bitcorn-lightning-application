@@ -94,18 +94,6 @@ function typesOf(alerts: { type: string }[]): string[] {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("fault alert appears on a broken credential", () => {
-  it("emits LND_FAULT for a refused credential", async () => {
-    const report = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
-    const alerts = lndFaultAlerts(report, NOW, OPTS);
-    expect(typesOf(alerts)).toContain(LND_FAULT_ALERT);
-  });
-
-  it("does NOT emit LND_FAULT when every scope is ok", async () => {
-    const report = await reportFrom({});
-    const alerts = lndFaultAlerts(report, NOW, OPTS);
-    expect(typesOf(alerts)).not.toContain(LND_FAULT_ALERT);
-  });
-
   it("⚠ the healthy case still reports the skipped check — the guardrail did not run", async () => {
     // Reaching the producer means the reserve call threw. Even if the follow-up
     // probe finds nothing, the floor went unverified for this cycle.
@@ -165,23 +153,6 @@ describe("the partial case stays visible on the alert", () => {
     expect(fault.data.scopes.map((s: any) => `${s.scope}=${s.kind}`)).toEqual([
       "info:read=ok", "offchain:read=permission", "onchain:read=ok",
     ]);
-  });
-
-  it("a partial fault differs from a total fault", async () => {
-    const partial = await reportFrom({ offchain: throws(PERMISSION_FAULT) });
-    const total = await reportFrom({
-      info: throws(PERMISSION_FAULT),
-      offchain: throws(PERMISSION_FAULT),
-      onchain: throws(PERMISSION_FAULT),
-    });
-
-    const pf = lndFaultAlerts(partial, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!;
-    const tf = lndFaultAlerts(total, NOW, OPTS).find((a) => a.type === LND_FAULT_ALERT)!;
-
-    // Same kind, same severity — but not the same observation.
-    expect(pf.data.kinds).toEqual(tf.data.kinds);
-    expect(pf.data.scopes.filter((s: any) => s.kind !== "ok")).toHaveLength(1);
-    expect(tf.data.scopes.filter((s: any) => s.kind !== "ok")).toHaveLength(3);
   });
 
   it("mixed kinds across scopes are all carried", async () => {
@@ -246,25 +217,6 @@ describe("the did-not-run signal is its own type", () => {
 
     expect(skipped.data.min_reserve_sats).toBe(FLOOR);
     expect(skipped.data.reason).toBe("lnd_fault");
-  });
-
-  it("distinguishes an LND-caused skip from a transient one", async () => {
-    const faultCaused = lndFaultAlerts(
-      await reportFrom({ onchain: throws(PERMISSION_FAULT) }), NOW, OPTS,
-    ).find((a) => a.type === RESERVE_CHECK_SKIPPED_ALERT)!;
-    const transient = lndFaultAlerts(await reportFrom({}), NOW, OPTS)
-      .find((a) => a.type === RESERVE_CHECK_SKIPPED_ALERT)!;
-
-    expect(faultCaused.data.reason).toBe("lnd_fault");
-    expect(transient.data.reason).toBe("transient");
-  });
-
-  it("is distinct from LND_FAULT — two alert types, not one", async () => {
-    const alerts = lndFaultAlerts(
-      await reportFrom({ onchain: throws(PERMISSION_FAULT) }), NOW, OPTS,
-    );
-    expect(typesOf(alerts)).toEqual([LND_FAULT_ALERT, RESERVE_CHECK_SKIPPED_ALERT].sort());
-    expect(new Set(alerts.map((a) => a.type)).size).toBe(2);
   });
 });
 

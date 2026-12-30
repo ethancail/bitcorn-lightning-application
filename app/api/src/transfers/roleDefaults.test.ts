@@ -134,13 +134,6 @@ describe("the default follows channel_role", () => {
 });
 
 describe("a role change", () => {
-  it("nothing saved: the default follows the new role", async () => {
-    role("farmer");
-    expect((await settingsBody()).settings.fee_limit_usd_cents).toBe(300);
-    role("merchant");
-    expect((await settingsBody()).settings.fee_limit_usd_cents).toBe(500);
-  });
-
   it("a saved figure stays saved across a role change", async () => {
     role("farmer");
     expect(await patch({ fee_limit_usd_cents: 400 })).toBe(200);

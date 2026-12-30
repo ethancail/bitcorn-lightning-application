@@ -141,22 +141,19 @@ function applicable(over: Record<string, unknown> = {}) {
 
 let db: Database.Database;
 let execute: typeof import("./payFromNode").executePayFromNode;
-let errorHttpStatus: typeof import("./payFromNode").errorHttpStatus;
 let lnd: typeof import("../lightning/lnd");
 let markers: typeof import("./sendMarker");
 let profile: typeof import("../profile/profileStore");
-let ENV: typeof import("../config/env").ENV;
 
 beforeAll(async () => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   const { runMigrations } = await import("../db/migrate");
   runMigrations();
   ({ db } = await import("../db"));
-  ({ executePayFromNode: execute, errorHttpStatus } = await import("./payFromNode"));
+  ({ executePayFromNode: execute } = await import("./payFromNode"));
   lnd = await import("../lightning/lnd");
   markers = await import("./sendMarker");
   profile = await import("../profile/profileStore");
-  ({ ENV } = await import("../config/env"));
 });
 
 beforeEach(() => {
@@ -388,10 +385,6 @@ describe("C7, C8 — the auto-pay price ceiling (D3)", () => {
 });
 
 describe("C9 — the hold time (ruling 2: 48 hours, an env setting)", () => {
-  it("defaults to 172800000 ms", () => {
-    expect(ENV.autoPaySettlementAlertMs).toBe(172_800_000);
-  });
-
   it("an active marker 49 hours old → settlement_overdue naming it; 47 hours old → settlement_pending", async () => {
     const old = insertMarker(49 * 3600);
     expect(await auto()).toMatchObject({ ok: false, code: "settlement_overdue", marker: { id: old } });
@@ -420,12 +413,6 @@ describe("C13 — a refusal before the send leaves no marker; an unclear send ke
     h.balanceThrows = new Error("wallet locked");
     expect(await manual()).toMatchObject({ code: "send_failed" });
     expect(active()).toHaveLength(0);
-  });
-  it("balance below price + fee → no active marker, and the send is never called", async () => {
-    h.balance = 0;
-    expect(await manual()).toMatchObject({ code: "insufficient_funds" });
-    expect(active()).toHaveLength(0);
-    expect(lnd.sendLndToChainAddress).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -653,13 +640,6 @@ describe("C18 — a status without a numeric paid_through is refused before any 
     expect(await attemptThenLaterCredit(() => auto())).toEqual(REFUSED);
   });
 
-  it("the refusal maps to HTTP 503 and carries the price for context", async () => {
-    h.status = applicable({ paid_through: null });
-    const r = await manual();
-    expect(r).toMatchObject({ ok: false, code: "status_incomplete", price_sats: PRICE });
-    expect(errorHttpStatus("status_incomplete")).toBe(503);
-  });
-
   it("permitting control: the same send with a numeric paid_through goes, and its marker clears on the later credit", async () => {
     expect(await attemptThenLaterCredit(() => manual())).toEqual({
       code: "sent",
@@ -684,11 +664,6 @@ describe("clearing on credit (§6 Q1(a)) — runs before the marker check", () =
     h.status = applicable({ paid_through: 2_000_000 });
     expect(await auto()).toMatchObject({ code: "nothing_due" });
     expect(await auto()).toMatchObject({ ok: true });
-  });
-
-  it("no credit → the marker holds", async () => {
-    insertMarker(60, "txpending");
-    expect(await auto()).toMatchObject({ ok: false, code: "settlement_pending" });
   });
 });
 

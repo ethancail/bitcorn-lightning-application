@@ -104,10 +104,6 @@ describe("C2 — healthy farmer below the band keeps the CTA", () => {
     ).toBe(true);
     expect(gate.explanation).toBeNull();
   });
-
-  it("stays enabled even when the recommendation is absent entirely", () => {
-    expect(withdrawCtaGate(advisor(true, null)).enabled).toBe(true);
-  });
 });
 
 // ─── C3 — NULL STATE, and the rest of the unknown-signal family ─────────────

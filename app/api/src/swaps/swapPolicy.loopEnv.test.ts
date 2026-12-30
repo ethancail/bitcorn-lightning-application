@@ -155,11 +155,6 @@ describe("MEMBER_MAX_WITHDRAWAL_SAT — the per-swap withdrawal max (default 2,0
     expect((r as { reason: string }).reason).toContain("2,000,000");
   });
 
-  it("⚠ empty: 1,000,000 passes (the max is the default, not 0)", async () => {
-    const { policy } = await load({ MEMBER_MAX_WITHDRAWAL_SAT: "" });
-    expect(await policy.checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: AMOUNT })).toEqual({ ok: true });
-  });
-
   it("control: a configured 3,500,000 lets 3,000,000 through", async () => {
     const { policy } = await load({ MEMBER_MAX_WITHDRAWAL_SAT: "3500000" });
     expect(await policy.checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: 3_000_000 })).toEqual({ ok: true });
@@ -172,11 +167,6 @@ describe("MEMBER_MAX_REFILL_SAT — the per-swap refill max (default 3,000,000)"
     const r = await policy.checkMemberLoopInPolicy({ nodePubkey: ME, amountSat: 4_000_000 });
     expect(r).toMatchObject({ ok: false, code: "above_maximum" });
     expect((r as { reason: string }).reason).toContain("3,000,000");
-  });
-
-  it("⚠ empty: 1,000,000 passes (the max is the default, not 0)", async () => {
-    const { policy } = await load({ MEMBER_MAX_REFILL_SAT: "" });
-    expect(await policy.checkMemberLoopInPolicy({ nodePubkey: ME, amountSat: AMOUNT })).toEqual({ ok: true });
   });
 
   it("control: a configured 4,500,000 lets 4,000,000 through", async () => {

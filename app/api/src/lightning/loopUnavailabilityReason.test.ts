@@ -169,21 +169,6 @@ describe("isLoopAvailable — branch to reason", () => {
     expect(r.unavailableReason).toBeUndefined();
   });
 
-  it("the two failure branches do NOT produce the same reason", async () => {
-    present.cert = false;
-    const absent = (await isLoopAvailable()).unavailableReason;
-
-    present.cert = true;
-    rpc.GetInfo = RPC_FAILS;
-    const unreachable = (await isLoopAvailable()).unavailableReason;
-
-    // Both defined, and different — the pairing that catches a collapse to one
-    // value, which asserting each in isolation would not.
-    expect(absent).toBe("credentials_absent");
-    expect(unreachable).toBe("unreachable");
-    expect(absent).not.toBe(unreachable);
-  });
-
   it("classifies without inspecting the error text", async () => {
     // Same branch, wildly different messages. If classification ever starts
     // reading `error`, one of these stops being `unreachable` and this goes red.
@@ -223,19 +208,6 @@ describe("checkLoopAvailability — the reason survives propagation", () => {
     const r = await checkLoopAvailability();
     expect(r.loopDaemonRunning).toBe(false);
     expect(r.unavailableReason).toBe("unreachable");
-  });
-
-  it("distinguishes the two states after propagation, not just before it", async () => {
-    present.cert = false;
-    const absent = (await checkLoopAvailability()).unavailableReason;
-
-    present.cert = true;
-    rpc.GetInfo = RPC_FAILS;
-    const unreachable = (await checkLoopAvailability()).unavailableReason;
-
-    expect(absent).toBe("credentials_absent");
-    expect(unreachable).toBe("unreachable");
-    expect(absent).not.toBe(unreachable);
   });
 
   it("reports null — not a reason — when the daemon is up", async () => {

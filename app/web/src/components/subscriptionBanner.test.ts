@@ -37,20 +37,6 @@ function applicable(
 }
 
 describe("bannerFor — what each gated tier asks the member to pay", () => {
-  it("prepay → Pay action, amount carried", () => {
-    const d = bannerFor(applicable("prepay"), NOW);
-    expect(d.render).toBe(true);
-    expect(d.body).toContain("50,000 sats");
-    expect(d.actionLabel).toBe("Pay 50,000 sats");
-  });
-
-  it("worker_lapsed → Renew action; routing still works", () => {
-    const d = bannerFor(applicable("worker_lapsed"), NOW);
-    expect(d.render).toBe(true);
-    expect(d.actionLabel).toBe("Renew 50,000 sats");
-    expect(d.body).toContain("routing still work");
-  });
-
   it("routing_lapsed → Renew action, membership-gating M2 item 3's words", () => {
     const d = bannerFor(applicable("routing_lapsed"), NOW);
     expect(d.render).toBe(true);

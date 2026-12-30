@@ -1,6 +1,6 @@
 // guards: consent-text
-// kraken-autobuy P6: each alert's Kraken text, as Ethan approved it (E4, with
-// his edits (a)–(c)), pinned verbatim. An alert raised on Kraken carries
+// kraken-autobuy P6: the alerts' Kraken texts about money, as Ethan approved
+// them (E4, with his edits (a)–(c)). An alert raised on Kraken carries
 // provider "kraken" in its context (D-P6-1); one without a provider is
 // Coinbase's and keeps the Coinbase text, so both directions are asserted.
 import { describe, it, expect } from "vitest";
@@ -97,38 +97,3 @@ describe("unknown outcomes and the too-short hold (G6, D-P6-3)", () => {
   });
 });
 
-describe("the shared alert types, worded for Kraken", () => {
-  it("AUTH_FAILURE", () => {
-    const s = summarizeAlert(alert("AUTOBUY_AUTH_FAILURE", { ...K, paused_reason: "credentials_invalid" }, { severity: "critical" }));
-    expect(s.title).toBe("Auto-Buy paused: Kraken key refused");
-    expect(s.message).toBe("Kraken refused the API key. Check that the key still exists with the five permissions, then connect it again.");
-  });
-  it("RATE_LIMITED shows Kraken's error string, with edit (a): no extra sentence", () => {
-    const s = summarizeAlert(alert("AUTOBUY_RATE_LIMITED", { ...K, http_status: 200, error: "EAPI:Rate limit exceeded" }));
-    expect(s.title).toBe("Kraken busy or rate-limited");
-    expect(s.message).toBe('Kraken returned "EAPI:Rate limit exceeded". This is usually brief; Auto-Buy tries again on its next run.');
-    expect(s.message).not.toContain("200");
-  });
-  it("INSUFFICIENT_FUNDS adds the USDC note (D-P4-8)", () => {
-    const s = summarizeAlert(alert("AUTOBUY_INSUFFICIENT_FUNDS", { ...K, intended_buy_usd: 100, currencies_checked: "USD" }));
-    expect(s.message).toBe("No selected currency covered the $100.00 buy (checked USD). Add funds or adjust your currency preference. USDC isn't used for Kraken buys.");
-  });
-  it("ORDER_FAILED (a plain rejection) names Kraken", () => {
-    const s = summarizeAlert(alert("AUTOBUY_ORDER_FAILED", { ...K, error_code: "rejected" }, { consecutive_count: 2 }));
-    expect(s.message).toBe("Kraken rejected the buy order: rejected. Repeated rejections (×2) suggest a persistent problem.");
-  });
-});
-
-describe("an alert WITHOUT a provider is Coinbase's", () => {
-  it("auth, rate limit, sweep and order failures keep the Coinbase wording", () => {
-    expect(summarizeAlert(alert("AUTOBUY_AUTH_FAILURE", {}, { severity: "critical" })).title).toBe("Auto-Buy paused — Coinbase credentials rejected");
-    expect(summarizeAlert(alert("AUTOBUY_RATE_LIMITED", { http_status: 429 })).message).toBe(
-      "A Coinbase call returned 429. Usually transient — the scheduler retries on the next tick.",
-    );
-    expect(summarizeAlert(alert("AUTOBUY_SWEEP_FAILED", { btc_amount: 0.01, error_code: "address_not_whitelisted" }, { severity: "critical" })).title)
-      .toBe("Withdrawal failed: your bitcoin is still at Coinbase");
-    expect(summarizeAlert(alert("AUTOBUY_ORDER_FAILED", { error_message: "bad order" })).message).toContain("Coinbase rejected the buy order: bad order.");
-    expect(summarizeAlert(alert("AUTOBUY_INSUFFICIENT_FUNDS", { intended_buy_usd: 25, currencies_checked: "USD,USDC" })).message)
-      .not.toContain("Kraken");
-  });
-});

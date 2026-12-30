@@ -23,10 +23,10 @@
 // `crypto.subtle` is undefined outside a secure context. Umbrel serves this app
 // over plain HTTP on a LAN/tailnet host, so on the address the operator actually
 // uses it is simply not there. Measured in Chrome 2026-08-20 against a
-// plain-HTTP page on a tailnet IP (100.90.172.18, the same CGNAT 100.64/10 range
+// plain-HTTP page on a tailnet IP (100.101.102.103, the same CGNAT 100.64/10 range
 // as a real node):
 //
-//     { origin: "http://100.90.172.18:8731", isSecureContext: false,
+//     { origin: "http://100.101.102.103:8731", isSecureContext: false,
 //       hasCrypto: true, hasSubtle: false, hasGetRandomValues: true }
 //
 // and the loopback control on the same server: isSecureContext true, subtle

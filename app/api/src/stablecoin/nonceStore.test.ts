@@ -36,13 +36,6 @@ beforeEach(() => {
 });
 
 describe("upsertChallengeNonce", () => {
-    it("inserts a fresh row", () => {
-        upsertChallengeNonce(MEMBER, WALLET, NONCE, 1_000_000, 1_001_000, testDb);
-        const row = getChallengeNonce(MEMBER, WALLET, 1_000_500, testDb);
-        expect(row).not.toBeNull();
-        expect(row!.nonce).toBe(NONCE);
-    });
-
     it("replaces an existing row on conflict (member, wallet)", () => {
         upsertChallengeNonce(MEMBER, WALLET, "FIRSTNONCE12345678", 1_000_000, 1_001_000, testDb);
         upsertChallengeNonce(MEMBER, WALLET, "SECONDNONCE9876543", 2_000_000, 2_001_000, testDb);

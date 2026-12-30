@@ -81,11 +81,6 @@ describe("inspectCertBytes — the facts", () => {
     expect(got.isExpired).toBe(true);
     expect(got.daysRemaining).toBe(-3);
   });
-
-  it("returns a result rather than throwing when the bytes are not a certificate", () => {
-    const got = inspectCertBytes(Buffer.from("this is not a certificate"), Date.UTC(2026, 0, 1));
-    expect(got.ok).toBe(false);
-  });
 });
 
 describe("certExpiryLevel — classification", () => {

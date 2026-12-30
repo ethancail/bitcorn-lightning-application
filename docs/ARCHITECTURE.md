@@ -167,7 +167,7 @@ Since v1.8.0 every node — treasury, merchant, farmer — ships its own loopd s
 
 **Distinction from treasury-initiated Loop In:** Treasury running Loop In for its own inbound is a DIFFERENT flow that was removed in v1.7.1 (treasury uses Loop Out on external channels instead). `/api/admin/swaps/loop-in` correctly returns 410. Member-side Loop In is a separate flow with its own endpoints.
 
-**When channel lifecycle is the fallback:** If a merchant channel is structurally broken (low ROI, operational issues) or the merchant lacks on-chain BTC entirely, channel rotation/replacement is the backstop. See `docs/plans/2026-03-24-merchant-channel-lifecycle.md`.
+**When channel lifecycle is the fallback:** If a merchant channel is structurally broken (low ROI, operational issues) or the merchant lacks on-chain BTC entirely, channel rotation/replacement is the backstop.
 
 ### Member Loop Out (farmer cash-out)
 

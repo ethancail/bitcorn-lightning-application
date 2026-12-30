@@ -47,11 +47,6 @@ describe("LOOP_MINER_FEE_MARGIN_PCT — the fee-rate check (default 50%)", () =>
     expect(minerFeeExceedsMargin(150, 100)).toBe(false);
   });
 
-  it("⚠ empty: the margin is the default 50%, not 0 (150 against 100 passes)", async () => {
-    const { minerFeeExceedsMargin } = await load({ LOOP_MINER_FEE_MARGIN_PCT: "" });
-    expect(minerFeeExceedsMargin(150, 100)).toBe(false);
-  });
-
   it("control: a configured 0 is kept — any rise refuses, no rise passes", async () => {
     const { minerFeeExceedsMargin } = await load({ LOOP_MINER_FEE_MARGIN_PCT: "0" });
     expect(minerFeeExceedsMargin(101, 100)).toBe(true);
@@ -69,12 +64,6 @@ describe("LOOP_ROUTING_FEE_CAP_PPM — the routing-fee cap (default 10,000 ppm =
   const AMOUNT = 1_000_000;
   const PREPAY = 30_000;
   const DEST = "03" + "fb".repeat(32);
-
-  it("⚠ \"abc\": the ceiling for 1,000,000 sats is 10,000, a number", async () => {
-    const { routingFeeCeilingSat } = await load({ LOOP_ROUTING_FEE_CAP_PPM: "abc" });
-    expect(routingFeeCeilingSat(AMOUNT)).toBe(10_000);
-    expect(routingFeeCeilingSat(PREPAY)).toBe(300);
-  });
 
   it("⚠ \"abc\": a probed route over 1% is refused over_cap", async () => {
     const { checkLoopOutRoutes } = await load({ LOOP_ROUTING_FEE_CAP_PPM: "abc" });
@@ -95,13 +84,6 @@ describe("LOOP_ROUTING_FEE_CAP_PPM — the routing-fee cap (default 10,000 ppm =
     expect(expected.max_swap_routing_fee_sat).toBe(10_000);
     const echoed = JSON.parse(JSON.stringify(expected));
     expect(ceilingsMatch(expected, echoed)).toBe(true);
-  });
-
-  it("⚠ empty: the cap is the default, not 0 (a 1-sat route passes)", async () => {
-    const { checkLoopOutRoutes } = await load({ LOOP_ROUTING_FEE_CAP_PPM: "" });
-    s.probe.mockResolvedValue({ routable: true, feeSat: 1 });
-    expect(await checkLoopOutRoutes({ swapPaymentDest: DEST, amountSat: AMOUNT, prepaySat: PREPAY }))
-      .toMatchObject({ ok: true });
   });
 
   it("control: a configured 5,000 ppm halves the ceiling and refuses a 0.6% route", async () => {

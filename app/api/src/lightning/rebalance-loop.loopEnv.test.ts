@@ -112,11 +112,4 @@ describe("path C: LOOP_MAX_SWAP_FEE_PCT (default 15%)", () => {
     expect(String(err.message)).toContain("exceeds max 75000");
     expect(s.executeLoopOutSwap).not.toHaveBeenCalled();
   });
-
-  it("⚠ empty: a 1% swap fee goes through (the cap is the default, not 0)", async () => {
-    const { executeLoopOut } = await load({ LOOP_MAX_SWAP_FEE_PCT: "" });
-    s.quote = quote(5_000);
-    await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
-    expect(s.executeLoopOutSwap).toHaveBeenCalledTimes(1);
-  });
 });

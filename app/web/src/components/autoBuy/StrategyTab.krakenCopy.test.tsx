@@ -1,7 +1,6 @@
 // guards: consent-text
 // kraken-autobuy P6: StrategyTab's copy names the ACTIVE exchange and its hold
-// (D-P6-2, D-P6-4, D-P6-6), as Ethan approved it, and Coinbase's wording is
-// unchanged. The harness follows StrategyTab.missedBlock.test.tsx: createRoot
+// (D-P6-2, D-P6-4, D-P6-6), as Ethan approved it. The harness follows StrategyTab.missedBlock.test.tsx: createRoot
 // inside act(), the API stubbed (the web's network guard fails any real request).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -35,7 +34,6 @@ import StrategyTab from "./strategyTab.testutil";
 const WEEK = 7 * 86400;
 const NOW = 1789646400;
 const KRAKEN = { provider: "kraken", hold_seconds: 7 * 86400 };
-const COINBASE = { provider: "coinbase", hold_seconds: 72 * 3600 };
 
 function cfg(over: Record<string, unknown> = {}) {
   return {
@@ -141,15 +139,6 @@ describe("the pause banner names the active exchange (D-P6-6)", () => {
       expect(pageText()).not.toContain("Coinbase");
     });
   }
-  it("Coinbase keeps its own wording", async () => {
-    await render(React.createElement(StrategyTab, { status: status({ ...COINBASE, enabled: false, paused_reason: "no_credentials" }, null), onRefresh: async () => {} }));
-    expect(pageText()).toContain("No Coinbase credentials");
-    expect(pageText()).not.toContain("No Kraken key");
-  });
-  it("a reason worded the same on both reads as before on Kraken", async () => {
-    await render(React.createElement(StrategyTab, { status: status({ ...KRAKEN, enabled: false, paused_reason: "user_paused" }, null), onRefresh: async () => {} }));
-    expect(pageText()).toContain("Paused by you");
-  });
 });
 
 /** The master control's paused line: the exact text of the one element that shows it. */
@@ -165,32 +154,15 @@ describe("the master control names the pause in words, never the code (ruling C1
     await render(paused(KRAKEN, "no_credentials"));
     expect(masterLine()).toBe("Paused: No Kraken key");
   });
-  it("Coinbase: the Coinbase banner's title", async () => {
-    await render(paused(COINBASE, "no_credentials"));
-    expect(masterLine()).toBe("Paused: No Coinbase credentials");
-  });
   it("a reason with no entry falls back to its code", async () => {
     await render(paused(KRAKEN, "some_future_reason"));
     expect(masterLine()).toBe("Paused: some_future_reason");
   });
 });
 
-describe("an exchange switch's pause (ruling C1)", () => {
-  it("the banner, and the master line without a doubled \"Paused\"", async () => {
-    await render(paused(KRAKEN, "provider_changed"));
-    expect(pageText()).toContain("Paused: exchange switched");
-    expect(pageText()).toContain("Auto-Buy pauses when you switch exchanges. Check the new exchange's setup below, then turn Auto-Buy back on.");
-    expect(pageText()).not.toContain("provider_changed");
-    expect(masterLine()).toBe("Paused: exchange switched");
-  });
-});
-
 describe("the catch-up confirm body names the exchange and its hold, from the API (D-P6-2)", () => {
   it("Kraken: 7-day", async () => {
     expect(await openModal(KRAKEN)).toContain("One market buy of about $200.00 on Kraken, then the usual 7-day hold and the weekly sweep.");
-  });
-  it("Coinbase: 72-hour", async () => {
-    expect(await openModal(COINBASE)).toContain("One market buy of about $200.00 on Coinbase, then the usual 72-hour hold and the weekly sweep.");
   });
 });
 

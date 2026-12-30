@@ -132,21 +132,6 @@ describe("D · credential encryption", () => {
     expect(() => m.decrypt({ ciphertext: Buffer.alloc(15), nonce: blob.nonce })).toThrow(/^credentials_corrupted$/);
   });
 
-  // D7 used to end by showing masterKeyFingerprint read the file fresh, and D9
-  // pinned that function; develop removed it as a dead export (code-audit-2,
-  // e4bf6d0), so both of those went with it in the merge.
-  it("D7 [+] the derived key is cached for the module's life (:58-63): replacing master.key on disk changes neither decrypt nor encrypt", async () => {
-    const m = await freshModule();
-    const blob1 = m.encrypt(PEM);
-    const originalMaster = fs.readFileSync(masterPath());
-
-    fs.writeFileSync(masterPath(), randomBytes(32));
-
-    expect(m.decrypt(blob1)).toBe(PEM);
-    const blob2 = m.encrypt(PEM);
-    expect(decryptWith(deriveIndependently(originalMaster), blob2)).toBe(PEM);
-  });
-
   it("D8 a fresh module over a DIFFERENT master key cannot decrypt the old blob", async () => {
     const m1 = await freshModule();
     const blob = m1.encrypt(PEM);

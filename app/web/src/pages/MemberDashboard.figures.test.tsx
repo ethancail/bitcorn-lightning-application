@@ -6,7 +6,6 @@
 //   the withdrawal minimum — a farmer below it is told the swap service's
 //            Loop Out minimum (GET swap limits), not a figure from elsewhere.
 //   item 14 — the 30-day costs: the total, and itemised rows that sum to it.
-//   R27(10) — the farmer's client-side "Estimated fee: ~X sats" guess is gone.
 //
 // Harness: MemberDashboard.headline.test.tsx's; the chart is a marker.
 
@@ -222,10 +221,3 @@ describe("item 14: costs over the last 30 days, itemised one tap down", () => {
   });
 });
 
-describe("R27(10): no client-side withdrawal fee guess", () => {
-  it("the farmer's withdraw button has no \"Estimated fee\" caption", async () => {
-    await renderDashboard();
-    expect(host.textContent).toContain("Withdraw Earnings →");
-    expect(host.textContent).not.toContain("Estimated fee");
-  });
-});

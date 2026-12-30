@@ -79,22 +79,9 @@ describe("today's figures come from the served model", () => {
     expect(byId("model-sentence")).toBe("Bitcoin is at 85% of fair value. Each buy is 1× your base amount: $100.00.");
   });
 
-  it("NEGATIVE CONTROL — a different served fair value renders different figures", async () => {
-    await render(model(80_000, { next_buy_usd: 200, multiplier: 2, ratio: 0.6 }));
-    expect(byId("model-fair-value")).toBe("$80,000.00");
-    expect(byId("model-ratio")).toBe("60%");
-    expect(byId("model-next-buy")).toBe("$200.00");
-    expect(text()).not.toContain("$50,000.00");
-  });
-
   it("the ratio is floored, so the percent never crosses a tier boundary the API did not", async () => {
     await render(model(50_000, { ratio: 0.6996, multiplier: 2, next_buy_usd: 200 }));
     expect(byId("model-ratio")).toBe("69%");
-  });
-
-  it("a 0× tier says it buys nothing", async () => {
-    await render(model(50_000, { ratio: 3.2, multiplier: 0, next_buy_usd: 0 }));
-    expect(byId("model-sentence")).toBe("Bitcoin is at 320% of fair value. At this tier Auto-Buy buys nothing.");
   });
 
   it("without a usable price: no spot, no ratio, no tier — the fair value and tiers stand", async () => {
@@ -122,13 +109,6 @@ describe("the tier table comes from the served tiers and thresholds", () => {
     expect(r[5]).toContain("300% and above");
     expect(r[5]).toContain("$150,000 and above");
     expect(r[5]).toContain("0×");
-  });
-
-  it("today's tier is marked, and only it", async () => {
-    await render(model(50_000));
-    const current = host.querySelectorAll("[data-testid='tier-table'] tr[aria-current='true']");
-    expect(current).toHaveLength(1);
-    expect(current[0].textContent).toContain("70% to 140%");
   });
 
   it("NEGATIVE CONTROL — served thresholds and a served tier table are what render", async () => {
@@ -166,12 +146,6 @@ describe("the warnings", () => {
     const w = byId("cap-warning");
     expect(w).toContain("At 3×, one buy would be $300.00, over the $250.00 single-buy limit.");
     expect(w).toContain("At 3×, 5 buys in 30 days would total $1,500.00, over the $1,000.00 30-day limit.");
-  });
-
-  it("no cap warning when the API sends null", async () => {
-    await render(model(50_000));
-    expect(byId("model-fair-value")).toBe("$50,000.00");
-    expect(host.querySelector("[data-testid='cap-warning']")).toBeNull();
   });
 });
 

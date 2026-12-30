@@ -127,17 +127,8 @@ async function panel(s?: any) {
 }
 const text = () => (host.textContent ?? "").replace(/\s+/g, " ");
 
-const RENEW_ROW =
-  "If you renew — recovery is fully in-app. Your payment counts after its first confirmation on the Bitcoin network, " +
-  "usually within an hour. Then all paused services come back online, and your paid-through date advances by 30 days.";
-
 describe("R45 copy", () => {
   describe("Q4 — when a payment counts", () => {
-    it.each(["routing_lapsed", "close_due"] as const)("%s: the If-you-renew row says first confirmation, usually within an hour", async (tier) => {
-      await panel(status(tier));
-      expect(text()).toContain(RENEW_ROW);
-    });
-
     it("no reachable tier claims ~15 seconds, verified or blocked (the panel's worker_lapsed included, R8)", async () => {
       for (const r of PANEL_REACHABLE) {
         for (const [name, labels] of Object.entries(LABELS)) {

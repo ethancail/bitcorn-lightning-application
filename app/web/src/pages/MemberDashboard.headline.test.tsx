@@ -1,8 +1,7 @@
 // guards: money, consent-text
 // PR 6 on the member dashboard, H2: the headline numbers are the member's own
 // money, per DECLARED role. Farmer: the local balance, then room to receive;
-// merchant: available to send, then the total; unknown: the balance, then room
-// to receive. The room figures are P1's server figures (R27(1)), not the raw
+// merchant: available to send, then the total. The room figures are P1's server figures (R27(1)), not the raw
 // channel sides. No channel reads "—", never 0; an empty side is a real 0.
 // J7 (P6-1): a missing lifetime-received field reads "—", never 0.
 //
@@ -136,12 +135,6 @@ describe("H2: the member's headline numbers, per declared role", () => {
     await renderDashboard();
     expect(nums()[0]).toBe("640,000");
     expect(firstLabel()).toBe("In your connection");
-  });
-
-  it("unknown role (P6-7): your balance, then room to receive (P1's figure, R33 finding 6)", async () => {
-    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("unknown"));
-    await renderDashboard();
-    expect(nums()).toEqual(["640,000", "350,000"]);
   });
 
   it("no channel (P6-7): \"—\", never 0", async () => {

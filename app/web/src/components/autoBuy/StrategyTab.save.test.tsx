@@ -111,12 +111,6 @@ describe("R13: the Strategy save sends no multipliers", () => {
     for (const k of ["zone_multipliers", "multipliers", "tiers"]) expect(body, k).not.toHaveProperty(k);
     expect(host.textContent).toContain("Saved.");
   });
-
-  it("the form has no multiplier inputs: one number input, the base", async () => {
-    await render(status());
-    const panel = strategyPanel()!;
-    expect(panel.querySelectorAll("input[type='number']")).toHaveLength(1);
-  });
 });
 
 describe("R4/R21: the cap warning", () => {

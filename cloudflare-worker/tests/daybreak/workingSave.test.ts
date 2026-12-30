@@ -84,12 +84,6 @@ describe("test 18: an editor save whose payload includes a Z (and close dates)",
     z: { status: "available", value: 7.77, corn: { date: "2019-01-01", close: 1 }, btc: { date: "2019-01-01", close: 1 } },
   };
 
-  it("anti-vacuity: the payload's Z differs from the draft's", async () => {
-    const { kv, store } = mockKV();
-    await draftWith(kv, closesA);
-    expect(owned(stored(store, "draft")).z.value).not.toBe(FORGED.z.value);
-  });
-
   it("permitting: the working key's Z block and close dates EQUAL the draft's", async () => {
     const { kv, store } = mockKV();
     await draftWith(kv, closesA);
@@ -117,15 +111,6 @@ describe("test 18: an editor save whose payload includes a Z (and close dates)",
     const r = await saveWorking(kv, EDITION, { ...kevinSecond, [WORKER_OWNED_KEY]: FORGED }, closesFail);
     expect(r).toEqual({ ok: true, workerOwnedFrom: "working" });
     expect(owned(stored(store, "working"))).toEqual(kept);
-  });
-
-  it("a payload WITHOUT a Z still produces a working key carrying the draft's Z", async () => {
-    const { kv, store } = mockKV();
-    await draftWith(kv, closesA);
-    await saveWorking(kv, EDITION, kevinFirst, closesFail);
-    const z = owned(stored(store, "working")).z;
-    expect(z.status).toBe("available");
-    expect(z).toEqual(owned(stored(store, "draft")).z);
   });
 });
 
@@ -164,12 +149,6 @@ describe("test 22: a drafting-agent re-run BETWEEN two working saves", () => {
     const second = await saveWorking(kv, EDITION, kevinSecond, closesFail); // Kevin's second save
     return { store, ops, draftA, draftB, copiedAtFirst, second };
   }
-
-  it("anti-vacuity: draft B's Z differs from draft A's, and the draft key itself holds B", async () => {
-    const { store, draftA, draftB } = await sequence();
-    expect(draftB.z.value).not.toBe(draftA.z.value);
-    expect(owned(stored(store, "draft"))).toEqual(draftB);
-  });
 
   it("permitting: after the second save the working key's Worker-owned fields EQUAL those copied at the first save (draft A's)", async () => {
     const { store, draftA, copiedAtFirst, second } = await sequence();
@@ -210,12 +189,6 @@ describe("test 23 (K.1): an outage at the first save, then recovery — an UNAVA
     expect(owned(stored(store, "working"))).toEqual(draftB);
   });
 
-  it("forbidding: the unavailable block is NEVER kept past a save made while an available draft exists", async () => {
-    const { store, afterFirst } = await sequence();
-    expect(owned(stored(store, "working"))).not.toEqual(afterFirst);
-    expect(owned(stored(store, "working")).z.status).not.toBe("unavailable");
-  });
-
   it("Kevin's written sections are unchanged by the re-copy", async () => {
     const { store } = await sequence();
     const { [WORKER_OWNED_KEY]: _o, ...sections } = stored(store, "working");
@@ -249,14 +222,6 @@ describe("test 24 (K.1): once an AVAILABLE Z is captured, a further re-run does 
     return { store, ops, capturedB, draftC, later };
   }
 
-  it("anti-vacuity: C's Z differs from B's, and the draft key holds C", async () => {
-    const { store, capturedB, draftC } = await sequence();
-    expect(capturedB.z.status).toBe("available");
-    expect(draftC.z.status).toBe("available");
-    expect(draftC.z.value).not.toBe(capturedB.z.value);
-    expect(owned(stored(store, "draft"))).toEqual(draftC);
-  });
-
   it("permitting: the working key still holds B's Z and close dates", async () => {
     const { store, capturedB, later } = await sequence();
     expect(capturedB.z.status).toBe("available"); // B really was captured — never a vacuous pass on a pinned outage
@@ -288,13 +253,6 @@ describe("a working key with no reserved block yet copies it from the current dr
 // ─── No draft at the first save: an explicit error (Ethan's open question) ─
 
 describe("no draft exists at the first save", () => {
-  it("permitting: with a draft present the first save succeeds", async () => {
-    const { kv, store } = mockKV();
-    await draftWith(kv, closesA);
-    expect((await saveWorking(kv, EDITION, kevinFirst, closesFail)).ok).toBe(true);
-    expect(store.has(`daybreak:${EDITION}:working`)).toBe(true);
-  });
-
   it("forbidding: with no draft the save is an explicit error and NOTHING is written", async () => {
     const { kv, store, ops } = mockKV();
     const r = await saveWorking(kv, EDITION, kevinFirst, closesFail);

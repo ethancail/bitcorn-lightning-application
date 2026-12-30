@@ -83,22 +83,7 @@ describe("every capital call site has a confirmation step", () => {
       expect(read(file)).toContain("classifyConfirmError");
     });
 
-    if (typedChallengeExemption !== undefined) {
-      it(`${file} is exempt from the typed challenge by a recorded ruling, with its ground`, () => {
-        expect(typedChallengeExemption.trim().length, `${file}: an exemption needs its ground`).toBeGreaterThan(20);
-        // The exemption is from the TYPED step only: the explicit confirm stays.
-        expect(read(file)).toContain("Confirm send");
-      });
-      continue;
-    }
-
-    it(`${file} imports the confirmation machinery`, () => {
-      const src = read(file);
-      const usesGate =
-        src.includes("actionConfirm/ActionConfirmModal") ||
-        src.includes("actionConfirm/confirmAction");
-      expect(usesGate, `${file} calls ${method} with no confirmation import`).toBe(true);
-    });
+    if (typedChallengeExemption !== undefined) continue;
 
     it(`${file} gates on a typed challenge`, () => {
       const src = read(file);

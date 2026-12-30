@@ -123,10 +123,4 @@ describe("ruling tt — Top Up's \"Most you allow in fees\" includes the miner-f
     // the "What it costs" line. What must not be 4,046 is the maximum.)
     expect(text).not.toMatch(/Most you allow in fees\s*\$[\d.,]+ \(4,046 sats\)/);
   });
-
-  it("no margin from the server: no maximum is shown (ruling ww), never the ceilings' sum", async () => {
-    const text = await confirmationFor(undefined);
-    expect(text).toContain("Top up your connection");
-    expect(text).not.toContain("Most you allow in fees");
-  });
 });

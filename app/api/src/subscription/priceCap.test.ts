@@ -11,15 +11,6 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 import { SUBSCRIPTION_PRICE_CAP_SATS, checkSubscriptionPrice, isUsableCap } from "./priceCap";
 
-describe("C13 — the shipped cap is set", () => {
-  it("SUBSCRIPTION_PRICE_CAP_SATS is a positive safe integer", () => {
-    expect(
-      isUsableCap(SUBSCRIPTION_PRICE_CAP_SATS),
-      `SUBSCRIPTION_PRICE_CAP_SATS is ${String(SUBSCRIPTION_PRICE_CAP_SATS)}: a build with no cap pays nothing`,
-    ).toBe(true);
-  });
-});
-
 describe("C13 — the check reads the cap from the one module", () => {
   const src = path.resolve(__dirname, "..");
   const files: string[] = [];

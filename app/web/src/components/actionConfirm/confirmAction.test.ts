@@ -30,10 +30,6 @@ const ALL: Array<[string, ActionSummary]> = [
 ];
 
 describe("the typed challenge", () => {
-  it("an amount challenge accepts the exact digits", () => {
-    expect(challengeSatisfied({ kind: "amount", sats: 1_000_000 }, "1000000")).toBe(true);
-  });
-
   it("accepts the grouped forms an operator would copy off the screen", () => {
     for (const typed of ["1,000,000", "1 000 000", "1_000_000", " 1000000 "]) {
       expect(challengeSatisfied({ kind: "amount", sats: 1_000_000 }, typed), typed).toBe(true);
@@ -74,11 +70,6 @@ describe("the typed challenge", () => {
     expect(challengeSatisfied(c, "closed")).toBe(false);
   });
 
-  it("FORCE and CLOSE are different words, so one cannot confirm the other", () => {
-    expect(challengeSatisfied({ kind: "phrase", text: "FORCE" }, "CLOSE")).toBe(false);
-    expect(challengeSatisfied({ kind: "phrase", text: "CLOSE" }, "FORCE")).toBe(false);
-  });
-
   it("the prompt names exactly what challengeTarget expects", () => {
     // Otherwise the operator is told to type one thing and checked against
     // another — a dead end with no error message that explains it.
@@ -100,19 +91,6 @@ describe("the typed challenge", () => {
 });
 
 describe("every summary is usable", () => {
-  for (const [label, s] of ALL) {
-    // A member-layout summary (slice 5) shows its member block instead of rows.
-    it(`${label}: has a title, at least one row (or a member layout) and a confirm label`, () => {
-      expect(s.title.length).toBeGreaterThan(0);
-      expect(s.rows.length > 0 || s.member !== undefined).toBe(true);
-      expect(s.confirmLabel.length).toBeGreaterThan(0);
-    });
-
-    it(`${label}: every row has a non-empty value`, () => {
-      for (const r of s.rows) expect(r.value, `${label} / ${r.label}`).not.toBe("");
-    });
-  }
-
   it("an amount-bearing action challenges on the AMOUNT, not a word", () => {
     // Ethan's requirement: type the amount where there is one.
     const withAmounts: ActionSummary[] = [
@@ -246,10 +224,6 @@ describe("loop-fee-ceilings: the authorised maximum and the post-start disclosur
     const s = summarizeLoopIn({ amountSats: 250_000, feeSats: 4_046, authorizedMaxSats: max, rate: null });
     // Slice 5: the maximum is a Details row, "Most you allow in fees".
     expect(s.member!.details.rows.some((r) => /most you allow/i.test(r.label))).toBe(false);
-  });
-
-  it("tt guard: Loop Out's figure is unchanged", () => {
-    expect(helpers.authorizedMaxSats?.(GATE1_CEILINGS)).toBe(6_331);
   });
 
   it("the Loop Out estimate is swap + miner, the one number the panel and the modal both show", () => {

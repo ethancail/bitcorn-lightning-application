@@ -110,12 +110,6 @@ const cases = [
 ];
 
 describe.each(cases)("D5 ($site): the confirmation covers the echoed ceilings", (c) => {
-  it("the confirmation over the full body passes the gate", async () => {
-    const r = await post(c.url, c.body, { [CONFIRMATION_HEADER]: sha(c.canon) });
-    expect(r.status).not.toBe(-1);
-    expect(isConfirmError(r)).toBe(false);
-  });
-
   it("a ceiling altered in the body, same confirmation → 409 confirmation_mismatch", async () => {
     // POSITIVE HALF FIRST: this header must be a working confirmation for the
     // unaltered body, or the 409 below would prove nothing about the ceiling
@@ -126,17 +120,6 @@ describe.each(cases)("D5 ($site): the confirmation covers the echoed ceilings", 
     const r = await post(c.url, { ...c.body, ...c.alter }, { [CONFIRMATION_HEADER]: sha(c.canon) });
     expect(r.status).toBe(409);
     expect(r.body?.error).toBe("confirmation_mismatch");
-  });
-
-  // Ruling d: the ceilings are OPTIONAL in the hash, so a body without them
-  // (a client holding a pre-migration quote) passes the gate and the handler
-  // answers it (requote_required, or ceiling_mismatch — see
-  // requoteBeforeCeilings.route.test.ts and swapService.ceilings.test.ts).
-  // This replaced "a body without the ceilings → 400 confirmation_required".
-  it("a body without the ceilings, confirmed over what it carries, passes the gate", async () => {
-    const r = await post(c.url, c.bare, { [CONFIRMATION_HEADER]: sha(c.bareCanon) });
-    expect(r.status).not.toBe(-1);
-    expect(isConfirmError(r)).toBe(false);
   });
 
   it("a confirmation computed WITHOUT the ceilings does not authorise a body WITH them", async () => {

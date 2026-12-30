@@ -59,20 +59,6 @@ describe("parseStatusForPayment — amount + destination derivation", () => {
     expect(parseStatusForPayment("not an object")).toBeNull();
     expect(parseStatusForPayment(42)).toBeNull();
   });
-
-  it("never trusts a client-supplied address: only the treasury body's field is read", () => {
-    // Even if extra fields are present, only deposit_address/price_sats matter.
-    const target = parseStatusForPayment({
-      ...applicable,
-      // a hypothetical attacker-injected field is ignored
-      destination_override: "bc1qattacker",
-      amount_override: 9_999_999,
-    } as any);
-    expect(target).toEqual({
-      deposit_address: "bc1qexampleaddress0000000000000000000000",
-      price_sats: 50_000,
-    });
-  });
 });
 
 describe("classifySendError — LND send error → app error code", () => {

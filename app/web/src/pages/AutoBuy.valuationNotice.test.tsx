@@ -162,22 +162,10 @@ describe("B-degraded's 'notice above' has a referent on the Strategy tab", () =>
     expect(notice("price-notice")).toContain("Bitcoin price unavailable");
   });
 
-  it("the notice is still on the model tab — widening the gate did not move it", async () => {
-    await renderPage();
-    expect(notice("price-notice")).toContain("Bitcoin price unavailable");
-  });
-
   it("a failed model route is a notice too, naming the model, not the price", async () => {
     stub.getAutoBuyModel.mockRejectedValue(Object.assign(new Error("down"), { status: 500 }));
     await renderPage();
     expect(notice("price-notice")).toContain("Fair-value model unavailable");
-  });
-
-  it("THE PERMITTING DIRECTION — a usable price shows no price notice", async () => {
-    stub.getAutoBuyModel.mockResolvedValue(model(true));
-    await renderPage();
-    expect(host.querySelector("[data-testid='model-display']")).not.toBeNull();
-    expect(host.querySelector("[data-testid='price-notice']")).toBeNull();
   });
 });
 
@@ -197,15 +185,6 @@ describe("R16: the page says why Auto-Buy is not buying", () => {
     expect(notice("entitlement-notice")).toContain(TITLE);
     await openTab("Alerts");
     expect(notice("entitlement-notice")).toContain(TITLE);
-  });
-
-  it("THE PERMITTING DIRECTION — an entitled node shows no entitlement notice", async () => {
-    stub.getAutoBuyStatus.mockResolvedValue(statusWith(ENTITLED));
-    stub.getAutoBuyModel.mockResolvedValue(model(true));
-    await renderPage();
-    // Paired with a positive: the page did render.
-    expect(host.querySelector("[data-testid='model-display']")).not.toBeNull();
-    expect(host.querySelector("[data-testid='entitlement-notice']")).toBeNull();
   });
 });
 

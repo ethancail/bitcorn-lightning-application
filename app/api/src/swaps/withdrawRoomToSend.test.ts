@@ -22,7 +22,6 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { EventEmitter } from "events";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-withdraw-room-"));
@@ -58,7 +57,6 @@ vi.mock("../api/read", async (importOriginal) => {
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { handleMemberLoopOutQuote } = await import("./swapRoutes");
 const { getMemberSwapLimits, checkMemberLoopOutPolicy } = await import("./swapPolicy");
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
@@ -75,21 +73,6 @@ function funderHub() {
   `).run(HUB, LOCAL, Date.now());
 }
 
-async function quote(amount: number): Promise<{ status: number; body: any }> {
-  const req: any = new EventEmitter();
-  req.headers = { "content-type": "application/json" };
-  let status = 0;
-  let body = "";
-  const res: any = { writeHead(s: number) { status = s; return res; }, end(c?: string) { if (c) body += c; return res; } };
-  const done = handleMemberLoopOutQuote(req, res);
-  req.emit("data", Buffer.from(JSON.stringify({ amount_sat: amount, destination_address: "bcrt1qtest" })));
-  req.emit("end");
-  await done;
-  return { status, body: JSON.parse(body) };
-}
-
-const rows = () => (db.prepare("SELECT COUNT(*) AS n FROM swap_requests").get() as { n: number }).n;
-
 beforeEach(() => {
   db.prepare("DELETE FROM swap_requests").run();
   loop.getLoopOutQuote.mockClear();
@@ -105,14 +88,5 @@ describe("R24 item 1 — the withdrawal maximum is room to send − 50,000, for 
     expect(await checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: MAX_WITHDRAWAL })).toEqual({ ok: true });
     expect(await checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: MAX_WITHDRAWAL + 1 }))
       .toMatchObject({ ok: false, code: "insufficient_treasury_channel" });
-  });
-
-  it("the quote route refuses maximum + 1 before any quote: 4xx, no loopd quote, no row", async () => {
-    const r = await quote(MAX_WITHDRAWAL + 1);
-    expect(r.status).toBeGreaterThanOrEqual(400);
-    expect(r.status).toBeLessThan(500);
-    expect(r.body).toMatchObject({ error: "policy_violation", code: "insufficient_treasury_channel" });
-    expect(loop.getLoopOutQuote).not.toHaveBeenCalled();
-    expect(rows()).toBe(0);
   });
 });

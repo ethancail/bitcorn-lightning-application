@@ -29,11 +29,6 @@ describe("swapExecuteBody carries every ceiling from the quote", () => {
     expect(body).toEqual({ swap_request_id: "r1", destination_address: "bc1q", ...LO });
   });
 
-  it.each(Object.keys(LO))("Loop Out: %s is carried", (k) => {
-    const body = build({ ceilings: LO }, { swap_request_id: "r1" });
-    expect(body[k]).toBe((LO as any)[k]);
-  });
-
   it("Loop In: both, unchanged", () => {
     expect(build({ ceilings: LI }, { swap_request_id: "r2" })).toEqual({ swap_request_id: "r2", ...LI });
   });

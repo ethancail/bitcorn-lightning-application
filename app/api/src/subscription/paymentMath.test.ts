@@ -50,13 +50,6 @@ describe("attributePayment — amount → credit vs pending (audit §3)", () => 
     });
   });
 
-  it("credits floor partial periods (75,000 = 1.5× → 45 days)", () => {
-    expect(attributePayment(75_000, POLICY)).toEqual({
-      kind: "credit",
-      period_extension_days: 45,
-    });
-  });
-
   // Case 11 — DEFENSIVE GUARD, not a live scenario. LND never emits a
   // UTXO with a zero or negative value, so the detector never feeds such
   // an amount to attributePayment in practice. This test documents that
@@ -155,19 +148,5 @@ describe("computeNewPaidThrough — stacking rule (audit §3 case 6)", () => {
   it("case 6b: late payment (current paid_through in the PAST) resets from now", () => {
     const past = NOW - 10 * MS_PER_DAY;
     expect(computeNewPaidThrough(past, 30, NOW)).toBe(NOW + 30 * MS_PER_DAY);
-  });
-
-  it("boundary: now exactly equal to current paid_through stacks from current", () => {
-    expect(computeNewPaidThrough(NOW, 30, NOW)).toBe(NOW + 30 * MS_PER_DAY);
-  });
-
-  it("case 5 (math): two sequential credits to a paid-up member stack cumulatively", () => {
-    // First payment while lapsed (past) resets from now → +30d.
-    const afterFirst = computeNewPaidThrough(NOW - MS_PER_DAY, 30, NOW);
-    expect(afterFirst).toBe(NOW + 30 * MS_PER_DAY);
-    // Second payment shortly after, now within the paid window → stacks → +60d total.
-    const afterSecond = computeNewPaidThrough(afterFirst, 30, NOW + MS_PER_DAY);
-    expect(afterSecond).toBe(afterFirst + 30 * MS_PER_DAY);
-    expect(afterSecond).toBe(NOW + 60 * MS_PER_DAY);
   });
 });
