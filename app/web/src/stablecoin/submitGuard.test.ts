@@ -242,8 +242,8 @@ describe("validateSettlementSubmit — guard ORDER", () => {
       [{ routerAddress: undefined }, /Contract state not loaded yet/],
       [{ isPaused: true }, /Settlements are paused/],
       [{ recipient: "nope" }, /Recipient must be a 0x address/],
-      [{ amount: "0" }, /Amount must be a positive USDC value/],
-      [{ amount: "abc" }, /Amount must be a positive USDC value/],
+      [{ amount: "0" }, /Type the amount in numbers only/],
+      [{ amount: "abc" }, /Type the amount in numbers only/],
       [{ hasPublicClient: false }, /Wallet RPC not available/],
     ];
     for (const [spoil, expected] of cases) {
@@ -277,6 +277,16 @@ describe("validateSettlementSubmit — derived values on success", () => {
     for (const recipient of [good, good.toLowerCase(), "0x" + good.slice(2).toUpperCase(), "0X" + good.slice(2)]) {
       expect(validateSettlementSubmit(validInput({ recipient }))).toMatchObject({ ok: true, recipientAddress: good.toLowerCase() });
     }
+  });
+
+  // Catches a bill "paid" to the member themselves, who pasted their own address: the elevator gets nothing.
+  it("refuses the linked wallet's own address, however its letters are written, and takes one that only looks like it", () => {
+    const own = "0x90F79bf6EB2c4f870365E785982E1f101E93b906";
+    const from = { walletAddress: own, registeredWalletAddress: own.toLowerCase() };
+    for (const recipient of [own, own.toLowerCase(), "0x" + own.slice(2).toUpperCase(), ` 0X${own.slice(2)} `]) {
+      expect(validateSettlementSubmit(validInput({ ...from, recipient }))).toEqual({ ok: false, message: expect.stringMatching(/your own address.*Nothing was sent/) });
+    }
+    expect(validateSettlementSubmit(validInput({ ...from, recipient: own.toLowerCase().replace("b906", "b907") }))).toMatchObject({ ok: true });
   });
 
   it("trims surrounding whitespace from the recipient", () => {

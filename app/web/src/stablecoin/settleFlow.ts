@@ -23,7 +23,13 @@
 //      when it is in the member's list they are told so. And the same bill by
 //      another wallet (twoWallets.ts), whether it may have gone or did. Read afresh here, and again just before the payment itself,
 //      since an approval can take minutes.
-//   1. Funds, read live on the settlement chain: USDC at least the amount. A
+//   0e. BitCorn's fee, read live: the rate that the page's figures were worked out with.
+//      The amount sent is the total, and the contract takes its fee out of that, so with a higher
+//      rate they would get less than the member typed. Another rate stops the run, and the page shows
+//      the new figures first. One that can't be read stops it too: this is no hiccup to go on
+//      over, because nobody would see what they get. Read again just before the payment itself, like 0d. What
+//      is left is the time the wallet is open: the contract takes no "at most this fee".
+//   1. Funds, read live on the settlement chain: USDC at least the amount (BitCorn's fee is in it). A
 //      read that fails lets the send through (fail open): an RPC hiccup must
 //      never block a funded member, and the wallet and the chain still refuse
 //      an unfunded send.
@@ -31,7 +37,8 @@
 //      still pay, if it is one that takes its own fee in USDC (MetaMask). It charges that fee for each confirmation,
 //      out of what is left after the payment. So such a send needs: the fee
 //      shown on the page first; USDC for the amount plus
-//      WALLET_FEE_RESERVE_UNITS (here an unreadable balance refuses); and the
+//      WALLET_FEE_RESERVE_UNITS (counted in rule 1, so that "the most they can get"
+//      leaves room for it; here an unreadable balance refuses); and the
 //      one request of rule 2b, whatever the allowance. It never takes the
 //      two-step flow (3 to 5): a wallet that can't make the one request, or
 //      refuses it, ends the run.
@@ -86,8 +93,9 @@ import { isChainMismatchError, type EnsureChainResult } from "./walletChain";
 import { isBatchRefusal, type BatchResult, type BatchSupport } from "./settleBatch";
 import type { ScreenResponse } from "./client";
 import type { ElsewhereHold } from "./twoWallets";
-import type { Hold, TryEnd } from "./unclearTries";
-import { formatUsdcGrouped } from "./contract";
+import type { Hold, TryEnd, Went } from "./unclearTries";
+import { AMOUNT_TYPED, mostTheyCanGet } from "./amountTyped";
+import { formatUsdcGrouped, inCents } from "./contract";
 import { LIST_UNAVAILABLE, OWN_WALLET_LISTED, RECIPIENT_LISTED } from "./sanctionsCopy";
 import {
   WALLET_TIMEOUT_MS,
@@ -146,7 +154,9 @@ export interface SettleCalls {
   /** An earlier try for this same payment, read afresh: it is in the member's
    *  list, or it may have gone and can't be ruled out yet. Null: neither.
    *  `last`: the wallet is asked for the payment right after this. */
-  checkEarlier: (last: boolean) => Promise<{ kind: "went"; otherNote?: boolean } | Hold | ElsewhereHold | null>;
+  checkEarlier: (last: boolean) => Promise<Went | Hold | ElsewhereHold | null>;
+  /** BitCorn's fee as the contract has it now, in basis points. */
+  readFeeBps: () => Promise<number>;
   readUsdcBalance: () => Promise<bigint>;
   readEthBalance: () => Promise<bigint>;
   /** What the network asks for a unit of gas now, in wei. */
@@ -185,7 +195,10 @@ export interface SettleCalls {
 }
 
 export interface SettleRequest {
+  /** What leaves the wallet for the contract, BitCorn's fee in it. */
   amountUnits: bigint;
+  /** The rate that amount and the page's figures were worked out with. */
+  feeBps: number;
   /** The connected wallet's name, for the messages ("MetaMask"). */
   walletName: string;
   /** Whether that wallet can take its own fee in USDC (MetaMask). It can then give any payment to a relayer, so its transaction count proves nothing. */
@@ -196,15 +209,15 @@ export interface SettleRequest {
   chainLabel?: string;
 }
 
-/** `try_again`: only time puts it right, and the same check can be made anew. */
-export type RefusalFix = "add_usdc" | "change_address" | "see_wallet_fee" | "try_again";
+/** `try_again`: only time puts it right, and the same check can be made anew. `see_fee`: BitCorn's fee is another one now. */
+export type RefusalFix = "add_usdc" | "change_address" | "see_wallet_fee" | "see_fee" | "try_again";
 
 export type SettleOutcome =
   | { kind: "submitted"; txHash: Hex }
   | { kind: "wrong_chain"; walletChainId: number; switchError?: unknown }
   /** Stopped on purpose, and no USDC was sent; `message` says why. `fix` is the
-   *  way forward, when the page has one. */
-  | { kind: "refused"; message: string; fix?: RefusalFix }
+   *  way forward, when the page has one. `feeBps`: with `see_fee`, the rate now. */
+  | { kind: "refused"; message: string; fix?: RefusalFix; feeBps?: number }
   /** The page stopped waiting (Cancel, or a wallet prompt's time limit);
    *  `message` says what that means for the member's money. `mayBeSent`: the
    *  payment may still go out, or already has. */
@@ -271,15 +284,38 @@ function screenRefusal(screened: ScreenResponse | null): Refusal | null {
     : { kind: "refused", message: RECIPIENT_LISTED, fix: "change_address" };
 }
 
+/** Rule 0e. null: it couldn't be read. */
+function feeRefusal(now: number | null, shown: number): Refusal | null {
+  if (now === shown) return null;
+  return now === null
+    ? { kind: "refused", message: "We can't read BitCorn's fee right now. No USDC was sent. Try again in a minute.", fix: "try_again" }
+    : { kind: "refused", message: "BitCorn's fee changed. No USDC was sent. Look at the new figures before you send.", fix: "see_fee", feeBps: now };
+}
+
+const withFee = (amountUnits: bigint): string => `With BitCorn's fee this comes to ${formatUsdcGrouped(amountUnits)} USDC`;
+
 /** Rule 1. null: not read, so not refused. */
 function fundsRefusal(usdc: bigint | null, amountUnits: bigint): Refusal | null {
   if (usdc === null || usdc >= amountUnits) return null;
   return {
     kind: "refused",
-    message:
-      `You have ${formatUsdcGrouped(usdc)} USDC, less than the ${formatUsdcGrouped(amountUnits)} ` +
-      `you're sending. Nothing was sent.`,
+    message: `${withFee(amountUnits)}, and you have ${inCents(usdc)} USDC. Nothing was sent.`,
     fix: "add_usdc",
+  };
+}
+/** The same for MetaMask, whose own fee may come out of the same money (`reserve`), with what would go. */
+function fundsRefusalWithMost(usdc: bigint | null, { amountUnits, feeBps, walletName }: SettleRequest, reserve: bigint): Refusal | null {
+  const short = fundsRefusal(usdc === null ? null : usdc - reserve, amountUnits);
+  if (short === null || usdc === null) return null;
+  const left = usdc > reserve ? usdc - reserve : 0n;
+  const most = AMOUNT_TYPED === "what_they_get" ? mostTheyCanGet(left, feeBps) : left;
+  return {
+    ...short,
+    message:
+      `${withFee(amountUnits)}, and you have ${inCents(usdc)} USDC. ` +
+      (reserve > 0n ? `${walletName} takes its own fee in USDC too, so keep ${formatUsdcGrouped(reserve)} spare for it. ` : "") +
+      `Nothing was sent. ` +
+      (most > 0n ? `The most ${AMOUNT_TYPED === "what_they_get" ? "they can get" : "you can send"} is ${formatUsdcGrouped(most)} USDC.` : `You need to add some first.`),
   };
 }
 
@@ -288,7 +324,7 @@ function paymentLimitRefusal(limit: bigint | null, amountUnits: bigint): Refusal
   if (limit === null || amountUnits <= limit) return null;
   return {
     kind: "refused",
-    message: `The most you can send in one payment is ${formatUsdcGrouped(limit)} USDC. Nothing was sent.`,
+    message: `${withFee(amountUnits)}, and the most for one payment is ${formatUsdcGrouped(limit)} USDC. Nothing was sent.`,
   };
 }
 function leftTodayRefusal(left: bigint | null, amountUnits: bigint): Refusal | null {
@@ -296,8 +332,8 @@ function leftTodayRefusal(left: bigint | null, amountUnits: bigint): Refusal | n
   return {
     kind: "refused",
     message:
-      `All BitCorn payments share a limit for each 24 hours, and ` +
-      `${formatUsdcGrouped(left)} USDC of it is left right now. Send less, or try again ` +
+      `${withFee(amountUnits)}. All BitCorn payments share a limit for each 24 hours, and ` +
+      `${inCents(left)} USDC of it is left right now. Send less, or try again ` +
       `later. Nothing was sent.`,
     fix: "try_again",
   };
@@ -322,7 +358,7 @@ export async function checkForBitcornWallet(
     ?? paymentLimitRefusal(limit, amountUnits) ?? leftTodayRefusal(left, amountUnits);
 }
 
-async function readOrNull(read: () => Promise<bigint>): Promise<bigint | null> {
+async function readOrNull<T>(read: () => Promise<T>): Promise<T | null> {
   try {
     return await read();
   } catch {
@@ -481,7 +517,11 @@ async function runOnce(
     return {
       kind: "refused",
       message:
-        (earlier.otherNote
+        (earlier.otherUnits
+          ? `Your earlier try to send ${formatUsdcGrouped(BigInt(earlier.otherUnits))} USDC to the same address went ` +
+            `through, so this one wasn't sent. With BitCorn's fee, that can be this same bill. If this is another ` +
+            `payment, send it again.`
+          : earlier.otherNote
           ? "Your earlier try for the same amount to the same address went through, so this one wasn't " +
             "sent. If this is another payment, send it again."
           : "Your earlier try for this payment went through, so it wasn't sent again. If it isn't in your " +
@@ -492,14 +532,25 @@ async function runOnce(
   if (stopped) return stopped;
   calls.onProgress({ kind: "checking" });
 
-  // 1. Funds, before any wallet prompt.
-  const usdc = await wait(readOrNull(calls.readUsdcBalance), "check", false);
-  const short = fundsRefusal(usdc, amountUnits);
+  /** Rule 0e. */
+  async function stopForFee(note = ""): Promise<SettleOutcome | null> {
+    const changed = feeRefusal(await wait(readOrNull(calls.readFeeBps), "check", false), req.feeBps);
+    return changed && { ...changed, message: changed.message + note };
+  }
+  const otherFee = await stopForFee();
+  if (otherFee) return otherFee;
+
+  // 1. Funds, before any wallet prompt. With no ETH, or too little of it (1a), the wallet's own fee comes out of the USDC too.
+  const [usdc, eth, gasPrice] = await wait(
+    Promise.all([readOrNull(calls.readUsdcBalance), readOrNull(calls.readEthBalance), readOrNull(calls.readGasPrice)]),
+    "check",
+    false,
+  );
+  const noEth = ethPays(eth, gasPrice) === false;
+  const short = fundsRefusalWithMost(usdc, req, noEth && req.walletTakesFeeInUsdc ? WALLET_FEE_RESERVE_UNITS : 0n);
   if (short) return short;
 
-  // 1a. No ETH, or too little of it: the wallet's own fee comes out of the USDC.
-  const [eth, gasPrice] = await wait(Promise.all([readOrNull(calls.readEthBalance), readOrNull(calls.readGasPrice)]), "check", false);
-  const noEth = ethPays(eth, gasPrice) === false;
+  // 1a.
   if (noEth) {
     if (!req.walletTakesFeeInUsdc) {
       return {
@@ -513,19 +564,6 @@ async function runOnce(
       return {
         kind: "refused",
         message: "We couldn't read your USDC balance. Try again in a minute. Nothing was sent.",
-      };
-    }
-    if (usdc < amountUnits + WALLET_FEE_RESERVE_UNITS) {
-      const most = usdc - WALLET_FEE_RESERVE_UNITS;
-      return {
-        kind: "refused",
-        message:
-          `${walletName} takes its own fee in USDC, so keep ` +
-          `${formatUsdcGrouped(WALLET_FEE_RESERVE_UNITS)} spare for it. You have ` +
-          `${formatUsdcGrouped(usdc)} USDC, so ` +
-          (most > 0n ? `the most you can send is ${formatUsdcGrouped(most)}. ` : `you need to add some first. `) +
-          `Nothing was sent.`,
-        fix: "add_usdc",
       };
     }
     if (!req.walletFeeShown) {
@@ -581,7 +619,7 @@ async function runOnce(
     }
 
     calls.onProgress({ kind: "checking" });
-    const stopped = await stopForEarlier(true);
+    const stopped = (await stopForFee()) ?? (await stopForEarlier(true));
     if (stopped) return stopped;
     calls.onProgress({ kind: "paying", sent: false });
     calls.onPaymentAsked(false);
@@ -698,10 +736,8 @@ async function runOnce(
   // 5. Settle, and record it before anything else can go wrong.
   // The wallet's answer is recorded however it arrives: in time, or after the
   // page stopped waiting. Until it arrives, the prompt counts as open.
-  const stoppedLate = await stopForEarlier(
-    true,
-    approvedNow ? " Your approval stays in place for the next payment." : "",
-  );
+  const kept = approvedNow ? " Your approval stays in place for the next payment." : "";
+  const stoppedLate = (await stopForFee(kept)) ?? (await stopForEarlier(true, kept));
   if (stoppedLate) return stoppedLate;
   calls.onProgress({ kind: "settling" });
   calls.onPaymentAsked(!req.walletTakesFeeInUsdc);

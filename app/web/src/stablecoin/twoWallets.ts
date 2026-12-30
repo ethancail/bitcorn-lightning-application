@@ -10,11 +10,12 @@
 // the best reason there is not to pay the bill again, and only the words are different. The
 // page doesn't show it by itself: its list has only the linked wallet's payments.
 //
-// THE SAME BILL ISN'T THE SAME AMOUNT. On MetaMask's form a member types what
-// leaves, and on the BitCorn wallet's what the other person gets, so a bill of 100.00
-// leaves as 100.00 from the one and as 100.26 from the other. Two amounts to the same
+// THE SAME BILL ISN'T ALWAYS THE SAME AMOUNT. On both forms a member types what the other
+// person gets, and the fee goes on top: a bill of 100.00 leaves as 100.26 from either wallet. But as 100.51
+// once the fee is 0.5%; and until 2026-12-29 (R-131) a member typed what leaves on MetaMask's form, so what was
+// tried or paid there before, or is by an older version in another browser, is 100.00. Two amounts to the same
 // address that are no further apart than BitCorn's fee can ever make them count as one bill.
-// Counted so by mistake, it costs the member one question.
+// Counted so by mistake, it costs the member one question. MetaMask's own tries go by the same rule (unclearTries.ts).
 //
 // A LIST THAT WAS NEVER READ ISN'T AN EMPTY ONE. While this page hasn't read the node's list once for the wallet linked now, it doesn't know what the
 // others paid, and holds every bill. That ends by itself with the first answer. When the node goes on not answering (about a minute, PATIENCE),

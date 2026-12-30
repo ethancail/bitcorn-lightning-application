@@ -67,6 +67,13 @@ describe("viewerHeadlineAmount — the asymmetry", () => {
   });
 });
 
+it("a sent row never shows less than left, also when a fraction of a cent was typed", () => {
+  // Before 2026-12-29 what was typed on MetaMask's form is what left. The API's amount_human cuts it to cents.
+  const odd = { amount_units_raw: "25005000", fee_units_raw: "62512", net_units_raw: "24942488", amount_human: "25.00", fee_human: "0.06" };
+  expect(viewerHeadlineAmount(row({ ...odd, direction: "sent" }))).toBe("25.005");
+  expect(viewerHeadlineAmount(row({ ...odd, direction: "received" }))).toBe("24.94");
+});
+
 describe("netUnits — base-unit arithmetic, never string arithmetic", () => {
   it("is exact when the fee is below one cent", () => {
     // fee_human is "0.00" here, so a format-then-subtract selector would

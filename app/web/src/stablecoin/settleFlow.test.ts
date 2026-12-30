@@ -7,7 +7,8 @@
 // payment sent twice, once in the batch and once step by step. "A wallet with no
 // ETH" catches a member charged MetaMask's USDC fee twice, or left without the
 // USDC to pay it. "The contract's limits" catches a payment over a limit
-// reaching a wallet prompt.
+// reaching a wallet prompt. "BitCorn's fee" catches a payment that brings them less
+// than was typed because the rate has changed, or nobody could read it.
 //
 // What these do not cover: that SettlementForm passes its real wallet and RPC
 // calls in. The form cannot be rendered with a wallet here; that coupling
@@ -25,11 +26,14 @@ import {
   type SettleCalls,
   type SettleRequest,
 } from "./settleFlow";
+import { billFor } from "./amountTyped";
+import { parseUsdcAmount } from "./contract";
 import { aboutThisTry } from "./unclearTries";
 import type { EnsureChainResult } from "./walletChain";
 
 const REQ: SettleRequest = {
   amountUnits: 100_000_000n,
+  feeBps: 25,
   walletName: "MetaMask",
   walletTakesFeeInUsdc: true,
   walletFeeShown: true,
@@ -55,6 +59,7 @@ function calls(over: Partial<SettleCalls> = {}): SettleCalls {
   return {
     screen: vi.fn().mockResolvedValue({ result: "clear", listed: null }),
     checkEarlier: vi.fn().mockResolvedValue(null),
+    readFeeBps: vi.fn().mockResolvedValue(REQ.feeBps),
     readUsdcBalance: vi.fn().mockResolvedValue(500_000_000n),
     readEthBalance: vi.fn().mockResolvedValue(10n ** 15n),
     readGasPrice: vi.fn().mockResolvedValue(10n ** 7n),
@@ -186,6 +191,31 @@ describe("funds, before any wallet prompt", () => {
   });
 });
 
+describe("BitCorn's fee is the one the page showed", () => {
+  it.each([
+    ["it is another one now", () => Promise.resolve(30), { fix: "see_fee", feeBps: 30 }],
+    ["it can't be read", () => Promise.reject(new Error("rpc down")), { fix: "try_again" }],
+  ])("refuses, before any wallet prompt: %s", async (_name, readFeeBps, says) => {
+    const c = calls({ readFeeBps });
+    expect(await createSettleRunner().run(REQ, c)).toMatchObject({ kind: "refused", ...says, message: expect.stringContaining("No USDC was sent.") });
+    expectNoPrompt(c);
+  });
+
+  // Each of the two ways has a wait of the member's own before the payment itself.
+  it("refuses: it changed while the wallet was approving, or while the page explained the upgrade", async () => {
+    let bps = 25;
+    const later = <T,>(x: T) => vi.fn(async () => { bps = 30; return x; });
+    const base = { readAllowance: vi.fn().mockResolvedValue(0n), readFeeBps: vi.fn(async () => bps) };
+    const twoSteps = calls({ ...base, waitForReceipt: later({ status: "success" as const }) });
+    expect(await createSettleRunner().run(REQ, twoSteps)).toMatchObject({ kind: "refused", fix: "see_fee", feeBps: 30 });
+    expect(twoSteps.approve).toHaveBeenCalledTimes(1);
+    bps = 25;
+    const one = calls({ ...base, readBatchSupport: vi.fn().mockResolvedValue("ready"), chooseUpgrade: later("one_request" as const) });
+    expect(await createSettleRunner({ open: false }).run(REQ, one)).toMatchObject({ kind: "refused", fix: "see_fee", feeBps: 30 });
+    for (const c of [twoSteps, one]) expect([c.sendBatch, c.settle, c.onPaymentAsked].map((f) => vi.mocked(f).mock.calls.length)).toEqual([0, 0, 0]);
+  });
+});
+
 // MetaMask then takes its fee in USDC, once for each confirmation.
 describe("a wallet with no ETH", () => {
   const NEEDED = REQ.amountUnits + WALLET_FEE_RESERVE_UNITS;
@@ -217,6 +247,16 @@ describe("a wallet with no ETH", () => {
     const out = await run(c, req);
     expect(out.kind === "refused" && out.message).toContain("Nothing was sent.");
     expectNoPrompt(c);
+  });
+
+  // Catches: "the most they can get" without one of the two fees, so that it is refused in its turn; also when what there is doesn't even cover the payment.
+  it.each([100_100_000n, 40_000_000n])("not enough: the most they can get leaves room for both fees, and then goes through (%s)", async (has) => {
+    const short = noEth({ readUsdcBalance: vi.fn().mockResolvedValue(has) });
+    const out = await run(short);
+    const most = parseUsdcAmount(/The most they can get is ([\d.]+) USDC/.exec((out as { message: string }).message)![1])!;
+    const pays = billFor(most, REQ.feeBps, "what_they_get").pays;
+    expect(await run(short, { amountUnits: pays })).toMatchObject({ kind: "submitted" });
+    expect(await run(short, { amountUnits: billFor(most + 10_000n, REQ.feeBps, "what_they_get").pays })).toMatchObject({ kind: "refused", fix: "add_usdc" });
   });
 
   // Catches: a crumb of ETH taken for enough, so that MetaMask's fee in USDC comes as a surprise, or is charged twice.

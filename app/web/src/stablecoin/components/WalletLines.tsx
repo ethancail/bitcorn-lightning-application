@@ -81,8 +81,8 @@ export default function WalletLines({
       <div className="in">
         <p>
           BitCorn's fee is {formatFeeRatePct(contractState.current_fee_bps)}%.{" "}
-          {isBitcorn && AMOUNT_TYPED === "what_they_get"
-            ? "You type what the other person gets, and the fee goes on top. Moving money out has no BitCorn fee."
+          {AMOUNT_TYPED === "what_they_get"
+            ? `You type what the other person gets, and the fee goes on top.${isBitcorn ? " Moving money out has no BitCorn fee." : ""}`
             : "It comes out of what the recipient gets, not on top of what you send."}
         </p>
         <p>

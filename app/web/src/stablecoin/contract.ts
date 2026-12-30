@@ -54,6 +54,7 @@ export const ERC20_ABI = parseAbi([
 /**
  * Minimal SettlementRouter ABI — `settle(...)` for writes, the three limit
  * reads for the send's check before any wallet prompt (settleFlow.ts rule 1b),
+ * `feeBps()` for the same (rule 0e: the cache can be minutes old),
  * and `paused()` for the post-revert reason classifier (revertClassifier.ts). Steady-state
  * reads (feeBps, paused, feeRecipient) all go through the API container's
  * cache via /api/stablecoin/contract-state; the only reason to read
@@ -66,6 +67,7 @@ export const SETTLEMENT_ROUTER_ABI = parseAbi([
   "function maxTxAmount() view returns (uint256)",
   "function dailyVolumeCap() view returns (uint256)",
   "function currentWindowVolume() view returns (uint256)",
+  "function feeBps() view returns (uint16)",
   "function paused() view returns (bool)",
 ]);
 
@@ -116,10 +118,13 @@ export function formatUsdcGrouped(units: bigint): string {
   return groupThousands(formatUsdcExact(units));
 }
 
-/** As dollars and cents: 1850375000n → "$1,850.37". Never more than there is, or than they get. A USDC is a dollar; where money goes to or comes from another place the page says USDC too. */
-export const dollars = (units: bigint): string => `$${groupThousands(formatUsdc(units))}`;
+/** To the cent: 1850375000n → "1,850.37". Never more than there is, or than they get. */
+export const inCents = (units: bigint): string => groupThousands(formatUsdc(units));
 /** The same for a fee: rounded up, so that it never looks smaller than it is. */
-export const feeInDollars = (units: bigint): string => dollars(units + 9_999n);
+export const feeInCents = (units: bigint): string => inCents(units + 9_999n);
+/** As dollars and cents: 1850375000n → "$1,850.37". A USDC is a dollar; where money goes to or comes from another place the page says USDC too. */
+export const dollars = (units: bigint): string => `$${inCents(units)}`;
+export const feeInDollars = (units: bigint): string => `$${feeInCents(units)}`;
 /** To the last digit, for a payment's details: 1850375000n → "$1,850.375". */
 export const dollarsExact = (units: bigint): string => `$${formatUsdcGrouped(units)}`;
 export const isWholeCents = (units: bigint): boolean => units % 10_000n === 0n;

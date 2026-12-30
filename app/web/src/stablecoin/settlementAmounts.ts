@@ -36,7 +36,7 @@
 // detail pane at full 6dp (the reconciliation surface, where the three
 // figures must actually add up against BaseScan).
 
-import { USDC_DECIMALS, formatUsdc } from "./contract";
+import { USDC_DECIMALS, formatUsdc, formatUsdcExact } from "./contract";
 import type { SettlementRow } from "./client";
 
 /**
@@ -67,12 +67,13 @@ export function netUnits(row: SettlementRow): bigint {
 }
 
 /**
- * The row's headline amount, at 2dp: what this settlement meant for the
- * viewing member. Gross when they sent it, net when they received it.
+ * The row's headline amount, to the cent: what this settlement meant for the
+ * viewing member. Gross when they sent it, net when they received it. A gross with
+ * a fraction of a cent, from when MetaMask's form asked for what leaves, shows all of it.
  */
 export function viewerHeadlineAmount(row: SettlementRow): string {
   return row.direction === "sent"
-    ? row.amount_human
+    ? formatUsdcExact(BigInt(row.amount_units_raw))
     : formatUsdc(netUnits(row));
 }
 

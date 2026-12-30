@@ -32,6 +32,7 @@ export function nameOf(t: UnclearTry, on: On = "metamask"): string {
 }
 
 const OTHERS_CHECKED = "this page checks your other earlier tries before it sends.";
+const SAME_BILL = "With BitCorn's fee, that can be this same bill. ";
 const FEW_MINUTES = "It can take a few minutes to show in your payments. ";
 
 /** What the page does with that payment now. `mayAnswer`: the member can say whether it went.
@@ -85,6 +86,7 @@ export default function EarlierTry({
   justRefused,
   justEnded,
   otherNote,
+  otherAmount = false,
   othersHold,
   on = "metamask",
   onSaidYes,
@@ -102,6 +104,8 @@ export default function EarlierTry({
   justEnded: boolean;
   /** The form has another note than that try had. */
   otherNote: boolean;
+  /** The form comes to another amount than that try did, by no more than BitCorn's fee can make of one bill. */
+  otherAmount?: boolean;
   /** Another try may hold this payment too: no answer about this one sends it at once. */
   othersHold: boolean;
   on?: On;
@@ -114,8 +118,9 @@ export default function EarlierTry({
   const hold = live && !elsewhere ? null : found;
   // Without a hold a Send checks by itself, which is better than the member's word.
   const mayAnswer = hold !== null && hold.kind !== "wait" && canSayNo(tried);
+  const canBeAnother = otherNote || otherAmount;
   const [asking, setAsking] = useState<"went" | "another" | null>(
-    justRefused && !otherNote && mayAnswer && (elsewhere || hold.kind === "ask") ? "went" : null,
+    justRefused && !canBeAnother && mayAnswer && (elsewhere || hold.kind === "ask") ? "went" : null,
   );
   if (justEnded && (live || !hold)) return null;
   // On the BitCorn wallet's page the wallet opens only by a tap on Pay, so no answer sends anything by itself.
@@ -126,16 +131,16 @@ export default function EarlierTry({
     <Warning about={tried.id}>
       {justRefused && "This try sent no USDC. "}
       {(!justEnded || asking) &&
-        `An earlier try to send ${nameOf(tried, on)} may have gone. ` + (mayStillShow ? FEW_MINUTES : "")}
+        `An earlier try to send ${nameOf(tried, on)} may have gone. ` + (otherAmount ? SAME_BILL : "") + (mayStillShow ? FEW_MINUTES : "")}
       {nextStep(tried, hold, walletName, linkedWallet, mayAnswer, asking === "went", on)}
-      {!asking && (mayAnswer || otherNote) && (
+      {!asking && (mayAnswer || canBeAnother) && (
         <div className="acts">
           {mayAnswer && (
             <button type="button" className="btn btn-outline" onClick={() => setAsking("went")}>
               I've looked in {elsewhere && !bitcorn ? "that wallet" : walletName}
             </button>
           )}
-          {otherNote && (
+          {canBeAnother && (
             <button type="button" className="btn btn-outline" onClick={() => setAsking("another")}>
               This is another payment
             </button>
@@ -162,7 +167,7 @@ export default function EarlierTry({
       )}
       {asking === "another" && (
         <AnotherPayment goesNow={!othersHold && !bitcorn} onYes={onSaidAnother} onNo={() => setAsking(null)}>
-          If you only changed the note, it is the same payment, and you could pay twice.
+          {otherAmount ? "If it is for the same thing, you could pay twice." : "If you only changed the note, it is the same payment, and you could pay twice."}
           {othersHold && ` If you say yes, ${bitcorn ? "this page asks about your other earlier tries first." : OTHERS_CHECKED}`}
         </AnotherPayment>
       )}
@@ -211,7 +216,7 @@ export function PaidElsewhere({ payments, on = "metamask", justRefused, othersHo
   return (
     <Warning about={payment.key}>
       {justRefused && "This try sent no USDC. "}
-      {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : "With BitCorn's fee, that can be this same bill. "}
+      {byAnother(payment, on)}{state === "sent" ? ". It isn't confirmed yet" : `, and it ${state === "went" ? "went" : "may have gone"}`}. {payment.moved ? "" : SAME_BILL}
       {more.length > 0 && <>{`There ${more.length === 1 ? "is 1 more" : `are ${more.length} more`} like it from your other wallets${latest > 0 ? `, the last on ${dayOf(latest)}` : ""}. ${inDoubt > 0 && state !== "maybe" ? `Of those, ${inDoubt} may have gone: look at the top of your payments. ` : ""}`}
         <ul className="hint">
           {more.slice(0, SHOWN).map((p) => <li key={p.key}>{inShort(p, on)}</li>)}
