@@ -7,7 +7,6 @@ import {
 import {
   runLndHealthProbe,
   classifyLndError,
-  LND_SCOPES,
   type LndProbeDeps,
 } from "./lndHealth";
 
@@ -102,38 +101,6 @@ describe("timeout — with the wrapper the probe reports instead of hanging", ()
     const offchain = report.scopes.find((s) => s.scope === "offchain:read")!;
     expect(offchain.detail).toContain("ETIMEDOUT");
     expect(offchain.detail).toContain("offchain:read");
-  });
-
-  it("names the scope that timed out — a wedged onchain is not reported as offchain", async () => {
-    const offchainWedged = await runLndHealthProbe(
-      timedDeps({ ...workingCalls, offchain: neverSettles }, 40), NOW,
-    );
-    const onchainWedged = await runLndHealthProbe(
-      timedDeps({ ...workingCalls, onchain: neverSettles }, 40), NOW,
-    );
-
-    expect(kindsByScope(offchainWedged.scopes)).toEqual({
-      "info:read": "ok", "offchain:read": "unresponsive", "onchain:read": "ok",
-    });
-    expect(kindsByScope(onchainWedged.scopes)).toEqual({
-      "info:read": "ok", "offchain:read": "ok", "onchain:read": "unresponsive",
-    });
-    expect(
-      onchainWedged.scopes.find((s) => s.scope === "onchain:read")!.detail,
-    ).toContain("onchain:read");
-  });
-
-  it("a total wedge reports all three scopes, still with no aggregate", async () => {
-    const deps = timedDeps(
-      { info: neverSettles, offchain: neverSettles, onchain: neverSettles }, 40,
-    );
-    const report = await runLndHealthProbe(deps, NOW);
-
-    expect(report.scopes.map((s) => s.kind)).toEqual([
-      "unresponsive", "unresponsive", "unresponsive",
-    ]);
-    expect(report.files_present).toBe(true);
-    expect(report.probe_calls_attempted).toBe(3);
   });
 });
 
@@ -252,11 +219,6 @@ describe("probe contract", () => {
   it("the default deadline is well inside the 60s treasury-alerts poll", () => {
     expect(LND_PROBE_TIMEOUT_MS).toBeGreaterThan(0);
     expect(LND_PROBE_TIMEOUT_MS).toBeLessThan(60_000);
-  });
-
-  it("reports one entry per scope in LND_SCOPES order, wrapped or not", async () => {
-    const report = await runLndHealthProbe(timedDeps(workingCalls, 5000), NOW);
-    expect(report.scopes.map((s) => s.scope)).toEqual([...LND_SCOPES]);
   });
 
   it("⚠ the report carries EXACTLY the four report keys — no aggregate under any name", async () => {

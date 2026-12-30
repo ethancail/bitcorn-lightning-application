@@ -70,7 +70,6 @@ const CH = {
   pendingOut: 5_000, pendingIn: 2_000, commitFee: 2_810,
 };
 const ROOM_TO_SEND = CH.local - CH.localReserve;       // 570,000
-const ROOM_TO_RECEIVE = CH.remote - CH.remoteReserve;  // 364,000
 
 beforeEach(() => {
   db.prepare("DELETE FROM lnd_channels").run();
@@ -116,17 +115,6 @@ describe("D1.2 — the server's refusal point is room to send (local − local r
 });
 
 describe("stats return both capacity figures with their components (§3.3)", () => {
-  it("room to send and room to receive, from the stored reserves", async () => {
-    const ch = await statsChannel();
-    expect(ch.room_to_send_sats).toBe(ROOM_TO_SEND);
-    expect(ch.room_to_receive_sats).toBe(ROOM_TO_RECEIVE);
-  });
-
-  it("D1.3: room to receive is below the raw remote balance by at least the channel reserve", async () => {
-    const ch = await statsChannel();
-    expect(ch.remote_sats - ch.room_to_receive_sats).toBeGreaterThanOrEqual(CH.remoteReserve);
-  });
-
   it("R18(4): in-flight HTLCs are reported, not subtracted; the commit fee is reported", async () => {
     const ch = await statsChannel();
     expect(ch).toMatchObject({

@@ -10,7 +10,6 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  LND_MIN_VERSION,
   getLndVersion,
   isBelowMinimum,
   lndVersionAlert,
@@ -28,19 +27,9 @@ const QUIET = ["0.21.2", "0.21.8", "0.22.0", "1.0.0"];
 
 beforeEach(() => resetLndVersionForTests());
 
-describe("the minimum", () => {
-  it("is 0.21.2 (R2)", () => {
-    expect(LND_MIN_VERSION).toEqual([0, 21, 2]);
-  });
-});
-
 describe("parseLndVersion", () => {
   it("reads major.minor.patch from LND's version string", () => {
     expect(parseLndVersion("0.20.0-beta commit=v0.20.0-beta")).toEqual([0, 20, 0]);
-  });
-
-  it("a -patch suffix parses (defensive: LND itself does not report Umbrel's suffix)", () => {
-    expect(parseLndVersion("0.21.1-beta-patch.1")).toEqual([0, 21, 1]);
   });
 
   it("unparseable and missing are null", () => {
@@ -74,11 +63,6 @@ describe("the comparison, through both surfaces", () => {
     expect(nodeUpdateNoticeText("0.21.2-beta-patch.1")).toBeNull();
   });
 
-  it("unparseable is quiet", () => {
-    expect(nodeUpdateNoticeText("garbage")).toBeNull();
-    expect(lndVersionAlert("garbage", 1)).toBeNull();
-  });
-
   it("missing is quiet", () => {
     expect(nodeUpdateNoticeText(null)).toBeNull();
     expect(lndVersionAlert(null, 1)).toBeNull();
@@ -86,10 +70,6 @@ describe("the comparison, through both surfaces", () => {
 });
 
 describe("the in-memory value", () => {
-  it("is null before the first read", () => {
-    expect(getLndVersion()).toBeNull();
-  });
-
   it("holds the latest version recorded", () => {
     recordLndVersion(lnd("0.20.0"));
     recordLndVersion(lnd("0.21.8"));

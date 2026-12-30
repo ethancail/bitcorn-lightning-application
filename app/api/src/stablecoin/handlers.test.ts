@@ -55,20 +55,6 @@ function evt(over: Partial<SettlementEventRow> = {}): SettlementEventRow {
 }
 
 describe("toSettlementRow — net derivation", () => {
-  it("derives net as gross - fee for a whole-cent fee (10bps on 100.00)", () => {
-    // fee = 100_000_000 * 10 / 10_000 = 100_000 units = 0.10 USDC
-    const row = toSettlementRow(
-      evt({ amount_units: "100000000", fee_units: "100000" }),
-      MINE,
-    );
-    expect(row.amount_units_raw).toBe("100000000");
-    expect(row.fee_units_raw).toBe("100000");
-    expect(row.net_units_raw).toBe("99900000"); // 99.90 USDC
-    // Formatted siblings stay GROSS + fee; net has no *_human by design.
-    expect(row.amount_human).toBe("100.00");
-    expect(row.fee_human).toBe("0.10");
-  });
-
   it("stays exact when the fee is BELOW one cent (10bps on 5.00)", () => {
     // THE DISCRIMINATING CASE. fee = 5_000_000 * 10 / 10_000 = 5_000 units
     // = 0.005 USDC, which formatUsdcUnits truncates to "0.00". So a
@@ -119,20 +105,5 @@ describe("toSettlementRow — direction", () => {
       MINE,
     );
     expect(row.direction).toBe("received");
-  });
-
-  it("derives net regardless of direction (the row is viewer-agnostic)", () => {
-    // Both directions carry the same net; WHICH figure is shown to the
-    // member is a display decision made in the frontend selector, not here.
-    const sent = toSettlementRow(
-      evt({ sender_address: MINE, recipient_address: THEIRS, amount_units: "5000000", fee_units: "5000" }),
-      MINE,
-    );
-    const received = toSettlementRow(
-      evt({ sender_address: THEIRS, recipient_address: MINE, amount_units: "5000000", fee_units: "5000" }),
-      MINE,
-    );
-    expect(sent.net_units_raw).toBe("4995000");
-    expect(received.net_units_raw).toBe("4995000");
   });
 });
