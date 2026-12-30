@@ -1,4 +1,5 @@
-// guards: money, protocol
+// guards: money, protocol, logic
+// catches: also a swap sent without how long it has been unchanged, so that the pages go by the browser's clock
 // A refusal before initiation reaches the client as its own code (spec §4:
 // "Each refusal is a distinct error code"), on all three execute routes:
 // A (member Loop Out), B (admin Loop Out) and D (member Loop In).
@@ -18,6 +19,7 @@ const MEMBER = "02" + "11".repeat(32);
 const stubs = vi.hoisted(() => ({
   initiateSwap: vi.fn(),
   getSwapRequest: vi.fn(),
+  listSwapRequests: vi.fn(),
   getNodeInfo: vi.fn(),
 }));
 
@@ -25,8 +27,8 @@ vi.mock("./swapService", () => ({
   initiateSwap: stubs.initiateSwap,
   getSwapRequest: stubs.getSwapRequest,
   getSwapExecution: vi.fn(),
-  getSwapEvents: vi.fn(),
-  listSwapRequests: vi.fn(),
+  getSwapEvents: vi.fn(() => []),
+  listSwapRequests: stubs.listSwapRequests,
   createLoopOutQuote: vi.fn(),
   createLoopInQuote: vi.fn(),
 }));
@@ -56,6 +58,8 @@ import {
   handleMemberLoopInQuote,
   handleMemberLoopOutQuote,
   handleAdminLoopOutQuote,
+  handleGetSwap,
+  handleSwapHistory,
 } from "./swapRoutes";
 
 function request(body: unknown): IncomingMessage {
@@ -120,6 +124,17 @@ describe("a SwapRefusalError is answered as 409 with its code", () => {
     const { res } = response();
     await expect(handleMemberLoopIn(request({ swap_request_id: "r1" }), res)).rejects.toThrow("Loop RPC LoopOut failed");
   });
+});
+
+it("a swap that is read says how long it has been unchanged, by this node's clock", async () => {
+  stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "member", membership_status: "active" });
+  const swap = { id: "r1", node_pubkey: MEMBER, swap_type: "loop_in", updated_at: Date.now() - 90_500 };
+  stubs.getSwapRequest.mockReturnValue(swap);
+  stubs.listSwapRequests.mockReturnValue([swap]);
+  const one = response(), all = response();
+  await handleGetSwap(request({}), one.res, "r1");
+  await handleSwapHistory({ url: "/api/swaps/history" } as IncomingMessage, all.res);
+  expect([one.out.body.swap_request.unchanged_seconds, all.out.body.swaps[0].unchanged_seconds]).toEqual([90, 90]);
 });
 
 // F4 (spec §6): the quote response carries the ceilings, computed from the

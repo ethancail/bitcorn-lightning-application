@@ -397,6 +397,9 @@ export async function handleMemberLoopIn(req: IncomingMessage, res: Res): Promis
   json(res, 200, { swap_request: result, execution: getSwapExecution(swapRequestId) });
 }
 
+/** With how long it has been unchanged, by this node's clock: a browser's may differ. The pages wait on a swap by it. */
+const withAge = (swap: SwapRequest) => ({ ...swap, unchanged_seconds: Math.floor((Date.now() - swap.updated_at) / 1000) });
+
 export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: string): Promise<void> {
   const node = getNodeInfo();
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
@@ -416,11 +419,11 @@ export async function handleGetSwap(req: IncomingMessage, res: Res, swapId: stri
   const receipt = receiptFor(swap, events);
   const lost_prepay_sat = lostPrepayOf(events);
   if (node.node_role === "treasury") {
-    return json(res, 200, { swap_request: swap, execution, events, receipt, lost_prepay_sat });
+    return json(res, 200, { swap_request: withAge(swap), execution, events, receipt, lost_prepay_sat });
   }
   // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
   json(res, 200, {
-    swap_request: memberSwapRequest(swap),
+    swap_request: withAge(memberSwapRequest(swap)),
     execution,
     events: memberSwapEvents(swap, events),
     receipt,
@@ -446,7 +449,7 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
   });
 
   // A member node: no daemon text in a loop-out row (loop-out-errors R8, R20–R22).
-  json(res, 200, { swaps: treasury ? swaps : swaps.map(memberSwapRequest) });
+  json(res, 200, { swaps: (treasury ? swaps : swaps.map(memberSwapRequest)).map(withAge) });
 }
 
 /** GET /api/swaps/limits — the effective member swap limits per direction
@@ -531,7 +534,7 @@ export async function handleAdminSwapList(req: IncomingMessage, res: Res): Promi
   const url = new URL(req.url ?? "", "http://localhost");
   const limit = Number(url.searchParams.get("limit")) || 50;
   const swaps = listSwapRequests({ limit });
-  json(res, 200, { swaps });
+  json(res, 200, { swaps: swaps.map(withAge) });
 }
 
 export async function handleAdminGetSwap(req: IncomingMessage, res: Res, swapId: string): Promise<void> {
@@ -542,5 +545,5 @@ export async function handleAdminGetSwap(req: IncomingMessage, res: Res, swapId:
   if (!swap) return json(res, 404, { error: "swap_not_found" });
   const execution = getSwapExecution(swapId);
   const events = getSwapEvents(swapId);
-  json(res, 200, { swap_request: swap, execution, events });
+  json(res, 200, { swap_request: withAge(swap), execution, events });
 }

@@ -1354,6 +1354,8 @@ export type SwapRequest = {
   id: string;
   created_at: number;
   updated_at: number;
+  /** Since updated_at, by the node's clock. Only where a swap is read, not in the answer that quotes or starts one. */
+  unchanged_seconds?: number;
   node_pubkey: string;
   role: string;
   swap_type: string;
