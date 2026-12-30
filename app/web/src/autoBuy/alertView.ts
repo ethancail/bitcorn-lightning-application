@@ -55,6 +55,11 @@ function fmtUsd2(n: number | null): string {
   return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** "Dec 21", local. One helper, so a missed buy reads the same in its own block and in the history. */
+export function fmtLocalDate(sec: number): string {
+  return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 /** "Dec 21, 2026", local. */
 function fmtDay(sec: number): string {
   return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });

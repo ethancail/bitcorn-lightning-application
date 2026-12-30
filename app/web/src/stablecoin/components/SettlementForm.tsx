@@ -38,6 +38,7 @@ import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
 import { elsewhere, fromKnownWallets, heldElsewhere, lastAt, LOOKED } from "../twoWallets";
 import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYes, tryToLookFor } from "../unclearTries";
 import type { BitcornWallet } from "../useBitcornWallet";
+import { useBackSteps } from "../useBackSteps";
 import { useSettle } from "../useSettle";
 import { dayOf, onDay } from "../useBlockTimes";
 import { useUnclearTries } from "../useUnclearTries";
@@ -68,6 +69,7 @@ export interface SentPayment {
 }
 
 type Phase = "who" | "amount" | "check";
+const PHASES: readonly Phase[] = ["who", "amount", "check"];
 
 interface Props {
   contractState: ContractStateResponse | null;
@@ -177,6 +179,18 @@ export default function SettlementForm({
     }
     setPhase(next);
   }
+
+  // The browser's Back does what the page's own buttons do: one screen back, or close. Opened by "Pay again", the
+  // form starts at the amount. While MetaMask is open, or the checks before it run, Back does nothing: the payment
+  // may be going, and only "Stop waiting" ends the wait.
+  const firstPhase = useRef(PHASES.indexOf(phase));
+  firstPhase.current = Math.min(firstPhase.current, PHASES.indexOf(phase));
+  useBackSteps(PHASES.indexOf(phase) - firstPhase.current + 1, (to) => {
+    if (settle.waiting || (step.kind === "wrong_chain" && step.switching)) return false;
+    if (to === 0) onClose();
+    else goTo(PHASES[to - 1 + firstPhase.current]);
+    return true;
+  });
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

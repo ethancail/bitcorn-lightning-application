@@ -1,8 +1,11 @@
-// Type declarations for ln-service
+// Type declarations for ln-service: only what the app uses. Compared on 2026-12-30
+// with the types and code of lightning 11.1.0, which ln-service 58.1.0 re-exports:
+// every function, argument and field here exists there. A field that the library
+// always sends may be optional here; one that it can leave out may not be required.
+// updateAlias takes `alias`: the library's own types say `node`, its code reads `alias`.
 declare module "ln-service" {
   export interface AuthenticatedLndGrpc {
     lnd: any;
-    logger: any;
   }
 
   export function authenticatedLndGrpc(options: {
@@ -18,7 +21,7 @@ declare module "ln-service" {
     active_channels_count?: number;
     peers_count?: number;
     current_block_height?: number;
-    block_hash?: string;
+    current_block_hash?: string;
     is_synced_to_chain?: boolean;
     is_synced_to_graph?: boolean;
     features?: Array<{
@@ -37,7 +40,6 @@ declare module "ln-service" {
   export interface Peer {
     public_key: string;
     socket?: string;
-    address?: string;
     bytes_sent?: number;
     bytes_received?: number;
     ping_time?: number;
@@ -385,13 +387,13 @@ declare module "ln-service" {
     cltv_delta?: number;
     features?: Array<{ bit: number }>;
     routes?: unknown[];
-  }): Promise<{ route: Route }>;
+  }): Promise<{ /** None when there is no way to pay it. */ route?: Route }>;
 
   export function getNode(options: {
     lnd: any;
     public_key: string;
     is_omitting_channels?: boolean;
-  }): Promise<{ alias: string; color: string; updated_at: string }>;
+  }): Promise<{ alias: string; color: string; updated_at?: string }>;
 
   export function createChainAddress(options: {
     lnd: any;
@@ -461,9 +463,9 @@ declare module "ln-service" {
     lnd: any;
     id: string;
   }): Promise<{
-    is_confirmed: boolean;
-    is_failed: boolean;
-    is_pending: boolean;
+    is_confirmed?: boolean;
+    is_failed?: boolean;
+    is_pending?: boolean;
     payment?: { confirmed_at: string; fee: number; fee_mtokens: string; id: string; tokens: number };
   }>;
 

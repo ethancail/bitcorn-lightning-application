@@ -12,7 +12,7 @@
 // are wire-serialized as strings to survive JSON; the frontend parses them
 // back via BigInt() at display time when arithmetic is needed.
 
-import { API_BASE } from "../config/api";
+import { apiFetch } from "../api/client";
 import type { OnrampSession } from "../onramp/onrampSession";
 
 export type RailStalenessLabel = "never_synced" | "fresh" | "stale" | "very_stale";
@@ -181,7 +181,7 @@ export interface SettlementRow {
    * (CLAUDE.md § Umbrel Gotchas) pulls them per-service and can leave the
    * pair briefly mismatched.
    *
-   * Nothing validates this response shape (railFetch casts), so declaring
+   * Nothing validates this response shape (apiFetch casts), so declaring
    * it non-optional would let `undefined` reach a formatter and render
    * "undefined USDC" on a farmer's receipt — the same class of crash as
    * the `pubkey.slice()` scar in CLAUDE.md § Hard-Won Gotchas. The
@@ -215,92 +215,72 @@ export interface OnrampSessionResponse extends OnrampSession {
   asset: OnrampAsset;
 }
 
-async function railFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: { "content-type": "application/json", ...Object.fromEntries(new Headers(options?.headers)) },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    const message = err.detail
-      ? `${err.error ?? "Request failed"}: ${err.detail}`
-      : (err.error ?? "Request failed");
-    throw Object.assign(new Error(message), {
-      status: res.status,
-      detail: err.detail,
-      code: err.error,
-    });
-  }
-  if (res.status === 204) return undefined as T;
-  return res.json();
-}
-
 export const stablecoinApi = {
   getWalletStatus: () =>
-    railFetch<WalletStatusResponse>("/api/stablecoin/wallet"),
+    apiFetch<WalletStatusResponse>("/api/stablecoin/wallet"),
 
   requestChallenge: (walletAddress: string) =>
-    railFetch<ChallengeResponse>("/api/stablecoin/wallet/challenge", {
+    apiFetch<ChallengeResponse>("/api/stablecoin/wallet/challenge", {
       method: "POST",
       body: JSON.stringify({ wallet_address: walletAddress }),
     }),
 
   /** The sanctions check before a send, answered from the node's own list. */
   screen: (body: ScreenRequest) =>
-    railFetch<ScreenResponse>("/api/stablecoin/screen", {
+    apiFetch<ScreenResponse>("/api/stablecoin/screen", {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
   registerWallet: (message: string, signature: string, kind?: "bitcorn", replaces?: string | null) =>
-    railFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
+    apiFetch<WalletRegisterResponse>("/api/stablecoin/wallet", {
       method: "POST",
       body: JSON.stringify({ message, signature, kind, replaces } satisfies WalletRegisterRequest),
     }),
 
   /** Just before the BitCorn wallet is asked for something BitCorn pays for. A payment is written down on the node by it. */
   getTicket: (body: TicketRequest) =>
-    railFetch<TicketResponse>("/api/stablecoin/wallet/ticket", {
+    apiFetch<TicketResponse>("/api/stablecoin/wallet/ticket", {
       method: "POST",
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(12_000),
     }),
 
-  getAskedPayments: () => railFetch<{ payments: AskedPayment[]; went: WentPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
+  getAskedPayments: () => apiFetch<{ payments: AskedPayment[]; went: WentPayment[] }>("/api/stablecoin/payments/asked", { signal: AbortSignal.timeout(12_000) }),
 
   /** The note of a payment by another wallet than the BitCorn one. */
   keepNote: (payment: PaymentRequest) =>
-    railFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
+    apiFetch<void>("/api/stablecoin/payments/note", { method: "POST", body: JSON.stringify(payment) }),
 
-  getNames: () => railFetch<{ names: SavedName[] }>("/api/stablecoin/names"),
-  saveName: (name: SavedName) => railFetch<SavedName>("/api/stablecoin/names", { method: "POST", body: JSON.stringify(name) }),
-  removeName: (address: string) => railFetch<void>(`/api/stablecoin/names/${address}`, { method: "DELETE" }),
+  getNames: () => apiFetch<{ names: SavedName[] }>("/api/stablecoin/names"),
+  saveName: (name: SavedName) => apiFetch<SavedName>("/api/stablecoin/names", { method: "POST", body: JSON.stringify(name) }),
+  removeName: (address: string) => apiFetch<void>(`/api/stablecoin/names/${address}`, { method: "DELETE" }),
 
   /** `attempt`: whose "no" it is. The node takes only the last request's. */
   endPayment: (tradeRef: string, state: "not_sent" | "dismissed" | "sent", txHash?: string, attempt?: string) =>
-    railFetch<void>("/api/stablecoin/payments/ended", {
+    apiFetch<void>("/api/stablecoin/payments/ended", {
       method: "POST",
       body: JSON.stringify({ trade_ref: tradeRef, state, tx_hash: txHash, attempt }),
       signal: AbortSignal.timeout(12_000),
     }),
 
   unregisterWallet: () =>
-    railFetch<void>("/api/stablecoin/wallet", { method: "DELETE" }),
+    apiFetch<void>("/api/stablecoin/wallet", { method: "DELETE" }),
 
-  getBalance: () => railFetch<BalanceResponse>("/api/stablecoin/balance"),
+  getBalance: () => apiFetch<BalanceResponse>("/api/stablecoin/balance"),
 
   createOnrampSession: (asset: OnrampAsset, signal?: AbortSignal) =>
-    railFetch<OnrampSessionResponse>("/api/stablecoin/onramp-session", {
+    apiFetch<OnrampSessionResponse>("/api/stablecoin/onramp-session", {
       method: "POST",
       body: JSON.stringify({ asset }),
       signal,
     }),
 
   getContractState: () =>
-    railFetch<ContractStateResponse>("/api/stablecoin/contract-state"),
+    apiFetch<ContractStateResponse>("/api/stablecoin/contract-state"),
 
   getSyncCursor: (signal?: AbortSignal) =>
-    railFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor", { signal }),
+    apiFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor", { signal }),
 
   getSettlements: (params?: { beforeBlock?: number; limit?: number }) => {
     const qs = new URLSearchParams();
@@ -311,6 +291,6 @@ export const stablecoinApi = {
       qs.set("limit", String(params.limit));
     }
     const suffix = qs.toString() ? `?${qs}` : "";
-    return railFetch<SettlementsResponse>(`/api/stablecoin/settlements${suffix}`);
+    return apiFetch<SettlementsResponse>(`/api/stablecoin/settlements${suffix}`);
   },
 };

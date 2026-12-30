@@ -1189,7 +1189,8 @@ input[type="number"] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
-.form-input:read-only { color: var(--text-2); background: var(--bg-2); }
+/* A select counts as read-only to the browser. */
+.form-input:read-only:not(select) { color: var(--text-2); background: var(--bg-2); }
 .form-input.has-error { border-color: var(--red-dim); }
 
 .form-helper {

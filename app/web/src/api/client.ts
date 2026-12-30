@@ -57,7 +57,7 @@ function buildInit(path: string, options?: RequestInit): RequestInit {
   return init;
 }
 
-async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, buildInit(path, options));
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -71,6 +71,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
       body: err, // full parsed error body
     });
   }
+  if (res.status === 204) return undefined as T;
   return res.json();
 }
 
@@ -1353,6 +1354,8 @@ export type SwapRequest = {
   id: string;
   created_at: number;
   updated_at: number;
+  /** Since updated_at, by the node's clock. Only where a swap is read, not in the answer that quotes or starts one. */
+  unchanged_seconds?: number;
   node_pubkey: string;
   role: string;
   swap_type: string;
