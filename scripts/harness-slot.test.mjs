@@ -15,7 +15,7 @@
 // the literal scripts at 523e6ab, read from git. A git that cannot run fails the
 // pin; it never passes it.
 //
-// No CI job runs this, and the Stop hook does not watch scripts/. Run it by hand,
+// CI's API job runs this; the Stop hook does not watch scripts/. To run it here,
 // under the heavy lock: node scripts/harness-slot.mjs heavy run -- <node24> --test …
 
 import assert from "node:assert/strict";
