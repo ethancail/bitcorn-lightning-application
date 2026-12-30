@@ -1,7 +1,7 @@
 // guards: logic, trust
 // catches: "done" said of something that wasn't read, the card gone before it is all done, or back after it was
 import { describe, expect, it } from "vitest";
-import { startCard, startOf, type StartFacts } from "./gettingStarted";
+import { startCard, startOf, type StartFacts } from "./firstSteps";
 
 const wallet = { confirmed: 0, pending: 0, everArrived: false };
 const FIRST: StartFacts = { synced: false, wallet, needed: 50_286, membership: "unpaid" };

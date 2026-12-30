@@ -1,5 +1,5 @@
 // The first-day card: three steps and what comes after them. Which step is done,
-// under way or next is gettingStarted.ts's, from what the node says.
+// under way or next is firstSteps.ts's, from what the node says.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -12,7 +12,7 @@ import PayFromNodeModal from "../PayFromNodeModal";
 import { payBlocked, trustCopy, trustStateOfStatus } from "../paymentTrust";
 import { pendingPaymentCopy, type PendingView } from "../pendingPayment";
 import BuyBitcoin from "../../onramp/BuyBitcoin";
-import type { Start, StepState } from "./gettingStarted";
+import type { Start, StepState } from "./firstSteps";
 import type { Price } from "./parts";
 
 export default function GettingStarted({ start, unknown, neverRead, status, waiting, payReady, feeSats, wallet, price, asks, onPaid }: {

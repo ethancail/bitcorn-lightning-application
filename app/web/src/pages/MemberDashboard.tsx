@@ -2,7 +2,7 @@
 // figure with Buy Bitcoin, the price and its chart, where the bitcoin is; then
 // what they use beside it; and at the bottom the connection for Lightning
 // payments, which is optional (R-140). On the first days a card says what is
-// done and what comes next (components/home/gettingStarted.ts).
+// done and what comes next (components/home/firstSteps.ts).
 //
 // Everything is read here once and handed down, so that no two boxes can say
 // different things of the same fact. Your dollars, Auto-Buy and the grain
@@ -32,7 +32,7 @@ import { pendingPaymentCopy, pendingPaymentView } from "../components/pendingPay
 import { payBlocked } from "../components/paymentTrust";
 import { Connection, NoConnection } from "../components/home/ConnectionBox";
 import GettingStarted from "../components/home/GettingStarted";
-import { membershipOf, startCard, startOf, type CardMemory } from "../components/home/gettingStarted";
+import { membershipOf, startCard, startOf, type CardMemory } from "../components/home/firstSteps";
 import { AutoBuyBox, GrainToday, useDollars, YourDollars } from "../components/home/MoreBoxes";
 import { AmountCell, Box, Reading, Row, type Price } from "../components/home/parts";
 import { usePolled } from "../components/home/usePolled";
