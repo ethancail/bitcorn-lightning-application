@@ -10,7 +10,8 @@
 // that was never read taken for an empty one; the fee taken out of what was typed, or another total
 // asked of the wallet than the page showed; a bill tried before the fee went on top paid again after it; and the warning about an address nobody has paid taken away by a device on the farm's
 // network, which can tell the node that a payment went, or link a wallet of its own for a moment;
-// and a payment to the member's own address, taken for the one of whoever they owe.
+// and a payment to the member's own address, taken for the one of whoever they owe;
+// and the browser's Back while MetaMask is open taken for "stop" or for a new payment.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -181,6 +182,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** The browser's own Back button. */
+const browserBack = async () => { await act(async () => history.back()); await settle(); };
 const settles = () => asked.filter((a) => a.functionName === "settle").length;
 /** Left before the payment: none is asked for, and the form says so when opened again. */
 async function expectStopped() {
@@ -227,6 +230,37 @@ it("permits: a payment already asked for is recorded when the wallet answers aft
   expect(getPendingEntries(ME).map((e) => e.tx_hash)).toEqual([HASH]);
   await open();
   expect(page.textContent).not.toMatch(/No USDC was sent/);
+});
+
+it("refuses: the browser's Back while MetaMask is open neither ends the wait nor asks for the payment again", async () => {
+  w.allowance = 10n ** 12n;
+  const payment = parked<string>();
+  w.write = (a) => (asked.push(a), payment.promise);
+  await open();
+  await send();
+  const waiting = page.textContent;
+  for (let i = 0; i < 5; i++) await browserBack();
+  expect(page.textContent).toBe(waiting);
+  payment.answer(HASH);
+  await settle();
+  expect(settles()).toBe(1);
+  expect(getPendingEntries(ME).map((e) => e.tx_hash)).toEqual([HASH]);
+});
+
+it("permits: the browser's Back goes one screen back with what was typed, and Forward doesn't pass a screen's checks", async () => {
+  await open();
+  await type("corn");
+  await press("Next: check it");
+  await browserBack();
+  expect(page.querySelector<HTMLInputElement>("#sc-amount")!.value).toBe("100");
+  expect(page.querySelector<HTMLInputElement>("#sc-note")!.value).toBe("corn");
+  await act(async () => history.forward());
+  await settle();
+  expect(page.querySelector("#sc-amount")).not.toBeNull();
+  await browserBack();
+  expect(page.querySelector<HTMLTextAreaElement>("#sc-who")!.value).toBe(TO);
+  expect(JSON.stringify(history.state)).not.toContain(TO);
+  expect(asked).toHaveLength(0);
 });
 
 it("says why it stopped, also when the earlier try's entry went during the run", async () => {
