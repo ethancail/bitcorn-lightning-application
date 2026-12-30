@@ -26,10 +26,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
 import { hasTypo, isOwn, OWN_ADDRESS, shortAddress, TYPO, typedAddress } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import type { ContractStateResponse, SettlementRow, SyncCursorResponse } from "../client";
 import { formatUsdcExact, formatUsdcGrouped, inCents, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit, shownBill } from "../feePreview";
-import { timesPaid, type PaidPerson } from "../payments";
+import { sameBillPaidAt, timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
@@ -40,7 +40,7 @@ import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYe
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useBackSteps } from "../useBackSteps";
 import { useSettle } from "../useSettle";
-import { dayOf, onDay } from "../useBlockTimes";
+import { dayAtTime, dayOf, onDay } from "../useBlockTimes";
 import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
@@ -80,6 +80,8 @@ interface Props {
   /** The balance as the page shows it, or null. */
   balance: string | null;
   people: PaidPerson[];
+  /** The linked wallet's payments that the node has read. */
+  rows: readonly SettlementRow[];
   /** When a block was made, or undefined. */
   timeOf: (block: number) => number | undefined;
   pending: PendingEntry[];
@@ -103,6 +105,7 @@ export default function SettlementForm({
   subscriptionStatus,
   balance,
   people,
+  rows,
   timeOf,
   pending,
   payAgainTo,
@@ -395,6 +398,7 @@ export default function SettlementForm({
   // By another wallet that was linked here: the list doesn't have it. It is told of, and takes the warning about a new address away no more than a
   // word to the node does: a device on the member's network can link a wallet of its own for a moment, and pay its own address a cent.
   const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
+  const paidAt = split && sameBillPaidAt(rows, recipient, split.gets, timeOf);
   const paidBefore = (
     <>
       {maybeSent && (
@@ -406,7 +410,13 @@ export default function SettlementForm({
           </span>
         </div>
       )}
-      {person ? (
+      {split && paidAt !== null ? (
+        // Ethan, 2026-12-30. It warns and doesn't hold: the same bill can come again.
+        <div className="alert-in amber" role="status" data-same-bill>
+          <i aria-hidden>⚠</i>
+          <div>You already paid this address {inCents(split.gets)} USDC {dayAtTime(paidAt)}. Send it again only if this is another bill.</div>
+        </div>
+      ) : person ? (
         <div className="mark">
           <i aria-hidden>✓</i>
           <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person, timeOf)}.</span>

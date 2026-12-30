@@ -3,7 +3,9 @@
 
 import type { AskedPayment, SavedName, SettlementRow } from "./client";
 import type { PendingEntry } from "./pendingStore";
+import { inCents } from "./contract";
 import { netUnits } from "./settlementAmounts";
+import { AGAIN_MS } from "./twoWallets";
 
 export interface PaidPerson {
   /** Lower case. */
@@ -33,6 +35,18 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
     else people.set(address, { address, times: 1, lastUnits: BigInt(row.amount_units_raw), lastGot: netUnits(row), lastBlock: row.block_number });
   }
   return [...people.values()];
+}
+
+/**
+ * When this wallet last paid the same bill: the same address, and the same to the cent for them, in the last three days. Null when it didn't,
+ * or when nobody can say yet when that was. What they got is compared, not what left: the fee can have changed since.
+ */
+export function sameBillPaidAt(rows: readonly SettlementRow[], to: string, gets: bigint, timeOf: (block: number) => number | undefined, now = Date.now()): number | null {
+  const times = rows
+    .filter((r) => r.direction === "sent" && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
+    .map((r) => timeOf(r.block_number))
+    .filter((at): at is number => at !== undefined && now - at < AGAIN_MS);
+  return times.length > 0 ? Math.max(...times) : null;
 }
 
 export interface Choice { address: string; name: string | null; paid: PaidPerson | undefined }

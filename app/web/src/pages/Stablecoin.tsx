@@ -352,6 +352,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 subscriptionStatus={subStatus}
                 balance={balanceHuman}
                 people={paidPeople(payments.rows)}
+                rows={payments.rows}
                 timeOf={timeOf}
                 pending={payments.pending}
                 payAgainTo={openTask.to}
