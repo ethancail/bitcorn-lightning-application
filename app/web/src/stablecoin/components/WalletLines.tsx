@@ -18,6 +18,7 @@ import BitcornWalletStep from "./BitcornWalletStep";
 import LinkWalletStep from "./LinkWalletStep";
 import SavedNames from "./SavedNames";
 import type { Names } from "../useNames";
+import { Icon } from "../../components/icons";
 
 export default function WalletLines({
   wallet,
@@ -166,7 +167,7 @@ export default function WalletLines({
               </div>
               {asking && (
                 <div className="alert-in amber" role="alert">
-                  <i aria-hidden>⚠</i>
+                  <i aria-hidden><Icon name="warn" /></i>
                   <div>
                     <strong>Take this wallet off this page?</strong>
                     Your {money ?? "money"} stays in it. You can link it again.
@@ -177,7 +178,7 @@ export default function WalletLines({
                   </div>
                 </div>
               )}
-              {error && <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{error}</span></div>}
+              {error && <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{error}</span></div>}
               <p className="quiet">
                 Unlinking only removes the wallet from BitCorn. Your USDC stays in it. If you use a different wallet,
                 payments from this one no longer show here.
@@ -197,7 +198,7 @@ export default function WalletLines({
           </div>
           {link.showHint && <p className="hint">{walletHint("MetaMask")}</p>}
           {link.message
-            ? <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{link.message}</span></div>
+            ? <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{link.message}</span></div>
             : <p className="hint">Connecting costs nothing and sends nothing.</p>}
         </div>
       )}

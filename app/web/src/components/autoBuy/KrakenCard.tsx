@@ -145,7 +145,7 @@ export default function KrakenCard({ status, onRefresh }: Props) {
 
 function NodeAddress({ address }: { address: string }) {
   return (
-    <p style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
+    <p style={{ marginTop: 0, marginBottom: 12, fontSize: "0.875rem" }}>
       Your node's withdrawal address:{" "}
       <code className="ident" data-testid="node-address" style={{ wordBreak: "break-all" }}>{address || "—"}</code>
     </p>

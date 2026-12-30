@@ -17,6 +17,7 @@ import type {
   TreasuryPayRefusal,
   TreasurySignature,
 } from "../api/client";
+import { RESTART_LIGHTNING } from "./channelStaleness";
 
 export type TrustState =
   | { state: "S1_unsigned" }
@@ -155,6 +156,14 @@ export function trustStateOfRefusal(code: string | undefined, body: unknown): Tr
   return fromPayRefusal({ ...b, code });
 }
 
+/** Why a renew button is off, under it. While the node's Lightning app is silent
+ *  the page's red notice says the rest; every other reason stands here whole. */
+export function cantRenewLine(s: TrustState, priceText?: string): string {
+  return s.state === "S3_unverifiable" && s.reason === "lnd_unavailable"
+    ? "You can renew once your node's Lightning app answers again."
+    : trustCopy(s, priceText).text;
+}
+
 /**
  * The draft copy (spec §8), as one text and as a headline (its first
  * sentence) plus body (the rest), for the alert surfaces. `priceText` is the
@@ -188,8 +197,8 @@ export function trustCopy(
             "Your app needs an update before it can pay. Update BitCorn Lightning in the Umbrel App Store.",
           )
         : split(
-            "Your node's Lightning service isn't responding, so payments are paused.",
-            "It usually comes back within a few minutes; if it's still down in an hour, restart the Lightning app, then restart BitCorn Lightning.",
+            "Your node's Lightning app isn't responding, so payments are paused.",
+            RESTART_LIGHTNING,
           );
     case "S4_price_above_cap":
       return split(

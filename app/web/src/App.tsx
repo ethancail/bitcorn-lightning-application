@@ -57,6 +57,11 @@ import { TypedFeeRate } from "./components/fees/TypedFeeRate";
 import { isStaleAtConfirm, useFeeEstimates } from "./components/fees/useFeeEstimates";
 import LoadingSplash from "./components/shell/LoadingSplash";
 import ApiUnreachableScreen from "./components/shell/ApiUnreachableScreen";
+import { isCatchingUp, nodeState } from "./components/nodeLine";
+import { CatchingUpProvider } from "./components/catchingUp";
+import { useLanding } from "./components/useLanding";
+import MenuMark from "./components/shell/MenuMark";
+import PageFrame from "./components/shell/PageFrame";
 import { useSubscriptionStatus } from "./components/useSubscriptionStatus";
 import {
   settingsBadgeFor,
@@ -77,6 +82,7 @@ import DaybreakEditor from "./pages/DaybreakEditor";
 import AutomaticTransfers from "./pages/AutomaticTransfers";
 import { transfersApi } from "./api/client";
 import { EDITOR_NAV_LABEL } from "./daybreakEditor/editorCopy";
+import { Icon, Tick, type IconName } from "./components/icons";
 
 // ─── Prevent scroll-to-change on number inputs ──────────────────────────
 // Browsers change number input values on scroll wheel — confusing for sats fields.
@@ -148,13 +154,15 @@ initTheme();
 
 type AppStatus = "loading" | "treasury_setup" | "treasury" | "node" | "unreachable";
 
-function useAppStatus(): { status: AppStatus; retry: () => void } {
+function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () => void } {
   const [status, setStatus] = useState<AppStatus>("loading");
+  const [node, setNode] = useState<NodeInfo | null>(null);
 
   const check = useCallback(() => {
     api
       .getNode()
       .then((node) => {
+        setNode(node);
         if (node.node_role === "treasury") {
           if (localStorage.getItem("bitcorn_setup_done") === "1") {
             setStatus("treasury");
@@ -200,7 +208,7 @@ function useAppStatus(): { status: AppStatus; retry: () => void } {
     return () => clearInterval(id);
   }, [status, check]);
 
-  return { status, retry: check };
+  return { status, node, retry: check };
 }
 
 // ─── Shared Topbar ────────────────────────────────────────────────────────
@@ -221,8 +229,7 @@ function Topbar({
    *  unchanged. */
   displayName?: string | null;
 }) {
-  const syncColor = node?.synced_to_chain ? "var(--green)" : "var(--red)";
-
+  const state = node ? nodeState(node, Date.now()) : null;
   return (
     <header className="topbar">
       <button
@@ -230,7 +237,7 @@ function Topbar({
         onClick={onMenuToggle}
         aria-label={menuMark ? `Toggle menu. ${menuMark.label}` : "Toggle menu"}
       >
-        ☰
+        <Icon name="menu" />
         {menuMark && <span className={`hamburger-mark hamburger-mark-${menuMark.severity}`} aria-hidden />}
       </button>
       <div className="topbar-logo">
@@ -238,30 +245,22 @@ function Topbar({
             [data-theme]. An <img> SVG cannot see the page's theme. */}
         <img src={bitcornLogo} alt="BitCorn" className="topbar-logo-img topbar-logo-dark" />
         <img src={bitcornLogoLight} alt="BitCorn" className="topbar-logo-img topbar-logo-light" />
-        <span className="topbar-tag">{role}</span>
+        {role === "TREASURY" && <span className="topbar-tag">Treasury</span>}
       </div>
       <div className="topbar-spacer" />
       {node && (
         <div className="topbar-node">
-          <span
-            className="pulse-dot"
-            aria-hidden
-            style={{
-              background: syncColor,
-              boxShadow: node.synced_to_chain ? undefined : "none",
-            }}
-          />
+          <span className={state === "Synced" ? "dot good" : "dot"} aria-hidden />
           {/* CR-5: the dot's state in words, so colour never says it alone. */}
-          <span className={`topbar-sync${node.synced_to_chain ? " is-synced" : ""}`}>
-            {node.synced_to_chain ? "Synced" : "Not synced"}
-          </span>
-          <span className="topbar-node-name">{displayName || node.alias || "—"}</span>
-          <span className="topbar-node-id">
-            ·{" "}
-            {node.pubkey
-              ? `${node.pubkey.slice(0, 10)}…${node.pubkey.slice(-4)}`
-              : ""}
-          </span>
+          <span className={`topbar-sync${state === "Synced" ? " is-synced" : ""}`}>{state}</span>
+          {/* A node without a name calls itself by the start of its ID: no name to show a member. */}
+          {(displayName || role === "TREASURY" || (node.alias && !node.pubkey?.startsWith(node.alias))) && (
+            <span className="topbar-node-name">{displayName || node.alias || "—"}</span>
+          )}
+          {/* A member's node ID stands whole in Settings, under Public alias. */}
+          {role === "TREASURY" && node.pubkey && (
+            <span className="topbar-node-id">· {node.pubkey.slice(0, 10)}…{node.pubkey.slice(-4)}</span>
+          )}
         </div>
       )}
     </header>
@@ -296,7 +295,7 @@ function NavAlertBadge({ badge }: { badge: AutoBuyAlertBadge }) {
   return (
     <span
       className={`badge ${badge.highest_severity === "critical" ? "badge-red" : "badge-amber"}`}
-      style={{ marginLeft: "auto", fontSize: "0.6875rem" }}
+      style={{ marginLeft: "auto", fontSize: "0.875rem" }}
       aria-label={autoBuyBadgeLabel(badge)}
     >
       {badge.active_count}
@@ -306,30 +305,27 @@ function NavAlertBadge({ badge }: { badge: AutoBuyAlertBadge }) {
 
 // Subscription state marker on the member Settings nav entry (Direction
 // A-lite). A near-clone of NavAlertBadge — but subscription state is a
-// tier, not a quantity, so it renders a glyph (! for the lapsed family,
-// · for prepay's quiet register) rather than a count. Severity follows
-// the shared banner map via settingsBadgeFor; hidden for current and
-// every not-applicable / null state. Kept separate from NavAlertBadge
-// (which is count-typed and shipping) rather than generalizing it.
-const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
-  blue: "·",
-  amber: "!",
-  orange: "!",
-  red: "!",
-};
+// tier, not a quantity, so it renders a sign rather than a count: ! for the
+// lapsed family, and for prepay's quiet register the menu button's own blue
+// dot. Severity follows the shared banner map via settingsBadgeFor; hidden for
+// current and every not-applicable / null state. Kept separate from
+// NavAlertBadge (which is count-typed and shipping) rather than generalizing it.
 
 const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
   `Membership status: ${severity === "blue" ? "activation pending" : "action needed"}`;
 
 function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;
+  if (badge.severity === "blue") {
+    return <span className="sidebar-dot" role="img" aria-label={subscriptionBadgeLabel("blue")} />;
+  }
   return (
     <span
       className={`badge badge-${badge.severity}`}
-      style={{ marginLeft: "auto", fontSize: "0.6875rem" }}
+      style={{ marginLeft: "auto", fontSize: "0.875rem" }}
       aria-label={subscriptionBadgeLabel(badge.severity)}
     >
-      {SUB_BADGE_GLYPH[badge.severity]}
+      !
     </span>
   );
 }
@@ -353,121 +349,121 @@ function menuMarkFor(autoBuy: AutoBuyAlertBadge, subscription: BadgeDescriptor =
   return { severity, label: labels.join(". ") };
 }
 
-type NavItem = { to: string; icon: string; label: string };
+type NavItem = { to: string; icon: IconName; label: string };
 
-function SidebarLink({ item, onClose, children }: { item: NavItem; onClose: () => void; children?: React.ReactNode }) {
+function SidebarLink({ item, children }: { item: NavItem; children?: React.ReactNode }) {
+  const inside = <><Icon name={item.icon} />{item.label}{children}</>;
   // Into a section of Settings, whose own link marks the page as the current one.
-  if (item.to.includes("?")) {
-    return (
-      <div className="sidebar-section">
-        <Link to={item.to} className="sidebar-item" onClick={onClose}>
-          <span className="icon">{item.icon}</span>
-          {item.label}
-        </Link>
-      </div>
-    );
-  }
-  return (
-    <div className="sidebar-section">
-      <NavLink
-        to={item.to}
-        className={({ isActive }) => `sidebar-item ${isActive ? "active" : ""}`}
-        onClick={onClose}
-      >
-        <span className="icon">{item.icon}</span>
-        {item.label}
-        {children}
-      </NavLink>
-    </div>
-  );
+  if (item.to.includes("?")) return <Link to={item.to} className="sidebar-item">{inside}</Link>;
+  return <NavLink to={item.to} className={({ isActive }) => `sidebar-item ${isActive ? "active" : ""}`}>{inside}</NavLink>;
 }
 
-// One sidebar for both shells (PR 5; App.navInventory.test.tsx pins what each
-// shell renders). A shell passes its items, the links that follow Buy Bitcoin
-// under the first item, and Settings' badge. Shell-only hooks stay in the
-// shell: the treasury must never start the member's subscription and
-// auto-pay polls.
+/** The menu's last, quieter group. `shut`: behind one line until it is opened. */
+type NavGroup = { label: string; items: NavItem[]; shut?: boolean };
+
+// One sidebar for both shells. A shell passes its items, its last group and
+// Settings' badge. Shell-only hooks stay in the shell: the treasury must never
+// start the member's subscription and auto-pay polls.
 function Sidebar({
   open,
   onClose,
+  first,
   items,
-  afterFirst,
+  group,
   autoBuyBadge,
   settingsBadge,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Above Buy Bitcoin. */
+  first: NavItem;
   items: NavItem[];
-  afterFirst: NavItem[];
+  group: NavGroup;
   autoBuyBadge: AutoBuyAlertBadge;
   settingsBadge?: React.ReactNode;
 }) {
+  const { pathname } = useLocation();
+  // A page of the group is open, so the group is.
+  const shut = group.shut === true && !group.items.some((item) => item.to === pathname);
+
+  // Another page, or Escape, shuts the menu on a small screen.
+  const close = useRef(onClose);
+  close.current = onClose;
+  const { key } = useLocation();
+  useEffect(() => close.current(), [key]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const list = group.items.map((item) => <SidebarLink key={item.to} item={item} />);
   return (
-    <nav className={`sidebar ${open ? "open" : ""}`}>
-      <div className="sidebar-mobile-header">
-        <span className="sidebar-mobile-title">Menu</span>
-        <button className="sidebar-close-btn" onClick={onClose} aria-label="Close menu">✕</button>
-      </div>
-      <div className="sidebar-label">Navigate</div>
-      {items.map((item, i) => (
-        <React.Fragment key={item.to}>
-          <SidebarLink item={item} onClose={onClose}>
+    <nav className={`sidebar ${open ? "open" : ""}`} aria-label="Menu">
+      <button className="sidebar-close-btn" onClick={onClose} aria-label="Close menu"><Icon name="close" /></button>
+      <div className="sidebar-list">
+        <MenuMark />
+        <SidebarLink item={first} />
+        <BuyBitcoin
+          buttonClassName="sidebar-item"
+          label={<><Icon name="bitcoin" />Buy Bitcoin</>}
+          loadingLabel={<><Icon name="bitcoin" />Opening…</>}
+        />
+        {items.map((item) => (
+          <SidebarLink key={item.to} item={item}>
             {item.to === "/auto-buy" && <NavAlertBadge badge={autoBuyBadge} />}
           </SidebarLink>
-          {i === 0 && (
-            <>
-              <div className="sidebar-section">
-                <BuyBitcoin
-                  buttonClassName="sidebar-item"
-                  label={<><span className="icon">₿</span>Buy Bitcoin</>}
-                  loadingLabel={<><span className="icon">₿</span>Opening…</>}
-                />
-              </div>
-              {afterFirst.map((extra) => (
-                <SidebarLink key={extra.to} item={extra} onClose={onClose} />
-              ))}
-            </>
-          )}
-        </React.Fragment>
-      ))}
-
-      <div style={{ flex: 1 }} />
-
-      <SidebarLink item={{ to: "/settings", icon: "⚙", label: "Settings" }} onClose={onClose}>
-        {settingsBadge}
-      </SidebarLink>
+        ))}
+        <SidebarLink item={{ to: "/settings", icon: "sliders", label: "Settings" }}>{settingsBadge}</SidebarLink>
+        <div className="sidebar-group">
+          {/* Keyed by its state: it stands open or shut as the node says, and after that as the member left it. */}
+          {shut
+            ? <details key="shut"><summary>{group.label}<Icon name="down" /></summary>{list}</details>
+            : <><h2>{group.label}</h2>{list}</>}
+        </div>
+      </div>
     </nav>
   );
 }
 
-const DEPOSIT: NavItem = { to: "/deposit", icon: "↙", label: "Deposit Bitcoin" };
-// Drive-mode P3 (R14): its own member page and nav item, after Withdraw / Top
-// Up and before Charts (mockup r5). The page does its own fetching — no
-// shell-level read is added for it.
-const AUTOMATIC_TRANSFERS: NavItem = { to: "/automatic-transfers", icon: "↻", label: "Automatic transfers" };
+const DEPOSIT: NavItem = { to: "/deposit", icon: "into", label: "Deposit Bitcoin" };
 
 function TreasurySidebar({ open, onClose, autoBuyBadge }: { open: boolean; onClose: () => void; autoBuyBadge: AutoBuyAlertBadge }) {
-  const navItems = [
-    { to: "/dashboard", icon: "▤", label: "Dashboard" },
-    { to: "/charts", icon: "⟠", label: "Charts" },
-    { to: "/contacts", icon: "☰", label: "Contacts" },
-    { to: "/peers", icon: "⟐", label: "Peers" },
-    { to: "/channels", icon: "◈", label: "Channels" },
-    { to: "/payments", icon: "↗", label: "Payments" },
-    { to: "/stablecoin", icon: "◇", label: "Stablecoin" },
-    { to: "/liquidity", icon: "≋", label: "Liquidity" },
-    { to: "/swaps", icon: "⟲", label: "Swaps" },
-    { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
-    // The Daybreak CMS (spec §3.4.5): treasury shell only — never in MemberSidebar.
-    { to: "/daybreak-editor", icon: "☀", label: EDITOR_NAV_LABEL },
-    { to: "/admin/members", icon: "◆", label: "Members" },
-  ];
-
-  return <Sidebar open={open} onClose={onClose} items={navItems} afterFirst={[DEPOSIT]} autoBuyBadge={autoBuyBadge} />;
+  return (
+    <Sidebar
+      open={open}
+      onClose={onClose}
+      autoBuyBadge={autoBuyBadge}
+      first={{ to: "/dashboard", icon: "home", label: "Dashboard" }}
+      items={[
+        DEPOSIT,
+        { to: "/stablecoin", icon: "dollar", label: "Stablecoin" },
+        { to: "/auto-buy", icon: "repeat", label: "Auto-Buy" },
+        { to: "/charts", icon: "chart", label: "Charts" },
+        // The Daybreak CMS (spec §3.4.5): treasury shell only — never in MemberSidebar.
+        { to: "/daybreak-editor", icon: "pen", label: EDITOR_NAV_LABEL },
+        { to: "/contacts", icon: "people", label: "Contacts" },
+        { to: "/admin/members", icon: "person", label: "Members" },
+      ]}
+      // Not optional here: this node is what everybody else connects to.
+      group={{
+        label: "Lightning",
+        items: [
+          { to: "/channels", icon: "bolt", label: "Channels" },
+          { to: "/peers", icon: "network", label: "Peers" },
+          { to: "/payments", icon: "list", label: "Payments" },
+          { to: "/liquidity", icon: "drop", label: "Liquidity" },
+          { to: "/swaps", icon: "bothWays", label: "Swaps" },
+        ],
+      }}
+    />
+  );
 }
 
-function AppShell() {
-  const [node, setNode] = useState<NodeInfo | null>(null);
+/** `first`: the node as the first read had it, so the bar and the menu are right at once. */
+function AppShell({ first }: { first: NodeInfo | null }) {
+  const [node, setNode] = useState<NodeInfo | null>(first);
   const [menuOpen, setMenuOpen] = useState(false);
   const autoBuyBadge = useAutoBuyBadge();
 
@@ -485,8 +481,9 @@ function AppShell() {
       <div className="app-shell">
         <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} menuMark={menuMarkFor(autoBuyBadge)} />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
+        <CatchingUpProvider value={isCatchingUp(node, Date.now())}>
         <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} autoBuyBadge={autoBuyBadge} />
-        <main className="main-content">
+        <PageFrame>
           <Routes>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/charts" element={<Charts />} />
@@ -504,7 +501,8 @@ function AppShell() {
             <Route path="/admin/members" element={<AdminMembers />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
-        </main>
+        </PageFrame>
+        </CatchingUpProvider>
       </div>
     </RailScope>
   );
@@ -519,6 +517,7 @@ function MemberSidebar({
   autoBuyBadge,
   subscriptionBadge,
   dollarWallet,
+  hasConnection,
 }: {
   open: boolean;
   onClose: () => void;
@@ -528,46 +527,53 @@ function MemberSidebar({
   subscriptionBadge: BadgeDescriptor;
   /** This node offers the BitCorn wallet. */
   dollarWallet: boolean;
+  /** False only when the node says that it has none. */
+  hasConnection: boolean;
 }) {
   // Canonical operation names per decisions/2026-07-09-ui-vocabulary-canonical-terms.md
   // (Knot 2, updated: "Withdraw" = farmer Loop Out; "Top Up" = merchant Loop In).
   // No declared role: the menu asks for it (Ethan, 2026-12-28), and the
   // dashboard's connection tile keeps the way to Withdraw.
   const liquidity: NavItem =
-    channelRole === "merchant" ? { to: "/refill", icon: "↙", label: "Top Up" }
-    : channelRole === "unknown" ? { to: SET_ROLE_PATH, icon: "◈", label: "Set your role" }
-    : { to: "/cashout", icon: "↗", label: "Withdraw" };
-
-  const navItems = [
-    { to: "/dashboard", icon: "▤", label: "My Dashboard" },
-    { to: "/charts", icon: "⟠", label: "Charts" },
-    // Flat on purpose — no "Insights" group until it has a second entry
-    // (member-screen Ruling 2, 2026-09-25). Member shell only for now.
-    { to: "/daybreak", icon: "☀", label: DAYBREAK_NAV_LABEL },
-    { to: "/contacts", icon: "☰", label: "Contacts" },
-    { to: "/channels", icon: "◈", label: "My Channels" },
-    { to: "/auto-buy", icon: "📈", label: "Auto-Buy" },
-    { to: "/payments", icon: "↗", label: "My Payments" },
-    // Always there, a lapsed member included: the page tells them why sending is
-    // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
-    // the Worker's full-scope gate do.
-    { to: "/stablecoin", icon: "◇", label: dollarWallet ? "Dollar wallet" : "Stablecoin" },
-  ];
+    channelRole === "merchant" ? { to: "/refill", icon: "into", label: "Top Up" }
+    : channelRole === "unknown" ? { to: SET_ROLE_PATH, icon: "person", label: "Set your role" }
+    : { to: "/cashout", icon: "outOf", label: "Withdraw" };
 
   return (
     <Sidebar
       open={open}
       onClose={onClose}
-      items={navItems}
-      afterFirst={[DEPOSIT, liquidity, AUTOMATIC_TRANSFERS]}
       autoBuyBadge={autoBuyBadge}
       settingsBadge={<SubscriptionNavBadge badge={subscriptionBadge} />}
+      first={{ to: "/dashboard", icon: "home", label: "My Dashboard" }}
+      items={[
+        DEPOSIT,
+        // Always there, a lapsed member included: the page tells them why sending is
+        // paused (Ethan, 2026-12-22). The menu gates nothing; the submit guard and
+        // the Worker's full-scope gate do.
+        { to: "/stablecoin", icon: "dollar", label: dollarWallet ? "Dollar wallet" : "Stablecoin" },
+        { to: "/auto-buy", icon: "repeat", label: "Auto-Buy" },
+        { to: "/charts", icon: "chart", label: "Charts" },
+        { to: "/daybreak", icon: "sunrise", label: DAYBREAK_NAV_LABEL },
+        { to: "/contacts", icon: "people", label: "Contacts" },
+      ]}
+      // R-140: optional, last, and shut until there is a connection.
+      group={{
+        label: "Lightning (optional)",
+        shut: !hasConnection,
+        items: [
+          { to: "/channels", icon: "bolt", label: "Your connection" },
+          liquidity,
+          { to: "/payments", icon: "list", label: "My Payments" },
+          { to: "/automatic-transfers", icon: "bothWays", label: "Automatic transfers" },
+        ],
+      }}
     />
   );
 }
 
-function MemberShell() {
-  const [node, setNode] = useState<NodeInfo | null>(null);
+function MemberShell({ first }: { first: NodeInfo | null }) {
+  const [node, setNode] = useState<NodeInfo | null>(first);
   const [menuOpen, setMenuOpen] = useState(false);
   const [channelRole, setChannelRole] = useState<string | null>(null);
   const [bitcornName, setBitcornName] = useState<string | null>(null);
@@ -646,6 +652,7 @@ function MemberShell() {
           menuMark={menuMarkFor(autoBuyBadge, subscriptionBadge)}
         />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
+        <CatchingUpProvider value={isCatchingUp(node, Date.now())}>
         <MemberSidebar
           open={menuOpen}
           onClose={() => setMenuOpen(false)}
@@ -653,8 +660,9 @@ function MemberShell() {
           autoBuyBadge={autoBuyBadge}
           subscriptionBadge={subscriptionBadge}
           dollarWallet={node?.dollar_wallet === true}
+          hasConnection={!((node && !node.membership_status) || node?.membership_status === "no_treasury_channel" || (node?.membership_status === "unsynced" && !node.has_treasury_channel))}
         />
-        <main className="main-content">
+        <PageFrame>
           <Routes>
             <Route path="/dashboard" element={<MemberDashboard />} />
             <Route path="/charts" element={<Charts />} />
@@ -675,7 +683,8 @@ function MemberShell() {
             <Route path="/stablecoin" element={<Stablecoin />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
-        </main>
+        </PageFrame>
+        </CatchingUpProvider>
       </div>
     </RailScope>
   );
@@ -718,6 +727,23 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     section.scrollIntoView({ block: "start" });
     heading.focus({ preventScroll: true });
   }, [focusMembership]);
+  // ?focus=other-ways (OTHER_WAYS_PATH): the pay window sends the member here for
+  // the address and QR code, which stand in a closed row. It is opened, and
+  // brought into view, at each press: the window can be opened on this page too.
+  const membershipSection = useRef<HTMLDivElement>(null);
+  const [membershipLoaded, setMembershipLoaded] = useState(false);
+  const onMembershipLoaded = useCallback(() => {
+    setMembershipLoaded(true);
+    focusMembershipSection();
+  }, [focusMembershipSection]);
+  useLanding(membershipLoaded && searchParams.get("focus") === "other-ways" ? navigationKey : null, membershipSection, () => {
+    const row = membershipSection.current?.querySelector<HTMLDetailsElement>("[data-row='other-ways']");
+    if (!row) return membershipSection.current?.querySelector<HTMLElement>("h2");
+    row.open = true;
+    const address = row.querySelector<HTMLElement>(".sub-deposit") ?? row.querySelector("summary")!;
+    address.tabIndex = -1; // to be focused by script
+    return address;
+  });
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     const stored = localStorage.getItem("bitcorn_theme");
     if (stored === "light" || stored === "dark") return stored;
@@ -769,61 +795,8 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     { value: "system", icon: "◑", label: "System", desc: "Follow your OS preference" },
   ];
 
-  return (
-    <div className="fade-in" style={{ maxWidth: 720, margin: "0 auto" }}>
-      <h1 style={{ marginBottom: 4 }}>Settings</h1>
-      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 4 }}>
-        Preferences for your BitCorn node
-      </p>
-      {/* The line is always there (a blank until the read lands, or on a local
-          build with no version), so the page below does not move. */}
-      <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", marginBottom: 16 }}>
-        {appVersion?.current
-          ? `BitCorn Lightning ${appVersion.current}` +
-            (appVersion.newer ? ` · ${appVersion.newer} is available in your Umbrel's App Store` : "")
-          : "\u00a0"}
-      </p>
-
-      {/* Subscription panel — member nodes only. Treasury doesn't
-          subscribe to itself; its own /api/subscription/status returns
-          Case E (no_channel to self), which would render a misleading
-          state. The treasury operator inspects subscription state via
-          the admin debug path (Stage 5b admin view). The wrapper carries
-          the ?focus=membership hook (MEMBERSHIP_SECTION_ID, above). */}
-      {!isTreasury && (
-        <div id={MEMBERSHIP_SECTION_ID}>
-          <SubscriptionPanel onLoaded={focusMembershipSection} />
-        </div>
-      )}
-
-      {/* Stablecoin Wallet — a POINTER now. The registration panel itself moved
-          to pages/Stablecoin.tsx, where the wallet is actually used; this stays
-          because Settings is where a farmer looks for account setup, and because
-          every member who read the v1.18.0 release notes was told to register a
-          wallet on the Stablecoin page. Landing on nothing here would read as a
-          missing feature.
-
-          Member shell only (`!isTreasury`): the treasury has its own Stablecoin
-          page (since 2026-12-21) and never had wallet setup here, so it has no
-          moved panel to point to. */}
-      {!isTreasury && (
-        <div className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-header">
-            <span className="panel-title"><span className="icon">◇</span>{dollarWallet ? "Dollar wallet" : "Stablecoin Wallet"}</span>
-          </div>
-          <div className="panel-body">
-            <p style={{ color: "var(--text-2)", fontSize: "0.875rem", marginBottom: 12 }}>
-              {dollarWallet
-                ? "Your wallet for paying and getting paid in dollars has its own page."
-                : "Wallet setup now lives on the Stablecoin page, alongside the settlements it's used for — connect, replace, or disconnect your BASE wallet there."}
-            </p>
-            <Link to="/stablecoin" className="btn btn-outline btn-sm">
-              {dollarWallet ? "Go to Dollar wallet" : "Go to Stablecoin"}
-            </Link>
-          </div>
-        </div>
-      )}
-
+  const personal = (
+    <>
       <div className="settings-section-label">Personal</div>
 
       {/* Bitcorn-level name — member-only; stored on this node and sent to
@@ -847,7 +820,7 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           — the only adjacent-panel transition on the page with 0px gap. */}
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="panel-header">
-          <span className="panel-title" id="settings-appearance-title"><span className="icon" aria-hidden="true">◐</span>Appearance</span>
+          <span className="panel-title" id="settings-appearance-title">Appearance</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {/* Theme: horizontal chips, a Choice; labels only, as before */}
@@ -862,23 +835,27 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           {/* Text size: slider only, no presets */}
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-              <span id="settings-text-size-label" style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Text Size</span>
-              <span style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{Math.round(parseFloat(textScale) * 100)}%</span>
+              <span id="settings-text-size-label" style={{ fontSize: "0.875rem", fontWeight: 500 }}>Text Size</span>
+              <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>{Math.round(parseFloat(textScale) * 100)}%</span>
             </div>
             <input
               type="range" min="0.75" max="1.5" step="0.05" value={textScale}
               aria-labelledby="settings-text-size-label"
               aria-valuetext={`${Math.round(parseFloat(textScale) * 100)}%`}
               onChange={(e) => changeTextScale(e.target.value)}
-              style={{ width: "100%", accentColor: "var(--amber)" }}
+              style={{ width: "100%", accentColor: "var(--text)" }}
             />
           </div>
         </div>
       </div>
+    </>
+  );
 
+  const operations = (
+    <>
       {/* Operations section — both roles have at least one operational panel,
           so the label is unconditional (member: Channel Role; treasury: Fee Policy + Capital Guardrails). */}
-      <div className="settings-section-label ops">[ Operations ]</div>
+      <div className="settings-section-label ops">Operations</div>
 
       {!isTreasury && <ChannelRolePanel landing={searchParams.get("focus") === "role" ? navigationKey : null} />}
 
@@ -896,11 +873,78 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           >
             Re-run Setup Wizard
           </button>
-          <p style={{ fontSize: "0.6875rem", color: "var(--text-3)", margin: 0 }}>
+          <p style={{ fontSize: "0.875rem", color: "var(--text-3)", margin: 0 }}>
             Resets the setup flag and walks through initial configuration again.
           </p>
         </div>
       )}
+    </>
+  );
+
+  return (
+    <div>
+      <h1 style={{ marginBottom: 4 }}>Settings</h1>
+      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 4 }}>
+        Preferences for your BitCorn node
+      </p>
+      {/* The line is always there (a blank until the read lands, or on a local
+          build with no version), so the page below does not move. */}
+      <p style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 16 }}>
+        {appVersion?.current
+          ? `BitCorn Lightning ${appVersion.current}` +
+            (appVersion.newer ? ` · ${appVersion.newer} is available in your Umbrel's App Store` : "")
+          : "\u00a0"}
+      </p>
+
+      <div className="settings-cols">
+      <div className="fade-in">
+      {/* Subscription panel — member nodes only. Treasury doesn't
+          subscribe to itself; its own /api/subscription/status returns
+          Case E (no_channel to self), which would render a misleading
+          state. The treasury operator inspects subscription state via
+          the admin debug path (Stage 5b admin view). The wrapper carries
+          the ?focus=membership hook (MEMBERSHIP_SECTION_ID, above). */}
+      {!isTreasury && (
+        <div id={MEMBERSHIP_SECTION_ID} ref={membershipSection}>
+          <SubscriptionPanel onLoaded={onMembershipLoaded} />
+        </div>
+      )}
+
+      {/* Stablecoin Wallet — a POINTER now. The registration panel itself moved
+          to pages/Stablecoin.tsx, where the wallet is actually used; this stays
+          because Settings is where a farmer looks for account setup, and because
+          every member who read the v1.18.0 release notes was told to register a
+          wallet on the Stablecoin page. Landing on nothing here would read as a
+          missing feature.
+
+          Member shell only (`!isTreasury`): the treasury has its own Stablecoin
+          page (since 2026-12-21) and never had wallet setup here, so it has no
+          moved panel to point to. */}
+      {!isTreasury && (
+        <div className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-header">
+            <span className="panel-title">{dollarWallet ? "Dollar wallet" : "Stablecoin Wallet"}</span>
+          </div>
+          <div className="panel-body">
+            <p style={{ color: "var(--text-2)", fontSize: "0.875rem", marginBottom: 12 }}>
+              {dollarWallet
+                ? "Your wallet for paying and getting paid in dollars has its own page."
+                : "Wallet setup now lives on the Stablecoin page, alongside the settlements it's used for — connect, replace, or disconnect your BASE wallet there."}
+            </p>
+            <Link to="/stablecoin" className="btn btn-outline btn-sm">
+              {dollarWallet ? "Go to Dollar wallet" : "Go to Stablecoin"}
+            </Link>
+          </div>
+        </div>
+      )}
+
+        {isTreasury ? personal : null}
+      </div>
+      <div className="fade-in">
+        {isTreasury ? null : personal}
+        {operations}
+      </div>
+      </div>
     </div>
   );
 }
@@ -1102,16 +1146,16 @@ function FeePolicyPanel() {
     <div ref={panelRef} className="panel ops" style={{ marginTop: 12 }}>
       <div className="panel-header">
         <span className="panel-title">
-          <span className="icon">↗</span>Routing Fee Policy
+          Routing Fee Policy
           {isEditing && (
-            <span style={{ marginLeft: 8, fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-2)", letterSpacing: "0.04em", textTransform: "none" }}>
+            <span style={{ marginLeft: 8, fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)", textTransform: "none" }}>
               · editing
             </span>
           )}
         </span>
-        {saved && <span style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--green)" }}>✓ Applied</span>}
+        {saved && <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--green)" }}>✓ Applied</span>}
         {!saved && isEditing && dirtyCount > 0 && (
-          <span aria-live="polite" style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+          <span aria-live="polite" style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
             {dirtyCount} unsaved
           </span>
         )}
@@ -1129,7 +1173,7 @@ function FeePolicyPanel() {
           <div className="loading-shimmer" style={{ height: 60, borderRadius: 6 }} />
         ) : (
           <>
-            <p className="text-dim" style={{ fontSize: "0.75rem", margin: 0 }}>
+            <p className="text-dim" style={{ fontSize: "0.875rem", margin: 0 }}>
               Fee charged on every payment routed through your channels. Applied to all channels.
             </p>
 
@@ -1156,11 +1200,11 @@ function FeePolicyPanel() {
               onValueChange={(_id, v) => setFeeRate(v)}
             />
 
-            <div style={{ padding: "8px 12px", background: "var(--bg-3)", borderRadius: 6, fontSize: "0.75rem", color: "var(--text-2)" }}>
+            <div style={{ padding: "8px 12px", background: "var(--bg-1)", borderRadius: 6, fontSize: "0.875rem", color: "var(--text-2)" }}>
               Example: a {examplePayment.toLocaleString()} sat payment would cost the sender <strong>{exampleFee.toLocaleString()} sats</strong> in routing fees ({pctDisplay}% + {Math.round(baseFee / 1000)} sat base).
             </div>
 
-            {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+            {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
             {isEditing && (
               <div className="policy-action-row">
@@ -1262,16 +1306,16 @@ function CapitalPolicyPanel() {
     <div ref={panelRef} className="panel ops" style={{ marginTop: 12 }}>
       <div className="panel-header">
         <span className="panel-title">
-          <span className="icon">⊞</span>Capital Guardrails
+          Capital Guardrails
           {isEditing && (
-            <span style={{ marginLeft: 8, fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-2)", letterSpacing: "0.04em", textTransform: "none" }}>
+            <span style={{ marginLeft: 8, fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)", textTransform: "none" }}>
               · editing
             </span>
           )}
         </span>
-        {saved && <span style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--green)" }}>✓ Saved</span>}
+        {saved && <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--green)" }}>✓ Saved</span>}
         {!saved && isEditing && dirtyCount > 0 && (
-          <span aria-live="polite" style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+          <span aria-live="polite" style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
             {dirtyCount} unsaved
           </span>
         )}
@@ -1292,10 +1336,10 @@ function CapitalPolicyPanel() {
             ))}
           </div>
         ) : error && !policy ? (
-          <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>
+          <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>
         ) : policy ? (
           <>
-            <p className="text-dim" style={{ fontSize: "0.75rem", lineHeight: 1.5, margin: 0, marginBottom: 2 }}>
+            <p className="text-dim" style={{ fontSize: "0.875rem", lineHeight: 1.5, margin: 0, marginBottom: 2 }}>
               Enforced before every channel open.
             </p>
 
@@ -1315,7 +1359,7 @@ function CapitalPolicyPanel() {
               />
             ))}
 
-            {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+            {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
             {isEditing && (
               <div className="policy-action-row">
@@ -1547,7 +1591,7 @@ function ChannelsPage() {
               Funds will return to your on-chain wallet after confirmation. This cannot be undone.
             </div>
             <div style={{ marginTop: 14 }}>
-              <div id="close-fee-rate-label" style={{ fontSize: "0.6875rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 6 }}>
+              <div id="close-fee-rate-label" style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)", marginBottom: 6 }}>
                 {FEE_COPY.closeRateHeading}
               </div>
               {/* fee-estimates: live options, held by key (F3). A cooperative
@@ -1579,30 +1623,30 @@ function ChannelsPage() {
               {closeOptions && closeShown && <NoRateNote rate={feeRateInfo} />}
               {(() => {
                 const age = shownDataAgeMinutes(closeShown?.estimates ?? null, closeShown?.fetchedAtMs ?? null, Date.now());
-                return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
+                return age != null ? <div className="fee-data-age" style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
               })()}
               {closeSelected && (
-                <div className="close-fee-summary" style={{ fontSize: "0.8125rem", marginTop: 8 }}>
+                <div className="close-fee-summary" style={{ fontSize: "0.875rem", marginTop: 8 }}>
                   {/* CONFIRM-RULING: the confirm summary's live-rate row. */}
                   {summarizeCloseChannel({ channelId: closeConfirm.channelId, fee: closeSelected })
                     .rows.filter((r) => r.label === "Fee rate proposed")
                     .map((r) => <span key={r.label}>{r.label}: {r.value}</span>)}
                 </div>
               )}
-              {closePays && <div className="close-fee-payer" style={{ fontSize: "0.8125rem", marginTop: 8 }}>{closePays.text}</div>}
+              {closePays && <div className="close-fee-payer" style={{ fontSize: "0.875rem", marginTop: 8 }}>{closePays.text}</div>}
               {closePays?.payer === "them" && (
-                <label className="close-fee-agreed" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.8125rem", marginTop: 8 }}>
+                <label className="close-fee-agreed" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "0.875rem", marginTop: 8 }}>
                   <input type="checkbox" checked={closeAgreed} onChange={(e) => setCloseAgreed(e.target.checked)} />
                   <span>{FEE_COPY.closeAgreed(closeConfirm.peerName)}</span>
                 </label>
               )}
               {closeFeeBlocked && closeFeeBlocked !== FEE_COPY.unavailable && (
-                <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 6 }}>{closeFeeBlocked}</div>
+                <div style={{ color: "var(--red)", fontSize: "0.875rem", marginTop: 6 }}>{closeFeeBlocked}</div>
               )}
-              {closeNotice && <div role="status" className="close-fee-notice" style={{ fontSize: "0.8125rem", marginTop: 6 }}>{closeNotice}</div>}
+              {closeNotice && <div role="status" className="close-fee-notice" style={{ fontSize: "0.875rem", marginTop: 6 }}>{closeNotice}</div>}
             </div>
             <div style={{ marginTop: 14 }}>
-              <label htmlFor="close-channel-challenge" style={{ display: "block", marginBottom: 6, fontSize: "0.8125rem" }}>
+              <label htmlFor="close-channel-challenge" style={{ display: "block", marginBottom: 6, fontSize: "0.875rem" }}>
                 {challengePrompt(summarizeCloseChannel({ channelId: closeConfirm.channelId }).challenge)}
               </label>
               <input
@@ -1641,7 +1685,7 @@ function ChannelsPage() {
 
       {closeError && (
         <div className="alert warning" style={{ marginBottom: 16 }}>
-          <span className="alert-icon">⚠</span>
+          <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-msg">{closeError}</div>
           </div>
@@ -1781,10 +1825,10 @@ function ChannelsPage() {
               </button>
             )}
             {closingChannel === c.channel_id && (
-              <span style={{ fontSize: "0.75rem", color: "var(--text-2)" }}>Closing…</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-2)" }}>Closing…</span>
             )}
             {closeResult?.channelId === c.channel_id && (
-              <span style={{ fontSize: "0.75rem", color: "var(--green)" }}>✓ Closing</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--green)" }}>✓ Closing</span>
             )}
           </>
         );
@@ -1800,7 +1844,7 @@ function ChannelsPage() {
             {/* ── Unclassified channels — prompt to tag ───────────────── */}
             {unclassifiedLanes.length > 0 && (
               <div className="alert info" style={{ marginBottom: 16 }}>
-                <span className="alert-icon">◈</span>
+                <span className="alert-icon"><Icon name="info" /></span>
                 <div className="alert-body">
                   <div className="alert-type">{unclassifiedLanes.length} unclassified channel{unclassifiedLanes.length > 1 ? "s" : ""}</div>
                   <div className="alert-msg">
@@ -1814,7 +1858,7 @@ function ChannelsPage() {
             {/* ── Projected Capital Needs ─────────────────────────────── */}
             {needsRenewal.length > 0 && (
               <div className="alert warning" style={{ marginBottom: 16 }}>
-                <span className="alert-icon">⚠</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-type">Merchant channel renewals needed</div>
                   <div className="alert-msg">
@@ -1831,7 +1875,7 @@ function ChannelsPage() {
             {/* ── Merchant Lanes ──────────────────────────────────────── */}
             <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
               <div className="panel-header">
-                <span className="panel-title"><span className="icon">↗</span>Merchant Lanes</span>
+                <span className="panel-title">Merchant Lanes</span>
                 <span className="badge badge-muted">{merchantLanes.length}</span>
               </div>
               {merchantLanes.length === 0 ? (
@@ -1875,7 +1919,7 @@ function ChannelsPage() {
                                 <div style={{ width: 60, height: 6, borderRadius: 3, background: "var(--bg-3)", overflow: "hidden", flexShrink: 0 }}>
                                   <div data-testid="capacity-bar" style={{ height: "100%", width: `${fwdLeftPct}%`, background: color, borderRadius: 3 }} />
                                 </div>
-                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.75rem" }}>{fwdLeftPct}%</span>
+                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.875rem" }}>{fwdLeftPct}%</span>
                               </div>
                             </td>
                             <td data-label="State">
@@ -1894,7 +1938,7 @@ function ChannelsPage() {
             {/* ── Farmer Lanes ────────────────────────────────────────── */}
             <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
               <div className="panel-header">
-                <span className="panel-title"><span className="icon">↙</span>Farmer Lanes</span>
+                <span className="panel-title">Farmer Lanes</span>
                 <span className="badge badge-muted">{farmerLanes.length}</span>
               </div>
               {farmerLanes.length === 0 ? (
@@ -1937,7 +1981,7 @@ function ChannelsPage() {
                                 <div style={{ width: 60, height: 6, borderRadius: 3, background: "var(--bg-3)", overflow: "hidden", flexShrink: 0 }}>
                                   <div data-testid="capacity-bar" style={{ height: "100%", width: `${recvPct}%`, background: color, borderRadius: 3 }} />
                                 </div>
-                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.75rem" }}>{recvPct}%</span>
+                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.875rem" }}>{recvPct}%</span>
                               </div>
                             </td>
                             <td data-label="State">
@@ -1957,7 +2001,7 @@ function ChannelsPage() {
             {externalLanes.length > 0 && (
               <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
                 <div className="panel-header">
-                  <span className="panel-title"><span className="icon">⟐</span>External Routing Peers</span>
+                  <span className="panel-title">External Routing Peers</span>
                   <span className="badge badge-muted">{externalLanes.length}</span>
                 </div>
                 <div style={{ overflowX: "auto" }}>
@@ -1995,7 +2039,7 @@ function ChannelsPage() {
                                 <div style={{ width: 60, height: 6, borderRadius: 3, background: "var(--bg-3)", overflow: "hidden", flexShrink: 0 }}>
                                   <div data-testid="capacity-bar" style={{ height: "100%", width: `${c.localPct}%`, background: color, borderRadius: 3 }} />
                                 </div>
-                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.75rem" }}>{c.localPct}%</span>
+                                <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", color: stateTextColor(c.state), fontSize: "0.875rem" }}>{c.localPct}%</span>
                               </div>
                             </td>
                             <td data-label="State">
@@ -2015,7 +2059,7 @@ function ChannelsPage() {
             {unclassifiedLanes.length > 0 && (
               <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
                 <div className="panel-header">
-                  <span className="panel-title"><span className="icon">?</span>Unclassified</span>
+                  <span className="panel-title">Unclassified</span>
                   <span className="badge badge-muted">{unclassifiedLanes.length}</span>
                 </div>
                 <div style={{ overflowX: "auto" }}>
@@ -2051,7 +2095,7 @@ function ChannelsPage() {
                               <div style={{ width: 60, height: 6, borderRadius: 3, background: "var(--bg-3)", overflow: "hidden", flexShrink: 0 }}>
                                 <div style={{ height: "100%", width: `${c.localPct}%`, background: "var(--text-3)", borderRadius: 3 }} />
                               </div>
-                              <span style={{ fontFamily: "var(--mono)", color: "var(--text-3)", fontSize: "0.75rem" }}>{c.localPct}%</span>
+                              <span style={{ fontFamily: "var(--mono)", color: "var(--text-3)", fontSize: "0.875rem" }}>{c.localPct}%</span>
                             </div>
                           </td>
                           <td></td>
@@ -2072,7 +2116,7 @@ function ChannelsPage() {
       <div className="panel fade-in">
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">◈</span>All Channels
+            All Channels
           </span>
           {!loading && channels.length > 0 && (
             <span className="badge badge-amber">{channels.length}</span>
@@ -2164,13 +2208,13 @@ function ChannelsPage() {
                           alignItems: "center",
                           gap: 6,
                           cursor: "pointer",
-                          fontSize: "0.75rem",
+                          fontSize: "0.875rem",
                           fontFamily: "var(--mono)",
                         }}
                       >
                         <span style={{ color: "var(--yellow)" }}>⚠</span>
                         <span>Upgrade recommended → {upgradeSize.toLocaleString()} sats</span>
-                        <span style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginLeft: 4 }}>
+                        <span style={{ fontSize: "0.875rem", color: "var(--text-3)", marginLeft: 4 }}>
                           {isExpanded ? "▲" : "▼"}
                         </span>
                       </div>
@@ -2179,10 +2223,10 @@ function ChannelsPage() {
                           style={{
                             marginTop: 6,
                             padding: "8px 12px",
-                            background: "var(--bg-3)",
+                            background: "var(--bg-1)",
                             border: "1px solid var(--border)",
                             borderRadius: 6,
-                            fontSize: "0.75rem",
+                            fontSize: "0.875rem",
                             color: "var(--text-2)",
                             display: "flex",
                             flexDirection: "column",
@@ -2199,7 +2243,7 @@ function ChannelsPage() {
                           </div>
                           {isTreasury && (
                             <>
-                              <div style={{ color: "var(--text-3)", fontSize: "0.6875rem" }}>
+                              <div style={{ color: "var(--text-3)", fontSize: "0.875rem" }}>
                                 Treasury channels carry all routed payments.
                               </div>
                               {/* member-first-run-ui slice 2: the upgrade form is
@@ -2369,7 +2413,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
     <div className="panel ops fade-in" style={{ marginTop: 16 }}>
       <div className="panel-header">
         <span className="panel-title">
-          <span className="icon">+</span>Open Channel
+          Open Channel
         </span>
         {!showForm && !result && (
           <button className="btn btn-outline btn-sm" onClick={() => setShowForm(true)}>
@@ -2392,7 +2436,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
             )}
             {openingChannels.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 2 }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)", marginBottom: 2 }}>
                   Opening ({openingChannels.length})
                 </div>
                 {openingChannels.map((p, i) => (
@@ -2400,12 +2444,12 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                     key={`open-${p.peer_pubkey}-${i}`}
                     style={{
                       display: "flex", alignItems: "center", justifyContent: "space-between",
-                      padding: "8px 12px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 6,
+                      padding: "8px 12px", background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 6,
                     }}
                   >
                     <div>
                       <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
-                      <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span className="loading-shimmer" style={{ width: 10, height: 10, borderRadius: "50%" }} />
@@ -2417,7 +2461,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
             )}
             {closingChannels.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 2 }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)", marginBottom: 2 }}>
                   Closing ({closingChannels.length})
                 </div>
                 {closingChannels.map((p, i) => (
@@ -2425,12 +2469,12 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                     key={`close-${p.peer_pubkey}-${i}`}
                     style={{
                       display: "flex", alignItems: "center", justifyContent: "space-between",
-                      padding: "8px 12px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 6,
+                      padding: "8px 12px", background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 6,
                     }}
                   >
                     <div>
                       <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{resolveContactName(p.peer_pubkey, named)}</div>
-                      <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
+                      <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>{p.capacity_sat.toLocaleString()} sats</div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <span className="loading-shimmer" style={{ width: 10, height: 10, borderRadius: "50%" }} />
@@ -2447,7 +2491,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
       {result && (
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="alert healthy" style={{ marginBottom: 0 }}>
-            <span className="alert-icon">✓</span>
+            <span className="alert-icon"><Tick /></span>
             <div className="alert-body">
               <div className="alert-type">Channel opening submitted</div>
               <div className="alert-msg">
@@ -2459,12 +2503,12 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
           {result.txid && (
             <div
               style={{
-                background: "var(--bg-3)",
+                background: "var(--bg-1)",
                 border: "1px solid var(--border)",
                 borderRadius: 6,
                 padding: "8px 12px",
                 fontFamily: "var(--font-id)",
-                fontSize: "0.75rem",
+                fontSize: "0.875rem",
                 wordBreak: "break-all",
                 color: "var(--text-2)",
               }}
@@ -2497,8 +2541,8 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                           justifyContent: "space-between",
                           gap: 8,
                           padding: "8px 12px",
-                          background: selectedPubkey === c.pubkey ? "var(--amber-glow)" : "var(--bg-3)",
-                          border: `1px solid ${selectedPubkey === c.pubkey ? "var(--amber-dim)" : "var(--border)"}`,
+                          background: selectedPubkey === c.pubkey ? "var(--bg-2)" : "var(--bg-1)",
+                          border: `1px solid ${selectedPubkey === c.pubkey ? "var(--text)" : "var(--border)"}`,
                           borderRadius: 6,
                           cursor: "pointer",
                           textAlign: "left",
@@ -2510,7 +2554,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                       >
                         <div>
                           <div style={{ fontWeight: 500, fontSize: "0.875rem" }}>{c.name}</div>
-                          <div style={{ fontFamily: "var(--font-id)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+                          <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)" }}>
                             {c.pubkey.slice(0, 16)}…{c.pubkey.slice(-8)}
                           </div>
                         </div>
@@ -2520,14 +2564,14 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                       </button>
                     ))
                   ) : (
-                    <div style={{ color: "var(--text-3)", fontSize: "0.8125rem", padding: "8px 0" }}>
+                    <div style={{ color: "var(--text-3)", fontSize: "0.875rem", padding: "8px 0" }}>
                       No contacts yet — add peers in the Contacts page, or enter a pubkey manually.
                     </div>
                   )}
                 </div>
                 <button
                   className="btn btn-ghost"
-                  style={{ fontSize: "0.75rem", padding: "4px 0", marginTop: 6 }}
+                  style={{ fontSize: "0.875rem", padding: "4px 0", marginTop: 6 }}
                   onClick={() => setUseManual(true)}
                 >
                   Enter pubkey manually
@@ -2547,7 +2591,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                 {contacts.length > 0 && (
                   <button
                     className="btn btn-ghost"
-                    style={{ fontSize: "0.75rem", padding: "4px 0", marginTop: 6 }}
+                    style={{ fontSize: "0.875rem", padding: "4px 0", marginTop: 6 }}
                     onClick={() => { setUseManual(false); setManualPubkey(""); }}
                   >
                     Select from contacts
@@ -2565,7 +2609,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                 <button
                   key={preset}
                   className={`btn ${capacity === preset ? "btn-primary" : "btn-outline"}`}
-                  style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto" }}
+                  style={{ fontSize: "0.875rem", padding: "4px 10px", flex: "1 1 auto" }}
                   onClick={() => setCapacity(preset)}
                 >
                   {preset >= 1_000_000
@@ -2590,16 +2634,16 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
               />
               <span style={{
                 position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-                fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
+                fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
               }}>
                 sats
               </span>
             </div>
-            <p className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 4 }}>
+            <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>
               Minimum: 100,000 sats. Subject to capital guardrails and on-chain balance.
             </p>
             {capacity > 0 && capacity < 100_000 && (
-              <div style={{ fontSize: "0.75rem", color: "var(--red)", marginTop: 4 }}>
+              <div style={{ fontSize: "0.875rem", color: "var(--red)", marginTop: 4 }}>
                 Channel capacity must be at least 100,000 sats.
               </div>
             )}
@@ -2637,14 +2681,14 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
             {openOptions && <NoRateNote rate={rate} />}
             {(() => {
               const age = shownDataAgeMinutes(openEstimates, fees.fetchedAtMs, Date.now());
-              return age != null ? <div className="fee-data-age" style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
+              return age != null ? <div className="fee-data-age" style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 6 }}>{FEE_COPY.dataAge(age)}</div> : null;
             })()}
             {openFeeBlocked && openFeeBlocked !== FEE_COPY.unavailable && (
-              <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 6 }}>{openFeeBlocked}</div>
+              <div style={{ color: "var(--red)", fontSize: "0.875rem", marginTop: 6 }}>{openFeeBlocked}</div>
             )}
           </div>
 
-          {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+          {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
           <div style={{ display: "flex", gap: 8 }}>
             <button
@@ -2677,7 +2721,7 @@ function LiquidityPage() {
 // ─── Root router ──────────────────────────────────────────────────────────
 
 function Root() {
-  const { status, retry } = useAppStatus();
+  const { status, node, retry } = useAppStatus();
 
   if (status === "unreachable") {
     return <ApiUnreachableScreen onRetry={retry} />;
@@ -2695,9 +2739,9 @@ function Root() {
       {status === "treasury_setup" ? (
         <Route path="*" element={<Navigate to="/setup" replace />} />
       ) : status === "treasury" ? (
-        <Route path="*" element={<AppShell />} />
+        <Route path="*" element={<AppShell first={node} />} />
       ) : (
-        <Route path="*" element={<MemberShell />} />
+        <Route path="*" element={<MemberShell first={node} />} />
       )}
     </Routes>
   );

@@ -32,20 +32,20 @@ The values are in `styles.css` (`:root` for dark, `[data-theme="light"]`); read 
 | Token | Use |
 |---|---|
 | `--bg`, `--bg-1`…`--bg-3` | Surfaces: page, panel, raised, inputs and bar tracks |
-| `--text`, `--text-2`, `--text-3` | Words. All three pass 4.5:1 on every surface, in both themes |
+| `--text`, `--text-2` | Words, in two colours (look A, 2026-12-30). Both pass 4.5:1 on every surface, in both themes. `--text-3` is a kept name for `--text-2` |
 | `--border` | Panels and dividers, which bound no control |
-| `--border-control` | The edge of a text input or field: 3:1 against its surface |
-| `--red` | **Errors and destructive actions only** (and the not-synced dot). A negative number, a closing channel, an expired quote are not errors: `--text` with a sign, or a neutral badge |
+| `--border-control` | The edge of a field, a button or a switch: 3:1 against its surface |
+| `--red` | **Errors and destructive actions only.** A node that isn't synced is catching up, which is no error: its dot is grey. A negative number, a closing channel, an expired quote are not errors: `--text` with a sign, or a neutral badge |
 | `--blue` | **Information only.** Not a direction (sent/received, inbound) and not a category (Loop In, a lane) |
 | `--green` | Healthy, success |
-| `--amber` | **A mark only — never a word.** Bars, dots, fills, rules and glyph markers (✓ ◈ ⚠ ↗). A warning is an amber mark beside `--text` (`.badge-amber`, `.badge-caution`, `.warn-mark`); the brand accent is `--text` with an amber marker (the active nav edge, the active tab's rule, the selected option's border) |
+| `--amber` | **A mark only — never a word.** Warnings and charts: an amber icon or dot beside `--text` (`.alert.warning`, `.badge-amber`, `.badge-caution`, `.warn-mark`). What is pressed or current is marked with a dark line (`--text`), not with amber |
 | `--orange` | `routing_lapsed` only |
-| `--yellow` | The warning alert's icon and border (`.alert.warning`); its words are `--text` |
+| `--yellow` | The gold ticker, and three older marks. No new warning takes it: that is amber |
 | `--chart-*` | Chart series, per theme (3:1). Charts read these, never hex |
 
 Glow variants (`--green-glow`, `--red-glow`, etc.) are 10–12% backgrounds for coloured badges and alerts; each state colour passes 4.5:1 on its own glow.
 
-The primary button (`.btn-primary`) is an ink button: `--text` fill, `--bg` word, an amber rule beneath.
+The primary button (`.btn-primary`) is an ink button: `--text` fill, `--bg` word. One on a page's main thing; the others are outlined (`.btn-outline`). Both are 3rem high, `.btn-sm` 2.75rem.
 
 No test holds the colour, type, input-size or table rules on this page: those tests were removed on purpose (`docs/TEST_GUARDS.md`). Check them on the screen, in both themes. Daybreak's own files are exempt from the amber-word rule until Daybreak adapts.
 
@@ -54,15 +54,26 @@ No test holds the colour, type, input-size or table rules on this page: those te
 - `--font`: Inter — the one UI font, for text, labels and numbers (tabular digits). `--sans` and `--mono` are both `var(--font)`; `--mono` is a kept name, not a monospace.
 - `--font-id`: IBM Plex Mono — identifiers only: node IDs, pubkeys, txids, addresses, invoices, hashes. The `.ident` class sets it.
 - Both are set in `font.css`, the only file that names a face. There is no font setting. In JSX use these variables, never a face's name.
-- Type steps (member-first-run-ui slice 1, ruled 2026-11-13): nine, declared in `:root` as `--t-xs 0.75rem`, `--t-label 0.8125rem`, `--t-sm 0.875rem`, `--t-base 1rem`, `--t-md 1.125rem`, `--t-lg 1.25rem`, `--t-xl 1.5rem`, `--t-2xl 1.75rem`, `--t-3xl 2.25rem`. Every size is written as its step's LITERAL value, not `var()`. **The smallest step, and so the floor for new text, is `0.75rem` (10.5px at text 1.0).** Outside the steps: Daybreak's own scale, px chart ticks, and the drive-mode radio-card and automatic-transfers blocks in `styles.css` (left as built).
-- No font size under 9px at text 1.0 (UI redesign P5; PR 9) — the hard limit, under the steps' floor. SVG text in a scaled viewBox is judged by its rendered size at 390px and 1440px.
-- The root is `calc(14px * var(--text-scale))`. Daybreak inherits it; a change re-values every screen.
-- Text-entry controls are at least 16px on a touch screen, so iOS Safari does not zoom the page when one takes focus. Under `@media (pointer: coarse)` every text-entry `input`, every `select` and every `textarea` is `max(16px, 1rem)` — at least 16px, and never smaller than its own size; checkboxes, radios, sliders and button inputs are untouched. A desktop (a fine pointer) renders at the control's own size. So: **give a text-entry control its size with a class, never an inline `fontSize`** (an inline size beats the floor), and keep that class rule under 1rem and under the floor's specificity, `(0,2,2)`. The viewport is not locked (no `maximum-scale` / `user-scalable=no`) and the root stays 14px. The Auto-Buy page's selects and textarea (`components/autoBuy/`, no-touch above) take their sizes from classes too, by a style-only exception Ethan approved for this change; no control anywhere carries an inline size. Decision: `decisions/2026-10-16-member-ui-fixes-item-2-ios-input-zoom-coarse-pointer-16px-floor-inline-sizes-removed.md` (member-ui-fixes item 2, ruling S2).
+- Sizes (look A, 2026-12-30): text `1rem`, small text `0.875rem`, **and nothing smaller**; section heading `1.25rem`, page title and a box's figure `1.5rem`, the page's main figure `2.25rem`. Written as literal values, not `var()`. Outside them: Daybreak's gauge, whose SVG text is judged by its rendered size at 390px and 1440px.
+- The root is `calc(16px * var(--text-scale))`: the member's own text size works on top. Daybreak inherits it; a change re-values every screen.
+- Text-entry controls are at least 16px on a touch screen, so iOS Safari does not zoom the page when one takes focus. Under `@media (pointer: coarse)` every text-entry `input`, every `select` and every `textarea` is `max(16px, 1rem)` — at least 16px, and never smaller than its own size; checkboxes, radios, sliders and button inputs are untouched. A desktop (a fine pointer) renders at the control's own size. So: **give a text-entry control its size with a class, never an inline `fontSize`** (an inline size beats the floor), and keep that class rule under 1rem and under the floor's specificity, `(0,2,2)`. The viewport is not locked (no `maximum-scale` / `user-scalable=no`). The Auto-Buy page's selects and textarea (`components/autoBuy/`, no-touch above) take their sizes from classes too, by a style-only exception Ethan approved for this change; no control anywhere carries an inline size. Decision: `decisions/2026-10-16-member-ui-fixes-item-2-ios-input-zoom-coarse-pointer-16px-floor-inline-sizes-removed.md` (member-ui-fixes item 2, ruling S2).
 
 ### Layout
 
-- `--radius: 6px` — all corner rounding
-- Text scale: `--text-scale` CSS var (set via Settings) — inherit it, don't hardcode sizes in rem/px
+- Corners: the `--radius-*` ladder; a box is `--radius-lg`, a button or field `--radius-md`
+- Pages use the whole width, up to `--d-maxw`. Two layouts: below 1100px one column with the menu sliding in, from 1100px the menu stands open and things that belong side by side stand so
+- Text scale: `--text-scale` CSS var (set via Settings) — sizes in rem follow it; nothing may be cut at 200%
+
+### Icons
+
+`components/icons.tsx` has them all: inline SVG in one style (a 24-unit square, a line of 1.75, round ends, the colour of the words beside them). `<Icon name="…" />`, and `<Tick />` for the check. No icon package, and no new characters (⚠ ✓ ◈) as icons; a few old ones remain.
+
+### Motion
+
+- The curves and times are tokens (`--ease-*`, `--dur-*`). Only `transform` and `opacity` move; a colour, a border or a shadow may fade.
+- **No number rolls or counts, and nothing that is pressed waits for a movement.**
+- A page's parts (`.fade-in`) rise once, when it is opened (`components/shell/PageFrame.tsx`). Figures read anew never play it again.
+- `prefers-reduced-motion`: the movement goes, fades may stay. The rules stand at the end of `styles.css`.
 
 ---
 
@@ -70,7 +81,7 @@ No test holds the colour, type, input-size or table rules on this page: those te
 
 ### `.panel` + `.panel-header` + `.panel-title` + `.panel-body`
 
-The standard containing element. Always use a panel instead of raw `<div>` for sectioning. A panel is ONE level of containment (3B): `.panel-header` is a title row inside it, with no background strip or rule of its own, and its spacing assumes a `.panel-body` follows. A header followed by something else, or alone, still spaces correctly, but don't put a box inside a panel to re-create a strip.
+The standard containing element: a thin line on the page's own colour. `.panel.tile` is filled (`--bg-1`), for the one thing on the page that you act on. Always use a panel instead of raw `<div>` for sectioning. A panel is ONE level of containment (3B): `.panel-header` is a title row inside it, with no background strip or rule of its own, and its spacing assumes a `.panel-body` follows. A header followed by something else, or alone, still spaces correctly, but don't put a box inside a panel to re-create a strip.
 
 ```tsx
 <div className="panel">
@@ -102,7 +113,7 @@ For 2/3/4-column stat displays.
 
 ```tsx
 <div className="alert warning">
-  <span className="alert-icon">⚠</span>
+  <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
   <div className="alert-body">
     <div className="alert-type">Short headline</div>
     <div className="alert-msg">Longer explanation with what to do next.</div>
@@ -110,7 +121,7 @@ For 2/3/4-column stat displays.
 </div>
 ```
 
-Write `.alert-type` headings in sentence case ("Channel opening submitted"); the rule no longer uppercases them (P6-2). `.panel-title` is still uppercase. On the treasury dashboard an alert is a compact `AlertRow` (heading on one line, detail one tap away) instead.
+Write `.alert-type` headings in sentence case ("Channel opening submitted"); the rule no longer uppercases them (P6-2). The mark carries the colour, the words are plain. On the treasury dashboard an alert is a compact `AlertRow` (heading on one line, detail one tap away) instead.
 
 ```tsx
 <AlertRow severity="warning" heading={alert.heading || "Treasury alert"} detail={alert.message} action={<Link …>Enter now →</Link>} />
@@ -129,7 +140,7 @@ Pill tags for statuses. Used in history tables, peer tags, etc.
 On a phone (< 768px) a table is one line per row only if every row fits; otherwise it is a card — the title cell on its own line, then each value with its column's name beside it. Opt-in, by class:
 
 - `.phone-card` — always a card on a phone. On ChannelsPage's four lane tables, the membership payments table, Auto-Buy's purchases and alerts (`.autobuy-table`; `td-wrap` on a cell whose words may take more than a line), and Payments' history (drive-mode P2, R34 item 4; its With and Memo values may wrap, having no length limit).
-- `.phone-fit` inside a `.phone-fit-wrap` size container — one line where the widest possible row fits, a card otherwise, at the reader's text size. Top Up's history and Withdraw's (same columns, date format and badges; R34 item 4); its threshold `calc(17.1em + 103px)` was measured from the widest row the code can produce. Change that row (a higher refill or withdrawal cap, a new status label, the date format), or the root font size, and the threshold must be re-measured.
+- `.phone-fit` inside a `.phone-fit-wrap` size container — one line where the widest possible row fits, a card otherwise, at the reader's text size. Top Up's history and Withdraw's (same columns, date format and badges; R34 item 4); its threshold `calc(18.6em + 122px)` was measured from the widest row the code can produce. Change that row (a higher refill or withdrawal cap, a new status label, the date format), or the root font size, and the threshold must be re-measured.
 - The hooks every opted-in table needs: `td-primary` on each row's title cell, `data-label="<column header>"` on every other cell, `col-secondary` on a column a one-line table may hide, `row-detail` on an expanded detail row. Each `data-label` must match its column's header; nothing checks that for you.
 
 Any other `.data-table` keeps the old phone behaviour: a 600px minimum, scrolling sideways in its wrapper.
@@ -160,7 +171,9 @@ Placeholder while async data loads. Set a height via inline style:
 | `MovingAveragesChart` | 50/100/200-day MA overlays | Charts |
 | `CornBitcoinChart` | Corn-bushels-per-BTC over time | Charts |
 | `CornMovingAveragesChart` | Corn MA overlays | Charts |
-| `BitcoinPriceGraph` | Standalone BTC price; immediately beneath the headline numbers | Dashboards |
+| `BitcoinPriceGraph` | Standalone BTC price, which draws itself at load and at each time span; at the top beside the member's bitcoin, beneath the treasury's headline numbers | Dashboards |
+| `Switch` | A choice of a few, with one mark that slides to the pressed one | The chart's time spans, Payments, Auto-Buy |
+| `home/usePolled`, `home/parts` | One read again and again in four states (reading, couldn't read, read, old), and the boxes and rows that show them | My Dashboard |
 | `AlertRow` | A treasury alert as one compact row, detail in `<details>` | Treasury dashboard |
 
 Under `components/autoBuy/`: `CoinbaseCard`, `HistoryTable`, `StrategyTab`, `ValuationTab`. Do not import these outside the Auto-Buy page — they carry page-specific assumptions.
@@ -232,7 +245,7 @@ Both themes are supported. Never hardcode a color for one theme — always use C
 | Page | Last touched | Notes |
 |---|---|---|
 | `Dashboard.tsx` | UI redesign PR 6 | Treasury. Headline numbers, price chart, alert rows, detail grid. |
-| `MemberDashboard.tsx` | UI redesign PR 6 | Member. Headline per declared role, price chart, notice slots; conditional channel tiles. |
+| `MemberDashboard.tsx` | Look A, 2026-12-30 | Member. Built after Ethan's drawing: don't rearrange. `docs/IMPLEMENTATION.md` § Dashboards. |
 | `Charts.tsx` | Stable | Chart strip + power law. Clean already. |
 | `SwapOperations.tsx` | v1.9.37-38 revamp | Treasury. Channel picker is dense. |
 

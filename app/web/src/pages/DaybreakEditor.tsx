@@ -267,7 +267,7 @@ export default function DaybreakEditor() {
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: "42rem", width: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: "45rem", margin: 0, width: "100%" }}>
       <h1 style={{ marginBottom: 0 }}>{EDITOR_TITLE}</h1>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>

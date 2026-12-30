@@ -8,6 +8,7 @@ import type { BitcornWallet } from "../useBitcornWallet";
 import { AMOUNT_TYPED } from "../amountTyped";
 import { isLive } from "../walletTrips";
 import LinkWalletStep from "./LinkWalletStep";
+import { Icon, Tick } from "../../components/icons";
 
 export default function BitcornWalletStep({
   wallet,
@@ -44,7 +45,7 @@ export default function BitcornWalletStep({
   if (unlinked) {
     return (
       <>
-        <div className="mark big"><i aria-hidden>✓</i><span>Your wallet is unlinked. Your money is still in it.</span></div>
+        <div className="mark big"><i aria-hidden><Tick /></i><span>Your wallet is unlinked. Your money is still in it.</span></div>
         <div className="acts">
           <button type="button" className="btn btn-primary btn-lg wide-ph" disabled={busy} onClick={open}>Link it again</button>
         </div>
@@ -65,7 +66,7 @@ export default function BitcornWalletStep({
       </ul>
       {!member && (
         <div className="mark warn">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>BitCorn pays to set up a new wallet, so you can create one once your membership is active.</span>
         </div>
       )}

@@ -25,7 +25,7 @@
 // reject), which renders RailErrorBanner and turns sending off.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   stablecoinApi,
   type AskedPayment,
@@ -62,6 +62,7 @@ import { usePayments, type Payments } from "../stablecoin/usePayments";
 import { isLive } from "../stablecoin/walletTrips";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
+import { Icon, Tick } from "../components/icons";
 
 const POLL_INTERVAL_MS = 15_000;
 
@@ -237,6 +238,18 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
   const openTask = canAct ? task : null;
 
+  // My Dashboard's Send and Get paid open theirs right away, once: ?open=send, ?open=getpaid.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("open");
+  const canOpen = canAct && !offline && startStep === null;
+  useEffect(() => {
+    if (asked === null) return;
+    if (startStep !== null) setParams({}, { replace: true }); // a new wallet: the steps come first
+    if (!canOpen || (asked !== "send" && asked !== "getpaid")) return;
+    setTask(asked === "send" ? { kind: "send", to: null } : { kind: "getpaid" });
+    setParams({}, { replace: true });
+  }, [canOpen, startStep, asked, setParams]);
+
   // While the wallet is open on something, or has just said what became of it, that is what this page is about.
   const trip = bitcorn?.trip ?? null;
   usePassOverOldSteps(isLive(trip));
@@ -272,7 +285,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
       {gateNotice.render ? (
         <div className="alert-in amber" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <div>
             {gateNotice.headline && <strong>{gateNotice.headline}</strong>}
             {gateNotice.body}
@@ -287,7 +300,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
       {!initialLoadDone && <p className="hint" role="status">Loading…</p>}
       {walletReadFailed && walletStatus === null && !offline && (
         <div className="mark warn" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             Couldn't read your wallet from your node.{" "}
             <button type="button" className="txt" onClick={() => void fetchAll()}>Try again</button>
@@ -451,7 +464,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 function WalletElsewhere({ linked }: { linked: boolean }) {
   return (
     <div className="alert-in amber" role="status" data-wallet-elsewhere>
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <div>
         <strong>This page can't open your BitCorn wallet any more.</strong>{" "}
         Your money is still yours. Move it out at{" "}
@@ -469,7 +482,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
     <section className="panel ops">
       <div className="panel-body" role="status">
         <div className={failed ? "mark warn big" : "mark big"}>
-          <i aria-hidden>{failed ? "⚠" : "✓"}</i>
+          <i aria-hidden>{failed ? <Icon name="warn" /> : <Tick />}</i>
           <span>
             {failed
               ? `The payment didn't go through. Your ${formatUsdcGrouped(payment.amountUnits)} USDC is still in your wallet.`

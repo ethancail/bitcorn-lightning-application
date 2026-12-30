@@ -95,7 +95,7 @@ export default function LiquidityTopology({ peers, treasuryAlias, selectedPubkey
     return (
       <div className="liq-topology panel ops fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">⟐</span>Network Topology</span>
+          <span className="panel-title">Network Topology</span>
         </div>
         <div className="empty-state" style={{ padding: 16 }}>No active channels.</div>
       </div>
@@ -105,7 +105,7 @@ export default function LiquidityTopology({ peers, treasuryAlias, selectedPubkey
   return (
     <div className="liq-topology panel ops fade-in">
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">⟐</span>Network Topology</span>
+        <span className="panel-title">Network Topology</span>
         <span className="badge badge-muted">{peers.length} peers</span>
       </div>
       <div className="panel-body" style={{ padding: 8 }}>
@@ -136,7 +136,7 @@ export default function LiquidityTopology({ peers, treasuryAlias, selectedPubkey
             return (
               <>
                 <circle cx={cx} cy={cy} r={HUB_R} fill="var(--bg-2)" stroke="var(--amber)" strokeWidth={2} />
-                <text x={cx} y={cy + 4} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--amber)" fontFamily="var(--mono)">
+                <text x={cx} y={cy + 4} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--text)" fontFamily="var(--mono)">
                   {treasuryAlias.length > 10 ? treasuryAlias.slice(0, 10) : treasuryAlias}
                 </text>
               </>

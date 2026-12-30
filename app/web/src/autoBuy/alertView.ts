@@ -65,6 +65,14 @@ function fmtDay(sec: number): string {
   return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** A buy that neither key can tell of (`buy_not_known`): it may be in the account the old one was for. */
+export function buyNotKnownLine(exchange: string, usd: number | null, sentAtSec: number | null): string {
+  return (
+    `${exchange} didn't confirm the ${usd != null ? `${fmtUsd2(usd)} ` : ""}buy${sentAtSec != null ? ` on ${fmtDay(sentAtSec)}` : ""}, ` +
+    "and the key you connected since can't find it."
+  );
+}
+
 /** The end of a notice only the member can end. */
 const STAYS = " This notice stays until you dismiss it.";
 
@@ -442,11 +450,10 @@ export function summarizeAlert(alert: AutoBuyAlert): AlertSummary {
     case "AUTOBUY_BUY_NOT_KNOWN": {
       const usd = ctxNum(ctx, "ordered_usd");
       const sent = ctxNum(ctx, "sent_at");
-      const on = sent != null ? ` on ${fmtDay(sent)}` : "";
       return {
         title: "Check your old account for a buy",
         message:
-          `${ex} didn't confirm the ${usd != null ? `${fmtUsd2(usd)} ` : ""}buy${on}, and the key you connected since can't find it. ` +
+          `${buyNotKnownLine(ex, usd, sent)} ` +
           `Auto-Buy won't place it again. Look in the ${ex} account your old key was for. ` +
           `If the buy is there, its bitcoin is still in that account; send it to your node's address yourself. ` +
           `If it isn't, nothing was bought.`,

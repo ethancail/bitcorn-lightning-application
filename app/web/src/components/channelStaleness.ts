@@ -29,7 +29,10 @@
 // healthy nodes. For them this returns null and the dashboard is pixel-identical
 // to before.
 
-import { ageLabel } from "./freshness";
+import { ageLabel, ageWords } from "./freshness";
+
+/** What to do while the node's Lightning app is silent: the same everywhere (Ethan, 2026-12-30). */
+export const RESTART_LIGHTNING = "Restart the Lightning app.";
 
 // "never_synced" can't reach this page: a channel's row always has the time it was
 // written (lnd_channels.updated_at is NOT NULL), so it gets no words of its own.
@@ -65,20 +68,18 @@ export function channelStalenessNotice(
   if (!aged && lndLiveReadOk) return null;
 
   const when = updated_at_ms != null ? ageLabel(updated_at_ms, nowMs) : "an unknown time ago";
+  const long = updated_at_ms != null ? ageWords(updated_at_ms, nowMs) : "an unknown time";
 
   // Both signals present: the numbers are old AND we know why.
   if (aged && !lndLiveReadOk) {
     return {
       severity: staleness === "very_stale" ? "critical" : "warning",
+      // Ethan, 2026-12-30 (W8). The figures' age is the silence's length: they are
+      // written at every answer.
       text:
-        // drive-mode P2 item 9 (R6(c)): "the Lightning app", the member's
-        // word, as the restart step below already says; that step is
-        // unchanged (channelStaleness.p2.test.ts).
-        `Last updated ${when}. Your node's Lightning app isn't responding, ` +
-        `so these figures are the last ones recorded, not current ones. ` +
-        `Your channel and funds are unaffected by this display problem. ` +
-        `If this doesn't clear on its own in a few minutes, restarting the ` +
-        `Lightning app usually restores it.`,
+        `Your node's Lightning app hasn't answered for ${long}. ${RESTART_LIGHTNING} ` +
+        `Until it answers you can't withdraw. That alone doesn't move your bitcoin. ` +
+        `The figures below are from ${long} ago.`,
     };
   }
 

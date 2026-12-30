@@ -21,6 +21,7 @@ import AddressInFours from "./AddressInFours";
 import { PaidBefore } from "./EarlierTry";
 import NameIt from "./NameIt";
 import { RemoveIt, YourWalletOnScan } from "./TakeOff";
+import { Icon, Tick } from "../../components/icons";
 
 type MoneyAsk = Extract<Ask, { type: "pay" | "send" }>;
 const isMoney = (ask: Ask): ask is MoneyAsk => ask.type === "pay" || ask.type === "send";
@@ -65,13 +66,13 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
     <section className="panel ops">
       <div className="panel-body" role="status" data-trip={state}>
         <div className={said.good ? "mark big" : "mark warn big"}>
-          {!said.plain && <i aria-hidden>{said.good ? "✓" : isLive(trip) ? "…" : "⚠"}</i>}
+          {!said.plain && <i aria-hidden>{said.good ? <Tick /> : <Icon name={isLive(trip) ? "clock" : "warn"} />}</i>}
           <span>{said.title}</span>
         </div>
         {said.text && <p>{said.text}</p>}
         {over && paidByAnother && (
           <div className="alert-in amber" data-paid-by-another>
-            <i aria-hidden>⚠</i>
+            <i aria-hidden><Icon name="warn" /></i>
             <div>
               <strong>{paidByAnother.told ? "Your node was told that you" : "You"} {paidByAnother.state === "went" ? "paid" : "sent"} {dollars(paidByAnother.units)} to the same address with {paidByAnother.by === "bitcorn" ? "the BitCorn wallet you had linked before" : "MetaMask"}{paidByAnother.state === "went" ? ", and it went." : ". It isn't confirmed yet."}</strong>{" "}
               With BitCorn's fee, that can be this same bill. If it is, don't pay it again{paidByAnother.state === "went" ? "" : " unless you know that it failed or was cancelled"}.
@@ -81,7 +82,7 @@ export default function WalletTripPanel({ wallet, trip, linkedAddress, names, do
         {over && isMoney(ask) && paidAlready.length > 0 && <PaidBefore payments={paidAlready} />}
         {doubt && (
           <div className="alert-in amber" data-doubt>
-            <i aria-hidden>⚠</i>
+            <i aria-hidden><Icon name="warn" /></i>
             <div>
               <strong>We still can't tell if {doubt.address === null ? "the money you brought over before arrived" : `your earlier ${doubt.what} went`}.</strong>
               {doubt.address === null ? "It may be there already, so check before you start again." : `It may have gone, so don't send it again yet.${doubt.metaMask ? " Look in MetaMask." : ""}`}

@@ -132,23 +132,19 @@ async function renderDashboard() {
 // Payment 42 + Withdraw 4,000 = 4,042 sats; at today's $60,000: $0.03, $2.40, $2.43.
 const COSTS = { window_days: 30, payment_fees_sat: 42, withdraw_fees_sat: 4_000, topup_fees_sat: 0, total_sat: 4_042 };
 
-function costsPanel() {
-  return [...host.querySelectorAll(".panel")].find((p) => p.querySelector(".panel-title")?.textContent?.includes("Costs, last 30 days")) ?? null;
-}
+const costs = () => host.querySelector("[data-testid='costs-total']")!;
 
 describe("P3 — Costs, last 30 days: dollars at today's price, said so", () => {
   it("the total is labelled 'at today's price'", async () => {
     stub.getMemberCosts.mockResolvedValue(COSTS);
     await renderDashboard();
-    const p = costsPanel()!;
-    expect(p.querySelector("[data-testid='costs-total']")!.textContent).toBe("$2.43");
-    expect(p.querySelector("[data-testid='costs-price-note']")?.textContent).toBe("at today's price");
+    expect([...costs().children].map((e) => e.textContent)).toEqual(["$2.43", "4,042 sats", "at today's price"]);
   });
 
   it("the itemised costs are dollars first too, with sats beneath", async () => {
     stub.getMemberCosts.mockResolvedValue(COSTS);
     await renderDashboard();
-    const rows = [...costsPanel()!.querySelectorAll("[data-testid='cost-part']")].map((r) => (r.textContent ?? "").replace(/\s+/g, " "));
+    const rows = [...host.querySelectorAll("[data-testid='cost-part']")].map((r) => (r.textContent ?? "").replace(/\s+/g, " "));
     expect(rows).toEqual(["Payment fees$0.0342 sats", "Withdraw fees$2.404,000 sats"]);
   });
 
@@ -156,8 +152,6 @@ describe("P3 — Costs, last 30 days: dollars at today's price, said so", () => 
     stub.getExchangeRate.mockResolvedValue({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" });
     stub.getMemberCosts.mockResolvedValue(COSTS);
     await renderDashboard();
-    const p = costsPanel()!;
-    expect(p.querySelector("[data-testid='costs-total']")!.textContent).toBe("4,042 sats");
-    expect(p.querySelector("[data-testid='costs-price-note']")).toBeNull();
+    expect(costs().textContent).toBe("4,042 sats");
   });
 });

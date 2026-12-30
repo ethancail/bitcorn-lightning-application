@@ -34,6 +34,7 @@ import { WALLET_TIMEOUT_MS, abandonedPromptMessage, isWalletWaitAbandoned, plain
 import { useWalletHint } from "../useWalletHint";
 import AddressInFours from "./AddressInFours";
 import SupportText from "./SupportText";
+import { Icon } from "../../components/icons";
 
 type RegistrationStep =
   | { kind: "idle" }
@@ -368,7 +369,7 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
         <p>A wallet is the app that holds your USDC. BitCorn never holds it.</p>
         {step.kind === "error" && (
           <div className="alert-in red" role="alert">
-            <i aria-hidden>✕</i>
+            <i aria-hidden><Icon name="stop" /></i>
             <div>{step.message}</div>
           </div>
         )}
@@ -422,7 +423,7 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
       <SignFinePrint connectorName={connectorName} />
       {wrongChain && (
         <div className="mark warn">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             {wrongChainMessage(wrongChain.walletChainId, DEFAULT_CHAIN.id, "link")}
             {wrongChain.reason && <> {wrongChain.reason}</>}
@@ -431,7 +432,7 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
       )}
       {step.kind === "error" && (
         <div className="alert-in red" role="alert">
-          <i aria-hidden>✕</i>
+          <i aria-hidden><Icon name="stop" /></i>
           <div><SupportText message={step.message} /></div>
         </div>
       )}

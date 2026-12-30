@@ -6,6 +6,7 @@ import CornMovingAveragesChart from "../components/CornMovingAveragesChart";
 import PriceTickerStrip from "../components/CommodityPricesPanel";
 import { api, type AutoBuyModel } from "../api/client";
 import { powerLawSeries } from "../components/powerLawLines";
+import Switch from "../components/Switch";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -130,19 +131,9 @@ export default function Charts() {
       <div className="panel fade-in" style={{ marginBottom: 16 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">⟠</span>Bitcoin Price &amp; Fair Value (Power Law)
+            Bitcoin Price &amp; Fair Value (Power Law)
           </span>
-          <div style={{ display: "flex", gap: 4 }}>
-            {PERIODS.map((p) => (
-              <button
-                key={p}
-                className={`btn btn-sm ${p === period ? "btn-primary" : "btn-outline"}`}
-                onClick={() => setPeriod(p)}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          <Switch label="Time shown, bitcoin price" options={PERIODS.map((p) => ({ value: p, label: p }))} value={period} onChange={setPeriod} />
         </div>
         <div className="panel-body">
           {loading ? (
@@ -154,8 +145,7 @@ export default function Charts() {
                 style={{
                   fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
                   color: "var(--text-3)",
-                  fontSize: "0.8125rem",
-                  letterSpacing: "0.06em",
+                  fontSize: "0.875rem",
                 }}
               >
                 LOADING…
@@ -169,7 +159,7 @@ export default function Charts() {
 
           {/* ⚠ R25: DRAFT copy for Ethan's review. */}
           {modelState === "failed" && (
-            <div className="text-dim" data-testid="power-law-unavailable" style={{ fontSize: "0.8125rem", marginTop: 8 }}>
+            <div className="text-dim" data-testid="power-law-unavailable" style={{ fontSize: "0.875rem", marginTop: 8 }}>
               The power-law trend and tier lines aren't shown: this node couldn't load the model. The price history is
               unaffected.
             </div>
@@ -184,7 +174,7 @@ export default function Charts() {
               gap: "12px 20px",
               marginTop: 16,
               fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
-              fontSize: "0.6875rem",
+              fontSize: "0.875rem",
             }}
           >
             {[
@@ -217,19 +207,9 @@ export default function Charts() {
       <div className="panel fade-in" style={{ marginTop: 16 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">⟠</span>BTC Moving Averages
+            BTC Moving Averages
           </span>
-          <div style={{ display: "flex", gap: 4 }}>
-            {MA_PERIODS.map((p) => (
-              <button
-                key={p}
-                className={`btn btn-sm ${p === maPeriod ? "btn-primary" : "btn-outline"}`}
-                onClick={() => setMaPeriod(p)}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          <Switch label="Time shown, moving averages" options={MA_PERIODS.map((p) => ({ value: p, label: p }))} value={maPeriod} onChange={setMaPeriod} />
         </div>
         <div className="panel-body">
           {loading ? (
@@ -241,8 +221,7 @@ export default function Charts() {
                 style={{
                   fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
                   color: "var(--text-3)",
-                  fontSize: "0.8125rem",
-                  letterSpacing: "0.06em",
+                  fontSize: "0.875rem",
                 }}
               >
                 LOADING…
@@ -262,7 +241,7 @@ export default function Charts() {
               gap: "12px 20px",
               marginTop: 16,
               fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
-              fontSize: "0.6875rem",
+              fontSize: "0.875rem",
             }}
           >
             {[
@@ -290,19 +269,9 @@ export default function Charts() {
       <div className="panel fade-in" style={{ marginTop: 16 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">🌽</span>Corn-Bitcoin Price (Bushels/Bitcoin)
+            Corn-Bitcoin Price (Bushels/Bitcoin)
           </span>
-          <div style={{ display: "flex", gap: 4 }}>
-            {CB_PERIODS.map((p) => (
-              <button
-                key={p}
-                className={`btn btn-sm ${p === cbPeriod ? "btn-primary" : "btn-outline"}`}
-                onClick={() => setCbPeriod(p)}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          <Switch label="Time shown, corn and bitcoin" options={CB_PERIODS.map((p) => ({ value: p, label: p }))} value={cbPeriod} onChange={setCbPeriod} />
         </div>
         <div className="panel-body">
           <div className="power-law-chart-container">
@@ -317,7 +286,7 @@ export default function Charts() {
               gap: "12px 20px",
               marginTop: 16,
               fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
-              fontSize: "0.6875rem",
+              fontSize: "0.875rem",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -338,19 +307,9 @@ export default function Charts() {
       <div className="panel fade-in" style={{ marginTop: 16 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">🌽</span>Corn Price Moving Averages
+            Corn Price Moving Averages
           </span>
-          <div style={{ display: "flex", gap: 4 }}>
-            {CMA_PERIODS.map((p) => (
-              <button
-                key={p}
-                className={`btn btn-sm ${p === cmaPeriod ? "btn-primary" : "btn-outline"}`}
-                onClick={() => setCmaPeriod(p)}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
+          <Switch label="Time shown, corn price" options={CMA_PERIODS.map((p) => ({ value: p, label: p }))} value={cmaPeriod} onChange={setCmaPeriod} />
         </div>
         <div className="panel-body">
           <div className="power-law-chart-container">
@@ -365,7 +324,7 @@ export default function Charts() {
               gap: "12px 20px",
               marginTop: 16,
               fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "sans-serif",
-              fontSize: "0.6875rem",
+              fontSize: "0.875rem",
             }}
           >
             {[

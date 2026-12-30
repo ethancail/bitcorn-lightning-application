@@ -4,10 +4,12 @@
 // 2026-05-27). A Worker problem is not one: the API answers from its cache, so
 // that shows as age (StaleBanner).
 
+import { Icon } from "../../components/icons";
+
 export default function RailErrorBanner({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="alert-in amber" role="alert">
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <div>
         This page can't reach your node, so sending is off. Your USDC isn't affected.
         <br />

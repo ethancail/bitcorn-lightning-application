@@ -123,26 +123,26 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
   return (
     <div ref={panelRef} className="panel" style={{ marginBottom: 16 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">◉</span>{BITCORN_NAME_FIELD_LABEL}</span>
+        <span className="panel-title">{BITCORN_NAME_FIELD_LABEL}</span>
       </div>
       <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {loadFailed ? (
-          <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", margin: 0 }}>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: 0 }}>
             Couldn't load your name. It will retry when you reload.
           </p>
         ) : !current ? (
-          <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", margin: 0 }}>Loading…</p>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: 0 }}>Loading…</p>
         ) : !current.bitcorn_name ? (
-          <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", margin: 0 }}>{BITCORN_NAME_UNSET_LINE}</p>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: 0 }}>{BITCORN_NAME_UNSET_LINE}</p>
         ) : null}
 
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-            <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>{BITCORN_NAME_FIELD_LABEL}</span>
+            <span style={{ fontSize: "0.875rem", fontWeight: 500 }}>{BITCORN_NAME_FIELD_LABEL}</span>
             <span
               style={{
                 fontFamily: "var(--mono)",
-                fontSize: "0.6875rem",
+                fontSize: "0.875rem",
                 color: counterOver ? "var(--red, #ef4444)" : "var(--text-3)",
               }}
             >
@@ -153,7 +153,7 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
             aria-label={BITCORN_NAME_FIELD_LABEL}
             ref={inputRef}
             type="text"
-            className="identity-input"
+            className={showFormatError ? "form-input has-error" : "form-input"}
             value={input}
             placeholder={BITCORN_NAME_PLACEHOLDER}
             disabled={inFlight || loadFailed}
@@ -161,27 +161,18 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
               setInput(e.target.value);
               if (status.kind === "saved") setStatus({ kind: "idle" });
             }}
-            style={{
-              width: "100%",
-              padding: "8px 10px",
-              borderRadius: 8,
-              background: "var(--bg-2)",
-              color: "var(--text)",
-              fontFamily: "var(--sans)",
-              border: `2px solid ${showFormatError ? "var(--red, #ef4444)" : "var(--border-control)"}`,
-            }}
           />
           {showFormatError && (
-            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.75rem", margin: "4px 0 0" }}>
+            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.875rem", margin: "4px 0 0" }}>
               {inputState.error}
             </p>
           )}
           {current?.treasury_name_status === "rejected" && (
-            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.75rem", margin: "4px 0 0" }}>
+            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.875rem", margin: "4px 0 0" }}>
               {BITCORN_NAME_REJECTED_MESSAGE}
             </p>
           )}
-          <p style={{ color: "var(--text-3)", fontSize: "0.75rem", margin: "6px 0 0" }}>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: "6px 0 0" }}>
             {BITCORN_NAME_VISIBILITY_LINE}
           </p>
         </div>
@@ -190,35 +181,20 @@ export default function BitcornNamePanel({ focusOnMount = false }: { focusOnMoun
           <button
             onClick={onSave}
             disabled={inFlight || loadFailed || !inputState.valid || !dirty}
-            style={btnStyle(inputState.valid && dirty && !inFlight && !loadFailed)}
+            className="btn btn-primary"
           >
             {inFlight ? "Saving…" : BITCORN_NAME_SAVE_LABEL}
           </button>
           {/* Not beside BitCorn's refusal of the same name, which comes seconds later. */}
           {status.kind === "saved" && current?.treasury_name_status !== "rejected" && (
-            <span role="status" style={{ color: "var(--green)", fontSize: "0.8125rem" }}>Saved</span>
+            <span role="status" style={{ color: "var(--green)", fontSize: "0.875rem" }}>Saved</span>
           )}
         </div>
 
         {status.kind === "error" && (
-          <p style={{ color: "var(--red, #ef4444)", fontSize: "0.8125rem", margin: 0 }}>{status.message}</p>
+          <p style={{ color: "var(--red, #ef4444)", fontSize: "0.875rem", margin: 0 }}>{status.message}</p>
         )}
       </div>
     </div>
   );
-}
-
-function btnStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: "8px 16px",
-    borderRadius: 8,
-    cursor: active ? "pointer" : "not-allowed",
-    opacity: active ? 1 : 0.5,
-    border: "2px solid var(--amber)",
-    background: "var(--bg-2)",
-    color: "var(--text)",
-    fontSize: "0.8125rem",
-    fontWeight: 600,
-    fontFamily: "var(--sans)",
-  };
 }

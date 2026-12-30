@@ -10,7 +10,7 @@ export default function ChartMessage({ text }: { text: string }) {
         textAlign: "center",
         fontFamily: "var(--mono)",
         color: "var(--text-3)",
-        fontSize: "0.8125rem",
+        fontSize: "0.875rem",
       }}
     >
       {text}

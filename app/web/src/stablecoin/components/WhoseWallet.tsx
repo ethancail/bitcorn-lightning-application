@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useAccount } from "wagmi";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
 import { walletHint } from "../walletPrompt";
+import { Icon } from "../../components/icons";
 import AddressInFours from "./AddressInFours";
 
 /** For the panel, which outlives the question: a connection under way isn't lost when the question goes. */
@@ -43,7 +44,7 @@ export default function WhoseWallet({
 }) {
   return (
     <div className="alert-in amber" role="status" data-not-connected>
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <div>
         {goesTo}
         <AddressInFours address={address} label="The linked wallet's address" boxed />

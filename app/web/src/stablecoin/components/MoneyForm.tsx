@@ -44,6 +44,7 @@ import { isLive } from "../walletTrips";
 import AddressInFours from "./AddressInFours";
 import EarlierTry, { nameOf, OthersNotRead, PaidBefore, PaidElsewhere } from "./EarlierTry";
 import SupportText from "./SupportText";
+import { Icon, Tick } from "../../components/icons";
 
 /** The checks wait until the member has stopped typing. */
 const TYPING_MS = 400;
@@ -185,7 +186,7 @@ export default function MoneyForm(props: Props) {
           </div>
         )}
         {isAddress && (known !== null ? (
-          <div className="mark"><i aria-hidden>✓</i><span>That's {known}.</span></div>
+          <div className="mark"><i aria-hidden><Tick /></i><span>That's {known}.</span></div>
         ) : (
           <div className="f">
             <label htmlFor="sc-name"><span>{out ? "Name this place" : "What do you call them?"} <span className="quiet">optional</span></span></label>
@@ -354,7 +355,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       </div>
       {changed && (
         <div className="alert-in amber" role="alert" data-name-changed>
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <div>
             <strong>{name ? `“${name}” changed on your node while this was open` : `This address was named “${now}” on your node while this was open`}</strong>
             {say("Nothing was sent.")} Something on your network may have changed it. Go back and pick again, and check the address {out ? "against the one that place gives you" : "with them, by phone or in person"}.
@@ -419,7 +420,7 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
       {problem && !(free && problem === BUSY) && <Problem>{say(problem)}</Problem>}
       {refused && (
         <div className="alert-in red" role="alert">
-          <i aria-hidden>✕</i>
+          <i aria-hidden><Icon name="stop" /></i>
           <div><SupportText message={say(refused.fix !== "add_usdc" ? refused.message
             : feeShort ? `With BitCorn's fee this comes to ${dollars(feeShort.pays)}, and you have ${dollars(feeShort.has)}. Nothing was sent.${feeShort.most > 0n ? ` The most they can get is ${dollars(feeShort.most)}.` : ""}`
             : "You don't have that much. Nothing was sent. Pay less, or add money first.")} /></div>
@@ -445,5 +446,5 @@ function Row({ label, small, children }: { label: string; small?: boolean; child
   return <div className="r"><span>{label}</span><strong className={small ? "small" : undefined}>{children}</strong></div>;
 }
 function Problem({ children }: { children: React.ReactNode }) {
-  return <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{children}</span></div>;
+  return <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{children}</span></div>;
 }

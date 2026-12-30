@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import type { AutoBuyAlert } from "../../api/client";
 import { foldNotices, orderActiveAlerts, summarizeAlert } from "../../autoBuy/alertView";
+import { Icon } from "../icons";
 
 interface Props {
   alerts: AutoBuyAlert[];
@@ -35,24 +36,25 @@ export default function AutoBuyAlertBanner({ alerts, onDismiss }: Props) {
   }
 
   const notice = (a: AutoBuyAlert) => {
-    const { title, message, icon } = summarizeAlert(a);
+    const { title, message } = summarizeAlert(a);
     const when = Number.isFinite(a.updated_at)
       ? formatDistanceToNow(new Date(a.updated_at * 1000), { addSuffix: true })
       : null;
     return (
       <div
         key={a.id}
+        data-alert={a.id}
         className={`alert autobuy-alert ${a.severity === "critical" ? "critical" : "warning"}`}
         style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 0 }}
       >
-        <span className="alert-icon">{icon}</span>
+        <span className="alert-icon" aria-hidden><Icon name={a.severity === "critical" ? "stop" : "warn"} /></span>
         <div className="alert-body" style={{ flex: 1 }}>
           <div className="alert-type">{title}</div>
           <div className="alert-msg">{message}</div>
           <div
             style={{
               marginTop: 4,
-              fontSize: "0.6875rem",
+              fontSize: "0.875rem",
               fontFamily: "var(--mono)",
               color: "var(--text-3)",
               display: "flex",

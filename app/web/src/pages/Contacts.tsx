@@ -65,7 +65,7 @@ function TagEditor({
       {/* Lane toggles — treasury only */}
       {isTreasury && (
         <div>
-          <div style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginBottom: 4, fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+          <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginBottom: 4, fontFamily: "var(--mono)" }}>
             Channel role
           </div>
           <div style={{ display: "flex", gap: 6 }}>
@@ -76,7 +76,7 @@ function TagEditor({
                   key={lane}
                   type="button"
                   className={`btn ${isActive ? "btn-primary" : "btn-outline"}`}
-                  style={{ fontSize: "0.75rem", padding: "4px 14px", textTransform: "capitalize" }}
+                  style={{ fontSize: "0.875rem", padding: "4px 14px", textTransform: "capitalize" }}
                   onClick={() => {
                     if (isActive) removeTag(lane);
                     else addTag(lane);
@@ -109,7 +109,7 @@ function TagEditor({
                   color: "inherit",
                   cursor: "pointer",
                   padding: 0,
-                  fontSize: "0.75rem",
+                  fontSize: "0.875rem",
                   lineHeight: 1,
                   opacity: 0.7,
                 }}
@@ -135,7 +135,7 @@ function TagEditor({
         <button
           type="button"
           className="btn btn-outline"
-          style={{ fontSize: "0.75rem", padding: "4px 12px", flexShrink: 0 }}
+          style={{ fontSize: "0.875rem", padding: "4px 12px", flexShrink: 0 }}
           onClick={() => { addTag(input); setInput(""); }}
           disabled={!input.trim()}
         >
@@ -368,7 +368,7 @@ export default function Contacts() {
       {showAddForm && (
         <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">◈</span>New Contact</span>
+            <span className="panel-title">New Contact</span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <input
@@ -397,7 +397,7 @@ export default function Contacts() {
             />
             <TagEditor tags={addTags} onChange={setAddTags} isTreasury={isTreasury} />
             {addError && (
-              <div style={{ color: "var(--red)", fontSize: "0.8125rem", fontFamily: "var(--mono)" }}>
+              <div style={{ color: "var(--red)", fontSize: "0.875rem", fontFamily: "var(--mono)" }}>
                 {addError}
               </div>
             )}
@@ -513,10 +513,10 @@ function ContactCard({
     return (
       <div className="panel ops fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">◈</span>Editing</span>
+          <span className="panel-title">Editing</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)" }}>
+          <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)" }}>
             {c.pubkey}
           </div>
           <input
@@ -555,7 +555,7 @@ function ContactCard({
         {/* Header row */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
           <span style={{ color: "var(--text)", fontWeight: 600 }}>{c.name}</span>
-          <span className="td-mono ident" style={{ color: "var(--text-3)", fontSize: "0.75rem" }}>
+          <span className="td-mono ident" style={{ color: "var(--text-3)", fontSize: "0.875rem" }}>
             {truncPubkey(c.pubkey)}
           </span>
           {c.source === "auto" && <span className="badge badge-muted">auto</span>}
@@ -563,14 +563,14 @@ function ContactCard({
           <button
             className="btn btn-ghost"
             onClick={onStartEdit}
-            style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+            style={{ padding: "4px 8px", fontSize: "0.875rem" }}
           >
             edit
           </button>
           <button
             className="btn btn-ghost"
             onClick={onStartDelete}
-            style={{ padding: "4px 8px", fontSize: "0.75rem", color: "var(--red)" }}
+            style={{ padding: "4px 8px", fontSize: "0.875rem", color: "var(--red)" }}
           >
             delete
           </button>
@@ -578,7 +578,7 @@ function ContactCard({
 
         {/* Notes */}
         {c.notes && (
-          <div style={{ color: "var(--text-3)", fontSize: "0.8125rem", marginBottom: 6 }}>
+          <div style={{ color: "var(--text-3)", fontSize: "0.875rem", marginBottom: 6 }}>
             {c.notes}
           </div>
         )}
@@ -614,11 +614,11 @@ function ContactCard({
               gap: 8,
               marginBottom: 8,
               padding: "8px 12px",
-              background: "var(--bg-2)",
+              background: "var(--bg-1)",
               borderRadius: "var(--radius)",
             }}
           >
-            <span style={{ fontSize: "0.8125rem", color: "var(--red)" }}>
+            <span style={{ fontSize: "0.875rem", color: "var(--red)" }}>
               Delete this contact?{laneTag && ` Its ${laneTag} tag goes too. Importing the contact again won't bring the tag back.`}
             </span>
             <button className="btn btn-primary" onClick={onConfirmDelete} style={{ background: "var(--red)", padding: "4px 12px" }}>
@@ -640,7 +640,7 @@ function ContactCard({
                 border: "none",
                 color: "var(--text-3)",
                 fontFamily: "var(--mono)",
-                fontSize: "0.75rem",
+                fontSize: "0.875rem",
                 cursor: "pointer",
                 padding: 0,
               }}
@@ -656,7 +656,7 @@ function ContactCard({
             )}
           </div>
         ) : (
-          <div style={{ color: "var(--text-3)", fontSize: "0.75rem", fontFamily: "var(--mono)" }}>
+          <div style={{ color: "var(--text-3)", fontSize: "0.875rem", fontFamily: "var(--mono)" }}>
             No active channels
           </div>
         )}
@@ -680,7 +680,7 @@ function ChannelRow({
         display: "flex",
         alignItems: "center",
         gap: 8,
-        fontSize: "0.75rem",
+        fontSize: "0.875rem",
         fontFamily: "var(--mono)",
         flexWrap: "wrap",
       }}
@@ -699,7 +699,7 @@ function ChannelRow({
           minWidth: 80,
           height: 6,
           borderRadius: 3,
-          background: "var(--bg-3)",
+          background: "var(--bg-1)",
           overflow: "hidden",
         }}
       >
@@ -712,7 +712,7 @@ function ChannelRow({
           }}
         />
       </div>
-      <span style={{ color: "var(--text-3)", fontSize: "0.6875rem" }}>
+      <span style={{ color: "var(--text-3)", fontSize: "0.875rem" }}>
         {fmtSats(ch.local_sats)} / {fmtSats(ch.remote_sats)}
       </span>
     </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api, type NodeInfo } from "../api/client";
+import { Icon } from "../components/icons";
 
 type WizardData = {
   detectedPubkey: string;
@@ -83,7 +84,7 @@ function Screen1({
 
       {error && (
         <div className="alert warning">
-          <span className="alert-icon">⚠</span>
+          <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-type">API unreachable</div>
             <div className="alert-msg">{error} You can still proceed — config will be validated on the final step.</div>
@@ -95,7 +96,7 @@ function Screen1({
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div
             style={{
-              background: "var(--bg-2)",
+              background: "var(--bg-1)",
               border: "1px solid var(--border)",
               borderRadius: "var(--radius)",
               padding: "16px 18px",
@@ -121,7 +122,7 @@ function Screen1({
 
           {!synced && (
             <div className="alert warning">
-              <span className="alert-icon">⚠</span>
+              <span className="alert-icon"><Icon name="warn" /></span>
               <div className="alert-body">
                 <div className="alert-msg">
                   Node is not synced to chain. Wait for sync before proceeding.
@@ -134,7 +135,7 @@ function Screen1({
 
       {!loading && node && (
         <div className="alert info" style={{ marginTop: 12 }}>
-          <span className="alert-icon">ℹ</span>
+          <span className="alert-icon"><Icon name="info" /></span>
           <div className="alert-body">
             <div className="alert-msg">
               <code className="ident">TREASURY_PUBKEY</code> is an environment variable managed by Umbrel — it cannot be changed from the UI. Set it to the pubkey above in your Umbrel app settings before proceeding.
@@ -197,7 +198,7 @@ function Screen2({
 
       <div
         style={{
-          background: "var(--bg-3)",
+          background: "var(--bg-1)",
           border: "1px solid var(--border)",
           borderRadius: "var(--radius)",
           padding: "14px 16px",
@@ -381,7 +382,7 @@ function Screen4({
 
       {error && (
         <div className="alert critical" style={{ marginTop: 12 }}>
-          <span className="alert-icon">✕</span>
+          <span className="alert-icon"><Icon name="stop" /></span>
           <div className="alert-body">
             <div className="alert-msg">{error}</div>
           </div>
@@ -418,9 +419,7 @@ function Row({
       <span
         style={{
           fontFamily: "var(--mono)",
-          fontSize: "0.6875rem",
-          letterSpacing: "0.06em",
-          textTransform: "uppercase",
+          fontSize: "0.875rem",
           color: "var(--text-3)",
         }}
       >
@@ -533,7 +532,7 @@ export default function Wizard() {
           <div className="wizard-brand">
             <span style={{ fontSize: "1.25rem" }}>⚡</span>
             <span className="wizard-brand-mark">BITCORN LIGHTNING</span>
-            <span style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-2)", letterSpacing: "0.04em" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
               · first-run setup
             </span>
           </div>

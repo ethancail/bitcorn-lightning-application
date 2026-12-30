@@ -69,7 +69,7 @@ export default function AlertsTab() {
     const cls = a.status === "active"
       ? (a.severity === "critical" ? "badge-red" : "badge-amber")
       : a.status === "resolved" ? "badge-green" : "badge-muted";
-    return <span className={`badge ${cls}`} style={{ fontSize: "0.6875rem" }}>{a.status}</span>;
+    return <span className={`badge ${cls}`} style={{ fontSize: "0.875rem" }}>{a.status}</span>;
   };
 
   return (
@@ -118,7 +118,7 @@ export default function AlertsTab() {
         {loading ? (
           <div className="loading-shimmer" style={{ height: 120, borderRadius: 6, margin: 12 }} />
         ) : rows.length === 0 ? (
-          <div style={{ padding: "24px 12px", textAlign: "center", color: "var(--text-3)", fontSize: "0.8125rem" }}>
+          <div style={{ padding: "24px 12px", textAlign: "center", color: "var(--text-3)", fontSize: "0.875rem" }}>
             {all.length === 0 ? "No alerts in the last 30 days." : "No alerts match the current filters."}
           </div>
         ) : (
@@ -141,7 +141,7 @@ export default function AlertsTab() {
                   const closedAt = a.status === "resolved" ? a.resolved_at : a.status === "dismissed" ? a.dismissed_at : null;
                   return (
                     <tr key={a.id} style={rowStyle(a.status)}>
-                      <td className="td-primary" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem" }}>{fmtTs(a.created_at)}</td>
+                      <td className="td-primary" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.875rem" }}>{fmtTs(a.created_at)}</td>
                       <td data-label="Type" style={{ whiteSpace: "nowrap" }}>{TYPE_LABELS[a.type] ?? a.type}</td>
                       <td data-label="Severity">
                         <span className={a.severity === "critical" ? undefined : "warn-mark"} style={{ color: a.severity === "critical" ? "var(--red)" : "var(--text)" }}>{a.severity}</span>
@@ -149,7 +149,7 @@ export default function AlertsTab() {
                       <td data-label="State">{statusBadge(a)}</td>
                       <td data-label="×" className="num" style={{ fontFamily: "var(--mono)" }}>{a.consecutive_count}</td>
                       <td data-label="Detail" className="td-wrap" style={{ color: "var(--text-2)", maxWidth: 360 }}>{message}</td>
-                      <td data-label="Resolved / dismissed" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-3)" }}>{fmtTs(closedAt)}</td>
+                      <td data-label="Resolved / dismissed" style={{ whiteSpace: "nowrap", fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>{fmtTs(closedAt)}</td>
                     </tr>
                   );
                 })}

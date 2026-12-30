@@ -23,6 +23,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 
 const WEEK = 7 * 86400;
 const NOW = 1789646400;
@@ -131,7 +132,7 @@ afterEach(async () => {
 });
 
 async function renderPage(): Promise<void> {
-  await act(async () => { root.render(React.createElement(AutoBuy)); });
+  await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(AutoBuy))); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
 }

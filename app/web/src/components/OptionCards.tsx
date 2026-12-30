@@ -60,7 +60,7 @@ function Amount({ sats, usd }: { sats: number; usd: number | null }) {
   return (
     <span data-testid="amount" data-sats={sats} style={{ display: "inline-flex", flexDirection: "column", verticalAlign: "top", lineHeight: 1.2 }}>
       <span style={{ fontWeight: 600 }}>{dollars}</span>
-      <span style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>{sats.toLocaleString()} sats</span>
+      <span style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{sats.toLocaleString()} sats</span>
     </span>
   );
 }
@@ -114,8 +114,8 @@ export function OptionCards({
             data-recommended={c.recommended ? "true" : "false"}
             style={{
               flex: "1 1 240px", minWidth: 0, display: "flex", flexDirection: "column", gap: 6, padding: "12px 14px",
-              borderRadius: 8, background: "var(--bg-2)",
-              border: `1px solid ${c.recommended ? "var(--amber)" : "var(--border)"}`,
+              borderRadius: 8, background: "var(--bg-1)",
+              border: `1px solid ${c.recommended ? "var(--text)" : "var(--border)"}`,
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -123,23 +123,23 @@ export function OptionCards({
               {c.recommended && <span className="badge badge-green" data-testid="recommended-badge">Recommended</span>}
             </div>
             {c.amount_sats != null && (
-              <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: "0.8125rem" }}>
+              <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: "0.875rem" }}>
                 <span><span className="text-dim">Amount </span><Amount sats={c.amount_sats} usd={usd} /></span>
                 {c.fee_sats != null && <span><span className="text-dim">Fee, at today's fees </span><Amount sats={c.fee_sats} usd={usd} /></span>}
               </div>
             )}
-            <div style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-2)" }}>
               {consequence(c.key, c.amount_sats)}
               {over && <> <span data-testid="over-limit">{OVER_LIMIT_SENTENCE}</span></>}
             </div>
             {options.fee_limit_checked === false && c.fee_sats != null && (
-              <div data-testid="limit-unchecked" style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>{NO_PRICE_LIMIT_SENTENCE}</div>
+              <div data-testid="limit-unchecked" style={{ fontSize: "0.875rem", color: "var(--text-2)" }}>{NO_PRICE_LIMIT_SENTENCE}</div>
             )}
             {c.recommended && options.reason && (
-              <div data-testid="recommended-reason" style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>{reasonText(options.reason, farmer)}</div>
+              <div data-testid="recommended-reason" style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{reasonText(options.reason, farmer)}</div>
             )}
             {usable && over && (
-              <label style={{ fontSize: "0.75rem", display: "flex", gap: 6, alignItems: "center" }}>
+              <label style={{ fontSize: "0.875rem", display: "flex", gap: 6, alignItems: "center" }}>
                 <input type="checkbox" checked={allowOnce} onChange={(e) => setAllowOnce(e.target.checked)} />
                 Allow it this once
               </label>

@@ -680,7 +680,6 @@ function PageHeader({
   return (
     <header className="admin-members-header">
       <div className="admin-members-title">
-        <span className="sub-panel-glyph" aria-hidden>◆</span>
         <h1>Members</h1>
       </div>
       <div className="admin-members-header-right">
@@ -867,6 +866,7 @@ function MembersTable({
         </div>
         {note && <span className="sub-muted">{note}</span>}
       </div>
+      <div className="table-scroll">
       <table className="admin-members-table">
         <thead>
           <tr>
@@ -905,6 +905,7 @@ function MembersTable({
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

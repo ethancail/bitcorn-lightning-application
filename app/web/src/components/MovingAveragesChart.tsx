@@ -13,6 +13,7 @@ import ChartTooltip, { chartDay } from "./ChartTooltip";
 import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
 import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
+import { remPx } from "./priceChartFormat";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -266,15 +267,15 @@ export default function MovingAveragesChart({ period, currentPrice, historicPric
           }}
           axisLine={{ stroke: BORDER }}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
         />
         <YAxis
           domain={[yMin, yMax]}
           tickFormatter={formatPrice}
           axisLine={false}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
-          width={60}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
+          width={remPx(4)}
         />
         <Tooltip content={<MATooltip />} />
 

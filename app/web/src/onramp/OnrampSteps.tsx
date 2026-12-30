@@ -4,6 +4,7 @@
 import { useId, type MouseEvent, type ReactNode } from "react";
 import SupportText from "../stablecoin/components/SupportText";
 import type { OnrampSession, OnrampState } from "./onrampSession";
+import { Icon } from "../components/icons";
 
 /** After the first click: where the money goes, then the link that leaves. */
 export function ReadyStep({
@@ -15,7 +16,7 @@ export function ReadyStep({
 }: {
   session: OnrampSession;
   lead: ReactNode;
-  /** What to compare the address with, when the member can. */
+  /** What to know before leaving: what to compare the address with, or when it arrives. */
   check?: ReactNode;
   onFollow: (event: MouseEvent) => void;
   onCancel: () => void;
@@ -67,7 +68,7 @@ export function OnrampNotice<A extends string>({
       <div role="alert">
         {state.kind === "error" && (
           <div className="sub-alert sub-alert-amber">
-            <span className="sub-alert-icon" aria-hidden>⚠</span>
+            <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
             <div className="sub-alert-body"><SupportText message={state.message} /></div>
           </div>
         )}

@@ -51,6 +51,7 @@ import { coinbaseLine, renewsByItself } from "./membership/coinbaseLine";
 import { Sentence } from "./membership/Sentence";
 import { holdRate } from "./membership/heldRate";
 import { Held } from "./membership/Held";
+import { Icon, Tick, type IconName } from "./icons";
 
 // The panel's BTC/USD rate, read by every amount through context, so the panel
 // shows one price format and the rate's lines once: undefined while it loads
@@ -93,7 +94,7 @@ function PendingNotice() {
   const copy = pendingPaymentCopy(view, Date.now());
   return (
     <div className="sub-alert sub-alert-dashed" role="status" data-pending-payment>
-      <span className="sub-alert-icon" aria-hidden>i</span>
+      <span className="sub-alert-icon" aria-hidden><Icon name="info" /></span>
       <div className="sub-alert-body">
         <strong>{copy.headline}</strong>
         <div>{copy.body}</div>
@@ -332,7 +333,6 @@ function PanelHeader({ mark, markHold }: { mark?: { kind: PillKind; label: strin
   return (
     <header className="sub-panel-header">
       <div className="sub-panel-title">
-        <span className="sub-panel-glyph" aria-hidden>◆</span>
         {/* tabIndex -1: focusable by script only, for /settings?focus=membership. */}
         <h2 tabIndex={-1}>{COPY.heading}</h2>
       </div>
@@ -422,12 +422,12 @@ function AlertBox({
   children,
 }: {
   variant: "amber" | "orange" | "red" | "dim-red" | "dashed";
-  icon: string;
+  icon: IconName;
   children: React.ReactNode;
 }) {
   return (
     <div className={`sub-alert sub-alert-${variant}`}>
-      <span className="sub-alert-icon" aria-hidden>{icon}</span>
+      <span className="sub-alert-icon" aria-hidden><Icon name={icon} /></span>
       <div className="sub-alert-body">{children}</div>
     </div>
   );
@@ -608,7 +608,7 @@ function ApplicablePanel({
         {shape === "prepay" && (
           <Row title={COPY.row.included} id="included">
             <ul className="sub-prepay-bullets">
-              {!blocked && <li><span className="sub-bullet-tick">✓</span> {COPY.availableNow}</li>}
+              {!blocked && <li><span className="sub-bullet-tick"><Tick /></span> {COPY.availableNow}</li>}
               <li><span className="sub-bullet-plus">+</span> {COPY.activatesOnFirst}</li>
             </ul>
           </Row>
@@ -755,7 +755,7 @@ function UnclassifiedRender({ monthly }: { monthly: number | null }) {
   return (
     <section className="sub-panel">
       <PanelHeader mark={{ kind: "muted-amber", label: COPY.mark.unclassified }} />
-      <AlertBox variant="dashed" icon="i">{COPY.unclassified}</AlertBox>
+      <AlertBox variant="dashed" icon="info">{COPY.unclassified}</AlertBox>
       {/* No actions: the "Contact operator" button (a dead mailto placeholder)
           was removed by Ethan's ruling, 2026-11-11; the alert says to contact
           BitCorn. */}
@@ -830,7 +830,7 @@ function UnexpectedMissingRowRender({
   return (
     <section className="sub-panel">
       <PanelHeader mark={{ kind: "dim-red", label: COPY.mark.unavailable }} />
-      <AlertBox variant="dim-red" icon="✕">{COPY.missing}</AlertBox>
+      <AlertBox variant="dim-red" icon="stop">{COPY.missing}</AlertBox>
       <div className="sub-member-id">
         <div className="sub-stat-label">{COPY.memberIdLabel}</div>
         <code className="sub-pubkey">{memberPubkey}</code>
@@ -859,7 +859,7 @@ function NoChannelRender() {
       <p className="sub-body-copy">{COPY.noChannel}</p>
       {/* R45 Q6, as ruled by Ethan 2026-11-11 ("recs" 3). */}
       <div className="membership-action">
-        <Link className="sub-btn" to="/dashboard">{COPY.connect} <span aria-hidden>→</span></Link>
+        <Link className="sub-btn" to="/dashboard?focus=connection">{COPY.connect} <span aria-hidden>→</span></Link>
       </div>
     </section>
   );
@@ -962,7 +962,7 @@ function ErrorPanel({
   return (
     <section className="sub-panel">
       <PanelHeader mark={{ kind: "dim-red", label: COPY.mark.couldntLoad }} />
-      <AlertBox variant="dim-red" icon="✕">{message}</AlertBox>
+      <AlertBox variant="dim-red" icon="stop">{message}</AlertBox>
       <div className="membership-action">
         <button className="sub-btn" onClick={onRetry}>{COPY.refreshNow} <span aria-hidden>→</span></button>
       </div>
@@ -999,12 +999,12 @@ function TransportUnreachablePanel({
       {answered ? (
         <>
           <PanelHeader mark={{ kind: "gray-pulsing", label: COPY.mark.checking }} />
-          <AlertBox variant="dashed" icon="i">{COPY.checkingPayments}</AlertBox>
+          <AlertBox variant="dashed" icon="info">{COPY.checkingPayments}</AlertBox>
         </>
       ) : (
         <>
           <PanelHeader mark={{ kind: "dim-red", label: COPY.mark.unreachable }} />
-          <AlertBox variant="dim-red" icon="✕">{COPY.unreachable}</AlertBox>
+          <AlertBox variant="dim-red" icon="stop">{COPY.unreachable}</AlertBox>
           {offline && <OfflineMembershipNote offline={offline} />}
         </>
       )}

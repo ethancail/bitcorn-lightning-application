@@ -8,6 +8,7 @@
 // happens in a single place.
 
 import type { SyncCursorResponse } from "../client";
+import { Icon } from "../../components/icons";
 
 export default function StaleBanner({
   cursor,
@@ -46,7 +47,7 @@ export default function StaleBanner({
 
   return (
     <div className="mark warn" role="status">
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <span>
         {partlyRead
           ? "Your node hasn't read all past payments yet. Some may be missing here."

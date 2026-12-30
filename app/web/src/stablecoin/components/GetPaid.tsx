@@ -9,6 +9,7 @@ import { copyText } from "../../components/copyText";
 import { AMOUNT_TYPED } from "../amountTyped";
 import { formatFeeRatePct } from "../contract";
 import AddressInFours from "./AddressInFours";
+import { Icon } from "../../components/icons";
 import WhoseWallet, { useWhoseWallet } from "./WhoseWallet";
 
 interface Props {
@@ -71,7 +72,7 @@ function TheAddress({ walletAddress, feeBps, testNetwork }: Pick<Props, "walletA
     <>
       {testNetwork && (
         <div className="mark warn" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>This node is on a test network. Don't have anyone send real USDC here: it could be lost for good.</span>
         </div>
       )}

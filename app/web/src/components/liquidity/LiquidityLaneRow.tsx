@@ -52,7 +52,7 @@ const LiquidityLaneRow = forwardRef<HTMLDivElement, Props>(({ peer, isSelected, 
         {word && (
           <span
             data-testid="capacity-text"
-            style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text)", whiteSpace: "nowrap" }}
+            style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text)", whiteSpace: "nowrap" }}
           >
             {word}
           </span>
