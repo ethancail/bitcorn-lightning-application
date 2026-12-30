@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AutoBuyStatus, type AutoBuyModel, type AutoBuyAlert } from "../api/client";
 import ValuationTab from "../components/autoBuy/ValuationTab";
-import StrategyTab from "../components/autoBuy/StrategyTab";
+import StrategyTab, { MasterControl } from "../components/autoBuy/StrategyTab";
 import AlertsTab from "../components/autoBuy/AlertsTab";
 import AutoBuyAlertBanner from "../components/autoBuy/AutoBuyAlertBanner";
 import { deriveBadge } from "../autoBuy/alertView";
 import { exchangeName, holdLabel } from "../autoBuy/exchangeCopy";
 import { entitlementNotice } from "../autoBuy/modelView";
+import { usePlanDraft } from "../autoBuy/planDraft";
 
 // "alerts" added in v1.17.9 (Phase 2) — failure-notification history.
 type TabId = "valuation" | "strategy" | "alerts";
@@ -46,6 +47,8 @@ export default function AutoBuy() {
   const [loading, setLoading] = useState(true);
   const [modelFailed, setModelFailed] = useState(false);
   const [alerts, setAlerts] = useState<AutoBuyAlert[]>([]);
+  const plan = usePlanDraft(status?.config ?? null);
+  const [ranNow, setRanNow] = useState(0);
 
   const refresh = useCallback(() => {
     return Promise.allSettled([
@@ -118,6 +121,13 @@ export default function AutoBuy() {
           })()}
         </p>
       </div>
+
+      {/* On or paused, on every tab and before the notices, so it never moves
+          (Ethan, 2026-12-30). Nothing shows while the node's state is unknown. */}
+      {loading && <div className="loading-shimmer" style={{ height: 80, borderRadius: 6, marginBottom: 16 }} />}
+      {status?.config && (
+        <MasterControl status={status} onRefresh={refresh} onRan={() => setRanNow((n) => n + 1)} plan={plan} planInView={tab === "strategy"} />
+      )}
 
       {/* R16: on every tab. Whatever tab a lapsed member opens, the page
           says why Auto-Buy is not buying. */}
@@ -192,7 +202,7 @@ export default function AutoBuy() {
       ) : (
         <>
           {tab === "valuation" && <ValuationTab model={model} status={status} />}
-          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} />}
+          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} plan={plan} ranNow={ranNow} />}
           {tab === "alerts" && <AlertsTab />}
         </>
       )}

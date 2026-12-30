@@ -63,12 +63,12 @@ Click **Save Strategy**.
 
 **The safety caps are not configurable.** The single-buy, rolling 7-day and rolling 30-day caps are fixed code defaults in this release; `app/api/src/config/env.ts` is the source of truth for their values. They cannot be changed from the UI or from the Umbrel `.env` — the node's `docker-compose.yml` does not pass them into the API container, so a value set in `.env` has no effect. What you control is the pace above: base unit and frequency. For a small first test, keep the base unit small.
 
-**To turn auto-buy off**, click **Pause** in the master control at the top of the DCA Strategy tab. That stops the scheduler from placing new buys until you click **Enable** again. Editing `.env` does not turn it off: `AUTOBUY_ENABLED` is set to the literal `"true"` in the node's `docker-compose.yml`, not read from `.env`.
+**To turn auto-buy off**, click **Pause** in the master control at the top of the Auto-Buy page; it is there on every tab. That stops the scheduler from placing new buys until you click **Enable** again. If the node doesn't answer, the page looks for itself whether Auto-Buy is paused, and says so if it can't tell. Editing `.env` does not turn it off: `AUTOBUY_ENABLED` is set to the literal `"true"` in the node's `docker-compose.yml`, not read from `.env`.
 
 ## Step 5 — Enable & First Buy
 
 1. **Check that the address was added in Step 3.** Its 48-hour hold ends before the first sweep, which comes 72 hours or more after the buy. If the address isn't on the allowlist, or was added later than that allows, the buy still succeeds but Coinbase rejects the sweep.
-2. Click the **Enable** button in the master control at the top of the DCA Strategy tab.
+2. On the **DCA Strategy** tab, click **Enable** in the master control at the top of the page. With changes you haven't saved, nothing starts and the page asks you to save first.
 3. Click **Execute Now** and confirm. It places your next scheduled buy now, and the schedule restarts from it. It is refused while Auto-Buy is paused, while a tick is running, while a buy's outcome is being checked, and when the scheduled buy you pressed for has already run. If your node's answer doesn't arrive, the page finds out what happened before the button works again.
 4. Watch the Purchase History row walk through the states:
 
