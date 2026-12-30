@@ -377,7 +377,15 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 onClose={close}
               />
             )}
-            {openTask.kind === "getpaid" && <GetPaid walletAddress={walletAddress} feeBps={feeBps} testNetwork={walletStatus?.test_network} onClose={close} />}
+            {openTask.kind === "getpaid" && (
+              <GetPaid
+                walletAddress={walletAddress}
+                feeBps={feeBps}
+                testNetwork={walletStatus?.test_network}
+                onUseAnother={() => setUseAnother((n) => n + 1)}
+                onClose={close}
+              />
+            )}
           </div>
         </section>
       ) : (
