@@ -524,11 +524,11 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Base unit (USD)</span>
-            <input type="number" step="1" min="1" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value)} />
+            <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value)} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Frequency</span>
-            <select value={frequency} onChange={(e) => setFrequency(e.target.value as typeof frequency)}>
+            <select className="form-input" value={frequency} onChange={(e) => setFrequency(e.target.value as typeof frequency)}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="biweekly">Biweekly</option>
@@ -542,6 +542,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span className="text-dim" style={{ fontSize: "0.75rem" }}>Currency Preference</span>
               <select
+                className="form-input"
                 value={currencyPref}
                 onChange={(e) => setCurrencyPref(e.target.value as CurrencyPreference)}
                 title={CURRENCY_PREF_HELP[currencyPref]}
