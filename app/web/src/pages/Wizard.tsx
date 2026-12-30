@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { api, type NodeInfo } from "../api/client";
 import { Icon } from "../components/icons";
+import { usableUsd } from "../components/amount/Amount";
+import { meansDollars, NotSats } from "../components/amount/satsBox";
+import { useNodeRate } from "../components/useNodeRate";
 
 type WizardData = {
   detectedPubkey: string;
@@ -251,9 +254,13 @@ function Screen3({
   onNext: () => void;
   onBack: () => void;
 }) {
+  // Dollars typed into a limit in sats: the limit stays what it was, and there is no way on meanwhile.
+  const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
+  const usdPerBtc = usableUsd(useNodeRate().rate);
   const fields = [
     {
       key: "minOnchainReserveSats" as const,
+      sats: true,
       label: "Min On-Chain Reserve (sats)",
       helper: "Guardrails won't let automation open channels if on-chain balance drops below this floor.",
       min: 0,
@@ -267,6 +274,7 @@ function Screen3({
     },
     {
       key: "maxDailyLossSats" as const,
+      sats: true,
       label: "Max Daily Loss Cap (sats)",
       helper: "Automation halts if rebalance fees exceed this in a 24h window. Protects against runaway rebalancing.",
       min: 0,
@@ -284,19 +292,24 @@ function Screen3({
           <input
             aria-label={f.label}
             className="form-input"
-            type="number"
-            min={f.min ?? 0}
-            max={f.max}
-            value={data[f.key]}
-            onChange={(e) => onChange({ [f.key]: Number(e.target.value) })}
+            // A number box throws a "$" away before it can be seen.
+            {...(f.sats ? { type: "text", inputMode: "numeric" } : { type: "number", min: f.min, max: f.max })}
+            value={dollars[f.key] ?? data[f.key]}
+            onChange={(e) => {
+              const text = e.target.value;
+              const wrong = f.sats === true && meansDollars(text);
+              setDollars((d) => ({ ...d, [f.key]: wrong ? text : undefined }));
+              if (!wrong) onChange({ [f.key]: Number(f.sats ? text.replace(/[^0-9]/g, "") : text) });
+            }}
           />
+          {dollars[f.key] !== undefined && <NotSats typed={dollars[f.key]!} usdPerBtc={usdPerBtc} />}
           <span className="form-helper">{f.helper}</span>
         </div>
       ))}
 
       <div className="wizard-footer" style={{ borderRadius: "0 0 12px 12px" }}>
         <button className="btn btn-ghost" onClick={onBack}>← Back</button>
-        <button className="btn btn-primary" onClick={onNext}>
+        <button className="btn btn-primary" disabled={Object.values(dollars).some((typed) => typed !== undefined)} onClick={onNext}>
           Next →
         </button>
       </div>

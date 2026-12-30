@@ -23,6 +23,9 @@ import {
   type FreshnessState,
 } from "../components/freshness";
 import { Icon } from "../components/icons";
+import { usableUsd } from "../components/amount/Amount";
+import { meansDollars, NotSats, useSatsBox } from "../components/amount/satsBox";
+import { useNodeRate } from "../components/useNodeRate";
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -134,7 +137,8 @@ function ChannelPicker({
 
 // ─── Formatted Amount Input ─────────────────────────────────────────────────
 
-function AmountInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function AmountInput({ value, onChange, usdPerBtc }: { value: number; onChange: (v: number) => void; usdPerBtc: number | null }) {
+  const box = useSatsBox(value > 0);
   const PRESETS = [250_000, 500_000, 1_000_000, 2_000_000];
   return (
     <div>
@@ -159,9 +163,9 @@ function AmountInput({ value, onChange }: { value: number; onChange: (v: number)
           className="form-input"
           type="text"
           inputMode="numeric"
-          value={value > 0 ? value.toLocaleString() : ""}
+          value={value > 0 ? value.toLocaleString() : box.typed ?? ""}
           onChange={(e) => {
-            const raw = e.target.value.replace(/[^0-9]/g, "");
+            const raw = box.read(e.target.value);
             if (raw === "") { onChange(0); return; }
             onChange(Number(raw));
           }}
@@ -172,6 +176,7 @@ function AmountInput({ value, onChange }: { value: number; onChange: (v: number)
           fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
         }}>sats</span>
       </div>
+      {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={usdPerBtc} />}
       {value > 0 && value < 250_000 && (
         <div style={{ fontSize: "0.875rem", color: "var(--red)", marginTop: 4 }}>
           Minimum swap is 250,000 sats.
@@ -194,6 +199,7 @@ function LoopOutTab({
 }) {
   const [phase, setPhase] = useState<Phase>("form");
   const [amount, setAmount] = useState(250_000);
+  const usdPerBtc = usableUsd(useNodeRate().rate);
   const [channelId, setChannelId] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [typedAmount, setTypedAmount] = useState("");
@@ -318,7 +324,7 @@ function LoopOutTab({
             )}
           </div>
 
-          <AmountInput value={amount} onChange={setAmount} />
+          <AmountInput value={amount} onChange={setAmount} usdPerBtc={usdPerBtc} />
 
           {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
@@ -365,6 +371,7 @@ function LoopOutTab({
                 onChange={(e) => setTypedAmount(e.target.value)}
                 style={{ width: "100%", fontVariantNumeric: "tabular-nums" }}
               />
+              {meansDollars(typedAmount) && <NotSats typed={typedAmount} usdPerBtc={usdPerBtc} />}
             </div>
             <div className="dialog-actions">
               <button className="btn btn-ghost" onClick={() => { setConfirmOpen(false); setTypedAmount(""); }}>Cancel</button>
