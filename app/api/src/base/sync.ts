@@ -63,6 +63,22 @@ import { ENV } from "../config/env";
 // Worker round-trips. Spec §7.4.
 const MAX_EVENT_RANGE = 10_000;
 
+// How many blocks each reading asks for next. Anybody can put so many cheap events into a few
+// blocks that a search over them fails every time. So after a failed search it is half of what
+// that one asked for, down to one block, and after a good one double, up to the most. The run
+// still ends at a failed search: an outage gets smaller questions, not more of them. One for
+// each reading, or the first one's good searches would undo the second one's halving. In
+// memory: after a restart it is the most again.
+const blocksToAsk = { first: MAX_EVENT_RANGE, again: MAX_EVENT_RANGE };
+
+function askForLess(reading: keyof typeof blocksToAsk, from: number, to: number): void {
+    blocksToAsk[reading] = Math.max(1, Math.floor((to - from + 1) / 2));
+}
+
+function askForMore(reading: keyof typeof blocksToAsk): void {
+    blocksToAsk[reading] = Math.min(MAX_EVENT_RANGE, blocksToAsk[reading] * 2);
+}
+
 // ─── How often ────────────────────────────────────────────────────────────
 //
 // Every request counts toward the Worker's daily limit, which all nodes share (100,000 on
@@ -584,8 +600,13 @@ async function readSettled(
     from: number,
     to: number,
     routerAddress: string,
+    reading: keyof typeof blocksToAsk,
 ): Promise<{ events: SettledEvent[]; undecoded: number }> {
-    const response = await fetchSettledEvents(from, to);
+    const response = await fetchSettledEvents(from, to).catch((err) => {
+        // Only here: an answer that can't be used says nothing about the number of blocks.
+        askForLess(reading, from, to);
+        throw err;
+    });
     if (response.contract?.toLowerCase() !== routerAddress) {
         throw new Error(`the Worker answered for router ${response.contract}, not ${routerAddress}`);
     }
@@ -621,8 +642,8 @@ function nextToReadAgain(routerDeployBlock: number | null): number | null {
 }
 
 /**
- * Pull Settled events from the Worker over [fromBlock, toBlock] (chunked at
- * MAX_EVENT_RANGE) and store them (store.ts storeSettledRange: one row per
+ * Pull Settled events from the Worker over [fromBlock, toBlock] (in chunks of
+ * MAX_EVENT_RANGE at most, see blocksToAsk) and store them (store.ts storeSettledRange: one row per
  * payment, however often it is read). A chunk that is old already counts as its
  * second reading too, when that is where the second reading stands.
  *
@@ -709,7 +730,7 @@ async function syncSettledEvents(
         return out;
     }
 
-    // Chunk into MAX_EVENT_RANGE-sized windows. The Worker enforces the same
+    // Chunk into windows of MAX_EVENT_RANGE at most. The Worker enforces the same
     // cap (handlers/base.ts MAX_BLOCK_RANGE = 10_000); chunking client-side
     // means cold-start backfills work without operator intervention.
     let chunkFrom = fromBlock;
@@ -720,10 +741,10 @@ async function syncSettledEvents(
             out.cutShort = true;
             break;
         }
-        const chunkTo = Math.min(chunkFrom + MAX_EVENT_RANGE - 1, toBlock);
+        const chunkTo = Math.min(chunkFrom + blocksToAsk.first - 1, toBlock);
         out.chunksAttempted += 1;
         try {
-            const { events, undecoded } = await readSettled(chunkFrom, chunkTo, source.routerAddress);
+            const { events, undecoded } = await readSettled(chunkFrom, chunkTo, source.routerAddress, "first");
             // Kept now, not at the end of the run: a first sync is thousands of
             // chunks, and a restart in the middle goes on from here.
             const old =
@@ -736,6 +757,7 @@ async function syncSettledEvents(
             out.decodeErrorsCount += undecoded;
             lastCommittedTo = chunkTo;
             chunkFrom = chunkTo + 1;
+            askForMore("first");
         } catch (err) {
             errors.push(failure(`event_sync:${chunkFrom}-${chunkTo}`, err));
             // Stop processing further chunks; cursor reflects last successful
@@ -789,11 +811,11 @@ async function readAgain(
     const to = Math.min(oldBlock(chainTip), getSyncPlace().readTo, chainTip - ENV.baseConfirmationDepth);
     // Every turn moves on or returns: a place that can't move costs one call a tick.
     while (from <= to && out.chunksAttempted < AGAIN_PER_TICK) {
-        const chunkTo = Math.min(from + MAX_EVENT_RANGE - 1, to);
+        const chunkTo = Math.min(from + blocksToAsk.again - 1, to);
         const context = `event_second_reading:${from}-${chunkTo}`;
         out.chunksAttempted += 1;
         try {
-            const { events, undecoded } = await readSettled(from, chunkTo, source.routerAddress);
+            const { events, undecoded } = await readSettled(from, chunkTo, source.routerAddress, "again");
             if (undecoded > 0) throw new Error(`${undecoded} settlement(s) couldn't be decoded; asking again`);
             const { added, complete, missing } = storeSettledRange(
                 { from, to: chunkTo }, events, source, { first: false, old: true }, Date.now(),
@@ -811,6 +833,7 @@ async function readAgain(
             }
             if (!complete) return { ...out, goesOn: true };
             from = chunkTo + 1;
+            askForMore("again");
         } catch (err) {
             errors.push(failure(context, err));
             return out;
@@ -929,5 +952,6 @@ export function __resetTickFlagForTests(): void {
     tickInProgress = false;
     otherRouter = null;
     feeRecipientReadAt = null;
+    blocksToAsk.first = blocksToAsk.again = MAX_EVENT_RANGE;
     forgetWhereWeStood();
 }

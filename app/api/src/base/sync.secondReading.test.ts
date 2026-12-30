@@ -18,6 +18,8 @@ const chain = { id: 84532, router: ROUTER, deployBlock: 1_000_000, tip: 1_050_00
 /** What the node that answers the search says, when that isn't what is on the chain. */
 let answer: ((logs: Log[]) => Log[]) | null = null;
 let answersFor: string | null = null;
+/** A search that finds more than this many fails, as a Worker out of time does. */
+let mostPerSearch = Infinity;
 let asked: Array<[number, number]> = [];
 
 vi.mock("./workerClient", () => ({
@@ -30,6 +32,7 @@ vi.mock("./workerClient", () => ({
     fetchSettledEvents: async (from: number, to: number) => {
         asked.push([from, to]);
         const logs = chain.logs.filter((l) => l.block_number >= from && l.block_number <= to);
+        if (logs.length > mostPerSearch) throw new Error("Worker HTTP 503");
         return {
             event: "Settled", contract: answersFor ?? chain.router, from_block: from, to_block: to,
             logs: answer ? answer(logs) : logs, decode_errors: [], as_of_block_number: chain.tip,
@@ -68,6 +71,7 @@ beforeEach(() => {
     Object.assign(chain, { id: 84532, router: ROUTER, deployBlock: 1_000_000, tip: 1_050_000, logs: [] });
     ENV.baseChainId = 84532;
     answer = answersFor = null;
+    mostPerSearch = Infinity;
     asked = [];
     __resetTickFlagForTests();
 });
@@ -405,4 +409,41 @@ it("a first sync reads what is old already once, and only the newest part again"
     await minutes(70);
     const again = asked.filter(([from]) => from <= 3_000_000);
     expect(Math.min(...again.map(([from]) => from))).toBeGreaterThan(3_000_000 - 120_000);
+});
+
+// Catches: everybody's list standing still for good, because a stranger put many cheap events
+// into a few blocks and the same search over them fails every time; the second reading stuck
+// there while the first gets through; and a payment skipped or stored twice by smaller steps.
+it("a stretch too crowded for one search is read in smaller ones, by both readings, each payment once", async () => {
+    updated();
+    await minutes(1);
+    const block = chain.tip + 200;
+    chain.logs = Array.from({ length: 200 }, (_, i) => payment(i + 1, block + Math.floor(i / 10), i % 10));
+    chain.logs.push(payment(201, block + 400, 0));
+    mostPerSearch = 25;
+    let place = getSyncPlace();
+    for (let i = 0; i < 120; i++) {
+        await minutes(1);
+        const now = getSyncPlace();
+        expect(now.readTo).toBeGreaterThanOrEqual(place.readTo);
+        expect(now.completeTo).toBeGreaterThanOrEqual(place.completeTo);
+        place = now;
+    }
+    expect(place.readTo).toBe(chain.tip - 64);
+    expect(place.completeTo).toBeGreaterThan(block + 400);
+    expect(rows().map((r) => r.n)).toEqual(chain.logs.map((l) => Number(l.tx_hash)));
+});
+
+// Catches: a Worker in trouble asked many times more by every node, because a failed search is
+// tried again in the same run.
+it("while every search fails, a run asks once for each reading, as it always did", async () => {
+    updated();
+    await minutes(40);
+    mostPerSearch = -1;
+    for (let i = 0; i < 60; i++) {
+        asked = [];
+        await minutes(1);
+        expect(asked.length).toBeGreaterThan(0);
+        expect(asked.length).toBeLessThanOrEqual(2);
+    }
 });
