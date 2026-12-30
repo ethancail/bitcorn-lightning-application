@@ -5,6 +5,7 @@ import HistoryTable from "./HistoryTable";
 import CoinbaseCard from "./CoinbaseCard";
 import KrakenCard from "./KrakenCard";
 import ProviderChoice from "./ProviderChoice";
+import { fmtLocalDate } from "../../autoBuy/alertView";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import { executeNowOutcome, lostAnswerOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
@@ -28,18 +29,6 @@ const CURRENCY_PREF_HELP: Record<CurrencyPreference, string> = {
   usd_preferred: "Spends whichever balance covers the buy, trying USD first.",
   usdc_preferred: "Spends whichever balance covers the buy, trying USDC first.",
 };
-
-/**
- * A missed slot's date. Date only, no time (DATE-FMT).
- *
- * Same call as HistoryTable's own slot dates, so a missed interval reads
- * identically in the block and in the history row that records it. That helper
- * is component-local there; this is the same one-liner rather than an import;
- * lifting both into a shared home is a cleanup for another change.
- */
-function fmtSlotDate(sec: number): string {
-  return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
@@ -273,7 +262,7 @@ function MissedBuysBlock({
   const [toast, setToast] = useState<{ kind: "success" | "error" | "refusal"; message: string } | null>(null);
 
   const n = missed?.intervals ?? 0;
-  const dates = missed ? `${fmtSlotDate(missed.oldest_slot)} and ${fmtSlotDate(missed.newest_slot)}` : "";
+  const dates = missed ? `${fmtLocalDate(missed.oldest_slot)} and ${fmtLocalDate(missed.newest_slot)}` : "";
   const lead = `${n} ${frequency} ${plural(n, "buy", "buys")} ${plural(n, "was", "were")} missed between ${dates}`;
 
   // DEGRADED: count and dates are known, no amount is. Claim nothing else —
