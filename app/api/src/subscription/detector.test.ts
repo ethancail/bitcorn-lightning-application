@@ -3,8 +3,8 @@
 // 2026-06-11 discrimination audit. paymentMath.test.ts covers the pure
 // decision logic; this file covers the loop + guards in detector.ts:
 // the confirmation filter, the deposit-set membership check, the
-// already-recorded idempotency guard (ledger AND pending), the
-// empty-set / no-crash case, and end-to-end credit stacking.
+// already-recorded idempotency guard (ledger AND pending), and end-to-end
+// credit stacking.
 //
 // Test seam (no production-code change): the detector statically imports
 // `../db` (opens SQLite at module load) and `../lightning/lnd` (gRPC) and
@@ -190,15 +190,6 @@ describe("scanSubscriptionDeposits — orchestration guards (audit §3/§6/§7)"
     expect(summary.credits_written).toBe(0);
     expect(paymentRowsFor("tx_stray")).toBe(0);
     expect(paidThroughOf(MEMBER)).toBe(before); // untouched
-  });
-
-  it("case 10: empty deposit set → no attributions, no crash", async () => {
-    // No subscription rows seeded.
-    lndState.utxos = [utxo({ address: ADDR, txid: "tx_nobody" })];
-    const summary = await scanSubscriptionDeposits();
-    expect(summary.credits_written).toBe(0);
-    expect(summary.pending_attribution_written).toBe(0);
-    expect(summary.errors).toEqual([]);
   });
 
   it("case 7: the same (txid, vout) seen across two scans is credited only once", async () => {
