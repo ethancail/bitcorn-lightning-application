@@ -215,7 +215,7 @@ export default function WalletHome({ notices, bitcorn, wallet, balance, balanceN
                 </div>
               </>
             )}
-            {open.kind === "getpaid" && <GetPaid walletAddress={withCapitals(address)} feeBps={contractState?.current_fee_bps ?? null} testNetwork={wallet.test_network} onClose={close} />}
+            {open.kind === "getpaid" && <GetPaid walletAddress={withCapitals(address)} feeBps={contractState?.current_fee_bps ?? null} testNetwork={wallet.test_network} bitcornWallet onClose={close} />}
           </div>
         </section>
       )}

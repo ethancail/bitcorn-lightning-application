@@ -1,26 +1,62 @@
 // GetPaid: the member's own address, to give to whoever is paying them.
+//
+// A wallet that isn't connected in this browser is asked about first (WhoseWallet.tsx): until then there is no address
+// to copy and no QR code.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { copyText } from "../../components/copyText";
 import { AMOUNT_TYPED } from "../amountTyped";
 import { formatFeeRatePct } from "../contract";
 import AddressInFours from "./AddressInFours";
 import { Icon } from "../../components/icons";
+import WhoseWallet, { useWhoseWallet } from "./WhoseWallet";
 
-export default function GetPaid({
-  walletAddress,
-  feeBps,
-  testNetwork,
-  onClose,
-}: {
+interface Props {
   walletAddress: string;
   /** null when not known. */
   feeBps: number | null;
   /** This node isn't on Base's main network. undefined: the node doesn't offer the BitCorn wallet and doesn't say. */
   testNetwork?: boolean;
+  /** The BitCorn wallet is never connected in a browser, so it isn't asked about. */
+  bitcornWallet?: boolean;
+  /** Go to where another wallet is linked. */
+  onUseAnother?: () => void;
   onClose: () => void;
-}) {
+}
+
+/** Keyed on the linked wallet: what the member said of one says nothing of the next. */
+export default function GetPaid(props: Props) {
+  return <GetPaidPanel key={props.walletAddress.toLowerCase()} {...props} />;
+}
+
+function GetPaidPanel({ walletAddress, feeBps, testNetwork, bitcornWallet = false, onUseAnother, onClose }: Props) {
+  const whose = useWhoseWallet(walletAddress);
+  const ask = !bitcornWallet && !whose.theirs;
+  // The button that answered is gone: without this, focus falls back to the top of the page.
+  const title = useRef<HTMLHeadingElement>(null);
+  const asked = useRef(ask);
+  useEffect(() => {
+    if (asked.current && !ask && document.activeElement === document.body) title.current?.focus();
+    asked.current = ask;
+  }, [ask]);
+  return (
+    <>
+      <div className="task-h">
+        <h2 tabIndex={-1} data-task-title ref={title}>Get paid</h2>
+        <button type="button" className="txt" onClick={onClose}>Close</button>
+      </div>
+      {ask ? (
+        // With a frame, unlike at Add USDC: on a phone it is the one button that always works.
+        <WhoseWallet whose={whose} goesTo="Money sent to this address goes to a wallet that isn't connected in this browser:" mineClass="btn btn-outline" onUseAnother={onUseAnother} />
+      ) : (
+        <TheAddress walletAddress={walletAddress} feeBps={feeBps} testNetwork={testNetwork} />
+      )}
+    </>
+  );
+}
+
+function TheAddress({ walletAddress, feeBps, testNetwork }: Pick<Props, "walletAddress" | "feeBps" | "testNetwork">) {
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -34,10 +70,6 @@ export default function GetPaid({
   const rate = feeBps === null ? "" : `${formatFeeRatePct(feeBps)}% `;
   return (
     <>
-      <div className="task-h">
-        <h2 tabIndex={-1} data-task-title>Get paid</h2>
-        <button type="button" className="txt" onClick={onClose}>Close</button>
-      </div>
       {testNetwork && (
         <div className="mark warn" role="status">
           <i aria-hidden><Icon name="warn" /></i>
