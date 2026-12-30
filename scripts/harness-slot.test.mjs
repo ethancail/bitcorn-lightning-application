@@ -33,6 +33,7 @@ import {
   dataDir,
   envFile,
   forceReleaseLock,
+  HEAVY_HOSTS,
   injectedEnv,
   killPorts,
   parseWorkerStub,
@@ -633,6 +634,12 @@ test("H14 lock status: lists what is held, read-only", () => {
   assert.equal(history(home).length, 2, "status writes nothing");
 });
 
+// The heavy lock refuses a machine HEAVY_HOSTS does not name, as CI's are not. The
+// sandboxed command is told it runs on ubuntu-pc, under that machine's account.
+// Through NODE_OPTIONS, so the process it starts to hold heavy is told so too.
+const HOST = "ubuntu-pc";
+const ON_HOST = `--import=data:text/javascript,${encodeURIComponent(`import os from "node:os"; os.hostname = () => "${HOST}";`)}`;
+
 // The sandbox: a temporary HOME with network 1's networks.json and a stub
 // loopd, and a PATH of stubs that only record their argv to $STUB_LOG.
 function sandbox() {
@@ -661,6 +668,7 @@ function sandbox() {
       // and plenty of free disk, so its admission never depends on this host's.
       env: {
         PATH: bin, HOME: home, STUB_LOG: log, HARNESS_HEAVY_TEST_HOME: home, HARNESS_HEAVY_LIMIT: "1",
+        HARNESS_HEAVY_TEST_ACCOUNT: HEAVY_HOSTS.get(HOST).account, NODE_OPTIONS: ON_HOST,
         HARNESS_HEAVY_TEST_DISKFREE: diskfree, ...extra,
       },
     });

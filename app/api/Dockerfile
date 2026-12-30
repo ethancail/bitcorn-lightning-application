@@ -15,8 +15,10 @@ FROM node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48
 
 WORKDIR /app
 
-# better-sqlite3 needs python3, make, g++ for native compilation
-RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+# better-sqlite3 needs python3, make, g++ for native compilation. Exact versions: Debian 12's main
+# archive has had its last point release, so they stay there. What they depend on still floats.
+# TO BUMP (a new Debian release under the base image): apt-get update && apt-cache policy python3 make g++
+RUN apt-get update && apt-get install -y python3=3.11.2-1+b1 make=4.3-4.1 g++=4:12.2.0-3 && rm -rf /var/lib/apt/lists/*
 
 # Install exactly the committed lock. npm ci never resolves or writes a lock,
 # and fails if package.json and package-lock.json disagree.
