@@ -464,6 +464,10 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
   // The save response's cap warning (R4/R21). `undefined` until a save, when
   // the status poll's warning shows instead.
   const [savedCapWarning, setSavedCapWarning] = useState<AutoBuyCapWarning | null | undefined>(undefined);
+  const edit: PlanDraft["edit"] = (change) => {
+    setToast((t) => (t?.kind === "success" ? null : t)); // "Saved." is not true of what is typed now
+    plan.edit(change);
+  };
 
   const handleSave = async () => {
     setSaving(true); setToast(null);
@@ -503,11 +507,11 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Base unit (USD)</span>
-            <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => plan.edit({ baseUnit: e.target.value })} />
+            <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => edit({ baseUnit: e.target.value })} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Frequency</span>
-            <select className="form-input" value={frequency} onChange={(e) => plan.edit({ frequency: e.target.value as typeof frequency })}>
+            <select className="form-input" value={frequency} onChange={(e) => edit({ frequency: e.target.value as typeof frequency })}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="biweekly">Biweekly</option>
@@ -523,7 +527,7 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
               <select
                 className="form-input"
                 value={currencyPref}
-                onChange={(e) => plan.edit({ currencyPref: e.target.value as CurrencyPreference })}
+                onChange={(e) => edit({ currencyPref: e.target.value as CurrencyPreference })}
                 title={CURRENCY_PREF_HELP[currencyPref]}
               >
                 <option value="usd_only">USD only</option>
