@@ -845,6 +845,23 @@ function feeText(p: NetworkPayment): string {
   }
 }
 
+// ─── What a row is ───────────────────────────────────────────────────────────
+
+/** A request that nobody has paid. "Received" is for money that came (Ethan, 2026-12-30). */
+const isUnpaidRequest = (p: NetworkPayment) => p.direction === "receive" && (p.status === "pending" || p.status === "expired");
+
+const directionOf = (p: NetworkPayment): string => (p.direction === "send" ? "Sent" : isUnpaidRequest(p) ? "Requested" : "Received");
+
+function statusOf(p: NetworkPayment): { label: string; cls: string } {
+  switch (p.status) {
+    case "pending": return { label: isUnpaidRequest(p) ? "Not paid yet" : "Pending", cls: "badge-amber" };
+    case "succeeded": return { label: "Success", cls: "badge-green" };
+    case "failed": return { label: "Failed", cls: "badge-red" };
+    case "expired": return { label: "Expired", cls: "badge-muted" };
+    default: return { label: p.status, cls: "badge-muted" };
+  }
+}
+
 // ─── Payment Detail ──────────────────────────────────────────────────────────
 
 function PaymentDetail({
@@ -890,15 +907,9 @@ function PaymentDetail({
   // still settle, and the server refuses it (lightning-tx A7).
   const canDelete = p.status !== "succeeded" && !(p.direction === "send" && p.status === "pending");
 
-  const dirLabel = p.direction === "send" ? "Sent" : "Received";
+  const dirLabel = directionOf(p);
   const dirGlyph = p.direction === "send" ? "↑" : "↓";
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <div className="invoice-display" style={{ position: "relative" }}>
@@ -1027,18 +1038,8 @@ function PaymentRow({
 }) {
   // D3: direction is not an error or a success, so both badges are neutral
   // and an arrow carries the direction.
-  const dirBadge =
-    p.direction === "send"
-      ? { label: "Sent", glyph: "↑", cls: "badge-muted" }
-      : { label: "Received", glyph: "↓", cls: "badge-muted" };
-
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const dirBadge = { label: directionOf(p), glyph: p.direction === "send" ? "↑" : "↓", cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <tr
