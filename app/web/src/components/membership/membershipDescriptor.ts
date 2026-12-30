@@ -78,6 +78,9 @@ export const MEMBERSHIP_COPY = {
   // ── The switch (R2) ────────────────────────────────────────────────────
   switchLabel: "Renew automatically",
   switchOn: "Pays from your node's bitcoin when your membership lapses.",
+  /** The same while the pause is still ahead (Ethan, 2026-12-30): then a date to renew before stands above it. */
+  switchOnBeforePause:
+    "Pays from your node's bitcoin, but only after your services have paused. To avoid the pause, renew before the date above.",
   switchOff: "Turn on to renew from your node's bitcoin automatically.",
   on: "On",
   off: "Off",

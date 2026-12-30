@@ -576,7 +576,7 @@ function ApplicablePanel({
         )}
       </div>
 
-      <AutoRenewSwitch auto={auto} payBlocked={blocked} rate={rate} />
+      <AutoRenewSwitch auto={auto} payBlocked={blocked} pauseAhead={shape === "paidUp" || shape === "due"} rate={rate} />
 
       <Rows>
         <Row title={COPY.row.otherWays} id="other-ways">
