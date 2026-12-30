@@ -1,9 +1,8 @@
 # RELEASE — how a version reaches farmers' nodes
 
-The procedure below has been identical across every release. It has never been
-written down until now. **How many releases that is, and which commit published
-each, is recorded in `docs/release-history.md`** — reconstructed from build
-evidence rather than from memory or branch names. Read the count there; do not
+This is what a release does today. **How many releases there have been, and which
+commit published each, is recorded in `docs/release-history.md`** — reconstructed
+from build evidence rather than from memory or branch names. Read the count there; do not
 record one here, because a number written on this page is stale the next time
 anything ships.
 
@@ -75,7 +74,8 @@ command greps `ghcr.io` rather than `image:`.
 
 Also add the release notes to `umbrel-app.yml`'s `releaseNotes:` field in the same
 commit — farmers read it in the Umbrel update prompt, and there is no later chance
-to edit it for a version that has shipped.
+to edit it for a version that has shipped. The field holds that version's note only;
+the older ones are in git.
 
 **Why one commit, not two:** a tree where they differ is not a release. The builds and
 the merge gate refuse it (`scripts/release-images.mjs`), and so does `Version triplet
@@ -88,29 +88,26 @@ grep -n 'image: ghcr.io' bitcorn-lightning-node/docker-compose.yml
 ```
 **PASS:** every tag the second command prints is identical to the version the first
 prints. Count the lines it actually returns — do not stop after a remembered
-number, which is how a stale `loopd` pin ships unnoticed (nothing downstream
-catches that one: see [step 5](#step-5--umbreld-offers-the-update--automated)'s
-version-string-only comparison). Then confirm they're in the same commit:
+number. `Version triplet agrees` checks every one of them on each PR, `loopd`
+included. Then confirm they're in the same commit:
 ```bash
 git show --stat HEAD
 ```
 
 ### Step 2 — open the release PR into `main` · MANUAL
 
-Branch, push, open a PR. **Opening it publishes the images (step 2.5)**, so open it when the
-change is final, and merge nothing into its head branch while it is open. Merging is what
-shows the version to nodes.
+Open a PR into `main`, titled "Release vX.Y.Z". **Opening it publishes the images (step 2.5)**,
+so open it when the change is final, and merge nothing into its head branch while it is open.
+Merging is what shows the version to nodes.
 
-**Which branch:** work gathered on `develop` ships as a `develop` → `main` PR, or from a
-`release/X.Y.Z` branch cut from `develop`; one small change can go from its own branch
-straight to `main`. See what recent releases did:
+**Which branch:** work gathered on `develop` ships as a `develop` → `main` PR, after the bump
+has been merged into `develop` ([Releasing from `develop`](#releasing-from-develop)). One small
+change can go from its own branch straight to `main`, with the bump on that branch. See what
+recent releases did:
 
 ```bash
 git log --first-parent --merges --oneline -15 origin/main
 ```
-
-Read [Releasing from `develop`](#releasing-from-develop) first: a missing version bump is
-easiest to forget there.
 
 **Verify before moving on:** the PR's diff contains every version string from
 [step 1](#step-1--bump-the-version-everywhere-it-is-pinned-in-one-commit--manual)
@@ -428,9 +425,9 @@ Do it as soon as step 3a passes, after every release and whichever branch it cam
 does not wait for nodes to update. It ships nothing. Skipping it is how `develop` has fallen
 releases behind `main` before.
 
-Open a PR from `main` into `develop`, titled "Back-merge main into develop: release vX.Y.Z",
-and merge it with a merge commit, not a squash: a squash copies the changes and leaves
-`develop` still missing `main`'s commits.
+Push a branch `chore/back-merge-X.Y.Z` cut from `main`, open its PR into `develop`, titled
+"Back-merge main into develop: release vX.Y.Z", and merge it with a merge commit, not a
+squash: a squash copies the changes and leaves `develop` still missing `main`'s commits.
 
 **Verify:**
 ```bash
@@ -457,12 +454,12 @@ git show origin/main:bitcorn-lightning-node/umbrel-app.yml    | grep '^version:'
 git show origin/develop:bitcorn-lightning-node/umbrel-app.yml | grep '^version:'
 ```
 
-When they match, merging `develop` → `main` as-is **fires the build on the existing
-version string** `X.Y.Z`. **Since `ce0080d` (2026-08-12) that build no longer
-republishes — it red-builds:** Step 3's assert refuses because `vX.Y.Z` already
-exists, and nothing is pushed. What follows is the damage that ordering caused
-before the assert existed, and it is still exactly what a same-tag republish does
-when someone deletes the tag to force one deliberately. The damage is quiet:
+When they match, a `develop` → `main` PR **publishes nothing**, because `vX.Y.Z` is already
+released, and `Version bumped` is red if `app/api` or `app/web` changed. Merged anyway, the
+run on `main` fails at Step 3's assert and nothing is released. What follows is the damage
+from before that assert existed (`ce0080d`, 2026-08-12), and it is still exactly what a
+same-tag republish does when someone deletes the tag to force one deliberately. The damage is
+quiet:
 
 - Nodes already on `X.Y.Z` see **no update** — the version didn't change, so
   `umbreld` has nothing to offer. They keep running the old code.
@@ -492,7 +489,8 @@ decides whether anything ships.
 **Put the version-bump commit on `develop` BEFORE merging to `main`.**
 
 ```
-1. On develop: commit the step-1 bump — every pinned version string → push
+1. Branch chore/release-vX.Y.Z from develop, commit the step-1 bump — every pinned
+   version string → PR into develop, merge
 2. Open develop → main PR
 3. Merge
 4. Back-merge main → develop (step 10)
@@ -503,12 +501,9 @@ them. **Merge nothing into `develop` while the release PR is open:** `develop` i
 an app change there needs another bump (step 2.5). `umbreld` sees a higher version and offers
 the update normally.
 
-Doing it the other way — merge first, bump second — means **two** builds: one on
-the unchanged version string, and one that publishes the new version. Since
-`ce0080d` the first fails at Step 3's assert and publishes nothing, so the cost
-is a red build and a blocked release rather than an overwritten tag. That is a
-failed release someone still has to notice and unpick; the required ordering
-avoids it entirely.
+Doing it the other way — merge first, bump second — takes **two** PRs into `main`: the first
+publishes nothing and its run on `main` fails at Step 3's assert, the second releases. That is
+a failed release someone has to notice and unpick; the required ordering avoids it entirely.
 
 ### `develop` also carries Worker source
 
