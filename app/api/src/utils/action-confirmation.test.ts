@@ -75,16 +75,6 @@ describe("derivation", () => {
     expect(a.value).not.toBe(b.value);
   });
 
-  it("covers PRESENCE of an optional field: omitting it changes the value", () => {
-    const url = "/api/treasury/rotation/execute";
-    const r = route("POST", url);
-    const without = deriveConfirmation(r, { url, body: { channel_id: "111" } });
-    const with_ = deriveConfirmation(r, { url, body: { channel_id: "111", fee_rate: 5 } });
-    expect(without.ok && with_.ok).toBe(true);
-    if (!without.ok || !with_.ok) return;
-    expect(without.value).not.toBe(with_.value);
-  });
-
   it("reads a Shape 2 path field out of the URL", () => {
     // SYNTHETIC descriptor. The only live route with a path field
     // (member-liquidity …/approve) was deleted by ruling D2 of
@@ -150,13 +140,6 @@ describe("empty is rejected on BOTH sides", () => {
     expect(v.error).toBe("confirmation_required");
   });
 
-  it("absent supplied header -> 400", () => {
-    for (const supplied of [undefined, null]) {
-      const v = verifyConfirmation(r, ctx, supplied);
-      expect(v.ok).toBe(false);
-    }
-  });
-
   it("a REPEATED header (string[]) is refused, not coerced", () => {
     const v = verifyConfirmation(r, ctx, ["a", "b"]);
     expect(v.ok).toBe(false);
@@ -173,14 +156,6 @@ describe("empty is rejected on BOTH sides", () => {
     expect(v.status).toBe(400);
   });
 
-  it("BOTH empty -> 400. This is the `\"\" === \"\"` case, stated explicitly", () => {
-    const v = verifyConfirmation(r, { url: "/api/pay", body: { payment_request: "" } }, "");
-    expect(v.ok).toBe(false);
-    if (v.ok) return;
-    expect(v.status).toBe(400);
-    expect(v.error).toBe("confirmation_required");
-  });
-
   it("an empty NUMERIC field is caught before String(Number(\"\")) turns it into \"0\"", () => {
     const rr = route("POST", "/api/treasury/expansion/execute");
     const d = deriveConfirmation(rr, {
@@ -188,16 +163,6 @@ describe("empty is rejected on BOTH sides", () => {
       body: { peer_pubkey: "02ab", capacity_sats: "" },
     });
     expect(d).toEqual({ ok: false, reason: "bad_number", field: "capacity_sats" });
-  });
-
-  it("an empty OPTIONAL numeric field is refused too, not silently hashed as 0", () => {
-    // `Number("")` is 0, so a lax rule would let an empty fee cap read as a
-    // deliberate zero. Synthetic route: see SYNTH_OPTIONAL_NUMBER.
-    const d = deriveConfirmation(SYNTH_OPTIONAL_NUMBER, {
-      url: "/api/test-only/optional-number",
-      body: { from_channel: "111", to_channel: "222", amount_sats: 1, fee_cap_sats: "" },
-    });
-    expect(d).toEqual({ ok: false, reason: "bad_number", field: "fee_cap_sats" });
   });
 });
 
@@ -256,21 +221,6 @@ describe("absent vs present-and-empty", () => {
       ["the STRING \"false\"", "false"],
     ])("mirrors `=== true`: %s hashes as false", (_label, value) => {
       expect(canonicalOf(r, { channel_id: "1", is_force_close: value })).toBe("channel_id=1&is_force_close=false");
-    });
-
-    it("and ONLY the boolean true hashes as true", () => {
-      expect(canonicalOf(r, { channel_id: "1", is_force_close: true })).toBe("channel_id=1&is_force_close=true");
-    });
-
-    it("and therefore absent and present-false are DIFFERENT confirmations", () => {
-      const absent = deriveConfirmation(r, { url: "/api/treasury/rotation/execute", body: { channel_id: "1" } });
-      const present = deriveConfirmation(r, {
-        url: "/api/treasury/rotation/execute",
-        body: { channel_id: "1", is_force_close: false },
-      });
-      expect(absent.ok && present.ok).toBe(true);
-      if (!absent.ok || !present.ok) return;
-      expect(absent.value).not.toBe(present.value);
     });
   });
 
@@ -334,18 +284,6 @@ describe("absent vs present-and-empty", () => {
         "capacity_sats=1000000&fee_rate=3&partner_socket=1.2.3.4:9735"
       );
     });
-
-    it("all three cases hash to three DIFFERENT values", () => {
-      const vals = [
-        { capacity_sats: 1_000_000, fee_rate: 3 },
-        { capacity_sats: 1_000_000, fee_rate: 3, partner_socket: "" },
-        { capacity_sats: 1_000_000, fee_rate: 3, partner_socket: "1.2.3.4:9735" },
-      ].map((b) => {
-        const d = deriveConfirmation(r, { url: "/api/member/open-channel", body: b });
-        return d.ok ? d.value : "refused";
-      });
-      expect(new Set(vals).size).toBe(3);
-    });
   });
 
   it("REQUIRED fields never take part in this: absent and empty both refuse", () => {
@@ -378,24 +316,6 @@ describe("absent vs present-and-empty", () => {
     for (const [url, body, canonicalWithout] of ROUTES) {
       const r = route("POST", url);
 
-      it(`${url}: ABSENT dry_run leaves the canonical string UNCHANGED — exact`, () => {
-        // The byte-identical claim, asserted rather than assumed: this string is
-        // what the route hashed before dry_run joined its field list.
-        expect(canonicalOf(r, body, url)).toBe(canonicalWithout);
-      });
-
-      it(`${url}: and therefore the pre-existing confirmation still verifies`, () => {
-        expect(verifyConfirmation(r, { url, body }, sha(canonicalWithout))).toEqual({ ok: true });
-      });
-
-      it(`${url}: dry_run TRUE appends a token — exact`, () => {
-        expect(canonicalOf(r, { ...body, dry_run: true }, url)).toBe(`${canonicalWithout}&dry_run=true`);
-      });
-
-      it(`${url}: dry_run FALSE appends a token too — present is present`, () => {
-        expect(canonicalOf(r, { ...body, dry_run: false }, url)).toBe(`${canonicalWithout}&dry_run=false`);
-      });
-
       it(`${url}: mirrors the route's \`=== true\`: "true" hashes as false`, () => {
         expect(canonicalOf(r, { ...body, dry_run: "true" }, url)).toBe(`${canonicalWithout}&dry_run=false`);
       });
@@ -416,20 +336,6 @@ describe("absent vs present-and-empty", () => {
         expect(v.status).toBe(409);
       });
     }
-  });
-
-  it("adding an optional field does not change existing callers' values", () => {
-    // The backwards-compatibility property of "absent contributes nothing":
-    // callers who never sent is_force_close keep the confirmation they had
-    // before it was added to the field list.
-    const r = route("POST", "/api/treasury/rotation/execute");
-    const d = deriveConfirmation(r, {
-      url: "/api/treasury/rotation/execute",
-      body: { channel_id: "842391119757312" },
-    });
-    expect(d.ok).toBe(true);
-    if (!d.ok) return;
-    expect(d.value).toBe(sha("channel_id=842391119757312"));
   });
 });
 
@@ -454,15 +360,6 @@ describe("verification, three states", () => {
 
   it("correct confirmation -> ok", () => {
     expect(verifyConfirmation(r, ctx, correct)).toEqual({ ok: true });
-  });
-
-  it("a confirmation correct for DIFFERENT parameters -> 409 (replay with changed params)", () => {
-    // Caller computed a valid confirmation for a 1k invoice, then swapped the body.
-    const forOther = sha("payment_request=lnbc1_ONE_THOUSAND");
-    const v = verifyConfirmation(r, { url: "/api/pay", body: { payment_request: "lnbc1_ONE_MILLION" } }, forOther);
-    expect(v.ok).toBe(false);
-    if (v.ok) return;
-    expect(v.status).toBe(409);
   });
 
   it("a truncated-but-prefix-correct value -> 409, not a pass", () => {

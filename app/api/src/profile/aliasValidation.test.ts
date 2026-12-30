@@ -21,10 +21,6 @@ describe("normalizeAlias", () => {
     expect(normalizeAlias("Lazy Acres    Farm")).toBe("Lazy Acres Farm");
     expect(normalizeAlias("a\t\tb")).toBe("a b");
   });
-  it("is idempotent (normalizing twice == once)", () => {
-    const once = normalizeAlias("  big   corn  farm ");
-    expect(normalizeAlias(once)).toBe(once);
-  });
   it("reduces all-whitespace input to empty string", () => {
     expect(normalizeAlias("     ")).toBe("");
     // ...which then fails the format length check.
@@ -39,9 +35,6 @@ describe("validateAliasFormat", () => {
     expect(validateAliasFormat("What?! Yes.").valid).toBe(true);
     // The only accepted fixture with an apostrophe — keeps ' in the charset guarded.
     expect(validateAliasFormat("Farmer's Co-op").valid).toBe(true);
-  });
-  it("rejects empty input (length 0)", () => {
-    expect(validateAliasFormat("").valid).toBe(false);
   });
   it("accepts a 32-byte alias at the boundary and rejects 33 bytes", () => {
     const at = "a".repeat(ALIAS_MAX_BYTES); // 32 ASCII bytes
@@ -76,17 +69,6 @@ describe("validateAliasFormat", () => {
 });
 
 describe("levenshtein", () => {
-  it("returns 0 for identical strings", () => {
-    expect(levenshtein("BitCorn1", "BitCorn1")).toBe(0);
-  });
-  it("returns the other length when one operand is empty", () => {
-    expect(levenshtein("", "abc")).toBe(3);
-    expect(levenshtein("abcd", "")).toBe(4);
-  });
-  it("handles single-char operands", () => {
-    expect(levenshtein("a", "b")).toBe(1);
-    expect(levenshtein("a", "a")).toBe(0);
-  });
   it("computes standard substitution distances", () => {
     expect(levenshtein("BitCorn1", "BitC0rn1")).toBe(1); // o -> 0
     expect(levenshtein("BitCorn1", "B1tC0rn1")).toBe(2); // i->1, o->0

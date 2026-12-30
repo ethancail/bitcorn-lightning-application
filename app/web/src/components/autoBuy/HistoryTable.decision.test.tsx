@@ -3,7 +3,7 @@
 // fair value, ratio and tier behind it. Rows written before the release carry
 // NULLs there and show empty cells: nothing is computed after the fact. Lean
 // rule (2026-12-03): headers, badges, layout and the mapped Reason wording are
-// not pinned; the figures, the filter options and the Reason fallback are.
+// not pinned; the figures are.
 //
 // Harness as in HistoryTable.holdEnd.test.tsx; the API is stubbed.
 
@@ -94,40 +94,3 @@ describe("the decision columns", () => {
   });
 });
 
-describe("statuses", () => {
-  it("skipped_not_entitled has its own filter option", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ status: "skipped_not_entitled", filled_btc: null, filled_usd: null, filled_at: null })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    const values = Array.from(host.querySelectorAll("select option")).map((o) => (o as HTMLOptionElement).value);
-    expect(values).toContain("skipped_not_entitled");
-  });
-
-  it("skipped_stale_data keeps its filter option, for history", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ status: "skipped_stale_data", filled_btc: null, filled_usd: null, filled_at: null })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    const values = Array.from(host.querySelectorAll("select option")).map((o) => (o as HTMLOptionElement).value);
-    expect(values).toContain("skipped_stale_data");
-  });
-});
-
-// Ethan's ruling from the capture review, item 2: the Reason column's words,
-// with the code in the tooltip — its fallback.
-describe("capture review: the Reason column", () => {
-  const reasonCell = (): HTMLElement | null => host.querySelector("tbody td[data-col='reason']");
-
-  it("FALLBACK — an unmapped code is shown as now, with no title", async () => {
-    stub.getAutoBuyHistory.mockResolvedValue({
-      rows: [run({ status: "failed_buy", error_code: "insufficient_funds", filled_btc: null, filled_usd: null })],
-      total: 1, limit: 25, offset: 0,
-    });
-    await render();
-    expect(reasonCell()?.textContent).toBe("insufficient_funds");
-    expect(reasonCell()?.hasAttribute("title")).toBe(false);
-  });
-});

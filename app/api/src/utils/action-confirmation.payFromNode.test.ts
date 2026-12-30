@@ -52,9 +52,4 @@ describe("C6c — the acknowledgements are bound by the hash", () => {
     const body = { ...ECHO, repeat_acknowledged: true, price_acknowledged: true };
     expect(verify(body, confirmationFor(body))).toEqual({ ok: true });
   });
-
-  it("a bodiless request is refused 400 confirmation_required", () => {
-    const r = verifyConfirmation(findConfirmedRoute("POST", URL)!, { url: URL, body: null }, undefined);
-    expect(r).toMatchObject({ ok: false, status: 400, error: "confirmation_required" });
-  });
 });

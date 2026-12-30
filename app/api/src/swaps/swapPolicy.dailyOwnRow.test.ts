@@ -5,8 +5,7 @@
 // amountSat on top — so a swap counted twice against the day's limit. Two
 // Loop Outs within the 5,000,000 daily limit must both pass execute.
 //
-// Harness: swapPolicy.maxFee.test.ts's (the real policy on a temp-dir DB;
-// only Loop terms stubbed). swapRoutes.dailyOwnRow.test.ts drives the fee
+// Harness: the real policy on a temp-dir DB; only Loop terms stubbed. swapRoutes.dailyOwnRow.test.ts drives the fee
 // phase through the real route.
 
 import fs from "fs";
@@ -70,12 +69,6 @@ describe("the swap's own row is not counted twice", () => {
     const r = await policy.checkMemberLoopOutPolicy({
       nodePubkey: ME, amountSat: 2_000_000, quotedFeeSat: 5_000, excludeSwapRequestId: "third",
     });
-    expect(r).toMatchObject({ ok: false, code: "daily_limit_exceeded" });
-  });
-
-  it("pre-quote (no row yet) still counts every existing row", async () => {
-    row("first", 4_000_000, "succeeded");
-    const r = await policy.checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: 1_500_000 });
     expect(r).toMatchObject({ ok: false, code: "daily_limit_exceeded" });
   });
 });

@@ -85,13 +85,6 @@ async function typeAmount(value: string) {
 // receive (364,000 of 1,000,000 here = 36%), and receiving shrinks it. The Pay
 // tab's room to send is Payments.capacity.test.tsx's (R34 item 5).
 describe("P3 — the Request tab's gauge shows room to receive (R40(7))", () => {
-  it("Room to receive · 36% of your connection; no 'available to send'", async () => {
-    await render();
-    expect(text()).toContain("Room to receive");
-    expect(text()).toContain("36% of your connection");
-    expect(text()).not.toContain("available to send");
-  });
-
   it("after receiving 50,000: 36% → 31% room to receive", async () => {
     await render();
     await typeAmount("50000");

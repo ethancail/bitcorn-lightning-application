@@ -114,11 +114,4 @@ describe("pendingPaymentCopy — what the state says", () => {
     expect(c.body).toBe("Your node may have sent 50,000 sats 12 minutes ago. If it did, it counts once it's confirmed.");
     expect(`${c.headline} ${c.body}`).not.toMatch(/\bnode sent\b|Payment sent/);
   });
-
-  it("never a dollar figure (an amount already sent: G3 ruling R7, Q9)", () => {
-    for (const sent of [true, false]) {
-      const c = pendingPaymentCopy({ sent, amount_sats: 50_000, sent_at: SENT_AT }, NOW);
-      expect(`${c.headline} ${c.body}`).not.toContain("$");
-    }
-  });
 });

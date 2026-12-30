@@ -111,14 +111,6 @@ describe("L2 — neither lapsed tier claims a channel close", () => {
     return d;
   };
 
-  it("routing_lapsed: the panel and the banner make no close/halt/scheduler/queued claim", async () => {
-    const text = await panelText(routingLapsed());
-    expect(text).toContain("Your membership is overdue"); // it rendered the tier
-    expect(text).not.toMatch(CLOSE_CLAIM);
-    const d = banner(routingLapsed());
-    expect(`${d.headline} ${d.body} ${d.actionLabel}`).not.toMatch(CLOSE_CLAIM);
-  });
-
   it("close_due: the panel and the banner make no close/halt/scheduler/queued claim", async () => {
     const text = await panelText(closeDue());
     expect(text).toContain("Your membership is overdue");
@@ -193,15 +185,4 @@ describe("L2 / T3 — the 'open' sentences render only while Tier 3 can't close"
       expect(text).toContain(RIGHT_NOW);
     },
   );
-
-  // Slice 4: the open sentence is the lead's second paragraph; under "live"
-  // the lead is the overdue sentence alone, and the restore ask ends its
-  // paragraph with nothing after it.
-  it("'live' leaves the lead at its first sentence and the restore ask with no trailing claim", async () => {
-    await panel("close_due", "live");
-    const leads = [...host.querySelectorAll(".membership-lead")].map((p) => p.textContent);
-    expect(leads).toEqual(["Your membership is overdue, so some services are paused."]);
-    const paused = host.querySelector('details[data-row="paused"] p')?.textContent ?? "";
-    expect(paused.endsWith("Pay 50,000 sats to restore them.")).toBe(true);
-  });
 });

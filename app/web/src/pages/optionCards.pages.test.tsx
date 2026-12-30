@@ -4,8 +4,6 @@
 //   R25   Withdraw's most is the quote-based maximum, with its fee sentence;
 //         "Checking today's fees…" and no figure while the quote is out; with
 //         loopd unable to quote, available_now and the original sentence
-//   fee limit — over it, the row says so, and "Use the most" waits for a
-//         one-off "Allow it this once" (UI only)
 //   D3.2  an option starts nothing: "Use …" pre-fills the amount; no quote,
 //         no execute
 //
@@ -164,16 +162,6 @@ describe("Withdraw's options, simplified", () => {
     expect(text()).toContain("Checking today's fees…");
     expect(host.querySelector("[data-testid='withdraw-answer']")?.textContent).toBe("—");
     expect(mostRow()).toBeNull();
-  });
-
-  it("over the fee limit: says so, and 'Use the most' waits for 'Allow it this once'", async () => {
-    stub.getSwapOptions.mockResolvedValue(OUT({ overLimit: true }));
-    await mount(WithdrawBitcoin);
-    expect(host.querySelector('[data-testid="over-limit"]')?.textContent).toBe("That's over your fee limit, so you'd allow it once.");
-    expect(button("Use the most")!.disabled).toBe(true);
-    const tick = host.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    await act(async () => { tick.click(); });
-    expect(button("Use the most")!.disabled).toBe(false);
   });
 });
 

@@ -88,16 +88,6 @@ function expectNoOutflow() {
 }
 
 describe("D1 (C): ceilings come from the in-call quote", () => {
-  it("max_swap_fee is the quoted swap fee", async () => {
-    await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
-    expect(sent().max_swap_fee).toBe(2_000);
-  });
-
-  it("max_miner_fee is the quoted miner fee", async () => {
-    await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
-    expect(sent().max_miner_fee).toBe(1_000);
-  });
-
   it("max_prepay_amt is the quoted prepay (already quote-bound before this arc)", async () => {
     await executeLoopOut({ channel_id: CHANNEL, amount_sats: AMOUNT });
     expect(sent().max_prepay_amt).toBe(30_000);

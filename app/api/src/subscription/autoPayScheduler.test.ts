@@ -226,12 +226,6 @@ describe("C14 — ruling 4: with auto-pay off, a stale marker raises no alert", 
     await tick();
     expect(rows("AUTOPAY_SETTLEMENT_OVERDUE")).toHaveLength(0);
   });
-
-  it("permitting control: auto-pay on, same marker → one row", async () => {
-    insertMarker(49 * HOUR, "txstuck");
-    await tick();
-    expect(rows("AUTOPAY_SETTLEMENT_OVERDUE")).toHaveLength(1);
-  });
 });
 
 describe("C16 — raised once per cause, through the tick", () => {

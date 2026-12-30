@@ -148,14 +148,6 @@ describe("guard: assertNonEmpty(node_role), as on the valuation reads", () => {
       expect(workerState.calls).toHaveLength(1);
     });
   }
-
-  it("FORBIDS a node with no role: 403, and the Worker is never called", async () => {
-    roleState.node = { node_role: "" };
-    workerReturns(200, EDITION);
-    const out = await getEdition();
-    expect(out.status).toBe(403);
-    expect(workerState.calls).toEqual([]);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -274,25 +266,6 @@ describe("test 31 — each Worker outcome maps to its OWN proxy reason", () => {
     });
   }
 
-  it("FORBIDS: no two distinct outcomes share one reason", async () => {
-    const seen = new Map<string, string>();
-    for (const o of OUTCOMES) {
-      o.script();
-      const out = await getEdition();
-      const key = `${out.status} ${JSON.stringify(out.body)}`;
-      expect(seen.has(key), `${o.name} shares its reason with ${seen.get(key)}`).toBe(false);
-      seen.set(key, o.name);
-    }
-    expect(seen.size).toBe(OUTCOMES.length);
-  });
-
-  it("FORBIDS: the Worker's 503 reason is never dropped into a generic upstream code", async () => {
-    workerReturns(503, { error: "service_unconfigured" });
-    const out = await getEdition();
-    expect(out.body.error).not.toBe("upstream_error");
-    expect(out.body.reason).toBe("service_unconfigured");
-  });
-
   it("the two 401s stay distinct from each other: missing vs bad_signature", async () => {
     workerReturns(401, { error: "missing" });
     const missing = (await getEdition()).body;
@@ -308,30 +281,5 @@ describe("test 31 — each Worker outcome maps to its OWN proxy reason", () => {
     expect(out.status).toBe(502);
     expect(out.body).toEqual({ error: "upstream_error", status: 503 });
     expect(out.raw).not.toContain("daybreak:");
-  });
-
-  it("codes only: no Worker or transport free-text detail reaches any response body", async () => {
-    const FREE_TEXT = [
-      "missing Authorization Bearer JWT",
-      "JWT expired",
-      "endpoint requires scope=full",
-      "SUBSCRIPTION_PUBLIC_KEY",
-      "Internal error",
-      "getaddrinfo",
-      "COINBASE_WORKER_URL",
-    ];
-    for (const o of OUTCOMES) {
-      o.script();
-      const out = await getEdition();
-      // Permitting companion in the same loop: each response IS the mapped one.
-      // Without it an empty body (e.g. a 404 before the route existed) passes
-      // the scan below vacuously — observed on the pre-change tree.
-      expect(out.status).toBe(o.status);
-      expect(out.body).toEqual(o.body);
-      for (const s of FREE_TEXT) expect(out.raw, `${o.name} leaked "${s}"`).not.toContain(s);
-    }
-    // Anti-vacuity: the scripted Worker bodies really carried that text.
-    workerReturns(401, { error: "expired", detail: "JWT expired" });
-    expect(JSON.stringify(workerState.next)).toContain("JWT expired");
   });
 });

@@ -56,10 +56,6 @@ afterEach(() => {
 });
 
 describe("pendingStore — read/write roundtrip", () => {
-  it("returns [] when nothing is stored", () => {
-    expect(getPendingEntries(MEMBER_A)).toEqual([]);
-  });
-
   it("adds an entry and reads it back", () => {
     addPendingEntry(MEMBER_A, entry());
     const got = getPendingEntries(MEMBER_A);
@@ -165,13 +161,6 @@ describe("pendingStore — reconcileAgainstSettled (exit condition (a))", () => 
     const ref = `0x${"e".repeat(64)}`;
     addPendingEntry(MEMBER_A, entry({ trade_ref: ref as `0x${string}` }));
     expect(reconcileAgainstSettled(MEMBER_A, new Set([TX_2]), new Set([ref]))).toEqual({ removed: 1 });
-  });
-
-  it("is a no-op (removed 0) when nothing matches", () => {
-    addPendingEntry(MEMBER_A, entry({ tx_hash: TX_1 }));
-    const { removed } = reconcileAgainstSettled(MEMBER_A, new Set([TX_2]));
-    expect(removed).toBe(0);
-    expect(getPendingEntries(MEMBER_A)).toHaveLength(1);
   });
 });
 

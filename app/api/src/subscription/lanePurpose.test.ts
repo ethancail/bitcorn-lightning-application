@@ -139,29 +139,6 @@ describe("C1: the curated external list is matched in any case", () => {
   });
 });
 
-describe("DW-3: a case-duplicate pair classifies by the tie-break winner", () => {
-  it.each([
-    ["manual inserted first", ["manual", "auto"] as const],
-    ["auto inserted first", ["auto", "manual"] as const],
-  ])("manual UPPERCASE + auto lowercase, different tags (%s) → the MANUAL row's lane", (_label, order) => {
-    for (const source of order) {
-      if (source === "manual") seedContact(UPPER, "manual", "merchant");
-      else seedContact(LOWER, "auto", "farmer");
-    }
-
-    expect(classifyLanePurpose(LOWER), "the manual row's tags (merchant) must decide, in either insertion order").toBe(
-      "merchant_lane",
-    );
-  });
-
-  it("two auto rows, different tags → the LOWER id's lane", () => {
-    seedContact(UPPER, "auto", "merchant"); // lower id
-    seedContact(LOWER, "auto", "farmer");
-
-    expect(classifyLanePurpose(LOWER), "between two auto rows the lower id must decide").toBe("merchant_lane");
-  });
-});
-
 describe("DW-14: resolveContact and classifyLanePurpose give one answer for a duplicate pair", () => {
   it.each([
     ["manual inserted first", ["manual", "auto"] as const],

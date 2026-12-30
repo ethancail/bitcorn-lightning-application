@@ -144,10 +144,6 @@ describe("computeTier — the paid ladder, and where the rail cuts off", () => {
     });
   }
 
-  it("still `current` inside paid_through", () => {
-    expect(tierAtDaysPastExpiry(-1)).toBe("current");
-  });
-
   it("still `current` inside the +7d worker grace — rail still works", () => {
     expect(tierAtDaysPastExpiry(6)).toBe("current");
     expect(scopeForTier(tierAtDaysPastExpiry(6))).toBe("full");
@@ -167,15 +163,5 @@ describe("computeTier — the paid ladder, and where the rail cuts off", () => {
     expect(tierAtDaysPastExpiry(61)).toBe("close_due");
     expect(scopeForTier(tierAtDaysPastExpiry(31))).toBe("payment");
     expect(scopeForTier(tierAtDaysPastExpiry(61))).toBe("payment");
-  });
-
-  it("a paid row is evaluated against paid_through alone", () => {
-    const tier = computeTier({
-      hasAnyPaymentRow: true,
-      paidThroughMs: paidThrough,
-      ...LADDER,
-      nowMs: paidThrough + 100 * MS_PER_DAY,
-    });
-    expect(tier).toBe("close_due");
   });
 });

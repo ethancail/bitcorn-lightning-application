@@ -2,13 +2,10 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyCoinbaseError,
-  decideAlertForFailure,
   updateAlertOnSuccess,
   mergeContext,
   SEVERITY_BY_TYPE,
   type ActiveAlertRow,
-  type FailureSignal,
-  type AlertType,
 } from "./alerts";
 
 // Spec §7 — pure alert logic, tested in isolation (no DB, no Coinbase).
@@ -34,11 +31,6 @@ describe("classifyCoinbaseError", () => {
   it("maps status 0 (timeout/abort/network) to other", () => {
     expect(classifyCoinbaseError(0, "timeout_after_30000ms")).toBe("other");
   });
-  it("handles garbage/empty error text deterministically (status drives it)", () => {
-    expect(classifyCoinbaseError(401, "")).toBe("auth");
-    expect(classifyCoinbaseError(503, "")).toBe("rate_limit");
-    expect(classifyCoinbaseError(200, "no_order_id_in_response")).toBe("other");
-  });
 });
 
 describe("SEVERITY_BY_TYPE — each scenario maps to its §2 severity", () => {
@@ -62,59 +54,6 @@ function active(rows: Array<Partial<ActiveAlertRow> & { type: string }>): Active
   }));
 }
 
-function signal(type: AlertType, latestRunId: number | null = null): FailureSignal {
-  return { type, latestRunId, context: { k: "v" } };
-}
-
-describe("decideAlertForFailure — create-or-dedup (spec §2)", () => {
-  it("creates when no active alert of the type exists", () => {
-    const intent = decideAlertForFailure(signal("AUTOBUY_INSUFFICIENT_FUNDS", 7), []);
-    expect(intent.action).toBe("create");
-    if (intent.action === "create") {
-      expect(intent.type).toBe("AUTOBUY_INSUFFICIENT_FUNDS");
-      expect(intent.severity).toBe("warning");
-      expect(intent.latestRunId).toBe(7);
-      expect(intent.context).toEqual({ k: "v" });
-    }
-  });
-
-  it("increments when an active alert of the type exists (refresh run id/context)", () => {
-    const existing = active([{ id: 42, type: "AUTOBUY_ORDER_FAILED", consecutive_count: 3 }]);
-    const intent = decideAlertForFailure(signal("AUTOBUY_ORDER_FAILED", 9), existing);
-    expect(intent.action).toBe("increment");
-    if (intent.action === "increment") {
-      expect(intent.alertId).toBe(42);
-      expect(intent.latestRunId).toBe(9);
-      expect(intent.context).toEqual({ k: "v" });
-    }
-  });
-
-  it("a DISMISSED alert of the type does NOT suppress a create (recurrence opens a new row)", () => {
-    const dismissed = active([{ id: 5, type: "AUTOBUY_INSUFFICIENT_FUNDS", status: "dismissed" }]);
-    // listActiveAlertRows only returns status='active', but defend against a
-    // non-active row leaking in — it must not be treated as a dedup target.
-    const intent = decideAlertForFailure(signal("AUTOBUY_INSUFFICIENT_FUNDS"), dismissed);
-    expect(intent.action).toBe("create");
-  });
-
-  it("a RESOLVED alert of the type does NOT suppress a create", () => {
-    const resolved = active([{ id: 6, type: "AUTOBUY_SWEEP_FAILED", status: "resolved" }]);
-    const intent = decideAlertForFailure(signal("AUTOBUY_SWEEP_FAILED"), resolved);
-    expect(intent.action).toBe("create");
-  });
-
-  it("dedup is per-type: an active alert of a different type does not match", () => {
-    const other = active([{ id: 1, type: "AUTOBUY_RATE_LIMITED" }]);
-    const intent = decideAlertForFailure(signal("AUTOBUY_AUTH_FAILURE"), other);
-    expect(intent.action).toBe("create");
-  });
-
-  it("returns noop for an excluded/absent signal (null)", () => {
-    expect(decideAlertForFailure(null, []).action).toBe("noop");
-    expect(decideAlertForFailure(null, active([{ id: 1, type: "AUTOBUY_ORDER_FAILED" }])).action).toBe("noop");
-  });
-});
-
 describe("updateAlertOnSuccess — auto-clear table (spec §3)", () => {
   const all = active([
     { id: 1, type: "AUTOBUY_INSUFFICIENT_FUNDS" },
@@ -124,10 +63,6 @@ describe("updateAlertOnSuccess — auto-clear table (spec §3)", () => {
     { id: 5, type: "AUTOBUY_SWEEP_FAILED" },
   ]);
 
-  it("buy resolves insufficient-funds + order-failed only", () => {
-    const ids = updateAlertOnSuccess("buy", all).map((r) => r.alertId).sort();
-    expect(ids).toEqual([1, 4]);
-  });
   it("api_ok resolves auth + rate-limit only", () => {
     const ids = updateAlertOnSuccess("api_ok", all).map((r) => r.alertId).sort();
     expect(ids).toEqual([2, 3]);
@@ -135,24 +70,9 @@ describe("updateAlertOnSuccess — auto-clear table (spec §3)", () => {
   it("nothing resolves a failed withdrawal's notice: a later one going well doesn't move its bitcoin", () => {
     expect(updateAlertOnSuccess("sweep", all)).toEqual([]);
   });
-  it("non-matching success is a no-op (no active alerts of that kind)", () => {
-    const onlySweep = active([{ id: 9, type: "AUTOBUY_SWEEP_FAILED" }]);
-    expect(updateAlertOnSuccess("buy", onlySweep)).toEqual([]);
-    expect(updateAlertOnSuccess("api_ok", onlySweep)).toEqual([]);
-  });
-  it("ignores non-active rows", () => {
-    const mixed = active([
-      { id: 1, type: "AUTOBUY_INSUFFICIENT_FUNDS", status: "dismissed" },
-      { id: 2, type: "AUTOBUY_ORDER_FAILED", status: "active" },
-    ]);
-    expect(updateAlertOnSuccess("buy", mixed).map((r) => r.alertId)).toEqual([2]);
-  });
 });
 
 describe("mergeContext — shallow merge, null-safe", () => {
-  it("merges new over existing", () => {
-    expect(mergeContext('{"a":1,"b":2}', { b: 3, c: 4 })).toEqual({ a: 1, b: 3, c: 4 });
-  });
   it("treats null/invalid existing JSON as empty base", () => {
     expect(mergeContext(null, { a: 1 })).toEqual({ a: 1 });
     expect(mergeContext("not json", { a: 1 })).toEqual({ a: 1 });

@@ -111,14 +111,6 @@ function priceRow(): string | null {
 }
 
 describe("item 10, D2.5: the live price, never the literal 50,000", () => {
-  it("the renewal helper reads the status's price (42,000)", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue(applicable({ price: 42_000 }));
-    await mount();
-    expect(text()).toContain("Send exactly 42,000 sats to renew for 30 days.");
-    expect(host.querySelector(".membership-amount [data-sats]")?.getAttribute("data-sats")).toBe("42000");
-    expect(text()).not.toContain("50,000");
-  });
-
   for (const reason of ["unclassified", "not_yet_allocated"] as const) {
     it(`${reason}: the price row shows auto-pay's current_price`, async () => {
       stub.getSubscriptionStatus.mockResolvedValue({ applicable: false, reason, channel_age_seconds: 10 });

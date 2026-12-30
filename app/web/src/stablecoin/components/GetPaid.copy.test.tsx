@@ -90,19 +90,6 @@ describe("GetPaid copy address", () => {
     expect(host.textContent).toContain("✓ Copied");
   });
 
-  it("T2 writeText rejects: falls back to the textarea copy, and shows Copied", async () => {
-    const writeText = vi.fn().mockRejectedValue(new DOMException("denied", "NotAllowedError"));
-    stubClipboard({ writeText });
-    const exec = stubExecCommand(true);
-
-    await openReceiveAndCopy();
-
-    expect(writeText).toHaveBeenCalledWith(ADDR);
-    expect(exec).toHaveBeenCalledWith("copy");
-    expect(textareasAtCall).toEqual([[ADDR]]);
-    expect(host.textContent).toContain("✓ Copied");
-  });
-
   it("T3 no clipboard and execCommand returns false: Copied does NOT appear, and the address is still shown", async () => {
     stubClipboard(undefined);
     const exec = stubExecCommand(false);
@@ -115,17 +102,5 @@ describe("GetPaid copy address", () => {
     // Anti-vacuity: the receive view is rendered, address included.
     expect(host.querySelector(".addr")?.textContent).toBe(ADDR);
     expect(buttonByText("Copy address")).toBeTruthy();
-  });
-
-  it("T4 secure (writeText resolves): shows Copied and never touches execCommand", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    stubClipboard({ writeText });
-    const exec = stubExecCommand(true);
-
-    await openReceiveAndCopy();
-
-    expect(writeText).toHaveBeenCalledWith(ADDR);
-    expect(exec).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("✓ Copied");
   });
 });

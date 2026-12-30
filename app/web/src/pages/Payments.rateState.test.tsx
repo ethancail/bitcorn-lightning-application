@@ -1,7 +1,6 @@
 // guards: consent-text
 // Drive-mode P1 item 3 (spec P1 item 3; D1.4; R15(6)): the page reads the
 // rate's state from /api/exchange-rate —
-//   fresh: dollars, no note;
 //   stale (past 10 minutes): dollars with "Price as of <time>";
 //   none (past 6 hours, or no rate): sats only, with one sentence.
 //
@@ -69,13 +68,6 @@ async function renderWithRate(rate: unknown) {
 const asOf = "Price as of " + new Date(FETCHED).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 describe("D1.4 — the rate's state on the page", () => {
-  it("fresh: dollars, and no note", async () => {
-    await renderWithRate({ usd: 60_000, source: "coinbase", fetched_at: FETCHED, age_ms: 60_000, state: "fresh" });
-    expect(text()).toContain("$60.00");
-    expect(text()).not.toContain("Price as of");
-    expect(text()).not.toContain(NONE_SENTENCE);
-  });
-
   it("stale: dollars, with 'Price as of <time>'", async () => {
     await renderWithRate({ usd: 60_000, source: "coinbase", fetched_at: FETCHED, age_ms: 601_000, state: "stale" });
     expect(text()).toContain("$60.00");

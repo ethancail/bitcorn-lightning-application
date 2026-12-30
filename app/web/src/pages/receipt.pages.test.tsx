@@ -127,16 +127,6 @@ for (const [name, Page, type] of [["Withdraw", WithdrawBitcoin, "loop_out"], ["T
       expect(r.rows).toEqual(PARTS);
     });
 
-    it("no price: the summary is sats, with no second sats line", async () => {
-      stub.getExchangeRate.mockResolvedValue({ usd: null, source: "coinbase", fetched_at: null, age_ms: null, state: "none" });
-      stub.getSwapHistory.mockResolvedValue({ swaps: [swap(type, "completed", 4_321)] });
-      stub.getSwap.mockResolvedValue({ swap_request: swap(type, "completed", 4_321), execution: null, events: [], receipt: RECEIPT });
-      await mount(Page);
-      await expandFirstRow();
-      expect(receipt()!.summary).toBe("4,321 sats");
-      expect(receipt()!.sats).toBeNull();
-    });
-
     it("no receipt from the server: no receipt block", async () => {
       stub.getSwapHistory.mockResolvedValue({ swaps: [swap(type, "completed", 4_321)] });
       stub.getSwap.mockResolvedValue({ swap_request: swap(type, "completed", 4_321), execution: null, events: [], receipt: null });

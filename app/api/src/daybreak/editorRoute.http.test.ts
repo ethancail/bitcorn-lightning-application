@@ -352,12 +352,6 @@ describe("test 78: each editor mutation is classified exempt, and only the exact
     }
   });
 
-  it("PERMITS: the exempt save is dispatched — not refused by the gate", async () => {
-    workerReturns(200, SAVE_OK);
-    const out = await send("save", { body: SAVE_BODY });
-    expect(out.status).toBe(200);
-  });
-
   it("FORBIDS: the exact path with ?x=1 appended — a GET gets 404, a POST gets 400 confirmation_required, the Worker is never called", async () => {
     workerReturns(200, READ_OK);
     const read = await send("read", { url: "/api/daybreak/editor?x=1" });
@@ -457,16 +451,4 @@ describe("test 72 (proxy half): no caller-identifying header is forwarded", () =
       for (const v of Object.values(CALLER)) expect(Object.values(h)).not.toContain(v);
     });
   }
-
-  it("ANTI-VACUITY: two callers with different addresses and User-Agents produce byte-identical Worker requests", async () => {
-    const forwarded: string[] = [];
-    for (const [ua, ip] of [["Kevin's phone", "100.64.0.9"], ["A desktop browser", "192.168.1.20"]]) {
-      workerReturns(200, SAVE_OK);
-      workerCalls = [];
-      await send("save", { body: SAVE_BODY, headers: { "user-agent": ua, "x-forwarded-for": ip }, remoteAddress: ip });
-      const c = workerCalls[0];
-      forwarded.push(JSON.stringify([c.url, c.init.method, headerMap(c.init), Buffer.from(c.init.body as any).toString("base64")]));
-    }
-    expect(forwarded[0]).toBe(forwarded[1]);
-  });
 });

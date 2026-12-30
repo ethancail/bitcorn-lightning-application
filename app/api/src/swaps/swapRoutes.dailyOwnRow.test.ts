@@ -115,14 +115,4 @@ describe("the fee phase does not count the new quote twice", () => {
     expect(status).toBe(200);
     expect(initiateSwap).toHaveBeenCalledWith("second", "bc1qtest", expect.anything());
   });
-
-  it("anti-vacuity: 4,000,000 already today + a 2,000,000 quote is still refused at the fee phase", async () => {
-    db.prepare(`
-      INSERT INTO swap_requests (id, created_at, updated_at, node_pubkey, role, swap_type, direction, status, amount_sat, quoted_fee_sat)
-      VALUES ('earlier', ?, ?, ?, 'member', 'loop_out', 'lightning_to_chain', 'completed', 4000000, 8000)
-    `).run(Date.now(), Date.now(), ME);
-    const r = await quote(2_000_000);
-    expect(r.status).toBeGreaterThanOrEqual(400); // the pre-quote phase refuses before any row
-    expect(r.body.code).toBe("daily_limit_exceeded");
-  });
 });

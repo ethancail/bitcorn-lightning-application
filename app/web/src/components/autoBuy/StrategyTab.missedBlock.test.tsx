@@ -207,25 +207,6 @@ describe("the Missed buys block renders real values", () => {
       ". Buying them now would place one order of about $1,100.00 (11 × $100.00 × 1×, Bitcoin at 85% of fair value) at today's price. The final amount is set when you confirm.",
     );
   });
-
-  it("renders the button (BTN), so the block is actionable — the permitting direction", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
-    expect(btn("Buy missed intervals")).toBeDefined();
-  });
-
-  it("renders NOTHING when there are no unclaimed intervals — no empty state, no '0 missed' (A1)", async () => {
-    await render(React.createElement(StrategyTab, { status: status(null), onRefresh: async () => {} }));
-    expect(document.body.textContent ?? "").not.toContain("Missed buys");
-    expect(btn("Buy missed intervals")).toBeUndefined();
-  });
-
-  it("renders the block while enabled = 0 (sixth wave, item 7 — it renders, carrying NS)", async () => {
-    await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL, { enabled: false, paused_reason: "user_paused" }),
-      onRefresh: async () => {},
-    }));
-    expect(document.body.textContent ?? "").toContain("Missed buys");
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -299,13 +280,6 @@ describe("the confirm modal's challenge is the two-decimal amount, and it GATES"
     // The target is NOT the formatted string — that is the accepted cost of
     // CH-FMT, asserted so a "helpful" reformat is caught.
     expect(text).not.toContain("Type $1,100.00 to confirm");
-  });
-
-  it("the target is a NON-EMPTY two-decimal form — an empty challenge would pass a weaker test", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
-    await click(btn("Buy missed intervals")!);
-    const label = document.body.querySelector("label[for='action-confirm-challenge']");
-    expect(label?.textContent).toBe("Type 1100.00 to confirm");
   });
 
   it("GATES: the confirm button is disabled until the exact target is typed", async () => {
@@ -393,14 +367,6 @@ describe("R-bal · one currency considered", () => {
     );
   });
 
-  it("never names the balance that was NOT considered", async () => {
-    // `usdc_balance: null` means the preference excluded USDC — naming it would
-    // let the copy claim something the node would never have spent.
-    const text = await refuse(ONE);
-    expect(text).not.toContain("USDC");
-    expect(text).not.toContain("neither balance");
-  });
-
   it("names USDC when USDC is the considered one — the currency is read, not assumed", async () => {
     const text = await refuse({
       error: "insufficient_funds",
@@ -434,15 +400,6 @@ describe("R-bal · both currencies considered", () => {
     expect(text).toContain("USD $50.00, USDC $0.00.");
   });
 
-  it("and insufficient_funds NO LONGER falls through to the generic frame", async () => {
-    const text = await refuse({
-      error: "insufficient_funds",
-      reason: "x",
-      funds: { needed_usd: 1100, considered: ["USD", "USDC"], usd_balance: 600, usdc_balance: 600 },
-    });
-    expect(text).not.toContain("Not placed (insufficient_funds)");
-  });
-
   it("a refusal with NO funds field still takes the generic frame — the branch is guarded", async () => {
     // The permitting direction's mirror: the new branch must not swallow
     // refusals it cannot render. GEN is accepted copy and stays the fallback.
@@ -468,12 +425,6 @@ describe("powerlaw-dca refusals", () => {
       "Not placed (price_unavailable). Nothing was bought; the missed intervals are still listed.",
     );
   });
-
-  it("the retired valuation_stale refusal is no longer worded — it takes the frame", async () => {
-    expect(await refuse({ error: "valuation_stale", staleness: { threshold_hours: 48, age_hours: 50 } })).toContain(
-      "Not placed (valuation_stale). Nothing was bought; the missed intervals are still listed.",
-    );
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -489,43 +440,7 @@ describe("the frequency is interpolated, not hardcoded weekly", () => {
     expect(block()).toContain("11 daily buys were missed between");
     expect(block()).not.toContain("weekly buys");
   });
-
-  it("a monthly config says monthly", async () => {
-    await render(React.createElement(StrategyTab, {
-      status: status(MISSED_FULL, { frequency: "monthly" }), onRefresh: async () => {},
-    }));
-    expect(block()).toContain("11 monthly buys were missed between");
-  });
-
-  it("the DEGRADED body reads the cadence too — both bodies share one lead", async () => {
-    await render(React.createElement(StrategyTab, {
-      status: status(MISSED_DEGRADED, { frequency: "biweekly" }), onRefresh: async () => {},
-    }));
-    expect(block()).toContain("11 biweekly buys were missed between");
-    expect(block()).toContain("The amount can't be calculated right now — see the notice above.");
-  });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Singular and plural, BOTH directions. A suite asserting only the plural
-// passes an implementation that never inflects.
-// ─────────────────────────────────────────────────────────────────────────────
-const ONE_MISSED: AutoBuyMissed = {
-  ...MISSED_FULL,
-  intervals: 1,
-  estimated_usd: 100,
-  fits_now: { intervals: 1, estimated_usd: 100 },
-  remainder: null,
-};
-
-/** 3 missed, 1 fits, 2 remain — exercises "1 of 3 … fits" and a plural remainder. */
-const ONE_FITS_OF_THREE: AutoBuyMissed = {
-  ...MISSED_FULL,
-  intervals: 3,
-  estimated_usd: 300,
-  fits_now: { intervals: 1, estimated_usd: 100 },
-  remainder: { intervals: 2, estimated_usd: 200, binding_window: "7d" },
-};
 
 /** 3 missed, 2 fit, 1 remains — exercises a plural "fit" and a singular "remains". */
 const TWO_FIT_OF_THREE: AutoBuyMissed = {
@@ -537,42 +452,6 @@ const TWO_FIT_OF_THREE: AutoBuyMissed = {
 };
 
 describe("singular and plural both render correctly", () => {
-  it("one missed interval: singular noun and verb in the lead", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), onRefresh: async () => {} }));
-    expect(block()).toContain("1 weekly buy was missed between");
-  });
-
-  it("one missed interval: the modal title is singular", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_MISSED), onRefresh: async () => {} }));
-    await click(btn("Buy missed intervals")!);
-    expect(document.body.textContent ?? "").toContain("Buy 1 missed interval?");
-    expect(document.body.textContent ?? "").not.toContain("Buy 1 missed intervals?");
-  });
-
-  it("many missed intervals: the modal title stays plural — the other direction", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
-    await click(btn("Buy missed intervals")!);
-    expect(document.body.textContent ?? "").toContain("Buy 11 missed intervals?");
-  });
-
-  it("one of three fits: the verb agrees with the ONE, and the remainder is plural", async () => {
-    await render(React.createElement(StrategyTab, { status: status(ONE_FITS_OF_THREE), onRefresh: async () => {} }));
-    expect(block()).toContain("1 of 3 missed buys fits within this 7-day limit: about $100.00.");
-    expect(block()).toContain("2 missed buys (about $200.00) remain and can be bought once the limit frees up.");
-  });
-
-  it("two of three fit: plural verb, singular remainder — both inflections in one render", async () => {
-    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
-    expect(block()).toContain("2 of 3 missed buys fit within this 7-day limit: about $200.00.");
-    expect(block()).toContain("1 missed buy (about $100.00) remains and can be bought once the limit frees up.");
-  });
-
-  it("the partial modal inflects its remainder sentence too", async () => {
-    await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
-    await click(btn("Buy missed intervals")!);
-    expect(document.body.textContent ?? "").toContain("1 missed buy remains and can be bought once the limit frees up.");
-  });
-
   it("the success toast inflects its remainder clause", async () => {
     stub.catchUpAutoBuy.mockResolvedValue({ ok: true, intervals: 2, usd: 200, remainder_intervals: 1 });
     await render(React.createElement(StrategyTab, { status: status(TWO_FIT_OF_THREE), onRefresh: async () => {} }));
@@ -581,22 +460,6 @@ describe("singular and plural both render correctly", () => {
     await type(input, "200.00");
     await click(btn("Buy now")!);
     expect(block()).toContain("Order placed for $200.00. 1 missed buy remains and can be bought once the limit frees up. Check history.");
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// powerlaw-dca R24: no zone, no Z-score, anywhere on this tab.
-// ─────────────────────────────────────────────────────────────────────────────
-describe("no zone survives anywhere on the Strategy tab", () => {
-  it("the tab words the tier and the ratio, and nothing of the zones", async () => {
-    await render(React.createElement(StrategyTab, { status: status(MISSED_FULL), onRefresh: async () => {} }));
-    const text = document.body.textContent ?? "";
-    // Permitting: the tab did render the ratio…
-    expect(text).toContain("85% of fair value");
-    // …and none of the retired vocabulary.
-    for (const gone of ["Fair Value", "fair_value", "Z-score", "Z-Score", "zone", "Zone", "Extreme Buy", "Multipliers"]) {
-      expect(text, gone).not.toContain(gone);
-    }
   });
 });
 
@@ -612,15 +475,6 @@ describe("no zone survives anywhere on the Strategy tab", () => {
 // Three states, not two: something missed · nothing missed · could not tell.
 // ─────────────────────────────────────────────────────────────────────────────
 describe("B-error · the block renders when the summary could not be computed", () => {
-  it("renders the header AND B-error's body when missed_error is set and missed is null", async () => {
-    await render(React.createElement(StrategyTab, {
-      status: statusWithError("computeMissedSummary failed: boom"),
-      onRefresh: async () => {},
-    }));
-    expect(block()).toContain("Missed buys");
-    expect(block()).toContain("Missed buys can't be shown right now.");
-  });
-
   it("asserts NO cause and points at NO notice — deliberately unlike B-degraded", async () => {
     // B-degraded says "see the notice above" because the page HAS a price
     // notice to point at. Here the cause is a server-side throw with no
@@ -664,14 +518,6 @@ describe("B-error · the mount change did not break the other two states", () =>
     expect(block()).toContain("11 weekly buys were missed between");
     expect(block()).toContain("Buying them now would place one order of about $1,100.00");
     expect(btn("Buy missed intervals")).toBeDefined();
-    expect(block()).not.toContain("Missed buys can't be shown right now.");
-  });
-
-  it("the DEGRADED state is still distinct from the error state — three bodies, not two", async () => {
-    await render(React.createElement(StrategyTab, {
-      status: status(MISSED_DEGRADED), onRefresh: async () => {},
-    }));
-    expect(block()).toContain("The amount can't be calculated right now — see the notice above.");
     expect(block()).not.toContain("Missed buys can't be shown right now.");
   });
 

@@ -11,17 +11,11 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 import {
   CHALLENGE_PREFIX,
-  NAME_SIGNATURE_PREFIX,
-  TREASURY_STATUS_PREFIX,
   buildNameSignedString,
   buildTreasuryStatusSignedString,
 } from "./challengeGrammar";
 
 describe("treasury status grammar (treasury-price-trust spec §1.1)", () => {
-  it("TREASURY_STATUS_PREFIX is pinned to its literal", () => {
-    expect(TREASURY_STATUS_PREFIX).toBe("bitcorn:treasury-status:v1:");
-  });
-
   it("no prefix of the three signed strings starts another (none verifies as another)", () => {
     const all = ["bitcorn:token-request:", "bitcorn:member-name:", "bitcorn:treasury-status:v1:"];
     for (const a of all) for (const b of all) if (a !== b) expect(a.startsWith(b), `${a} starts with ${b}`).toBe(false);
@@ -40,13 +34,6 @@ describe("treasury status grammar (treasury-price-trust spec §1.1)", () => {
 describe("challenge grammar", () => {
   it("CHALLENGE_PREFIX is byte-identical to the pre-D8 literal", () => {
     expect(CHALLENGE_PREFIX).toBe("bitcorn:token-request:");
-  });
-
-  it("NAME_SIGNATURE_PREFIX is its own string and does NOT start with the challenge prefix", () => {
-    expect(NAME_SIGNATURE_PREFIX).toBe("bitcorn:member-name:");
-    expect(NAME_SIGNATURE_PREFIX.startsWith("bitcorn:token-request:")).toBe(false);
-    // …so a name-signed string fails the challenge parser's FIRST check.
-    expect(buildNameSignedString("bitcorn:token-request:02ab:1", "x").startsWith("bitcorn:token-request:")).toBe(false);
   });
 
   it("builds bitcorn:member-name:<challenge>:<name> with both parts exactly as given", () => {

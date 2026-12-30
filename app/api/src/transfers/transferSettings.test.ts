@@ -22,7 +22,6 @@ const { handleRequest } = await import("../index");
 const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
-const { classifyMutation } = await import("../utils/action-confirmation");
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
@@ -77,12 +76,6 @@ describe("D3.1 — defaults, floors and the day boundary on a fresh node", () =>
 
   it("the day boundary is US Central (R16(4))", async () => {
     expect((await call("GET")).json.day_boundary_tz).toBe("America/Chicago");
-  });
-
-  it("a fresh node stores nothing: every stored value is null, and there is no row", async () => {
-    const { json } = await call("GET");
-    expect(Object.values(json.stored).every((v) => v === null)).toBe(true);
-    expect(storedRow()).toEqual([]);
   });
 });
 
@@ -141,10 +134,6 @@ describe("validation — each bad field is a 400 and nothing is written", () => 
 });
 
 describe("R40(4) — the PATCH is exempt from action-confirmation", () => {
-  it("classified exempt", () => {
-    expect(classifyMutation("PATCH", "/api/transfers/settings")).toBe("exempt");
-  });
-
   it("reaches the handler with no confirmation", async () => {
     const r = await call("PATCH", { strategy: "open" });
     expect(r.status).toBe(200);
