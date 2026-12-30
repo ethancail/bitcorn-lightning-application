@@ -49,6 +49,14 @@ export function freshnessStatus(
   return hasData ? "stale" : "unavailable";
 }
 
+/** The same age for a sentence: "9 hours", "1 minute", "4 days". */
+export function ageWords(sinceMs: number, nowMs: number): string {
+  const min = Math.max(1, Math.floor((nowMs - sinceMs) / 60_000));
+  const hours = Math.floor(min / 60);
+  const [n, unit] = min < 60 ? [min, "minute"] : hours < 48 ? [hours, "hour"] : [Math.floor(hours / 24), "day"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 /** "45s ago" / "3m ago" / "2h ago" / "4d ago" — for "last updated …" copy. */
 export function ageLabel(lastSuccessAt: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - lastSuccessAt) / 1000));

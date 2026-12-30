@@ -12,7 +12,7 @@
 // tier banner path is unchanged — a healthy member with no auto-pay signal
 // still sees nothing.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmtSats, type SubscriptionStatus } from "../api/client";
 import {
@@ -26,7 +26,8 @@ import {
 } from "./subscriptionBanner";
 import { useAutoPayConfig } from "./useAutoPayConfig";
 import PayFromNodeModal from "./PayFromNodeModal";
-import { payBlocked } from "./paymentTrust";
+import { cantRenewLine, payBlocked, trustStateOfStatus } from "./paymentTrust";
+import { usePolled } from "./home/usePolled";
 import { pendingPaymentCopy, pendingPaymentView } from "./pendingPayment";
 import { usePendingPayment } from "./usePendingPayment";
 import { Icon } from "./icons";
@@ -67,30 +68,24 @@ export default function MemberSubscriptionBanner({
 }) {
   const [payModalOpen, setPayModalOpen] = useState(false);
   const { cfg, reload } = useAutoPayConfig();
-  // P4: when the node's wallet already holds the price on-chain, the pay modal
-  // opens at its confirm step ("Pay from this node"), as the Membership panel's
-  // does; "Confirm send" stays the one confirmation. Read when the modal is
-  // about to be needed; a failed read keeps the chooser.
-  const [nodeHoldsPrice, setNodeHoldsPrice] = useState(false);
+  const why = useId();
 
   const tier = bannerFor(status, Date.now(), usdRate);
   const tierRenders = !tierElsewhere && tier.render && !!status && status.applicable === true;
-  const priceSats = status?.applicable === true ? status.price_sats : null;
-  useEffect(() => {
-    if (!tierRenders || priceSats == null) return;
-    let cancelled = false;
-    api
-      .getOnChainStatus()
-      .then((s) => {
-        if (!cancelled) setNodeHoldsPrice(s.confirmed_balance_sat >= priceSats);
-      })
-      .catch(() => {
-        if (!cancelled) setNodeHoldsPrice(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tierRenders, priceSats]);
+  const activeAlerts = cfg?.active_alerts ?? [];
+  // The node's wallet, for two things. P4: when it already holds the price
+  // on-chain, the pay modal opens at its confirm step ("Pay from this node"), as
+  // the Membership panel's does; "Confirm send" stays the one confirmation. And
+  // what auto-pay is short of goes by what the wallet holds now. Not read, or
+  // read too long ago: the chooser, and the alert's own figures.
+  const walletRead = usePolled(
+    () => api.getOnChainStatus(),
+    PENDING_POLL_MS,
+    tierRenders || activeAlerts.some((a) => a.type === "AUTOPAY_INSUFFICIENT_FUNDS"),
+  );
+  const wallet = walletRead.state === "ok" ? walletRead.data! : null;
+  const nodeHoldsPrice = wallet !== null && status?.applicable === true && wallet.confirmed_balance_sat >= status.price_sats;
+  const now = { wallet: wallet && { confirmed: wallet.confirmed_balance_sat, pending: wallet.pending_balance_sat }, usd: usdRate };
   // G3 finding 2 (ruled 2026-11-11): while payments are blocked, the tier
   // banner asks for no payment: its pay sentence is hidden and its button
   // disabled. The headline and the S-state alert banners stay.
@@ -113,7 +108,8 @@ export default function MemberSubscriptionBanner({
   const bannerAmounts = price ? [price.text, price.label] : [];
 
   const priceChange = priceChangeBannerFor(cfg);
-  const activeAlerts = cfg?.active_alerts ?? [];
+  const trust = blocked ? trustStateOfStatus(status) : null;
+  const whyNot = trust && cantRenewLine(trust, trust.state === "S4_price_above_cap" ? renewalAmount(trust.price_sats, usdRate).text : undefined);
 
   // Nothing to show — pixel-identical to a healthy member's dashboard.
   if (!tierRenders && !priceChange.render && activeAlerts.length === 0) return null;
@@ -143,16 +139,20 @@ export default function MemberSubscriptionBanner({
               View membership →
             </Link>
           </div>
-          <button
-            className="btn btn-primary member-sub-banner-action"
-            onClick={() => setPayModalOpen(true)}
-            disabled={blocked}
-          >
-            {/* One span for the whole label: .btn is inline-flex with a gap, so a
-                text node + amount span would be two flex items with a gap
-                between them (seen at the c2 re-shoot). */}
-            <span className="sub-amount">{tier.actionLabel}</span>
-          </button>
+          <div className="member-sub-banner-act">
+            <button
+              className="btn btn-primary member-sub-banner-action"
+              onClick={() => setPayModalOpen(true)}
+              disabled={blocked}
+              aria-describedby={whyNot ? why : undefined}
+            >
+              {/* One span for the whole label: .btn is inline-flex with a gap, so a
+                  text node + amount span would be two flex items with a gap
+                  between them (seen at the c2 re-shoot). */}
+              <span className="sub-amount">{tier.actionLabel}</span>
+            </button>
+            {whyNot && <p id={why}>{whyNot}</p>}
+          </div>
         </div>
       )}
 
@@ -189,13 +189,19 @@ export default function MemberSubscriptionBanner({
       {/* Active auto-pay alerts — warnings dismissible, SUCCEEDED a low-key notice (§5/§7B). */}
       {activeAlerts.map((a) => {
         const sev: BannerSeverity = a.severity === "warning" ? "amber" : "info";
-        const content = autoPayAlertContent(a.type, a.context, a.consecutive_count);
+        const content = autoPayAlertContent(a.type, a.context, a.consecutive_count, now);
         return (
           <div key={a.id} className={`alert ${ALERT_VARIANT_CLASS[sev]} member-sub-banner`}>
             <span className="alert-icon" aria-hidden><Icon name={SEVERITY_ICON[sev]} /></span>
             <div className="member-sub-banner-body">
               <div className="member-sub-banner-headline">{content.headline}</div>
               <div>{content.body}</div>
+              {content.details && (
+                <details className="member-sub-banner-more">
+                  <summary>Details</summary>
+                  <p>{content.details}</p>
+                </details>
+              )}
             </div>
             <button
               className="btn member-sub-banner-action"
