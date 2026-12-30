@@ -16,7 +16,7 @@ import { usePolled, type Polled } from "./usePolled";
 type Dollars = { wallet: WalletStatusResponse; balance: BalanceResponse | null };
 
 /** The linked wallet and what is in it, as the node has them. A wallet the node hasn't looked into yet (404) has no balance, not a zero. */
-export function useDollars(): Polled<Dollars> {
+function useDollars(): Polled<Dollars> {
   return usePolled(async () => {
     const wallet = await stablecoinApi.getWalletStatus();
     const balance = hasRegisteredWallet(wallet) ? await stablecoinApi.getBalance().catch(noneYet) : null;
@@ -29,7 +29,8 @@ const noneYet = (e: { status?: number }): null => {
   throw e;
 };
 
-export function YourDollars({ dollars, status }: { dollars: Polled<Dollars>; status: SubscriptionStatus | null }) {
+export function YourDollars({ status }: { status: SubscriptionStatus | null }) {
+  const dollars = useDollars();
   const title = "Your dollars";
   if (!dollars.data) return <Unread title={title} what="your wallet" state={dollars.state} />;
   const { wallet, balance } = dollars.data;
