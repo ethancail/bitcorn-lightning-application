@@ -251,7 +251,10 @@ function Topbar({
           <span className={state === "Synced" ? "dot good" : "dot"} aria-hidden />
           {/* CR-5: the dot's state in words, so colour never says it alone. */}
           <span className={`topbar-sync${state === "Synced" ? " is-synced" : ""}`}>{state}</span>
-          <span className="topbar-node-name">{displayName || node.alias || "—"}</span>
+          {/* A node without a name calls itself by the start of its ID: no name to show a member. */}
+          {(displayName || role === "TREASURY" || (node.alias && !node.pubkey?.startsWith(node.alias))) && (
+            <span className="topbar-node-name">{displayName || node.alias || "—"}</span>
+          )}
           {/* A member's node ID stands whole in Settings, under Public alias. */}
           {role === "TREASURY" && node.pubkey && (
             <span className="topbar-node-id">· {node.pubkey.slice(0, 10)}…{node.pubkey.slice(-4)}</span>
@@ -655,7 +658,7 @@ function MemberShell({ first }: { first: NodeInfo | null }) {
           autoBuyBadge={autoBuyBadge}
           subscriptionBadge={subscriptionBadge}
           dollarWallet={node?.dollar_wallet === true}
-          hasConnection={!(node?.membership_status === "no_treasury_channel" || (node?.membership_status === "unsynced" && !node.has_treasury_channel))}
+          hasConnection={!((node && !node.membership_status) || node?.membership_status === "no_treasury_channel" || (node?.membership_status === "unsynced" && !node.has_treasury_channel))}
         />
         <PageFrame>
           <Routes>
