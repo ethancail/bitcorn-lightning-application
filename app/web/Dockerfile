@@ -18,6 +18,8 @@ COPY tsconfig.json ./
 COPY vite.config.ts ./
 COPY src ./src
 COPY index.html ./index.html
+# The tab icon. Without it the server answers /favicon.ico with the page itself.
+COPY public ./public
 
 # Chain the built bundle signs member wallets onto (wagmi default chain +
 # Stablecoin page chainId). Vite bakes this in at build time. Default: Base
