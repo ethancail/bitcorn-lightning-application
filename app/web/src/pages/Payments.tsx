@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 import {
   api,
   type NetworkPayment,
@@ -6,6 +7,7 @@ import {
   type DecodedInvoice,
   type PaymentResult,
   type Contact,
+  type MemberStats,
   resolveContactName,
   fmtSats,
 } from "../api/client";
@@ -178,6 +180,22 @@ export default function Payments({ title }: { title: string }) {
 
 // ─── Request Payment Form ────────────────────────────────────────────────────
 
+/**
+ * Nobody can pay this node: only when it was read just now, and has no channel of any kind and none to
+ * BitCorn being opened. The stats answer 200 with no channel in them also while the node was never read,
+ * while its Lightning app is silent, and on BitCorn's own node. Anything not known is not "no".
+ */
+async function hasNoConnection(s: MemberStats): Promise<boolean> {
+  if (s.treasury_channel !== null || !s.hub_pubkey || s.node_role === "treasury") return false;
+  if (!s.lnd_live_read_ok || s.node_health?.read.staleness !== "fresh") return false;
+  try {
+    const [channels, pending] = await Promise.all([api.getChannels(), api.getPendingChannels()]);
+    return channels.length === 0 && !pending.some((p) => p.status === "opening");
+  } catch {
+    return false;
+  }
+}
+
 function RequestPaymentForm({
   rate,
   onCreated,
@@ -200,20 +218,29 @@ function RequestPaymentForm({
 
   // Read on mount and again on each reset, so a new request after a paid one
   // sees the room that payment used up.
+  const [noConnection, setNoConnection] = useState(false);
   const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
+        void hasNoConnection(s).then(setNoConnection);
         if (s.treasury_channel) {
           setRoomToReceive(s.treasury_channel.room_to_receive_sats);
           setChannelCapacity(s.treasury_channel.capacity_sats);
         }
       })
-      .catch(() => {});
+      .catch(() => setNoConnection(false));
   }, []);
 
   useEffect(() => {
     loadRoom();
   }, [loadRoom]);
+
+  // The button comes back by itself once there is a connection, or nobody knows any more.
+  useEffect(() => {
+    if (!noConnection) return;
+    const id = setInterval(loadRoom, 15_000);
+    return () => clearInterval(id);
+  }, [noConnection, loadRoom]);
 
   const sats = Number(amount) || 0;
   const box = useSatsBox(sats > 0);
@@ -418,10 +445,19 @@ function RequestPaymentForm({
         </div>
       ) : null}
 
+      {/* Ethan, 2026-12-30. */}
+      {noConnection && (
+        <p id="no-connection" style={{ marginBottom: 12, fontSize: "0.875rem" }}>
+          You can't get paid here yet. Your node has no connection to BitCorn. Set one up on{" "}
+          <Link to="/dashboard" className="support-link">My Dashboard</Link> first.
+        </p>
+      )}
+
       <button
         className="btn btn-primary"
         onClick={handleCreate}
-        disabled={sats <= 0 || creating || isOverHard}
+        disabled={sats <= 0 || creating || isOverHard || noConnection}
+        aria-describedby={noConnection ? "no-connection" : undefined}
       >
         {creating ? "Creating..." : "Create Payment Request"}
       </button>

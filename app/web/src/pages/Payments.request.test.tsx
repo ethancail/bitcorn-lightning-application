@@ -1,6 +1,7 @@
 // guards: money
 // catches: dollars typed into a box that counts sats becoming that many sats
-// ("$300" made a request for 300 sats, "300.50" one for 30,050).
+// ("$300" made a request for 300 sats, "300.50" one for 30,050); and a request made on a
+// node without a connection, which nobody can pay, or refused on one whose state isn't known.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,6 +16,8 @@ const stub = vi.hoisted(() => ({
   getContacts: vi.fn(),
   getExchangeRate: vi.fn(),
   getMemberStats: vi.fn(),
+  getChannels: vi.fn(),
+  getPendingChannels: vi.fn(),
   createNetworkInvoice: vi.fn(),
 }));
 vi.mock("../api/client", async (importOriginal) => {
@@ -86,4 +89,32 @@ it("what the dollars are in sats, and no figure where there is none to give", ()
   for (const [typed, price] of [["$300", null], ["$", 100_000], ["1.2.3", 100_000], ["0.00000300", 100_000]] as const) {
     expect(notSatsLine(typed, price)).not.toMatch(/about/);
   }
+});
+
+/** A node that was read a moment ago and has no channel at all. */
+const NONE = { hub_pubkey: HUB, node_role: "external", treasury_channel: null, lnd_live_read_ok: true, node_health: { read: { staleness: "fresh" } } };
+async function ask(stats: object, pending: object[] | null = []) {
+  stub.getMemberStats.mockResolvedValue({ ...NONE, ...stats });
+  stub.getChannels.mockResolvedValue([]);
+  if (pending) stub.getPendingChannels.mockResolvedValue(pending);
+  else stub.getPendingChannels.mockRejectedValue(new Error("503"));
+  await open();
+  await type("50000");
+  await create();
+  return asked();
+}
+
+it("no connection: no request is made", async () => {
+  expect(await ask({})).toEqual([]);
+});
+
+it.each<[string, object, (object[] | null)?]>([
+  ["never read", { node_health: null }],
+  ["read long ago", { node_health: { read: { staleness: "stale" } } }],
+  ["its Lightning app is silent", { lnd_live_read_ok: false }],
+  ["what is being opened can't be read", {}, null],
+  ["a connection is being opened", {}, [{ peer_pubkey: HUB, status: "opening" }]],
+  ["BitCorn's own node", { node_role: "treasury" }],
+])("not known to be without one (%s): the request is made as before", async (_, stats, pending) => {
+  expect(await ask(stats, pending)).toEqual([50_000]);
 });
