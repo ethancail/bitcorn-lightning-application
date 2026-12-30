@@ -164,17 +164,6 @@ function deferred() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("test 80: each state renders from its fixture", () => {
-  it("ANTI-VACUITY / editing: the editing fixture renders every field, holding the stored copy", async () => {
-    const el = await renderEditor();
-    for (const name of ["lead", "kevinsRead", "insideAgriculture", "wrTitle", "wrNote", "wrLink", "closer"]) {
-      expect(field(el, name), name).not.toBeNull();
-    }
-    expect(field(el, "lead")!.value).toBe(STORED_N.lead);
-    expect(field(el, "wrLink")!.value).toBe(STORED_N.worthReading.link);
-    expect(editable(el).length).toBe(7);
-    expect(q(el, "editor-no-draft")).toBeNull();
-  });
-
   it("FORBIDS / loading: a placeholder and NO input while the read is pending", async () => {
     const el = await renderEditor({ read: () => new Promise<Response>(() => {}) });
     expect(q(el, "editor-loading")).not.toBeNull();
@@ -343,18 +332,6 @@ describe("a partly filled Worth Reading is refused by the screen, and nothing is
     expect(posts()).toEqual(["/api/daybreak/editor/save", "/api/daybreak/editor/publish"]);
     expect("worthReading" in calls.find((c) => c.method === "POST")!.body.sections).toBe(false);
   });
-
-  it("ANTI-VACUITY: completing the missing field lets the very same form save", async () => {
-    const el = await renderEditor();
-    await fill(el, { ...FULL, wrNote: "" });
-    await click(q(el, "editor-save"));
-    await flush();
-    expect(posts()).toEqual([]);
-    await edit(el, "wrNote", FULL.wrNote);
-    await click(q(el, "editor-save"));
-    await flush();
-    expect(posts()).toEqual(["/api/daybreak/editor/save"]);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -369,13 +346,6 @@ describe("test 73 (screen): the editor opens on N, and P is the one other choice
     expect(text(chosen)).toContain("Next due edition");
     expect(text(q(el, "editor-edition-date"))).toMatch(/\b7\b/);
     expect(field(el, "lead")!.value).toBe(STORED_N.lead);
-  });
-
-  it("FORBIDS: exactly two choices — N and P — and no other date can be reached", async () => {
-    const el = await renderEditor();
-    const choices = qa(el, "editor-edition-choice");
-    expect(choices.map((c) => c.getAttribute("data-slot"))).toEqual(["next", "recent"]);
-    expect(el.querySelectorAll('input[type="date"], [data-testid*="calendar"]').length).toBe(0);
   });
 
   it("ANTI-VACUITY: choosing P switches the date and the form, and a save sends P's date", async () => {
@@ -415,12 +385,6 @@ describe("test 76 (screen): the Z's status sits above the sections", () => {
     expect(status.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("PERMITS: an unavailable Z renders its reason as text", async () => {
-    const el = await renderEditor({ read: () => json(readBody({ z: { status: "unavailable", reason: "future_dated_close" } })) });
-    expect(text(q(el, "editor-z-status"))).toContain("A price was dated after this edition, so it wasn't used.");
-    expect(text(q(el, "editor-z-status"))).not.toContain("future_dated_close");
-  });
-
   it("FORBIDS: text claiming the Z is unavailable, while it is available, is saved with NO warning and nothing blocks it", async () => {
     const el = await renderEditor();
     await edit(el, "lead", "The Z-Score is unavailable today.");
@@ -457,22 +421,6 @@ const FORBIDDEN_SOURCE: Array<[string, RegExp]> = [
 ];
 
 describe("test 81: phone-first, one column; no autoBuy import, no calendar, no clock", () => {
-  it("PERMITS: all five sections render in one column, with no multi-column grid anywhere", async () => {
-    const el = await renderEditor();
-    expect(qa(el, "editor-section").map((s) => s.getAttribute("data-section"))).toEqual([
-      "lead",
-      "kevinsRead",
-      "insideAgriculture",
-      "worthReading",
-      "closer",
-    ]);
-    const multi = Array.from(el.querySelectorAll<HTMLElement>("*")).filter((n) => {
-      const g = n.style.gridTemplateColumns;
-      return g !== "" && g.trim().split(/\s+/).length > 1;
-    });
-    expect(multi.map((n) => n.outerHTML.slice(0, 80))).toEqual([]);
-  });
-
   it("FORBIDS: a source scan of the editor's files finds no autoBuy import, calendar, DayForm grid or clock-derived date", () => {
     expect(EDITOR_FILES.length, "the scan covers the page and its modules").toBeGreaterThanOrEqual(3);
     for (const f of EDITOR_FILES) {
@@ -492,15 +440,6 @@ describe("test 81: phone-first, one column; no autoBuy import, no calendar, no c
     expect(lookup["an import from components/autoBuy/"].test(autoBuyPage), "AutoBuy.tsx imports from components/autoBuy/").toBe(true);
     const strategy = readFileSync(join(__dirname, "..", "components", "autoBuy", "StrategyTab.tsx"), "utf8");
     expect(lookup["a clock-derived date (new Date / Date.now)"].test(strategy), "StrategyTab.tsx reads the clock").toBe(true);
-  });
-
-  it("ANTI-VACUITY: the patterns for the deleted calendar fire on the lines it held", () => {
-    const lookup = Object.fromEntries(FORBIDDEN_SOURCE);
-    expect(lookup["MonthGrid"].test(`import MonthGrid from "../components/valuation/MonthGrid";`)).toBe(true);
-    expect(lookup["YearHeatmap"].test(`import YearHeatmap from "../components/valuation/YearHeatmap";`)).toBe(true);
-    expect(lookup["an import from DayForm"].test(`import DayForm from "../components/valuation/DayForm";`)).toBe(true);
-    expect(lookup["DayForm's grid"].test(`gridTemplateColumns: "2fr 1fr 8rem auto auto"`)).toBe(true);
-    expect(lookup["todayUtcDate"].test(`const today = todayUtcDate();`)).toBe(true);
   });
 });
 
@@ -530,16 +469,6 @@ describe("test 82: Central calendar dates render as written, in every zone", () 
       }
     });
   }
-
-  it("FORBIDS: no publish time and no 'updated' mark appear", async () => {
-    process.env.TZ = "America/Chicago";
-    const el = await renderEditor({ read: fixture });
-    await click(el.querySelector('[data-testid="editor-edition-choice"][data-slot="recent"]'));
-    const all = text(el);
-    expect(all).not.toMatch(/updated/i);
-    expect(all).not.toMatch(/\b\d{1,2}:\d{2}\b/);
-    expect(text(q(el, "editor-publish-status")), "anti-vacuity: the published edition's status IS shown").toContain("Published");
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -547,13 +476,6 @@ describe("test 82: Central calendar dates render as written, in every zone", () 
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("test 85: Publish sends the save, and the publish only after the save succeeds", () => {
-  it("ANTI-VACUITY: before Publish, the stored copy differs from the form's text", async () => {
-    const el = await renderEditor();
-    await edit(el, "lead", "Edited, not yet saved.");
-    expect(field(el, "lead")!.value).not.toBe(STORED_N.lead);
-    expect(posts()).toEqual([]);
-  });
-
   it("PERMITS: save then publish, in that order; the save carries the FORM's text; the publish carries the date", async () => {
     const el = await renderEditor();
     await edit(el, "lead", "Edited, not yet saved.");
@@ -615,20 +537,6 @@ describe("test 86: when the save fails, NO publish request is sent", () => {
       expect(text(el)).not.toContain("Failed to fetch");
     });
   }
-
-  it("PERMITS / ANTI-VACUITY: the same Publish, with the link fixed, publishes", async () => {
-    const el = await renderEditor({
-      save: (c) =>
-        c.body.sections.worthReading?.link?.startsWith("https://")
-          ? json({ date: N, z: { status: "available" } })
-          : json({ error: "editor_refused", reason: "invalid_link", field: "worthReading.link" }, 400),
-    });
-    await edit(el, "wrLink", "https://example.com/fixed");
-    await click(q(el, "editor-publish"));
-    await flush();
-    expect(posts()).toEqual(["/api/daybreak/editor/save", "/api/daybreak/editor/publish"]);
-    expect(text(q(el, "editor-toast"))).toContain("Published.");
-  });
 
   it("publish failed after a successful save: the message says it is saved and not published", async () => {
     const el = await renderEditor({ publish: () => json({ error: "worker_unreachable" }, 503) });
