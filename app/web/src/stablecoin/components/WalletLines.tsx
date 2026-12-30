@@ -1,7 +1,7 @@
 // WalletLines: the linked wallet on one line with Manage, and the fee and
 // contract details, both folded away under everything else.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import { shortAddress, withCapitals } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
@@ -27,6 +27,7 @@ export default function WalletLines({
   member = true,
   names = null,
   money = null,
+  useAnother = 0,
   onUnlinked,
   onChanged,
 }: {
@@ -42,6 +43,8 @@ export default function WalletLines({
   names?: Names | null;
   /** What is in it, in words, to say that it stays there. */
   money?: string | null;
+  /** Counts how often somewhere else on the page "Use a different wallet" was pressed: each opens it here. */
+  useAnother?: number;
   onUnlinked?: () => void;
   /** The linked wallet changed or was unlinked. */
   onChanged: () => void;
@@ -55,6 +58,14 @@ export default function WalletLines({
   const [unlinking, setUnlinking] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const line = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (useAnother === 0 || !line.current) return;
+    line.current.open = true;
+    setReplacing(true);
+    line.current.querySelector("summary")?.focus({ preventScroll: true });
+    line.current.scrollIntoView?.({ block: "center" });
+  }, [useAnother]);
 
   async function unlink() {
     setUnlinking(true);
@@ -96,7 +107,7 @@ export default function WalletLines({
 
   return (
     <div>
-      <details className="wline">
+      <details className="wline" ref={line}>
         <summary>
           <span className={connected ? "dot" : "dot off"} aria-hidden />
           <span className="grow">
