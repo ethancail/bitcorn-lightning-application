@@ -1,10 +1,10 @@
 // guards: money
 // code-audit-2 F02 regression pins: the member swap daily caps
 // (swapPolicy.ts, Loop Out "Daily withdrawal limit" and Loop In "Daily refill
-// cap") enforce when their env values are malformed, and an empty value does
-// not zero them. Before the fix both were Number(v ?? d): "abc" gave NaN, so
-// `total + amount > NaN` was false and the cap switched off; "" gave 0, so
-// every swap was refused. Both directions were red on that code.
+// cap") enforce when their env values are malformed. Before the fix both were
+// Number(v ?? d): "abc" gave NaN, so `total + amount > NaN` was false and the
+// cap switched off. Each ⚠ case was red on that code. (An empty value:
+// numberEnv.test.ts.)
 //
 // Harness: the real policy on a migrated temp-dir DB, as in
 // swapPolicy.dailyOwnRow.test.ts and topUpRule.test.ts; only Loop terms and
@@ -91,14 +91,6 @@ describe("Loop Out daily withdrawal cap (default 5,000,000)", () => {
     expect((r as { reason: string }).reason).toContain("5,000,000");
   });
 
-  it("⚠ empty: 3,000,000 today + 1,500,000 passes (the cap is the default, not 0)", async () => {
-    const { policy, swapRow } = await load({ MEMBER_MAX_DAILY_WITHDRAWAL_SAT: "" });
-    swapRow("loop_out", 1_500_000);
-    swapRow("loop_out", 1_500_000);
-    const r = await policy.checkMemberLoopOutPolicy({ nodePubkey: ME, amountSat: 1_500_000 });
-    expect(r).toEqual({ ok: true });
-  });
-
   it("a configured 4,500,000: 3,000,000 + 1,500,000 passes, + 1,600,000 is refused", async () => {
     const { policy, swapRow } = await load({ MEMBER_MAX_DAILY_WITHDRAWAL_SAT: "4500000" });
     swapRow("loop_out", 1_500_000);
@@ -117,13 +109,6 @@ describe("Loop In daily refill cap (default 5,000,000)", () => {
     const r = await policy.checkMemberLoopInPolicy({ nodePubkey: ME, amountSat: 1_000_000 });
     expect(r).toMatchObject({ ok: false, code: "daily_limit_exceeded" });
     expect((r as { reason: string }).reason).toContain("5,000,000");
-  });
-
-  it("⚠ empty: 3,000,000 today + 1,000,000 passes (the cap is the default, not 0)", async () => {
-    const { policy, swapRow } = await load({ MEMBER_MAX_DAILY_REFILL_SAT: "" });
-    swapRow("loop_in", 3_000_000);
-    const r = await policy.checkMemberLoopInPolicy({ nodePubkey: ME, amountSat: 1_000_000 });
-    expect(r).toEqual({ ok: true });
   });
 
   it("a configured 3,500,000: 2,500,000 + 1,000,000 passes, + 1,100,000 is refused", async () => {

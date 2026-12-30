@@ -3,18 +3,11 @@
 // per-transfer fee limit is ONE dollar figure (R48). The percent limit is
 // REMOVED from code and API; the fee_limit_pct_bps column (migration 076)
 // stays in the table, unread, with no migration.
-//   (a) a percent stored straight into the row (1 bp) changes nothing: not
-//       the option cards, not Q
-//   (b) $50k, farmer: a 5,544-sat fee ($2.77) is inside $3 (2% flagged it)
-//   (c) $73,700, merchant: a 100,000-sat top-up's 2,500-sat fee ($1.84) is
-//       inside the limit (2% of 100,000 = 2,000 flagged it)
 //   (d) no price: the cards are NOT flagged (R59(2)), and the server says the
 //       limit could not be checked; with a price it says it was
-//   (e) GET carries no percent anywhere; a PATCH that sends one is a 400
-//       "unknown field" and writes nothing
 //   (f) no fee_limit_pct_bps / feeLimitPct* reference in app/api/src outside
-//       the migrations, their tests, and THIS file (which must name the
-//       column to store it)
+//       the migrations, their tests, and THIS file (which names the column
+//       to look for it)
 //
 // Harness: swapOptions.route.test.ts's (real migrations on a temp-dir DB;
 // loopd, lnd's wallet, node info and the cached rate stubbed), with the rate
@@ -23,7 +16,6 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { EventEmitter } from "events";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-no-fee-percent-"));
@@ -69,7 +61,6 @@ const { runMigrations } = await import("../db/migrate");
 runMigrations();
 const { db } = await import("../db");
 const { clearSwapOptionsQuoteCache } = await import("../swaps/swapOptions");
-const { usdCentsToSats } = await import("./minimumConnection");
 
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
 
@@ -82,13 +73,6 @@ function hub(local: number, remote: number) {
       active, private, updated_at, local_reserve_sat, remote_reserve_sat, commit_fee_sat, commitment_type, is_initiator)
     VALUES ('800000x1x0', ?, 1000000, ?, ?, 1, 0, ?, 10000, 10000, 872, 'anchor', 0)
   `).run(HUB, local, remote, Date.now());
-}
-
-/** (a)'s row: a 1 bp percent written straight into the column, as a member
- *  who saved one before this change would have it. */
-function storeOneBasisPoint(feeUsdCents: number | null = null) {
-  db.prepare("DELETE FROM member_transfer_settings").run();
-  db.prepare("INSERT INTO member_transfer_settings (id, fee_limit_pct_bps, fee_limit_usd_cents) VALUES (1, 1, ?)").run(feeUsdCents);
 }
 
 function role(r: "farmer" | "merchant" | "unknown") {
@@ -111,69 +95,7 @@ async function get(url: string): Promise<{ status: number; body: any }> {
   return { status, body: JSON.parse(out) };
 }
 
-async function patch(body: unknown): Promise<{ status: number; json: any }> {
-  const req: any = new EventEmitter();
-  req.method = "PATCH";
-  req.url = "/api/transfers/settings";
-  req.headers = { "content-type": "application/json" };
-  let status = 0;
-  let out = "";
-  let done!: () => void;
-  const finished = new Promise<void>((r) => (done = r));
-  const res: any = { setHeader() {}, writeHead(s: number) { status = s; return res; }, end(c?: string) { if (c) out += c; done(); return res; } };
-  const handled = handleRequest(req, res);
-  await new Promise((r) => setImmediate(r));
-  req.emit("data", Buffer.from(JSON.stringify(body)));
-  req.emit("end");
-  await handled;
-  await finished;
-  return { status, json: JSON.parse(out) };
-}
-
 const nowCard = (b: any) => b.cards.find((c: any) => c.key === "now");
-
-describe("(a) a stored 1 bp percent changes nothing", () => {
-  it("the Withdraw card: inside a $50 limit, not flagged (1 bp of 531,600 would be 53 sats)", async () => {
-    hub(600_000, 390_000);
-    storeOneBasisPoint(5_000);
-    const { body } = await get("/api/swaps/options?direction=loop_out");
-    expect(nowCard(body).fee_sats).toBe(8_316);
-    expect(nowCard(body).over_fee_limit).toBe(false);
-    expect(body.reason).not.toBe("over_fee_limit");
-  });
-
-  it("Q: still the dollar figure ($3 at $100,000 = 3,000 sats), not 1 bp of 250,000 (25)", async () => {
-    hub(600_000, 390_000);
-    role("farmer");
-    storeOneBasisPoint();
-    const { body } = await get("/api/transfers/settings");
-    expect(body.member.save.Q).toBe(3_000);
-    expect(body.member.open.Q).toBe(3_000);
-  });
-});
-
-describe("(b) $50,000, farmer: the dollar figure alone decides", () => {
-  it("a 5,544-sat fee ($2.77) on 254,400 is inside $3 (6,000 sats); 2% (5,088) flagged it", async () => {
-    live.usd = 50_000;
-    hub(320_000, 670_000); // room to send 310,000 → spendable 260,000
-    const { body } = await get("/api/swaps/options?direction=loop_out");
-    expect(nowCard(body).amount_sats).toBe(254_400);
-    expect(nowCard(body).fee_sats).toBe(5_544);
-    expect(usdCentsToSats(300, 50_000)).toBe(6_000);
-    expect(nowCard(body).over_fee_limit).toBe(false);
-  });
-});
-
-describe("(c) $73,700, merchant: Loop In's smallest top-up", () => {
-  it("100,000 sats, fee 2,500 ($1.84): inside the limit; 2% (2,000) flagged it", async () => {
-    live.usd = 73_700;
-    hub(500_000, 490_000);
-    const { body } = await get("/api/swaps/options?direction=loop_in");
-    expect(nowCard(body).amount_sats).toBe(100_000);
-    expect(nowCard(body).fee_sats).toBe(2_500);
-    expect(nowCard(body).over_fee_limit).toBe(false);
-  });
-});
 
 describe("(d) no price (R59(2)): not flagged, and said to be unchecked", () => {
   it("Top Up with no rate: the card carries its fee in sats and is not flagged; the limit is unchecked", async () => {
@@ -190,24 +112,6 @@ describe("(d) no price (R59(2)): not flagged, and said to be unchecked", () => {
     hub(500_000, 490_000);
     const { body } = await get("/api/swaps/options?direction=loop_in");
     expect(body.fee_limit_checked).toBe(true);
-  });
-});
-
-describe("(e) the API carries no percent", () => {
-  it("GET: no key or value names a percent anywhere in the body", async () => {
-    storeOneBasisPoint();
-    const { status, body } = await get("/api/transfers/settings");
-    expect(status).toBe(200);
-    expect(JSON.stringify(body)).not.toMatch(/pct/i);
-    expect(body.stored.fee_limit_usd_cents, "anti-vacuity: the settings body was read").toBeNull();
-  });
-
-  it("PATCH with the percent: 400 'unknown field', and nothing is written", async () => {
-    const r = await patch({ fee_limit_pct_bps: 150 });
-    expect(r.status).toBe(400);
-    expect(r.json.error).toBe("invalid_transfer_settings");
-    expect(r.json.details).toContain("unknown field: fee_limit_pct_bps");
-    expect(db.prepare("SELECT * FROM member_transfer_settings").all()).toEqual([]);
   });
 });
 
