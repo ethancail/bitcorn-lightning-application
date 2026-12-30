@@ -224,7 +224,7 @@ function AutoPayHistoryRow({ alert }: { alert: AutoPayAlert }) {
         display: "flex",
         justifyContent: "space-between",
         gap: 8,
-        fontSize: "0.75rem",
+        fontSize: "0.875rem",
         fontFamily: "var(--mono)",
         color: "var(--text-3)",
       }}

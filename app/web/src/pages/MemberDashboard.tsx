@@ -37,6 +37,7 @@ import {
   recordSuccess,
   type FreshnessState,
 } from "../components/freshness";
+import { Icon } from "../components/icons";
 
 function statusBadge(s: string) {
   switch (s) {
@@ -318,7 +319,7 @@ export default function MemberDashboard() {
             or unknown — renders nothing. */}
         {stats?.node_update_notice ? (
           <div className="alert warning">
-            <span className="alert-icon" aria-hidden>⚠</span>
+            <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
             <div className="alert-body">
               <div className="alert-msg">{stats.node_update_notice}</div>
             </div>
@@ -341,7 +342,7 @@ export default function MemberDashboard() {
             words: no "operator", "treasury", "hub" or "channel". */}
         {stats?.app_update_notice ? (
           <div className="alert info">
-            <span className="alert-icon" aria-hidden>◉</span>
+            <span className="alert-icon" aria-hidden><Icon name="info" /></span>
             <div className="alert-body">
               <div className="alert-type">A newer BitCorn Lightning is available</div>
               <div className="alert-msg">{stats.app_update_notice}</div>
@@ -374,7 +375,7 @@ export default function MemberDashboard() {
           if (!prompt.render) return null;
           return (
             <div className="alert info">
-              <span className="alert-icon" aria-hidden>◉</span>
+              <span className="alert-icon" aria-hidden><Icon name="info" /></span>
               <div className="alert-body">
                 <div className="alert-type">{prompt.headline}</div>
                 <div className="alert-msg">{prompt.body}</div>
@@ -398,7 +399,7 @@ export default function MemberDashboard() {
         {/* drive-mode P2 item 8: state "none" is the no-price alert below the
             chart, not this line; "Price as of" (stale) stays here. */}
         {rateInfo?.state !== "none" && rateNote(rateInfo) && (
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
         )}
       </div>
 
@@ -488,7 +489,7 @@ export default function MemberDashboard() {
             Nothing in the app reconnects it; "Check again" re-reads (R27(12)). */}
         {hasChannel && ch!.is_active === false && (
           <div className="alert warning">
-            <span className="alert-icon" aria-hidden>⚠</span>
+            <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
             <div className="alert-body">
               <div className="alert-msg">
                 Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
@@ -508,7 +509,7 @@ export default function MemberDashboard() {
           if (!loopAlert) return null;
           return (
             <div className="alert warning">
-              <span className="alert-icon" aria-hidden>⚠</span>
+              <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
               <div className="alert-body">
                 <div className="alert-msg">{loopAlert.text}</div>
                 <button className="btn btn-outline alert-action" onClick={loadAdvisor}>
@@ -524,7 +525,7 @@ export default function MemberDashboard() {
             sentence: the Connect card renders none of its own. */}
         {(rateInfo === null || rateInfo?.state === "none") && (
           <div className="alert info">
-            <span className="alert-icon" aria-hidden>i</span>
+            <span className="alert-icon" aria-hidden><Icon name="info" /></span>
             <div className="alert-body">
               <div className="alert-msg">{RATE_NONE_SENTENCE}</div>
               <button className="btn btn-outline alert-action" onClick={loadRate}>
@@ -541,7 +542,7 @@ export default function MemberDashboard() {
         {statsUnavailable && (
           <div className="panel ops fade-in">
             <div className="panel-header">
-              <span className="panel-title"><span className="icon">◈</span>Your Channel</span>
+              <span className="panel-title">Your Channel</span>
             </div>
             <div className="panel-body">
               <ErrorState
@@ -573,7 +574,7 @@ export default function MemberDashboard() {
         {loading && (
           <div className="panel ops fade-in">
             <div className="panel-header">
-              <span className="panel-title"><span className="icon">◈</span>Your Earnings</span>
+              <span className="panel-title">Your Earnings</span>
             </div>
             <div className="panel-body stack">
               {[100, 80, 90].map((w, i) => (
@@ -633,7 +634,7 @@ export default function MemberDashboard() {
             <div className="panel ops fade-in">
               <div className="panel-header">
                 <span className="panel-title">
-                  <span className="icon">◈</span>{panelTitle}
+                  {panelTitle}
                 </span>
                 <span className={`badge ${ch!.is_active ? "badge-green" : "badge-muted"}`}>
                   {ch!.is_active ? "active" : "inactive"}
@@ -676,7 +677,7 @@ export default function MemberDashboard() {
                 {/* Role not set — prompt */}
                 {role === "unknown" && (
                   <div className="alert info">
-                    <span className="alert-icon">◈</span>
+                    <span className="alert-icon"><Icon name="info" /></span>
                     <div className="alert-body">
                       <div className="alert-msg">
                         Set your channel role to get tailored capacity recommendations.
@@ -784,7 +785,7 @@ export default function MemberDashboard() {
             (it used to be its own row) sits in this tile's header. ── */}
         <div className="panel fade-in">
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">₿</span>Your Node</span>
+            <span className="panel-title">Your Node</span>
             {loading ? (
               <div className="loading-shimmer" style={{ height: 18, width: 100 }} />
             ) : (
@@ -847,7 +848,7 @@ export default function MemberDashboard() {
           return (
             <div className={`panel fade-in${costsAlone ? " span-all" : ""}`}>
               <div className="panel-header">
-                <span className="panel-title"><span className="icon">≡</span>Costs, last 30 days</span>
+                <span className="panel-title">Costs, last 30 days</span>
               </div>
               <div className="panel-body stack">
                 <div className="kv-list">

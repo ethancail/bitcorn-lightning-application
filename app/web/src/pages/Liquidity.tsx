@@ -7,6 +7,7 @@ import ExternalUnclassifiedSection from "../components/liquidity/ExternalUnclass
 import { buildLiquidityPeers, computeKpis } from "../components/liquidity/transform";
 import type { LiquidityPeer } from "../components/liquidity/types";
 import ErrorState from "../components/ErrorState";
+import { Icon } from "../components/icons";
 
 export default function Liquidity() {
   const [peers, setPeers] = useState<LiquidityPeer[]>([]);
@@ -97,8 +98,8 @@ export default function Liquidity() {
         {/* Keep-last-good: a failed refresh keeps the previous book on screen
            with an explicit marker instead of failing silently. */}
         {loadError !== null && peers.length > 0 && (
-          <span style={{ fontSize: "0.75rem", color: "var(--text)", fontFamily: "var(--mono)" }} role="status">
-            <span aria-hidden style={{ color: "var(--amber)" }}>⚠</span> Refresh failed — showing previous data
+          <span style={{ fontSize: "0.875rem", color: "var(--text)", fontFamily: "var(--mono)" }} role="status">
+            <span aria-hidden style={{ color: "var(--amber)" }}><Icon name="warn" /></span> Refresh failed — showing previous data
           </span>
         )}
         <button
@@ -106,7 +107,7 @@ export default function Liquidity() {
           className="btn btn-ghost"
           onClick={handleRefresh}
           disabled={refreshing}
-          style={{ fontSize: "0.75rem" }}
+          style={{ fontSize: "0.875rem" }}
         >
           {refreshing ? "Refreshing…" : "↻ Refresh"}
         </button>
@@ -123,14 +124,14 @@ export default function Liquidity() {
 
       <div className="liq-lanes">
         <LiquidityLane
-          title="[ Merchants · Send Capacity ]"
+          title="Merchants · Send Capacity"
           peers={merchants}
           selectedPubkey={selectedPubkey}
           pulseKey={pulseKey}
           rowRefs={rowRefs.current}
         />
         <LiquidityLane
-          title="[ Farmers · Receive Capacity ]"
+          title="Farmers · Receive Capacity"
           peers={farmers}
           selectedPubkey={selectedPubkey}
           pulseKey={pulseKey}

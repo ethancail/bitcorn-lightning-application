@@ -22,6 +22,7 @@ import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
 import { copyText } from "../components/copyText";
 import { NotSats, useSatsBox } from "../components/amount/satsBox";
+import Switch from "../components/Switch";
 
 type Tab = "request" | "pay";
 
@@ -75,7 +76,7 @@ export default function Payments({ title }: { title: string }) {
           Request and send Lightning payments
         </p>
         {rateNote(rateInfo) && (
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
         )}
       </div>
 
@@ -93,19 +94,13 @@ export default function Payments({ title }: { title: string }) {
         </div>
       ) : (
         <>
-          <div className="payment-tabs">
-            <button
-              className={`payment-tab ${tab === "request" ? "active" : ""}`}
-              onClick={() => setTab("request")}
-            >
-              Request Payment
-            </button>
-            <button
-              className={`payment-tab ${tab === "pay" ? "active" : ""}`}
-              onClick={() => setTab("pay")}
-            >
-              Send a Payment
-            </button>
+          <div style={{ marginBottom: 16 }}>
+            <Switch
+              label="What to do"
+              options={[{ value: "request", label: "Request Payment" }, { value: "pay", label: "Send a Payment" }]}
+              value={tab}
+              onChange={setTab}
+            />
           </div>
 
           <div className="panel" style={{ marginBottom: 24 }}>
@@ -336,17 +331,17 @@ function RequestPaymentForm({
       {/* Room-to-receive bar (R40(7)) */}
       {currentReceivePct != null && (
         <div style={{
-          background: "var(--bg-2)", border: "1px solid var(--border)", borderRadius: 8,
+          background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 8,
           padding: "10px 14px", marginBottom: 10,
         }}>
-          <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 4 }}>
+          <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)", marginBottom: 4 }}>
             Room to receive
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, height: 8, background: "var(--bg)", borderRadius: 4, overflow: "hidden", border: "1px solid var(--border)" }}>
               <div style={{ width: `${Math.min(currentReceivePct, 100)}%`, height: "100%", background: "var(--green)" }} />
             </div>
-            <span style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-2)" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
               {currentReceivePct}% of your connection
             </span>
           </div>
@@ -356,18 +351,18 @@ function RequestPaymentForm({
       {/* Receive capacity card (green-tinted) */}
       {roomToReceive != null && (
         <div style={{
-          border: "1px solid color-mix(in srgb, var(--green) 30%, transparent)",
-          background: "color-mix(in srgb, var(--green) 8%, var(--bg-2))",
+          border: "1px solid var(--border)",
+          background: "var(--bg-1)",
           borderRadius: 8, padding: 10, marginBottom: 12,
           display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)" }}>
               Receive capacity
             </div>
             <div style={{ fontFamily: "var(--mono)", fontSize: "1.125rem", fontWeight: 600, color: "var(--green)", lineHeight: 1.2 }}>
               {roomToReceive.toLocaleString()}
-              <span style={{ fontSize: "0.75rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
             </div>
           </div>
         </div>
@@ -398,7 +393,7 @@ function RequestPaymentForm({
         />
         <span style={{
           position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-          fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
+          fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
           display: "flex", gap: 6, alignItems: "center",
         }}>
           {usdPreview && <span>{usdPreview}</span>}
@@ -410,7 +405,7 @@ function RequestPaymentForm({
 
       {/* Capacity warning */}
       {isOverHard && (
-        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
+        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.875rem" }}>
           Amount exceeds receive capacity ({hardCap?.toLocaleString()} sats). Payment cannot succeed.
         </div>
       )}
@@ -418,8 +413,8 @@ function RequestPaymentForm({
       {/* Projected channel state */}
       {projectedReceivePct != null && !isOverHard && (
         <div style={{
-          background: "var(--bg-2)", borderLeft: "2px solid var(--green)",
-          padding: 8, fontSize: "0.75rem", color: "var(--text-2)", marginBottom: 12,
+          background: "var(--bg-1)", borderLeft: "2px solid var(--green)",
+          padding: 8, fontSize: "0.875rem", color: "var(--text-2)", marginBottom: 12,
         }}>
           After receive: <strong style={{ color: "var(--green)" }}>
             {currentReceivePct}% → {projectedReceivePct}% room to receive
@@ -681,17 +676,17 @@ function PayInvoiceForm({
       {/* Channel state bar */}
       {currentLocalPct != null && (
         <div style={{
-          background: "var(--bg-2)", border: "1px solid var(--border)", borderRadius: 8,
+          background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 8,
           padding: "10px 14px", marginBottom: 10,
         }}>
-          <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 4 }}>
+          <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)", marginBottom: 4 }}>
             Current channel
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, height: 8, background: "var(--bg)", borderRadius: 4, overflow: "hidden", border: "1px solid var(--border)" }}>
               <div style={{ width: `${Math.min(currentLocalPct, 100)}%`, height: "100%", background: "var(--amber)" }} />
             </div>
-            <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-2)" }}>
+            <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
               {currentLocalPct}% available to send
             </span>
           </div>
@@ -702,18 +697,18 @@ function PayInvoiceForm({
           amber; the number is --text (light --amber is 2.68:1 on --bg-1). */}
       {roomToSend != null && (
         <div style={{
-          border: "1px solid color-mix(in srgb, var(--amber) 30%, transparent)",
-          background: "color-mix(in srgb, var(--amber) 8%, var(--bg-2))",
+          border: "1px solid var(--border)",
+          background: "var(--bg-1)",
           borderRadius: 8, padding: 10, marginBottom: 12,
           display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)" }}>
               Send capacity
             </div>
             <div data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "1.125rem", fontWeight: 600, color: "var(--text)", lineHeight: 1.2 }}>
               {roomToSend.toLocaleString()}
-              <span style={{ fontSize: "0.75rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
             </div>
           </div>
         </div>
@@ -729,7 +724,7 @@ function PayInvoiceForm({
       )}
 
       <label className="form-label">Payment request</label>
-      <div className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 6 }}>
+      <div className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 6 }}>
         Paste the payment request you were sent — it starts with lnbc.
       </div>
       <textarea
@@ -770,7 +765,7 @@ function PayInvoiceForm({
           )}
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
             <span>To</span>
-            <span className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+            <span className="td-mono ident" style={{ fontSize: "0.875rem" }}>
               {resolveContactName(decoded.destination, contacts)}
             </span>
           </div>
@@ -791,7 +786,7 @@ function PayInvoiceForm({
 
       {/* Capacity warning (after decode) */}
       {decoded && isOverHard && (
-        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
+        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.875rem" }}>
           This is more than you can send ({hardCap?.toLocaleString()} sats). Top up first.
         </div>
       )}
@@ -799,8 +794,8 @@ function PayInvoiceForm({
       {/* Projected channel state (after decode) */}
       {decoded && projectedLocalPct != null && !isOverHard && (
         <div style={{
-          background: "var(--bg-2)", borderLeft: "2px solid var(--amber)",
-          padding: 8, fontSize: "0.75rem", color: "var(--text-2)", marginBottom: 12,
+          background: "var(--bg-1)", borderLeft: "2px solid var(--amber)",
+          padding: 8, fontSize: "0.875rem", color: "var(--text-2)", marginBottom: 12,
         }}>
           After send: <strong data-testid="capacity-text" style={{ color: "var(--text)" }}>
             {currentLocalPct}% → {projectedLocalPct}% available to send
@@ -960,7 +955,7 @@ function PaymentDetail({
         {p.counterparty_pubkey && (
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
             <span>{p.direction === "send" ? "To" : "From"}</span>
-            <span className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+            <span className="td-mono ident" style={{ fontSize: "0.875rem" }}>
               {resolveContactName(p.counterparty_pubkey, contacts)}
             </span>
           </div>
@@ -1014,7 +1009,7 @@ function PaymentDetail({
       )}
 
       {deleteError && (
-        <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 8 }}>{deleteError}</div>
+        <div style={{ color: "var(--red)", fontSize: "0.875rem", marginTop: 8 }}>{deleteError}</div>
       )}
     </div>
   );
@@ -1057,7 +1052,7 @@ function PaymentRow({
       <td data-label="Amount" className="td-num">
         {fmtSats(p.amount_sats)}
         {p.amount_usd != null && (
-          <div className="text-dim" style={{ fontSize: "0.75rem" }}>
+          <div className="text-dim" style={{ fontSize: "0.875rem" }}>
             ${p.amount_usd.toFixed(2)}
           </div>
         )}
@@ -1065,7 +1060,7 @@ function PaymentRow({
       <td data-label="Fee" className="td-num">{feeText(p)}</td>
       {/* A card cell keeps its value on one line (styles.css PHONE TABLES);
           a name or memo has no length limit, so these two may wrap. */}
-      <td data-label="With" className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+      <td data-label="With" className="td-mono ident" style={{ fontSize: "0.875rem" }}>
         <span style={FREE_TEXT}>
           {p.counterparty_pubkey
             ? resolveContactName(p.counterparty_pubkey, contacts)

@@ -162,7 +162,7 @@ export default function PriceTickerStrip({ btcPrice, btcLoading }: Props) {
                 {formatPrice(item.price)}
               </div>
             ) : (
-              <div className="price-ticker-value" style={{ color: "var(--text-3)", fontSize: "0.75rem" }}>—</div>
+              <div className="price-ticker-value" style={{ color: "var(--text-3)", fontSize: "0.875rem" }}>—</div>
             )}
             <div className="price-ticker-unit">{item.unit}</div>
           </div>

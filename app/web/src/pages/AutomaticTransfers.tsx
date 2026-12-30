@@ -42,6 +42,7 @@ import {
 import { rateNote } from "../api/rate";
 import { RadioCards, type RadioCardOption } from "../components/RadioCards";
 import { TapAmount } from "../components/TapAmount";
+import { Icon } from "../components/icons";
 
 export const NOT_ON_SENTENCE = "Automatic transfers aren't switched on yet.";
 export const DAY_BOUNDARY_SENTENCE = "Daily limits reset at midnight US Central time.";
@@ -208,7 +209,7 @@ export default function AutomaticTransfers() {
     return (
       <div className="at-page">
         {head(null)}
-        <div className="alert warning"><span className="alert-icon" aria-hidden>⚠</span>
+        <div className="alert warning"><span className="alert-icon" aria-hidden><Icon name="warn" /></span>
           <div className="alert-body"><div className="alert-msg">Couldn't load your settings: {loadError}.</div></div>
         </div>
       </div>

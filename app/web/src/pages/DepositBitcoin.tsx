@@ -111,7 +111,7 @@ export default function DepositBitcoin() {
       <div className="panel fade-in">
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">↙</span>Your Bitcoin Address
+            Your Bitcoin Address
           </span>
           <span className="badge badge-muted">for Bitcoin transfers — not a payment request</span>
         </div>
@@ -134,7 +134,7 @@ export default function DepositBitcoin() {
               <div
                 style={{
                   fontFamily: "var(--font-id)",
-                  fontSize: "0.8125rem",
+                  fontSize: "0.875rem",
                   color: "var(--text-2)",
                   wordBreak: "break-all",
                   textAlign: "center",
@@ -157,7 +157,7 @@ export default function DepositBitcoin() {
               <p
                 className="text-dim"
                 style={{
-                  fontSize: "0.75rem",
+                  fontSize: "0.875rem",
                   textAlign: "center",
                   maxWidth: 360,
                   lineHeight: 1.5,
@@ -176,11 +176,11 @@ export default function DepositBitcoin() {
       <div className="panel fade-in" style={{ marginTop: 20 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">◎</span>Bitcoin Balance
+            Bitcoin Balance
           </span>
           <button
             className="btn btn-ghost"
-            style={{ fontSize: "0.75rem", padding: "2px 8px" }}
+            style={{ fontSize: "0.875rem", padding: "2px 8px" }}
             onClick={() => { setStatusLoading(true); fetchStatus(); }}
           >
             Refresh
@@ -208,9 +208,9 @@ export default function DepositBitcoin() {
               </div>
             </div>
           ) : (
-            <div className="text-dim" style={{ fontSize: "0.8125rem" }}>Unable to load on-chain status</div>
+            <div className="text-dim" style={{ fontSize: "0.875rem" }}>Unable to load on-chain status</div>
           )}
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 12, lineHeight: 1.5 }}>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 12, lineHeight: 1.5 }}>
             Incoming deposits may appear as pending before they are confirmed on-chain. Confirmed funds are available in your on-chain balance after network confirmation.
           </p>
         </div>
@@ -220,7 +220,7 @@ export default function DepositBitcoin() {
       <div className="panel fade-in" style={{ marginTop: 20 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">↓</span>Recent Deposits
+            Recent Deposits
           </span>
           <span className="badge badge-muted">Bitcoin deposits</span>
         </div>
@@ -245,14 +245,14 @@ export default function DepositBitcoin() {
                       alignItems: "center",
                       gap: 12,
                       padding: "10px 12px",
-                      background: "var(--bg-3)",
+                      background: "var(--bg-1)",
                       border: "1px solid var(--border)",
                       borderRadius: 8,
                       flexWrap: "wrap",
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 120 }}>
-                      <div style={{ fontWeight: 600, fontSize: "0.9375rem" }}>
+                      <div style={{ fontWeight: 600, fontSize: "1rem" }}>
                         +{d.amount_sat.toLocaleString()} sats
                       </div>
                       <button
@@ -263,7 +263,7 @@ export default function DepositBitcoin() {
                           padding: 0,
                           cursor: "pointer",
                           fontFamily: "var(--font-id)",
-                          fontSize: "0.6875rem",
+                          fontSize: "0.875rem",
                           color: "var(--text-3)",
                         }}
                         title="Copy transaction hash"
@@ -272,10 +272,10 @@ export default function DepositBitcoin() {
                       </button>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                      <span className={`badge ${badge}`} style={{ fontSize: "0.6875rem" }}>
+                      <span className={`badge ${badge}`} style={{ fontSize: "0.875rem" }}>
                         {label}
                       </span>
-                      <span className="text-dim" style={{ fontSize: "0.6875rem", whiteSpace: "nowrap" }}>
+                      <span className="text-dim" style={{ fontSize: "0.875rem", whiteSpace: "nowrap" }}>
                         {timeAgo(d.time_stamp)}
                       </span>
                     </div>

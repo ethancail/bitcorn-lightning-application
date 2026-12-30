@@ -91,22 +91,22 @@ export default function ProfilePanel() {
   return (
     <div className="panel">
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">◉</span>{PROFILE_PANEL_HEADING}</span>
+        <span className="panel-title">{PROFILE_PANEL_HEADING}</span>
       </div>
       <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {/* Current state */}
         {loadFailed ? (
-          <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", margin: 0 }}>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: 0 }}>
             Couldn't load your profile. It will retry when you reload.
           </p>
         ) : !profile ? (
-          <p style={{ color: "var(--text-3)", fontSize: "0.8125rem", margin: 0 }}>Loading…</p>
+          <p style={{ color: "var(--text-3)", fontSize: "0.875rem", margin: 0 }}>Loading…</p>
         ) : hasAlias ? (
           <div style={{ fontSize: "0.875rem" }}>
             Your public alias: <strong style={{ fontFamily: "var(--mono)" }}>{profile.alias}</strong>{" "}
             <span
               style={{
-                fontSize: "0.6875rem",
+                fontSize: "0.875rem",
                 fontWeight: 600,
                 padding: "1px 6px",
                 borderRadius: 6,
@@ -129,11 +129,11 @@ export default function ProfilePanel() {
         {/* Input + byte counter */}
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-            <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Public alias</span>
+            <span style={{ fontSize: "0.875rem", fontWeight: 500 }}>Public alias</span>
             <span
               style={{
                 fontFamily: "var(--mono)",
-                fontSize: "0.6875rem",
+                fontSize: "0.875rem",
                 color: counterOver ? "var(--red, #ef4444)" : "var(--text-3)",
               }}
             >
@@ -143,23 +143,14 @@ export default function ProfilePanel() {
           <input
             aria-label="Public alias"
             type="text"
-            className="identity-input"
+            className={showFormatError ? "form-input has-error" : "form-input"}
             value={input}
             placeholder={`e.g. "Lazy Acres Farm"`}
             disabled={inFlight}
             onChange={(e) => setInput(e.target.value)}
-            style={{
-              width: "100%",
-              padding: "8px 10px",
-              borderRadius: 8,
-              background: "var(--bg-2)",
-              color: "var(--text)",
-              fontFamily: "var(--sans)",
-              border: `2px solid ${showFormatError ? "var(--red, #ef4444)" : "var(--border-control)"}`,
-            }}
           />
           {showFormatError && (
-            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.75rem", margin: "4px 0 0" }}>
+            <p style={{ color: "var(--red, #ef4444)", fontSize: "0.875rem", margin: "4px 0 0" }}>
               {inputState.error}
             </p>
           )}
@@ -170,7 +161,7 @@ export default function ProfilePanel() {
           <button
             onClick={onSave}
             disabled={inFlight || !inputState.valid || !dirty}
-            style={btnStyle(inputState.valid && dirty && !inFlight, "var(--amber)")}
+            className="btn btn-primary"
           >
             {inFlight ? "Saving…" : ALIAS_SAVE_LABEL}
           </button>
@@ -178,7 +169,7 @@ export default function ProfilePanel() {
             <button
               onClick={onClear}
               disabled={inFlight}
-              style={btnStyle(!inFlight, "var(--border)", "var(--text-3)")}
+              className="btn"
             >
               Clear alias
             </button>
@@ -186,13 +177,13 @@ export default function ProfilePanel() {
         </div>
 
         {status.kind === "error" && (
-          <p style={{ color: "var(--red, #ef4444)", fontSize: "0.8125rem", margin: 0 }}>{status.message}</p>
+          <p style={{ color: "var(--red, #ef4444)", fontSize: "0.875rem", margin: 0 }}>{status.message}</p>
         )}
 
         {/* Explanatory copy (decision §6; jargon demoted per U2 — the
             gossip/mempool.space pointer is kept for advanced users in the
             Technical details expander below) */}
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", lineHeight: 1.5, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", lineHeight: 1.5, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
           <p style={{ margin: "0 0 6px" }}>
             Your alias is announced to the public Lightning network and can take up to
             24&nbsp;hours to appear everywhere.
@@ -208,6 +199,7 @@ export default function ProfilePanel() {
           </p>
           <div style={{ marginTop: 8 }}>
             <TechnicalDetails>
+              {profile && <TechRow label="Your node ID"><span className="ident">{profile.pubkey}</span></TechRow>}
               <TechRow label="Propagation">via Lightning gossip; alias length limit is measured in bytes</TechRow>
               <TechRow label="Check visibility">mempool.space (search your node ID)</TechRow>
             </TechnicalDetails>
@@ -216,21 +208,6 @@ export default function ProfilePanel() {
       </div>
     </div>
   );
-}
-
-function btnStyle(active: boolean, border: string, color = "var(--amber)"): React.CSSProperties {
-  return {
-    padding: "8px 16px",
-    borderRadius: 8,
-    cursor: active ? "pointer" : "not-allowed",
-    opacity: active ? 1 : 0.5,
-    border: `2px solid ${border}`,
-    background: "var(--bg-2)",
-    color,
-    fontSize: "0.8125rem",
-    fontWeight: 600,
-    fontFamily: "var(--sans)",
-  };
 }
 
 // The fallback is the thrown message, which starts with the code; the sentence

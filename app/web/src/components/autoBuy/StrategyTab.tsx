@@ -15,6 +15,7 @@ import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmE
 import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, isMembershipUnconfirmed, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
+import { Icon } from "../icons";
 
 interface Props {
   status: AutoBuyStatus | null;
@@ -506,11 +507,11 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span className="text-dim" style={{ fontSize: "0.75rem" }}>Base unit (USD)</span>
+            <span className="text-dim" style={{ fontSize: "0.875rem" }}>Base unit (USD)</span>
             <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => edit({ baseUnit: e.target.value })} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span className="text-dim" style={{ fontSize: "0.75rem" }}>Frequency</span>
+            <span className="text-dim" style={{ fontSize: "0.875rem" }}>Frequency</span>
             <select className="form-input" value={frequency} onChange={(e) => edit({ frequency: e.target.value as typeof frequency })}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
@@ -523,7 +524,7 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
         {currencyChoiceOffered(config.provider) ? (
           <div style={{ marginBottom: 16 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span className="text-dim" style={{ fontSize: "0.75rem" }}>Currency Preference</span>
+              <span className="text-dim" style={{ fontSize: "0.875rem" }}>Currency Preference</span>
               <select
                 className="form-input"
                 value={currencyPref}
@@ -536,19 +537,19 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
                 <option value="usdc_preferred">Both, USDC first</option>
               </select>
             </label>
-            <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>
               {CURRENCY_PREF_HELP[currencyPref]}
             </div>
           </div>
         ) : (
-          <div data-testid="kraken-currency-line" className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+          <div data-testid="kraken-currency-line" className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 16 }}>
             {KRAKEN_CURRENCY_LINE}
           </div>
         )}
 
         {/* R13 / Q4: the multipliers are the model's fixed tiers.
             ⚠ R25: DRAFT copy for Ethan's review. */}
-        <div className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+        <div className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 16 }}>
           Each buy is your base amount times the tier for today's price; the tiers are fixed and listed on the Valuation Chart tab.
         </div>
 
@@ -693,7 +694,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
             <div style={{ fontSize: "1rem", fontWeight: 600, marginBottom: 2 }}>
               {enabled ? <span style={{ color: "var(--green)" }}>● Enabled</span> : <span className="text-dim">○ Paused</span>}
             </div>
-            <div className="text-dim" style={{ fontSize: "0.75rem" }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem" }}>
               {enabled && held
                 ? `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`
                 : enabled
@@ -703,7 +704,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
                 : pausedReason ? pausedLine(pausedReason, exchangeName(cfg.provider)) : "Master switch is off"}
             </div>
             {cfg.consecutive_failures > 0 && (
-              <div className="warn-mark" style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 2 }}>
+              <div className="warn-mark" style={{ fontSize: "0.875rem", color: "var(--text)", marginTop: 2 }}>
                 {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"}{threshold != null ? ` (auto-pause at ${threshold})` : ""}
               </div>
             )}
@@ -817,7 +818,7 @@ function PausedBanner({ reason, exchange }: { reason: string; exchange: Exchange
     ?? { title: "Auto-Buy paused", body: `paused_reason=${reason}` };
   return (
     <div className="alert warning" style={{ marginBottom: 16 }}>
-      <span className="alert-icon">⚠</span>
+      <span className="alert-icon"><Icon name="warn" /></span>
       <div className="alert-body">
         <div className="alert-type">{title}</div>
         <div className="alert-msg">{body}</div>

@@ -16,6 +16,7 @@ import ChartMessage, { NO_BTC_PRICE } from "./ChartMessage";
 import type { AutoBuyModel } from "../api/client";
 import { powerLawLabel, powerLawSeries, powerLawValues } from "./powerLawLines";
 import { fmtUsdWhole } from "../autoBuy/modelView";
+import { remPx } from "./priceChartFormat";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -227,7 +228,7 @@ export default function PowerLawChart({ period, currentPrice, historicPrices, mo
           }}
           axisLine={{ stroke: BORDER }}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
         />
         <YAxis
           scale="log"
@@ -236,8 +237,8 @@ export default function PowerLawChart({ period, currentPrice, historicPrices, mo
           tickFormatter={formatPrice}
           axisLine={false}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
-          width={60}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
+          width={remPx(4)}
           allowDataOverflow
         />
         <Tooltip content={<PowerLawTooltip />} />

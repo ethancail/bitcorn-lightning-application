@@ -12,6 +12,8 @@
 // render this from a discriminated { kind: "error" } view state; never let a
 // fetch failure collapse into an empty data value that renders as "No X yet."
 
+import { Icon } from "./icons";
+
 export default function ErrorState({
   message,
   detail,
@@ -29,7 +31,7 @@ export default function ErrorState({
   const body = (
     <>
       <div className="sub-alert sub-alert-dim-red">
-        <span className="sub-alert-icon" aria-hidden>✕</span>
+        <span className="sub-alert-icon" aria-hidden><Icon name="stop" /></span>
         <div className="sub-alert-body">
           {message}
           {detail && <span className="sub-error-detail"> ({detail})</span>}

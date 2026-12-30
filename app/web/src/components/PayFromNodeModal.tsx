@@ -62,6 +62,7 @@ import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
 import { payErrorMessage, payMayBeOut, quoteErrorMessage } from "./subscriptionPayMessages";
 import { depositAddressDisplay, trustCopy, trustStateOfRefusal, type TrustState } from "./paymentTrust";
+import { Icon } from "./icons";
 
 // This modal's wording for a missing confirmation (G3 ruling R8).
 const CONFIRMATION_REQUIRED_MESSAGE = "Not confirmed. Nothing was sent. Close this window and try again.";
@@ -299,7 +300,7 @@ export default function PayFromNodeModal({
         <div className="dialog-card sub-pay-modal">
           {copy && (
             <div className="sub-alert sub-alert-amber" role="alert" data-trust-state={s!.state}>
-              <span className="sub-alert-icon" aria-hidden>!</span>
+              <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
               <div className="sub-alert-body">
                 <strong>{copy.headline}</strong>
                 {copy.body ? <> {copy.body}</> : null}
@@ -357,7 +358,7 @@ export default function PayFromNodeModal({
               // An amber warning, not a red danger notice: nothing failed, the
               // member only has to check again (G3 ruling R10).
               <div className="sub-alert sub-alert-amber" style={{ marginBottom: 14 }}>
-                <span className="sub-alert-icon" aria-hidden>!</span>
+                <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
                 <div className="sub-alert-body">
                   <strong>The payment details changed.</strong> The amount or the address
                   changed after you opened this window. Check the new details below, then
@@ -367,7 +368,7 @@ export default function PayFromNodeModal({
             )}
             {state.step === "confirm" && state.feeChanged && (
               <div className="sub-alert sub-alert-amber" style={{ marginBottom: 14 }}>
-                <span className="sub-alert-icon" aria-hidden>!</span>
+                <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
                 <div className="sub-alert-body">
                   <strong>The network fee changed.</strong> It moved too far from the one
                   you saw, so nothing was sent. Check the new fee below, then confirm again.
@@ -376,7 +377,7 @@ export default function PayFromNodeModal({
             )}
             {quoteError && (
               <div className="sub-alert sub-alert-amber" role="alert" style={{ marginBottom: 14 }}>
-                <span className="sub-alert-icon" aria-hidden>!</span>
+                <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
                 <div className="sub-alert-body">{quoteError}</div>
               </div>
             )}
@@ -389,7 +390,7 @@ export default function PayFromNodeModal({
               );
               return (
                 <div className="sub-alert sub-alert-amber" role="alert" data-trust-state={quoteRefusal.state} style={{ marginBottom: 14 }}>
-                  <span className="sub-alert-icon" aria-hidden>!</span>
+                  <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
                   <div className="sub-alert-body">
                     <strong>{copy.headline}</strong>
                     {copy.body ? <> {copy.body}</> : null}
@@ -542,11 +543,11 @@ export default function PayFromNodeModal({
           <>
             <div className="dialog-title">{state.code === "may_have_been_sent" ? "Payment not confirmed" : "Payment failed"}</div>
             <div className="sub-alert sub-alert-dim-red" style={{ marginBottom: 16 }}>
-              <span className="sub-alert-icon" aria-hidden>✕</span>
+              <span className="sub-alert-icon" aria-hidden><Icon name="stop" /></span>
               <div className="sub-alert-body">
                 {state.message}
                 {state.detail && (
-                  <details style={{ fontSize: "0.75rem", marginTop: 6 }}>
+                  <details style={{ fontSize: "0.875rem", marginTop: 6 }}>
                     <summary style={{ cursor: "pointer", userSelect: "none" }}>Details</summary>
                     <div style={{ marginTop: 6, fontFamily: "var(--mono)", overflowWrap: "anywhere" }}>{state.detail}</div>
                   </details>

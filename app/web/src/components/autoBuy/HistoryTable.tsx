@@ -191,7 +191,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
                       return ctx ? (
                         // Screenshot gate 2026-12-16 (S4, 390 px): nowrap ran this line
                         // past the screen edge; it wraps inside the Status column now.
-                        <div className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 2, minWidth: "14em" }} title={ctx.full}>
+                        <div className="text-dim" style={{ fontSize: "0.875rem", marginTop: 2, minWidth: "14em" }} title={ctx.full}>
                           {ctx.text}
                         </div>
                       ) : null;
@@ -210,7 +210,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
                   {(() => {
                     const reason = r.error_code ? runReasonText(r.error_code) : { text: r.error_message ?? "", raw: null };
                     return (
-                      <td data-col="reason" data-label="Reason" className="td-wrap" title={reason.raw ?? undefined} style={{ fontSize: "0.75rem", color: "var(--text-dim)" }}>
+                      <td data-col="reason" data-label="Reason" className="td-wrap" title={reason.raw ?? undefined} style={{ fontSize: "0.875rem", color: "var(--text-dim)" }}>
                         {reason.text}
                       </td>
                     );
@@ -221,7 +221,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
           </table>
         </div>
       </div>
-      <div style={{ padding: "8px 12px", fontSize: "0.75rem", color: "var(--text-dim)", display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)" }}>
+      <div style={{ padding: "8px 12px", fontSize: "0.875rem", color: "var(--text-dim)", display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)" }}>
         <span>
           {total > 0 ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total}` : "—"}
         </span>

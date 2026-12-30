@@ -29,6 +29,7 @@ import PayFromNodeModal from "./PayFromNodeModal";
 import { payBlocked } from "./paymentTrust";
 import { pendingPaymentCopy, pendingPaymentView } from "./pendingPayment";
 import { usePendingPayment } from "./usePendingPayment";
+import { Icon } from "./icons";
 
 /** The banner's read of the waiting state: the dashboard's status cadence. */
 const PENDING_POLL_MS = 60_000;
@@ -117,7 +118,7 @@ export default function MemberSubscriptionBanner({
     <>
       {showsWaiting && waitingCopy && (
         <div className={`alert ${ALERT_VARIANT_CLASS.info} member-sub-banner`} data-pending-payment>
-          <span className="alert-icon" aria-hidden>{SEVERITY_ICON.info}</span>
+          <span className="alert-icon" aria-hidden><Icon name={SEVERITY_ICON.info} /></span>
           <div className="member-sub-banner-body">
             <div className="member-sub-banner-headline">{waitingCopy.headline}</div>
             <div>{noWrapAmounts(waitingCopy.body, waiting ? [fmtSats(waiting.amount_sats)] : [])}</div>
@@ -130,7 +131,7 @@ export default function MemberSubscriptionBanner({
 
       {tierRenders && !waitingCopy && status && status.applicable === true && (
         <div className={`alert ${ALERT_VARIANT_CLASS[tier.severity!]} member-sub-banner`}>
-          <span className="alert-icon" aria-hidden>{SEVERITY_ICON[tier.severity!]}</span>
+          <span className="alert-icon" aria-hidden><Icon name={SEVERITY_ICON[tier.severity!]} /></span>
           <div className="member-sub-banner-body">
             <div className="member-sub-banner-headline">{tier.headline}</div>
             {tierBody && <div>{noWrapAmounts(tierBody, bannerAmounts)}</div>}
@@ -154,7 +155,7 @@ export default function MemberSubscriptionBanner({
       {/* Price-change banner — non-dismissible until Accept price or Opt out (§6). */}
       {priceChange.render && (
         <div className="alert warning member-sub-banner">
-          <span className="alert-icon" aria-hidden>⚠</span>
+          <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
           <div className="member-sub-banner-body">
             <div className="member-sub-banner-headline">{priceChange.headline}</div>
             <div>{priceChange.body}</div>
@@ -187,7 +188,7 @@ export default function MemberSubscriptionBanner({
         const content = autoPayAlertContent(a.type, a.context, a.consecutive_count);
         return (
           <div key={a.id} className={`alert ${ALERT_VARIANT_CLASS[sev]} member-sub-banner`}>
-            <span className="alert-icon" aria-hidden>{SEVERITY_ICON[sev]}</span>
+            <span className="alert-icon" aria-hidden><Icon name={SEVERITY_ICON[sev]} /></span>
             <div className="member-sub-banner-body">
               <div className="member-sub-banner-headline">{content.headline}</div>
               <div>{content.body}</div>

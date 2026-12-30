@@ -68,12 +68,12 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           with your normal Coinbase account — no separate developer account is required.
           We'll verify the key with Coinbase, then encrypt it at rest.
         </p>
-        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
+        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.875rem" }}>
           Under <strong>Advanced Settings → Signature algorithm</strong>, select{" "}
           <strong>ECDSA</strong>. The dialog defaults to Ed25519, which our scheduler can't sign with —
           Coinbase's own create-key dialog flags ECDSA as required for Advanced Trade.
         </p>
-        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
+        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.875rem" }}>
           Under <strong>API restrictions</strong>, enable all three permissions:{" "}
           <strong>View</strong> (read balances),{" "}
           <strong>Trade</strong> (place buy orders), and{" "}
@@ -83,7 +83,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
           {" "}Auto-Buy uses Transfer only to send your bitcoin to your node's own address, and after you connect, Auto-Buy walks you through adding that address to Coinbase's withdrawal allowlist.
         </p>
         {/* powerlaw-dca R44 (R7's hardening). ⚠ R25: DRAFT copy. */}
-        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.8125rem" }}>
+        <p className="text-dim" style={{ marginTop: 0, marginBottom: 12, fontSize: "0.875rem" }}>
           Optional: under <strong>IP allowlist</strong>, restrict the key to your node's IP address, but only if your
           node has a static IP. If the IP changes, the key stops working.
         </p>
@@ -107,7 +107,7 @@ function DisconnectedState({ holdSeconds, onRefresh }: { holdSeconds?: number; o
             href="https://docs.cdp.coinbase.com/get-started/authentication/cdp-api-keys"
             target="_blank"
             rel="noopener noreferrer"
-            style={{ fontSize: "0.8125rem" }}
+            style={{ fontSize: "0.875rem" }}
           >
             How to create a CDP API Key →
           </a>
@@ -179,9 +179,9 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
         {/* Connection row */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
           <div>
-            <div className="text-dim" style={{ fontSize: "0.75rem" }}>API Key</div>
-            <div style={{ fontFamily: "var(--font-id)", fontSize: "0.8125rem" }}>{maskKey(status.credentials?.key_name ?? "")}</div>
-            <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 2 }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem" }}>API Key</div>
+            <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem" }}>{maskKey(status.credentials?.key_name ?? "")}</div>
+            <div className="text-dim" style={{ fontSize: "0.875rem", marginTop: 2 }}>
               {status.credentials?.last_verified_at
                 ? `Last verified ${new Date(status.credentials.last_verified_at * 1000).toLocaleString()}`
                 : "Not yet verified"}
@@ -193,13 +193,13 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
         {/* Address panel */}
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontSize: "0.875rem", fontWeight: 600, marginBottom: 4 }}>Your dedicated deposit address</div>
-          <p className="text-dim" style={{ fontSize: "0.8125rem", marginTop: 0, marginBottom: 8 }}>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 0, marginBottom: 8 }}>
             Add this address to Coinbase's withdrawal allowlist before enabling Auto-Buy.
             The whole flow happens on Coinbase's side — clicking "I've whitelisted this in Coinbase" below
             only flips a flag here. If you skip the Coinbase step, the buy will still place but the sweep will fail{" "}
             {holdDuration(status.config?.hold_seconds) ? `${holdDuration(status.config?.hold_seconds)} later` : "later"}.
           </p>
-          <ol className="text-dim" style={{ fontSize: "0.8125rem", marginTop: 0, marginBottom: 12, paddingLeft: 20 }}>
+          <ol className="text-dim" style={{ fontSize: "0.875rem", marginTop: 0, marginBottom: 12, paddingLeft: 20 }}>
             <li>Sign into <a className="autobuy-link" href="https://coinbase.com" target="_blank" rel="noopener noreferrer">coinbase.com</a> → your profile → <strong>Settings</strong> → <strong>Allow list</strong></li>
             <li>If allowlisting is off, turn it on: select <strong>Enable Allowlisting</strong> and follow the prompts. Coinbase asks for your 2FA</li>
             <li>Select <strong>Add address</strong>, choose <strong>Bitcoin (BTC)</strong> and paste the address below</li>
@@ -209,7 +209,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
           <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
             {qr && <img src={qr} alt="QR code" style={{ width: 160, height: 160, borderRadius: 4, background: "white", padding: 8 }} />}
             <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: "var(--font-id)", fontSize: "0.8125rem", wordBreak: "break-all", padding: 8, background: "var(--panel)", borderRadius: 4, marginBottom: 8 }}>
+              <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", wordBreak: "break-all", padding: 8, background: "var(--panel)", borderRadius: 4, marginBottom: 8 }}>
                 {address || <em className="text-dim">address generating…</em>}
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -218,7 +218,7 @@ function ConnectedNotWhitelistedState({ status, onRefresh }: { status: AutoBuySt
                   href="https://help.coinbase.com/en/coinbase/managing-my-account/other/address-book-allowlist"
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ fontSize: "0.8125rem", alignSelf: "center" }}
+                  style={{ fontSize: "0.875rem", alignSelf: "center" }}
                 >
                   How to whitelist an address in Coinbase →
                 </a>
@@ -282,7 +282,7 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
             <div style={{ fontSize: "0.875rem", fontWeight: 600, color: "var(--green)", marginBottom: 2 }}>
               ✓ Connected & Whitelisted
             </div>
-            <div className="text-dim" style={{ fontSize: "0.75rem" }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem" }}>
               <span className="ident">{maskKey(status.credentials?.key_name ?? "")}</span> — connected {new Date((status.credentials?.connected_at ?? 0) * 1000).toLocaleDateString()}
             </div>
           </div>
@@ -292,7 +292,7 @@ function ConnectedReadyState({ status, onRefresh }: { status: AutoBuyStatus; onR
           </div>
         </div>
 
-        <div style={{ fontSize: "0.8125rem", color: "var(--text-dim)" }}>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-dim)" }}>
           Deposit address (whitelisted): <span style={{ fontFamily: "var(--font-id)" }}>{status.config?.withdraw_address}</span>
         </div>
       </div>

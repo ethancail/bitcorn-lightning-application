@@ -412,11 +412,12 @@ it("the same bill again is warned of and can still be sent; another amount to th
   w.write = async (a) => (asked.push(a), HASH);
   await open(null, [{ block_number: 1, log_index: 0, direction: "sent", recipient_address: TO, amount_units_raw: "25070000", fee_units_raw: "62675" } as SettlementRow], Date.now() - 3_600_000);
   await type("", "26");
-  expect(page.textContent).toContain("✓You've paid this address once");
+  expect(page.textContent).toContain("You've paid this address once");
+  expect(page.querySelector(".tick")).not.toBeNull();
   await type("", "25");
   await press("Next: check it");
-  expect(page.textContent).toMatch(/⚠You already paid this address 25\.00 USDC/);
-  expect(page.textContent).not.toContain("✓");
+  expect(page.textContent).toMatch(/You already paid this address 25\.00 USDC/);
+  expect(page.querySelector(".tick")).toBeNull();
   await sendIt("Send 25.07");
   expect(asked).toHaveLength(1);
 });

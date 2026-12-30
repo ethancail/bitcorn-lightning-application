@@ -18,6 +18,7 @@
 
 import { fmtSats, type SubscriptionStatus, type AutoPayConfig } from "../api/client";
 import { trustCopy, trustStateOfRefusal } from "./paymentTrust";
+import type { IconName } from "./icons";
 
 export type GatedTier = "prepay" | "worker_lapsed" | "routing_lapsed" | "close_due";
 export type BannerSeverity = "info" | "amber" | "orange" | "red";
@@ -52,12 +53,12 @@ export const ALERT_VARIANT_CLASS: Record<BannerSeverity, string> = {
   orange: "orange",
   red: "critical",
 };
-export const SEVERITY_ICON: Record<BannerSeverity, string> = {
-  info: "i",
-  amber: "⚠",
-  orange: "⚠",
-  red: "✕",
-};
+export const SEVERITY_ICON = {
+  info: "info",
+  amber: "warn",
+  orange: "warn",
+  red: "stop",
+} as const satisfies Record<BannerSeverity, IconName>;
 
 /** Narrows a status to its gated tier, or null for healthy/unknown/
  *  not-applicable states. The single not-applicable + current + null

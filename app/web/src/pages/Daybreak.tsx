@@ -32,6 +32,7 @@ import {
 import { formatCentralDate, formatInstant, type EditionView, type SectionsView } from "../daybreak/daybreakView";
 import { DAYBREAK_STALE_THRESHOLD, useDaybreakEdition } from "../daybreak/useDaybreakEdition";
 import { freshnessStatus } from "../components/freshness";
+import { Icon } from "../components/icons";
 
 function Notice({ copy, testId }: { copy: Copy; testId: string }) {
   return (
@@ -76,7 +77,7 @@ function Edition({ edition }: { edition: EditionView }) {
         {edition.state === "held_over" && (
           <span data-testid="daybreak-held-over" style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span className="badge badge-amber">{HELD_OVER_MARK}</span>
-            <span style={{ fontSize: "0.8125rem", color: "var(--text-3)" }}>{HELD_OVER_NOTE}</span>
+            <span style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{HELD_OVER_NOTE}</span>
           </span>
         )}
       </div>
@@ -86,7 +87,7 @@ function Edition({ edition }: { edition: EditionView }) {
           {z.status === "available" ? (
             <>
               <DaybreakGauge value={z.value} bands={z.bands} />
-              <div style={{ textAlign: "center", fontSize: "0.75rem", color: "var(--text-3)", marginTop: 10 }}>
+              <div style={{ textAlign: "center", fontSize: "0.875rem", color: "var(--text-3)", marginTop: 10 }}>
                 {closesCopy(formatCentralDate(z.corn.date), formatCentralDate(z.btc.date))}
               </div>
             </>
@@ -138,7 +139,7 @@ function Edition({ edition }: { edition: EditionView }) {
       {s.closer && (
         <Section id="closer">
           <Paragraphs items={s.closer} />
-          <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: "0.75rem", letterSpacing: "0.08em", color: "var(--text-3)" }}>
+          <div style={{ marginTop: 12, fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
             {CLOSER_SIGNATURE}
           </div>
         </Section>
@@ -173,15 +174,15 @@ export default function Daybreak() {
   }
 
   return (
-    <div className="fade-in" style={{ maxWidth: 720, margin: "0 auto" }}>
+    <div className="fade-in" style={{ maxWidth: "45rem", margin: 0 }}>
       <h1 style={{ marginBottom: 12 }}>{DAYBREAK_TITLE}</h1>
       {stale && (
         <div
           role="status"
           data-testid="daybreak-stale"
-          style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: "0.8125rem", color: "var(--amber)", marginBottom: 12 }}
+          style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: "0.875rem", color: "var(--amber)", marginBottom: 12 }}
         >
-          <span aria-hidden>⚠</span>
+          <span aria-hidden><Icon name="warn" /></span>
           <span>{staleCopy(formatInstant(freshness.lastSuccessAt as number))}</span>
         </div>
       )}

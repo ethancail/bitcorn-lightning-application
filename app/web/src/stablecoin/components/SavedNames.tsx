@@ -4,6 +4,7 @@ import { useState } from "react";
 import { shortAddress, withCapitals } from "../address";
 import type { Names } from "../useNames";
 import NameIt from "./NameIt";
+import { Icon } from "../../components/icons";
 
 export default function SavedNames({ names }: { names: Names }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -25,7 +26,7 @@ export default function SavedNames({ names }: { names: Names }) {
           </li>
         ))}
       </ul>
-      {problem && <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{problem}</span></div>}
+      {problem && <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{problem}</span></div>}
     </details>
   );
 }

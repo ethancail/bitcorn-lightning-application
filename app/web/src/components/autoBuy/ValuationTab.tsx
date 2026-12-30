@@ -24,6 +24,7 @@ import {
   tierRangeLabel,
   tierRowLabel,
 } from "../../autoBuy/modelView";
+import { Icon } from "../icons";
 
 /** Ethan's ruling, capture review item 1: at or under this width, one row per tier. */
 export const NARROW_QUERY = "(max-width: 767px)";
@@ -124,7 +125,7 @@ export default function ValuationTab({ model, status }: Props) {
 
       {top !== null && top > 0 && (
         <div className="alert warning" data-testid="largest-tier-warning" style={{ marginBottom: 16 }}>
-          <span className="alert-icon">⚠</span>
+          <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-type">Plan for long stretches at {fmtMultiplier(top)}</div>
             <div className="alert-msg">
@@ -143,7 +144,7 @@ export default function ValuationTab({ model, status }: Props) {
         <div className="panel-header">Buy tiers</div>
         <div className="panel-body">
           <TierTable tiers={tiers} thresholds={today.thresholds} ratio={ratio} top={top} />
-          <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 8 }}>
+          <div className="text-dim" style={{ fontSize: "0.875rem", marginTop: 8 }}>
             Prices are today's ({today.date_utc}, UTC). Fair value rises a little every day, so these prices move
             with it; the multipliers don't change.
           </div>

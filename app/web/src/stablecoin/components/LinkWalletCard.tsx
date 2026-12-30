@@ -24,6 +24,7 @@ import { ALERT_VARIANT_CLASS, SEVERITY_ICON } from "../../components/subscriptio
 import { stablecoinApi } from "../client";
 import { isLinkWalletCardHidden, railAccessFor } from "../railAccess";
 import { hasRegisteredWallet } from "../walletStatusView";
+import { Icon } from "../../components/icons";
 
 const DISMISSED_KEY = "bitcorn_link_wallet_card_dismissed";
 
@@ -59,7 +60,7 @@ export default function LinkWalletCard({ subStatus }: { subStatus: SubscriptionS
 
   return (
     <div className={`alert ${ALERT_VARIANT_CLASS.info} member-sub-banner`} data-link-wallet>
-      <span className="alert-icon" aria-hidden>{SEVERITY_ICON.info}</span>
+      <span className="alert-icon" aria-hidden><Icon name={SEVERITY_ICON.info} /></span>
       <div className="member-sub-banner-body">
         <div className="member-sub-banner-headline">{create ? "Create your BitCorn wallet" : "Link your Base wallet"}</div>
         <div>

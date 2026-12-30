@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api, type ExchangeRate, type SubscriptionStatus } from "../api/client";
 import { trustCopy, trustStateOfStatus } from "./paymentTrust";
 import { renewalAmount } from "./subscriptionBanner";
+import { Icon } from "./icons";
 
 export default function PaymentTrustNotice({ status }: { status: SubscriptionStatus }) {
   const state = trustStateOfStatus(status);
@@ -26,7 +27,7 @@ export default function PaymentTrustNotice({ status }: { status: SubscriptionSta
   );
   return (
     <div className="sub-alert sub-alert-amber" role="status" data-trust-state={state.state} style={{ marginBottom: 14 }}>
-      <span className="sub-alert-icon" aria-hidden>!</span>
+      <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
       <div className="sub-alert-body">
         <strong>{copy.headline}</strong>
         {copy.body ? <> {copy.body}</> : null}

@@ -15,7 +15,7 @@ export function TypedFeeRate({ id, value, onChange, act, rate }: {
 }) {
   const fee = typedFee(value);
   return (
-    <div className="typed-fee" style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.8125rem" }}>
+    <div className="typed-fee" style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.875rem" }}>
       <div>{FEE_COPY.unavailable}</div>
       <label htmlFor={id}>{FEE_COPY.typeRate}</label>
       <input

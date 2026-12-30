@@ -74,22 +74,22 @@ export default function Peers() {
       {/* ─── Treasury Node Info (for sharing) ─────────────────────────── */}
       <div className="panel fade-in" style={{ marginBottom: 16 }}>
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">↗</span>Your Node Info</span>
+          <span className="panel-title">Your Node Info</span>
           <span className="badge badge-green">share this</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontSize: "0.8125rem", color: "var(--text-3)" }}>
+          <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
             Share your node URI with new members so they can connect to you.
             They can find it in their Umbrel Lightning app under node settings.
           </div>
           {nodeUri ? (
             <div style={{
               padding: "10px 14px",
-              background: "var(--bg-3)",
+              background: "var(--bg-1)",
               border: "1px solid var(--border)",
               borderRadius: 6,
               fontFamily: "var(--font-id)",
-              fontSize: "0.75rem",
+              fontSize: "0.875rem",
               wordBreak: "break-all",
               color: "var(--text-2)",
               lineHeight: 1.5,
@@ -99,7 +99,7 @@ export default function Peers() {
           ) : nodeUriLoading ? (
             <div className="loading-shimmer" style={{ height: 40, borderRadius: 6 }} />
           ) : (
-            <div style={{ fontSize: "0.8125rem", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
               Unable to load node info. Check that LND is running.
             </div>
           )}
@@ -109,19 +109,19 @@ export default function Peers() {
       {/* ─── Onboarding Instructions ──────────────────────────────────── */}
       <div className="panel fade-in" style={{ marginBottom: 16 }}>
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">?</span>Adding a New Member</span>
+          <span className="panel-title">Adding a New Member</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ fontSize: "0.8125rem", color: "var(--text-2)", lineHeight: 1.6 }}>
+          <div style={{ fontSize: "0.875rem", color: "var(--text-2)", lineHeight: 1.6 }}>
             <div style={{ marginBottom: 12 }}>
               <strong style={{ color: "var(--text)" }}>What you need from them:</strong>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
               <div style={{ display: "flex", gap: 8 }}>
                 <span style={{ color: "var(--text-2)", fontWeight: 600, minWidth: 18 }}>1.</span>
-                <span>Their <strong>Node URI</strong> — a string in the format <code className="ident" style={{ background: "var(--bg-3)", padding: "2px 6px", borderRadius: 3, fontSize: "0.75rem" }}>pubkey@host:port</code></span>
+                <span>Their <strong>Node URI</strong> — a string in the format <code className="ident" style={{ background: "var(--bg-1)", padding: "2px 6px", borderRadius: 3, fontSize: "0.875rem" }}>pubkey@host:port</code></span>
               </div>
-              <div style={{ display: "flex", gap: 8, paddingLeft: 26, fontSize: "0.75rem", color: "var(--text-3)" }}>
+              <div style={{ display: "flex", gap: 8, paddingLeft: 26, fontSize: "0.875rem", color: "var(--text-3)" }}>
                 Found in: Umbrel → Lightning Node → click the "..." menu → Copy Node URI
               </div>
               <div style={{ display: "flex", gap: 8 }}>
@@ -157,10 +157,10 @@ export default function Peers() {
       {/* ─── Connect to Peer ──────────────────────────────────────────── */}
       <div className="panel fade-in" style={{ marginBottom: 16 }}>
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">+</span>Connect to Peer</span>
+          <span className="panel-title">Connect to Peer</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontSize: "0.8125rem", color: "var(--text-3)" }}>
+          <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
             Paste their Node URI to establish a direct peer connection. Once connected, you can open a channel to them from the Channels page.
           </div>
           <input
@@ -173,10 +173,10 @@ export default function Peers() {
             onKeyDown={(e) => { if (e.key === "Enter") handleConnect(); }}
           />
           {connectError && (
-            <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{connectError}</div>
+            <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{connectError}</div>
           )}
           {connectResult && (
-            <div style={{ color: "var(--green)", fontSize: "0.8125rem" }}>{connectResult}</div>
+            <div style={{ color: "var(--green)", fontSize: "0.875rem" }}>{connectResult}</div>
           )}
           <button
             className="btn btn-primary"
@@ -192,7 +192,7 @@ export default function Peers() {
       {/* ─── Connected Peers ──────────────────────────────────────────── */}
       <div className="panel fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">⟐</span>Connected Peers</span>
+          <span className="panel-title">Connected Peers</span>
           <span className="badge badge-muted">{peers.length}</span>
         </div>
         {loading ? (
@@ -225,12 +225,12 @@ export default function Peers() {
                           {isNamed ? name : truncPubkey(p.pubkey)}
                         </div>
                         {isNamed && (
-                          <div style={{ fontSize: "0.6875rem", color: "var(--text-3)", fontFamily: "var(--font-id)" }}>
+                          <div style={{ fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--font-id)" }}>
                             {truncPubkey(p.pubkey)}
                           </div>
                         )}
                       </td>
-                      <td style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      <td style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {p.address || "—"}
                       </td>
                       <td>

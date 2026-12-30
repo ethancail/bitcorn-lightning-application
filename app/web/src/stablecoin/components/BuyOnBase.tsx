@@ -21,6 +21,7 @@ import { withCapitals } from "../address";
 import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
 import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
+import { Icon } from "../../components/icons";
 
 interface Props {
   walletAddress: string;
@@ -81,7 +82,7 @@ function BuyPanel({ walletAddress, disabled, startNow = false, walletName = "you
       <div className="sc-task" ref={rootRef}>
         {head}
         <div className="alert-in amber" role="status" data-not-connected>
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <div>
             This USDC would go to a wallet that isn't connected in this browser:
             <AddressInFours address={goesTo} label="The linked wallet's address" boxed />

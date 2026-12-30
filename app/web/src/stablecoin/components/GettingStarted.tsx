@@ -2,6 +2,7 @@
 // buttons and the payments. payments.ts nextStartStep picks the step.
 
 import type { ReactNode } from "react";
+import { Tick } from "../../components/icons";
 
 export default function GettingStarted({
   step,
@@ -24,7 +25,7 @@ export default function GettingStarted({
         <div className="task-h"><h2>{linked ? "Two steps to go" : "Three steps to your first payment"}</h2></div>
         <ol className="steps">
           <li className={linked ? "done" : "now"}>
-            <span className="num" aria-hidden>{linked ? "✓" : "1"}</span>
+            <span className="num" aria-hidden>{linked ? <Tick /> : "1"}</span>
             <div>
               <h3>{linked ? "Wallet linked" : "Link your wallet"}</h3>
               {!linked && <div className="b">{linkWallet}</div>}
