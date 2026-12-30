@@ -140,8 +140,8 @@ Failure states (terminal but countable toward consecutive-failures threshold): `
 
 | File | Purpose |
 |---|---|
-| `app/web/src/pages/AutoBuy.tsx` | Page shell. Tabs: DCA Strategy + Valuation Chart |
-| `app/web/src/components/autoBuy/StrategyTab.tsx` | DCA Strategy content — master controls, next-buy banner, StrategyEditor, Zone Multipliers editor, HistoryTable, CoinbaseCard |
+| `app/web/src/pages/AutoBuy.tsx` | Page shell: the master control (on or paused, on every tab), then the tabs. Holds what is typed in the Strategy form (`src/autoBuy/planDraft.ts`) |
+| `app/web/src/components/autoBuy/StrategyTab.tsx` | `MasterControl`, and the DCA Strategy content — next-buy banner, StrategyEditor, Zone Multipliers editor, HistoryTable, CoinbaseCard |
 | `app/web/src/components/autoBuy/ValuationTab.tsx` | Semicircle gauge, Zone Definitions, Distribution Stats |
 | `app/web/src/components/autoBuy/CoinbaseCard.tsx` | 3-state credential onboarding (disconnected, connected-not-whitelisted, ready) |
 | `app/web/src/components/autoBuy/HistoryTable.tsx` | Purchase history with pagination + status filter |

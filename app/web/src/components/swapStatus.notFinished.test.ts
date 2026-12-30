@@ -1,4 +1,5 @@
-// guards: consent-text
+// guards: consent-text, logic
+// catches: a swap said to be over, or another one offered, while the first is still waited on
 // drive-mode P2, R33 finding 9: a temporary Loop failure is not final — loopd
 // sets it so the swap is NOT abandoned, and a restart picks it up
 // (loopout.go:398-405, loopin.go:566-571; looprpc/client.proto:690-693). The
@@ -36,6 +37,15 @@ describe("memberSwapBadge", () => {
       expect(mayStartAnother(s, DAY)).toBe(true);
     }
     for (const s of [at("failed", "FAILURE_REASON_OFFCHAIN"), at("completed", null)]) expect(isOver(s)).toBe(true);
+  });
+
+  // Catches: a wait that ends early because this computer's clock runs ahead of the node's.
+  it("how long a swap has been unchanged is what the node says, whatever this computer's clock says", () => {
+    const yearsAhead = Date.now();
+    const swap = { status: "failed", failure_reason: "outcome_unknown", updated_at: 0 };
+    expect(askingLoop({ ...swap, unchanged_seconds: 59 * 60 }, yearsAhead)).toBe(true);
+    expect(askingLoop({ ...swap, unchanged_seconds: 60 * 60 }, yearsAhead)).toBe(false);
+    expect(mayStartAnother({ ...swap, unchanged_seconds: 59 * 60 }, yearsAhead)).toBe(false);
   });
 
   it("any other failure stays \"Failed\"", () => {

@@ -34,6 +34,13 @@ export function statusBadge(status: string): { label: string; cls: string } {
 
 const ASKING_FOR_MS = 60 * 60_000;
 
+/** How long a swap has been unchanged, by the node's own count: this computer's
+ *  clock may run ahead of the node's, and would end a wait early. Its clock is
+ *  used only for a swap just quoted or started, which comes without the count. */
+export function unchangedMs(swap: { updated_at: number; unchanged_seconds?: number }, nowMs: number = Date.now()): number {
+  return swap.unchanged_seconds !== undefined ? swap.unchanged_seconds * 1000 : nowMs - swap.updated_at;
+}
+
 /**
  * Is BitCorn still asking Loop whether this swap started? The call to Loop ended
  * without its answer ("outcome_unknown"), or BitCorn stopped in the middle
@@ -42,13 +49,13 @@ const ASKING_FOR_MS = 60 * 60_000;
  * and keep following it; after that they stop waiting, though the API does not.
  */
 export function askingLoop(
-  swap: { status: string; failure_reason: string | null; updated_at: number },
+  swap: FollowedSwap,
   nowMs: number = Date.now(),
 ): boolean {
   return (
     swap.status === "failed" &&
     (swap.failure_reason === "outcome_unknown" || swap.failure_reason === "interrupted") &&
-    nowMs - swap.updated_at < ASKING_FOR_MS
+    unchangedMs(swap, nowMs) < ASKING_FOR_MS
   );
 }
 
@@ -60,7 +67,7 @@ export function notFinished(status: string, failureReason: string | null): boole
   return status === "failed" && LOOP_STILL_WORKS_ON.includes(failureReason ?? "");
 }
 
-type FollowedSwap = { status: string; failure_reason: string | null; updated_at: number };
+type FollowedSwap = { status: string; failure_reason: string | null; updated_at: number; unchanged_seconds?: number };
 
 /** Ended, and nothing left to follow: Loop no longer works on it, and BitCorn
  *  isn't asking Loop about it. */
@@ -75,7 +82,7 @@ export function isOver(swap: FollowedSwap): boolean {
 /** Not over, but unchanged for a day: the member may start another. The API
  *  allows it from the same moment (swaps/running.ts). */
 export function mayStartAnother(swap: FollowedSwap, nowMs: number = Date.now()): boolean {
-  return !isOver(swap) && nowMs - swap.updated_at >= 24 * 60 * 60_000;
+  return !isOver(swap) && unchangedMs(swap, nowMs) >= 24 * 60 * 60_000;
 }
 
 /**

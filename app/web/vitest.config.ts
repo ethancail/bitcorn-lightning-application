@@ -110,6 +110,9 @@ export const noTestsRanGuard = {
 
 export default defineConfig({
   plugins: [react()],
+  // act() from where React has it now. react-dom's own is the same one with a notice that it moved, printed once for
+  // each test file; under it a real warning is easily missed.
+  resolve: { alias: { "react-dom/test-utils": "react" } },
   test: {
     globals: false,
     environment: "jsdom",

@@ -1,6 +1,7 @@
 // app/web/src/components/autoBuy/HistoryTable.tsx
 import { useCallback, useEffect, useState } from "react";
 import { api, type AutoBuyRun } from "../../api/client";
+import { fmtLocalDate } from "../../autoBuy/alertView";
 import { exchangeName, runHoldLabel } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, pctOfFairValue, runReasonText } from "../../autoBuy/modelView";
 import { fmtUsd } from "../actionConfirm/confirmAction";
@@ -31,10 +32,6 @@ function nextSweepDateUtc(fromSec: number, sweepDow: number): Date {
 
 function fmtUtcDay(d: Date): string {
   return `${DOW_LABELS[d.getUTCDay()]} ${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
-}
-
-function fmtLocalDate(sec: number): string {
-  return new Date(sec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 interface Props {

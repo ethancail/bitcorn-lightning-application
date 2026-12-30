@@ -32,7 +32,7 @@ vi.mock("./KrakenCard", () => ({ default: () => React.createElement("div", null,
 vi.mock("./ProviderChoice", () => ({ default: () => React.createElement("div", null, "provider-choice-stub") }));
 vi.mock("./HistoryTable", () => ({ default: () => React.createElement("div", null, "history-stub") }));
 
-import StrategyTab from "./StrategyTab";
+import StrategyTab from "./strategyTab.testutil";
 
 const NOW = 1789646400;
 const status = {

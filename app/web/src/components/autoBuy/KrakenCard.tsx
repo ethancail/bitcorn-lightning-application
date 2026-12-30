@@ -247,11 +247,11 @@ function DisconnectedState({ status, onRefresh }: Props) {
         <NodeAddress address={status.config?.withdraw_address ?? ""} />
         <label style={{ display: "block", marginBottom: 8 }}>
           API key
-          <input aria-label="Kraken API key" type="text" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} style={{ width: "100%" }} />
+          <input aria-label="Kraken API key" className="form-input" type="text" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
         </label>
         <label style={{ display: "block", marginBottom: 12 }}>
           Private key
-          <input aria-label="Kraken private key" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} style={{ width: "100%" }} />
+          <input aria-label="Kraken private key" className="form-input" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
         </label>
         <NoteBox note={note} />
         {warning && <NoteBox note={{ kind: "info", text: warning }} />}
