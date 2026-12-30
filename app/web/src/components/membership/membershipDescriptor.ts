@@ -110,6 +110,13 @@ export const MEMBERSHIP_COPY = {
   copyAddress: "Copy address",
   copied: "✓ Copied",
   fineprintCurrent: "This address is yours for the lifetime of your membership. Payments are detected automatically on first confirmation.",
+  /** Beside the sentences about Coinbase below, which take the place of the rest. */
+  fineprintAddress: "This address is yours for the lifetime of your membership.",
+  /** Ethan, 2026-12-30; where each one stands: coinbaseLine.ts. */
+  buyThenPay:
+    'No bitcoin yet? Buy some through Coinbase. It arrives in your node\'s wallet, not at this address. Your membership isn\'t paid until you then press "Pay from your node".',
+  buyThenRenews:
+    "No bitcoin yet? Buy some through Coinbase. It arrives in your node's wallet, and your node then renews by itself.",
   fineprintPrepay:
     "This address is yours for the lifetime of your membership. Don't have BTC on hand? Use Coinbase Onramp from the Buy Bitcoin tab — funds land in this wallet.",
   fineprintLapsed:

@@ -47,6 +47,7 @@ import { NoRateNote } from "./amount/NoRateNote";
 import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
 import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
+import { coinbaseLine, renewsByItself } from "./membership/coinbaseLine";
 import { Sentence } from "./membership/Sentence";
 import { holdRate } from "./membership/heldRate";
 import { Held } from "./membership/Held";
@@ -496,6 +497,11 @@ function ApplicablePanel({
   const stay = connectionStaysOpen(status);
   const price = inline(status.price_sats);
   const period = status.period_days;
+  const buyLine = coinbaseLine({
+    shape, waiting,
+    addressShown: depositAddressDisplay(status).show,
+    renewsByItself: !blocked && renewsByItself(auto.cfg, status.price_sats),
+  });
 
   // settings-layout-shift: paid up's, due's and not active's lead and cadence
   // each hold the height of the longest of the three (due's lead, the "was
@@ -577,11 +583,15 @@ function ApplicablePanel({
           <DepositBlock
             status={status}
             helper={shape === "prepay" ? COPY.sendExactlyActivate(status.price_sats) : COPY.sendExactly(status.price_sats, period)}
-            fineprint={shape === "prepay" ? COPY.fineprintPrepay : shape === "overdue" ? COPY.fineprintLapsed : COPY.fineprintCurrent}
+            fineprint={buyLine ? COPY.fineprintAddress : shape === "prepay" ? COPY.fineprintPrepay : shape === "overdue" ? COPY.fineprintLapsed : COPY.fineprintCurrent}
           />
           <div className="membership-row-actions">
-            <BuyBitcoin buttonClassName="sub-btn" label={COPY.onramp} loadingLabel={COPY.onrampOpening} />
             <button className="sub-btn" onClick={handlers.onCheckAgain}>{COPY.checkAgain}</button>
+          </div>
+          {/* Buying stands apart from the address above: it goes somewhere else, and doesn't pay. */}
+          {buyLine && <p className="sub-deposit-helper">{buyLine}</p>}
+          <div className="membership-row-actions">
+            <BuyBitcoin buttonClassName="sub-btn" label={COPY.onramp} loadingLabel={COPY.onrampOpening} />
           </div>
         </Row>
 
