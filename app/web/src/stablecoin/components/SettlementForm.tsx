@@ -122,7 +122,8 @@ export default function SettlementForm({
   const linkedConnected = useLinkedConnected(registeredWalletAddress);
   const link = useConnectLinked(registeredWalletAddress);
 
-  const plainAmount = withoutThousandsCommas(amount);
+  // This box counts dollars, so a "$" before the amount is only how people write it.
+  const plainAmount = withoutThousandsCommas(amount.replace(/^\s*\$/, ""));
   const nodeBps = contractState?.current_fee_bps ?? null;
   /** The contract's own rate, where the check before a payment found another than the node had: until the node has read one since. */
   const [newer, setNewer] = useState<{ bps: number; than: number | null } | null>(null);

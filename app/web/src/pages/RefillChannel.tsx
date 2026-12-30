@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { api, fmtSats, swapExecuteBody, transfersApi, type SwapOptions } from "../api/client";
 import { OptionCards } from "../components/OptionCards";
 import { rateNote } from "../api/rate";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import type { ExchangeRate, SwapLimits } from "../api/client";
 import BuyBitcoin from "../onramp/BuyBitcoin";
 import type { SwapRequest, SwapQuoteResponse, MemberLiquidityStatusResponse, SwapReceipt } from "../api/client";
@@ -173,13 +174,16 @@ export default function RefillChannel() {
     const fromUrl = advisorAmount ? Number(advisorAmount) : 0;
     return fromUrl > 0 ? fromUrl : 0;
   });
+  const box = useSatsBox(amount > 0);
   // R23(j): with no amount from the advisor link, the default is the smallest
   // preset the live minimum allows (the minimum itself when it is above every
   // preset), set once the limits arrive — not a fixed 250,000. An amount the
-  // member or the link already set is kept.
+  // member or the link already set is kept, and so is what they are typing.
   useEffect(() => {
-    if (minR == null) return;
+    if (minR == null || box.typed !== null) return;
     setAmount((a) => (a > 0 ? a : AMOUNT_PRESETS.find((p) => p >= minR) ?? minR));
+    // Once, when the limits arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [minR]);
 
   // ─── Quote state ──────────────────────────────────────────────────────
@@ -744,9 +748,9 @@ export default function RefillChannel() {
                   type="text"
                   inputMode="numeric"
                   className="form-input"
-                  value={amount > 0 ? amount.toLocaleString() : ""}
+                  value={amount > 0 ? amount.toLocaleString() : box.typed ?? ""}
                   onChange={(e) => {
-                    const raw = e.target.value.replace(/[^0-9]/g, "");
+                    const raw = box.read(e.target.value);
                     if (raw === "") { setAmount(0); return; }
                     setAmount(Number(raw));
                   }}
@@ -764,6 +768,9 @@ export default function RefillChannel() {
                 <p className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 4 }}>
                   Minimum: {minR.toLocaleString()} sats
                 </p>
+              )}
+              {box.typed !== null && (
+                <NotSats typed={box.typed} usdPerBtc={rateInfo?.state === "none" ? null : usdRate} />
               )}
               {minR != null && amount > 0 && amount < minR && (
                 <div style={{ fontSize: "0.75rem", color: "var(--red)", marginTop: 4 }}>

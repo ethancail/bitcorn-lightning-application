@@ -19,6 +19,7 @@ import { rateNote } from "../api/rate";
 import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
 import { copyText } from "../components/copyText";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 
 type Tab = "request" | "pay";
 
@@ -215,6 +216,7 @@ function RequestPaymentForm({
   }, [loadRoom]);
 
   const sats = Number(amount) || 0;
+  const box = useSatsBox(sats > 0);
   const usdPreview =
     rate && sats > 0
       ? `$${((sats / 100_000_000) * rate).toFixed(2)}`
@@ -363,11 +365,8 @@ function RequestPaymentForm({
           inputMode="numeric"
           className="form-input"
           placeholder="e.g. 10,000"
-          value={sats > 0 ? sats.toLocaleString() : amount}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/[^0-9]/g, "");
-            setAmount(raw);
-          }}
+          value={sats > 0 ? sats.toLocaleString() : box.typed ?? amount}
+          onChange={(e) => setAmount(box.read(e.target.value))}
           style={{ paddingRight: usdPreview ? 90 : 42 }}
         />
         <span style={{
@@ -379,6 +378,8 @@ function RequestPaymentForm({
           <span>sats</span>
         </span>
       </div>
+
+      {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={rate} />}
 
       {/* Capacity warning */}
       {isOverHard && (

@@ -33,6 +33,7 @@ import {
 } from "./confirmAction";
 import { Amount, usableUsd } from "../amount/Amount";
 import { inlineAmount } from "../amount/inlineAmount";
+import { meansDollars, NotSats } from "../amount/satsBox";
 import { CantUndoIcon } from "./CantUndoIcon";
 import {
   INITIAL_CONFIRM_STATE,
@@ -268,6 +269,9 @@ export default function ActionConfirmModal({
               style={{ width: "100%", fontVariantNumeric: "tabular-nums" }}
             />
             </SatsUnit>
+            {summary.challenge.kind === "amount" && meansDollars(typed) && (
+              <NotSats typed={typed} usdPerBtc={usableUsd(member?.rate)} />
+            )}
           </div>
         )}
 

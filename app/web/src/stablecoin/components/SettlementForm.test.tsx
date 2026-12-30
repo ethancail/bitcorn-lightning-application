@@ -402,6 +402,18 @@ it("they get what was typed: the total with the fee is what the page shows, what
   expect(getPendingEntries(ME)[0].amount_units_raw).toBe("25070000");
 });
 
+it("a dollar sign before the amount is taken for what it is, and anywhere else the amount is refused", async () => {
+  Object.assign(w, { nodeBps: 25, feeBps: 25, allowance: 10n ** 12n });
+  w.write = (a) => (asked.push(a), Promise.resolve(HASH));
+  await open();
+  await type("", "18$50");
+  await press("Next: check it");
+  expect(page.querySelector("#sc-amount")).not.toBeNull();
+  await type("", "$1,850");
+  await sendIt("Send 1,854.64");
+  expect(asked.map((a) => a.args[1])).toEqual([1_854_640_000n]);
+});
+
 it("the fee changed since the node read it: nothing is asked for until the new total was on the page, and then that total", async () => {
   rate(50, 25);
   w.allowance = 10n ** 12n;

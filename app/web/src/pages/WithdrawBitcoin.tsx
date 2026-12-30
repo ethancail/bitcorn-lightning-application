@@ -13,6 +13,7 @@ import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityRoomWord } from "../components/capacityTone";
 import { Amount, usableUsd } from "../components/amount/Amount";
 import { NoRateNote } from "../components/amount/NoRateNote";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import { formatUsd } from "../components/amount/amountDescriptor";
 import { Choice } from "../components/Choice";
 import { AMOUNT_PRESETS, WITHDRAW_COPY as COPY } from "../components/withdraw/withdrawDescriptor";
@@ -176,6 +177,7 @@ export default function WithdrawBitcoin() {
   // ─── Form state ───────────────────────────────────────────────────────
   const [stage, setStage] = useState<Stage>("loading");
   const [amount, setAmount] = useState(advisorAmount || 0);
+  const box = useSatsBox(amount > 0);
   // The effective Loop Out limits, read from the server (drive-mode P1 item 6):
   // the stricter of the env limits and loopd's live terms.
   const [limits, setLimits] = useState<SwapLimits | null>(null);
@@ -696,9 +698,9 @@ export default function WithdrawBitcoin() {
                       type="text"
                       inputMode="numeric"
                       className="form-input"
-                      value={amount > 0 ? amount.toLocaleString() : ""}
+                      value={amount > 0 ? amount.toLocaleString() : box.typed ?? ""}
                       onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        const raw = box.read(e.target.value);
                         if (raw === "") { setAmount(0); return; }
                         setAmount(Number(raw));
                       }}
@@ -715,6 +717,7 @@ export default function WithdrawBitcoin() {
                     {COPY.note(channelLocalPct, Math.max(0, Math.round(((channelLocal - amount) / channelCapacity) * 100)))}
                   </p>
                 )}
+                {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={usd} />}
                 {amount > availableNow! && <div className="withdraw-error">{COPY.overAvailable(availableNow!)}</div>}
                 {amount > 0 && amount < minW! && <div className="withdraw-error">{COPY.underMinimum(minW!)}</div>}
               </section>

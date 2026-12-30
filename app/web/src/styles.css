@@ -2120,6 +2120,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .connect-box-usd { font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .connect-hint { font-size: 0.75rem; color: var(--text-3); }
 .connect-error { font-size: 0.75rem; color: var(--red); }
+/* Dollars typed into a sats box (satsBox.tsx): clear of the focus ring above it. */
+.not-sats { font-size: 0.875rem; color: var(--red); margin: 8px 0; }
 .connect-foot {
   display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
   border-top: 1px solid var(--border); padding-top: 12px;
