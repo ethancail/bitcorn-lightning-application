@@ -14,6 +14,9 @@ export interface ExecuteNowOutcome {
   nothingNew?: boolean;
 }
 
+/** Nothing at the node has run for this press. */
+export const PRESS_NEVER_ARRIVED = "Nothing was bought: your press didn't reach your node. You can press Execute Now again.";
+
 /** The amount a partial buy ordered, from its reason code, or null for a full buy. */
 function partialOrderedUsd(run: AutoBuyRun): number | null {
   const m = /^partial_funds:ordered=(\d+(?:\.\d+)?)$/.exec(run.error_code ?? "");
@@ -29,7 +32,7 @@ export function lostAnswerOutcome(before: AutoBuyStatus | null, after: AutoBuySt
   const outcome = executeNowOutcome(before, after);
   const neverArrived = outcome.nothingNew && after?.config?.next_run_at === shown && !after?.config?.paused_reason;
   return neverArrived
-    ? { kind: "skipped", message: "Nothing was bought: your press didn't reach your node. You can press Execute Now again." }
+    ? { kind: "skipped", message: PRESS_NEVER_ARRIVED }
     : outcome;
 }
 
