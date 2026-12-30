@@ -6,21 +6,17 @@
 // member's network can link a wallet, so the member checks it before paying.
 // The page's "Add USDC" button is the first click (`startNow`).
 //
-// A WALLET THAT ISN'T CONNECTED IN THIS BROWSER IS ASKED ABOUT FIRST (Ethan, 2026-12-30: a purchase
-// went into somebody else's wallet, linked on the same node). It is a question and not a lock: with
-// MetaMask on the phone only, nothing can be connected here, and the wallet is still theirs. So
-// "It's mine, continue" goes on to the page's own check of the address. The BitCorn wallet is never connected in a
-// browser: it has its own page, and the member is sent there to compare (`walletUrl`).
+// A wallet that isn't connected in this browser is asked about first (WhoseWallet.tsx); "It's mine, continue" goes on
+// to the page's own check of the address. Not the BitCorn wallet: it has its own page, and the member is sent there to
+// compare (`walletUrl`).
 
-import { useEffect, useRef, useState } from "react";
-import { useAccount } from "wagmi";
+import { useEffect, useRef } from "react";
 import { stablecoinApi } from "../client";
 import { OnrampNotice } from "../../onramp/OnrampSteps";
 import { useOnrampSession } from "../../onramp/onrampSession";
 import { withCapitals } from "../address";
-import { useConnectLinked, useLinkedConnected } from "../useConnectLinked";
-import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
+import WhoseWallet, { useWhoseWallet } from "./WhoseWallet";
 
 interface Props {
   walletAddress: string;
@@ -52,12 +48,8 @@ function BuyPanel({ walletAddress, disabled, startNow = false, walletName = "you
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
   // Where it goes by the node's own word, once there is one: another wallet may have been linked a moment ago.
   const goesTo = state.kind === "ready" ? state.session.wallet_address : walletAddress;
-  const { isConnected } = useAccount();
-  const here = useLinkedConnected(goesTo);
-  const link = useConnectLinked(goesTo);
-  /** The address the member went on with. */
-  const [knows, setKnows] = useState<string | null>(null);
-  const ask = !walletUrl && !here && knows !== goesTo.toLowerCase() && state.kind !== "opened";
+  const whose = useWhoseWallet(goesTo);
+  const ask = !walletUrl && !whose.theirs && state.kind !== "opened";
   // In a timer, so React's development double mount starts one request, not two.
   const started = useRef(false);
   useEffect(() => {
@@ -80,24 +72,7 @@ function BuyPanel({ walletAddress, disabled, startNow = false, walletName = "you
     return (
       <div className="sc-task" ref={rootRef}>
         {head}
-        <div className="alert-in amber" role="status" data-not-connected>
-          <i aria-hidden>⚠</i>
-          <div>
-            This USDC would go to a wallet that isn't connected in this browser:
-            <AddressInFours address={goesTo} label="The linked wallet's address" boxed />
-            Is it yours? Connect it to be sure, or link another wallet first.
-            <div className="acts">
-              <button type="button" className="btn btn-primary" onClick={link.connect} disabled={link.connecting}>
-                {link.connecting ? "Approve the connection in MetaMask…" : isConnected ? "Connect the linked account" : "Connect MetaMask"}
-              </button>
-              {link.connecting && <button type="button" className="btn btn-ghost" onClick={link.cancel}>Cancel</button>}
-              {onUseAnother && <button type="button" className="btn btn-outline" onClick={onUseAnother}>Use a different wallet</button>}
-              <button type="button" className="btn btn-ghost" onClick={() => setKnows(goesTo.toLowerCase())}>It's mine, continue</button>
-            </div>
-            {link.showHint && <p className="hint">{walletHint("MetaMask")}</p>}
-            {link.message && <p role="alert">{link.message}</p>}
-          </div>
-        </div>
+        <WhoseWallet whose={whose} goesTo="This USDC would go to a wallet that isn't connected in this browser:" onUseAnother={onUseAnother} />
       </div>
     );
   }
