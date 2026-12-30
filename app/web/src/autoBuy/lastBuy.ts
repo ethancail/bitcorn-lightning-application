@@ -64,7 +64,7 @@ export function lastBuyOf(status: AutoBuyStatus, nowMs: number): LastBuy | null 
 
   if (BOUGHT.includes(run.status) && run.filled_usd != null) {
     const line = `Last buy ${weekdayAndDate(run.scheduled_for)}: ${fmtUsd(run.filled_usd)}.`;
-    if (run.status === "failed_withdraw") return { kind: "stuck", line: `${line} Auto-Buy won't send it again.` };
+    if (run.status === "failed_withdraw") return { kind: "stuck", line: `${line} It may not have reached your node.` };
     if (!IN_ACCOUNT.includes(run.status)) return { kind: "bought", line };
     if (!withdrawalsOpen(status)) {
       return { kind: "bought", line: `${line} Withdrawals are paused, so this BTC goes to your node once they resume.` };
@@ -86,7 +86,7 @@ export function lastBuyOf(status: AutoBuyStatus, nowMs: number): LastBuy | null 
       return { kind: "notBought", line: didntGoThrough(run, nowMs) };
   }
   // Left out on purpose, with its own reason: over a limit, under the minimum, no membership.
-  if (run.status.startsWith("skipped_")) return { kind: "notBought", line: runOutcome(run, exchange).message };
+  if (run.status.startsWith("skipped_")) return { kind: "notBought", line: runOutcome(run, exchange).message.replace("Nothing was bought", `On ${dayOf(run, nowMs)} nothing was bought`) };
   if (run.status === "buy_placed" || BOUGHT.includes(run.status)) return { kind: "placed", line: runOutcome(run, exchange).message };
   return null; // a status this version has no words for claims nothing
 }
@@ -111,10 +111,11 @@ function arrival(run: AutoBuyRun, status: AutoBuyStatus, nowMs: number): string 
 const weekdayAndDate = (sec: number): string =>
   new Date(sec * 1000).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 
+const didntGoThrough = (run: AutoBuyRun, nowMs: number): string => `The last buy, on ${dayOf(run, nowMs)}, didn't go through.`;
+
 /** The day by its name within a week, by its date before that. */
-function didntGoThrough(run: AutoBuyRun, nowMs: number): string {
+function dayOf(run: AutoBuyRun, nowMs: number): string {
   const at = new Date(run.scheduled_for * 1000);
   const days = Math.round((new Date(nowMs).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  const day = at.toLocaleDateString("en-US", days < 7 ? { weekday: "long" } : { month: "short", day: "numeric" });
-  return `The last buy, on ${day}, didn't go through.`;
+  return at.toLocaleDateString("en-US", days < 7 ? { weekday: "long" } : { month: "short", day: "numeric" });
 }
