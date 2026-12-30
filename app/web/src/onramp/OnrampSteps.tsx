@@ -16,7 +16,7 @@ export function ReadyStep({
 }: {
   session: OnrampSession;
   lead: ReactNode;
-  /** What to compare the address with, when the member can. */
+  /** What to know before leaving: what to compare the address with, or when it arrives. */
   check?: ReactNode;
   onFollow: (event: MouseEvent) => void;
   onCancel: () => void;

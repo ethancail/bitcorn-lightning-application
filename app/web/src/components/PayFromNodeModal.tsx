@@ -37,8 +37,9 @@
 // ordinary on-chain payment as far as the detector is concerned, so no
 // bespoke pending-poll here.
 
-import { Fragment, useEffect, useReducer, useState } from "react";
+import { Fragment, useEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import {
   api,
@@ -62,6 +63,8 @@ import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
 import { payErrorMessage, payMayBeOut, quoteErrorMessage } from "./subscriptionPayMessages";
 import { depositAddressDisplay, trustCopy, trustStateOfRefusal, type TrustState } from "./paymentTrust";
+import { OTHER_WAYS_PATH } from "./membership/membershipDescriptor";
+import { useDialogKeyboard } from "./useDialogKeyboard";
 import { Icon } from "./icons";
 
 // This modal's wording for a missing confirmation (G3 ruling R8).
@@ -140,6 +143,10 @@ export default function PayFromNodeModal({
   // The BTC/USD rate, fetched here. A failed fetch is the rate-none state.
   const [rate, setRate] = useState<ExchangeRate | null>(null);
   const [rateFailed, setRateFailed] = useState(false);
+
+  // While the payment is being sent the window stays: closed, it couldn't say how that ended.
+  const cardRef = useRef<HTMLDivElement>(null);
+  useDialogKeyboard(cardRef, { step: state.step, locked: state.step === "sending", onClose });
 
   useEffect(() => {
     let cancelled = false;
@@ -297,7 +304,7 @@ export default function PayFromNodeModal({
       : null;
     return createPortal(
       <div className="dialog-overlay" role="dialog" aria-modal="true" aria-label={DIALOG_LABEL}>
-        <div className="dialog-card sub-pay-modal">
+        <div className="dialog-card sub-pay-modal" ref={cardRef} tabIndex={-1}>
           {copy && (
             <div className="sub-alert sub-alert-amber" role="alert" data-trust-state={s!.state}>
               <span className="sub-alert-icon" aria-hidden><Icon name="warn" /></span>
@@ -318,7 +325,7 @@ export default function PayFromNodeModal({
 
   return createPortal(
     <div className="dialog-overlay" role="dialog" aria-modal="true" aria-label={DIALOG_LABEL}>
-      <div className="dialog-card sub-pay-modal">
+      <div className="dialog-card sub-pay-modal" ref={cardRef} tabIndex={-1}>
         {/* ── Chooser ── */}
         {state.step === "chooser" && (
           <>
@@ -573,8 +580,7 @@ export default function PayFromNodeModal({
             <div className="dialog-title">I have BTC elsewhere</div>
             <div className="dialog-body">
               Open your Bitcoin wallet with your membership address and amount
-              pre-filled, or copy the address from the deposit block in the
-              panel.
+              pre-filled.
             </div>
             {/* The bip21Uri() output as it is, the same text the panel's QR holds.
                 No window.open: bitcoin: URIs are protocol handoffs, not pages;
@@ -588,9 +594,8 @@ export default function PayFromNodeModal({
             </a>
             {rateLine(true)}
             <p className="sub-fineprint" style={{ marginTop: 10 }}>
-              No Bitcoin wallet registered for <code className="ident">bitcoin:</code> links? This
-              button does nothing — use your membership address and QR code in the
-              panel instead.
+              Nothing opened? Use the address and QR code in{" "}
+              <Link className="sub-link" to={OTHER_WAYS_PATH} onClick={onClose}>Settings, under Membership</Link>.
             </p>
             <div className="dialog-actions" style={{ marginTop: 16 }}>
               <button className="btn btn-outline" onClick={() => dispatch({ t: "back" })}>Back</button>

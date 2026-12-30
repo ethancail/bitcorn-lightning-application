@@ -1587,7 +1587,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
   border-radius: var(--radius-full);
   background: var(--amber);
 }
-.hamburger-mark-blue { background: var(--blue); }
+.hamburger-mark-blue, .sidebar-dot { background: var(--blue); }
+.sidebar-dot { flex: none; width: 10px; height: 10px; margin-left: auto; border-radius: var(--radius-full); }
 .hamburger-mark-orange { background: var(--orange); }
 .hamburger-mark-red { background: var(--red); }
 

@@ -24,5 +24,11 @@ export function nodeState(node: Pick<NodeInfo, "synced_to_chain" | "updated_at">
   if (node.updated_at != null && nowMs - node.updated_at > NODE_READ_OLD_MS) return `Last read ${ageLabel(node.updated_at, nowMs)}`;
   if (node.synced_to_chain) return "Synced";
   // Not there at all: the node hasn't been read yet, so nothing is known of its progress.
-  return node.synced_to_chain === 0 ? "Your node is catching up" : "Not synced";
+  return node.synced_to_chain === 0 ? CATCHING_UP : "Not synced";
 }
+
+const CATCHING_UP = "Your node is catching up";
+
+/** Whether the node is known to be catching up right now. */
+export const isCatchingUp = (node: Parameters<typeof nodeState>[0] | null, nowMs: number): boolean =>
+  node !== null && nodeState(node, nowMs) === CATCHING_UP;

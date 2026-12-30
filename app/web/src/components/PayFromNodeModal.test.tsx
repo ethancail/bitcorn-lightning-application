@@ -280,6 +280,59 @@ describe("slice 5 (5): the amounts, and the full address", () => {
   });
 });
 
+// Catches: Escape hiding how a payment ended, and the keyboard pressing the page behind the window.
+describe("the window by keyboard", () => {
+  const press = async (key: string, shiftKey = false) => {
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })); });
+  };
+
+  it("Escape closes it, except while the payment is being sent; the focus goes in, stays in, and back to its button", async () => {
+    const Page = () => {
+      const [open, setOpen] = React.useState(false);
+      return React.createElement(React.Fragment, null,
+        React.createElement("button", { id: "opener", onClick: () => setOpen(true) }, "Renew"),
+        open && React.createElement(PayFromNodeModal, {
+          status: { price_sats: PRICE, deposit_address: ADDR, treasury_signature: "verified" },
+          onClose: () => setOpen(false),
+        }));
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(React.createElement(Page)); });
+    const opener = document.querySelector<HTMLButtonElement>("#opener")!;
+    const open = async () => {
+      opener.focus();
+      await act(async () => { opener.click(); });
+      await flush();
+    };
+
+    await open();
+    expect(card().contains(document.activeElement)).toBe(true);
+    buttonNamed("Cancel")!.focus();
+    await press("Tab");
+    expect(document.activeElement).toBe(buttonNamed("Pay from this node"));
+    await press("Tab", true);
+    expect(document.activeElement).toBe(buttonNamed("Cancel"));
+    await press("Escape");
+    expect(card()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    let answer!: (r: { txid: string }) => void;
+    stub.payFromNode.mockReturnValue(new Promise((ok) => { answer = ok; }));
+    await open();
+    await toConfirm();
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    await press("Escape");
+    expect(cardText()).toContain("Sending…");
+    await act(async () => { answer({ txid: "ab".repeat(32) }); });
+    await flush();
+    expect(card().contains(document.activeElement)).toBe(true);
+    await press("Escape");
+    expect(card()).toBeNull();
+  });
+});
+
 // ─── Slice 5, ruling (6): the window's words ────────────────────────────────
 describe("slice 5 (6): the payment window's wording", () => {
   const CONFIRMS = "It usually confirms within an hour, and your membership updates soon after.";

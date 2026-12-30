@@ -21,6 +21,9 @@
 
 import { formatSats } from "../amount/amountDescriptor";
 
+/** Settings with "Other ways to pay" open: the membership address and its QR code (App.tsx). */
+export const OTHER_WAYS_PATH = "/settings?focus=other-ways";
+
 export const MEMBERSHIP_COPY = {
   heading: "Membership",
 

@@ -57,7 +57,9 @@ import { TypedFeeRate } from "./components/fees/TypedFeeRate";
 import { isStaleAtConfirm, useFeeEstimates } from "./components/fees/useFeeEstimates";
 import LoadingSplash from "./components/shell/LoadingSplash";
 import ApiUnreachableScreen from "./components/shell/ApiUnreachableScreen";
-import { nodeState } from "./components/nodeLine";
+import { isCatchingUp, nodeState } from "./components/nodeLine";
+import { CatchingUpProvider } from "./components/catchingUp";
+import { useLanding } from "./components/useLanding";
 import MenuMark from "./components/shell/MenuMark";
 import PageFrame from "./components/shell/PageFrame";
 import { useSubscriptionStatus } from "./components/useSubscriptionStatus";
@@ -303,30 +305,27 @@ function NavAlertBadge({ badge }: { badge: AutoBuyAlertBadge }) {
 
 // Subscription state marker on the member Settings nav entry (Direction
 // A-lite). A near-clone of NavAlertBadge — but subscription state is a
-// tier, not a quantity, so it renders a glyph (! for the lapsed family,
-// · for prepay's quiet register) rather than a count. Severity follows
-// the shared banner map via settingsBadgeFor; hidden for current and
-// every not-applicable / null state. Kept separate from NavAlertBadge
-// (which is count-typed and shipping) rather than generalizing it.
-const SUB_BADGE_GLYPH: Record<BadgeSeverity, string> = {
-  blue: "·",
-  amber: "!",
-  orange: "!",
-  red: "!",
-};
+// tier, not a quantity, so it renders a sign rather than a count: ! for the
+// lapsed family, and for prepay's quiet register the menu button's own blue
+// dot. Severity follows the shared banner map via settingsBadgeFor; hidden for
+// current and every not-applicable / null state. Kept separate from
+// NavAlertBadge (which is count-typed and shipping) rather than generalizing it.
 
 const subscriptionBadgeLabel = (severity: BadgeSeverity) =>
   `Membership status: ${severity === "blue" ? "activation pending" : "action needed"}`;
 
 function SubscriptionNavBadge({ badge }: { badge: BadgeDescriptor }) {
   if (!badge.show || !badge.severity) return null;
+  if (badge.severity === "blue") {
+    return <span className="sidebar-dot" role="img" aria-label={subscriptionBadgeLabel("blue")} />;
+  }
   return (
     <span
       className={`badge badge-${badge.severity}`}
       style={{ marginLeft: "auto", fontSize: "0.875rem" }}
       aria-label={subscriptionBadgeLabel(badge.severity)}
     >
-      {SUB_BADGE_GLYPH[badge.severity]}
+      !
     </span>
   );
 }
@@ -482,6 +481,7 @@ function AppShell({ first }: { first: NodeInfo | null }) {
       <div className="app-shell">
         <Topbar node={node} role="TREASURY" onMenuToggle={() => setMenuOpen((v) => !v)} menuMark={menuMarkFor(autoBuyBadge)} />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
+        <CatchingUpProvider value={isCatchingUp(node, Date.now())}>
         <TreasurySidebar open={menuOpen} onClose={() => setMenuOpen(false)} autoBuyBadge={autoBuyBadge} />
         <PageFrame>
           <Routes>
@@ -502,6 +502,7 @@ function AppShell({ first }: { first: NodeInfo | null }) {
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </PageFrame>
+        </CatchingUpProvider>
       </div>
     </RailScope>
   );
@@ -651,6 +652,7 @@ function MemberShell({ first }: { first: NodeInfo | null }) {
           menuMark={menuMarkFor(autoBuyBadge, subscriptionBadge)}
         />
         <div className={`sidebar-overlay ${menuOpen ? "visible" : ""}`} onClick={() => setMenuOpen(false)} />
+        <CatchingUpProvider value={isCatchingUp(node, Date.now())}>
         <MemberSidebar
           open={menuOpen}
           onClose={() => setMenuOpen(false)}
@@ -682,6 +684,7 @@ function MemberShell({ first }: { first: NodeInfo | null }) {
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </PageFrame>
+        </CatchingUpProvider>
       </div>
     </RailScope>
   );
@@ -724,6 +727,23 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
     section.scrollIntoView({ block: "start" });
     heading.focus({ preventScroll: true });
   }, [focusMembership]);
+  // ?focus=other-ways (OTHER_WAYS_PATH): the pay window sends the member here for
+  // the address and QR code, which stand in a closed row. It is opened, and
+  // brought into view, at each press: the window can be opened on this page too.
+  const membershipSection = useRef<HTMLDivElement>(null);
+  const [membershipLoaded, setMembershipLoaded] = useState(false);
+  const onMembershipLoaded = useCallback(() => {
+    setMembershipLoaded(true);
+    focusMembershipSection();
+  }, [focusMembershipSection]);
+  useLanding(membershipLoaded && searchParams.get("focus") === "other-ways" ? navigationKey : null, membershipSection, () => {
+    const row = membershipSection.current?.querySelector<HTMLDetailsElement>("[data-row='other-ways']");
+    if (!row) return membershipSection.current?.querySelector<HTMLElement>("h2");
+    row.open = true;
+    const address = row.querySelector<HTMLElement>(".sub-deposit") ?? row.querySelector("summary")!;
+    address.tabIndex = -1; // to be focused by script
+    return address;
+  });
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     const stored = localStorage.getItem("bitcorn_theme");
     if (stored === "light" || stored === "dark") return stored;
@@ -885,8 +905,8 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
           the admin debug path (Stage 5b admin view). The wrapper carries
           the ?focus=membership hook (MEMBERSHIP_SECTION_ID, above). */}
       {!isTreasury && (
-        <div id={MEMBERSHIP_SECTION_ID}>
-          <SubscriptionPanel onLoaded={focusMembershipSection} />
+        <div id={MEMBERSHIP_SECTION_ID} ref={membershipSection}>
+          <SubscriptionPanel onLoaded={onMembershipLoaded} />
         </div>
       )}
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import QRCode from "qrcode";
 import { api, fmtSats } from "../api/client";
 import type { OnChainStatus, OnChainDeposit } from "../api/client";
+import { CATCHING_UP_LINE, useCatchingUp } from "../components/catchingUp";
 import { copyText } from "../components/copyText";
 
 function timeAgo(iso: string): string {
@@ -20,6 +21,7 @@ function depositStatus(d: OnChainDeposit): { label: string; badge: string } {
 }
 
 export default function DepositBitcoin() {
+  const catchingUp = useCatchingUp();
   const [address, setAddress] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -164,7 +166,8 @@ export default function DepositBitcoin() {
                   marginTop: 4,
                 }}
               >
-                Send bitcoin to this address from any wallet or exchange. Funds show up in your Bitcoin balance after network confirmation — usually within an hour.
+                Send bitcoin to this address from any wallet or exchange.{" "}
+                {catchingUp ? CATCHING_UP_LINE : "Funds show up in your Bitcoin balance after network confirmation — usually within an hour."}
                 {" "}Old addresses keep working.
               </p>
             </>
