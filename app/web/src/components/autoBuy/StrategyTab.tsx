@@ -7,6 +7,7 @@ import KrakenCard from "./KrakenCard";
 import ProviderChoice from "./ProviderChoice";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
+import { samePlan, type PlanDraft } from "../../autoBuy/planDraft";
 import { executeNowOutcome, lostAnswerOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
@@ -20,6 +21,11 @@ interface Props {
   onRefresh: () => Promise<unknown>;
   /** The served model (GET /api/autobuy/model), for the next-buy line; null until loaded. */
   model?: AutoBuyModel | null;
+  /** What the Strategy form shows, typed changes included. */
+  plan: PlanDraft;
+  /** Execute Now's runs. The purchase table is keyed on it, so it opens again on
+   *  its first page, unfiltered, where the new run is. */
+  ranNow: number;
 }
 
 // One-line explanation per currency-preference option (spec §6 / §12.3).
@@ -399,10 +405,7 @@ function MissedBuysBlock({
   );
 }
 
-export default function StrategyTab({ status, onRefresh, model = null }: Props) {
-  // Execute Now's runs. The purchase table is keyed on it, so it opens again on
-  // its first page, unfiltered, where the new run is.
-  const [ranNow, setRanNow] = useState(0);
+export default function StrategyTab({ status, onRefresh, model = null, plan, ranNow }: Props) {
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -415,7 +418,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
 
   return (
     <div>
-      <MasterControl status={status} onRefresh={onRefresh} onRan={() => setRanNow((n) => n + 1)} />
+      {cfg.paused_reason && <PausedBanner reason={cfg.paused_reason} exchange={exchangeName(cfg.provider)} />}
 
       {/* Unclaimed passed-over intervals — OR the fact that we could not find
           out. The second disjunct is the whole point: `missed` is null when
@@ -442,7 +445,7 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
         <p className="text-dim" data-testid="next-buy-line" style={{ margin: "0 0 12px" }}>{nextBuy}</p>
       )}
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
-      <StrategyEditor config={cfg} onSaved={onRefresh} />
+      <StrategyEditor config={cfg} plan={plan} onSaved={onRefresh} />
 
       <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
@@ -454,37 +457,17 @@ export default function StrategyTab({ status, onRefresh, model = null }: Props) 
   );
 }
 
-function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus["config"]>; onSaved: () => Promise<unknown> }) {
-  const [baseUnit, setBaseUnit] = useState(String(config.base_unit_usd));
-  const [frequency, setFrequency] = useState(config.frequency);
-  const [currencyPref, setCurrencyPref] = useState<CurrencyPreference>(config.currency_preference);
-  const [saving, setSaving] = useState(false);
+function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuyStatus["config"]>; plan: PlanDraft; onSaved: () => Promise<unknown> }) {
+  const { baseUnit, frequency, currencyPref } = plan.shown!; // there whenever `config` is
+  const { saving, setSaving } = plan;
   const [toast, setToast] = useState<{ kind: "success" | "error"; message: string } | null>(null);
   // The save response's cap warning (R4/R21). `undefined` until a save, when
   // the status poll's warning shows instead.
   const [savedCapWarning, setSavedCapWarning] = useState<AutoBuyCapWarning | null | undefined>(undefined);
-
-  // Only sync from server when the user has NO unsaved edits. A background
-  // 30s poll tick can re-render with a fresh `config` object reference; without
-  // this guard, it would clobber in-progress edits. Detect "clean" state by
-  // comparing current local form state to the last-applied server config.
-  const lastAppliedRef = useRef<typeof config | null>(null);
-  useEffect(() => {
-    const applied = lastAppliedRef.current;
-    const localMatchesApplied = applied
-      ? String(applied.base_unit_usd) === baseUnit
-        && applied.frequency === frequency
-        && applied.currency_preference === currencyPref
-      : true; // first mount: no local edits yet
-
-    if (localMatchesApplied) {
-      setBaseUnit(String(config.base_unit_usd));
-      setFrequency(config.frequency);
-      setCurrencyPref(config.currency_preference);
-      lastAppliedRef.current = config;
-    }
-    // else: preserve the user's unsaved edits, ignore this server update
-  }, [config, baseUnit, frequency, currencyPref]);
+  const edit: PlanDraft["edit"] = (change) => {
+    setToast((t) => (t?.kind === "success" ? null : t)); // "Saved." is not true of what is typed now
+    plan.edit(change);
+  };
 
   const handleSave = async () => {
     setSaving(true); setToast(null);
@@ -524,11 +507,11 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Base unit (USD)</span>
-            <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => setBaseUnit(e.target.value)} />
+            <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => edit({ baseUnit: e.target.value })} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <span className="text-dim" style={{ fontSize: "0.75rem" }}>Frequency</span>
-            <select className="form-input" value={frequency} onChange={(e) => setFrequency(e.target.value as typeof frequency)}>
+            <select className="form-input" value={frequency} onChange={(e) => edit({ frequency: e.target.value as typeof frequency })}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="biweekly">Biweekly</option>
@@ -544,7 +527,7 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
               <select
                 className="form-input"
                 value={currencyPref}
-                onChange={(e) => setCurrencyPref(e.target.value as CurrencyPreference)}
+                onChange={(e) => edit({ currencyPref: e.target.value as CurrencyPreference })}
                 title={CURRENCY_PREF_HELP[currencyPref]}
               >
                 <option value="usd_only">USD only</option>
@@ -575,28 +558,78 @@ function StrategyEditor({ config, onSaved }: { config: NonNullable<AutoBuyStatus
   );
 }
 
-function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; onRefresh: () => Promise<unknown>; onRan: () => void }) {
+/**
+ * `on`: the message speaks of Auto-Buy being on (or off), and goes when that changes.
+ * `unsaved`: it goes once nothing is unsaved. The card stays while the member goes from
+ * tab to tab, so a message must not outlive what it says.
+ */
+type ControlToast = ExecuteNowOutcome & { on?: boolean; unsaved?: boolean };
+
+/**
+ * On or paused, above the tabs. Pause is in reach on every tab; what starts buying
+ * (Enable, Execute Now) only where the plan it buys by is in view.
+ */
+export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
+  status: AutoBuyStatus; onRefresh: () => Promise<unknown>; onRan: () => void; plan: PlanDraft; planInView: boolean;
+}) {
   const cfg = status.config;
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<ExecuteNowOutcome | null>(null);
+  const [toast, setToast] = useState<ControlToast | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const enabled = cfg?.enabled === true;
+  const latest = useRef({ plan, enabled });
+  latest.current = { plan, enabled };
+  useEffect(() => { setToast((t) => (t?.on !== undefined && t.on !== enabled ? null : t)); }, [enabled]);
+  useEffect(() => { if (!plan.unsaved) setToast((t) => (t?.unsaved ? null : t)); }, [plan.unsaved]);
 
   if (!cfg) return null;
-  const enabled = cfg.enabled;
   const pausedReason = cfg.paused_reason;
   const canEnable = canEnableAutoBuy(status); // the active provider's credentials (kraken-autobuy P4e)
 
   const doEnable = async () => {
     setBusy(true); setToast(null);
-    try { await api.enableAutoBuy(); setToast({ kind: "success", message: "Auto-Buy enabled." }); await onRefresh(); }
-    catch (err) { setToast({ kind: "error", message: err instanceof Error ? err.message : "Enable failed." }); }
+    try {
+      // Buying starts by what the node holds, so the screen must show exactly that. Read now:
+      // the page's poll can be 30 s old, and another window may have saved since.
+      const held = (await api.getAutoBuyStatus().catch((err) => {
+        if (latest.current.plan.unsaved) return null;
+        throw err;
+      }))?.config;
+      const { shown, unsaved } = latest.current.plan; // it can be typed in while the node is asked
+      if (!held || !shown || !samePlan(shown, held)) {
+        if (unsaved) setToast({ kind: "skipped", message: ENABLE_UNSAVED, on: false, unsaved: true });
+        else await onRefresh(); // the node's plan comes on the screen, and the next press is for that one
+        return;
+      }
+      await api.enableAutoBuy();
+      setToast({ kind: "success", message: "Auto-Buy enabled.", on: true });
+      await onRefresh();
+    }
+    catch (err) {
+      setToast({ kind: "error", message: err instanceof Error ? err.message : "Enable failed.", on: false });
+      void onRefresh(); // without an answer it may be on
+    }
     finally { setBusy(false); }
   };
   const doPause = async () => {
     setBusy(true); setToast(null);
-    try { await api.pauseAutoBuy(); setToast({ kind: "success", message: "Auto-Buy paused." }); await onRefresh(); }
-    catch (err) { setToast({ kind: "error", message: err instanceof Error ? err.message : "Pause failed." }); }
+    try {
+      try { await within(8000, api.pauseAutoBuy()); }
+      catch (err) {
+        if (nodeAnswered(err)) {
+          setToast({ kind: "error", message: err instanceof Error ? err.message : "Pause failed.", on: true });
+          return;
+        }
+        if (!(await readsPaused()) && latest.current.enabled) {
+          setToast({ kind: "error", message: PAUSE_NO_ANSWER, on: true });
+          void onRefresh(); // not awaited: Pause must work again at once
+          return;
+        }
+      }
+      setToast({ kind: "success", message: "Auto-Buy paused.", on: false });
+      await onRefresh();
+    }
     finally { setBusy(false); }
   };
   const doExecuteNow = async () => {
@@ -635,10 +668,7 @@ function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; on
   const threshold = cfg.failure_pause_threshold;
 
   return (
-    <>
-      {pausedReason && <PausedBanner reason={pausedReason} exchange={exchangeName(cfg.provider)} />}
-
-      <div className="panel" style={{ marginBottom: 16 }}>
+      <div className="panel" data-testid="auto-buy-state" style={{ marginBottom: 16 }}>
         <div className="panel-body" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
             <div style={{ fontSize: "1rem", fontWeight: 600, marginBottom: 2 }}>
@@ -662,24 +692,48 @@ function MasterControl({ status, onRefresh, onRan }: { status: AutoBuyStatus; on
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>
+                {planInView && <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>}
                 <button className="btn btn-outline" onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
-            ) : (
-              <button className="btn btn-primary" onClick={doEnable} disabled={busy || !canEnable} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
+            ) : planInView && (
+              <button className="btn btn-primary" onClick={doEnable} disabled={busy || !canEnable || plan.saving} title={!canEnable ? "Connect + whitelist credentials first" : ""}>
                 {busy ? "…" : "Enable"}
               </button>
             )}
           </div>
         </div>
-        {toast && (
+        {toast && (planInView || !toast.unsaved) && (
           <div className={`alert ${toast.kind === "success" ? "healthy" : toast.kind === "skipped" ? "warning" : "critical"}`} style={{ margin: "0 16px 16px" }}>
             <div className="alert-body">{toast.message}</div>
           </div>
         )}
       </div>
-    </>
   );
+}
+
+// Both: Ethan, 2026-12-30.
+const ENABLE_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then turn Auto-Buy on.";
+const PAUSE_NO_ANSWER = "Your node didn't answer, so Auto-Buy may still be on. Check that your node is running, then press Pause again.";
+
+/** The answer, or an error once `ms` have passed. The request itself goes on: a late Pause is still wanted. */
+function within<T>(ms: number, answer: Promise<T>): Promise<T> {
+  return Promise.race([answer, new Promise<never>((_, no) => setTimeout(no, ms, new Error("no answer")))]);
+}
+
+/** Did the node itself say no? Without a status nothing came back; 502 to 504 come from whatever stands before it. */
+function nodeAnswered(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status !== undefined && ![502, 503, 504].includes(status);
+}
+
+/** After a lost Pause: does the node say it is paused? A few tries, so that a short break in the line passes. */
+async function readsPaused(): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 2000));
+    const s = await within(4000, api.getAutoBuyStatus()).catch(() => null);
+    if (s?.config) return !s.config.enabled;
+  }
+  return false;
 }
 
 /**

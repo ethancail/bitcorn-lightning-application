@@ -26,7 +26,7 @@ vi.mock("../../api/client", async (importOriginal) => {
 vi.mock("./CoinbaseCard", () => ({ default: () => React.createElement("div") }));
 vi.mock("./HistoryTable", () => ({ default: () => React.createElement("div") }));
 
-import StrategyTab from "./StrategyTab";
+import StrategyTab from "./strategyTab.testutil";
 
 function status(over: Record<string, unknown> = {}): AutoBuyStatus {
   return {
