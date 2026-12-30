@@ -642,7 +642,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
     else if (!held) setToast({ kind: "skipped", message: PRESS_NEVER_ARRIVED });
     else {
       // Changed elsewhere: that plan comes on the screen, and the next press is for that one.
-      setToast({ kind: "skipped", message: "Nothing was bought." });
+      setToast({ kind: "skipped", message: EXECUTE_NOW_CHANGED_ELSEWHERE });
       await onRefresh();
     }
     return false;
@@ -730,8 +730,9 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
   );
 }
 
-// All three: Ethan, 2026-12-30.
+// All of these: Ethan, 2026-12-30.
 const EXECUTE_NOW_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then press Execute Now again.";
+const EXECUTE_NOW_CHANGED_ELSEWHERE = "Your plan was changed in another window or on another device. This page now shows it, and nothing was bought. Check it, then press Execute Now again.";
 const ENABLE_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then turn Auto-Buy on.";
 const PAUSE_NO_ANSWER = "Your node didn't answer, so Auto-Buy may still be on. Check that your node is running, then press Pause again.";
 

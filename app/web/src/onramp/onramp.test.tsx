@@ -92,7 +92,7 @@ describe("whose wallet the USDC goes to", () => {
   const open = async (more?: object) => { await render(panel(more)); await act(async () => { await vi.advanceTimersByTimeAsync(1); }); };
   const asks = () => host.querySelector("[data-not-connected] [data-address]")?.getAttribute("data-address") ?? null;
   const goOn = async () => {
-    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent === "Continue")!.click(); });
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("mine"))!.click(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   };
 

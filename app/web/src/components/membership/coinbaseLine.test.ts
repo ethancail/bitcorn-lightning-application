@@ -27,7 +27,9 @@ it("each sentence stands only where its button, its address and its promise are"
   expect(coinbaseLine(at)).toBe(COPY.buyThenPay);
   expect(COPY.buyThenPay).toContain(`"${COPY.payButton}"`);
   expect(coinbaseLine({ ...at, shape: "overdue", renewsByItself: true })).toBe(COPY.buyThenRenews);
-  for (const not of [{ shape: "overdue" }, { shape: "paidUp", renewsByItself: true }, { waiting: true }, { addressShown: false }] as const) {
+  for (const shape of ["overdue", "due"] as const) expect(coinbaseLine({ ...at, shape })).toBe(COPY.buyThenRenew);
+  expect(COPY.buyThenRenew).toContain(`"${COPY.renewButton}"`);
+  for (const not of [{ shape: "paidUp", renewsByItself: true }, { waiting: true }, { addressShown: false }] as const) {
     expect(coinbaseLine({ ...at, ...not })).toBeNull();
   }
 });

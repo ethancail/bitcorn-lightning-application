@@ -9,7 +9,7 @@
 // A WALLET THAT ISN'T CONNECTED IN THIS BROWSER IS ASKED ABOUT FIRST (Ethan, 2026-12-30: a purchase
 // went into somebody else's wallet, linked on the same node). It is a question and not a lock: with
 // MetaMask on the phone only, nothing can be connected here, and the wallet is still theirs. So
-// "Continue" goes on to the page's own check of the address. The BitCorn wallet is never connected in a
+// "It's mine, continue" goes on to the page's own check of the address. The BitCorn wallet is never connected in a
 // browser: it has its own page, and the member is sent there to compare (`walletUrl`).
 
 import { useEffect, useRef, useState } from "react";
@@ -92,7 +92,7 @@ function BuyPanel({ walletAddress, disabled, startNow = false, walletName = "you
               </button>
               {link.connecting && <button type="button" className="btn btn-ghost" onClick={link.cancel}>Cancel</button>}
               {onUseAnother && <button type="button" className="btn btn-outline" onClick={onUseAnother}>Use a different wallet</button>}
-              <button type="button" className="btn btn-ghost" onClick={() => setKnows(goesTo.toLowerCase())}>Continue</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setKnows(goesTo.toLowerCase())}>It's mine, continue</button>
             </div>
             {link.showHint && <p className="hint">{walletHint("MetaMask")}</p>}
             {link.message && <p role="alert">{link.message}</p>}

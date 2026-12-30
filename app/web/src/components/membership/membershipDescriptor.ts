@@ -118,6 +118,8 @@ export const MEMBERSHIP_COPY = {
   /** Ethan, 2026-12-30; where each one stands: coinbaseLine.ts. */
   buyThenPay:
     'No bitcoin yet? Buy some through Coinbase. It arrives in your node\'s wallet, not at this address. Your membership isn\'t paid until you then press "Pay from your node".',
+  buyThenRenew:
+    'No bitcoin yet? Buy some through Coinbase. It arrives in your node\'s wallet, not at this address. Your membership isn\'t paid until you then press "Renew from your node".',
   buyThenRenews:
     "No bitcoin yet? Buy some through Coinbase. It arrives in your node's wallet, and your node then renews by itself.",
   fineprintPrepay:

@@ -1,6 +1,6 @@
 // What the member reads before buying bitcoin for the membership through Coinbase: that it
-// goes to the node, and that buying it doesn't pay (Ethan, 2026-12-30). Two sentences, each
-// only where it is true; null where neither is, and then the panel says what it said before.
+// goes to the node, and that buying it doesn't pay (Ethan, 2026-12-30). Three sentences, each
+// only where it is true; null where none is, and then the panel says what it said before.
 
 import type { AutoPayConfig } from "../../api/client";
 import { MEMBERSHIP_COPY as COPY } from "./membershipDescriptor";
@@ -27,5 +27,7 @@ export function coinbaseLine(s: {
   if (s.waiting || !s.addressShown) return null;
   // Its button is "Pay from your node" only before the first payment; after that it is "Renew from your node".
   if (s.shape === "prepay") return COPY.buyThenPay;
-  return s.shape === "overdue" && s.renewsByItself ? COPY.buyThenRenews : null;
+  // Paid up: "isn't paid" would be false.
+  if (s.shape === "paidUp") return null;
+  return s.shape === "overdue" && s.renewsByItself ? COPY.buyThenRenews : COPY.buyThenRenew;
 }

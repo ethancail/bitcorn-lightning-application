@@ -137,7 +137,7 @@ describe("Execute Now buys only by the plan on the screen", () => {
     node = { ...node, base_unit_usd: 5000 };
     await press("Execute Now");
     expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
-    expect(text()).toContain("Nothing was bought");
+    expect(text()).toMatch(/nothing was bought/i);
     expect(amount().value).toBe("5000");
   });
 
@@ -146,7 +146,7 @@ describe("Execute Now buys only by the plan on the screen", () => {
     stub.getAutoBuyStatus.mockRejectedValue(new TypeError("Failed to fetch"));
     await press("Execute Now");
     expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
-    expect(text()).toContain("Nothing was bought");
+    expect(text()).toMatch(/nothing was bought/i);
   });
 
   it("the plan on the screen is the node's: it buys (permitting control)", async () => {
