@@ -13,7 +13,10 @@
 //
 // The POST ECHOES the price and address this modal rendered — `target`,
 // from the prop until a refusal says they changed, then from a fresh quote
-// — and the server compares them with its own and sends only its own.
+// — and the server compares them with its own and sends only its own. It also
+// echoes the network fee and its rate: the payment goes out at that rate, or, when
+// the fee has moved too far since, comes back here with the new one. Without a fee
+// there is nothing to confirm (Ethan, 2026-12-29).
 //
 // Amounts follow the amount rule through slice 1's formatter (member-first-
 // run-ui slice 5, ruling (6)): dollars over sats in the preview, "$X (N sats)"
@@ -57,7 +60,7 @@ import {
 import { Amount, usableUsd } from "./amount/Amount";
 import { formatSats } from "./amount/amountDescriptor";
 import { inlineAmount } from "./amount/inlineAmount";
-import { payErrorMessage, payMayBeOut } from "./subscriptionPayMessages";
+import { payErrorMessage, payMayBeOut, quoteErrorMessage } from "./subscriptionPayMessages";
 import { depositAddressDisplay, trustCopy, trustStateOfRefusal, type TrustState } from "./paymentTrust";
 
 // This modal's wording for a missing confirmation (G3 ruling R8).
@@ -120,7 +123,9 @@ export default function PayFromNodeModal({
 }) {
   const [state, dispatch] = useReducer(reducePayModal, startAt === "this-node" ? { step: "confirm" } : INITIAL_PAY_MODAL_STATE);
   const [quote, setQuote] = useState<PayFromNodeQuote | null>(null);
-  const [quoteError, setQuoteError] = useState(false);
+  /** Why there is no fee to show, in a sentence; null while there is no error. */
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteTry, setQuoteTry] = useState(0);
   // treasury-price-trust (spec §4 R8): a quote refused because the status is
   // not verified, or names a target this node won't pay. The state shows and
   // no confirm is offered.
@@ -167,16 +172,13 @@ export default function PayFromNodeModal({
     return line ? <p className="sub-fineprint" style={{ marginTop: 10 }}>{line}</p> : null;
   };
 
-  // Fetch the fee estimate when the preview (confirm step) opens. The
-  // send itself doesn't need the quote — LND attaches its own fee at
-  // broadcast — so a failed quote degrades to "estimate unavailable"
-  // without blocking Confirm. Confirm waits only until the quote answers,
-  // since the answer can be a refusal.
+  // Fetch the fee when the preview (confirm step) opens, or opens again. It is part
+  // of what is confirmed, so there is no Confirm without it.
   useEffect(() => {
     if (state.step !== "confirm") return;
     let cancelled = false;
     setQuote(null);
-    setQuoteError(false);
+    setQuoteError(null);
     setQuoteRefusal(null);
     api
       .getPayFromNodeQuote()
@@ -185,17 +187,20 @@ export default function PayFromNodeModal({
         if (cancelled) return;
         const refusal = trustStateOfRefusal(e?.code, e?.body);
         if (refusal) setQuoteRefusal(refusal);
-        else setQuoteError(true);
+        else setQuoteError(quoteErrorMessage(e?.code));
       });
     return () => { cancelled = true; };
-  }, [state.step]);
+  }, [state.step, quoteTry]);
 
   // One send, carrying the echo and the acknowledgements given so far in this
   // session. Each refusal the member can resolve becomes a step.
   async function send(acks: PayModalAcks) {
+    if (!quote) return; // Confirm needs one, and it stays through the steps in between.
     const body: PayFromNodeBody = {
       amount_sats: target.price_sats,
       deposit_address: target.deposit_address,
+      fee_rate: quote.fee_rate,
+      estimated_fee_sats: quote.estimated_fee_sats,
       ...(acks.repeat ? { repeat_acknowledged: true as const } : {}),
       ...(acks.price ? { price_acknowledged: true as const } : {}),
     };
@@ -230,6 +235,10 @@ export default function PayFromNodeModal({
           previousPrice: typeof b.acknowledged_price_sats === "number" ? b.acknowledged_price_sats : null,
           newPrice: b.price_sats,
         });
+      } else if (e?.code === "fee_changed") {
+        setQuote(null);
+        setQuoteTry((n) => n + 1);
+        dispatch({ t: "fee_changed" }); // → confirm, with the new fee
       } else if (e?.code === "pay_target_changed") {
         try {
           const q = await api.getPayFromNodeQuote();
@@ -356,6 +365,21 @@ export default function PayFromNodeModal({
                 </div>
               </div>
             )}
+            {state.step === "confirm" && state.feeChanged && (
+              <div className="sub-alert sub-alert-amber" style={{ marginBottom: 14 }}>
+                <span className="sub-alert-icon" aria-hidden>!</span>
+                <div className="sub-alert-body">
+                  <strong>The network fee changed.</strong> It moved too far from the one
+                  you saw, so nothing was sent. Check the new fee below, then confirm again.
+                </div>
+              </div>
+            )}
+            {quoteError && (
+              <div className="sub-alert sub-alert-amber" role="alert" style={{ marginBottom: 14 }}>
+                <span className="sub-alert-icon" aria-hidden>!</span>
+                <div className="sub-alert-body">{quoteError}</div>
+              </div>
+            )}
             {quoteRefusal && (() => {
               const copy = trustCopy(
                 quoteRefusal,
@@ -402,9 +426,11 @@ export default function PayFromNodeModal({
               </div>
             </dl>
             {rateLine(true)}
-            <p className="sub-fineprint" style={{ marginTop: 10 }}>
-              The exact network fee is set when it sends. {CONFIRMS_LINE}
-            </p>
+            {!quoteError && (
+              <p className="sub-fineprint" style={{ marginTop: 10 }}>
+                Your node sends it at the network fee shown here. {CONFIRMS_LINE}
+              </p>
+            )}
             {startAt === "this-node" && state.step === "confirm" && (
               // Opened straight here (P4): the other way to pay is one click
               // away, not behind Back.
@@ -428,13 +454,19 @@ export default function PayFromNodeModal({
               >
                 Back
               </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleConfirm}
-                disabled={state.step === "sending" || quoteRefusal != null || (!quote && !quoteError)}
-              >
-                {state.step === "sending" ? "Sending…" : "Confirm send"}
-              </button>
+              {quoteError ? (
+                <button className="btn btn-primary" onClick={() => setQuoteTry((n) => n + 1)}>
+                  Try again
+                </button>
+              ) : (
+                <button
+                  className="btn btn-primary"
+                  onClick={handleConfirm}
+                  disabled={state.step === "sending" || quoteRefusal != null || !quote}
+                >
+                  {state.step === "sending" ? "Sending…" : "Confirm send"}
+                </button>
+              )}
             </div>
           </>
         )}

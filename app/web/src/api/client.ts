@@ -850,11 +850,13 @@ export type SubscriptionStatus =
   | SubscriptionStatusNotApplicable;
 
 // Pay-from-node modal (decision 2026-06-11). The quote's amount +
-// deposit_address echo the treasury-truth status; estimated_fee_sats is
-// the member-local LND fee estimate the treasury can't compute.
+// deposit_address echo the treasury-truth status; fee_rate (sat/vB) is the
+// rate the payment goes out at, and estimated_fee_sats what that makes over
+// this node's own coins.
 export type PayFromNodeQuote = {
   amount_sats: number;
   deposit_address: string;
+  fee_rate: number;
   estimated_fee_sats: number;
 };
 
@@ -862,12 +864,14 @@ export type PayFromNodeResult = {
   txid: string;
 };
 
-/** The pay-from-node POST body: the echo of what the modal rendered, and the
- *  member's acknowledgements, present only when given (absent ≠ false: an
- *  absent flag contributes nothing to the confirmation hash). */
+/** The pay-from-node POST body: the echo of what the modal rendered (the fee and
+ *  its rate too), and the member's acknowledgements, present only when given
+ *  (absent ≠ false: an absent flag contributes nothing to the confirmation hash). */
 export type PayFromNodeBody = {
   amount_sats: number;
   deposit_address: string;
+  fee_rate: number;
+  estimated_fee_sats: number;
   repeat_acknowledged?: true;
   price_acknowledged?: true;
 };

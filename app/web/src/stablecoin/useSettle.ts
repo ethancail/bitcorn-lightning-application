@@ -53,7 +53,7 @@ export type SettleStep =
   /** `second`: an approval was confirmed just before. */
   | { kind: "settling"; txHash?: Hex; second: boolean }
   /** `notSent`: certain that this try sent no USDC. */
-  | { kind: "error"; message: string; notSent: boolean; fix?: RefusalFix }
+  | { kind: "error"; message: string; notSent: boolean; fix?: RefusalFix; /** With `see_fee`: BitCorn's fee now, in basis points. */ feeBps?: number }
   /** The page stopped waiting on the wallet ("Stop waiting" or the time limit), or the
    *  wallet's error doesn't say whether the payment went: that of `tryId`. */
   | { kind: "stopped"; message: string; mayBeSent: boolean; tryId?: string }
@@ -65,7 +65,10 @@ export type SettleStep =
 
 export interface SettleInput {
   recipient: string;
+  /** What leaves the wallet, BitCorn's fee in it: not what was typed (amountTyped.ts). */
   amount: string;
+  /** MetaMask's: the rate that amount was worked out with. The BitCorn wallet's window reads the fee itself. */
+  feeBps?: number;
   reference: string;
   /** Whether the check screen showed the wallet's own fee. */
   walletFeeShown: boolean;
@@ -296,6 +299,7 @@ export function useSettle({
         const outcome = await runnerRef.current.run(
           {
             amountUnits,
+            feeBps: input.feeBps ?? -1, // none was shown, so none is right
             walletName,
             walletTakesFeeInUsdc: isMetaMask(connector),
             walletFeeShown: input.walletFeeShown,
@@ -362,6 +366,7 @@ export function useSettle({
               })) as bigint,
             readEthBalance: () => client.getBalance({ address: wallet }),
             readGasPrice: () => client.getGasPrice(),
+            readFeeBps: () => client.readContract({ address: router, abi: SETTLEMENT_ROUTER_ABI, functionName: "feeBps" }) as Promise<number>,
             // Read from the contract, like the balances: no API carries them.
             readPaymentLimit: async () =>
               (await client.readContract({
@@ -506,7 +511,7 @@ export function useSettle({
             return;
           case "refused":
             if (outcome.fix === "see_wallet_fee") setNoEth(true);
-            setStep({ kind: "error", message: outcome.message, notSent: true, fix: outcome.fix });
+            setStep({ kind: "error", message: outcome.message, notSent: true, fix: outcome.fix, feeBps: outcome.feeBps });
             return;
           case "abandoned":
             if (leftRef.current && !outcome.mayBeSent) stoppedByLeaving = true;

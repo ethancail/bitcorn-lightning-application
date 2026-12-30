@@ -1,11 +1,17 @@
-// The treasury's safe copy of its database: hourly, checked before it counts,
-// the newest two good ones kept, with a treasury alert when it stops working.
+// The treasury's safe copy of its database: hourly, and soon after somebody new
+// gets a deposit address; checked before it counts, the newest two good ones kept,
+// with a treasury alert when it stops working.
 // How to use one: docs/RESTORE_TREASURY.md.
 //
 // THE RULE: a good copy is removed only after a newer good one is in place. A
 // copy is written under another name (unfinished-…), checked, flushed, and only
 // then renamed. So a crash, a full disk or a failed check costs the new copy,
 // never an old one.
+//
+// ⚠ A COPY THAT CAN'T BE READ proves nothing and counts for nothing. It is renamed
+// (unreadable-…), so that nobody, the restore guide included, takes it for a good
+// one, and the new copy is measured against the other copies and against what the
+// last good one held (counts.json). It goes once two newer good ones are there.
 //
 // ORDER IS THE NUMBER IN THE NAME, not the time beside it: a clock that moved
 // back would otherwise make the newest copy look like the oldest.
@@ -19,14 +25,16 @@ import fs from "fs";
 import path from "path";
 import { ENV } from "../config/env";
 import type { TreasuryAlert } from "../api/treasury-alerts";
-import type { CopyResult } from "./safeCopyChild";
+import { db } from "./index";
+import { countRecords, isFewer, type Before, type CopyResult, type Records } from "./safeCopyChild";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const GB = 1_000_000_000;
 
 const COPY_EVERY_MS = HOUR;
-const RETRY_AFTER_MS = 10 * MINUTE;
+/** Between two tries, whatever asks for them: many new members can't make a loop. */
+const TRY_AGAIN_MS = 10 * MINUTE;
 const TICK_MS = MINUTE;
 const COPIES_KEPT = 2;
 export const ALERT_AFTER_MS = 3 * HOUR;
@@ -48,18 +56,21 @@ const LIVE = path.join(DB_DIR, "bitcorn.sqlite");
 export const COPY_DIR = `${DB_DIR.replace(/\/+$/, "")}-copy`;
 const SINCE_FILE = path.join(COPY_DIR, "since.txt");
 const REFUSED_FILE = path.join(COPY_DIR, "refused.json");
+const COUNTS_FILE = path.join(COPY_DIR, "counts.json");
 const UNFINISHED = "unfinished-";
+const UNREADABLE = "unreadable-";
 const COPY_NAME = /^bitcorn-(\d{6,})-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)Z\.sqlite$/;
 
 /** What a refused copy says about the records themselves, not about the copying. */
-type RefusedFor = "check_failed" | "fewer_records";
+type RefusedFor = "check_failed" | "fewer_records" | "copies_unreadable";
 export type CopyProblem = "low_space" | "failed" | RefusedFor;
 
-/** The last copy that was refused. In a file, so that a restart doesn't hide it. */
+/** The last copy that was refused, or an older one found unreadable. In a file, so
+ *  that a restart doesn't hide it. */
 export interface RefusedCopy {
   problem: RefusedFor;
   at: number;
-  /** The newest good copy's number then (0: none). A higher one has put it right. */
+  /** The highest number of a copy then (0: none). A good one above it has put it right. */
   after: number;
 }
 
@@ -71,6 +82,10 @@ interface GoodCopy {
 
 /** The good copies, newest first. Other files in the folder are left alone. */
 export function listCopies(): GoodCopy[] {
+  return listNamed("");
+}
+
+function listNamed(prefix: string): GoodCopy[] {
   let names: string[];
   try {
     names = fs.readdirSync(COPY_DIR);
@@ -79,7 +94,7 @@ export function listCopies(): GoodCopy[] {
   }
   const copies: GoodCopy[] = [];
   for (const name of names) {
-    const m = COPY_NAME.exec(name);
+    const m = name.startsWith(prefix) ? COPY_NAME.exec(name.slice(prefix.length)) : null;
     if (!m) continue;
     copies.push({
       file: path.join(COPY_DIR, name),
@@ -90,12 +105,25 @@ export function listCopies(): GoodCopy[] {
   return copies.sort((a, b) => b.number - a.number || b.madeAt - a.madeAt);
 }
 
-function readRefused(): RefusedCopy | null {
+function readJson<T>(file: string): T | null {
   try {
-    return JSON.parse(fs.readFileSync(REFUSED_FILE, "utf8")) as RefusedCopy;
+    return JSON.parse(fs.readFileSync(file, "utf8")) as T;
   } catch {
     return null;
   }
+}
+
+/** Whole or not at all: a crash can't leave half of it. */
+function writeJson(file: string, value: unknown): void {
+  const part = path.join(COPY_DIR, `${UNFINISHED}${path.basename(file)}`);
+  fs.writeFileSync(part, JSON.stringify(value), { mode: 0o600, flush: true });
+  fs.renameSync(part, file);
+}
+
+/** What the last good copy held. Null before the first copy by a version that writes it, or when it is damaged. */
+function readCounts(): Records | null {
+  const c = readJson<Records>(COUNTS_FILE);
+  return Number.isInteger(c?.members) && Number.isInteger(c?.payments) ? c : null;
 }
 
 function freeBytes(): number {
@@ -113,13 +141,17 @@ function removeUnfinished(): void {
   }
 }
 
-type CopyRunner = (live: string, to: string, lastGood: string | null) => Promise<CopyResult | { ok: false; reason: "low_space" }>;
+type CopyRunner = (
+  live: string,
+  to: string,
+  before: Before,
+) => Promise<CopyResult | { ok: false; reason: "low_space"; unreadable: string[] }>;
 
 /** Runs safeCopyChild in its own process, with an empty environment (the API's holds secrets). */
-const runChild: CopyRunner = (live, to, lastGood) =>
+const runChild: CopyRunner = (live, to, before) =>
   new Promise((resolve, reject) => {
     const script = path.join(__dirname, `safeCopyChild${path.extname(__filename)}`);
-    const child = spawn(process.execPath, [...process.execArgv, script, live, to, lastGood ?? ""], {
+    const child = spawn(process.execPath, [...process.execArgv, script, live, to, JSON.stringify(before)], {
       env: {},
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -147,7 +179,7 @@ const runChild: CopyRunner = (live, to, lastGood) =>
     });
     child.on("close", (code) => {
       clearInterval(watch);
-      if (stopped === "low_space") return resolve({ ok: false, reason: "low_space" });
+      if (stopped === "low_space") return resolve({ ok: false, reason: "low_space", unreadable: [] });
       if (stopped === "timeout") return reject(new Error("took longer than 30 minutes"));
       if (stopped === "unwatched") return reject(new Error("the free disk space could not be read"));
       if (code !== 0) return reject(new Error(errors.trim() || `the copy process ended with ${code}`));
@@ -177,19 +209,25 @@ export async function makeSafeCopy(
       return "low_space";
     }
 
-    const [newest] = listCopies();
-    const number = (newest?.number ?? 0) + 1;
+    const good = listCopies();
+    const aside = listNamed(UNREADABLE);
+    const number = Math.max(0, ...[...good, ...aside].map((c) => c.number)) + 1;
     const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
     const name = `bitcorn-${String(number).padStart(6, "0")}-${stamp}Z.sqlite`;
     unfinished = path.join(COPY_DIR, `${UNFINISHED}${process.pid}-${name}`);
 
-    const result = await (deps.run ?? runChild)(LIVE, unfinished, newest?.file ?? null);
+    const before = { copies: [...good, ...aside].map((c) => c.file), counts: readCounts() };
+    const result = await (deps.run ?? runChild)(LIVE, unfinished, before);
+    const bad = good.filter((c) => result.unreadable.includes(c.file));
+    for (const c of bad) {
+      console.warn(`[safe-copy] can't be read, set aside: ${path.basename(c.file)}`);
+      fs.renameSync(c.file, path.join(COPY_DIR, `${UNREADABLE}${path.basename(c.file)}`));
+    }
+    const tell = (problem: RefusedFor) =>
+      writeJson(REFUSED_FILE, { problem, at: Date.now(), after: number - 1 } satisfies RefusedCopy);
     if (!result.ok) {
       console.warn(`[safe-copy] not kept: ${result.reason}`);
-      if (result.reason !== "low_space") {
-        const refused: RefusedCopy = { problem: result.reason, at: Date.now(), after: newest?.number ?? 0 };
-        fs.writeFileSync(REFUSED_FILE, JSON.stringify(refused), { mode: 0o600 });
-      }
+      if (result.reason !== "low_space") tell(result.reason);
       return result.reason;
     }
 
@@ -198,10 +236,16 @@ export async function makeSafeCopy(
     const dir = fs.openSync(COPY_DIR, "r");
     fs.fsyncSync(dir);
     fs.closeSync(dir);
+    writeJson(COUNTS_FILE, result.records);
+    if (bad.length > 0) tell("copies_unreadable");
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     console.log(`[safe-copy] made ${name} (${toMb(sizeOf(path.join(COPY_DIR, name)))} MB in ${seconds} s)`);
 
-    for (const old of listCopies().slice(COPIES_KEPT)) fs.rmSync(old.file, { force: true });
+    const now = listCopies();
+    const oldestKept = now[COPIES_KEPT - 1]?.number ?? 0;
+    for (const old of [...now, ...listNamed(UNREADABLE)]) {
+      if (old.number < oldestKept) fs.rmSync(old.file, { force: true });
+    }
     return null;
   } catch (err: any) {
     console.warn("[safe-copy] failed:", err?.message ?? String(err));
@@ -226,16 +270,44 @@ function toMb(bytes: number): number {
 let isTreasury = false;
 let running = false;
 let problem: CopyProblem | null = null;
-let failedAt: number | null = null;
+/** When this process last tried, in its uptime. */
+let triedAt: number | null = null;
 
 const uptimeMs = () => process.uptime() * 1000;
 const knownPast = (t: number | null, nowMs: number): number | null =>
   t !== null && t <= nowMs + CLOCK_SLACK_MS ? t : null;
 
-/** Due an hour after the newest good copy, and at once if that copy's time is in the future. */
-export function isCopyDue(newestAt: number | null, nowMs: number): boolean {
-  const at = knownPast(newestAt, nowMs);
-  return at === null || nowMs - at >= COPY_EVERY_MS;
+/**
+ * Due an hour after the newest good copy, and at once if that copy's time is in
+ * the future, or if the live records can't be read (`live` null) or are fewer: the
+ * copy is then refused, and that is what tells the operator.
+ *
+ * Due soon when there are more members, which means a deposit address was given to
+ * somebody new. That address is the one thing a restored copy can't find again; what
+ * was paid to it, the chain still has. And soon after a start, whose copy is
+ * the full check of a file that a power cut may have damaged.
+ */
+export function isCopyDue(s: {
+  newestAt: number | null;
+  nowMs: number;
+  afterStart: boolean;
+  live: Records | null;
+  last: Records | null;
+}): boolean {
+  const at = knownPast(s.newestAt, s.nowMs);
+  if (at === null || s.nowMs - at >= COPY_EVERY_MS) return true;
+  if (s.live === null || (s.last !== null && isFewer(s.live, s.last))) return true;
+  const soon = s.afterStart || s.last === null || s.live.members > s.last.members;
+  return soon && s.nowMs - at >= TRY_AGAIN_MS;
+}
+
+/** Null when the live member tables can't be read. */
+function readLive(): Records | null {
+  try {
+    return countRecords(db);
+  } catch {
+    return null;
+  }
 }
 
 /** When this treasury first ran a version that makes copies; written once. */
@@ -257,13 +329,14 @@ async function tick(ownPubkey: () => string | null): Promise<void> {
     if (!isTreasury) return;
     fs.mkdirSync(COPY_DIR, { recursive: true, mode: 0o700 });
     if (readSince() === null) fs.writeFileSync(SINCE_FILE, `${new Date().toISOString()}\n`, { mode: 0o600 });
-    if (failedAt !== null && uptimeMs() - failedAt < RETRY_AFTER_MS) return;
-    if (!isCopyDue(listCopies()[0]?.madeAt ?? null, Date.now())) return;
+    if (triedAt !== null && uptimeMs() - triedAt < TRY_AGAIN_MS) return;
+    const newestAt = listCopies()[0]?.madeAt ?? null;
+    if (!isCopyDue({ newestAt, nowMs: Date.now(), afterStart: triedAt === null, live: readLive(), last: readCounts() })) return;
+    triedAt = uptimeMs();
     problem = await makeSafeCopy();
-    failedAt = problem ? uptimeMs() : null;
   } catch (err: any) {
     problem = "failed";
-    failedAt = uptimeMs();
+    triedAt = uptimeMs();
     console.warn("[safe-copy] failed:", err?.message ?? String(err));
   } finally {
     running = false;
@@ -296,7 +369,7 @@ export function getSafeCopyState(): SafeCopyState {
     since: readSince(),
     uptimeMs: uptimeMs(),
     problem,
-    refused: readRefused(),
+    refused: readJson<RefusedCopy>(REFUSED_FILE),
   };
 }
 
@@ -326,6 +399,17 @@ const REFUSED_WORDS: Record<RefusedFor, Record<"now" | "putRight", { heading: st
       message: "The database had fewer members or payments than before. It has as many again. Check the Members page.",
     },
   },
+  copies_unreadable: {
+    now: {
+      heading: "The safe copies can't be read",
+      message:
+        "None of the safe copies can be read. The treasury can't tell whether member records are missing, so it keeps no new copy. Ask for help.",
+    },
+    putRight: {
+      heading: "A safe copy couldn't be read",
+      message: "A newer copy is in place. If this comes back, the disk may be failing.",
+    },
+  },
 };
 
 function lastGoodCopyWords(state: SafeCopyState, nowMs: number): string {
@@ -352,6 +436,11 @@ function refusedCopyAlert(state: SafeCopyState, nowMs: number): { alert: Treasur
     if (at === null || nowMs - at > REFUSED_SHOWN_MS) return null;
   }
   const words = REFUSED_WORDS[refused.problem][putRight ? "putRight" : "now"];
+  // With no readable copy, another try ends the same: somebody has to look.
+  const next =
+    refused.problem === "copies_unreadable"
+      ? ""
+      : ` ${lastGoodCopyWords(state, nowMs)} The treasury tries again every 10 minutes.`;
   return {
     putRight,
     alert: {
@@ -360,8 +449,7 @@ function refusedCopyAlert(state: SafeCopyState, nowMs: number): { alert: Treasur
       severity: "warning",
       message: putRight
         ? `${words.message} This message goes away by itself within a day.`
-        : `${words.message} ${lastGoodCopyWords(state, nowMs)} The treasury tries again every 10 minutes. ` +
-          "Don't uninstall the app.",
+        : `${words.message}${next} Don't uninstall the app.`,
       data: {
         problem: refused.problem,
         refused_at: refused.at,

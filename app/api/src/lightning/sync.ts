@@ -9,6 +9,7 @@ import type { NodeRole } from "../types/node";
 import { createTickTimer, formatTickTiming } from "./syncTiming";
 import { getHubChannel } from "./hubChannel";
 import { recordLndVersion } from "./lndVersion";
+import { applyFeePolicyWhereDue } from "./fees";
 import { settleChannelFees } from "../utils/loss-cap";
 import { settleStaleExpansions } from "../api/treasury-expansion";
 import { settleStaleRotations } from "../api/treasury-rotation";
@@ -134,6 +135,12 @@ async function runRound(): Promise<SyncResult> {
     // read settles nothing; the next round asks again.
     await timer.time("settleChannelFees", () => settleChannelFees()).catch((err) =>
       console.warn("[sync] could not settle a channel's network fee:", err?.message ?? err));
+
+    // A channel opened since the last save gets the treasury's routing fee.
+    if (nodeRole === "treasury") {
+      await timer.time("applyFeePolicyWhereDue", () => applyFeePolicyWhereDue(channels)).catch((err) =>
+        console.warn("[sync] could not set the routing fee on a new channel:", err?.message ?? err));
+    }
 
     await timer.time("settleStaleExpansions", () => settleStaleExpansions(channels)).catch((err) =>
       console.warn("[sync] could not ask LND about an unfinished channel opening:", err?.message ?? err));

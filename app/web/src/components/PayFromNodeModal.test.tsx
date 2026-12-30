@@ -43,7 +43,7 @@ let root: Root | null = null;
 
 beforeEach(() => {
   stub.getExchangeRate.mockResolvedValue({ usd: 60_000, source: "coinbase", fetched_at: Date.now(), age_ms: 0, state: "fresh" });
-  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, estimated_fee_sats: 1_234 });
+  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
   stub.payFromNode.mockReset();
 });
 
@@ -202,7 +202,7 @@ describe("R6 and R10: repeat_ack and details-changed as ruled", () => {
 
   it("details-changed: the warning shows, with the re-quoted amount", async () => {
     await mountInCard();
-    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: 45_000, deposit_address: ADDR, estimated_fee_sats: 1_234 });
+    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: 45_000, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
     await confirmRefusedWith(refusal(409, { error: "pay_target_changed" }));
     const notice = [...document.querySelectorAll(".sub-pay-modal .sub-alert")]
       .find((n) => n.textContent?.includes("The payment details changed."));
@@ -269,14 +269,47 @@ describe("Confirm waits for the quote's answer", () => {
     expect(stub.payFromNode).not.toHaveBeenCalled();
   });
 
-  it("a quote that fails without refusing leaves Confirm working", async () => {
+  // Ethan, 2026-12-29: "With no source at all it waits, and says so." It used to leave Confirm working.
+  it("without a fee there is nothing to confirm: it says that nothing was sent, and can be asked again", async () => {
     stub.getPayFromNodeQuote.mockRejectedValue(refusal(502, { error: "fee_estimate_failed" }));
-    stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
     await mountInCard();
     await toConfirm();
-    expect(cardText()).toContain("estimate unavailable");
+    expect(buttonNamed("Confirm send")).toBeUndefined();
+    expect(document.querySelector('.sub-pay-modal [role="alert"]')!.textContent).toContain("Nothing was sent.");
+    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
+    await act(async () => { buttonNamed("Try again")!.click(); });
+    await flush();
+    expect(buttonNamed("Confirm send")!.disabled).toBe(false);
+    expect(stub.payFromNode).not.toHaveBeenCalled();
+  });
+});
+
+// Catches: a payment confirmed at one fee and sent at another.
+describe("the fee shown is the fee confirmed", () => {
+  it("a fee that moved too far is shown again, and only the new one is then confirmed", async () => {
+    await mountInCard();
+    stub.payFromNode.mockRejectedValueOnce(refusal(409, { error: "fee_changed" }));
+    await toConfirm();
+    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 20, estimated_fee_sats: 3_060 });
     await act(async () => { buttonNamed("Confirm send")!.click(); });
+    await flush();
+    expect(stub.payFromNode.mock.calls[0][0]).toMatchObject({ fee_rate: 8, estimated_fee_sats: 1_234 });
     expect(stub.payFromNode).toHaveBeenCalledTimes(1);
+    expect(cardText()).toContain("nothing was sent");
+    expect(lines([...document.querySelectorAll(".sub-pay-preview dd")][2])).toContain("sats:~3,060 sats");
+    stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    expect(stub.payFromNode.mock.calls[1][0]).toMatchObject({ fee_rate: 20, estimated_fee_sats: 3_060 });
+  });
+
+  it("the steps in between keep the fee that was shown", async () => {
+    await mountInCard();
+    await confirmRefusedWith(repeatRefusal());
+    stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
+    await act(async () => { buttonNamed("Send another payment")!.click(); });
+    expect(stub.payFromNode.mock.calls[1][0]).toEqual({
+      amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234, repeat_acknowledged: true,
+    });
   });
 });
 
@@ -317,7 +350,7 @@ describe("slice 5 (6): the payment window's wording", () => {
     expect(cardText()).toContain("Pay $25.20 (42,000 sats) to your membership address.");
     await toConfirm();
     expect(cardText()).toContain("Sends an on-chain payment from your node's wallet to your membership address.");
-    expect(cardText()).toContain(`The exact network fee is set when it sends. ${CONFIRMS}`);
+    expect(cardText()).toContain(`Your node sends it at the network fee shown here. ${CONFIRMS}`);
   });
 
   // Restored by Ethan's W2 ruling (1), 2026-12-10: the step that says money moved.

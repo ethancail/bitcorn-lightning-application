@@ -1,6 +1,7 @@
-// guards: trust
+// guards: trust, consent-text
 // catches: a wallet linked after the member backed out ("Keep this wallet", or
-// leaving the page) because they answered MetaMask's signature request late.
+// leaving the page) because they answered MetaMask's signature request late; and a
+// member told one thing about the signature before linking and another where they agree to it.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -35,6 +36,9 @@ import LinkWalletStep from "./LinkWalletStep";
 let host: HTMLDivElement;
 let root: Root;
 let signed: (signature: string) => void;
+/** What each screen says of the message to sign: before linking, and beside the button that asks for the signature. */
+let toldOfIt: (string | undefined)[];
+const told = () => /You'll (sign|be asked to sign) [^]*?(money|nonce)\./.exec(host.textContent!)?.[0];
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const clickFirst = async () => { await act(async () => { host.querySelector("button")!.click(); }); await flush(); };
 
@@ -45,7 +49,9 @@ beforeEach(async () => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => { root.render(<LinkWalletStep onLinked={() => {}} />); });
+  toldOfIt = [told()];
   await clickFirst(); // Link MetaMask
+  toldOfIt.push(told());
   await clickFirst(); // Yes, sign in MetaMask
   expect(stub.sign).toHaveBeenCalledTimes(1);
 });
@@ -63,4 +69,10 @@ it("refuses: a signature given after the member backed out links nothing", async
   signed("0xsig");
   await flush();
   expect(stub.register).not.toHaveBeenCalled();
+});
+
+it("the member agrees to the signature by the same words that they were told before", async () => {
+  expect(toldOfIt[0]).toMatch(/node's ID.*wallet's address.*this page's address.*one-time code.*moves no money/);
+  expect(toldOfIt[1]).toBe(toldOfIt[0]);
+  await act(async () => root.unmount());
 });

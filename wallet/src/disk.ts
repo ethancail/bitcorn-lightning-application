@@ -6,6 +6,7 @@
 // The two can't disagree in a way that calls a payment unsent. Only that something is about to leave is kept here, never how it ended: a record from here is
 // one that nobody has said the end of, and its end is looked up like any other's. How it ended is in localStorage alone, and what is there is never changed from here.
 import type { Hex } from "viem";
+import { storeName } from "./config.ts";
 import { putBack, type SentRecord } from "./money.ts";
 
 /** `read`: every record on the disk is known here now. `writes`: this page has just seen a strict write done. Without one or the other the wallet still works, and says less (`askedBefore`, `knowsAll`). */
@@ -24,7 +25,7 @@ const inTime = async <T>(what: Promise<T>, ms: number): Promise<T> => {
 
 async function run<T>(store: "sent" | "try", mode: IDBTransactionMode, what: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await new Promise<IDBDatabase>((ok, no) => {
-    const r = indexedDB.open("bitcorn-wallet", 1);
+    const r = indexedDB.open(storeName("bitcorn-wallet"), 1);
     r.onupgradeneeded = () => { r.result.createObjectStore("sent", { keyPath: "hash" }); r.result.createObjectStore("try"); };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);

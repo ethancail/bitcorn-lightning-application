@@ -54,10 +54,10 @@ export default function GetPaid({
         <CopyAddress address={walletAddress} className="btn btn-primary btn-lg" />
       </div>
       <p className="hint">
-        {!offered
-          ? `Ask them to send USDC on the Base network. If they pay through BitCorn, a ${rate}fee comes out of what you receive and the payment shows in your list. Any other way, it only shows in your balance.`
-          : AMOUNT_TYPED === "what_they_get"
-          ? `Ask for the full amount you're owed. If they pay from a BitCorn wallet, BitCorn's ${rate}fee goes on top and they pay it. If they pay through BitCorn with MetaMask, the fee comes out of what you get. Paid any other way, it shows only in your balance, not in your list.`
+        {!offered && "Ask them to send USDC on the Base network. "}
+        {AMOUNT_TYPED === "what_they_get"
+          // Not a promise: the contract takes its fee out of what it is sent, so whoever asks it without this page's total, an older one included, brings less.
+          ? `Ask for the full amount you're owed. If they pay through BitCorn, its ${rate}fee goes on top and they pay it. If their BitCorn is an older version, the fee can come out of what you get. Paid any other way, it shows only in your balance, not in your list.`
           : `If they pay through BitCorn, a ${rate}fee comes out of what you receive and the payment shows in your list. Any other way, it only shows in your balance.`}
       </p>
     </>

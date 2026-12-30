@@ -4,7 +4,6 @@ import {
   parseStatusForPayment,
   parseCreditState,
   classifySendError,
-  classifyFeeRateError,
   errorHttpStatus,
   acquireSendLock,
   releaseSendLock,
@@ -104,21 +103,6 @@ describe("classifySendError — LND send error → app error code", () => {
   });
 });
 
-describe("classifyFeeRateError — fee-rate failure → lnd_unavailable vs fee_estimate_failed", () => {
-  it("maps connection failures to lnd_unavailable", () => {
-    expect(classifyFeeRateError([503, "FailedToConnect"]).code).toBe("lnd_unavailable");
-    expect(classifyFeeRateError(new Error("connect ECONNREFUSED 127.0.0.1:10009")).code).toBe(
-      "lnd_unavailable",
-    );
-  });
-
-  it("maps any other fee-rate failure to fee_estimate_failed, preserving detail", () => {
-    const r = classifyFeeRateError(new Error("no fee estimate available for target"));
-    expect(r.code).toBe("fee_estimate_failed");
-    expect(r.detail).toContain("no fee estimate");
-  });
-});
-
 describe("errorHttpStatus — error code → HTTP status", () => {
   const cases: Array<[PayFromNodeError, number]> = [
     ["payment_in_flight", 409],
@@ -134,6 +118,8 @@ describe("errorHttpStatus — error code → HTTP status", () => {
     ["settlement_overdue", 409],
     ["price_above_acknowledged", 409],
     ["price_unacknowledged", 409],
+    ["fee_changed", 409],
+    ["fee_rate_too_low", 409],
   ];
   it.each(cases)("%s → %i", (code, status) => {
     expect(errorHttpStatus(code)).toBe(status);

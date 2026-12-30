@@ -23,6 +23,8 @@ export type AutoPayAlertType =
   | "AUTOPAY_INSUFFICIENT_FUNDS"
   | "AUTOPAY_LND_UNAVAILABLE"
   | "AUTOPAY_PAYMENT_FAILED"
+  // No network fee rate for a long time: the renewal waits for one. Raised by
+  // the scheduler once it has lasted (Ethan, 2026-12-29).
   | "AUTOPAY_FEE_ESTIMATE_FAILED"
   | "AUTOPAY_SUCCEEDED"
   // An earlier payment has not been credited after the hold time; auto-pay
@@ -57,17 +59,18 @@ export const SEVERITY_BY_TYPE: Record<AutoPayAlertType, AutoPayAlertSeverity> = 
   AUTOPAY_PAY_TARGET_REFUSED: "warning",
 };
 
-/** The four SEND-FAILURE types — the recoverable set that auto-clears on a
+/** The three SEND-FAILURE types — the recoverable set that auto-clears on a
  *  subsequent successful pay or once the member is paid up, and the only types
  *  that feed the trigger's wait between tries (autoPayTrigger.ts). AUTOPAY_SUCCEEDED is
  *  excluded, and so are the two guard types: they report a hold the marker or
  *  the ceiling already enforces, are raised once per cause, and resolve when
- *  their cause clears (pay-from-node spec §4.3, ruled 2026-11-05). */
+ *  their cause clears (pay-from-node spec §4.3, ruled 2026-11-05). So does
+ *  AUTOPAY_FEE_ESTIMATE_FAILED since 2026-12-29: waiting for a rate is no failed
+ *  try, and must not slow auto-pay down. */
 export const SEND_FAILURE_TYPES: AutoPayAlertType[] = [
   "AUTOPAY_INSUFFICIENT_FUNDS",
   "AUTOPAY_LND_UNAVAILABLE",
   "AUTOPAY_PAYMENT_FAILED",
-  "AUTOPAY_FEE_ESTIMATE_FAILED",
 ];
 
 /** The minimal shape of an existing alert the decision functions read. The
@@ -116,8 +119,9 @@ export interface AutoPayAlertResolution {
  * settlement marker's silent deferral until the hold time; past it the
  * refusal is `settlement_overdue`, which alerts (pay-from-node spec §3.6).
  * The two price-ceiling refusals share one alert type, told apart by its
- * context's reason. `pay_target_changed` and `repeat_unacknowledged` arise
- * only on the manual path.
+ * context's reason. `pay_target_changed`, `fee_changed` and
+ * `repeat_unacknowledged` arise only on the manual path. `fee_estimate_failed`
+ * never comes here from the scheduler, which waits instead.
  */
 export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType | null {
   switch (error) {
@@ -126,6 +130,8 @@ export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType 
     case "lnd_unavailable":
       return "AUTOPAY_LND_UNAVAILABLE";
     case "send_failed":
+    // LND refused the rate as too low: a failed try, which sent nothing.
+    case "fee_rate_too_low":
       return "AUTOPAY_PAYMENT_FAILED";
     case "fee_estimate_failed":
       return "AUTOPAY_FEE_ESTIMATE_FAILED";
@@ -151,6 +157,7 @@ export function classifyAutoPayError(error: PayFromNodeError): AutoPayAlertType 
     // Paid up between auto-pay's two looks at the status: nothing to tell.
     case "nothing_due":
     case "pay_target_changed":
+    case "fee_changed":
     case "repeat_unacknowledged":
       return null;
   }

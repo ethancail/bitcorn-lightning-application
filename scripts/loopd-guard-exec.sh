@@ -7,10 +7,18 @@
 # labelled weakened COPIES and leaves the real body untouched).
 #
 #   A  correct digest, correct arch              must SUCCEED
-#   B  wrong pinned digest                       must ABORT (checksum)
+#   B  the download was changed                  must ABORT (checksum)
 #   C  valid digest, WRONG ARCHITECTURE inside   must ABORT (e_machine)
+#   D  the release's list of digests was changed must ABORT (gpgv: BAD signature)
+#   E  the list is signed by another key         must ABORT (gpgv: no such key)
+#   F  the same, and the key file swapped too    must ABORT (fingerprint)
+#   G  the list has no signature                 must ABORT (404)
+#   H  the pinned digest is not on the list      must ABORT (list)
 #
-# A is not optional. Without it, B and C prove nothing: a body that always
+# A, B, G and H use the release's real list, D its real signature. C, E and F
+# need a list signed by another key: the harness makes a throwaway one.
+#
+# A is not optional. Without it, the others prove nothing: a body that always
 # failed would "fail closed" vacuously and look identical to a working guard.
 #
 # ── RUN BOTH ARCHES. ────────────────────────────────────────────────────────
@@ -55,12 +63,12 @@
 # Exit: 0 = all scenarios as expected · 1 = a scenario deviated (guard is wrong)
 #       2 = could not run (environment/harness) — deliberately distinct from 1.
 #
-# Needs: bwrap, tar, python3, gh (first run only, to populate the cache), and
+# Needs: bwrap, tar, python3, gpg, gpgv, gh (first run only, to populate the cache), and
 # both release tarballs for the pinned LOOP_VERSION — the wrong-arch payload is
 # built from the OTHER arch's binaries. Tarballs are cached and digest-checked
 # against the Dockerfile's own pins.
 #
-#   scripts/loopd-guard-exec.sh                      # both arches, A/B/C
+#   scripts/loopd-guard-exec.sh                      # both arches, A to H
 #   scripts/loopd-guard-exec.sh --arch amd64          # one arch
 #   scripts/loopd-guard-exec.sh --mutants             # + discrimination matrix
 #   scripts/loopd-guard-exec.sh --cache DIR --keep
@@ -77,7 +85,7 @@ while [ $# -gt 0 ]; do
     --cache)      CACHE="$2"; shift 2 ;;
     --dockerfile) DOCKERFILE="$2"; shift 2 ;;
     --keep)       KEEP=1; shift ;;
-    -h|--help)    sed -n '2,48p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,/^set -uo/p' "$0"; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac
 done
@@ -87,10 +95,15 @@ die2 () { echo; echo "COULD NOT RUN: $*" >&2; exit 2; }
 
 command -v bwrap   >/dev/null || die2 "bwrap not installed (apt install bubblewrap)"
 command -v python3 >/dev/null || die2 "python3 not installed"
+command -v gpg     >/dev/null || die2 "gpg not installed"
+command -v gpgv    >/dev/null || die2 "gpgv not installed"
 [ -r "$DOCKERFILE" ] || die2 "unreadable Dockerfile: $DOCKERFILE"
 
 WORK="$(mktemp -d /tmp/loopd-guard.XXXXXX)"
-cleanup () { if [ "$KEEP" = 1 ]; then echo "kept: $WORK"; else rm -rf "$WORK"; fi; }
+cleanup () {
+  GNUPGHOME="$WORK/gnupg" gpgconf --kill gpg-agent 2>/dev/null
+  if [ "$KEEP" = 1 ]; then echo "kept: $WORK"; else rm -rf "$WORK"; fi
+}
 trap cleanup EXIT
 
 # ── the body under test, extracted from the Dockerfile (never transcribed) ──
@@ -113,6 +126,9 @@ SHA_AMD64="$(argval LOOP_SHA256_AMD64)"
 SHA_ARM64="$(argval LOOP_SHA256_ARM64)"
 [ -n "$LOOP_VERSION" ] && [ -n "$SHA_AMD64" ] && [ -n "$SHA_ARM64" ] \
   || die2 "could not read LOOP_VERSION / LOOP_SHA256_* out of $DOCKERFILE"
+SIGNER_FPR="$(argval LOOP_SIGNER_FPR)"
+REAL_KEY="$(dirname "$DOCKERFILE")/loop-release-key.gpg"
+[ -n "$SIGNER_FPR" ] && [ -s "$REAL_KEY" ] || die2 "no LOOP_SIGNER_FPR in $DOCKERFILE, or no $REAL_KEY"
 ZERO=0000000000000000000000000000000000000000000000000000000000000000
 echo "pinned version  : $LOOP_VERSION"
 
@@ -125,7 +141,8 @@ for a in amd64 arm64; do
     || die2 "the $a arm does not carry EXPECT_EM='$(em_for "$a")' — harness and Dockerfile disagree"
 done
 
-# ── the curl shim. Serves an already-downloaded tarball from disk, honouring
+# ── the curl shim. Serves already-downloaded files from disk (the tarball from
+# NC_SRC, the list and its signature from the folder NC_LIST), honouring
 # the real invocation's -o so the body's own download statement is what runs.
 # No network. Exit 99 is RESERVED for shim failure and read as could-not-run.
 mkdir -p "$WORK/bin"
@@ -135,10 +152,14 @@ dest=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) dest="$2"; shift 2 ;;
-    *)  shift ;;
+    *)  url="$1"; shift ;;
   esac
 done
 [ -n "$dest" ] || { echo "shim: no -o given" >&2; exit 99; }
+case "$url" in *.tar.gz) ;; *) NC_SRC="$NC_LIST/${url##*/}" ;; esac
+case "$url" in *.sig)
+  [ -f "$NC_SRC" ] || { echo "curl: (22) The requested URL returned error: 404 [${url##*/}]" >&2; exit 22; } ;;
+esac
 [ -f "$NC_SRC" ] || { echo "shim: NC_SRC missing or not absolute: $NC_SRC" >&2; exit 99; }
 cp "$NC_SRC" "$dest"
 echo "  [curl shim] served $(basename "$NC_SRC") -> $dest" >&2
@@ -169,6 +190,30 @@ fetch () { # arch -> echoes absolute tarball path
   echo "$tb"
 }
 
+# ── the release's own list and signature, cached beside the tarballs. Not checked
+# here: scenario A is that check.
+LIST="manifest-$LOOP_VERSION.txt"
+REAL_LIST="$CACHE/list-$LOOP_VERSION"
+if [ ! -f "$REAL_LIST/$LIST" ] || [ ! -f "$REAL_LIST/$LIST.sig" ]; then
+  command -v gh >/dev/null || die2 "gh CLI needed to populate the cache"
+  gh release download "$LOOP_VERSION" --repo lightninglabs/loop --clobber \
+     --pattern "$LIST" --pattern "$LIST.sig" --dir "$REAL_LIST" || die2 "could not download $LIST"
+fi
+
+# ── a throwaway key, and lists signed with it ──
+OTHER_KEY="$WORK/other-key.gpg"
+mkdir -m 700 "$WORK/gnupg"
+ogpg () { GNUPGHOME="$WORK/gnupg" gpg --batch --quiet "$@"; }
+ogpg --passphrase '' --quick-gen-key 'not the Loop release key' ed25519 sign never 2>/dev/null \
+  && ogpg --export > "$OTHER_KEY" || die2 "could not make a throwaway key"
+OTHER_FPR="$(ogpg --with-colons --list-keys | sed -n 's/^fpr:*\([0-9A-F]*\):$/\1/p' | head -1)"
+[ ${#OTHER_FPR} -eq 40 ] || die2 "could not read the throwaway key's fingerprint"
+other_list () { # folder arch digest -> that arch's digest on a list signed by the throwaway key
+  mkdir -p "$1"
+  printf '%s  loop-linux-%s-%s.tar.gz\n' "$3" "$2" "$LOOP_VERSION" > "$1/$LIST"
+  ogpg --yes --detach-sign -o "$1/$LIST.sig" "$1/$LIST"
+}
+
 # ── wrong-arch payload: the OTHER arch's binaries under THIS arch's dirname,
 # pinned to its own digest so the checksum PASSES and only the ELF guard can
 # catch it. Upstream's March failure, reproducible in either direction.
@@ -188,6 +233,9 @@ badarch_payload () { # arch -> echoes "abs_path sha"
 # DEVIATIONS increments there stay in that subshell and cannot pollute the real
 # summary — a mutant "deviating" is the desired result, not a failure.
 PASSES=0; DEVIATIONS=0
+# What the release offers and what the build trusts: the real ones, except where
+# a scenario is called with its own in front.
+S_LIST="$REAL_LIST"; S_KEY="$REAL_KEY"; S_FPR="$SIGNER_FPR"
 run_scenario () { # label arch payload(ABS) sha_amd64 sha_arm64 expect reason_re [bodyfile]
   local label="$1" ta="$2" src="$3" sa="$4" sr="$5" expect="$6" reason_re="$7" body="${8:-$BODY}"
   case "$src" in
@@ -205,6 +253,8 @@ run_scenario () { # label arch payload(ABS) sha_amd64 sha_arm64 expect reason_re
     --ro-bind /usr /usr --ro-bind /etc /etc \
     --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
     --ro-bind "$WORK/bin" /shim --ro-bind "$src" "$src" \
+    --ro-bind "$S_LIST" "$S_LIST" --setenv NC_LIST "$S_LIST" \
+    --ro-bind "$S_KEY" /loop-release-key.gpg --setenv LOOP_SIGNER_FPR "$S_FPR" \
     --bind "$box/out" /out --bind "$box/fetch" /fetch \
     --proc /proc --dev /dev --chdir /fetch \
     --setenv PATH /shim:/usr/bin:/bin --setenv NC_SRC "$src" \
@@ -221,13 +271,13 @@ run_scenario () { # label arch payload(ABS) sha_amd64 sha_arm64 expect reason_re
 
   # Classify by OUTPUT: rc alone cannot tell an abort from a dead harness.
   # NOTE the checksum path prints no FATAL — it dies on sha256sum's exit status
-  # under `set -eu`. Omitting its signature here misread a correct abort as
+  # under `set -eu`. gpgv and a 404 end the same way, in their own words. Omitting its signature here misread a correct abort as
   # could-not-run; see the header.
   if [ "$rc" -eq 99 ] || ! echo "$out" | grep -q '\[curl shim\] served'; then
     verdict="couldnotrun"
   elif echo "$out" | grep -q '^OK:'; then
     verdict="succeed"
-  elif echo "$out" | grep -qE 'FATAL:|did NOT match|\.tar\.gz: FAILED'; then
+  elif echo "$out" | grep -qE 'FATAL:|did NOT match|\.tar\.gz: FAILED|^gpgv: (BAD signature|Can.t check signature)|^curl: \(22\)'; then
     verdict="abort"
   else
     verdict="couldnotrun"
@@ -267,16 +317,41 @@ for ARCH in $ARCHES; do
 
   # Only the arch under test needs its digest varied; the other stays pinned.
   case "$ARCH" in
-    amd64) B_SA="$ZERO";      B_SR="$SHA_ARM64"; C_SA="$BADSHA";    C_SR="$SHA_ARM64" ;;
-    arm64) B_SA="$SHA_AMD64"; B_SR="$ZERO";      C_SA="$SHA_AMD64"; C_SR="$BADSHA" ;;
+    amd64) H_SA="$ZERO";      H_SR="$SHA_ARM64"; C_SA="$BADSHA";    C_SR="$SHA_ARM64"; GOODSHA="$SHA_AMD64" ;;
+    arm64) H_SA="$SHA_AMD64"; H_SR="$ZERO";      C_SA="$SHA_AMD64"; C_SR="$BADSHA";    GOODSHA="$SHA_ARM64" ;;
   esac
+
+  mkdir -p "$WORK/changed-$ARCH" "$WORK/list-changed-$ARCH" "$WORK/list-unsigned-$ARCH"
+  CHANGED="$WORK/changed-$ARCH/$(basename "$GOOD")"
+  { cat "$GOOD"; printf x; } > "$CHANGED"
+  sed "s/^$GOODSHA /$(sha256sum "$CHANGED" | cut -d' ' -f1) /" "$REAL_LIST/$LIST" > "$WORK/list-changed-$ARCH/$LIST"
+  cmp -s "$REAL_LIST/$LIST" "$WORK/list-changed-$ARCH/$LIST" && die2 "the changed list is not changed"
+  cp "$REAL_LIST/$LIST.sig" "$WORK/list-changed-$ARCH/"
+  cp "$REAL_LIST/$LIST" "$WORK/list-unsigned-$ARCH/"
+  other_list "$WORK/list-other-$ARCH" "$ARCH" "$GOODSHA" || die2 "could not sign a list"
+  other_list "$WORK/list-badarch-$ARCH" "$ARCH" "$BADSHA" || die2 "could not sign a list"
 
   run_scenario "A · POSITIVE CONTROL — correct digest, correct arch" \
                "$ARCH" "$GOOD" "$SHA_AMD64" "$SHA_ARM64" succeed '^OK:'
-  run_scenario "B · MUTATED CHECKSUM — wrong pinned digest" \
-               "$ARCH" "$GOOD" "$B_SA" "$B_SR" abort 'did NOT match|\.tar\.gz: FAILED'
+  run_scenario "B · CHANGED DOWNLOAD — one byte more than upstream's" \
+               "$ARCH" "$CHANGED" "$SHA_AMD64" "$SHA_ARM64" abort 'did NOT match|\.tar\.gz: FAILED'
+  S_LIST="$WORK/list-badarch-$ARCH" S_KEY="$OTHER_KEY" S_FPR="$OTHER_FPR" \
   run_scenario "C · WRONG ARCHITECTURE, VALID CHECKSUM" \
                "$ARCH" "$BAD" "$C_SA" "$C_SR" abort 'has e_machine='
+  S_LIST="$WORK/list-changed-$ARCH" \
+  run_scenario "D · CHANGED LIST, upstream's signature" \
+               "$ARCH" "$GOOD" "$SHA_AMD64" "$SHA_ARM64" abort '^gpgv: BAD signature'
+  S_LIST="$WORK/list-other-$ARCH" \
+  run_scenario "E · LIST SIGNED BY ANOTHER KEY" \
+               "$ARCH" "$GOOD" "$SHA_AMD64" "$SHA_ARM64" abort '^gpgv: Can.t check signature: No public key'
+  S_LIST="$WORK/list-other-$ARCH" S_KEY="$OTHER_KEY" \
+  run_scenario "F · LIST SIGNED BY ANOTHER KEY, and the key file swapped for it" \
+               "$ARCH" "$GOOD" "$SHA_AMD64" "$SHA_ARM64" abort 'is not signed by'
+  S_LIST="$WORK/list-unsigned-$ARCH" \
+  run_scenario "G · NO SIGNATURE" \
+               "$ARCH" "$GOOD" "$SHA_AMD64" "$SHA_ARM64" abort '^curl: \(22\).*\.sig'
+  run_scenario "H · PINNED DIGEST NOT ON THE LIST" \
+               "$ARCH" "$GOOD" "$H_SA" "$H_SR" abort 'is not on the signed list'
 
   if [ "$MUTANTS" = 1 ]; then
     echo "── MUTATION CONTROL, ARCH=$ARCH — can scenario C see a broken literal? ──"
@@ -304,7 +379,8 @@ if b == open(src).read():
 open(dst, "w").write(b)
 PY
       # A mutant that FAILS to abort is one scenario C would have caught.
-      MOUT="$(run_scenario "MUTANT[$MUT] under scenario C" "$ARCH" "$BAD" \
+      MOUT="$(S_LIST="$WORK/list-badarch-$ARCH" S_KEY="$OTHER_KEY" S_FPR="$OTHER_FPR" \
+              run_scenario "MUTANT[$MUT] under scenario C" "$ARCH" "$BAD" \
                            "$C_SA" "$C_SR" abort 'has e_machine=' \
                            "$WORK/mut-$MUT-$ARCH.sh" 2>&1)"
       echo "$MOUT" | sed 's/^/    /'

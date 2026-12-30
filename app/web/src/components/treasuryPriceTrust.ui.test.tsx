@@ -83,7 +83,7 @@ beforeEach(() => {
   stub.getAutoPayConfig.mockResolvedValue(autoPay());
   stub.getAutoPayHistory.mockResolvedValue([]);
   stub.getExchangeRate.mockResolvedValue({ usd: 60_000, source: "coinbase", fetched_at: NOW, age_ms: 0, state: "fresh" });
-  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, estimated_fee_sats: 1_234 });
+  stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -159,7 +159,7 @@ describe("the pay modal's quote refusal (spec §4 R8)", () => {
     expect(stub.payFromNode).not.toHaveBeenCalled();
 
     // Anti-vacuity: a quote that comes back leaves Confirm live, and it sends.
-    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, estimated_fee_sats: 1_234 });
+    stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: PRICE, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
     stub.payFromNode.mockResolvedValue({ txid: "ab".repeat(32) });
     await remount(modal());
     await act(async () => { named("Pay from this node")!.click(); });

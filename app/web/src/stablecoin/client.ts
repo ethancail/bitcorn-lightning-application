@@ -58,7 +58,7 @@ export interface WalletStatusResponse {
   /** Since then, by the node's clock, which may not be this computer's. Below 0 when the node's was set back. */
   registered_seconds_ago: number | null;
   is_active: boolean;
-  /** All three only on a node that offers the BitCorn wallet (docs/API.md). */
+  /** All three only on a node that offers the BitCorn wallet (docs/API.md). `wallet_kind: "bitcorn"` alone: it did, and the last wallet this member linked is one. */
   bitcorn_wallet_url?: string;
   /** Which wallet is linked; `other` is MetaMask. */
   wallet_kind?: "bitcorn" | "other" | null;

@@ -1,7 +1,8 @@
 // guards: money, trust, integrity
 // Catches: the membership token reaching a page; a ticket for a wallet the caller
 // picked; the BitCorn wallet showing up on a node where it is off, or on the
-// treasury, or before a treasury knows that it is one; one payment written over
+// treasury, or before a treasury knows that it is one; a member not told that a
+// wallet turned off since is where their money is; one payment written over
 // another; a payment that may have left being taken off the list by anything but
 // a certain answer to the last request for it, or by linking another wallet; a
 // wrong "sent" that nothing can put right; a wallet from another network offered
@@ -132,6 +133,16 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
     expect(workerFetch).not.toHaveBeenCalled();
   };
   ENV.bitcornWalletUrl = null;
+  await off(before);
+  // Turned off with a BitCorn wallet linked: only that it is one, so that the page can say where the money is, also once it is unlinked. Not one of another network, and no word of it once MetaMask is linked.
+  setLinkedKind(MEMBER, "bitcorn");
+  await off(before);
+  db.prepare("UPDATE member_base_wallet SET chain_id = 84532").run();
+  await off({ ...before, wallet_kind: "bitcorn" });
+  await call("DELETE", "/api/stablecoin/wallet");
+  await off({ wallet_address: null, registered_at: null, registered_seconds_ago: null, is_active: false, wallet_kind: "bitcorn" });
+  upsertMemberBaseWallet(MEMBER, LINKED, 1);
+  setLinkedKind(MEMBER, "other");
   await off(before);
   ENV.bitcornWalletUrl = "https://wallet.test";
   iAm(TREASURY);

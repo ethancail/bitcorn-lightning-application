@@ -3,7 +3,7 @@
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
 what doesn't. File names are where to look. Written 2026-12-22; corrected eleven times by 2026-12-26, after independent reviews by AI agents.
 They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money, and in the fixes for those twelve, one about money, and in the fixes for those three, one about money, and in the fix for that one and what came with it, eight, one of them about money, and in the fixes for those eight, three, one of them about money, and then four small ones; and each time sentences here that were wrong.
-**What was changed after the eleventh review, no reviewer has read yet,** the node's hint of a payment like this one and the news of earlier ones (both 2026-12-28) included. No outside firm has audited this, and none is planned.
+**What was changed after the eleventh review, no reviewer has read yet,** the node's hint of a payment like this one and the news of earlier ones (both 2026-12-28) included, nor what was changed on 2026-12-29 after a twelfth looked at the window and a thirteenth at what was changed for that. No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -13,7 +13,7 @@ They found ten faults in the code, then twenty-three, then three, in the wallet'
 - **The wallet:** Coinbase's Smart Wallet contract v1.1 on Base, EntryPoint 0.6. Its repository holds audits by Cantina, Certora and
   Code4rena, all dated from December 2023 to April 2024. We haven't checked that they cover v1.1's exact code.
 - **The keys:** a passkey on the member's device, and a recovery: 12 written words, or a passkey on a second device.
-  No key is stored by the page or sent anywhere. The browser keeps the wallet's address, which kind of recovery it has, the
+  No key is stored by the page or sent anywhere. The browser keeps the wallet's address, which kind of recovery it has, whether its 12 words were checked here (`right` or `later`, never a word), the
   passkey's public key and its id, the public keys each wallet had when it was last opened, and what was sent: to whom, by what name, how much, its reference, and what it takes to look it up.
 
 The node page (plain HTTP, on the farm's network) can ask. It can't sign, and it isn't believed about what is signed. It is believed about two things that only change what the window says: which wallet is linked now, and why
@@ -84,6 +84,14 @@ for a member's passkey and get a signature over whatever it liked.
 
 **Not stopped:** a look-alike site at another name asking a member to *type their 12 words*. No code can stop that. The words say
 "only ever type them on this page".
+
+### A window swapped for another
+**The page that opened this window can put another page in it, at any moment** (the review of 2026-12-29). So whoever alters the node's page on the farm's Wi-Fi can let the real window open, wait until the member has seen the right
+address, and then swap it for a look-alike that asks for the 12 words. The address bar does change, and nothing else has to. Browsers allow this to every page that opens a window, and the talk between the two pages needs that link, so the code can't close it.
+**What it takes:** the member types the words. Then everything is lost. A passkey is of no use to the look-alike: it works at this address only.
+**What we do is tell the member,** where the words are first seen, and again where they are typed in a window that a node opened: it is safer to close that one, and to open this page oneself. The node's page says it under Manage too, but whoever alters that page can take it out there.
+**And this window never asks for the words of a wallet that is there already,** unless the member taps "I lost my phone": "Check my 12 words" is only on the wallet's own page, and before an older wallet is linked the member is sent there. All 12 are typed in a window from the node only once,
+when the wallet is made and that same window has just shown them.
 
 ### A hostile node, or a hostile program on the farm's network
 Any device at a private address counts as "a node page".
@@ -249,7 +257,7 @@ Such a place doesn't count for the wallet's own day, because a stranger can have
 place costs more than 66,000 gwei (40,320 on 2026-12-22). **What the share doesn't hold:** each wallet's first 2 places are its own whatever they cost, or whoever once made a wallet in a member's name could keep that member from getting back in. So a member who means harm, with 20 wallets, can hold more than a tenth of one of those two pots for a day, and more of it the dearer the network is: 15% at 5,760 gwei a place (the test network on 2026-12-26), 47% at
 40,320 (the main network on 2026-12-22), and all of it from 100,000, two and a half times that. Then nobody without a ticket gets back in, or sends out, until that day is over; with a ticket, or the 12 words and other software, they do. It takes a week to make 20 wallets, and we know who they are. Fewer wallets for a member (`wallets` in `limits.ts`) would lower it.
 
-**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one, 3 to say what became of one, 1 for a plain read, none for a ticket, and 36 each time the timer runs (12 places, 3 each). Cloudflare's
+**Calls outside, at worst:** 9 to prepare an operation (6 to the Base node, 3 to Coinbase), 4 to send one (and no more than 10 times in an hour for one operation), 3 to say what became of one, 1 for a plain read, none for a ticket, and 36 each time the timer runs (12 places, 3 each). Cloudflare's
 free plan allows 50.
 
 ### Cloudflare's plan: what a day may take
@@ -258,7 +266,7 @@ We are on the free plan (Ethan, December 2026). Its day, for **all** of the acco
 
 | | Requests | Rows written | Rows read |
 |---|---|---|---|
-| A payment, from opening the window to its end | about 32 (6 are the page's own files) | 27, and 12 more each time it is asked for anew | 7.5 × N |
+| A payment, from opening the window to its end | about 33 (6 are the page's own files) | about 28, and 12 more each time it is asked for anew | 7.5 × N |
 | A wallet made | about 25 | 27 | 7.5 × N |
 | Something asked for and never sent | about 25 | 25 | 7.5 × N |
 | A look at the wallet | 18 | 0 | 0 |
@@ -387,16 +395,20 @@ With two passkeys and no words, the member **does** depend on our address stayin
 3. **The sanctions check** says "not listed", never "safe". It is in our server, so it only guarantees that BitCorn doesn't pay for the
    transfer. A list older than 7 days stops payments. A wallet being made or recovered doesn't wait for it.
 4. **Our Base node's allowance can still be used up from many connections at once.** In an hour one connection has 5,000 plain reads (`/rpc`), and 1,000 questions to `/sponsor/status` of up to 3 calls; the blocks around it 3 and 10 times that; everybody together has no limit. A payment takes about 20 plain reads and a look at the wallet about 12, so six members behind one line can
-   each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. A Cloudflare rule should cap all of it, and the node's own account a day's cost: points 1 and 2 under "The mainnet switch".
+   each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. **A send with a false signature** costs 3 calls too, before anybody can know that it is false. Until 2026-12-29 nothing counted those: 400 of them were 1,200 questions, from somebody with no ticket and no key. Now one operation can be brought to us 10 times in an hour (`triesPerOperation`). That goes by the operation and not by the connection, so no neighbour can use it up for a member,
+   and past it the answer is "we don't know", never "nothing was sent": one of those before may have gone. The operations themselves are held to so many for a connection, a wallet and a member. A Cloudflare rule should cap all of it, and the node's own account a day's cost: points 1 and 2 under "The mainnet switch".
 5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared when the next such thing is counted after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
 6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
 8. **Very many keys.** One recovery can take off about 80 keys by the size our server accepts, but when a passkey approves it, the gas limit comes first, at about 45 to 50 (the review's measurement; we tried 13). A thief who first added more
    could make our server refuse it. The 12 words, if they are still on the wallet, work with other software. A second-device wallet has nothing else.
 9. **A recovery takes the good ones off too.** Nobody can tell which passkey was lost, so a member with passkeys on three devices sets the others up again.
-10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device.
+10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device. So the node hears "it opens on this device" only after this device has unlocked it by itself, there and then, and the wallet's own page shows the money without having tried.
+    **Another phone, by its QR code, or a security key opens it on any computer,** and until 2026-12-29 the node heard "on this device" then too: whoever believed that could give the old phone away. The browser says who answered (`authenticatorAttachment`), and we go by that. One that doesn't say counts as this device.
 11. **Money moved out, or brought in, is kept by the node page in its own browser** and not on the node, where any device on the farm's network could take a doubt away. Another browser, or this one once its data is cleared, doesn't show it. The balance comes from the network and is right everywhere.
-12. **Not tested:** points 1 to 5 under "The mainnet switch", a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader, a browser that dies on a phone, a power cut.
+12. **A mistake on the paper with the 12 words** shows only when somebody checks. All 12 are asked for once, when the wallet is made, and whoever puts it off is told so on the wallet's own page, where they can be checked at any time. That a member has the right paper is known to one browser, and only as "right" or "later", never the words. New words on screen make that void. The words can't be copied from that screen or pasted into that check, because then it would pass with no paper at all. A photograph of the screen, and a keyboard that puts in a whole text without calling it pasting, still get by. Nobody can be made to check.
+13. **Without BitCorn's page a wallet with 12 words can be emptied** with [way-out/](way-out/README.md): a script of one file that needs nothing of ours, run on local copies of both networks, and against a node that fills in no transaction, or refuses to without the ETH. It takes a computer and a little ETH, and no member knows of it yet. MetaMask shows $0 for the same words, and people who promise to "recover" a wallet want them.
+14. **Not tested:** points 1 to 5 under "The mainnet switch", a real security key, a passkey copying itself between real devices, Cloudflare's real timers, a screen reader, a browser that dies on a phone, a power cut.
 
 ## The mainnet switch
 
@@ -414,8 +426,9 @@ With two passkeys and no words, the member **does** depend on our address stayin
 7. **The app's own Worker** reads the main network, from a provider that answers searches there too. The node's list of payments comes from it, and the page goes by nothing else: without it no payment is ever called unsent that needs the list, and one whose answer was lost never shows as paid.
 8. **The address.** No name under `wallet.bitcornlightning.com`, ever (a wildcard DNS record counts as one); a hardware key on the Cloudflare and registrar accounts, a registrar lock, a CAA record for the domain, one person allowed to publish, and something outside Cloudflare that fetches the page every few minutes and raises an alarm when a hash changes.
 9. **A review** of what was changed after the eleventh one, by somebody who didn't make the changes.
+10. **The way out without us** (`way-out/`): tried once on the main network with real cents, starting with no ETH at the words' address (what a real Base node says then is not known yet), and put where members find it when none of our servers is there.
 
-Built already: a wallet made on the test network isn't taken for one on the main network, where with a second device nobody could ever open it. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
+Built already: a wallet made on the test network isn't taken for one on the main network, where with a second device nobody could ever open it. A browser remembers its wallet for each network apart, so one from the test network doesn't stand in the way there. The same goes for its list of payments, on the disk too, and its notes of who asked for them (`storeName` in `config.ts`): until 2026-12-29 a payment of test money made the first real one to somebody say "Same address as last time". `checks/` follows the switch, the local copy of the network included, so the switched-on build can be tried before it is published. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
 
 **Without 1** every payment there ends after 160 seconds with "we don't know if this went through", also when it went at once, and its place in the book is held at its highest cost all day: Base's public node for the main network refuses every search (measured 2026-12-26: code -32011), and the server learns that a payment went from nothing else. The test network's public node does answer them, so a test there doesn't show this.
 The server says so in its own log, once a minute at most, when it is refused a search or finds the node on another network, with the node's code and never its address: look for `[record]`.

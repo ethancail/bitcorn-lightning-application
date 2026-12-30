@@ -78,7 +78,7 @@ declare module "ln-service" {
   export function getChannel(options: {
     lnd: any;
     id: string;
-  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number }> }>;
+  }): Promise<{ policies: Array<{ public_key: string; cltv_delta?: number; base_fee_mtokens?: string; fee_rate?: number }> }>;
 
   export function payViaPaymentRequest(options: {
     lnd: any;
@@ -439,6 +439,9 @@ declare module "ln-service" {
     lnd: any;
     confirmation_target?: number;
   }): Promise<{ tokens_per_vbyte: number }>;
+
+  // The backend's minimum relay fee rate. LND 0.18.3 and later.
+  export function getMinimumRelayFee(options: { lnd: any }): Promise<{ tokens_per_vbyte: number }>;
 
   // Updates the node alias advertised in the graph (BOLT 7 node_announcement).
   // Re-exported by ln-service@58 from the `lightning` package

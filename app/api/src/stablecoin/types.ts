@@ -78,7 +78,7 @@ export interface WalletStatusResponse {
     /** Since registered_at, by this node's clock at the time of the answer: a browser's may differ. Below 0 when the node's was set back. */
     registered_seconds_ago: number | null;
     is_active: boolean;
-    /** All three only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). */
+    /** All three only when this node offers the BitCorn wallet (BITCORN_WALLET_URL). `wallet_kind: "bitcorn"` alone: it did, and the last wallet this member linked is one. */
     bitcorn_wallet_url?: string;
     wallet_kind?: WalletKind | null;
     /** Not Base's main network: the money here isn't real, and real money sent to this address may be lost. */

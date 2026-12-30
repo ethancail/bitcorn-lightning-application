@@ -56,3 +56,5 @@ input, textarea { font: inherit; width: 100%; min-height: 48px; padding: 12px 14
 .mark.warn span:first-child { color: var(--amber); }
 .words { display: grid; grid-template-rows: repeat(6, auto); grid-auto-flow: column; grid-template-columns: 1fr 1fr; gap: 8px 24px; padding: 14px 0 14px 28px; border: solid var(--border); border-width: 1px 0; }
 .words li::marker { color: var(--text-2); }
+/* They go on paper. Copied, they would pass the check that comes next with no paper at all. */
+.words { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

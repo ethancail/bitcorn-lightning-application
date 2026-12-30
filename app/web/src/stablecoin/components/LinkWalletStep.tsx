@@ -388,11 +388,7 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
         {connecting && (
           <p role="status">Approve the connection in MetaMask.{showHint && <> {walletHint("MetaMask")}</>}</p>
         )}
-        <p>
-          You'll sign a message to show the wallet is yours. The message holds your node's ID, your
-          wallet's address, this page's address and a one-time code. Signing costs nothing and moves
-          no money.
-        </p>
+        <p>{WHAT_YOU_SIGN}</p>
         <p className="hint">
           Needs the MetaMask browser extension or phone app. No wallet yet?{" "}
           <a className="txt" href={METAMASK_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">
@@ -463,15 +459,17 @@ export default function LinkWalletStep({ onLinked }: { onLinked: () => void }) {
   );
 }
 
-/** What the member agrees to before the signature prompt. Shown on every view
+/** What the member agrees to: true of the message that the node writes (app/api/src/stablecoin/siwe.ts, buildSiweMessage). */
+const WHAT_YOU_SIGN =
+  "You'll sign a message to show the wallet is yours. The message holds your node's ID, your wallet's address, " +
+  "this page's address and a one-time code. Signing costs nothing and moves no money.";
+
+/** The same before the signature prompt. Shown on every view
  *  whose button leads to the signature (Confirm, and Switch and continue). */
 function SignFinePrint({ connectorName }: { connectorName: string }) {
   return (
     <p className="hint">
-      Connected via <strong>{connectorName}</strong>. You'll be asked to sign a one-time
-      message to prove you control this address. The signature is off-chain — no gas, no
-      on-chain transaction. The message contains your Lightning pubkey, your wallet address,
-      this site's hostname, and a single-use nonce.
+      Connected via <strong>{connectorName}</strong>. {WHAT_YOU_SIGN}
     </p>
   );
 }
