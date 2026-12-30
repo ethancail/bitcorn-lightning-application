@@ -76,6 +76,8 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Past the first days; before that the page waits a moment for the membership.
+  localStorage.setItem("bitcorn_getting_started", "over");
   stub.getMemberStats.mockResolvedValue(CHANNEL_LESS);
   stub.getPendingChannels.mockResolvedValue([]);
   stub.getMemberLiquidityStatus.mockResolvedValue(null);
@@ -110,7 +112,8 @@ async function renderDashboard(): Promise<void> {
     root.render(
       React.createElement(
         MemoryRouter,
-        { initialEntries: ["/dashboard"] },
+        // The way there from another page. On the page itself the form opens when somebody asks for it (R-140).
+        { initialEntries: ["/dashboard?focus=connection"] },
         React.createElement(
           Routes,
           null,

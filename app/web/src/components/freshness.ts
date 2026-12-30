@@ -49,11 +49,12 @@ export function freshnessStatus(
   return hasData ? "stale" : "unavailable";
 }
 
-/** "45s ago" / "3m ago" / "2h ago" — for "last updated …" copy. */
+/** "45s ago" / "3m ago" / "2h ago" / "4d ago" — for "last updated …" copy. */
 export function ageLabel(lastSuccessAt: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - lastSuccessAt) / 1000));
   if (sec < 60) return `${sec}s ago`;
   const min = Math.floor(sec / 60);
   if (min < 60) return `${min}m ago`;
-  return `${Math.floor(min / 60)}h ago`;
+  const hours = Math.floor(min / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }

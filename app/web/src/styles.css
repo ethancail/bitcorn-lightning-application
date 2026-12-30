@@ -845,7 +845,7 @@ p + .settings-section-label { margin-top: 8px; }
 }
 @media (max-width: 640px) {
   .member-sub-banner { align-items: flex-start; flex-direction: column; }
-  .member-sub-banner-action { margin-left: 0; margin-top: 10px; }
+  .member-sub-banner-action { margin-left: 0; margin-top: 10px; align-self: stretch; }
 }
 
 /* ─── Tables ───────────────────────────────────────────────────── */
@@ -1608,6 +1608,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
   /* A long name ends in an ellipsis; the node ID would run the bar off the edge. */
   .topbar-node-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar-node-id { display: none; }
+  /* A state that has to be read takes a line of its own where it doesn't fit beside the logo. */
+  .topbar:not(:has(.is-synced)) { flex-wrap: wrap; }
+  .topbar-node { max-width: 100%; margin-left: auto; }
   /* The healthy state's word is heard, not seen. */
   .topbar-sync.is-synced { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -3364,6 +3367,170 @@ div:has(> .action-confirm-input) + .dialog-actions {
      the width. */
   .alert-row-more-text { display: none; }
 }
+/* ═══ MY DASHBOARD (look A; pages/MemberDashboard.tsx, components/home) ═══
+   Two grids of the same twelve columns: the bitcoin with its chart, then what
+   is used beside it. Below 1100px everything stands in one column. A box is
+   .panel, the one thing to act on .panel.tile. */
+.home-page { container: home / inline-size; gap: 16px; }
+.home { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.home h2 { font-size: 1.25rem; }
+.home h2.home-label { font-size: 1rem; line-height: 1.5; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
+.home-small { font-size: 0.875rem; line-height: 1.45; color: var(--text-2); }
+.home-small b { color: var(--text); }
+/* Never cut and never split: with doubled text on a phone it stops growing at its box's width. */
+.home-total > .panel-body { container-type: inline-size; }
+.home-main-figure { margin-top: 4px; font-size: min(2.25rem, 13cqi); line-height: 1.15; font-weight: 650; letter-spacing: -0.03em; }
+.home-figure { font-size: 1.5rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; }
+.home-unit { font-size: 1rem; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
+.home-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; }
+.home-state { display: flex; align-items: baseline; gap: 8px; font-size: 0.875rem; }
+.home-state .dot { position: relative; top: -1px; }
+.home-link {
+  padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--border-control); text-decoration-thickness: 1px; text-underline-offset: 0.22em;
+}
+.home-link:hover { text-decoration-color: currentColor; }
+.home-link:disabled { opacity: 0.6; cursor: default; }
+.home-tap { min-height: 44px; font-size: 0.875rem; }
+.home-reading { display: block; height: 1.25rem; max-width: 100%; margin: 2px 0; }
+.home-reading.is-figure { height: 1.75rem; }
+
+/* A name at the left, an amount at the right. */
+.home-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 8px; }
+.home-row-label { min-width: 0; }
+.home-row > :last-child { margin-left: auto; text-align: right; }
+.home-amount > * { display: block; }
+.home-amount .home-reading { margin-left: auto; }
+.home-where .panel-body > * { padding: 12px 0; border-top: 1px solid var(--border); }
+.home-where .panel-body > :first-child { padding-top: 0; border-top: 0; }
+.home-where .panel-body > :last-child { padding-bottom: 0; }
+.home-where .panel-body > .home-row .home-label { color: var(--text); }
+.home-rows > .home-row { padding: 8px 0; border-top: 1px solid var(--border); }
+.home-rows > .home-row:first-child { border-top: 0; }
+.home-connection .home-rows > .home-row:first-child { padding-top: 0; }
+.home-connection .home-row-label { color: var(--text-2); }
+.home-connection .home-amount strong { font-weight: 400; }
+
+/* A closed line at a box's end. */
+.home-more-line > summary { font-size: 0.875rem; color: var(--text-2); }
+.home-more-line .home-row { padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.875rem; }
+
+.home-total .onramp-bitcoin { margin-top: 16px; }
+.home-total .home-small { margin-top: 4px; }
+
+/* The price: the chart fills what the boxes beside it are high. */
+.home > .price-tile { --chart-amber: var(--amber); display: flex; flex-direction: column; }
+.home > .price-tile .panel-title { font-weight: 400; color: var(--text-2); }
+.home > .price-tile .price-change { margin-top: 0; font-weight: 400; color: var(--text-2); }
+.home > .price-tile .price-spot { line-height: 1.25; letter-spacing: -0.02em; }
+
+/* What is used beside the bitcoin. */
+.home-rest > .home-box { display: flex; }
+.home-rest > .home-box > .panel-body { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.home-foot { margin-top: auto; padding-top: 16px; }
+.home-foot > .home-small + .btn { margin-top: 12px; }
+.home-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+.home-wide { grid-column: 1 / -1; }
+.home-connection > .panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 64px; }
+.home-connection h2 { font-size: 1rem; line-height: 1.5; letter-spacing: 0; }
+.home-connection .panel-body > :first-child > * + * { margin-top: 12px; }
+.home-connection .panel-body > :first-child > .home-head + * { margin-top: 8px; }
+.home-connection .panel-body > :first-child > .btn { width: 100%; margin-top: 16px; }
+.home-connection .panel-body > :first-child > .home-tap { display: block; margin-top: 0; }
+.home-connection .panel-body > :first-child > .home-small { max-width: 34em; }
+.home-lesser { padding: 12px 0; border-block: 1px solid var(--border); color: var(--text-2); }
+.home-details { padding-top: 4px; font-size: 0.875rem; }
+.home-details .home-row { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.home-details .home-row:last-child { border-bottom: 0; }
+
+/* No connection: two quiet lines, no box. */
+.home-optional { grid-column: 1 / -1; padding-top: 24px; border-top: 1px solid var(--border); font-size: 0.875rem; line-height: 1.45; color: var(--text-2); }
+.home-optional > p { max-width: 34em; }
+.home-connect { margin-top: 8px; font-size: 1rem; line-height: 1.5; color: var(--text); }
+
+/* The first days: the card and its steps. */
+.home-left { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-content: start; min-width: 0; }
+.home-steps, .home-page p { font-variant-numeric: normal; } /* tabular digits also widen the hyphen in "Auto-Buy" */
+.home-page :is(.home-figure, .home-main-figure, .home-small) { font-variant-numeric: tabular-nums; }
+.home-steps { margin-top: 20px; list-style: none; --gutter: min(2.75rem, 13vw); }
+.home-steps > li { position: relative; padding: 0 0 24px var(--gutter); }
+.home-steps > li + li { padding-top: 20px; border-top: 1px solid var(--border); }
+.home-steps .btn { margin-top: 16px; }
+.home-steps .home-small { margin-top: 8px; }
+.home-num {
+  position: absolute; left: 0; display: grid; place-items: center; width: min(1.75rem, 10vw); height: min(1.75rem, 10vw); margin-top: -2px;
+  border: 1px solid var(--border-control); border-radius: var(--radius-full); font-size: 0.875rem; line-height: 1; font-weight: 600;
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+}
+.home-num .ic { width: 1rem; height: 1rem; }
+.home-steps .is-done .home-num { background: var(--green); border-color: var(--green); color: var(--bg); }
+.home-under { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 0.875rem; line-height: 1.5rem; color: var(--text-2); }
+.home-under .ic { width: 1rem; height: 1rem; }
+.home-uses { display: grid; gap: 8px; margin-top: 12px; list-style: none; }
+.home-start .home-more-line { margin-bottom: -12px; border-top: 1px solid var(--border); }
+.home-start .home-more-line > summary { min-height: 3rem; font-size: 1rem; color: var(--text); }
+.home-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+
+@media (min-width: 1100px) { .home-page { gap: 20px; } }
+/* Side by side only where the columns have room for the member's own text size:
+   a container's rem follows it, a window's width doesn't. */
+@media (min-width: 1100px) { @container home (width >= 40rem) {
+  .home { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px; }
+  .home-steps .btn-block { width: auto; }
+  .home:not(.is-first, .home-rest) { grid-template-rows: auto minmax(0, 1fr); }
+  .home-total { grid-area: 1 / 1 / auto / span 4; }
+  .home-where { grid-area: 2 / 1 / auto / span 4; }
+  .home > .price-tile { grid-area: 1 / 5 / span 2 / -1; }
+  .home > .price-tile > .panel-body { display: flex; flex: 1; flex-direction: column; }
+  .home > .price-tile .price-plot { flex: 1 1 21rem; height: auto; min-height: 21rem; }
+  .home-where .panel-body { display: grid; align-content: space-evenly; height: 100%; }
+  .home-where .panel-body > * { padding: 16px 0; }
+  .home-undecided { min-height: 21rem; }
+
+  .home.is-first { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); grid-template-rows: auto 1fr; column-gap: 32px; }
+  .home.is-first > .home-left { grid-area: 1 / 1 / span 2; }
+  .home.is-first > .price-tile { grid-area: 1 / 2; }
+  .home.is-first > .home-where { grid-area: 2 / 2; align-self: start; }
+  .home.is-first .price-plot { flex: none; height: 26rem; }
+
+  .home-rest > .home-box { grid-column: span 4; }
+  .home-connection > .panel-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .home-connection .panel-body > :first-child > .btn { width: auto; min-width: 12rem; }
+} }
+@media (min-width: 1700px) {
+  .home { gap: 24px; }
+  .home-rest { margin-top: 4px; }
+  .home > .price-tile .price-plot { flex-basis: 27rem; min-height: 27rem; }
+}
+/* On the first days the price and the wallet stand on the page itself. */
+.home.is-first > :is(.price-tile, .home-where) { border-color: transparent; }
+@media (min-width: 1100px) {
+  .home > .price-tile > .panel-header { margin-bottom: calc(0px - var(--d-tile-pad)); }
+  .home.is-first > .price-tile > .panel-header { padding: 0; margin-bottom: 0; }
+  .home.is-first > .price-tile > .panel-body { padding: 0; }
+  .home.is-first > .home-where { border-top-color: var(--border); border-radius: 0; }
+  .home.is-first > .home-where > .panel-body { padding: 20px 0 0; }
+}
+
+/* On a phone the information notices follow the bitcoin and its chart (J9). */
+@media (max-width: 767px) {
+  .home > .price-tile > .panel-header { margin-bottom: 0; }
+  .home-page > .dash-header { order: 0; }
+  .dash > .home { order: 2; }
+  .dash > .home-rest { order: 4; }
+}
+/* The second grid's boxes come after the first's; the steps one after another. */
+.arriving .home-rest > .fade-in { animation-delay: calc((var(--nth, 0) + 3) * 55ms); }
+.arriving .home-steps > li { animation: rise var(--dur-rise) var(--ease-out) backwards; animation-delay: calc(120ms + var(--step, 0) * 70ms); }
+.home-steps > li:nth-child(2) { --step: 1; }
+.home-steps > li:nth-child(3) { --step: 2; }
+.home-steps > li:nth-child(4) { --step: 3; }
+.home-rest > .home-box { transition: border-color 180ms ease, transform 220ms var(--ease-out), box-shadow 220ms ease; }
+@media (hover: hover) and (pointer: fine) {
+  .home-rest > .home-box:hover { transform: translateY(-3px); border-color: var(--border-control); box-shadow: 0 6px 18px rgb(28 20 8 / 0.08); }
+}
+
 .tile-details { font-size: var(--d-label); color: var(--text-3); }
 .tile-details > summary { cursor: pointer; user-select: none; }
 .tile-details[open] > summary { margin-bottom: var(--d-gap-inner); }
@@ -3467,24 +3634,16 @@ div:has(> .action-confirm-input) + .dialog-actions {
      columns, date format and badges (R34 item 4) — is one line wherever every row fits
      and a card otherwise, judged at the reader's own text size. Its wrapper
      is a size container; a container query's em is the container's own font
-     size (14px × the text scale), so the threshold follows the text-size
-     setting. Measured, not guessed (X4c-1): the widest row the code could
-     then produce — 3,000,000 sats (MEMBER_MAX_REFILL_SAT), the raw
-     "quote_created" status, every month at 12:58 AM/PM — needs
-     ≈ 17.05em + 100px in Chromium and WebKit at all 16 slider stops; the
-     px part is the cells' fixed padding. Rounded up. Re-measured when
-     quote_created became "Quoted" (member-ui-fixes PR B): the widest
-     status is now "In Progress" and every stop is narrower or equal, so
-     the threshold stood. Re-measured for "Not finished" (drive-mode P2,
-     R33 finding 9; R34), in the live page in Chromium and Firefox: it
-     needs 305.48px at Small (0.85) and 339.87px at Default, 0.9px past
-     the old 101px at Small, where a row wrapped. +2px covers both with
-     about 1px to spare; Small binds, since the em slope outgrows the
-     row's at larger presets. The card rules below
+     size (the small text's 14px × the text scale), so the threshold follows the text-size
+     setting. Measured, not guessed (X4c-1), on the widest row the code can
+     produce: 3,000,000 sats (MEMBER_MAX_REFILL_SAT), the status "Not
+     finished", a day in a wide month at 12:58 PM. At 75, 85, 100, 115, 130
+     and 150% text it needs 312, 340, 380, 410, 455 and 506 px; 75% binds.
+     Change that row, or the root font size, and measure again. The card rules below
      repeat the .phone-card block (phoneTables.css.test.ts pins them equal).
      Without container queries the table keeps its sideways scroll. */
   .phone-fit-wrap { container: topup-history / inline-size; }
-  @container topup-history (width >= calc(17.1em + 103px)) {
+  @container topup-history (width >= calc(18.6em + 122px)) {
     .data-table.phone-fit { min-width: 0; table-layout: auto; }
     .data-table.phone-fit :is(colgroup, .col-secondary) { display: none; }
     /* An expanded row's detail spans every column; at max-content its
@@ -3494,7 +3653,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
        cell, where it wraps. */
     .data-table.phone-fit tr.row-detail > td > * { width: 0; min-width: 100%; box-sizing: border-box; }
   }
-  @container topup-history (width < calc(17.1em + 103px)) {
+  @container topup-history (width < calc(18.6em + 122px)) {
     .data-table.phone-fit { display: block; width: 100%; min-width: 0; }
     .data-table.phone-fit :is(thead, colgroup) { display: none; }
     .data-table.phone-fit tbody { display: block; width: 100%; }
@@ -3655,7 +3814,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
    Movement goes; fades may stay, because they carry state. Kept last so it
    wins on order. */
 @media (prefers-reduced-motion: reduce) {
-  .arriving .fade-in, .wizard-screen.fade-in { animation-name: fade; animation-delay: 0ms; }
+  .arriving .fade-in, .wizard-screen.fade-in, .arriving .home-steps > li { animation-name: fade; animation-delay: 0ms; }
+  .home-rest > .home-box:hover { transform: none; }
   :is(button, .btn, .sub-btn):active:not(:disabled) { transform: none; opacity: 0.85; }
   .sidebar-item:hover .ic { transform: none; }
   .sidebar, .sidebar.open, .sidebar-group summary .ic, .switch::before { transition: none; }

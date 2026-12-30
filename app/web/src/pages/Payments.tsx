@@ -444,7 +444,7 @@ function RequestPaymentForm({
       {noConnection && (
         <p id="no-connection" style={{ marginBottom: 12, fontSize: "0.875rem" }}>
           You can't get paid here yet. Your node has no connection to BitCorn. Set one up on{" "}
-          <Link to="/dashboard" className="support-link">My Dashboard</Link> first.
+          <Link to="/dashboard?focus=connection" className="support-link">My Dashboard</Link> first.
         </p>
       )}
 

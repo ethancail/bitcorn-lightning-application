@@ -52,6 +52,7 @@ export default function MemberSubscriptionBanner({
   status,
   usdRate = null,
   onWaitingChange,
+  tierElsewhere = false,
 }: {
   status: SubscriptionStatus | null;
   /** The dashboard's BTC/USD rate, for dollars first in the renewal copy
@@ -60,6 +61,9 @@ export default function MemberSubscriptionBanner({
   /** Told whether the waiting strip shows, so the dashboard can poll the
    *  status faster meanwhile (R45 Polar follow-up, 2026-11-12). */
   onWaitingChange?: (waiting: boolean) => void;
+  /** The dashboard's first-day card says what the membership needs, so this
+   *  says it not a second time. The price and auto-pay notices stay. */
+  tierElsewhere?: boolean;
 }) {
   const [payModalOpen, setPayModalOpen] = useState(false);
   const { cfg, reload } = useAutoPayConfig();
@@ -70,7 +74,7 @@ export default function MemberSubscriptionBanner({
   const [nodeHoldsPrice, setNodeHoldsPrice] = useState(false);
 
   const tier = bannerFor(status, Date.now(), usdRate);
-  const tierRenders = tier.render && !!status && status.applicable === true;
+  const tierRenders = !tierElsewhere && tier.render && !!status && status.applicable === true;
   const priceSats = status?.applicable === true ? status.price_sats : null;
   useEffect(() => {
     if (!tierRenders || priceSats == null) return;

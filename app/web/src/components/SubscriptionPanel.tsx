@@ -859,7 +859,7 @@ function NoChannelRender() {
       <p className="sub-body-copy">{COPY.noChannel}</p>
       {/* R45 Q6, as ruled by Ethan 2026-11-11 ("recs" 3). */}
       <div className="membership-action">
-        <Link className="sub-btn" to="/dashboard">{COPY.connect} <span aria-hidden>→</span></Link>
+        <Link className="sub-btn" to="/dashboard?focus=connection">{COPY.connect} <span aria-hidden>→</span></Link>
       </div>
     </section>
   );

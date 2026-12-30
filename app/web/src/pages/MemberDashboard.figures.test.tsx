@@ -1,8 +1,7 @@
 // guards: money, consent-text
 // drive-mode P2, below the price chart:
-//   item 2 — the gauges read P1's figures: the farmer's "Room to receive" is
-//            room_to_receive_sats / capacity, the merchant's "Room to send" is
-//            room_to_send_sats / capacity; a percentage and the bar, no sats.
+//   item 2 — the room figures are P1's: the farmer's room_to_receive_sats, the
+//            merchant's room_to_send_sats.
 //   the withdrawal minimum — a farmer below it is told the swap service's
 //            Loop Out minimum (GET swap limits), not a figure from elsewhere.
 //   item 14 — the 30-day costs: the total, and itemised rows that sum to it.
@@ -130,39 +129,35 @@ async function renderDashboard() {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 }
 
-const gauge = () => host.querySelector(".member-gauge") as HTMLElement;
-const gaugeFigure = () => gauge().querySelector(".labels")!.children[1].textContent;
-const barWidth = () => (host.querySelector(".member-gauge [data-testid='capacity-bar']") as HTMLElement).style.width;
+/** The sats of one amount on the page; null: it isn't there. */
+const sats = (id: string) => host.querySelector(`[data-testid="${id}"] .home-small`)?.textContent ?? null;
 
-describe("item 2: the gauges read P1's room figures", () => {
-  it("farmer: \"Room to receive\", room_to_receive / capacity, a percentage and no sats", async () => {
+describe("item 2: P1's room figures", () => {
+  it("farmer: room to receive", async () => {
     await renderDashboard();
-    expect(gauge().getAttribute("aria-valuenow")).toBe("35");
-    expect(barWidth()).toBe("35%");
-    expect(gaugeFigure()).toBe("35% of your connection");
+    expect(sats("room-to-receive")).toBe("350,000 sats");
   });
 
-  it("merchant: \"Room to send\", room_to_send / capacity, a percentage and no sats", async () => {
+  it("merchant: available to send", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
-    expect(gauge().getAttribute("aria-valuenow")).toBe("63");
-    expect(barWidth()).toBe("63%");
-    expect(gaugeFigure()).toBe("63% of your connection");
+    expect(sats("room-to-send")).toBe("630,000 sats");
   });
 
   // Catches: room to send offered while nothing can be sent.
-  it("merchant, connection down: what is in the connection, not room to send", async () => {
+  it("merchant, connection down: nothing available to send", async () => {
     stub.getMemberStats.mockResolvedValue(stats({ is_active: false }));
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
-    expect(gauge().getAttribute("aria-label")).not.toMatch(/send/i);
-    expect(gaugeFigure()).toBe("64% of your connection");
+    expect(sats("room-to-send")).toBeNull();
+    expect(sats("in-connection")).toBe("640,000 sats");
   });
 
-  it("unknown role: the raw split, unchanged", async () => {
+  it("unknown role: what is in it, and room to receive", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("unknown"));
     await renderDashboard();
-    expect(gaugeFigure()).toBe("64% on your side — 36% on the hub's side");
+    expect(sats("in-connection")).toBe("640,000 sats");
+    expect(sats("room-to-receive")).toBe("350,000 sats");
   });
 });
 
@@ -179,16 +174,15 @@ describe("the withdrawal minimum is the swap service's", () => {
   });
 });
 
-/** The "Costs, last 30 days" panel: its total, sats line and breakdown rows. */
+/** Costs of the last 30 days: the total, its sats and the parts. */
 function costs() {
-  const panel = [...host.querySelectorAll(".panel")].find((p) => p.querySelector(".panel-title")?.textContent?.includes("Costs, last 30 days"));
-  if (!panel) return null;
-  const details = panel.querySelector("details")!;
+  const total = host.querySelector("[data-testid='costs-total']");
+  if (!total) return null;
   return {
-    total: panel.querySelector("[data-testid='costs-total']")!.textContent,
-    sats: panel.querySelector("[data-testid='costs-total-sats']")?.textContent ?? null,
-    rows: [...details.querySelectorAll("[data-testid='cost-part']")].map((r) => [
-      r.querySelector(".kv-label")!.textContent,
+    total: total.querySelector("strong")!.textContent,
+    sats: total.querySelector(".home-small")?.textContent ?? null,
+    rows: [...host.querySelectorAll("details [data-testid='cost-part']")].map((r) => [
+      r.querySelector(".home-row-label")!.textContent,
       Number(r.getAttribute("data-sats")),
     ]),
   };

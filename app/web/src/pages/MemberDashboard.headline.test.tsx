@@ -1,9 +1,9 @@
 // guards: money, consent-text
-// PR 6 on the member dashboard, H2: the headline numbers are the member's own
-// money, per DECLARED role. Farmer: the local balance, then room to receive;
-// merchant: available to send, then the total. The room figures are P1's server figures (R27(1)), not the raw
-// channel sides. No channel reads "—", never 0; an empty side is a real 0.
-// J7 (P6-1): a missing lifetime-received field reads "—", never 0.
+// The connection's amounts on My Dashboard are the member's own money, per
+// DECLARED role: what is in it, room to receive, and for a merchant what can be
+// sent. The room figures are P1's server figures (R27(1)), not the raw channel
+// sides. Without a connection none stands there, never a 0; an empty side is a
+// real 0. J7 (P6-1): a missing lifetime-received field reads "—", never 0.
 //
 // Harness: createRoot + act, vi.mock of the API client; the chart is a marker.
 
@@ -112,20 +112,21 @@ async function renderDashboard() {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 }
 
-const nums = () => [...host.querySelectorAll(".headline .hl-num")].map((e) => e.textContent);
-const firstLabel = () => host.querySelector(".headline .hl-label")!.textContent;
+/** The sats of one amount on the page; null: it isn't there. */
+const sats = (id: string) => host.querySelector(`[data-testid="${id}"] .home-small`)?.textContent ?? null;
 
-describe("H2: the member's headline numbers, per declared role", () => {
+describe("what is in the connection, per declared role", () => {
   it("farmer: in your connection (the local balance), then room to receive (P1's figure)", async () => {
     await renderDashboard();
-    expect(nums()).toEqual(["640,000", "350,000"]);
+    expect(sats("in-connection")).toBe("640,000 sats");
+    expect(sats("room-to-receive")).toBe("350,000 sats");
+    expect(sats("room-to-send")).toBeNull();
   });
 
-  it("merchant: available to send (P1's figure), then the total", async () => {
+  it("merchant: available to send (P1's figure)", async () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
-    expect(nums()).toEqual(["630,000", "740,000"]);
-    expect(firstLabel()).toBe("Available to send");
+    expect(sats("room-to-send")).toBe("630,000 sats");
   });
 
   // Backlog e7a8ad2f80: nothing can be sent, so no amount is called available.
@@ -133,15 +134,17 @@ describe("H2: the member's headline numbers, per declared role", () => {
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant", false));
     stub.getMemberStats.mockResolvedValue(memberStats({ active: false }));
     await renderDashboard();
-    expect(nums()[0]).toBe("640,000");
-    expect(firstLabel()).toBe("In your connection");
+    expect(sats("in-connection")).toBe("640,000 sats");
+    expect(sats("room-to-send")).toBeNull();
   });
 
-  it("no channel (P6-7): \"—\", never 0", async () => {
+  it("no connection: no amount of one, and no 0", async () => {
+    localStorage.setItem("bitcorn_getting_started", "over"); // past the first days
     stub.getMemberStats.mockResolvedValue(memberStats({ channel: null }));
     await renderDashboard();
-    expect(nums()[0]).toBe("—");
-    expect(nums()).not.toContain("0");
+    expect(sats("in-wallet")).toBe("100,000 sats");
+    expect(sats("in-connection")).toBeNull();
+    expect(sats("room-to-receive")).toBeNull();
   });
 
   it("an empty channel side is a real 0, shown as 0", async () => {
@@ -149,7 +152,8 @@ describe("H2: the member's headline numbers, per declared role", () => {
       channel: { ...CHANNEL, local_sats: 0, remote_sats: 1_000_000, room_to_send_sats: 0, room_to_receive_sats: 990_000 },
     }));
     await renderDashboard();
-    expect(nums()).toEqual(["0", "990,000"]);
+    expect(sats("in-connection")).toBe("0 sats");
+    expect(sats("room-to-receive")).toBe("990,000 sats");
   });
 });
 
@@ -159,6 +163,6 @@ describe("J7 (P6-1): the farmer's lifetime received", () => {
   it("a missing field reads \"—\", never 0", async () => {
     stub.getMemberStats.mockResolvedValue(memberStats({ lifetime: undefined }));
     await renderDashboard();
-    expect(lifetime()!.textContent).toBe("—sats");
+    expect(lifetime()!.textContent).toBe("—");
   });
 });

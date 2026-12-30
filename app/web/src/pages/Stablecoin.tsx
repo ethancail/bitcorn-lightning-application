@@ -25,7 +25,7 @@
 // reject), which renders RailErrorBanner and turns sending off.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   stablecoinApi,
   type AskedPayment,
@@ -237,6 +237,18 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const canAct = walletAddress !== null && memberPubkey !== null && !gateNotice.render && !turnedOff;
   // A lapse, or a wallet unlinked elsewhere, closes whatever was open.
   const openTask = canAct ? task : null;
+
+  // My Dashboard's Send and Get paid open theirs right away, once: ?open=send, ?open=getpaid.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("open");
+  const canOpen = canAct && !offline && startStep === null;
+  useEffect(() => {
+    if (asked === null) return;
+    if (startStep !== null) setParams({}, { replace: true }); // a new wallet: the steps come first
+    if (!canOpen || (asked !== "send" && asked !== "getpaid")) return;
+    setTask(asked === "send" ? { kind: "send", to: null } : { kind: "getpaid" });
+    setParams({}, { replace: true });
+  }, [canOpen, startStep, asked, setParams]);
 
   // While the wallet is open on something, or has just said what became of it, that is what this page is about.
   const trip = bitcorn?.trip ?? null;
