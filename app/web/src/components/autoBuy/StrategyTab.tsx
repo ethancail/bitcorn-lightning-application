@@ -8,7 +8,7 @@ import ProviderChoice from "./ProviderChoice";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import { samePlan, type PlanDraft } from "../../autoBuy/planDraft";
-import { executeNowOutcome, lostAnswerOutcome, PRESS_NEVER_ARRIVED, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
+import { executeNowOutcome, heldBuyLine, lostAnswerOutcome, notConfirmedLine, PRESS_NEVER_ARRIVED, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
@@ -27,6 +27,7 @@ interface Props {
   /** Execute Now's runs. The purchase table is keyed on it, so it opens again on
    *  its first page, unfiltered, where the new run is. */
   ranNow: number;
+  onHistoryRead?: () => void;
 }
 
 // One-line explanation per currency-preference option (spec §6 / §12.3).
@@ -46,7 +47,7 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
  */
 function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: string } {
   return {
-    title: `${exchange} didn't confirm whether this buy went through.`,
+    title: notConfirmedLine(exchange),
     detail: `Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in ${exchange} for the result.`,
   };
 }
@@ -295,7 +296,7 @@ function MissedBuysBlock({
   };
 
   return (
-    <div className="panel" style={{ marginBottom: 16 }}>
+    <div className="panel" data-missed-buys style={{ marginBottom: 16 }}>
       <div className="panel-header">Missed buys</div>
       <div className="panel-body">
         {toast && (
@@ -406,7 +407,7 @@ function MissedBuysBlock({
   );
 }
 
-export default function StrategyTab({ status, onRefresh, model = null, plan, ranNow }: Props) {
+export default function StrategyTab({ status, onRefresh, model = null, plan, ranNow, onHistoryRead }: Props) {
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -448,7 +449,7 @@ export default function StrategyTab({ status, onRefresh, model = null, plan, ran
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} plan={plan} onSaved={onRefresh} />
 
-      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} />
+      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} onRead={onHistoryRead} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -696,7 +697,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
             </div>
             <div className="text-dim" style={{ fontSize: "0.875rem" }}>
               {enabled && held
-                ? `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`
+                ? heldBuyLine(exchange)
                 : enabled
                 ? cfg.next_run_at
                   ? `Next scheduled tick: ${new Date(cfg.next_run_at * 1000).toLocaleString()}`

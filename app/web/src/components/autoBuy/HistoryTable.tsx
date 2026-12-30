@@ -4,6 +4,7 @@ import { api, type AutoBuyRun } from "../../api/client";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { exchangeName, runHoldLabel } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, pctOfFairValue, runReasonText } from "../../autoBuy/modelView";
+import { nextSweepDateUtc } from "../../autoBuy/sweepDay";
 import { fmtUsd } from "../actionConfirm/confirmAction";
 
 // The table's column count, for the colSpan of its one-cell rows.
@@ -17,18 +18,6 @@ function decisionUsd(n: number | null | undefined): string {
 const PAGE_SIZE = 25;
 
 const DOW_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-// First UTC calendar day with getUTCDay() === sweepDow on/after `fromSec`.
-// The sweep step (stepRunSweep) is gated to that UTC day-of-week, so this is
-// the earliest day the withdrawal can be placed. Same-day sweep is possible
-// when the hold elapses on the sweep day itself — hence the "~" estimate in
-// the rendered text.
-function nextSweepDateUtc(fromSec: number, sweepDow: number): Date {
-  const d = new Date(fromSec * 1000);
-  const candidate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-  while (candidate.getUTCDay() !== sweepDow) candidate.setUTCDate(candidate.getUTCDate() + 1);
-  return candidate;
-}
 
 function fmtUtcDay(d: Date): string {
   return `${DOW_LABELS[d.getUTCDay()]} ${d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
@@ -45,9 +34,11 @@ interface Props {
    * "→ node" date is promised. Absent reads as approved, the old behaviour.
    */
   withdrawalsOpen?: boolean;
+  /** The purchases stand on the page, or couldn't be read. */
+  onRead?: () => void;
 }
 
-export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }: Props) {
+export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true, onRead }: Props) {
   const [rows, setRows] = useState<AutoBuyRun[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -63,6 +54,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
   }, [offset, statusFilter]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (!loading) onRead?.(); }, [loading, onRead]);
 
   // Expected-delivery context for in-flight post-buy states. Answers "when
   // does the BTC actually reach my node?" without the admin needing to know
@@ -182,7 +174,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true }:
               ) : rows.length === 0 ? (
                 <tr className="row-detail"><td colSpan={COLUMNS} style={{ padding: 16 }}><em className="text-dim">No runs yet.</em></td></tr>
               ) : rows.map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} data-run={r.id}>
                   <td className="td-primary" style={{ whiteSpace: "nowrap" }}>{formatTs(r.scheduled_for)}</td>
                   <td data-label="Status" className="td-wrap"><div>
                     <StatusBadge status={r.status} />

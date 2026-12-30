@@ -249,6 +249,9 @@ export function runReasonText(code: string | null | undefined): { text: string; 
   if (code === "payment_scope") return { text: "Membership inactive", raw: code };
   // Rows from before 2026-12-28, when such a buy was skipped.
   if (isMembershipUnconfirmed(code)) return { text: "Membership not confirmed", raw: code };
+  // The scheduler's record of the balances it found, and of a slot that no run looked at.
+  if (/^usdc?_balance=/.test(code)) return { text: "Insufficient funds", raw: code };
+  if (code === "clamped_past_interval") return { text: "No buy was tried at that time", raw: code };
   if (code === "in_old_account") return { text: "In your old account", raw: code };
   if (code === "not_placed_while_paused") return { text: "Never reached the exchange; not sent again because Auto-Buy was paused", raw: code };
   const single = /^single_buy_cap:[^>]*>(\d+(?:\.\d+)?)$/.exec(code);

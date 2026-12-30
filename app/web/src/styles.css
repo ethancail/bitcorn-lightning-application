@@ -3381,6 +3381,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .home-total > .panel-body { container-type: inline-size; }
 .home-main-figure { margin-top: 4px; font-size: min(2.25rem, 13cqi); line-height: 1.15; font-weight: 650; letter-spacing: -0.03em; }
 .home-figure { font-size: 1.5rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; }
+.home-figure .home-small { font-weight: 400; letter-spacing: 0; }
+.home-whole { display: inline-block; }
 .home-unit { font-size: 1rem; font-weight: 400; letter-spacing: 0; color: var(--text-2); }
 .home-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; }
 .home-state { display: flex; align-items: baseline; gap: 8px; font-size: 0.875rem; }

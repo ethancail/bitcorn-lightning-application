@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { lastRun, reasonSelectors } from "../autoBuy/lastBuy";
+import { useLanding } from "../components/useLanding";
 import { api, type AutoBuyStatus, type AutoBuyModel, type AutoBuyAlert } from "../api/client";
 import ValuationTab from "../components/autoBuy/ValuationTab";
 import StrategyTab, { MasterControl } from "../components/autoBuy/StrategyTab";
@@ -43,7 +46,14 @@ function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { kind: 
 }
 
 export default function AutoBuy() {
-  const [tab, setTab] = useState<TabId>("valuation");
+  // My Dashboard's "See why" leads to the last buy (LAST_BUY_PATH): the tab it
+  // is on, and once all is read, the place on it that says why.
+  const [searchParams] = useSearchParams();
+  const showLastBuy = searchParams.get("show") === "last-buy";
+  const [tab, setTab] = useState<TabId>(showLastBuy ? "strategy" : "valuation");
+  const [historyRead, setHistoryRead] = useState(false);
+  const onHistoryRead = useCallback(() => setHistoryRead(true), []);
+  const pageRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<AutoBuyStatus | null>(null);
   const [model, setModel] = useState<AutoBuyModel | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,6 +101,14 @@ export default function AutoBuy() {
     }
   }, []);
 
+  useLanding(showLastBuy && status && historyRead ? "last-buy" : null, pageRef, () => {
+    const run = status && lastRun(status);
+    if (!run) return null;
+    const at = reasonSelectors(run, alerts).map((s) => pageRef.current?.querySelector<HTMLElement>(s)).find((el) => el != null);
+    if (at) at.tabIndex = -1; // to be focused by script only
+    return at;
+  });
+
   const priceBanner = priceNotice(model, modelFailed);
   // R16: a member whose entitlement lapsed must see why Auto-Buy stopped.
   const entitlementBanner = entitlementNotice(status?.entitlement);
@@ -104,7 +122,7 @@ export default function AutoBuy() {
     !(a.type === "AUTOBUY_PRICE_UNAVAILABLE" && priceBannerShown && priceBanner?.kind === "price"));
 
   return (
-    <div>
+    <div ref={pageRef}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ marginBottom: 4 }}>Auto-Buy Strategy</h1>
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
@@ -187,7 +205,7 @@ export default function AutoBuy() {
       ) : (
         <>
           {tab === "valuation" && <ValuationTab model={model} status={status} />}
-          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} plan={plan} ranNow={ranNow} />}
+          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} plan={plan} ranNow={ranNow} onHistoryRead={onHistoryRead} />}
           {tab === "alerts" && <AlertsTab />}
         </>
       )}

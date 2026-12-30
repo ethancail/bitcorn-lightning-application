@@ -3,7 +3,7 @@
 
 import type { AutoBuyRun, AutoBuyStatus } from "../api/client";
 import { fmtUsd } from "../components/actionConfirm/confirmAction";
-import { exchangeName } from "./exchangeCopy";
+import { exchangeName, type ExchangeName } from "./exchangeCopy";
 import { runReasonText } from "./modelView";
 
 /** "skipped" is amber: the request ran, and no buy came of it (or not surely). */
@@ -55,6 +55,19 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
       ? { kind: "skipped", message: "Nothing was bought: Auto-Buy is now paused. See the notice above.", nothingNew: true }
       : { kind: "skipped", message: "Nothing was bought yet. Auto-Buy tries again within 15 minutes.", nothingNew: true };
   }
+  const outcome = runOutcome(run, exchange);
+  return outcome.kind === "success" ? { ...outcome, message: `${outcome.message} Check history.` } : outcome;
+}
+
+/** The exchange never said what became of the order. */
+export const notConfirmedLine = (exchange: ExchangeName): string => `${exchange} didn't confirm whether this buy went through.`;
+
+/** The same while Auto-Buy looks the order up. */
+export const heldBuyLine = (exchange: ExchangeName): string =>
+  `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`;
+
+/** What came of one run, in words. */
+export function runOutcome(run: AutoBuyRun, exchange: ExchangeName): ExecuteNowOutcome {
   switch (run.status) {
     case "skipped_not_entitled":
       return { kind: "skipped", message: "Nothing was bought: membership inactive." };
@@ -70,7 +83,7 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
     case "skipped_below_minimum":
       return { kind: "skipped", message: `Nothing was bought: the buy is below ${exchange}'s minimum.` };
     case "buy_outcome_unknown":
-      return { kind: "skipped", message: `${exchange} didn't confirm whether this buy went through. Nothing will be bought twice: Auto-Buy checks on its next run.` };
+      return { kind: "skipped", message: `${notConfirmedLine(exchange)} Nothing will be bought twice: Auto-Buy checks on its next run.` };
     // Not "nothing was bought": an older version stored a buy whose answer was lost this way.
     case "failed_buy":
       return { kind: "error", message: "The buy failed. The history shows the reason." };
@@ -78,7 +91,7 @@ export function executeNowOutcome(before: AutoBuyStatus | null, after: AutoBuySt
   if (run.status.startsWith("skipped_")) return { kind: "skipped", message: "Nothing was bought. The history shows the reason." };
   const partial = partialOrderedUsd(run);
   if (partial !== null && run.intended_buy_usd != null) {
-    return { kind: "success", message: `Order placed for ${fmtUsd(partial)} of ${fmtUsd(run.intended_buy_usd)}: your balance didn't cover the rest. Check history.` };
+    return { kind: "success", message: `Order placed for ${fmtUsd(partial)} of ${fmtUsd(run.intended_buy_usd)}: your balance didn't cover the rest.` };
   }
-  return { kind: "success", message: `Order placed${run.intended_buy_usd != null ? ` for ${fmtUsd(run.intended_buy_usd)}` : ""}. Check history.` };
+  return { kind: "success", message: `Order placed${run.intended_buy_usd != null ? ` for ${fmtUsd(run.intended_buy_usd)}` : ""}.` };
 }

@@ -7,6 +7,7 @@ import { stablecoinApi, type BalanceResponse, type WalletStatusResponse } from "
 import { groupThousands } from "../../stablecoin/contract";
 import { isRailGated, railGateNoticeFor } from "../../stablecoin/railAccess";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../../stablecoin/walletStatusView";
+import { LAST_BUY_PATH } from "../../autoBuy/lastBuy";
 import { ageLabel } from "../freshness";
 import { autoBuyView } from "./autoBuyView";
 import { Box, Reading, Row, State, type Price } from "./parts";
@@ -99,12 +100,16 @@ export function AutoBuyBox() {
   return (
     <Box
       title={title}
-      state={<State good={view.kind === "on" && !old}>{old ? `Last read ${ageLabel(status.freshness.lastSuccessAt!, Date.now())}` : STATE_WORD[view.kind]}</State>}
+      state={<State good={view.good && !old}>{old ? `Last read ${ageLabel(status.freshness.lastSuccessAt!, Date.now())}` : STATE_WORD[view.kind]}</State>}
     >
-      <p className="home-figure">{view.plan}</p>
-      <p className="home-small">{view.line}</p>
+      <p className="home-figure">
+        {view.plan}
+        {view.moreWhenCheap && <span className="home-small">, <span className="home-whole">more when bitcoin is cheap</span></span>}
+      </p>
+      {view.last && <p className="home-small">{view.last}</p>}
+      {view.line && <p className="home-small">{view.line}</p>}
       <div className="home-foot">
-        <Link className="btn btn-outline btn-block" to="/auto-buy">{view.kind === "paused" || view.kind === "waiting" ? "See why" : "Change it"}</Link>
+        <Link className="btn btn-outline btn-block" to={view.why === "lastBuy" ? LAST_BUY_PATH : "/auto-buy"}>{view.why ? "See why" : "Change it"}</Link>
       </div>
     </Box>
   );
