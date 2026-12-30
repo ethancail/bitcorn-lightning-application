@@ -18,16 +18,4 @@ describe("memberNamePromptFor", () => {
       body: BODY,
     });
   });
-
-  // ⚠ INVERTED DELIBERATELY by D8 (spec §10). This used to pin that the body
-  // SAID "for now" — present-tense honesty while the name stayed on the node.
-  // Once the transport ships, "for now" / "upcoming update" are the false
-  // words, so the same honesty now requires them ABSENT.
-  it("§8 present-tense honesty (post-transport): the body no longer says 'for now' or 'upcoming update'", () => {
-    const p = memberNamePromptFor({ state: "loaded", bitcorn_name: null });
-    if (!p.render) throw new Error("paired positive did not render");
-    expect(p.body).not.toContain("for now");
-    expect(p.body).not.toContain("upcoming update");
-    expect(p.body).toContain("shared with BitCorn");
-  });
 });

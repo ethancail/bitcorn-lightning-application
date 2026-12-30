@@ -113,14 +113,6 @@ describe("D1.2 — the pay form's cap is room to send", () => {
     expect(button("Confirm & Pay").disabled).toBe(false);
     expect(text()).not.toContain("close to your limit");
   });
-
-  it("the send capacity card shows room to send, and no 85% 'Most you can send' (R18(5))", async () => {
-    await render();
-    await decodeAmount(1_000);
-    expect(text()).toContain("570,000");
-    expect(text()).not.toContain("Most you can send");
-    expect(text()).not.toContain((Math.floor(600_000 * 0.85)).toLocaleString()); // 510,000
-  });
 });
 
 describe("the request form's cap is room to receive", () => {

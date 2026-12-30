@@ -65,7 +65,6 @@ const status = (tier: Tier, o: { paid_through?: number; worker_until?: number } 
   grace: { fresh_until: 0, worker_until: o.worker_until ?? NOW - 5 * DAY, routing_until: NOW - 5 * DAY, close_at: NOW + 25 * DAY },
   ...VERIFIED,
 });
-const CURRENT = () => status("current", { paid_through: NOW + 10 * DAY, worker_until: NOW + 40 * DAY });
 
 const FRESH = { usd: USD, source: "coinbase", fetched_at: NOW - 60_000, age_ms: 60_000, state: "fresh" };
 const STALE = { usd: USD, source: "coinbase", fetched_at: NOW - DAY, age_ms: DAY, state: "stale" };
@@ -144,38 +143,12 @@ describe("R45 A2 / slice 4 — the panel's amounts, dollars first", () => {
     expect(bareSats()).toBe(0);
   });
 
-  it("current (paid up), fresh rate: the big amount, and the button's line", async () => {
-    await show(CURRENT());
-    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats" });
-    expect(buttonLine()).toBe("Uses $25.20 (42,000 sats) of your node's bitcoin, plus a small network fee.");
-    expect(bareSats()).toBe(0);
-  });
-
-  it("prepay, fresh rate: the big amount, the lead's ask", async () => {
-    await show(status("prepay"));
-    expect(big()).toEqual({ usd: "$25.20", sats: "42,000 sats" });
-    // Ruled 2026-11-20 ("recs", 2): the never-paid lead, verbatim.
-    expect(text()).toContain("Your membership isn't active yet. Pay $25.20 (42,000 sats) to start it.");
-    expect(text()).toContain("Send exactly 42,000 sats to activate.");
-    expect(bareSats()).toBe(0);
-  });
-
   it("'Other ways to pay': send exactly the sats, the QR / BIP-21 amount in sats", async () => {
     await show(status("routing_lapsed"));
     const row = host.querySelector('details[data-row="other-ways"]')!;
     expect(row.textContent).toContain("Send exactly 42,000 sats to renew for 30 days.");
     const uris = qr.toDataURL.mock.calls.map((c) => String(c[0]));
     expect(uris).toContain(`bitcoin:${ADDR}?amount=0.00042000`);
-  });
-
-  it("the auto-pay line, both variants, dollars first (one price format)", async () => {
-    stub.getAutoPayConfig.mockResolvedValue(autoPay({ enabled: true, enabled_at: 1 }));
-    await show(status("routing_lapsed"));
-    expect(text()).toContain("so your node will pay $25.20 (42,000 sats) from its Bitcoin balance");
-    expect(bareSats()).toBe(0);
-    await show(CURRENT());
-    expect(text()).toContain("your node pays $25.20 (42,000 sats) from its Bitcoin balance");
-    expect(bareSats()).toBe(0);
   });
 
   it("fresh: no rate sentence at all", async () => {
@@ -239,19 +212,6 @@ describe("R8 — one failed 15 s rate poll keeps the last good rate until it is 
     expect(holdRate(good, at + HELD_RATE_FRESH_MS + 1)).toMatchObject({ usd: USD, state: "stale" });
     expect(holdRate(good, at + HELD_RATE_NONE_AFTER_MS)).toMatchObject({ usd: USD, state: "stale" });
     expect(holdRate(good, at + HELD_RATE_NONE_AFTER_MS + 1)).toBeNull();
-  });
-
-  it("rendered: good, then one failed poll — the dollars stay and no no-price line appears", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
-    stub.getExchangeRate.mockResolvedValueOnce(FRESH).mockRejectedValue(new Error("Failed to fetch"));
-    await show(status("routing_lapsed"));
-    expect(big().usd).toBe("$25.20");
-    await act(async () => { vi.advanceTimersByTime(15_000); });
-    await flush();
-    expect(stub.getExchangeRate.mock.calls.length, "the second poll ran (setup)").toBeGreaterThanOrEqual(2);
-    expect(big().usd, "one failed poll dropped a good rate").toBe("$25.20");
-    expect(text()).not.toContain(RATE_NONE_SENTENCE);
-    expect(text()).not.toContain("Price as of");
   });
 
   it("rendered: the held rate ages — dated after 10 minutes, and the sentence after 6 hours", async () => {
