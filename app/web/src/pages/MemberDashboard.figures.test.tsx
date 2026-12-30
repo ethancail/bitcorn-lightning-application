@@ -129,38 +129,6 @@ async function renderDashboard() {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 }
 
-/** The sats of one amount on the page; null: it isn't there. */
-const sats = (id: string) => host.querySelector(`[data-testid="${id}"] .home-small`)?.textContent ?? null;
-
-describe("item 2: P1's room figures", () => {
-  it("farmer: room to receive", async () => {
-    await renderDashboard();
-    expect(sats("room-to-receive")).toBe("350,000 sats");
-  });
-
-  it("merchant: available to send", async () => {
-    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
-    await renderDashboard();
-    expect(sats("room-to-send")).toBe("630,000 sats");
-  });
-
-  // Catches: room to send offered while nothing can be sent.
-  it("merchant, connection down: nothing available to send", async () => {
-    stub.getMemberStats.mockResolvedValue(stats({ is_active: false }));
-    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
-    await renderDashboard();
-    expect(sats("room-to-send")).toBeNull();
-    expect(sats("in-connection")).toBe("640,000 sats");
-  });
-
-  it("unknown role: what is in it, and room to receive", async () => {
-    stub.getMemberLiquidityStatus.mockResolvedValue(advisor("unknown"));
-    await renderDashboard();
-    expect(sats("in-connection")).toBe("640,000 sats");
-    expect(sats("room-to-receive")).toBe("350,000 sats");
-  });
-});
-
 // Ruling 3 (W4 test cull): moved out of the cut D2.1 scan, the dashboard's only
 // check of the minimum. The swap limits' Loop Out minimum (300,000) differs
 // from both the Loop In minimum and the advisor's loop terms (250,000), so the

@@ -68,6 +68,18 @@ describe("lastBuyOf", () => {
     expect(last([now, run(-2, "failed_buy", { error_code: "order_already_recorded" })])).toMatchObject({ kind: "bought" });
   });
 
+  it("a hold that ends during the withdrawal day misses it when earlier buys go out that morning: one withdrawal a day", () => {
+    // Friday's buy comes free on Monday at the hour it was made; Thursday's before that day began.
+    const friday = run(-5, "awaiting_withdraw_hold", { filled_usd: 100 });
+    const from = new Date(2026, 11, 26, 9).getTime();
+    const status = (runs: AutoBuyRun[]) => ({
+      config: { enabled: true, provider: "coinbase", sweep_day_of_week: 1, withdraw_address_whitelisted_at: 1, paused_reason: null },
+      credentials: {}, recent: runs, in_flight: [],
+    }) as unknown as AutoBuyStatus;
+    expect(lastBuyOf(status([friday]), from)!.line).toContain("about Dec 28");
+    expect(lastBuyOf(status([friday, run(-6, "awaiting_withdraw_hold", { filled_usd: 100 })]), from)!.line).toContain("about Jan 4");
+  });
+
   it("no day is promised while nothing can be withdrawn", () => {
     const held = [run(-2, "awaiting_withdraw_hold", { filled_usd: 100 })];
     for (const line of [

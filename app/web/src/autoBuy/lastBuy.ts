@@ -8,7 +8,7 @@ import { exchangeName } from "./exchangeCopy";
 import { heldBuyLine, notConfirmedLine, runOutcome } from "./executeNow";
 import { missingKeyFor } from "./modelView";
 import { buyNotKnownLine } from "./alertView";
-import { nextSweepDateUtc } from "./sweepDay";
+import { withdrawalDay } from "./sweepDay";
 
 export type LastBuy = {
   /** `placed`: the order is in, its fill not read yet. `stuck`: bought, but it won't come to the node by itself. */
@@ -103,7 +103,7 @@ function withdrawalsOpen(status: AutoBuyStatus): boolean {
 /** The withdrawal day after the hold, as the purchase list names it (UTC). Null when the node doesn't say when the hold ends. */
 function arrival(run: AutoBuyRun, status: AutoBuyStatus, nowMs: number): string | null {
   if (run.hold_ends_at == null) return null;
-  return nextSweepDateUtc(Math.max(run.hold_ends_at, Math.floor(nowMs / 1000)), status.config!.sweep_day_of_week)
+  return withdrawalDay(run, [...status.recent, ...status.in_flight], status.config!.sweep_day_of_week, Math.floor(nowMs / 1000))
     .toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 

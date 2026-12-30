@@ -4,7 +4,7 @@ import { api, type AutoBuyRun } from "../../api/client";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { exchangeName, runHoldLabel } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, pctOfFairValue, runReasonText } from "../../autoBuy/modelView";
-import { nextSweepDateUtc } from "../../autoBuy/sweepDay";
+import { nextSweepDateUtc, withdrawalDay } from "../../autoBuy/sweepDay";
 import { fmtUsd } from "../actionConfirm/confirmAction";
 
 // The table's column count, for the colSpan of its one-cell rows.
@@ -81,7 +81,7 @@ export default function HistoryTable({ sweepDayOfWeek, withdrawalsOpen = true, o
           full: `${holdName} ends ${new Date(holdEnd * 1000).toLocaleString()}.`,
         };
       }
-      const sweep = nextSweepDateUtc(holdEnd, sweepDayOfWeek);
+      const sweep = withdrawalDay(r, rows, sweepDayOfWeek, 0);
       return {
         text: `hold ends ${holdStr} · → node ~${fmtUtcDay(sweep)} (UTC)`,
         full: `${holdName} ends ${new Date(holdEnd * 1000).toLocaleString()}; BTC sweeps to your node on the next configured sweep day (${DOW_LABELS[sweepDayOfWeek]}, UTC) — est. ${fmtUtcDay(sweep)}.`,
