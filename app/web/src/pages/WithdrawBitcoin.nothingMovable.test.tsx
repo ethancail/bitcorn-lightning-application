@@ -1,7 +1,7 @@
 // guards: money, consent-text
 // Below the minimum on Withdraw.
 //
-// Drive-mode P3, item 5 (BACKLOG §2, owned by drive-mode; gate 2 on Karan's
+// Drive-mode P3, item 5 (BACKLOG §2, owned by drive-mode; gate 2 on a
 // farmer node): when nothing can move, Withdraw shows no amount input, no
 // "250,000" placeholder and no presets — one honest sentence instead. While
 // the connection to BitCorn is down, that sentence is the connection-down one
@@ -131,7 +131,7 @@ const CONNECTION_DOWN =
 const DAILY = "You've withdrawn as much as the daily limit allows. It frees up over the next 24 hours.";
 
 describe("R7 — below the minimum", () => {
-  it("Karan's figures (49,619 of 350,000; nothing free now): the server's trigger and minimum, dollars with sats", async () => {
+  it("a small connection (49,619 of 350,000; nothing free now): the server's trigger and minimum, dollars with sats", async () => {
     await mount(
       stats(true, 49_619, 350_000),
       limits({ availableNow: 0, alwaysStays: { total_sats: 49_619, reserve_sats: 3_500, fee_headroom_sats: 6_500, swap_buffer_sats: 39_619 } }),

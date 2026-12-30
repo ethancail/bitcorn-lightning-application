@@ -46,7 +46,7 @@ const TREASURY = "02" + "aa".repeat(32);
 process.env.DB_DIR = TMP_DIR;
 process.env.TREASURY_PUBKEY = TREASURY;
 
-const KARAN = "03" + "b2".repeat(32);
+const MEMBER = "03" + "b2".repeat(32);
 const OTHER = "03" + "c3".repeat(32);
 const TX = "ab".repeat(32);
 const TX2 = "cd".repeat(32);
@@ -79,26 +79,26 @@ beforeEach(() => {
   db.exec("DELETE FROM subscription_payment; DELETE FROM subscription_pending_attribution; DELETE FROM subscription; DELETE FROM contacts;");
   setPrice(50_000);
   db.exec("DELETE FROM subscription_price_change; INSERT INTO subscription_price_change (price_sats, changed_at) VALUES (50000, 0)");
-  for (const [m, a] of [[KARAN, "bc1karan"], [OTHER, "bc1other"]]) {
+  for (const [m, a] of [[MEMBER, "bc1member"], [OTHER, "bc1other"]]) {
     db.prepare(
       `INSERT INTO subscription (member_pubkey, deposit_address, derivation_path, paid_through, created_at, current_tier)
        VALUES (?, ?, ?, ?, 1, 'prepay')`,
     ).run(m, a, m, Date.now() - 90 * DAY);
   }
-  db.prepare("INSERT INTO contacts (pubkey, name, created_at, updated_at) VALUES (?, 'Karan', 1, 1)").run(KARAN);
+  db.prepare("INSERT INTO contacts (pubkey, name, created_at, updated_at) VALUES (?, 'Dave', 1, 1)").run(MEMBER);
   isTreasury(TREASURY);
   Object.assign(chain, { utxos: [], txs: [], beforeCredit: null });
   between.run = null;
 });
 
-/** A payment to Karan's address, in a block of its own `agoMs` ago. */
-function pay(txid: string, tokens: number, agoMs: number, address = "bc1karan") {
+/** A payment to the member's address, in a block of its own `agoMs` ago. */
+function pay(txid: string, tokens: number, agoMs: number, address = "bc1member") {
   const block = makeBlock(900 + chain.txs.length, Math.floor((Date.now() - agoMs) / 1000) * 1000);
   chain.headers.set(block.hash, block.header);
   chain.txs.push({ id: txid, block_id: block.hash, confirmation_height: block.height });
   chain.utxos.push({ address, transaction_id: txid, transaction_vout: 0, tokens, confirmation_count: 3 });
 }
-const member = (m = KARAN) =>
+const member = (m = MEMBER) =>
   db.prepare("SELECT paid_through, current_tier FROM subscription WHERE member_pubkey = ?").get(m) as { paid_through: number; current_tier: string };
 const credits = () =>
   db.prepare("SELECT txid, member_pubkey AS who, period_extension_days AS days FROM subscription_payment ORDER BY txid").all();
@@ -141,14 +141,14 @@ describe("a payment after a raise", () => {
     lastChangeWas(47 * HOUR);
     pay(TX, 50_000, 0);
     await scan();
-    expect(credits()).toEqual([{ txid: TX, who: KARAN, days: 30 }]);
+    expect(credits()).toEqual([{ txid: TX, who: MEMBER, days: 30 }]);
     expect(alert()).toBeNull();
 
     lastChangeWas(49 * HOUR);
     pay(TX2, 50_000, 0);
     await scan();
     expect(credits()).toHaveLength(1);
-    for (const said of ["50,000 sats", "Karan", "60,000 sats"]) expect(alert()).toContain(said);
+    for (const said of ["50,000 sats", "Dave", "60,000 sats"]) expect(alert()).toContain(said);
   });
 });
 
@@ -162,7 +162,7 @@ it("a name goes to the operator without control or direction characters, and wit
   await scan();
   const printed = count().text;
   expect(printed.replace(/\n/g, "")).not.toMatch(/[\p{Cc}\p{Cf}]/u);
-  expect(printed).toContain(KARAN.slice(0, 16));
+  expect(printed).toContain(MEMBER.slice(0, 16));
 });
 
 describe("counting one by hand", () => {
@@ -182,7 +182,7 @@ describe("counting one by hand", () => {
     expect(count(`${TX}:0`, "--days", "30").ok).toBe(false);
     expect(count(`${TX}:0`, "--leave").ok).toBe(false);
     await scan();
-    expect(credits()).toEqual([{ txid: TX, who: KARAN, days: 30 }]);
+    expect(credits()).toEqual([{ txid: TX, who: MEMBER, days: 30 }]);
     expect(member().paid_through).toBe(confirmed + 30 * DAY);
     expect(member(OTHER).current_tier).toBe("prepay");
     expect(alert()).toBeNull();
