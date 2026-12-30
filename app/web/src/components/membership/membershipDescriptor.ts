@@ -21,6 +21,9 @@
 
 import { formatSats } from "../amount/amountDescriptor";
 
+/** Settings with "Other ways to pay" open: the membership address and its QR code (App.tsx). */
+export const OTHER_WAYS_PATH = "/settings?focus=other-ways";
+
 export const MEMBERSHIP_COPY = {
   heading: "Membership",
 
@@ -78,6 +81,9 @@ export const MEMBERSHIP_COPY = {
   // ── The switch (R2) ────────────────────────────────────────────────────
   switchLabel: "Renew automatically",
   switchOn: "Pays from your node's bitcoin when your membership lapses.",
+  /** The same while the pause is still ahead (Ethan, 2026-12-30): then a date to renew before stands above it. */
+  switchOnBeforePause:
+    "Pays from your node's bitcoin, but only after your services have paused. To avoid the pause, renew before the date above.",
   switchOff: "Turn on to renew from your node's bitcoin automatically.",
   on: "On",
   off: "Off",
@@ -110,6 +116,15 @@ export const MEMBERSHIP_COPY = {
   copyAddress: "Copy address",
   copied: "✓ Copied",
   fineprintCurrent: "This address is yours for the lifetime of your membership. Payments are detected automatically on first confirmation.",
+  /** Beside the sentences about Coinbase below, which take the place of the rest. */
+  fineprintAddress: "This address is yours for the lifetime of your membership.",
+  /** Ethan, 2026-12-30; where each one stands: coinbaseLine.ts. */
+  buyThenPay:
+    'No bitcoin yet? Buy some through Coinbase. It arrives in your node\'s wallet, not at this address. Your membership isn\'t paid until you then press "Pay from your node".',
+  buyThenRenew:
+    'No bitcoin yet? Buy some through Coinbase. It arrives in your node\'s wallet, not at this address. Your membership isn\'t paid until you then press "Renew from your node".',
+  buyThenRenews:
+    "No bitcoin yet? Buy some through Coinbase. It arrives in your node's wallet, and your node then renews by itself.",
   fineprintPrepay:
     "This address is yours for the lifetime of your membership. Don't have BTC on hand? Use Coinbase Onramp from the Buy Bitcoin tab — funds land in this wallet.",
   fineprintLapsed:

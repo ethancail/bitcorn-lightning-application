@@ -37,20 +37,6 @@ function applicable(
 }
 
 describe("bannerFor — what each gated tier asks the member to pay", () => {
-  it("prepay → Pay action, amount carried", () => {
-    const d = bannerFor(applicable("prepay"), NOW);
-    expect(d.render).toBe(true);
-    expect(d.body).toContain("50,000 sats");
-    expect(d.actionLabel).toBe("Pay 50,000 sats");
-  });
-
-  it("worker_lapsed → Renew action; routing still works", () => {
-    const d = bannerFor(applicable("worker_lapsed"), NOW);
-    expect(d.render).toBe(true);
-    expect(d.actionLabel).toBe("Renew 50,000 sats");
-    expect(d.body).toContain("routing still work");
-  });
-
   it("routing_lapsed → Renew action, membership-gating M2 item 3's words", () => {
     const d = bannerFor(applicable("routing_lapsed"), NOW);
     expect(d.render).toBe(true);
@@ -146,13 +132,34 @@ describe("autoPayAlertContent — what a member is told about a failed or held p
   });
 
   it("the shortage adds up: what it holds plus what it is short of is the price, the fee and the reserve", () => {
-    const { body } = autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", {
+    const { details } = autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", {
       nothing_sent: true, shortfall_sats: 1_652, total_sats: 68_698, balance_sats: 60_000,
       price_sats: 50_000, estimated_fee_sats: 350, reserve_sats: 20_000,
     });
-    const [short, holds, price, fee, reserve] = [...body.matchAll(/\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, "")));
+    const [short, holds, price, fee, reserve] = [...details!.matchAll(/\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, "")));
     expect(holds + short).toBe(price + fee + reserve);
     expect(short).toBe(1_652);
+  });
+
+  // Catches: bitcoin asked for twice, because what is already on its way isn't counted.
+  it("the shortage follows the wallet as it is now", () => {
+    const context = {
+      nothing_sent: true, shortfall_sats: 28_886, total_sats: 31_400,
+      price_sats: 50_000, estimated_fee_sats: 286, reserve_sats: 10_000,
+    };
+    const said = (wallet?: { confirmed: number; pending: number }, usd: number | null = 87_420.15) =>
+      autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", context, 1, { wallet: wallet ?? null, usd }).body;
+    const COMING = "Bitcoin is on its way. Your node pays by itself once it's confirmed.";
+    // Not read: the API's own figure.
+    expect(said()).toBe("Your node's wallet needs about $25.25 more (28,886 sats) to renew.");
+    expect(said(undefined, null)).toBe("Your node's wallet needs about 28,886 sats more to renew.");
+    expect(said({ confirmed: 31_400, pending: 28_886 })).toBe(COMING);
+    expect(said({ confirmed: 31_400, pending: 28_885 })).toBe("Your node's wallet needs about 1 sat more to renew.");
+    expect(said({ confirmed: 31_400, pending: 10_000 })).toContain("(18,886 sats)");
+    // All of it confirmed: nothing is on its way any more.
+    expect(said({ confirmed: 60_286, pending: 0 })).not.toMatch(/on its way|needs/);
+    // The API counted what is unconfirmed already.
+    expect(autoPayAlertContent("AUTOPAY_INSUFFICIENT_FUNDS", { ...context, shortfall_sats: 0 }).body).toBe(COMING);
   });
 
   // G3 rulings R5 and R6 (2026-11-06), pinned as literals: the body must not

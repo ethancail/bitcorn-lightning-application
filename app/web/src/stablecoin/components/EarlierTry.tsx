@@ -14,6 +14,7 @@ import { lastAt, PATIENCE, readLater, type Elsewhere, type OthersRead } from "..
 import { canSayNo, isLive, noCountsFrom, type Hold, type UnclearTry } from "../unclearTries";
 import { dayOf } from "../useBlockTimes";
 import { DEFAULT_CHAIN } from "../wagmi";
+import { Icon } from "../../components/icons";
 
 /** On the BitCorn wallet's page amounts are in dollars, and its payments aren't MetaMask's. */
 export type On = "metamask" | "bitcorn";
@@ -250,7 +251,7 @@ export function PaidBefore({ payments: [last, ...more] }: { /** The surest first
   const paid = `${last.told ? "Your node was told that you sent" : last.moved ? "You already moved" : "You already paid"} ${dollars(last.units)} to this address${onOrBy(last)}${last.moved ? "" : last.note ? ` (note “${last.note}”)` : " (no note)"}`;
   return (
     <div className="alert-in amber" role="status" data-paid-before={last.key}>
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <div>
         <strong>{paid}{last.told ? ". It isn't confirmed yet." : ", and it went."}</strong>{" "}
         {more.length > 0 && <>{more.length === 1 ? "There is 1 more like it:" : `There are ${more.length} more like it:`}
@@ -294,7 +295,7 @@ export function OthersNotRead({ others, on = "metamask", justRefused, onTryAgain
 function Warning({ about, children }: { /** Of which payment, for the checks. */ about: string; children: ReactNode }) {
   return (
     <div className="alert-in amber" role="status" data-earlier={about}>
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <div>{children}</div>
     </div>
   );

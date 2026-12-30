@@ -18,7 +18,6 @@ export default function LoadingSplash() {
           fontFamily: "var(--mono)",
           color: "var(--text-3)",
           fontSize: "0.875rem",
-          letterSpacing: "0.1em",
         }}
       >
         INITIALIZING…

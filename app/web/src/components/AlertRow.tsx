@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Icon } from "./icons";
 
 // X3: a treasury alert as one compact row — icon, a plain-language heading,
 // the action (when the alert has one). The long detail is one tap away in a
@@ -27,7 +28,7 @@ export default function AlertRow({
             role="img"
             aria-label={severity === "critical" ? "Critical" : "Warning"}
           >
-            {severity === "critical" ? "✕" : "⚠"}
+            <Icon name={severity === "critical" ? "stop" : "warn"} />
           </span>
           <span className="alert-row-heading">{heading}</span>
           <span className="alert-row-more">

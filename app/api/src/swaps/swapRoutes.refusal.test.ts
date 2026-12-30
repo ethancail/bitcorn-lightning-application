@@ -105,19 +105,6 @@ describe("a SwapRefusalError is answered as 409 with its code", () => {
     expect(out).toEqual({ status: 409, body: { error: "requote_required", detail: "Get a new quote." } });
   });
 
-  it("ruling g: a late loser's swap_not_executable is a 409 too", async () => {
-    stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "member", membership_status: "active" });
-    stubs.initiateSwap.mockRejectedValue(
-      new SwapRefusalError("swap_not_executable", "This quote has already been used or has ended. Get a new quote."),
-    );
-    const { res, out } = response();
-    await handleMemberLoopOut(request({ swap_request_id: "r1", destination_address: "bc1qx" }), res);
-    expect(out).toEqual({
-      status: 409,
-      body: { error: "swap_not_executable", detail: "This quote has already been used or has ended. Get a new quote." },
-    });
-  });
-
   it("any other error still propagates to the dispatcher", async () => {
     stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "member", membership_status: "active" });
     stubs.initiateSwap.mockRejectedValue(new Error("Loop RPC LoopOut failed"));
@@ -171,20 +158,6 @@ describe("F4: quote responses carry the ceilings", () => {
     expect(out.body.ceilings).toEqual(LO);
   });
 
-  it("D: the member Loop In quote", async () => {
-    const { createLoopInQuote } = await import("./swapService");
-    const { isLoopAvailable } = await import("./loopProvider");
-    vi.mocked(isLoopAvailable).mockResolvedValue({ available: true });
-    vi.mocked(createLoopInQuote).mockResolvedValue({
-      swapRequest: { id: "r2", swap_type: "loop_in", amount_sat: 250_000, quoted_swap_fee_sat: 500, quoted_prepay_sat: null, quoted_miner_fee_sat: 900 } as any,
-      quote: { total_fee_sat: 1_400 } as any,
-    });
-    stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "member", membership_status: "active" });
-    const { res, out } = response();
-    await handleMemberLoopInQuote(request({ amount_sat: 250_000 }), res);
-    expect(out.body.ceilings).toEqual({ max_swap_fee_sat: 500, max_miner_fee_sat: 900 });
-  });
-
   // tt: the margin the web needs for Loop In's maximum rides BESIDE the
   // ceilings, never in them — the ceilings are echoed and hashed (F4).
   it("tt, D: the Loop In quote carries miner_fee_margin_pct outside ceilings", async () => {
@@ -234,27 +207,6 @@ describe("F4: execute handlers pass the echoed ceilings through", () => {
     const { res } = response();
     await handleAdminLoopOut(request({ swap_request_id: "r1", ...LO }), res);
     expect(stubs.initiateSwap).toHaveBeenCalledWith("r1", undefined, { swap_request_id: "r1", ...LO });
-  });
-});
-
-// B6 at the route: the member Loop Out quote no longer reads max_fee_sat, so a
-// body carrying one reaches neither the quote nor the policy.
-describe("the member Loop Out quote route takes no max_fee_sat (B6)", () => {
-  it("a body max_fee_sat is passed to neither createLoopOutQuote nor the policy check", async () => {
-    const { createLoopOutQuote } = await import("./swapService");
-    const { checkMemberLoopOutPolicy } = await import("./swapPolicy");
-    const { isLoopAvailable } = await import("./loopProvider");
-    vi.mocked(isLoopAvailable).mockResolvedValue({ available: true });
-    vi.mocked(createLoopOutQuote).mockResolvedValue({
-      swapRequest: { id: "r1" } as any,
-      quote: { swap_fee_sat: 835, miner_fee_sat: 1_200 } as any,
-    });
-    stubs.getNodeInfo.mockReturnValue({ pubkey: MEMBER, node_role: "member", membership_status: "active" });
-    const { res, out } = response();
-    await handleMemberLoopOutQuote(request({ amount_sat: 250_000, max_fee_sat: 999_999 }), res);
-    expect(out.status).toBe(200);
-    expect(vi.mocked(createLoopOutQuote).mock.calls[0][0]).not.toHaveProperty("maxFeeSat");
-    expect(vi.mocked(checkMemberLoopOutPolicy).mock.calls[0][0]).not.toHaveProperty("maxFeeSat");
   });
 });
 

@@ -5,7 +5,7 @@
 //   - a farmer at 500,000 is no longer undersized (at r5's price the Save on
 //     fees size is 406,055)
 //   - below the size, the advisor suggests it
-//   - the size follows the member's strategy; Manual only uses Save on fees'
+//   - the size follows the member's strategy
 //   - no rate: no size claim
 //
 // Harness: recommendationEngine.swapLimits.test.ts's (real migrations, temp-dir
@@ -67,11 +67,6 @@ const LOOP: LoopAvailability = {
 } as LoopAvailability;
 
 describe("the advisor's minimum is the formula's", () => {
-  it("032's seeded 1,000,000 / 2,000,000 are still in the row — and no longer read", () => {
-    const row = db.prepare("SELECT farmer_recommended_capacity_sat AS f, merchant_recommended_capacity_sat AS m FROM member_liquidity_advisor_config WHERE id = 1").get();
-    expect(row).toEqual({ f: 1_000_000, m: 2_000_000 });
-  });
-
   it("a farmer at 500,000 is NOT undersized (Save on fees needs 406,055)", () => {
     const rec = computeRecommendation(c({ capacitySat: 500_000 }), LOOP);
     expect(rec.action).not.toBe("channel_upgrade");
@@ -99,11 +94,6 @@ describe("the advisor's minimum is the formula's", () => {
     const rec = computeRecommendation(c({ capacitySat: 450_000 }), LOOP);
     expect(rec.action).toBe("channel_upgrade");
     expect(rec.suggestedAmountSats).toBe(499_002);
-  });
-
-  it("R21(1): Manual only uses Save on fees' size", () => {
-    db.prepare("INSERT INTO member_transfer_settings (id, strategy) VALUES (1, 'manual')").run();
-    expect(computeRecommendation(c({ capacitySat: 400_000 }), LOOP).suggestedAmountSats).toBe(406_055);
   });
 
   it("no rate: no size claim", () => {

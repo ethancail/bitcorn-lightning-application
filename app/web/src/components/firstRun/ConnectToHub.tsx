@@ -37,6 +37,7 @@ import { Choice } from "../Choice";
 import TechnicalDetails, { TechRow } from "../TechnicalDetails";
 import { Amount, usableUsd } from "../amount/Amount";
 import { FeeCost } from "../amount/FeeCost";
+import { NotSats } from "../amount/satsBox";
 import { formatSats, formatUsd } from "../amount/amountDescriptor";
 import {
   FEE_COPY,
@@ -176,7 +177,7 @@ function ConnectForm({ isPeered, initialCapacity, rate }: { isPeered: boolean; i
                 className="form-input"
                 type="text"
                 inputMode="numeric"
-                value={s.capacity == null ? "" : s.capacity.toLocaleString()}
+                value={s.capacity == null ? s.typedNotSats ?? "" : s.capacity.toLocaleString()}
                 onChange={(e) => s.setCapacityFromInput(e.target.value)}
               />
               <span className="connect-unit">{COPY.satsUnit}</span>
@@ -185,7 +186,9 @@ function ConnectForm({ isPeered, initialCapacity, rate }: { isPeered: boolean; i
               <div className="connect-box-usd">{formatUsd(s.capacity, usd).text}</div>
             )}
           </div>
-          {s.belowMinimum
+          {s.typedNotSats !== null
+            ? <NotSats typed={s.typedNotSats} usdPerBtc={usd} />
+            : s.belowMinimum
             ? <div className="connect-error">{COPY.capacityBelowMinimum}</div>
             : <div className="connect-hint">{COPY.capacityHint}</div>}
         </section>

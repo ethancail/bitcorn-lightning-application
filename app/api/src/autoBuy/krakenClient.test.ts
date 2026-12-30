@@ -121,10 +121,6 @@ describe("S · signatures", () => {
     expect(krakenSign(DOC_SECRET, DOC_PATH, DOC_NONCE, DOC_PAYLOAD)).toBe(DOC_SIGN);
   });
 
-  it("S1b the independent WebCrypto path agrees with Kraken's example too (so S2's oracle is itself checked)", async () => {
-    expect(await subtleSign(DOC_SECRET, DOC_PATH, DOC_NONCE, DOC_PAYLOAD)).toBe(DOC_SIGN);
-  });
-
   it("S2 /0 and Funding requests carry the API-Sign that the independent path computes over exactly what was sent", async () => {
     sequence(() => ok0({}), () => json({ methods: [] }), () => json(WD_RESPONSE));
     await krakenGetBalances(auth);

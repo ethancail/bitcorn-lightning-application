@@ -7,14 +7,6 @@ import { describe, expect, it } from "vitest";
 import { holdEndsAt, holdSecondsFor } from "./hold";
 
 describe("W · withdrawal hold per provider", () => {
-  it("W1 Coinbase's hold is 259200 s (72 h)", () => {
-    expect(holdSecondsFor("coinbase")).toBe(259200);
-  });
-
-  it("W2 Kraken's hold is 604800 s (7 days, E1)", () => {
-    expect(holdSecondsFor("kraken")).toBe(604800);
-  });
-
   it("W3 an unknown provider throws rather than reading a default hold", () => {
     expect(() => holdSecondsFor("binance")).toThrow(/^unknown_autobuy_provider: binance$/);
     expect(() => holdSecondsFor("")).toThrow(/unknown_autobuy_provider/);

@@ -1,8 +1,8 @@
 // guards: money
 // Drive-mode P3 (BACKLOG §2 "Your Node's Total leaves out an inactive
 // channel", owned by drive-mode): a member's Total counts the local balance
-// of inactive channels (/api/node/balances lightning_inactive_sats), on Your
-// Node and in the merchant headline (R40(6)). The API's total_sats stays
+// of inactive channels (/api/node/balances lightning_inactive_sats), for
+// a farmer and a merchant alike (R40(6)). The API's total_sats stays
 // active-only for the treasury dashboard, so the member page adds it.
 //
 // Harness: createRoot + act, vi.mock of the API client.
@@ -133,32 +133,21 @@ async function renderDashboard() {
 // 100,000 on-chain + 640,000 active + 200,000 in an inactive channel.
 const BALANCES = { onchain_sats: 100_000, lightning_sats: 640_000, lightning_inactive_sats: 200_000, total_sats: 740_000 };
 
-const kvValue = (label: string) => {
-  const row = [...host.querySelectorAll(".kv")].find((k) => k.querySelector(".kv-label")?.textContent === label);
-  return [...(row?.querySelectorAll(".kv-meta") ?? [])].pop()?.textContent ?? row?.querySelector(".kv-value")?.textContent ?? null;
-};
-
-const hlNums = () => [...host.querySelectorAll(".hl-num")].map((n) => n.textContent);
+/** All of the member's bitcoin, in sats; null: no figure. */
+const total = () => host.querySelector("[data-testid='total-sats']")?.textContent ?? null;
 
 describe("P3 — Total counts the inactive channel's balance", () => {
-  it("farmer: Your Node's Total is on-chain + active + inactive", async () => {
+  it("farmer: the total is on-chain + active + inactive", async () => {
     stub.getNodeBalances.mockResolvedValue(BALANCES);
     await renderDashboard();
-    expect(kvValue("Total")).toBe("940,000 sats");
+    expect(total()).toBe("940,000 sats");
   });
 
-  it("merchant: the headline Total is on-chain + active + inactive (R40(6))", async () => {
+  it("merchant: the total is on-chain + active + inactive (R40(6))", async () => {
     stub.getNodeBalances.mockResolvedValue(BALANCES);
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor("merchant"));
     await renderDashboard();
-    expect(hlNums()).toContain("940,000");
-    expect(hlNums()).not.toContain("740,000");
-  });
-
-  it("with no inactive balance the Total is unchanged", async () => {
-    stub.getNodeBalances.mockResolvedValue({ ...BALANCES, lightning_inactive_sats: 0 });
-    await renderDashboard();
-    expect(kvValue("Total")).toBe("740,000 sats");
+    expect(total()).toBe("940,000 sats");
   });
 });
 
@@ -166,17 +155,18 @@ describe("P3 — Total counts the inactive channel's balance", () => {
 describe("Total counts what is on its way, and says so", () => {
   const OPENING = { onchain_sats: 0, lightning_sats: 0, lightning_inactive_sats: 0, total_sats: 0, member_total_sats: 2_995_000, on_the_way_sats: 2_995_000 };
 
-  it.each([["farmer", () => kvValue("Total")], ["merchant", () => host.querySelectorAll(".hl-num")[1].textContent + " sats"]] as const)("%s", async (role, shown) => {
+  it.each(["farmer", "merchant"] as const)("%s", async (role) => {
     stub.getNodeBalances.mockResolvedValue(OPENING);
     stub.getMemberLiquidityStatus.mockResolvedValue(advisor(role));
     await renderDashboard();
-    expect(shown()).toBe("2,995,000 sats");
-    expect(host.textContent).toContain("2,995,000");
+    expect(total()).toBe("2,995,000 sats");
+    expect(host.textContent).toContain("Includes 2,995,000 sats on the way");
   });
 
   it("the node couldn't read it: no total, rather than a smaller one", async () => {
     stub.getNodeBalances.mockResolvedValue({ ...OPENING, member_total_sats: null, on_the_way_sats: null });
     await renderDashboard();
-    expect(kvValue("Total")).toBe("—sats");
+    expect(total()).toBeNull();
+    expect(host.querySelector("[data-testid='total']")!.textContent).toBe("—");
   });
 });

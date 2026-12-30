@@ -43,6 +43,7 @@ import type { Payments } from "../usePayments";
 import { DEFAULT_CHAIN } from "../wagmi";
 import NameIt from "./NameIt";
 import { RemoveIt, YourWalletOnScan } from "./TakeOff";
+import { Icon } from "../../components/icons";
 
 export default function PaymentsList({
   payments,
@@ -129,7 +130,7 @@ export default function PaymentsList({
       {view.kind === "loading" && empty && <p className="hint" role="status">Getting your payments…</p>}
       {failedRead && !offline && (
         <div className="mark warn" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             {view.kind === "error" ? "Couldn't load your payments." : "Couldn't refresh your payments. These are from the last time it worked."}{" "}
             <button type="button" className="txt" onClick={payments.refresh}>Try again</button>
@@ -138,7 +139,7 @@ export default function PaymentsList({
       )}
       {maybeGone && triedUnits !== undefined && (
         <div className="mark warn" role="status" data-maybe-gone>
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             {names
               ? <>You tried to send {dollars(triedUnits)} to <Who address={maybeGone.recipient} names={names} /> with MetaMask, and it may have gone. It won't show here. Look in MetaMask before you pay it again.</>

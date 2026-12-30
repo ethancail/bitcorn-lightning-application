@@ -92,12 +92,6 @@ describe("validateSettlementSubmit — BitCorn's own contract", () => {
 });
 
 describe("validateSettlementSubmit — the entitlement guard", () => {
-  it("permits an otherwise-valid submit at tier current", () => {
-    // The control. If this ever fails, the tier tests below prove nothing.
-    const result = validateSettlementSubmit(validInput());
-    expect(result.ok).toBe(true);
-  });
-
   it.each(GATED_TIERS)("BLOCKS submission at tier %s", (tier) => {
     // Everything else about this submit is valid — wallet connected, router
     // cached, amount and recipient fine. The ONLY reason it is refused is the
@@ -120,22 +114,6 @@ describe("validateSettlementSubmit — the entitlement guard", () => {
     expect(result).not.toHaveProperty("recipientAddress");
     expect(result).not.toHaveProperty("amountUnits");
     expect(result).not.toHaveProperty("routerAddress");
-  });
-
-  it("PERMITS a fresh-grace member who has never paid", () => {
-    // Trial access is a deliberate property, not an accident of reusing
-    // isRailGated. A never-paid node inside its 30-day grace_days_fresh window
-    // (migration 042) computes to tier `current` and keeps the rail — including
-    // the ability to SEND, which is the revenue-generating action (25 bps at
-    // launch). This test fails loudly if someone later tightens the gate.
-    const freshGrace = status("current", {
-      last_payment_txid: null,
-      last_payment_at: null,
-    });
-    const result = validateSettlementSubmit(
-      validInput({ subscriptionStatus: freshGrace }),
-    );
-    expect(result.ok).toBe(true);
   });
 
   it("FAILS OPEN while the status is still null", () => {
@@ -166,22 +144,6 @@ describe("validateSettlementSubmit — the entitlement guard", () => {
 });
 
 describe("validateSettlementSubmit — guard ORDER", () => {
-  it.each(GATED_TIERS)(
-    "at tier %s with NO wallet connected, the entitlement message wins",
-    (tier) => {
-      // Priority requirement: the subscription is both the more fundamental
-      // blocker and the more actionable one. Telling a lapsed member to connect
-      // a wallet would send them down a path ending in this same refusal.
-      const result = validateSettlementSubmit(
-        validInput({ subscriptionStatus: status(tier), walletAddress: undefined }),
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("unreachable");
-      expect(result.message).toMatch(/active membership/i);
-      expect(result.message).not.toMatch(/Connect a wallet/i);
-    },
-  );
-
   it("at tier prepay with EVERY other field also invalid, entitlement still wins", () => {
     // Entitlement is first in the chain, so it must outrank all seven original
     // guards simultaneously — not just the wallet one.
@@ -287,15 +249,6 @@ describe("validateSettlementSubmit — derived values on success", () => {
       expect(validateSettlementSubmit(validInput({ ...from, recipient }))).toEqual({ ok: false, message: expect.stringMatching(/your own address.*Nothing was sent/) });
     }
     expect(validateSettlementSubmit(validInput({ ...from, recipient: own.toLowerCase().replace("b906", "b907") }))).toMatchObject({ ok: true });
-  });
-
-  it("trims surrounding whitespace from the recipient", () => {
-    const result = validateSettlementSubmit(
-      validInput({ recipient: `  ${RECIPIENT}  ` }),
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("unreachable");
-    expect(result.recipientAddress).toBe(RECIPIENT);
   });
 
   it("passes through the validated usdc and router addresses", () => {

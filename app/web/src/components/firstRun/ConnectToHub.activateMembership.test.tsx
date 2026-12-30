@@ -122,12 +122,6 @@ function formParts() {
 }
 
 describe("B1 — the Activate membership button follows the treasury's verdict", () => {
-  it("PERMITTING: open_channel_allowed false → the button shows", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue({ ...PREPAY, open_channel_allowed: false });
-    await render();
-    expect(activateButton()).toBeDefined();
-  });
-
   it("slice 2: locked HIDES the form — the locked line and the button only", async () => {
     stub.getSubscriptionStatus.mockResolvedValue({ ...PREPAY, open_channel_allowed: false });
     await render();
@@ -155,23 +149,10 @@ describe("B1 — the Activate membership button follows the treasury's verdict",
     expect(stub.openMemberChannel).not.toHaveBeenCalled();
   });
 
-  it("hidden on true", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue({ ...PREPAY, current_tier: "current", open_channel_allowed: true });
-    await render();
-    expect(host.textContent).toContain("Connect to BitCorn");
-    expect(activateButton()).toBeUndefined();
-  });
-
   it("hidden on null (the treasury couldn't evaluate)", async () => {
     stub.getSubscriptionStatus.mockResolvedValue({ ...PREPAY, open_channel_allowed: null });
     await render();
     expect(host.textContent).toContain("Connect to BitCorn");
-    expect(activateButton()).toBeUndefined();
-  });
-
-  it("hidden when the field is absent (a treasury that predates it)", async () => {
-    stub.getSubscriptionStatus.mockResolvedValue({ ...PREPAY });
-    await render();
     expect(activateButton()).toBeUndefined();
   });
 

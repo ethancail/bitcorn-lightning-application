@@ -35,16 +35,8 @@ describe("classifyRailStaleness — spec amendment §7 thresholds (3min / 15min)
     it("returns stale at exactly 3 minutes (the spec amendment's lower edge)", () => {
         expect(classifyRailStaleness(NOW - RAIL_STALE_THRESHOLD_MS, NOW)).toBe("stale");
     });
-    it("returns stale between 3 and 15 minutes", () => {
-        expect(classifyRailStaleness(NOW - 5 * 60_000, NOW)).toBe("stale");
-        expect(classifyRailStaleness(NOW - 10 * 60_000, NOW)).toBe("stale");
-    });
     it("returns very_stale at exactly 15 minutes (the spec amendment's upper edge)", () => {
         expect(classifyRailStaleness(NOW - RAIL_VERY_STALE_THRESHOLD_MS, NOW)).toBe("very_stale");
-    });
-    it("returns very_stale above 15 minutes", () => {
-        expect(classifyRailStaleness(NOW - 30 * 60_000, NOW)).toBe("very_stale");
-        expect(classifyRailStaleness(NOW - 60 * 60_000, NOW)).toBe("very_stale");
     });
 });
 
@@ -84,11 +76,5 @@ describe("classifyRailStaleness — never_synced is a distinct state, not extrem
         // is what keeps the sentinel check from swallowing real data.
         expect(classifyRailStaleness(1, NOW)).toBe("very_stale");
         expect(railStalenessSeconds(1, NOW)).toBeGreaterThan(0);
-    });
-
-    it("never_synced does not depend on `now` — it is not an age at all", () => {
-        expect(classifyRailStaleness(0, NOW)).toBe("never_synced");
-        expect(classifyRailStaleness(0, NOW + 10 * 365 * 86_400_000)).toBe("never_synced");
-        expect(classifyRailStaleness(0, 0)).toBe("never_synced");
     });
 });

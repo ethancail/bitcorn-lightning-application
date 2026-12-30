@@ -22,6 +22,7 @@ import {
   recordSuccess,
   type FreshnessState,
 } from "../components/freshness";
+import { Icon } from "../components/icons";
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -73,7 +74,7 @@ function ChannelPicker({
   onSelect: (id: string) => void;
 }) {
   if (channels.length === 0) {
-    return <div className="text-dim" style={{ fontSize: "0.8125rem" }}>No active channels available</div>;
+    return <div className="text-dim" style={{ fontSize: "0.875rem" }}>No active channels available</div>;
   }
 
   const fmtCap = (s: number) => s >= 1_000_000 ? `${(s / 1_000_000).toFixed(1)}M` : `${(s / 1_000).toFixed(0)}k`;
@@ -85,10 +86,10 @@ function ChannelPicker({
         onClick={() => onSelect("")}
         style={{
           padding: "10px 16px", borderRadius: 8, cursor: "pointer", border: "2px solid",
-          borderColor: selected === "" ? "var(--amber)" : "var(--border)",
-          background: selected === "" ? "color-mix(in srgb, var(--amber) 10%, var(--bg-2))" : "var(--bg-2)",
+          borderColor: selected === "" ? "var(--text)" : "var(--border)",
+          background: selected === "" ? "var(--bg-1)" : "var(--bg-1)",
           color: selected === "" ? "var(--text)" : "var(--text-3)",
-          fontFamily: "var(--mono)", fontSize: "0.8125rem", fontWeight: 600, minWidth: 100,
+          fontFamily: "var(--mono)", fontSize: "0.875rem", fontWeight: 600, minWidth: 100,
         }}
       >
         Auto
@@ -103,16 +104,16 @@ function ChannelPicker({
             onClick={() => onSelect(ch.channel_id)}
             style={{
               padding: "8px 14px", borderRadius: 8, cursor: "pointer", border: "2px solid",
-              borderColor: isSelected ? "var(--amber)" : "var(--border)",
-              background: isSelected ? "color-mix(in srgb, var(--amber) 10%, var(--bg-2))" : "var(--bg-2)",
+              borderColor: isSelected ? "var(--text)" : "var(--border)",
+              background: isSelected ? "var(--bg-1)" : "var(--bg-1)",
               display: "flex", flexDirection: "column", gap: 4, minWidth: 140, flex: "1 1 140px",
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="ident" style={{ fontWeight: 600, fontSize: "0.8125rem", color: "var(--text)" }}>
+              <span className="ident" style={{ fontWeight: 600, fontSize: "0.875rem", color: "var(--text)" }}>
                 {ch.peerName}
               </span>
-              <span style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
                 {fmtCap(ch.capacity_sat)}
               </span>
             </div>
@@ -120,7 +121,7 @@ function ChannelPicker({
               <div style={{ flex: 1, height: 4, borderRadius: 2, background: "var(--bg-3)", overflow: "hidden" }}>
                 <div style={{ width: `${ch.localPct}%`, height: "100%", background: isSelected ? "var(--amber)" : "var(--green)", borderRadius: 2 }} />
               </div>
-              <span style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+              <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
                 {ch.localPct}%
               </span>
             </div>
@@ -143,7 +144,7 @@ function AmountInput({ value, onChange }: { value: number; onChange: (v: number)
           <button
             key={preset}
             className={`btn ${value === preset ? "btn-primary" : "btn-outline"}`}
-            style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto" }}
+            style={{ fontSize: "0.875rem", padding: "4px 10px", flex: "1 1 auto" }}
             onClick={() => onChange(preset)}
           >
             {preset >= 1_000_000
@@ -168,11 +169,11 @@ function AmountInput({ value, onChange }: { value: number; onChange: (v: number)
         />
         <span style={{
           position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-          fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
+          fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
         }}>sats</span>
       </div>
       {value > 0 && value < 250_000 && (
-        <div style={{ fontSize: "0.75rem", color: "var(--red)", marginTop: 4 }}>
+        <div style={{ fontSize: "0.875rem", color: "var(--red)", marginTop: 4 }}>
           Minimum swap is 250,000 sats.
         </div>
       )}
@@ -297,7 +298,7 @@ function LoopOutTab({
     return (
       <div className="panel fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">↗</span>Loop Out</span>
+          <span className="panel-title">Loop Out</span>
           <span className="badge badge-muted">restore inbound capacity</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -319,7 +320,7 @@ function LoopOutTab({
 
           <AmountInput value={amount} onChange={setAmount} />
 
-          {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+          {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
           <button className="btn btn-primary" style={{ width: "100%" }} onClick={handleGetQuote}
             disabled={phase === "quoting" || amount < 250_000}>
@@ -351,7 +352,7 @@ function LoopOutTab({
               Once the swap starts, the Bitcoin network fee follows the market, capped at 20% of the amount.
             </div>
             <div style={{ marginTop: 14 }}>
-              <label htmlFor="swapops-typed-amount" style={{ display: "block", marginBottom: 6, fontSize: "0.8125rem" }}>
+              <label htmlFor="swapops-typed-amount" style={{ display: "block", marginBottom: 6, fontSize: "0.875rem" }}>
                 {challengePrompt({ kind: "amount", sats: q.amount_sat })}
               </label>
               <input
@@ -380,7 +381,7 @@ function LoopOutTab({
       )}
       <div className="panel fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">≡</span>Loop Out Quote</span>
+          <span className="panel-title">Loop Out Quote</span>
           {countdown && (
             <span className={`badge ${countdown === "Expired" ? "badge-muted" : "badge-amber"}`}>
               {countdown === "Expired" ? "Expired" : `Expires in ${countdown}`}
@@ -396,7 +397,7 @@ function LoopOutTab({
             <div className="stat-card" style={{ flex: 1, minWidth: 130 }}>
               <div className="stat-label">Estimated Fee</div>
               <div className="stat-value" style={{ fontSize: "1.125rem" }}>~{fmtSats(netFee)}</div>
-              <div style={{ fontSize: "0.6875rem", color: "var(--text-3)", fontFamily: "var(--mono)", marginTop: 2 }}>
+              <div style={{ fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", marginTop: 2 }}>
                 Swap: {fmtSats(q.swap_fee_sat ?? 0)} + Miner: {fmtSats(q.miner_fee_sat ?? 0)}
               </div>
             </div>
@@ -406,23 +407,23 @@ function LoopOutTab({
             </div>
           </div>
 
-          <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+          <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
             The wallet gets the amount less the miner fee. The swap fee comes out of the channel on top of the amount.
           </div>
 
           {q.prepay_sat != null && q.prepay_sat > 0 && (
-            <div style={{ fontSize: "0.75rem", color: "var(--text-3)", padding: "6px 10px", background: "var(--bg-3)", borderRadius: 6 }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-3)", padding: "6px 10px", background: "var(--bg-1)", borderRadius: 6 }}>
               Prepay: {fmtSats(q.prepay_sat)} — paid to the swap service up front and counted toward the swapped amount, not a fee.
             </div>
           )}
 
           {!quoteResp.policy_check.ok && (
             <div className="alert warning" style={{ marginBottom: 0 }}>
-              <span className="alert-icon">⚠</span>
+              <span className="alert-icon"><Icon name="warn" /></span>
               <div className="alert-body"><div className="alert-msg">{(quoteResp.policy_check as any).reason}</div></div>
             </div>
           )}
-          {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+          {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn btn-primary" style={{ flex: 1 }}
               onClick={() => setConfirmOpen(true)}
@@ -442,7 +443,7 @@ function LoopOutTab({
     return (
       <div className="panel fade-in">
         <div className="panel-header">
-          <span className="panel-title"><span className="icon">◎</span>Loop Out Status</span>
+          <span className="panel-title">Loop Out Status</span>
           <span className={`badge ${badge.cls}`}>{badge.label}</span>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -458,7 +459,7 @@ function LoopOutTab({
               </div>
             )}
           </div>
-          <div style={{ padding: "10px 14px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 8, fontSize: "0.875rem",
+          <div style={{ padding: "10px 14px", background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 8, fontSize: "0.875rem",
             color: trackingSwap.status === "failed" && isOver(trackingSwap) ? "var(--red)" : "var(--text-2)" }}>
             {statusText(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap))}
             {!isOver(trackingSwap) && (
@@ -468,7 +469,7 @@ function LoopOutTab({
           {/* U24 H5: status polls failing — say so instead of spinning silently. */}
           {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
             <div className="alert warning" style={{ marginBottom: 0 }}>
-              <span className="alert-icon">⚠</span>
+              <span className="alert-icon"><Icon name="warn" /></span>
               <div className="alert-body">
                 <div className="alert-msg">
                   Can't confirm the swap status right now — last update{" "}
@@ -510,7 +511,7 @@ function SwapHistory() {
   return (
     <div className="panel fade-in" style={{ marginTop: 20 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">⟲</span>Swap History</span>
+        <span className="panel-title">Swap History</span>
         {!loading && swaps.length > 0 && <span className="badge badge-muted">{swaps.length}</span>}
       </div>
       <div className="panel-body" style={{ padding: 0 }}>
@@ -556,7 +557,7 @@ function SwapHistory() {
                         {s.actual_fee_sat != null ? s.actual_fee_sat.toLocaleString()
                           : s.quoted_fee_sat != null ? `~${s.quoted_fee_sat.toLocaleString()}` : "\u2014"}
                       </td>
-                      <td style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>{s.role}</td>
+                      <td style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{s.role}</td>
                     </tr>
                   );
                 })}

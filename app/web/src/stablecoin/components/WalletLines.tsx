@@ -1,7 +1,7 @@
 // WalletLines: the linked wallet on one line with Manage, and the fee and
 // contract details, both folded away under everything else.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import { shortAddress, withCapitals } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
@@ -18,6 +18,7 @@ import BitcornWalletStep from "./BitcornWalletStep";
 import LinkWalletStep from "./LinkWalletStep";
 import SavedNames from "./SavedNames";
 import type { Names } from "../useNames";
+import { Icon } from "../../components/icons";
 
 export default function WalletLines({
   wallet,
@@ -27,6 +28,7 @@ export default function WalletLines({
   member = true,
   names = null,
   money = null,
+  useAnother = 0,
   onUnlinked,
   onChanged,
 }: {
@@ -42,6 +44,8 @@ export default function WalletLines({
   names?: Names | null;
   /** What is in it, in words, to say that it stays there. */
   money?: string | null;
+  /** Counts how often somewhere else on the page "Use a different wallet" was pressed: each opens it here. */
+  useAnother?: number;
   onUnlinked?: () => void;
   /** The linked wallet changed or was unlinked. */
   onChanged: () => void;
@@ -55,6 +59,14 @@ export default function WalletLines({
   const [unlinking, setUnlinking] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const line = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (useAnother === 0 || !line.current) return;
+    line.current.open = true;
+    setReplacing(true);
+    line.current.querySelector("summary")?.focus({ preventScroll: true });
+    line.current.scrollIntoView?.({ block: "center" });
+  }, [useAnother]);
 
   async function unlink() {
     setUnlinking(true);
@@ -96,7 +108,7 @@ export default function WalletLines({
 
   return (
     <div>
-      <details className="wline">
+      <details className="wline" ref={line}>
         <summary>
           <span className={connected ? "dot" : "dot off"} aria-hidden />
           <span className="grow">
@@ -155,7 +167,7 @@ export default function WalletLines({
               </div>
               {asking && (
                 <div className="alert-in amber" role="alert">
-                  <i aria-hidden>⚠</i>
+                  <i aria-hidden><Icon name="warn" /></i>
                   <div>
                     <strong>Take this wallet off this page?</strong>
                     Your {money ?? "money"} stays in it. You can link it again.
@@ -166,7 +178,7 @@ export default function WalletLines({
                   </div>
                 </div>
               )}
-              {error && <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{error}</span></div>}
+              {error && <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{error}</span></div>}
               <p className="quiet">
                 Unlinking only removes the wallet from BitCorn. Your USDC stays in it. If you use a different wallet,
                 payments from this one no longer show here.
@@ -186,7 +198,7 @@ export default function WalletLines({
           </div>
           {link.showHint && <p className="hint">{walletHint("MetaMask")}</p>}
           {link.message
-            ? <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{link.message}</span></div>
+            ? <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{link.message}</span></div>
             : <p className="hint">Connecting costs nothing and sends nothing.</p>}
         </div>
       )}

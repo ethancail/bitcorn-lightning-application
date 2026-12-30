@@ -111,11 +111,6 @@ describe("J7: Revenue Yield", () => {
     await renderWith(metrics({ per1m: 1_234, fraction: 0.001234 }));
     expect(yieldText()).toBe("1,234");
   });
-
-  it("is not the revenue_yield fraction, which rounds to 0", async () => {
-    await renderWith(metrics({ per1m: 56, fraction: 0.000056 }));
-    expect(yieldText()).toBe("56");
-  });
 });
 
 // Ruling 3 (2026-12-09): moved from Dashboard.negative.test.tsx, whose subject

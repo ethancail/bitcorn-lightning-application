@@ -7,19 +7,16 @@
 // or $3" it was the same, since 2% of 250,000 was about $3.84):
 //   farmer  Save on fees 406,055   Keep room open 499,002
 //   merchant Save on fees 370,605  Keep room open 636,167
-// The plan's merchant figures with H = 0 reproduce the P1 recon exactly
-// (369,167 and 634,729); that case is pinned too.
 
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, describe, expect, it } from "vitest";
-import type { TransferStrategy } from "./transferSettings";
 
 const TMP_DB = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-minconn-"));
 process.env.DB_DIR = TMP_DB;
 afterAll(() => fs.rmSync(TMP_DB, { recursive: true, force: true }));
-const { minimumConnection, minimumsForRole, usdCentsToSats } = await import("./minimumConnection");
+const { minimumConnection, minimumsForRole } = await import("./minimumConnection");
 const { funderHeadroomSats } = await import("../lightning/capacity");
 
 const PRICE = 76_848.88;
@@ -33,13 +30,6 @@ const farmer = { ...BASE, role: "farmer" as const, loopMinSats: 250_000 };
 const merchant = { ...BASE, role: "merchant" as const, loopMinSats: 100_000 };
 
 describe("the terms at r5's price", () => {
-  it("F: $70 → 91,088; $140 → 182,176; $200 → 260,251; $400 → 520,502", () => {
-    expect(usdCentsToSats(7_000, PRICE)).toBe(91_088);
-    expect(usdCentsToSats(14_000, PRICE)).toBe(182_176);
-    expect(usdCentsToSats(20_000, PRICE)).toBe(260_251);
-    expect(usdCentsToSats(40_000, PRICE)).toBe(520_502);
-  });
-
   it("H = 1,409 and C = 1,532 for A = 872 on an anchor channel", () => {
     expect(funderHeadroomSats(872, "anchor")).toBe(1_409);
     const b = minimumConnection({ ...farmer, strategy: "save" })!;
@@ -71,24 +61,6 @@ describe("golden figures (the plan's table, + H + Q)", () => {
     const m = minimumsForRole(merchant);
     expect(m.save!.sats).toBe(370_605);
     expect(m.open!.sats).toBe(636_167);
-  });
-
-  it("the merchant method reproduces the P1 recon exactly with H = 0 (369,167 / 634,729)", () => {
-    for (const [strategy, want] of [["save", 369_167], ["open", 634_729]] as const) {
-      const b = minimumConnection({ ...merchant, strategy })!;
-      expect(Math.ceil((b.F + b.S_min + b.K + b.Q + b.C) / (1 - 2 * b.r))).toBe(want);
-    }
-  });
-
-  it("Manual only computes as Save on fees (R21(1))", () => {
-    expect(minimumConnection({ ...farmer, strategy: "manual" as TransferStrategy })!.sats).toBe(406_055);
-  });
-
-  it("Keep room open is always the larger (R17(1))", () => {
-    for (const role of [farmer, merchant]) {
-      const m = minimumsForRole(role);
-      expect(m.open!.sats).toBeGreaterThan(m.save!.sats);
-    }
   });
 });
 

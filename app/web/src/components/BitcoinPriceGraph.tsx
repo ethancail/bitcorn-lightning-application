@@ -18,6 +18,7 @@ import {
 } from "./priceChartFormat";
 import ChartTooltip from "./ChartTooltip";
 import ChartMessage from "./ChartMessage";
+import Switch from "./Switch";
 import type { ExchangeRate } from "../api/client";
 
 // ─── Types ───────────────────────────────────────────────────────────────
@@ -258,19 +259,9 @@ export default function BitcoinPriceGraph({ rate }: { rate: ExchangeRate | null 
       {/* Header */}
       <div className="panel-header">
         <span className="panel-title">
-          <span className="icon">₿</span>Bitcoin Price
+          Bitcoin Price
         </span>
-        <div className="btn-group-tight">
-          {PERIODS.map((p) => (
-            <button
-              key={p}
-              className={`btn btn-sm ${p === period ? "btn-primary" : "btn-outline"}`}
-              onClick={() => setPeriod(p)}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
+        <Switch label="Time shown" options={PERIODS.map((p) => ({ value: p, label: p }))} value={period} onChange={setPeriod} />
       </div>
 
       {/* Body */}

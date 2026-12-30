@@ -26,10 +26,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SubscriptionStatus } from "../../api/client";
 import { hasTypo, isOwn, OWN_ADDRESS, shortAddress, TYPO, typedAddress } from "../address";
 import { AMOUNT_TYPED } from "../amountTyped";
-import type { ContractStateResponse, SyncCursorResponse } from "../client";
+import type { ContractStateResponse, SettlementRow, SyncCursorResponse } from "../client";
 import { formatUsdcExact, formatUsdcGrouped, inCents, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit, shownBill } from "../feePreview";
-import { timesPaid, type PaidPerson } from "../payments";
+import { sameBillPaidAt, timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
@@ -40,7 +40,7 @@ import { aboutThisTry, holdOn, lastLook, othersHold, saidAnother, saidNo, saidYe
 import type { BitcornWallet } from "../useBitcornWallet";
 import { useBackSteps } from "../useBackSteps";
 import { useSettle } from "../useSettle";
-import { dayOf, onDay } from "../useBlockTimes";
+import { dayAtTime, dayOf, onDay } from "../useBlockTimes";
 import { useUnclearTries } from "../useUnclearTries";
 import { DEFAULT_CHAIN } from "../wagmi";
 import { switchButtonLabel, switchPromptLabel, wrongChainMessage } from "../walletChain";
@@ -50,6 +50,7 @@ import ApproveInWallet from "./ApproveInWallet";
 import EarlierTry, { nameOf, OthersNotRead, PaidElsewhere } from "./EarlierTry";
 import PaymentNumbers from "./PaymentNumbers";
 import SupportText from "./SupportText";
+import { Icon, Tick } from "../../components/icons";
 
 /** A second click or Enter meant for "Next" must not press "Send", which
  *  appears in its place. */
@@ -80,6 +81,8 @@ interface Props {
   /** The balance as the page shows it, or null. */
   balance: string | null;
   people: PaidPerson[];
+  /** The linked wallet's payments that the node has read. */
+  rows: readonly SettlementRow[];
   /** When a block was made, or undefined. */
   timeOf: (block: number) => number | undefined;
   pending: PendingEntry[];
@@ -103,6 +106,7 @@ export default function SettlementForm({
   subscriptionStatus,
   balance,
   people,
+  rows,
   timeOf,
   pending,
   payAgainTo,
@@ -122,7 +126,8 @@ export default function SettlementForm({
   const linkedConnected = useLinkedConnected(registeredWalletAddress);
   const link = useConnectLinked(registeredWalletAddress);
 
-  const plainAmount = withoutThousandsCommas(amount);
+  // This box counts dollars, so a "$" before the amount is only how people write it.
+  const plainAmount = withoutThousandsCommas(amount.replace(/^\s*\$/, ""));
   const nodeBps = contractState?.current_fee_bps ?? null;
   /** The contract's own rate, where the check before a payment found another than the node had: until the node has read one since. */
   const [newer, setNewer] = useState<{ bps: number; than: number | null } | null>(null);
@@ -259,7 +264,7 @@ export default function SettlementForm({
     <>
       {(answered !== null || heldForNone) && (
         <div className="mark warn" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             {heldForNone
               ? "This try sent no USDC. Your earlier try may be in your payments by now. Check there before you send again."
@@ -341,7 +346,7 @@ export default function SettlementForm({
     return (
       <div ref={rootRef} className="sc-task">
         <div className="mark warn big" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span tabIndex={-1} data-task-title>{say(step.message)}</span>
         </div>
         {step.mayBeSent && <p><strong>Don't send it again</strong> until you've looked for it in your payments. It can take a few minutes to show there.</p>}
@@ -360,7 +365,7 @@ export default function SettlementForm({
     return (
       <div ref={rootRef} className="sc-task">
         <div className="mark warn big" role="status">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span tabIndex={-1} data-task-title>
             {wrongChainMessage(step.walletChainId, DEFAULT_CHAIN.id, "settle")}
             {step.reason && <> {step.reason}</>}
@@ -394,26 +399,33 @@ export default function SettlementForm({
   // By another wallet that was linked here: the list doesn't have it. It is told of, and takes the warning about a new address away no more than a
   // word to the node does: a device on the member's network can link a wallet of its own for a moment, and pay its own address a cent.
   const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
+  const paidAt = split && sameBillPaidAt(rows, recipient, split.gets, timeOf);
   const paidBefore = (
     <>
       {maybeSent && (
         <div className="mark warn">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>
             A payment of {formatUsdcGrouped(BigInt(maybeSent.amount_units_raw))} to this address may already have been
             sent. Look for it in your payments before you pay again.
           </span>
         </div>
       )}
-      {person ? (
+      {split && paidAt !== null ? (
+        // Ethan, 2026-12-30. It warns and doesn't hold: the same bill can come again.
+        <div className="alert-in amber" role="status" data-same-bill>
+          <i aria-hidden><Icon name="warn" /></i>
+          <div>You already paid this address {inCents(split.gets)} USDC {dayAtTime(paidAt)}. Send it again only if this is another bill.</div>
+        </div>
+      ) : person ? (
         <div className="mark">
-          <i aria-hidden>✓</i>
+          <i aria-hidden><Tick /></i>
           <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person, timeOf)}.</span>
         </div>
       ) : (
         !onItsWay && (
           <div className="mark warn">
-            <i aria-hidden>⚠</i>
+            <i aria-hidden><Icon name="warn" /></i>
             <span>
               {paidByAnother
                 ? <>None of this wallet's confirmed payments went to this address. Another wallet that was linked here {paidByAnother.moved ? "moved" : "paid it"} {formatUsdcGrouped(paidByAnother.units)}{paidByAnother.moved && " there"}{lastAt(paidByAnother) !== null && <> on {dayOf(lastAt(paidByAnother)!)}</>}.</>
@@ -425,7 +437,7 @@ export default function SettlementForm({
       )}
       {onItsWay && (
         <div className="mark warn">
-          <i aria-hidden>⚠</i>
+          <i aria-hidden><Icon name="warn" /></i>
           <span>A payment of {formatUsdcGrouped(BigInt(onItsWay.amount_units_raw))} to this address is still on its way.</span>
         </div>
       )}
@@ -433,7 +445,7 @@ export default function SettlementForm({
   );
   const alert = refused && (
     <div className="alert-in red" role="alert">
-      <i aria-hidden>✕</i>
+      <i aria-hidden><Icon name="stop" /></i>
       <div>
         <strong>{mayHaveGone ? "This try wasn't sent" : "Not sent"}</strong>
         <SupportText message={say(refused.message)} />
@@ -461,7 +473,7 @@ export default function SettlementForm({
       </div>
       {alert}
       {earlier}
-      {off && <div className="mark warn" role="status"><i aria-hidden>⚠</i><span>{off}</span></div>}
+      {off && <div className="mark warn" role="status"><i aria-hidden><Icon name="warn" /></i><span>{off}</span></div>}
 
       {phase === "who" && (
         <>
@@ -567,7 +579,7 @@ export default function SettlementForm({
           {!isConnected ? (
             <>
               <div className="mark warn">
-                <i aria-hidden>⚠</i>
+                <i aria-hidden><Icon name="warn" /></i>
                 <span>MetaMask isn't connected in this browser yet. Connecting costs nothing and sends nothing.</span>
               </div>
               <div className="acts">
@@ -632,7 +644,7 @@ export default function SettlementForm({
 function Problem({ children }: { children: React.ReactNode }) {
   return (
     <div className="mark warn" role="alert">
-      <i aria-hidden>⚠</i>
+      <i aria-hidden><Icon name="warn" /></i>
       <span>{children}</span>
     </div>
   );

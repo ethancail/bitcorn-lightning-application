@@ -24,13 +24,13 @@ export function ClosedChannelsPanel({ contacts, refreshKey }: { contacts: Contac
   return (
     <div className="panel ops fade-in" style={{ marginTop: 16 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">×</span>Closed Channels</span>
+        <span className="panel-title">Closed Channels</span>
       </div>
       <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <p className="text-dim" style={{ fontSize: "0.75rem", margin: 0 }}>
+        <p className="text-dim" style={{ fontSize: "0.875rem", margin: 0 }}>
           The network fee each close really cost. It's known once the close is confirmed.
         </p>
-        {closed === null && <div style={{ fontSize: "0.8125rem" }}>Couldn't read the closed channels. Reload the page to try again.</div>}
+        {closed === null && <div style={{ fontSize: "0.875rem" }}>Couldn't read the closed channels. Reload the page to try again.</div>}
         {closed?.map((c, i) => {
           const name = resolveContactName(c.peer_pubkey, contacts);
           return (
@@ -38,12 +38,12 @@ export function ClosedChannelsPanel({ contacts, refreshKey }: { contacts: Contac
               key={c.closing_txid ?? `${c.peer_pubkey}-${i}`}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
-                padding: "8px 12px", background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: 6,
+                padding: "8px 12px", background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 6,
               }}
             >
               <div style={{ minWidth: 0 }}>
                 <div className="ident" style={{ fontSize: "0.875rem", fontWeight: 500 }}>{name}</div>
-                <div style={{ fontFamily: "var(--mono)", fontSize: "0.6875rem", color: "var(--text-3)" }}>
+                <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-3)" }}>
                   {formatSats(c.capacity_sat)}
                   {!c.confirmed ? " · closing" : c.closed_at != null ? ` · ${new Date(c.closed_at).toLocaleDateString()}` : ""}
                 </div>
@@ -51,7 +51,7 @@ export function ClosedChannelsPanel({ contacts, refreshKey }: { contacts: Contac
               <div style={{ textAlign: "right" }}>
                 <div className="closed-channel-fee" style={{ fontFamily: "var(--mono)", fontSize: "0.875rem" }}>{feeText(c)}</div>
                 {c.paid_by && (
-                  <div style={{ fontSize: "0.6875rem", color: "var(--text-3)" }}>
+                  <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
                     {c.confirmed ? "paid" : "to be paid"} by {c.paid_by === "us" ? "BitCorn" : name}
                   </div>
                 )}

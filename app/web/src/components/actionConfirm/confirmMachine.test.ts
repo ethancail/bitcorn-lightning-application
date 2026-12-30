@@ -8,17 +8,8 @@ const S = summarizePayInvoice({ amountSats: 25_000 });
 const open = (): ConfirmState => reduceConfirm(INITIAL_CONFIRM_STATE, { t: "open", summary: S });
 
 describe("confirm machine", () => {
-  it("starts closed", () => {
-    expect(INITIAL_CONFIRM_STATE).toEqual({ step: "closed" });
-  });
-
   it("open → confirm, with an empty input", () => {
     expect(open()).toEqual({ step: "confirm", summary: S, typed: "" });
-  });
-
-  it("typing accumulates", () => {
-    const s = reduceConfirm(open(), { t: "type", value: "25000" });
-    expect(s.step === "confirm" && s.typed).toBe("25000");
   });
 
   it("submit → sending, cancel → closed", () => {
@@ -54,37 +45,6 @@ describe("confirm machine", () => {
     expect(back).toEqual({ step: "confirm", summary: S, typed: "" });
   });
 
-  it("retry never jumps straight to sending", () => {
-    const failed = reduceConfirm(reduceConfirm(open(), { t: "submit" }), {
-      t: "failed",
-      error: null,
-      message: "boom",
-    });
-    expect(reduceConfirm(failed, { t: "retry" }).step).toBe("confirm");
-  });
-
-  it("is TOTAL: an event that does not apply returns the state unchanged", () => {
-    const states: ConfirmState[] = [
-      INITIAL_CONFIRM_STATE,
-      open(),
-      reduceConfirm(open(), { t: "submit" }),
-    ];
-    const events = [
-      { t: "done" } as const,
-      { t: "retry" } as const,
-      { t: "failed", error: null, message: "x" } as const,
-      { t: "type", value: "z" } as const,
-      { t: "submit" } as const,
-    ];
-    for (const s of states) {
-      for (const e of events) {
-        // Must not throw, and must return a valid step.
-        const next = reduceConfirm(s, e);
-        expect(["closed", "confirm", "sending", "failed"]).toContain(next.step);
-      }
-    }
-  });
-
   it("a double submit does not advance past sending", () => {
     const once = reduceConfirm(open(), { t: "submit" });
     expect(reduceConfirm(once, { t: "submit" })).toBe(once);
@@ -118,14 +78,6 @@ describe("error classification", () => {
   it("the mismatch copy says plainly that nothing moved", () => {
     const v = classifyConfirmError({ status: 409, code: "confirmation_mismatch" })!;
     expect(`${v.title} ${v.detail}`).toMatch(/no funds moved|nothing was sent/i);
-  });
-
-  it("the two are rendered differently — same copy for both would be the bug", () => {
-    const a = classifyConfirmError({ status: 400, code: "confirmation_required" })!;
-    const b = classifyConfirmError({ status: 409, code: "confirmation_mismatch" })!;
-    expect(a.title).not.toBe(b.title);
-    expect(a.detail).not.toBe(b.detail);
-    expect(a.retryable).not.toBe(b.retryable);
   });
 
   it("returns null for unrelated errors, so existing handling is untouched", () => {

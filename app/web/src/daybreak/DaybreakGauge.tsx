@@ -13,7 +13,8 @@
 // sits proportionally; inside an open outer band it is placed against the
 // neighbouring band's width and pinned at the arc's end beyond that.
 //
-// Text is sized in rem so it follows the member's text scale (§3.5); nothing
+// Text is sized in rem so it follows the member's text scale (§3.5); inside the
+// drawing a rem is in its own units, which a phone shows 1.4 times as large. Nothing
 // here sets a font, a scale or a theme.
 
 import { Z_TITLE, bandsUnavailableCopy, gaugeAriaLabel } from "./daybreakCopy";
@@ -63,11 +64,11 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
   if (bands.status !== "available") {
     return (
       <div style={{ textAlign: "center", padding: "8px 0" }}>
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)" }}>{Z_TITLE}</div>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)" }}>{Z_TITLE}</div>
         <div data-testid="daybreak-gauge-value" style={{ fontSize: "2rem", fontWeight: 700, fontFamily: "var(--mono)", color: "var(--text)" }}>
           {z}
         </div>
-        <div style={{ fontSize: "0.8125rem", color: "var(--text-3)", marginTop: 4 }}>{bandsUnavailableCopy(bands.reason)}</div>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }}>{bandsUnavailableCopy(bands.reason)}</div>
       </div>
     );
   }
@@ -110,7 +111,7 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
               y={ty.toFixed(2)}
               textAnchor="middle"
               fill="var(--text-3)"
-              style={{ fontSize: "0.75rem", fontFamily: "var(--mono)" }}
+              style={{ fontSize: "0.66rem", fontFamily: "var(--mono)" }}
             >
               {formatBound(b.lower as number)}
             </text>
@@ -130,20 +131,20 @@ export default function DaybreakGauge({ value, bands }: { value: number; bands: 
           textAnchor="middle"
           dominantBaseline="text-before-edge"
           fill="var(--text)"
-          style={{ fontSize: "1.375rem", fontWeight: 700, fontFamily: "var(--mono)" }}
+          style={{ fontSize: "1.2rem", fontWeight: 700, fontFamily: "var(--mono)" }}
         >
           {z}
         </text>
       </svg>
       <div style={{ textAlign: "center", marginTop: 4 }}>
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)" }}>{Z_TITLE}</div>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)" }}>{Z_TITLE}</div>
         <div data-testid="daybreak-band-current" style={{ fontSize: "1rem", fontWeight: 600, color: TONE_TEXT[bandTone(index, centre)] }}>
           {current.label}
         </div>
       </div>
       <ul style={{ listStyle: "none", display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px 14px", marginTop: 10 }}>
         {table.map((b, i) => (
-          <li key={`legend-${i}`} aria-current={i === index ? "true" : undefined} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.75rem" }}>
+          <li key={`legend-${i}`} aria-current={i === index ? "true" : undefined} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.875rem" }}>
             <span aria-hidden style={{ width: 10, height: 10, borderRadius: "var(--radius-xs)", background: TONE_COLOUR[bandTone(i, centre)] }} />
             <span data-testid="daybreak-band-label" style={{ color: i === index ? "var(--text)" : "var(--text-3)", fontWeight: i === index ? 600 : 400 }}>
               {b.label}

@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 import {
   api,
   type NetworkPayment,
@@ -6,6 +7,7 @@ import {
   type DecodedInvoice,
   type PaymentResult,
   type Contact,
+  type MemberStats,
   resolveContactName,
   fmtSats,
 } from "../api/client";
@@ -19,6 +21,8 @@ import { rateNote } from "../api/rate";
 import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
 import { copyText } from "../components/copyText";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
+import Switch from "../components/Switch";
 
 type Tab = "request" | "pay";
 
@@ -72,7 +76,7 @@ export default function Payments({ title }: { title: string }) {
           Request and send Lightning payments
         </p>
         {rateNote(rateInfo) && (
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
         )}
       </div>
 
@@ -90,19 +94,13 @@ export default function Payments({ title }: { title: string }) {
         </div>
       ) : (
         <>
-          <div className="payment-tabs">
-            <button
-              className={`payment-tab ${tab === "request" ? "active" : ""}`}
-              onClick={() => setTab("request")}
-            >
-              Request Payment
-            </button>
-            <button
-              className={`payment-tab ${tab === "pay" ? "active" : ""}`}
-              onClick={() => setTab("pay")}
-            >
-              Send a Payment
-            </button>
+          <div style={{ marginBottom: 16 }}>
+            <Switch
+              label="What to do"
+              options={[{ value: "request", label: "Request Payment" }, { value: "pay", label: "Send a Payment" }]}
+              value={tab}
+              onChange={setTab}
+            />
           </div>
 
           <div className="panel" style={{ marginBottom: 24 }}>
@@ -177,6 +175,22 @@ export default function Payments({ title }: { title: string }) {
 
 // ─── Request Payment Form ────────────────────────────────────────────────────
 
+/**
+ * Nobody can pay this node: only when it was read just now, and has no channel of any kind and none to
+ * BitCorn being opened. The stats answer 200 with no channel in them also while the node was never read,
+ * while its Lightning app is silent, and on BitCorn's own node. Anything not known is not "no".
+ */
+async function hasNoConnection(s: MemberStats): Promise<boolean> {
+  if (s.treasury_channel !== null || !s.hub_pubkey || s.node_role === "treasury") return false;
+  if (!s.lnd_live_read_ok || s.node_health?.read.staleness !== "fresh") return false;
+  try {
+    const [channels, pending] = await Promise.all([api.getChannels(), api.getPendingChannels()]);
+    return channels.length === 0 && !pending.some((p) => p.status === "opening");
+  } catch {
+    return false;
+  }
+}
+
 function RequestPaymentForm({
   rate,
   onCreated,
@@ -199,22 +213,32 @@ function RequestPaymentForm({
 
   // Read on mount and again on each reset, so a new request after a paid one
   // sees the room that payment used up.
+  const [noConnection, setNoConnection] = useState(false);
   const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
+        void hasNoConnection(s).then(setNoConnection);
         if (s.treasury_channel) {
           setRoomToReceive(s.treasury_channel.room_to_receive_sats);
           setChannelCapacity(s.treasury_channel.capacity_sats);
         }
       })
-      .catch(() => {});
+      .catch(() => setNoConnection(false));
   }, []);
 
   useEffect(() => {
     loadRoom();
   }, [loadRoom]);
 
+  // The button comes back by itself once there is a connection, or nobody knows any more.
+  useEffect(() => {
+    if (!noConnection) return;
+    const id = setInterval(loadRoom, 15_000);
+    return () => clearInterval(id);
+  }, [noConnection, loadRoom]);
+
   const sats = Number(amount) || 0;
+  const box = useSatsBox(sats > 0);
   const usdPreview =
     rate && sats > 0
       ? `$${((sats / 100_000_000) * rate).toFixed(2)}`
@@ -307,17 +331,17 @@ function RequestPaymentForm({
       {/* Room-to-receive bar (R40(7)) */}
       {currentReceivePct != null && (
         <div style={{
-          background: "var(--bg-2)", border: "1px solid var(--border)", borderRadius: 8,
+          background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 8,
           padding: "10px 14px", marginBottom: 10,
         }}>
-          <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 4 }}>
+          <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)", marginBottom: 4 }}>
             Room to receive
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, height: 8, background: "var(--bg)", borderRadius: 4, overflow: "hidden", border: "1px solid var(--border)" }}>
               <div style={{ width: `${Math.min(currentReceivePct, 100)}%`, height: "100%", background: "var(--green)" }} />
             </div>
-            <span style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-2)" }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
               {currentReceivePct}% of your connection
             </span>
           </div>
@@ -327,18 +351,18 @@ function RequestPaymentForm({
       {/* Receive capacity card (green-tinted) */}
       {roomToReceive != null && (
         <div style={{
-          border: "1px solid color-mix(in srgb, var(--green) 30%, transparent)",
-          background: "color-mix(in srgb, var(--green) 8%, var(--bg-2))",
+          border: "1px solid var(--border)",
+          background: "var(--bg-1)",
           borderRadius: 8, padding: 10, marginBottom: 12,
           display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)" }}>
               Receive capacity
             </div>
             <div style={{ fontFamily: "var(--mono)", fontSize: "1.125rem", fontWeight: 600, color: "var(--green)", lineHeight: 1.2 }}>
               {roomToReceive.toLocaleString()}
-              <span style={{ fontSize: "0.75rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
             </div>
           </div>
         </div>
@@ -363,16 +387,13 @@ function RequestPaymentForm({
           inputMode="numeric"
           className="form-input"
           placeholder="e.g. 10,000"
-          value={sats > 0 ? sats.toLocaleString() : amount}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/[^0-9]/g, "");
-            setAmount(raw);
-          }}
+          value={sats > 0 ? sats.toLocaleString() : box.typed ?? amount}
+          onChange={(e) => setAmount(box.read(e.target.value))}
           style={{ paddingRight: usdPreview ? 90 : 42 }}
         />
         <span style={{
           position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-          fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
+          fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
           display: "flex", gap: 6, alignItems: "center",
         }}>
           {usdPreview && <span>{usdPreview}</span>}
@@ -380,9 +401,11 @@ function RequestPaymentForm({
         </span>
       </div>
 
+      {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={rate} />}
+
       {/* Capacity warning */}
       {isOverHard && (
-        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
+        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.875rem" }}>
           Amount exceeds receive capacity ({hardCap?.toLocaleString()} sats). Payment cannot succeed.
         </div>
       )}
@@ -390,8 +413,8 @@ function RequestPaymentForm({
       {/* Projected channel state */}
       {projectedReceivePct != null && !isOverHard && (
         <div style={{
-          background: "var(--bg-2)", borderLeft: "2px solid var(--green)",
-          padding: 8, fontSize: "0.75rem", color: "var(--text-2)", marginBottom: 12,
+          background: "var(--bg-1)", borderLeft: "2px solid var(--green)",
+          padding: 8, fontSize: "0.875rem", color: "var(--text-2)", marginBottom: 12,
         }}>
           After receive: <strong style={{ color: "var(--green)" }}>
             {currentReceivePct}% → {projectedReceivePct}% room to receive
@@ -417,10 +440,19 @@ function RequestPaymentForm({
         </div>
       ) : null}
 
+      {/* Ethan, 2026-12-30. */}
+      {noConnection && (
+        <p id="no-connection" style={{ marginBottom: 12, fontSize: "0.875rem" }}>
+          You can't get paid here yet. Your node has no connection to BitCorn. Set one up on{" "}
+          <Link to="/dashboard?focus=connection" className="support-link">My Dashboard</Link> first.
+        </p>
+      )}
+
       <button
         className="btn btn-primary"
         onClick={handleCreate}
-        disabled={sats <= 0 || creating || isOverHard}
+        disabled={sats <= 0 || creating || isOverHard || noConnection}
+        aria-describedby={noConnection ? "no-connection" : undefined}
       >
         {creating ? "Creating..." : "Create Payment Request"}
       </button>
@@ -644,17 +676,17 @@ function PayInvoiceForm({
       {/* Channel state bar */}
       {currentLocalPct != null && (
         <div style={{
-          background: "var(--bg-2)", border: "1px solid var(--border)", borderRadius: 8,
+          background: "var(--bg-1)", border: "1px solid var(--border)", borderRadius: 8,
           padding: "10px 14px", marginBottom: 10,
         }}>
-          <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)", marginBottom: 4 }}>
+          <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)", marginBottom: 4 }}>
             Current channel
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, height: 8, background: "var(--bg)", borderRadius: 4, overflow: "hidden", border: "1px solid var(--border)" }}>
               <div style={{ width: `${Math.min(currentLocalPct, 100)}%`, height: "100%", background: "var(--amber)" }} />
             </div>
-            <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "0.75rem", color: "var(--text-2)" }}>
+            <span data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
               {currentLocalPct}% available to send
             </span>
           </div>
@@ -665,18 +697,18 @@ function PayInvoiceForm({
           amber; the number is --text (light --amber is 2.68:1 on --bg-1). */}
       {roomToSend != null && (
         <div style={{
-          border: "1px solid color-mix(in srgb, var(--amber) 30%, transparent)",
-          background: "color-mix(in srgb, var(--amber) 8%, var(--bg-2))",
+          border: "1px solid var(--border)",
+          background: "var(--bg-1)",
           borderRadius: 8, padding: 10, marginBottom: 12,
           display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: "0.75rem", fontFamily: "var(--mono)", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)" }}>
               Send capacity
             </div>
             <div data-testid="capacity-text" style={{ fontFamily: "var(--mono)", fontSize: "1.125rem", fontWeight: 600, color: "var(--text)", lineHeight: 1.2 }}>
               {roomToSend.toLocaleString()}
-              <span style={{ fontSize: "0.75rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
+              <span style={{ fontSize: "0.875rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>sats</span>
             </div>
           </div>
         </div>
@@ -692,7 +724,7 @@ function PayInvoiceForm({
       )}
 
       <label className="form-label">Payment request</label>
-      <div className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 6 }}>
+      <div className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 6 }}>
         Paste the payment request you were sent — it starts with lnbc.
       </div>
       <textarea
@@ -733,7 +765,7 @@ function PayInvoiceForm({
           )}
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
             <span>To</span>
-            <span className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+            <span className="td-mono ident" style={{ fontSize: "0.875rem" }}>
               {resolveContactName(decoded.destination, contacts)}
             </span>
           </div>
@@ -754,7 +786,7 @@ function PayInvoiceForm({
 
       {/* Capacity warning (after decode) */}
       {decoded && isOverHard && (
-        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
+        <div className="alert critical" style={{ marginBottom: 10, fontSize: "0.875rem" }}>
           This is more than you can send ({hardCap?.toLocaleString()} sats). Top up first.
         </div>
       )}
@@ -762,8 +794,8 @@ function PayInvoiceForm({
       {/* Projected channel state (after decode) */}
       {decoded && projectedLocalPct != null && !isOverHard && (
         <div style={{
-          background: "var(--bg-2)", borderLeft: "2px solid var(--amber)",
-          padding: 8, fontSize: "0.75rem", color: "var(--text-2)", marginBottom: 12,
+          background: "var(--bg-1)", borderLeft: "2px solid var(--amber)",
+          padding: 8, fontSize: "0.875rem", color: "var(--text-2)", marginBottom: 12,
         }}>
           After send: <strong data-testid="capacity-text" style={{ color: "var(--text)" }}>
             {currentLocalPct}% → {projectedLocalPct}% available to send
@@ -805,6 +837,23 @@ function feeText(p: NetworkPayment): string {
     case "pending": return "Pending";
     case "failed": return "None (failed)";
     default: return "\u2014";
+  }
+}
+
+// ─── What a row is ───────────────────────────────────────────────────────────
+
+/** A request that nobody has paid. "Received" is for money that came (Ethan, 2026-12-30). */
+const isUnpaidRequest = (p: NetworkPayment) => p.direction === "receive" && (p.status === "pending" || p.status === "expired");
+
+const directionOf = (p: NetworkPayment): string => (p.direction === "send" ? "Sent" : isUnpaidRequest(p) ? "Requested" : "Received");
+
+function statusOf(p: NetworkPayment): { label: string; cls: string } {
+  switch (p.status) {
+    case "pending": return { label: isUnpaidRequest(p) ? "Not paid yet" : "Pending", cls: "badge-amber" };
+    case "succeeded": return { label: "Success", cls: "badge-green" };
+    case "failed": return { label: "Failed", cls: "badge-red" };
+    case "expired": return { label: "Expired", cls: "badge-muted" };
+    default: return { label: p.status, cls: "badge-muted" };
   }
 }
 
@@ -853,15 +902,9 @@ function PaymentDetail({
   // still settle, and the server refuses it (lightning-tx A7).
   const canDelete = p.status !== "succeeded" && !(p.direction === "send" && p.status === "pending");
 
-  const dirLabel = p.direction === "send" ? "Sent" : "Received";
+  const dirLabel = directionOf(p);
   const dirGlyph = p.direction === "send" ? "↑" : "↓";
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <div className="invoice-display" style={{ position: "relative" }}>
@@ -912,7 +955,7 @@ function PaymentDetail({
         {p.counterparty_pubkey && (
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
             <span>{p.direction === "send" ? "To" : "From"}</span>
-            <span className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+            <span className="td-mono ident" style={{ fontSize: "0.875rem" }}>
               {resolveContactName(p.counterparty_pubkey, contacts)}
             </span>
           </div>
@@ -966,7 +1009,7 @@ function PaymentDetail({
       )}
 
       {deleteError && (
-        <div style={{ color: "var(--red)", fontSize: "0.8125rem", marginTop: 8 }}>{deleteError}</div>
+        <div style={{ color: "var(--red)", fontSize: "0.875rem", marginTop: 8 }}>{deleteError}</div>
       )}
     </div>
   );
@@ -990,18 +1033,8 @@ function PaymentRow({
 }) {
   // D3: direction is not an error or a success, so both badges are neutral
   // and an arrow carries the direction.
-  const dirBadge =
-    p.direction === "send"
-      ? { label: "Sent", glyph: "↑", cls: "badge-muted" }
-      : { label: "Received", glyph: "↓", cls: "badge-muted" };
-
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const dirBadge = { label: directionOf(p), glyph: p.direction === "send" ? "↑" : "↓", cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <tr
@@ -1019,7 +1052,7 @@ function PaymentRow({
       <td data-label="Amount" className="td-num">
         {fmtSats(p.amount_sats)}
         {p.amount_usd != null && (
-          <div className="text-dim" style={{ fontSize: "0.75rem" }}>
+          <div className="text-dim" style={{ fontSize: "0.875rem" }}>
             ${p.amount_usd.toFixed(2)}
           </div>
         )}
@@ -1027,7 +1060,7 @@ function PaymentRow({
       <td data-label="Fee" className="td-num">{feeText(p)}</td>
       {/* A card cell keeps its value on one line (styles.css PHONE TABLES);
           a name or memo has no length limit, so these two may wrap. */}
-      <td data-label="With" className="td-mono ident" style={{ fontSize: "0.8125rem" }}>
+      <td data-label="With" className="td-mono ident" style={{ fontSize: "0.875rem" }}>
         <span style={FREE_TEXT}>
           {p.counterparty_pubkey
             ? resolveContactName(p.counterparty_pubkey, contacts)

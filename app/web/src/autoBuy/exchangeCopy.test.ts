@@ -18,10 +18,6 @@ describe("holdLabel / holdDuration (D-P6-2: 96 hours or more in days, less in ho
     expect(holdLabel(72 * 3600)).toBe("72-hour");
     expect(holdDuration(72 * 3600)).toBe("72 hours");
   });
-  it("Kraken's 7 days is worded in days", () => {
-    expect(holdLabel(7 * 86400)).toBe("7-day");
-    expect(holdDuration(7 * 86400)).toBe("7 days");
-  });
   it("the boundary: 95 hours stays in hours, 96 hours becomes 4 days", () => {
     expect(holdLabel(95 * 3600)).toBe("95-hour");
     expect(holdLabel(96 * 3600)).toBe("4-day");

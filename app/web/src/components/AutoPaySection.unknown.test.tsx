@@ -36,7 +36,7 @@ afterEach(async () => {
 
 async function render(a: AutoRenew) {
   await act(async () => {
-    root.render(React.createElement(AutoRenewSwitch, { auto: a, payBlocked: false, rate: undefined }));
+    root.render(React.createElement(AutoRenewSwitch, { auto: a, payBlocked: false, pauseAhead: true, rate: undefined }));
   });
   const row = host.querySelector(".membership-switch-row")!;
   return { box: row.querySelector('input[type="checkbox"]') as HTMLInputElement, words: row.textContent ?? "" };

@@ -8,6 +8,7 @@
 // "showing last-good data of uncertain age."
 
 import { ageLabel, type FreshnessState } from "./freshness";
+import { Icon } from "./icons";
 
 export default function StaleMarker({
   state,
@@ -25,12 +26,12 @@ export default function StaleMarker({
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        fontSize: "0.75rem",
+        fontSize: "0.875rem",
         color: "var(--text)",
         fontFamily: "var(--mono)",
       }}
     >
-      <span aria-hidden style={{ color: "var(--amber)" }}>⚠</span>
+      <span aria-hidden style={{ color: "var(--amber)" }}><Icon name="warn" /></span>
       <span>
         {noun} may be out of date
         {state.lastSuccessAt != null && <> — last updated {ageLabel(state.lastSuccessAt, nowMs)}</>}

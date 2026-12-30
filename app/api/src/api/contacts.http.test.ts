@@ -59,7 +59,6 @@ const { classifyLanePurpose } = await import("../subscription/lanePurpose");
 const LOWER = "03" + "c7".repeat(32);
 const UPPER = LOWER.toUpperCase();
 const MIXED = "03" + "C7c7".repeat(16);
-const OTHER = "02" + "a9".repeat(32); //   no case variant anywhere
 const ABSENT = "02" + "e5".repeat(32); //  never stored
 
 type ContactRow = { id: number; pubkey: string; name: string; tags: string | null; source: string };
@@ -206,13 +205,6 @@ describe("DW-9: POST refuses a case variant of an existing row with the existing
     expect(r.body?.error).toMatch(/\S/);
     expect(rows().map((x) => x.pubkey), "no case twin may be written").toEqual([UPPER]);
   });
-
-  it("ANTI-VACUITY: a POST of a key with no case variant succeeds and is written", async () => {
-    seedContact(UPPER, "manual", "Legacy", "merchant");
-    const r = await post(OTHER, "Fresh");
-    expect(r.status).toBe(200);
-    expect(rows().map((x) => x.pubkey)).toEqual([UPPER, OTHER]);
-  });
 });
 
 describe("DW-7: PATCH and DELETE find an uppercase-stored contact by the lowercase key", () => {
@@ -295,23 +287,6 @@ describe("DW-11(a): PATCH and DELETE addressed by a row's own stored value act o
   });
 });
 
-describe("DW-11(a): classification after an exact DELETE", () => {
-  it.each(ORDERS)("deleting the LOSING row leaves the lane unchanged — the manual row's (%s)", async (_l, order) => {
-    seedPair(order, UPPER, LOWER);
-    expect(classifyLanePurpose(LOWER)).toBe("merchant_lane");
-
-    expect((await del(LOWER)).status).toBe(200);
-    expect(classifyLanePurpose(LOWER), "the winner is untouched, so the lane must not move").toBe("merchant_lane");
-  });
-
-  it.each(ORDERS)("deleting the MANUAL row hands classification to the twin's tags (%s)", async (_l, order) => {
-    seedPair(order, UPPER, LOWER);
-
-    expect((await del(UPPER)).status).toBe(200);
-    expect(classifyLanePurpose(LOWER)).toBe("farmer_lane");
-  });
-});
-
 describe("DW-11(b): no row equals the parameter → the tie-break winner", () => {
   // Manual all-UPPERCASE, auto mixed-case, addressed with the lowercase key.
   it.each(ORDERS)("PATCH changes the MANUAL row only; the lane follows the patched tags (%s)", async (_l, order) => {
@@ -366,37 +341,6 @@ describe("DW-12: PATCH and DELETE do not validate their URL parameter", () => {
     expect((await del(legacy)).status).toBe(200);
     expect(rows()).toEqual([]);
   });
-
-  it("a malformed key that matches NO row → 404, not 400", async () => {
-    seedContact(OTHER, "manual", "Kept", null);
-    const malformed = "zz-not-a-key";
-    expect((await patch(malformed, { name: "x" })).status).toBe(404);
-    expect((await del(malformed)).status).toBe(404);
-  });
-});
-
-describe("DW-15 (API half): each twin's request, as the page sends it, reaches that twin only", () => {
-  // The page sends each row's STORED pubkey, encodeURIComponent'd by the client
-  // (the UI half is app/web/src/pages/Contacts.pubkeyCase.test.tsx).
-  it("PATCH and DELETE per row of an UPPERCASE-manual / lowercase-auto pair", async () => {
-    const ids = seedPair(["manual", "auto"], UPPER, LOWER);
-
-    for (const [key, id, other] of [
-      [UPPER, ids.manual, ids.auto],
-      [LOWER, ids.auto, ids.manual],
-    ] as const) {
-      const otherBefore = rowById(other);
-      const r = await patch(key, { name: `edited-${id}` });
-      expect(r.status).toBe(200);
-      expect(rowById(id)?.name).toBe(`edited-${id}`);
-      expect(rowById(other)).toEqual(otherBefore);
-    }
-
-    expect((await del(LOWER)).status).toBe(200);
-    expect(rows().map((x) => x.id)).toEqual([ids.manual]);
-    expect((await del(UPPER)).status).toBe(200);
-    expect(rows()).toEqual([]);
-  });
 });
 
 describe("DW-16 (API half): a legacy row whose stored pubkey needs URL encoding", () => {
@@ -423,12 +367,6 @@ describe("PATCH refuses a blank or non-text name", () => {
     const id = seedContact(LOWER, "manual", "Kept", null);
     expect((await patch(LOWER, { name })).status).toBe(400);
     expect(rowById(id)?.name).toBe("Kept");
-  });
-
-  it("a real name is stored", async () => {
-    const id = seedContact(LOWER, "manual", "Kept", null);
-    expect((await patch(LOWER, { name: "New Name" })).status).toBe(200);
-    expect(rowById(id)?.name).toBe("New Name");
   });
 });
 

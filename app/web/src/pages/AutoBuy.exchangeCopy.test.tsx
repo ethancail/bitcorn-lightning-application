@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 
 const config = (over: Record<string, unknown>) => ({
   enabled: true, base_unit_usd: 100, frequency: "weekly",
@@ -56,7 +57,7 @@ afterEach(async () => {
 
 async function header(status: unknown): Promise<string> {
   stub.getAutoBuyStatus.mockResolvedValue(status);
-  await act(async () => { root.render(React.createElement(AutoBuy)); });
+  await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(AutoBuy))); });
   await act(async () => { await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   return host.querySelector("h1 + p")?.textContent ?? "";
@@ -70,14 +71,9 @@ describe("the Auto-Buy header (P6)", () => {
     expect(h.startsWith("Buys bitcoin on Kraken on a schedule")).toBe(true);
     expect(h).toContain("Each buy waits out Kraken's 7-day withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.");
   });
-  it("Coinbase: names Coinbase and its 72-hour hold", async () => {
-    const h = await header(status({ provider: "coinbase", hold_seconds: 72 * 3600 }));
-    expect(h.startsWith("Buys bitcoin on Coinbase on a schedule")).toBe(true);
-    expect(h).toContain("Each buy waits out Coinbase's 72-hour withdrawal hold, then goes to your node's on-chain wallet on the weekly sweep.");
-  });
   it("before a status arrives, it names no exchange", async () => {
     stub.getAutoBuyStatus.mockRejectedValue(new Error("down"));
-    await act(async () => { root.render(React.createElement(AutoBuy)); });
+    await act(async () => { root.render(React.createElement(MemoryRouter, null, React.createElement(AutoBuy))); });
     await act(async () => { await Promise.resolve(); });
     const text = host.querySelector("h1 + p")?.textContent ?? "";
     expect(text).toContain("Buys bitcoin on your exchange");

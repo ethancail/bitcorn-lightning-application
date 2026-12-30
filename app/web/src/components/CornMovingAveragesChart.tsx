@@ -15,6 +15,7 @@ import powerLawData from "../data/power-law-data.json";
 import { api, type CornHistoryEntry } from "../api/client";
 import { computeMA } from "./MovingAveragesChart";
 import { interpolateCornPrices } from "./CornBitcoinChart";
+import { remPx } from "./priceChartFormat";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -227,8 +228,7 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
           justifyContent: "center",
           fontFamily: getMono(),
           color: TEXT_3,
-          fontSize: "0.8125rem",
-          letterSpacing: "0.06em",
+          fontSize: "0.875rem",
         }}
       >
         LOADING…
@@ -257,15 +257,15 @@ export default function CornMovingAveragesChart({ period }: CornMovingAveragesCh
           }}
           axisLine={{ stroke: BORDER }}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
         />
         <YAxis
           domain={[yMin, yMax]}
           tickFormatter={formatYAxis}
           axisLine={false}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
-          width={60}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
+          width={remPx(4)}
         />
         <Tooltip content={<CMATooltip />} />
 

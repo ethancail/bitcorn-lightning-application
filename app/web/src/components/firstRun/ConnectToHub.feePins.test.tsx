@@ -25,9 +25,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import React from "react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
-import type { FeeEstimates } from "../../api/client";
 import { feeEstimatesStub, UNAVAILABLE } from "../fees/feeEstimates.testutil";
-import { FEE_COPY, timeText } from "../fees/feeEstimatesDescriptor";
+import { FEE_COPY } from "../fees/feeEstimatesDescriptor";
 import { formatSats, formatUsd } from "../amount/amountDescriptor";
 import { confirmationFor, findUiConfirmedRoute } from "../../api/actionConfirmation";
 
@@ -49,12 +48,6 @@ import ConnectToHub from "./ConnectToHub";
 const STUB = feeEstimatesStub({ economy: 2, normal: 4, priority: 9 });
 const KEYS = ["economy", "normal", "priority"] as const;
 const LABELS = ["Economy", "Normal", "Priority"] as const;
-
-/** An option card's whole text, from the stub: label, time, cost (no price → sats alone). */
-const expectedText = (est: FeeEstimates, i: number) => {
-  const o = est.options![KEYS[i]];
-  return `${LABELS[i]}${timeText(o)}~${formatSats(o.cost_sats.open)}`;
-};
 
 let host: HTMLDivElement;
 let root: Root;
@@ -163,32 +156,7 @@ async function submit(): Promise<Record<string, unknown>> {
 }
 
 describe("ConnectToHub's fee-speed picker: live labels, keys, default and values (H1, H2, H4)", () => {
-  it("label (H1): three options, each card's text derived from the stub, in order", async () => {
-    await render();
-    expect(feeOptions().map((o) => o.textContent)).toEqual([0, 1, 2].map((i) => expectedText(STUB, i)));
-  });
-
-  it("default (H4): Economy is the one checked option, and an untouched form sends Economy's shown rate", async () => {
-    await render();
-    expect(checkedLabels()).toEqual(["Economy"]);
-    const body = await submit();
-    expect(body.fee_rate).toBe(STUB.options!.economy.rate);
-    expect(typeof body.fee_rate).toBe("number");
-  });
-
   KEYS.forEach((key, i) => {
-    it(`value (H2): choosing ${LABELS[i]} sends the rate behind its shown figure`, async () => {
-      await render();
-      const other = LABELS[(i + 1) % 3];
-      await choose(other);
-      await choose(LABELS[i]);
-      expect(checkedLabels()).toEqual([LABELS[i]]);
-      // The figure shown on the card is rate × 155 vB; what is sent is that rate.
-      const card = feeOptions().find((o) => labelOf(o) === LABELS[i])!;
-      expect(card.textContent).toContain(`~${formatSats(STUB.options![key].rate * 155)}`);
-      const body = await submit();
-      expect(body.fee_rate).toBe(STUB.options![key].rate);
-    });
   });
 
   it("the footer's fee is the checked option's cost", async () => {

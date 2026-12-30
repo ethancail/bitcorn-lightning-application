@@ -12,6 +12,9 @@
 // jsdom implements neither navigator.clipboard nor document.execCommand, so
 // both are stubbed per test and removed afterwards. Harness:
 // AdminMembers.heading.test.tsx's (createRoot + act, no Testing Library).
+//
+// And whose address it is: another member's wallet, linked on the same node,
+// handed to a payer without a question; and the owner locked out by it.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -22,9 +25,18 @@ vi.mock("qrcode", () => ({
   default: { toDataURL: vi.fn().mockResolvedValue("data:image/png;base64,AA==") },
 }));
 
+/** The account connected in this browser. */
+const browser = vi.hoisted(() => ({ account: null as string | null }));
+vi.mock("wagmi", () => ({
+  useAccount: () => ({ address: browser.account ?? undefined, isConnected: browser.account !== null }),
+  useConnect: () => ({ connectors: [] }),
+  useDisconnect: () => ({}),
+}));
+
 import GetPaid from "./GetPaid";
 
 const ADDR = "0x" + "ab".repeat(20);
+const OTHER = "0x" + "cd".repeat(20);
 
 let host: HTMLDivElement;
 let root: Root;
@@ -66,6 +78,7 @@ async function openReceiveAndCopy() {
 
 beforeEach(() => {
   textareasAtCall = [];
+  browser.account = ADDR;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -90,19 +103,6 @@ describe("GetPaid copy address", () => {
     expect(host.textContent).toContain("✓ Copied");
   });
 
-  it("T2 writeText rejects: falls back to the textarea copy, and shows Copied", async () => {
-    const writeText = vi.fn().mockRejectedValue(new DOMException("denied", "NotAllowedError"));
-    stubClipboard({ writeText });
-    const exec = stubExecCommand(true);
-
-    await openReceiveAndCopy();
-
-    expect(writeText).toHaveBeenCalledWith(ADDR);
-    expect(exec).toHaveBeenCalledWith("copy");
-    expect(textareasAtCall).toEqual([[ADDR]]);
-    expect(host.textContent).toContain("✓ Copied");
-  });
-
   it("T3 no clipboard and execCommand returns false: Copied does NOT appear, and the address is still shown", async () => {
     stubClipboard(undefined);
     const exec = stubExecCommand(false);
@@ -116,16 +116,52 @@ describe("GetPaid copy address", () => {
     expect(host.querySelector(".addr")?.textContent).toBe(ADDR);
     expect(buttonByText("Copy address")).toBeTruthy();
   });
+});
 
-  it("T4 secure (writeText resolves): shows Copied and never touches execCommand", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    stubClipboard({ writeText });
-    const exec = stubExecCommand(true);
+describe("whose address is handed out", () => {
+  const open = async (walletAddress = ADDR, more: object = {}) => {
+    await act(async () => { root.render(<GetPaid walletAddress={walletAddress} feeBps={25} onClose={() => {}} {...more} />); });
+    await flush();
+  };
+  const asks = () => host.querySelector("[data-not-connected] [data-address]")?.getAttribute("data-address") ?? null;
+  /** What a payer can be given: the address outside the question, the QR code, Copy. */
+  const given = () => ({
+    address: [...host.querySelectorAll("[data-address]")].filter((a) => !a.closest("[data-not-connected]")).map((a) => a.getAttribute("data-address")),
+    qr: host.querySelectorAll("img").length,
+    copy: [...host.querySelectorAll("button")].filter((b) => /copy/i.test(b.textContent!)).length,
+  });
+  const NOTHING = { address: [], qr: 0, copy: 0 };
+  const all = (address: string) => ({ address: [address], qr: 1, copy: 1 });
+  const goOn = async () => {
+    await act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("mine"))!.click(); });
+    await flush();
+  };
 
-    await openReceiveAndCopy();
+  it.each([["none is connected", null], ["another account is", OTHER]])("refuses: %s, so it asks first, and gives everything when the member says it's theirs", async (_, account) => {
+    browser.account = account;
+    await open();
+    expect(asks()).toBe(ADDR);
+    expect(given()).toEqual(NOTHING);
+    await goOn();
+    expect(asks()).toBeNull();
+    expect(given()).toEqual(all(ADDR));
+  });
 
-    expect(writeText).toHaveBeenCalledWith(ADDR);
-    expect(exec).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("✓ Copied");
+  it("refuses: another wallet linked meanwhile is asked about again", async () => {
+    browser.account = null;
+    await open();
+    await goOn();
+    await open(OTHER);
+    expect(asks()).toBe(OTHER);
+    expect(given()).toEqual(NOTHING);
+  });
+
+  it("permits: connected here, or the BitCorn wallet, which no browser is connected to", async () => {
+    await open();
+    expect(given()).toEqual(all(ADDR));
+    browser.account = null;
+    await open(OTHER, { bitcornWallet: true });
+    expect(asks()).toBeNull();
+    expect(given()).toEqual(all(OTHER));
   });
 });

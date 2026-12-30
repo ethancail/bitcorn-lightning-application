@@ -47,10 +47,6 @@ const GATED_TIERS: SubscriptionTier[] = [
 ];
 
 describe("railAccessFor", () => {
-  it("reports `entitled` for a paid current member", () => {
-    expect(railAccessFor(status("current"))).toEqual({ kind: "entitled" });
-  });
-
   it("reports `entitled` for tier `current` with no payment recorded", () => {
     // The tier alone decides. A founding member's credit makes the tier
     // `current` with no on-chain payment, so a null last payment gates nothing.

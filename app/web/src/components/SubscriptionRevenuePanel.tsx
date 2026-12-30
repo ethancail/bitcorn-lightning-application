@@ -58,7 +58,7 @@ export default function SubscriptionRevenuePanel() {
   return (
     <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
       <div className="panel-header">
-        <span className="panel-title"><span className="icon">◆</span>Membership Revenue</span>
+        <span className="panel-title">Membership Revenue</span>
         <Link className="sub-link" to="/admin/members">
           View all <span aria-hidden>→</span>
         </Link>

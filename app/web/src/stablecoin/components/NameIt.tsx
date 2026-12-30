@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import type { Names } from "../useNames";
+import { Icon } from "../../components/icons";
 
 export default function NameIt({ address, names, place = false, received = false, label }: {
   address: string;
@@ -38,7 +39,7 @@ export default function NameIt({ address, names, place = false, received = false
         <button type="button" className="btn btn-ghost" onClick={() => { setTyped(null); setProblem(null); }}>Cancel</button>
       </div>
       {received && <p className="hint">Only name them if you know who this is. Anyone can send you a small payment.</p>}
-      {problem && <div className="mark warn" role="alert"><i aria-hidden>⚠</i><span>{problem}</span></div>}
+      {problem && <div className="mark warn" role="alert"><i aria-hidden><Icon name="warn" /></i><span>{problem}</span></div>}
     </form>
   );
 }

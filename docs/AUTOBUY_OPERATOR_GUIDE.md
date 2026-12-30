@@ -69,7 +69,7 @@ Click **Save Strategy**.
 
 1. **Check that the address was added in Step 3.** Its 48-hour hold ends before the first sweep, which comes 72 hours or more after the buy. If the address isn't on the allowlist, or was added later than that allows, the buy still succeeds but Coinbase rejects the sweep.
 2. On the **DCA Strategy** tab, click **Enable** in the master control at the top of the page. With changes you haven't saved, nothing starts and the page asks you to save first.
-3. Click **Execute Now** and confirm. It places your next scheduled buy now, and the schedule restarts from it. It is refused while Auto-Buy is paused, while a tick is running, while a buy's outcome is being checked, and when the scheduled buy you pressed for has already run. If your node's answer doesn't arrive, the page finds out what happened before the button works again.
+3. Click **Execute Now** and confirm. It places your next scheduled buy now, and the schedule restarts from it. It is refused while Auto-Buy is paused, while a tick is running, while a buy's outcome is being checked, and when the scheduled buy you pressed for has already run. Just before the buy the page asks the node for its plan: with changes you haven't saved, a plan changed elsewhere, or no answer, nothing is bought. If your node's answer doesn't arrive, the page finds out what happened before the button works again.
 4. Watch the Purchase History row walk through the states:
 
    ```
@@ -210,5 +210,5 @@ On a Kraken **Organization** account with an approval policy, each withdrawal wa
 ## Reference
 
 - `docs/COINBASE_INTEGRATION.md` — Cloudflare Worker + Onramp architecture
-- `docs/AUTOBUY_HANDOFF.md` — engineering handoff with deeper context
+- `docs/AUTOBUY_HANDOFF.md` — how it works inside: the limits, and the states of a buy
 - `app/api/src/autoBuy/scheduler.ts` — 5-step state machine

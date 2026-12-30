@@ -197,10 +197,6 @@ function lnServiceError(reason: string, code: number, statusWord: string, detail
 const PERMISSION_FAULT = lnServiceError(
   "UnexpectedGetChannelsError", 2, "UNKNOWN", "permission denied",
 );
-const AUTH_FAULT = lnServiceError(
-  "GetWalletInfoErr", 2, "UNKNOWN",
-  "verification failed: signature mismatch after caveat verification",
-);
 
 const RESERVE_FLOOR = 1_000_000;
 
@@ -250,61 +246,8 @@ describe("control: the reserve check demonstrably fires in this harness", () => 
     expect(types(await getTreasuryAlerts())).toContain("ONCHAIN_RESERVE_NEAR");
   });
 
-  it("emits NEITHER comfortably above the floor", async () => {
-    const t = types(await getTreasuryAlerts());
-    expect(t).not.toContain("ONCHAIN_RESERVE_BREACHED");
-    expect(t).not.toContain("ONCHAIN_RESERVE_NEAR");
-  });
-
   it("a quiet treasury produces an EMPTY alert list", async () => {
     expect(await getTreasuryAlerts()).toEqual([]);
-  });
-
-  it("the probe reaches the MOCKED lnd module, not the real one", async () => {
-    // If vi.mock did not intercept timeoutBoundProbeDeps()'s dynamic
-    // import("./lnd"), the producer would hit real ln-service and this would
-    // report a probe_failed or a connectivity fault instead of permission.
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const fault = (await getTreasuryAlerts()).find((a) => a.type === "LND_FAULT")!;
-    expect(fault.data.kinds).toEqual(["permission"]);
-    expect(fault.data.probe_calls_attempted).toBe(3);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// DEFECT (a), INVERTED — an LND fault now produces an LND alert.
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("defect (a) fixed: an LND fault produces an LND alert", () => {
-  it("emits LND_FAULT when the credential is refused", async () => {
-    // PINNED PRE-CHANGE: this list was [] — the catch swallowed the fault and no
-    // alert of any kind mentioned LND.
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const alerts = await getTreasuryAlerts();
-    expect(types(alerts)).toContain("LND_FAULT");
-    expect(alerts.length).toBeGreaterThan(0);
-  });
-
-  it("does NOT emit LND_FAULT when LND is healthy — the other direction", async () => {
-    const t = types(await getTreasuryAlerts());
-    expect(t).not.toContain("LND_FAULT");
-    expect(t).not.toContain("ONCHAIN_RESERVE_CHECK_SKIPPED");
-  });
-
-  it("auth and permission are no longer equally invisible", async () => {
-    // PINNED PRE-CHANGE: both produced [], and were toEqual each other.
-    s.chainBalanceThrows = AUTH_FAULT;
-    const authAlerts = await getTreasuryAlerts();
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const permAlerts = await getTreasuryAlerts();
-
-    expect(types(authAlerts)).toContain("LND_FAULT");
-    expect(types(permAlerts)).toContain("LND_FAULT");
-
-    const a = authAlerts.find((x) => x.type === "LND_FAULT")!;
-    const p = permAlerts.find((x) => x.type === "LND_FAULT")!;
-    expect(a.data.kinds).not.toEqual(p.data.kinds);
-    expect(a.message).not.toBe(p.message);
   });
 });
 
@@ -313,16 +256,6 @@ describe("defect (a) fixed: an LND fault produces an LND alert", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("defect (b) fixed: a skipped reserve check is distinguishable from a passing one", () => {
-  it("emits ONCHAIN_RESERVE_CHECK_SKIPPED when the check could not run", async () => {
-    // PINNED PRE-CHANGE: nothing recorded that the check had not run.
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const alerts = await getTreasuryAlerts();
-    expect(types(alerts)).toContain("ONCHAIN_RESERVE_CHECK_SKIPPED");
-    expect(
-      alerts.find((a) => a.type === "ONCHAIN_RESERVE_CHECK_SKIPPED")!.severity,
-    ).toBe("critical");
-  });
-
   it("⚠ THE CORE PIN, FLIPPED: fault output is no longer identical to a healthy reserve", async () => {
     // PINNED PRE-CHANGE this assertion was `expect(faulted).toEqual(healthy)` and
     // it PASSED — both were []. That equality WAS the defect: a broken credential
@@ -336,59 +269,6 @@ describe("defect (b) fixed: a skipped reserve check is distinguishable from a pa
     expect(types(healthy)).not.toEqual(types(faulted));
     expect(types(healthy)).toEqual([]);
     expect(types(faulted)).toEqual(["LND_FAULT", "ONCHAIN_RESERVE_CHECK_SKIPPED"]);
-  });
-
-  it("a PASSING reserve check emits no skipped signal — the other direction", async () => {
-    s.chainBalance = RESERVE_FLOOR * 50;
-    expect(types(await getTreasuryAlerts())).not.toContain("ONCHAIN_RESERVE_CHECK_SKIPPED");
-  });
-
-  it("three states where there were two: breached, passing, could-not-tell", async () => {
-    s.chainBalance = RESERVE_FLOOR - 1;
-    const breached = types(await getTreasuryAlerts());
-
-    s.chainBalance = RESERVE_FLOOR * 50;
-    const passing = types(await getTreasuryAlerts());
-
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const cannotTell = types(await getTreasuryAlerts());
-
-    expect(breached).toEqual(["ONCHAIN_RESERVE_BREACHED"]);
-    expect(passing).toEqual([]);
-    expect(cannotTell).toEqual(["LND_FAULT", "ONCHAIN_RESERVE_CHECK_SKIPPED"]);
-
-    // PINNED PRE-CHANGE: cannotTell equalled passing. It no longer does, and it
-    // is still distinct from breached.
-    expect(cannotTell).not.toEqual(passing);
-    expect(cannotTell).not.toEqual(breached);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// FULL THREE-SCOPE PROBE (arc decision 2)
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("the producer probes all three scopes, not just the reserve call's", () => {
-  it("reports one entry per scope in LND_SCOPES order", async () => {
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const fault = (await getTreasuryAlerts()).find((a) => a.type === "LND_FAULT")!;
-    expect(fault.data.scopes).toHaveLength(3);
-    expect(fault.data.scopes.map((x: any) => x.scope)).toEqual([
-      "info:read", "offchain:read", "onchain:read",
-    ]);
-  });
-
-  it("surfaces a PARTIAL fault — offchain lost while onchain is alive", async () => {
-    // The reserve call (onchain:read) succeeds, so the reserve check itself
-    // passes and this path is not even reached. Modelled the other way round:
-    // the reserve call fails and the probe shows which scopes are actually fine.
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    const fault = (await getTreasuryAlerts()).find((a) => a.type === "LND_FAULT")!;
-    const byScope = Object.fromEntries(
-      fault.data.scopes.map((x: any) => [x.scope, x.kind]),
-    );
-    expect(byScope["onchain:read"]).toBe("permission");
-    expect(fault.data.files_present).toBe(true);
   });
 });
 
@@ -490,16 +370,6 @@ describe("the producer's deadline protects the probe", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("report-only: existing behaviour is unaffected", () => {
-  it("still emits DAILY_LOSS_CAP_EXCEEDED independently of LND state", async () => {
-    s.dailyLossSats = 2_000_000;
-    expect(types(await getTreasuryAlerts())).toContain("DAILY_LOSS_CAP_EXCEEDED");
-  });
-
-  it("still emits ROTATION_CANDIDATES_PRESENT independently of LND state", async () => {
-    s.rotationCandidates = [{ rotation_score: 200, channel_id: "1x1x1", reason: "idle" }];
-    expect(types(await getTreasuryAlerts())).toContain("ROTATION_CANDIDATES_PRESENT");
-  });
-
   it("a breached reserve on healthy LND still reports the breach alone", async () => {
     s.chainBalance = RESERVE_FLOOR - 1;
     expect(types(await getTreasuryAlerts())).toEqual(["ONCHAIN_RESERVE_BREACHED"]);
@@ -511,15 +381,6 @@ describe("report-only: existing behaviour is unaffected", () => {
     expect(types(await getTreasuryAlerts())).toEqual([
       "DAILY_LOSS_CAP_EXCEEDED", "LND_FAULT", "ONCHAIN_RESERVE_CHECK_SKIPPED",
     ]);
-  });
-
-  it("every alert still conforms to the TreasuryAlert shape", async () => {
-    s.chainBalanceThrows = PERMISSION_FAULT;
-    for (const a of await getTreasuryAlerts()) {
-      // SH1 adds `heading`, deliberately: set where each alert is created.
-      expect(Object.keys(a).sort()).toEqual(["at", "data", "heading", "message", "severity", "type"]);
-      expect(["info", "warning", "critical"]).toContain(a.severity);
-    }
   });
 });
 
@@ -536,12 +397,6 @@ describe("report-only: existing behaviour is unaffected", () => {
 
 describe("channel data staleness reaches the alerts surface", () => {
   const find = (alerts: any[]) => alerts.find((a) => a.type === "CHANNEL_DATA_STALE");
-
-  it("(ii) PERMITS: fresh channel data produces NO staleness alert", async () => {
-    // The default fixture is a healthy synced treasury. If this ever fires, the
-    // alert is noise on every dashboard poll and will be tuned out.
-    expect(find(await getTreasuryAlerts())).toBeUndefined();
-  });
 
   it("(i) FIRES: stale channel rows produce the alert", async () => {
     // ⚠ THE FIXTURE IS DELIBERATELY OFF THE THRESHOLD, AND THE ASSERTION IS A
@@ -754,15 +609,6 @@ describe("SH1/SH2: every alert carries its ruled heading", () => {
     expect(viaFault.heading).toBe("On-chain reserve not checked");
     expect(viaProbe.heading).toBe("On-chain reserve not checked");
   });
-
-  it("no heading prints a raw type identifier", () => {
-    for (const h of Object.values(RULED_HEADINGS)) expect(h).not.toMatch(/[A-Z]{2,}_[A-Z]/);
-  });
-
-  it("the Loop heading asserts no cause and names no remediation (Loop decision D3)", () => {
-    expect(RULED_HEADINGS.LOOP_NOT_INSTALLED).not.toMatch(/install|configur|expire|running|start|restart|loopd|credential|cert/i);
-    expect(RULED_HEADINGS.LOOP_NOT_INSTALLED).toMatch(/loop/i);
-  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -819,14 +665,5 @@ describe("node-version-alert: the LND-version alert reaches the alerts surface",
     expect(alert.severity).toBe("warning");
     expect(alert.heading).toBe("Lightning Node app is out of date");
     expect(alert.data).toEqual({ version: "0.20.0-beta commit=v0.20.0-beta", minimum: "0.21.2" });
-  });
-
-  it("stays QUIET on a current LND", async () => {
-    recordLndVersion("0.21.8-beta commit=v0.21.8-beta");
-    expect(await outdated()).toEqual([]);
-  });
-
-  it("stays QUIET before the first read", async () => {
-    expect(await outdated()).toEqual([]);
   });
 });

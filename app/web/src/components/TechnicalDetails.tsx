@@ -19,7 +19,7 @@ export default function TechnicalDetails({
   children: React.ReactNode;
 }) {
   return (
-    <details style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+    <details style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
       <summary style={{ cursor: "pointer", userSelect: "none" }}>{summary}</summary>
       <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
         {children}

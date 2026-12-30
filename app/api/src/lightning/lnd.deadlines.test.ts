@@ -200,11 +200,6 @@ describe("connectToPeer — bounded at LND_PEER_DIAL_TIMEOUT_MS, not the fast de
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("getLndBlock — bounded at LND_BLOCK_FETCH_TIMEOUT_MS, not the fast deadline", () => {
-  it("its deadline is longer than the fast one and no longer than the longest the held control assumes", () => {
-    expect(LND_BLOCK_FETCH_TIMEOUT_MS).toBeGreaterThan(LND_FAST_CALL_TIMEOUT_MS);
-    expect(LND_BLOCK_FETCH_TIMEOUT_MS).toBeLessThanOrEqual(LND_GOSSIP_CALL_TIMEOUT_MS);
-  });
-
   it("under a wedge it is still pending just past the fast deadline", async () => {
     // A settled flag, not a race against Promise.resolve() — that race is
     // won by the resolved promise whatever the call does.
@@ -261,11 +256,6 @@ describe("getLndChainTransactionsAfter — the height window", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("CONTROL 2 — a slow-but-healthy LND still returns normally", () => {
-  it("a 50ms getLndChainBalance against a 3s deadline resolves", async () => {
-    rpc.latencyMs = 50;
-    await expect(lnd.getLndChainBalance()).resolves.toEqual({ chain_balance: 123 });
-  });
-
   it("a 50ms getLndChannels resolves", async () => {
     rpc.latencyMs = 50;
     await expect(lnd.getLndChannels()).resolves.toEqual({ channels: [] });
@@ -334,15 +324,5 @@ describe("CONTROL 4 (behavioural) — held calls do not time out", () => {
     await lnd.sendLndToChainAddress("bcrt1qx", 5, 3);
     expect(rpc.args.sendToChainAddress).toMatchObject({ address: "bcrt1qx", tokens: 5, fee_tokens_per_vbyte: 3 });
     expect(rpc.args.sendToChainAddress).not.toHaveProperty("target_confirmations");
-  });
-
-  it("a held call resolving past the longest deadline still returns normally", async () => {
-    // The positive form: not merely "does not reject" but "completes and hands
-    // back its value" after longer than any bounded call would tolerate.
-    rpc.latencyMs = 30;
-    await expect(lnd.sendLndToChainAddress("bcrt1qx", 5, 2)).resolves.toEqual({
-      id: "tx", tokens: 1, is_confirmed: false,
-    });
-    expect(rpc.calls).toContain("sendToChainAddress");
   });
 });

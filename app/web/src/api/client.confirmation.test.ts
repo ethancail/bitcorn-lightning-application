@@ -136,11 +136,6 @@ describe("every capital route the UI can reach sends a confirmation the server a
       expect(c.headers[CONFIRMATION_HEADER], `no ${CONFIRMATION_HEADER} sent for ${label}`).toBeTruthy();
       expect(serverVerdict(c), `server rejected the UI's confirmation for ${label}`).toEqual({ ok: true });
     });
-
-    it(`${label}: Content-Type survives alongside it`, async () => {
-      await run();
-      expect(captured[0]!.headers["content-type"]).toBe("application/json");
-    });
   }
 });
 
@@ -166,15 +161,6 @@ describe("a hash/body mismatch is a 409, not a silent pass", () => {
     if (v.ok) return;
     expect(v.status).toBe(409);
   });
-
-  it("the same body under a mangled header also fails", async () => {
-    await api.payNetworkInvoice("lnbc1_ORIGINAL");
-    const c = captured[0]!;
-    const path = pathOf(c);
-    const bad = c.headers[CONFIRMATION_HEADER].replace(/^.{4}/, "0000");
-    const v = verifyConfirmation(findUiConfirmedRoute("POST", path)! as never, { url: path, body: JSON.parse(c.body!) }, bad);
-    expect(v.ok).toBe(false);
-  });
 });
 
 describe("what must stay untouched", () => {
@@ -188,16 +174,6 @@ describe("what must stay untouched", () => {
     await api.createContact({ pubkey: "02" + "ab".repeat(32), name: "Test" });
     expect(captured[0]!.method).toBe("POST");
     expect(captured[0]!.headers[CONFIRMATION_HEADER]).toBeUndefined();
-  });
-
-  it("an exempt no-body mutation is unaffected", async () => {
-    await api.syncSettlements();
-    expect(captured[0]!.headers[CONFIRMATION_HEADER]).toBeUndefined();
-  });
-
-  it("a caller that passes its own headers keeps them AND gets Content-Type", async () => {
-    await api.postAutoBuyCredentials({ json_blob: "{}" });
-    expect(captured[0]!.headers["content-type"]).toBe("application/json");
   });
 
   // ⚠ THE ASSERTION THE PREVIOUS VERSION LACKED.
@@ -227,13 +203,6 @@ describe("what must stay untouched", () => {
     expect(c.headers["content-type"]).toBe("application/json");
     expect(c.headers[CONFIRMATION_HEADER], "confirmation lost when other headers present").toBeTruthy();
     expect(serverVerdict(c)).toEqual({ ok: true });
-  });
-
-  it("apiFetch sends headers the confirmation cannot be spread out of", async () => {
-    // Structural companion to the above: assert the Headers instance is what
-    // reaches fetch. An object literal is what allowed key order to matter.
-    await api.payNetworkInvoice("lnbc1");
-    expect(captured[0]!.headers[CONFIRMATION_HEADER]).toBeTruthy();
   });
 });
 

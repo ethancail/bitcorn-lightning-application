@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import { api, fmtSats, swapExecuteBody, transfersApi, type SwapOptions } from "../api/client";
 import { OptionCards } from "../components/OptionCards";
 import { rateNote } from "../api/rate";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import type { ExchangeRate, SwapLimits } from "../api/client";
 import BuyBitcoin from "../onramp/BuyBitcoin";
 import type { SwapRequest, SwapQuoteResponse, MemberLiquidityStatusResponse, SwapReceipt } from "../api/client";
@@ -27,6 +28,7 @@ import {
   recordSuccess,
   type FreshnessState,
 } from "../components/freshness";
+import { Icon } from "../components/icons";
 
 // ─── State machine ──────────────────────────────────────────────────────────
 type Stage = "loading" | "form" | "quoting" | "quoted" | "initiating" | "tracking";
@@ -114,11 +116,11 @@ function FeeReceipt({ receipt, usdCents }: { receipt: SwapReceipt; usdCents: num
         {dollars ?? fmtSats(receipt.total_sat)}
       </div>
       {dollars && (
-        <div style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginTop: 4 }} data-testid="fee-summary-sats">
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }} data-testid="fee-summary-sats">
           {fmtSats(receipt.total_sat)}
         </div>
       )}
-      <details style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>
+      <details style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 6 }}>
         <summary style={{ cursor: "pointer", userSelect: "none" }}>Fee breakdown</summary>
         <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
           {parts.map(([label, sats]) => (
@@ -173,13 +175,16 @@ export default function RefillChannel() {
     const fromUrl = advisorAmount ? Number(advisorAmount) : 0;
     return fromUrl > 0 ? fromUrl : 0;
   });
+  const box = useSatsBox(amount > 0);
   // R23(j): with no amount from the advisor link, the default is the smallest
   // preset the live minimum allows (the minimum itself when it is above every
   // preset), set once the limits arrive — not a fixed 250,000. An amount the
-  // member or the link already set is kept.
+  // member or the link already set is kept, and so is what they are typing.
   useEffect(() => {
-    if (minR == null) return;
+    if (minR == null || box.typed !== null) return;
     setAmount((a) => (a > 0 ? a : AMOUNT_PRESETS.find((p) => p >= minR) ?? minR));
+    // Once, when the limits arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [minR]);
 
   // ─── Quote state ──────────────────────────────────────────────────────
@@ -538,7 +543,7 @@ export default function RefillChannel() {
           Move funds from your Bitcoin balance into your connection so you can send
         </p>
         {rateNote(rateInfo) && (
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
         )}
       </div>
 
@@ -546,7 +551,7 @@ export default function RefillChannel() {
           loop_in sentence, verbatim (2026-09-02 D2(b)), one action. */}
       {advisor?.loopAlert?.loop_in && (
         <div className="alert warning">
-          <span className="alert-icon" aria-hidden>⚠</span>
+          <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-msg">{advisor.loopAlert.loop_in.text}</div>
             <button className="btn btn-outline alert-action" onClick={loadAdvisor}>
@@ -561,7 +566,7 @@ export default function RefillChannel() {
         <div className="panel fade-in">
           <div className="panel-header">
             <span className="panel-title">
-              <span className="icon">↙</span>Top Up Amount
+              Top Up Amount
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -571,7 +576,7 @@ export default function RefillChannel() {
               <div>
                 <div style={{
                   display: "flex", justifyContent: "space-between", alignItems: "center",
-                  marginBottom: 6, fontSize: "0.75rem", fontFamily: "var(--mono)",
+                  marginBottom: 6, fontSize: "0.875rem", fontFamily: "var(--mono)",
                 }}>
                   <span style={{ color: "var(--text-3)" }}>Connection Balance</span>
                   <span data-testid="capacity-text" style={{ color: CAPACITY_TEXT_COLOR[tone], fontWeight: 600 }}>
@@ -593,7 +598,7 @@ export default function RefillChannel() {
                 </div>
                 {!connectionDown && advisorAmount && Number(advisorAmount) > 0 && (
                   <p style={{
-                    fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6,
+                    fontSize: "0.875rem", color: "var(--text-3)", marginTop: 6,
                     fontStyle: "italic",
                   }}>
                     BitCorn recommends {Number(advisorAmount).toLocaleString()} sats — tap Max or adjust.
@@ -607,13 +612,12 @@ export default function RefillChannel() {
               <div style={{
                 display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
                 padding: "10px 14px", borderRadius: 8,
-                background: "color-mix(in srgb, var(--amber) 8%, var(--bg-2))",
-                border: "1px solid color-mix(in srgb, var(--amber) 30%, transparent)",
+                background: "var(--bg-1)",
+                border: "1px solid var(--border)",
               }}>
                 <div>
                   <div style={{
-                    fontSize: "0.6875rem", fontFamily: "var(--mono)", textTransform: "uppercase",
-                    letterSpacing: "0.06em", color: "var(--text-3)",
+                    fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)",
                   }}>
                     Bitcoin Balance
                   </div>
@@ -622,7 +626,7 @@ export default function RefillChannel() {
                     color: "var(--text)", lineHeight: 1.2,
                   }}>
                     {onchainBalance.toLocaleString()}
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>
+                    <span style={{ fontSize: "0.875rem", color: "var(--text-3)", fontWeight: 400, marginLeft: 4 }}>
                       sats
                     </span>
                   </div>
@@ -630,12 +634,11 @@ export default function RefillChannel() {
                 {!connectionDown && maxRefill != null && minR != null && maxRefill >= minR && (
                   <div style={{ textAlign: "right" }}>
                     <div style={{
-                      fontSize: "0.6875rem", fontFamily: "var(--mono)", textTransform: "uppercase",
-                      letterSpacing: "0.06em", color: "var(--text-3)",
+                      fontSize: "0.875rem", fontFamily: "var(--mono)", color: "var(--text-3)",
                     }}>
                       Most you can add
                     </div>
-                    <div style={{ fontFamily: "var(--mono)", fontSize: "0.8125rem", color: "var(--text-2)" }}>
+                    <div style={{ fontFamily: "var(--mono)", fontSize: "0.875rem", color: "var(--text-2)" }}>
                       {maxRefill.toLocaleString()} sats
                     </div>
                   </div>
@@ -646,7 +649,7 @@ export default function RefillChannel() {
             {/* Insufficient on-chain warning */}
             {insufficientOnchain && (
               <div className="alert critical" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">!</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">
                     Not enough in your Bitcoin balance — you need at least {onchainFloor?.toLocaleString()} sats to cover this plus fees.
@@ -654,14 +657,14 @@ export default function RefillChannel() {
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
                     <button
                       className="btn btn-outline"
-                      style={{ fontSize: "0.75rem", padding: "4px 10px" }}
+                      style={{ fontSize: "0.875rem", padding: "4px 10px" }}
                       onClick={() => navigate("/deposit")}
                     >
                       Deposit Bitcoin
                     </button>
                     <BuyBitcoin
                       buttonClassName="btn btn-outline"
-                      buttonStyle={{ fontSize: "0.75rem", padding: "4px 10px" }}
+                      buttonStyle={{ fontSize: "0.875rem", padding: "4px 10px" }}
                       label="Fund Node via Coinbase"
                     />
                   </div>
@@ -671,7 +674,7 @@ export default function RefillChannel() {
 
             {dailyLimitShort && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">!</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">
                     You've topped up as much as the daily limit allows. It frees up over the next 24 hours.
@@ -699,7 +702,7 @@ export default function RefillChannel() {
                 there is no amount to choose — no presets, Max, input or
                 after-line — only P2's connection-down sentence. */}
             {connectionDown && (
-              <div data-testid="topup-connection-down" style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 4 }}>
+              <div data-testid="topup-connection-down" style={{ fontSize: "0.875rem", color: "var(--text-2)", marginTop: 4 }}>
                 Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
               </div>
             )}
@@ -715,7 +718,7 @@ export default function RefillChannel() {
                     key={preset}
                     className={`btn ${amount === preset ? "btn-primary" : "btn-outline"}`}
                     style={{
-                      fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto",
+                      fontSize: "0.875rem", padding: "4px 10px", flex: "1 1 auto",
                       opacity: maxRefill != null && preset > maxRefill ? 0.4 : 1,
                     }}
                     onClick={() => setAmount(preset)}
@@ -730,7 +733,7 @@ export default function RefillChannel() {
                 {maxRefill != null && minR != null && maxRefill >= minR && (
                   <button
                     className={`btn ${amount === maxRefill ? "btn-primary" : "btn-outline"}`}
-                    style={{ fontSize: "0.75rem", padding: "4px 10px", flex: "1 1 auto", fontWeight: 600 }}
+                    style={{ fontSize: "0.875rem", padding: "4px 10px", flex: "1 1 auto", fontWeight: 600 }}
                     onClick={() => setAmount(maxRefill)}
                     title={`${maxRefill.toLocaleString()} sats`}
                   >
@@ -744,9 +747,9 @@ export default function RefillChannel() {
                   type="text"
                   inputMode="numeric"
                   className="form-input"
-                  value={amount > 0 ? amount.toLocaleString() : ""}
+                  value={amount > 0 ? amount.toLocaleString() : box.typed ?? ""}
                   onChange={(e) => {
-                    const raw = e.target.value.replace(/[^0-9]/g, "");
+                    const raw = box.read(e.target.value);
                     if (raw === "") { setAmount(0); return; }
                     setAmount(Number(raw));
                   }}
@@ -755,18 +758,21 @@ export default function RefillChannel() {
                 />
                 <span style={{
                   position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)",
-                  fontSize: "0.75rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
+                  fontSize: "0.875rem", color: "var(--text-3)", fontFamily: "var(--mono)", pointerEvents: "none",
                 }}>
                   sats
                 </span>
               </div>
               {minR != null && (
-                <p className="text-dim" style={{ fontSize: "0.6875rem", marginTop: 4 }}>
+                <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>
                   Minimum: {minR.toLocaleString()} sats
                 </p>
               )}
+              {box.typed !== null && (
+                <NotSats typed={box.typed} usdPerBtc={rateInfo?.state === "none" ? null : usdRate} />
+              )}
               {minR != null && amount > 0 && amount < minR && (
-                <div style={{ fontSize: "0.75rem", color: "var(--red)", marginTop: 4 }}>
+                <div style={{ fontSize: "0.875rem", color: "var(--red)", marginTop: 4 }}>
                   Minimum top up is {minR.toLocaleString()} sats
                 </div>
               )}
@@ -777,9 +783,9 @@ export default function RefillChannel() {
               <div style={{
                 padding: "10px 14px",
                 borderLeft: "3px solid var(--amber)",
-                background: "var(--bg-3)",
+                background: "var(--bg-1)",
                 borderRadius: "0 6px 6px 0",
-                fontSize: "0.8125rem",
+                fontSize: "0.875rem",
                 fontFamily: "var(--mono)",
                 color: "var(--text-2)",
               }}>
@@ -792,7 +798,7 @@ export default function RefillChannel() {
             )}
 
             {overCapacity && (
-              <div className="alert warning" style={{ marginBottom: 10, fontSize: "0.75rem" }}>
+              <div className="alert warning" style={{ marginBottom: 10, fontSize: "0.875rem" }}>
                 {minR != null && channelRemote! < minR
                   ? `Your connection has room for ${channelRemote!.toLocaleString()} sats right now. The least you can top up is ${minR.toLocaleString()} sats.`
                   : "That's more than your connection can take right now. Try a smaller amount."}
@@ -803,14 +809,14 @@ export default function RefillChannel() {
             {/* Route unavailable warning */}
             {warning && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">!</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">{warning}</div>
                 </div>
               </div>
             )}
 
-            {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+            {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
             <button
               className="btn btn-primary"
@@ -829,7 +835,7 @@ export default function RefillChannel() {
         <div className="panel fade-in">
           <div className="panel-header">
             <span className="panel-title">
-              <span className="icon">≡</span>Top Up Quote
+              Top Up Quote
             </span>
             {countdown && (
               <span className={`badge ${countdown === "Expired" ? "badge-muted" : "badge-amber"}`}>
@@ -859,7 +865,7 @@ export default function RefillChannel() {
                         ~{fmtSats(totalFee)}
                       </div>
                       {toUsd(totalFee) && (
-                        <div style={{ fontSize: "0.6875rem", color: "var(--text-3)", marginTop: 4 }}>
+                        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }}>
                           (~{toUsd(totalFee)})
                         </div>
                       )}
@@ -872,7 +878,7 @@ export default function RefillChannel() {
                     </div>
                   </div>
                   {minerFee + htlcFee > 0 && (
-                    <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+                    <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
                       Your connection gets the amount less the swap fee. The Bitcoin network fee of {fmtSats(minerFee + htlcFee)} comes out of your Bitcoin balance on top of the amount.
                     </div>
                   )}
@@ -891,9 +897,9 @@ export default function RefillChannel() {
               <div style={{
                 padding: "10px 14px",
                 borderLeft: "3px solid var(--amber)",
-                background: "var(--bg-3)",
+                background: "var(--bg-1)",
                 borderRadius: "0 6px 6px 0",
-                fontSize: "0.8125rem",
+                fontSize: "0.875rem",
                 fontFamily: "var(--mono)",
                 color: "var(--text-2)",
               }}>
@@ -907,14 +913,14 @@ export default function RefillChannel() {
 
             {!quoteResp.policy_check.ok && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">!</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">{(quoteResp.policy_check as { reason: string }).reason}</div>
                 </div>
               </div>
             )}
 
-            {error && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{error}</div>}
+            {error && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{error}</div>}
 
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -940,14 +946,14 @@ export default function RefillChannel() {
         <div className="panel fade-in">
           <div className="panel-header">
             <span className="panel-title">
-              <span className="icon">◎</span>Top Up Status
+              Top Up Status
             </span>
             <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).cls}`}>
               {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).label}
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {error && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{error}</div>}
+            {error && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.875rem" }}>{error}</div>}
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                 <div className="stat-label">Amount</div>
@@ -968,7 +974,7 @@ export default function RefillChannel() {
             <div
               style={{
                 padding: "10px 14px",
-                background: "var(--bg-3)",
+                background: "var(--bg-1)",
                 border: "1px solid var(--border)",
                 borderRadius: 8,
                 fontSize: "0.875rem",
@@ -1000,7 +1006,7 @@ export default function RefillChannel() {
             {/* U24 H5: status polls failing — say so instead of spinning silently. */}
             {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">⚠</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">
                     Can't confirm the status right now — last update{" "}
@@ -1014,7 +1020,7 @@ export default function RefillChannel() {
             {/* Stuck swap warning */}
             {isStuck && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">!</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">
                     Taking longer than expected. Your funds are safe — automatic refund if swap doesn't complete.
@@ -1024,7 +1030,7 @@ export default function RefillChannel() {
             )}
 
             {mayStartAnother(trackingSwap) && (
-              <div style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>
+              <div style={{ fontSize: "0.875rem", color: "var(--text-2)" }}>
                 Nothing has changed for a day, so you can start another top-up. If this one still finishes, both amounts will move.
               </div>
             )}
@@ -1042,7 +1048,7 @@ export default function RefillChannel() {
       <div className="panel fade-in" style={{ marginTop: 20 }}>
         <div className="panel-header">
           <span className="panel-title">
-            <span className="icon">↙</span>Recent Top Ups
+            Recent Top Ups
           </span>
           {!historyLoading && history.length > 0 && (
             <span className="badge badge-muted">{history.length}</span>
@@ -1083,7 +1089,7 @@ export default function RefillChannel() {
                       <React.Fragment key={s.id}>
                         <tr
                           onClick={() => handleExpandSwap(s.id)}
-                          style={{ cursor: "pointer", background: isExpanded ? "color-mix(in srgb, var(--amber) 6%, transparent)" : undefined }}
+                          style={{ cursor: "pointer", background: isExpanded ? "var(--bg-1)" : undefined }}
                         >
                           <td className="td-primary">{swapTime(s.created_at)}</td>
                           <td data-label="Amount" className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
@@ -1092,7 +1098,7 @@ export default function RefillChannel() {
                             {s.actual_fee_sat != null
                               ? (s.actual_fee_usd_cents != null
                                   // Drive-mode P3 (R40(5)): the stored dollars, sats beneath.
-                                  ? <><div>{centsText(s.actual_fee_usd_cents)}</div><div style={{ fontSize: "0.6875rem", color: "var(--text-3)" }}>{s.actual_fee_sat.toLocaleString()}</div></>
+                                  ? <><div>{centsText(s.actual_fee_usd_cents)}</div><div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{s.actual_fee_sat.toLocaleString()}</div></>
                                   : s.actual_fee_sat.toLocaleString())
                               : s.quoted_fee_sat != null
                                 ? `~${s.quoted_fee_sat.toLocaleString()}`
@@ -1103,9 +1109,9 @@ export default function RefillChannel() {
                           <tr className="row-detail">
                             <td colSpan={4} style={{ padding: 0, border: "none" }}>
                               <div style={{
-                                padding: "12px 16px", background: "var(--bg-2)",
+                                padding: "12px 16px", background: "var(--bg-1)",
                                 borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)",
-                                fontSize: "0.75rem", display: "flex", flexDirection: "column", gap: 8,
+                                fontSize: "0.875rem", display: "flex", flexDirection: "column", gap: 8,
                               }}>
                                 {!expandedDetail ? (
                                   <div className="loading-shimmer" style={{ height: 60, borderRadius: 6 }} />
@@ -1151,7 +1157,7 @@ export default function RefillChannel() {
                                     </div>
                                     {expandedDetail.swap_request.failure_reason && (
                                       <>
-                                        <div style={{ color: "var(--red)", fontSize: "0.75rem" }}>
+                                        <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>
                                           {loopFailureSentence(expandedDetail.swap_request.failure_reason, "loop_in", askingLoop(expandedDetail.swap_request))}
                                         </div>
                                         <TechnicalDetails>
@@ -1160,19 +1166,19 @@ export default function RefillChannel() {
                                       </>
                                     )}
                                     {expandedDetail.execution?.provider_swap_id && (
-                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.65rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
                                         Swap hash: {expandedDetail.execution.provider_swap_id}
                                       </div>
                                     )}
                                     {expandedDetail.execution?.onchain_txid && (
-                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.65rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
                                         On-chain TX: {expandedDetail.execution.onchain_txid}
                                       </div>
                                     )}
                                     {!isOver(expandedDetail.swap_request) && (
                                       <button
                                         className="btn btn-outline"
-                                        style={{ alignSelf: "flex-start", fontSize: "0.7rem", padding: "4px 12px" }}
+                                        style={{ alignSelf: "flex-start", fontSize: "0.875rem", padding: "4px 12px" }}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           setTrackingId(expandedDetail.swap_request.id);

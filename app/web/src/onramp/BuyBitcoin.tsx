@@ -4,6 +4,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { api } from "../api/client";
+import { CATCHING_UP_LINE, useCatchingUp } from "../components/catchingUp";
 import { OnrampNotice, ReadyStep } from "./OnrampSteps";
 import { useOnrampSession } from "./onrampSession";
 
@@ -21,6 +22,7 @@ export default function BuyBitcoin({
   buttonStyle?: CSSProperties;
 }) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(requestBitcoin);
+  const catchingUp = useCatchingUp();
   const loading = state.kind === "loading";
   return (
     <div ref={rootRef} className="onramp-bitcoin" data-step={state.kind}>
@@ -28,6 +30,7 @@ export default function BuyBitcoin({
         <ReadyStep
           session={state.session}
           lead="Coinbase will send your bitcoin to this node's own wallet:"
+          check={catchingUp && CATCHING_UP_LINE}
           onFollow={follow}
           onCancel={cancel}
         />
@@ -45,7 +48,7 @@ export default function BuyBitcoin({
       )}
       <OnrampNotice
         state={state}
-        opened={() => "Your bitcoin shows in your balance once Coinbase sends it and the network confirms it."}
+        opened={() => (catchingUp ? CATCHING_UP_LINE : "Your bitcoin shows in your balance once Coinbase sends it and the network confirms it.")}
       />
     </div>
   );

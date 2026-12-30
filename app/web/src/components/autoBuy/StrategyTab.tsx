@@ -8,13 +8,14 @@ import ProviderChoice from "./ProviderChoice";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import { samePlan, type PlanDraft } from "../../autoBuy/planDraft";
-import { executeNowOutcome, lostAnswerOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
+import { executeNowOutcome, heldBuyLine, lostAnswerOutcome, notConfirmedLine, PRESS_NEVER_ARRIVED, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
 import { currencyChoiceOffered, exchangeName, holdLabel, KRAKEN_CURRENCY_LINE, type ExchangeName } from "../../autoBuy/exchangeCopy";
 import { fmtMultiplier, isMembershipUnconfirmed, membershipInactiveBody, missingKeyFor, nextBuyLine, pctOfFairValue } from "../../autoBuy/modelView";
 import CapWarningNotice from "./CapWarningNotice";
+import { Icon } from "../icons";
 
 interface Props {
   status: AutoBuyStatus | null;
@@ -26,6 +27,7 @@ interface Props {
   /** Execute Now's runs. The purchase table is keyed on it, so it opens again on
    *  its first page, unfiltered, where the new run is. */
   ranNow: number;
+  onHistoryRead?: () => void;
 }
 
 // One-line explanation per currency-preference option (spec §6 / §12.3).
@@ -45,7 +47,7 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
  */
 function outcomeUnknownCopy(exchange: ExchangeName): { title: string; detail: string } {
   return {
-    title: `${exchange} didn't confirm whether this buy went through.`,
+    title: notConfirmedLine(exchange),
     detail: `Nothing will be bought twice: Auto-Buy checks on its next run. See Orders in ${exchange} for the result.`,
   };
 }
@@ -294,7 +296,7 @@ function MissedBuysBlock({
   };
 
   return (
-    <div className="panel" style={{ marginBottom: 16 }}>
+    <div className="panel" data-missed-buys style={{ marginBottom: 16 }}>
       <div className="panel-header">Missed buys</div>
       <div className="panel-body">
         {toast && (
@@ -405,7 +407,7 @@ function MissedBuysBlock({
   );
 }
 
-export default function StrategyTab({ status, onRefresh, model = null, plan, ranNow }: Props) {
+export default function StrategyTab({ status, onRefresh, model = null, plan, ranNow, onHistoryRead }: Props) {
   if (!status?.config) {
     return (
       <div className="panel"><div className="panel-body">
@@ -447,7 +449,7 @@ export default function StrategyTab({ status, onRefresh, model = null, plan, ran
       {/* Strategy editor: base amount, schedule, currency (R13: no multipliers). */}
       <StrategyEditor config={cfg} plan={plan} onSaved={onRefresh} />
 
-      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} />
+      <HistoryTable key={ranNow} sweepDayOfWeek={cfg.sweep_day_of_week} withdrawalsOpen={cfg.withdraw_address_whitelisted_at != null && !cfg.withdrawals_wait} onRead={onHistoryRead} />
       {/* kraken-autobuy P4e: the exchange choice, then that exchange's card. */}
       <ProviderChoice status={status} onRefresh={onRefresh} />
       {cfg.provider === "kraken"
@@ -506,11 +508,11 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span className="text-dim" style={{ fontSize: "0.75rem" }}>Base unit (USD)</span>
+            <span className="text-dim" style={{ fontSize: "0.875rem" }}>Base unit (USD)</span>
             <input className="form-input" type="number" step="1" min="1" value={baseUnit} onChange={(e) => edit({ baseUnit: e.target.value })} />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span className="text-dim" style={{ fontSize: "0.75rem" }}>Frequency</span>
+            <span className="text-dim" style={{ fontSize: "0.875rem" }}>Frequency</span>
             <select className="form-input" value={frequency} onChange={(e) => edit({ frequency: e.target.value as typeof frequency })}>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
@@ -523,7 +525,7 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
         {currencyChoiceOffered(config.provider) ? (
           <div style={{ marginBottom: 16 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span className="text-dim" style={{ fontSize: "0.75rem" }}>Currency Preference</span>
+              <span className="text-dim" style={{ fontSize: "0.875rem" }}>Currency Preference</span>
               <select
                 className="form-input"
                 value={currencyPref}
@@ -536,19 +538,19 @@ function StrategyEditor({ config, plan, onSaved }: { config: NonNullable<AutoBuy
                 <option value="usdc_preferred">Both, USDC first</option>
               </select>
             </label>
-            <div className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>
               {CURRENCY_PREF_HELP[currencyPref]}
             </div>
           </div>
         ) : (
-          <div data-testid="kraken-currency-line" className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+          <div data-testid="kraken-currency-line" className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 16 }}>
             {KRAKEN_CURRENCY_LINE}
           </div>
         )}
 
         {/* R13 / Q4: the multipliers are the model's fixed tiers.
             ⚠ R25: DRAFT copy for Ethan's review. */}
-        <div className="text-dim" style={{ fontSize: "0.75rem", marginBottom: 16 }}>
+        <div className="text-dim" style={{ fontSize: "0.875rem", marginBottom: 16 }}>
           Each buy is your base amount times the tier for today's price; the tiers are fixed and listed on the Valuation Chart tab.
         </div>
 
@@ -632,15 +634,34 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
     }
     finally { setBusy(false); }
   };
+  /** Does the screen show the plan the node just gave, by which it would buy? If not, the page says so or shows that plan. */
+  const buysByThePlanShown = async (node: AutoBuyStatus | null): Promise<boolean> => {
+    const held = node?.config;
+    const { shown, unsaved } = latest.current.plan;
+    if (held && shown && samePlan(shown, held)) return true;
+    if (unsaved) setToast({ kind: "skipped", message: EXECUTE_NOW_UNSAVED, unsaved: true });
+    // Not read: a buy is made at once, so not on a guess.
+    else if (!held) setToast({ kind: "skipped", message: PRESS_NEVER_ARRIVED });
+    else {
+      // Changed elsewhere: that plan comes on the screen, and the next press is for that one.
+      setToast({ kind: "skipped", message: EXECUTE_NOW_CHANGED_ELSEWHERE });
+      await onRefresh();
+    }
+    return false;
+  };
   const doExecuteNow = async () => {
     // The buy the member is shown and agrees to; the server refuses once it has moved.
     const shown = cfg.next_run_at;
-    if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
     try {
+      // Unsaved by what the page last read: ask the node before the question, not after it.
+      if (plan.unsaved && !(await buysByThePlanShown(await api.getAutoBuyStatus().catch(() => null)))) return;
+      if (!confirm(EXECUTE_NOW_CONFIRM)) return;
       // Read on both sides, not from the page's poll: that can be 30 s old, and
-      // a buy it hasn't seen would be taken for this one.
+      // a buy it hasn't seen would be taken for this one. Nor may the plan be
+      // another than the one on the screen: another window may have saved since.
       const before = await api.getAutoBuyStatus().catch(() => null);
+      if (!(await buysByThePlanShown(before))) return;
       let answered = true;
       try {
         await api.executeAutoBuyNow(shown);
@@ -658,7 +679,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
       const after = answered ? await api.getAutoBuyStatus().catch(() => null) : await statusOnceIdle(() => mounted.current);
       if (!mounted.current) return;
       onRan();
-      setToast(answered ? executeNowOutcome(before, after) : lostAnswerOutcome(before ?? status, after, shown));
+      setToast(answered ? executeNowOutcome(before, after) : lostAnswerOutcome(before, after, shown));
       await onRefresh();
     }
     finally { setBusy(false); }
@@ -674,9 +695,9 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
             <div style={{ fontSize: "1rem", fontWeight: 600, marginBottom: 2 }}>
               {enabled ? <span style={{ color: "var(--green)" }}>● Enabled</span> : <span className="text-dim">○ Paused</span>}
             </div>
-            <div className="text-dim" style={{ fontSize: "0.75rem" }}>
+            <div className="text-dim" style={{ fontSize: "0.875rem" }}>
               {enabled && held
-                ? `Checking a buy whose outcome is unknown: Auto-Buy is looking it up on ${exchange} before it buys again.`
+                ? heldBuyLine(exchange)
                 : enabled
                 ? cfg.next_run_at
                   ? `Next scheduled tick: ${new Date(cfg.next_run_at * 1000).toLocaleString()}`
@@ -684,7 +705,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
                 : pausedReason ? pausedLine(pausedReason, exchangeName(cfg.provider)) : "Master switch is off"}
             </div>
             {cfg.consecutive_failures > 0 && (
-              <div className="warn-mark" style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 2 }}>
+              <div className="warn-mark" style={{ fontSize: "0.875rem", color: "var(--text)", marginTop: 2 }}>
                 {cfg.consecutive_failures} consecutive failure{cfg.consecutive_failures === 1 ? "" : "s"}{threshold != null ? ` (auto-pause at ${threshold})` : ""}
               </div>
             )}
@@ -692,7 +713,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                {planInView && <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>}
+                {planInView && <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held || plan.saving} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>}
                 <button className="btn btn-outline" onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : planInView && (
@@ -711,7 +732,9 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
   );
 }
 
-// Both: Ethan, 2026-12-30.
+// All of these: Ethan, 2026-12-30.
+const EXECUTE_NOW_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then press Execute Now again.";
+const EXECUTE_NOW_CHANGED_ELSEWHERE = "Your plan was changed in another window or on another device. This page now shows it, and nothing was bought. Check it, then press Execute Now again.";
 const ENABLE_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then turn Auto-Buy on.";
 const PAUSE_NO_ANSWER = "Your node didn't answer, so Auto-Buy may still be on. Check that your node is running, then press Pause again.";
 
@@ -796,7 +819,7 @@ function PausedBanner({ reason, exchange }: { reason: string; exchange: Exchange
     ?? { title: "Auto-Buy paused", body: `paused_reason=${reason}` };
   return (
     <div className="alert warning" style={{ marginBottom: 16 }}>
-      <span className="alert-icon">⚠</span>
+      <span className="alert-icon"><Icon name="warn" /></span>
       <div className="alert-body">
         <div className="alert-type">{title}</div>
         <div className="alert-msg">{body}</div>

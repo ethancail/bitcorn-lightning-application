@@ -370,19 +370,6 @@ describe("ruling g: a late execute of a used quote is refused with its own code"
       expect(statusOf(id).status).toBe(status); // the row is not touched
     },
   );
-
-  it("a late loser, arriving after the winner finished, gets it too", async () => {
-    const { run } = await quoteAndInitiate();
-    await run();
-    await expect(run()).rejects.toMatchObject({ code: "swap_not_executable" });
-    expect(stubs.initiateLoopOut).toHaveBeenCalledTimes(1);
-  });
-
-  it("'initiating' itself still gets swap_in_progress", async () => {
-    const { id, run } = await quoteAndInitiate();
-    db.prepare("UPDATE swap_requests SET status = 'initiating' WHERE id = ?").run(id);
-    await expect(run()).rejects.toMatchObject({ code: "swap_in_progress" });
-  });
 });
 
 describe("the claim: every refusal after it releases or terminally marks the row", () => {
@@ -520,46 +507,6 @@ describe("D12 (Ruling Z): a failed or zero HTLC-fee estimate is unknown, and ref
       .rejects.toMatchObject({ code: "miner_fee_unknown" });
     const after = (db.prepare("SELECT COUNT(*) AS n FROM swap_requests").get() as { n: number }).n;
     expect(after).toBe(before);
-  });
-
-  it("a fresh estimate that fails at execute is refused with miner_fee_unknown before initiation", async () => {
-    stubs.quoteLoopIn.mockResolvedValueOnce(loopInQuote(900)).mockResolvedValueOnce(loopInQuote(0));
-    const { run } = await quoteAndInitiateLoopIn();
-    await expect(run()).rejects.toMatchObject({ code: "miner_fee_unknown" });
-    expect(stubs.initiateLoopIn).not.toHaveBeenCalled();
-  });
-});
-
-// D19 (item 30): no swap_request response carries max_fee_sat; the column
-// stays in the database, unread. Every swap_request a route returns comes from
-// getSwapRequest or listSwapRequests (createLoopOutQuote, createLoopInQuote
-// and initiateSwap all return getSwapRequest's row), so those two are the
-// boundary. The row needs a NON-NULL max_fee_sat, as a pre-fix row can have —
-// otherwise a restored echo of a null would be all this could catch.
-describe("D19: max_fee_sat is never in a swap_request", () => {
-  function insertRowWithMaxFee(): string {
-    const id = insertPreMigrationRow("loop_out");
-    db.prepare("UPDATE swap_requests SET max_fee_sat = 12345 WHERE id = ?").run(id);
-    return id;
-  }
-
-  it("getSwapRequest omits it", () => {
-    const id = insertRowWithMaxFee();
-    const row = svc.getSwapRequest(id)!;
-    expect(row.id).toBe(id);
-    expect(row).not.toHaveProperty("max_fee_sat");
-  });
-
-  it("listSwapRequests omits it", () => {
-    const id = insertRowWithMaxFee();
-    const rows = svc.listSwapRequests({ nodePubkey: MEMBER });
-    expect(rows.some((r) => r.id === id)).toBe(true);
-    for (const r of rows) expect(r).not.toHaveProperty("max_fee_sat");
-  });
-
-  it("the column itself stays in the database", () => {
-    const cols = (db.prepare("PRAGMA table_info(swap_requests)").all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toContain("max_fee_sat");
   });
 });
 

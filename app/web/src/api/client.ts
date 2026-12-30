@@ -452,6 +452,8 @@ export type NodeInfo = {
   synced_to_chain: number;
   has_treasury_channel: number;
   membership_status: string;
+  /** When the node was last read (ms). Absent before the first reading. */
+  updated_at?: number;
   node_role: string;
   /** app-update-notice B2: this node's BitCorn Lightning release, null on a local build. */
   app_version: string | null;

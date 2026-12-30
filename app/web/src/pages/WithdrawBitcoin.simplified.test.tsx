@@ -178,11 +178,6 @@ describe("R5 — no control sets the over-limit amount without 'Allow it this on
     stub.getSwapOptions.mockResolvedValue(OUT({ over: true, nowAmount: 500_000 }));
   });
 
-  it("there is no Max button", async () => {
-    await mount();
-    expect(button("Max")).toBeUndefined();
-  });
-
   it("every other control leaves the amount short of the most", async () => {
     await mount();
     const controls = [

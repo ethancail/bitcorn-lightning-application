@@ -13,6 +13,7 @@ import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityRoomWord } from "../components/capacityTone";
 import { Amount, usableUsd } from "../components/amount/Amount";
 import { NoRateNote } from "../components/amount/NoRateNote";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import { formatUsd } from "../components/amount/amountDescriptor";
 import { Choice } from "../components/Choice";
 import { AMOUNT_PRESETS, WITHDRAW_COPY as COPY } from "../components/withdraw/withdrawDescriptor";
@@ -38,6 +39,7 @@ import {
   recordSuccess,
   type FreshnessState,
 } from "../components/freshness";
+import { Icon } from "../components/icons";
 
 // ─── State machine ──────────────────────────────────────────────────────────
 type Stage = "loading" | "form" | "quoting" | "quoted" | "initiating" | "tracking";
@@ -101,7 +103,7 @@ export function QuoteFeeDetails({ swapFee, minerFee, prepay }: { swapFee: number
   return (
     <>
       {prepay > 0 && (
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", padding: "8px 12px", background: "var(--bg-3)", borderRadius: 6 }}>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", padding: "8px 12px", background: "var(--bg-1)", borderRadius: 6 }}>
           Paid to the swap service up front and counted toward the amount you withdraw — not an extra fee.
           If the withdrawal fails after it starts, the prepay may not be refunded.
         </div>
@@ -145,11 +147,11 @@ function FeeReceipt({ receipt, usdCents }: { receipt: SwapReceipt; usdCents: num
         {dollars ?? fmtSats(receipt.total_sat)}
       </div>
       {dollars && (
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 4 }} data-testid="fee-summary-sats">
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }} data-testid="fee-summary-sats">
           {fmtSats(receipt.total_sat)}
         </div>
       )}
-      <details style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 6 }}>
+      <details style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 6 }}>
         <summary style={{ cursor: "pointer", userSelect: "none" }}>Fee breakdown</summary>
         <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
           {parts.map(([label, sats]) => (
@@ -176,6 +178,7 @@ export default function WithdrawBitcoin() {
   // ─── Form state ───────────────────────────────────────────────────────
   const [stage, setStage] = useState<Stage>("loading");
   const [amount, setAmount] = useState(advisorAmount || 0);
+  const box = useSatsBox(amount > 0);
   // The effective Loop Out limits, read from the server (drive-mode P1 item 6):
   // the stricter of the env limits and loopd's live terms.
   const [limits, setLimits] = useState<SwapLimits | null>(null);
@@ -575,7 +578,7 @@ export default function WithdrawBitcoin() {
       <h1 style={{ marginBottom: 4 }}>{COPY.title}</h1>
       <p className="text-dim" style={{ fontSize: "0.875rem" }}>{COPY.lead}</p>
       {rateInfo?.state !== "none" && rateNote(rateInfo) && (
-        <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
+        <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rateInfo)}</p>
       )}
       <NoRateNote rate={rateInfo} />
     </div>
@@ -608,7 +611,7 @@ export default function WithdrawBitcoin() {
   const shownError =
     error && !(error.code === "loop_unavailable" && advisor?.loopAlert?.loop_out) ? error.text : null;
   const oldFigures = figuresFrom != null && (
-    <div className="text-dim" style={{ fontSize: "0.8125rem" }}>{COPY.oldFigures(ageLabel(figuresFrom, Date.now()))}</div>
+    <div className="text-dim" style={{ fontSize: "0.875rem" }}>{COPY.oldFigures(ageLabel(figuresFrom, Date.now()))}</div>
   );
 
   return (
@@ -619,7 +622,7 @@ export default function WithdrawBitcoin() {
           API's loop_out sentence, verbatim (2026-09-02 D2(b)), one action. */}
       {advisor?.loopAlert?.loop_out && (
         <div className="alert warning">
-          <span className="alert-icon" aria-hidden>⚠</span>
+          <span className="alert-icon" aria-hidden><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-msg">{advisor.loopAlert.loop_out.text}</div>
             <button className="btn btn-outline alert-action" onClick={loadAdvisor}>
@@ -696,9 +699,9 @@ export default function WithdrawBitcoin() {
                       type="text"
                       inputMode="numeric"
                       className="form-input"
-                      value={amount > 0 ? amount.toLocaleString() : ""}
+                      value={amount > 0 ? amount.toLocaleString() : box.typed ?? ""}
                       onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, "");
+                        const raw = box.read(e.target.value);
                         if (raw === "") { setAmount(0); return; }
                         setAmount(Number(raw));
                       }}
@@ -715,6 +718,7 @@ export default function WithdrawBitcoin() {
                     {COPY.note(channelLocalPct, Math.max(0, Math.round(((channelLocal - amount) / channelCapacity) * 100)))}
                   </p>
                 )}
+                {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={usd} />}
                 {amount > availableNow! && <div className="withdraw-error">{COPY.overAvailable(availableNow!)}</div>}
                 {amount > 0 && amount < minW! && <div className="withdraw-error">{COPY.underMinimum(minW!)}</div>}
               </section>
@@ -757,7 +761,7 @@ export default function WithdrawBitcoin() {
         <div className="panel fade-in">
           <div className="panel-header">
             <span className="panel-title">
-              <span className="icon">≡</span>Withdrawal Quote
+              Withdrawal Quote
             </span>
             {countdown && (
               <span className={`badge ${countdown === "Expired" ? "badge-muted" : "badge-amber"}`}>
@@ -787,7 +791,7 @@ export default function WithdrawBitcoin() {
                         ~{fmtSats(netFee)}
                       </div>
                       {toUsd(netFee) && (
-                        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 4 }}>
+                        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }}>
                           (~{toUsd(netFee)})
                         </div>
                       )}
@@ -800,7 +804,7 @@ export default function WithdrawBitcoin() {
                     </div>
                   </div>
                   {swapFee > 0 && (
-                    <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+                    <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
                       Your wallet gets the amount less the Bitcoin network fee. The swap fee of {fmtSats(swapFee)} comes out of your connection on top of the amount.
                     </div>
                   )}
@@ -809,20 +813,20 @@ export default function WithdrawBitcoin() {
               );
             })()}
 
-            <div style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+            <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
               To: {address}
             </div>
 
             {!quoteResp.policy_check.ok && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">⚠</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">{(quoteResp.policy_check as { reason: string }).reason}</div>
                 </div>
               </div>
             )}
 
-            {shownError && <div style={{ color: "var(--red)", fontSize: "0.8125rem" }}>{shownError}</div>}
+            {shownError && <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>{shownError}</div>}
             {oldFigures}
 
             <div style={{ display: "flex", gap: 8 }}>
@@ -849,14 +853,14 @@ export default function WithdrawBitcoin() {
         <div className="panel fade-in">
           <div className="panel-header">
             <span className="panel-title">
-              <span className="icon">◎</span>Withdrawal Status
+              Withdrawal Status
             </span>
             <span className={`badge ${memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).cls}`}>
               {memberSwapBadge(trackingSwap.status, trackingSwap.failure_reason, askingLoop(trackingSwap)).label}
             </span>
           </div>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {shownError && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.8125rem" }}>{shownError}</div>}
+            {shownError && !isOver(trackingSwap) && <div style={{ color: "var(--text-2)", fontSize: "0.875rem" }}>{shownError}</div>}
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
               <div className="stat-card" style={{ flex: 1, minWidth: 140 }}>
                 <div className="stat-label">Amount</div>
@@ -875,7 +879,7 @@ export default function WithdrawBitcoin() {
             </div>
 
             {trackingSwap.destination_address && (
-              <div style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+              <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
                 To: {trackingSwap.destination_address}
               </div>
             )}
@@ -883,7 +887,7 @@ export default function WithdrawBitcoin() {
             <div
               style={{
                 padding: "10px 14px",
-                background: "var(--bg-3)",
+                background: "var(--bg-1)",
                 border: "1px solid var(--border)",
                 borderRadius: 8,
                 fontSize: "0.875rem",
@@ -915,7 +919,7 @@ export default function WithdrawBitcoin() {
             {/* U24 H5: status polls failing — say so instead of spinning silently. */}
             {!isOver(trackingSwap) && freshnessStatus(pollFresh, true) === "stale" && (
               <div className="alert warning" style={{ marginBottom: 0 }}>
-                <span className="alert-icon">⚠</span>
+                <span className="alert-icon"><Icon name="warn" /></span>
                 <div className="alert-body">
                   <div className="alert-msg">
                     Can't confirm the status right now — last update{" "}
@@ -927,7 +931,7 @@ export default function WithdrawBitcoin() {
             )}
 
             {mayStartAnother(trackingSwap) && (
-              <div style={{ fontSize: "0.8125rem", color: "var(--text-2)" }}>
+              <div style={{ fontSize: "0.875rem", color: "var(--text-2)" }}>
                 Nothing has changed for a day, so you can start another withdrawal. If this one still finishes, both amounts will move.
               </div>
             )}
@@ -1091,7 +1095,7 @@ export default function WithdrawBitcoin() {
                       <React.Fragment key={s.id}>
                         <tr
                           onClick={() => handleExpandSwap(s.id)}
-                          style={{ cursor: "pointer", background: isExpanded ? "color-mix(in srgb, var(--amber) 6%, transparent)" : undefined }}
+                          style={{ cursor: "pointer", background: isExpanded ? "var(--bg-1)" : undefined }}
                         >
                           <td className="td-primary">{swapTime(s.created_at)}</td>
                           <td data-label="Amount" className="td-num td-mono">{s.amount_sat.toLocaleString()}</td>
@@ -1100,7 +1104,7 @@ export default function WithdrawBitcoin() {
                             {s.actual_fee_sat != null
                               ? (s.actual_fee_usd_cents != null
                                   // Drive-mode P3 (R40(5)): the stored dollars, sats beneath.
-                                  ? <><div>{centsText(s.actual_fee_usd_cents)}</div><div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>{s.actual_fee_sat.toLocaleString()}</div></>
+                                  ? <><div>{centsText(s.actual_fee_usd_cents)}</div><div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>{s.actual_fee_sat.toLocaleString()}</div></>
                                   : s.actual_fee_sat.toLocaleString())
                               : s.quoted_fee_sat != null
                                 ? `~${s.quoted_fee_sat.toLocaleString()}`
@@ -1111,9 +1115,9 @@ export default function WithdrawBitcoin() {
                           <tr className="row-detail">
                             <td colSpan={4} style={{ padding: 0, border: "none" }}>
                               <div style={{
-                                padding: "12px 16px", background: "var(--bg-2)",
+                                padding: "12px 16px", background: "var(--bg-1)",
                                 borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)",
-                                fontSize: "0.75rem", display: "flex", flexDirection: "column", gap: 8,
+                                fontSize: "0.875rem", display: "flex", flexDirection: "column", gap: 8,
                               }}>
                                 {!expandedDetail ? (
                                   <div className="loading-shimmer" style={{ height: 60, borderRadius: 6 }} />
@@ -1159,7 +1163,7 @@ export default function WithdrawBitcoin() {
                                       {expandedDetail.swap_request.destination_address && (
                                         <div style={{ gridColumn: "1 / -1" }}>
                                           <span style={{ color: "var(--text-3)" }}>Destination:</span>{" "}
-                                          <span style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", wordBreak: "break-all" }}>
+                                          <span style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", wordBreak: "break-all" }}>
                                             {expandedDetail.swap_request.destination_address}
                                           </span>
                                         </div>
@@ -1167,7 +1171,7 @@ export default function WithdrawBitcoin() {
                                     </div>
                                     {expandedDetail.swap_request.failure_reason && (
                                       <>
-                                        <div style={{ color: "var(--red)", fontSize: "0.75rem" }}>
+                                        <div style={{ color: "var(--red)", fontSize: "0.875rem" }}>
                                           {loopFailureSentence(expandedDetail.swap_request.failure_reason, expandedDetail.swap_request.swap_type === "loop_in" ? "loop_in" : "loop_out", askingLoop(expandedDetail.swap_request), expandedDetail.lost_prepay_sat ?? null)}
                                         </div>
                                         <TechnicalDetails>
@@ -1176,19 +1180,19 @@ export default function WithdrawBitcoin() {
                                       </>
                                     )}
                                     {expandedDetail.execution?.provider_swap_id && (
-                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
                                         Swap hash: {expandedDetail.execution.provider_swap_id}
                                       </div>
                                     )}
                                     {expandedDetail.execution?.onchain_txid && (
-                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.75rem", color: "var(--text-3)", wordBreak: "break-all" }}>
+                                      <div style={{ fontFamily: "var(--font-id)", fontSize: "0.875rem", color: "var(--text-3)", wordBreak: "break-all" }}>
                                         Bitcoin transaction: {expandedDetail.execution.onchain_txid}
                                       </div>
                                     )}
                                     {!isOver(expandedDetail.swap_request) && (
                                       <button
                                         className="btn btn-outline"
-                                        style={{ alignSelf: "flex-start", fontSize: "0.75rem", padding: "4px 12px" }}
+                                        style={{ alignSelf: "flex-start", fontSize: "0.875rem", padding: "4px 12px" }}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           setTrackingId(expandedDetail.swap_request.id);

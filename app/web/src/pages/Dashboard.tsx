@@ -105,7 +105,7 @@ export default function Dashboard() {
         {/* "Price as of", as on the member's page. With no price at all, the
             price tile's dash says so. */}
         {rate?.state === "stale" && (
-          <p className="text-dim" style={{ fontSize: "0.75rem", marginTop: 4 }}>{rateNote(rate)}</p>
+          <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>{rateNote(rate)}</p>
         )}
       </div>
 
@@ -195,7 +195,7 @@ export default function Dashboard() {
         {/* ── Treasury Revenue: the detail behind the 24-hour net ── */}
         <div className="panel ops fade-in">
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">◈</span>Treasury Revenue</span>
+            <span className="panel-title">Treasury Revenue</span>
             {knownUp && activeAlerts.length === 0 && (
               <span className="badge badge-green">All systems healthy</span>
             )}
@@ -259,7 +259,7 @@ export default function Dashboard() {
         {/* ── Balances: the parts of total capital, and funding ── */}
         <div className="panel fade-in">
           <div className="panel-header">
-            <span className="panel-title"><span className="icon">₿</span>Balances</span>
+            <span className="panel-title">Balances</span>
           </div>
           <div className="panel-body stack">
             <div className="kv-list">

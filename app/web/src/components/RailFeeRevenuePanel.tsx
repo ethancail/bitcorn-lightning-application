@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type RailFeeRevenueResponse } from "../api/client";
 import ErrorState from "./ErrorState";
 import { deriveRailFeeView, type RailFeeView } from "./railFeeRevenueView";
+import { Icon } from "./icons";
 
 const POLL_INTERVAL_MS = 60_000;
 
@@ -58,9 +59,9 @@ export default function RailFeeRevenuePanel() {
     <div className="panel ops fade-in" style={{ marginBottom: 16 }}>
       <div className="panel-header">
         <span className="panel-title">
-          <span className="icon">◇</span>Stablecoin Fee Revenue
+          Stablecoin Fee Revenue
         </span>
-        <span className="panel-subtitle" style={{ color: "var(--text-3)", fontSize: "0.75rem" }}>
+        <span className="panel-subtitle" style={{ color: "var(--text-3)", fontSize: "0.875rem" }}>
           USDC
         </span>
       </div>
@@ -79,7 +80,7 @@ export default function RailFeeRevenuePanel() {
         {view.kind === "never_synced" && (
           <div className="empty-state">
             <div style={{ marginBottom: 4 }}>Rail indexing hasn&rsquo;t run on this node yet.</div>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
               Fee revenue appears once the BASE sync loop completes its first pass.
               No figure is shown until then — a zero here would claim something
               this node hasn&rsquo;t checked.
@@ -90,7 +91,7 @@ export default function RailFeeRevenuePanel() {
         {view.kind === "first_sync" && (
           <div className="empty-state">
             <div style={{ marginBottom: 4 }}>This node hasn&rsquo;t read all past settlements yet.</div>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-3)" }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-3)" }}>
               Read so far: up to block {view.readTo.toLocaleString()}. Fee revenue
               appears here once the rest is read. A restart doesn&rsquo;t start it over.
             </div>
@@ -158,13 +159,13 @@ function Figures({ data, doubted }: { data: RailFeeRevenueResponse; doubted: boo
       {doubted ? (
         <div
           role="status"
-          style={{ fontSize: "0.75rem", color: "var(--text)", marginTop: 4 }}
+          style={{ fontSize: "0.875rem", color: "var(--text)", marginTop: 4 }}
         >
-          <span aria-hidden style={{ color: "var(--amber)" }}>⚠</span> Last indexed {ageLabel(freshness.staleness_seconds)} — newer settlements may
+          <span aria-hidden style={{ color: "var(--amber)" }}><Icon name="warn" /></span> Last indexed {ageLabel(freshness.staleness_seconds)} — newer settlements may
           not be counted yet.
         </div>
       ) : (
-        <div style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: 4 }}>
+        <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 4 }}>
           {all_time.settlement_count === 0
             ? "No settlements yet. "
             : ""}
@@ -179,7 +180,7 @@ function Figures({ data, doubted }: { data: RailFeeRevenueResponse; doubted: boo
           balance: sweeps out of the recipient are not tracked, and a fee is
           attributed to the ROUTER that charged it, not to whichever address was
           the recipient at that block. */}
-      <div style={{ fontSize: "0.7rem", color: "var(--text-3)", marginTop: 2 }}>
+      <div style={{ fontSize: "0.875rem", color: "var(--text-3)", marginTop: 2 }}>
         Total charged by the router and delivered to the fee recipient. Not a
         balance — sweeps aren&rsquo;t tracked.
         {data.fee_recipient_address && (

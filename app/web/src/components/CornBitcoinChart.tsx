@@ -14,6 +14,7 @@ import powerLawData from "../data/power-law-data.json";
 import { btcPriceOn, type BtcDay } from "./btcPriceOn";
 import ChartMessage, { NO_BTC_PRICE, NO_CORN_PRICE } from "./ChartMessage";
 import { api, type CornHistoryEntry } from "../api/client";
+import { remPx } from "./priceChartFormat";
 
 // ─── Types ───────────────────────────────────────────────────────────────
 
@@ -268,8 +269,7 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
           justifyContent: "center",
           fontFamily: getMono(),
           color: TEXT_3,
-          fontSize: "0.8125rem",
-          letterSpacing: "0.06em",
+          fontSize: "0.875rem",
         }}
       >
         LOADING…
@@ -299,15 +299,15 @@ export default function CornBitcoinChart({ period, currentPrice, historicPrices 
           }}
           axisLine={{ stroke: BORDER }}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
         />
         <YAxis
           domain={[yMin, yMax]}
           tickFormatter={(v: number) => formatBushels(v) + " bu"}
           axisLine={false}
           tickLine={false}
-          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: 11 }}
-          width={80}
+          tick={{ fill: TEXT_3, fontFamily: getMono(), fontSize: remPx(0.875) }}
+          width={remPx(5.5)}
         />
         <Tooltip content={<CBTooltip />} />
         <Line

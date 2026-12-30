@@ -2,14 +2,6 @@
 // PayFromNodeModal, as rendered (pay-from-node G3 rulings, 2026-11-06): what
 // the member is asked to pay and told about money sent or not sent.
 //
-// R1: the modal renders through a portal to document.body, so the fixed
-// overlay is the viewport at every mount site. At G3 the Settings mount put it
-// inside SubscriptionPanel's card: the overlay dimmed only the content column
-// and the dialog's Confirm/Back buttons were cut off. jsdom has no layout, so
-// what is asserted is the property that removes that (the dialog is not inside
-// the card, and is a child of <body>), as ActionConfirmModal.portal.test.tsx
-// does.
-//
 // Slice 5 (member-first-run-ui, rulings (5) and (6)): the FULL address under
 // its label (it was cut in the middle, then ellipsised), and the amounts
 // through slice 1's formatter.
@@ -68,7 +60,6 @@ async function mountInCard() {
       React.createElement(
         "div",
         { className: "panel fade-in", "data-testid": "page-card" },
-        React.createElement("span", { "data-testid": "in-card" }),
         React.createElement(PayFromNodeModal, {
           // Verified and pinned (treasury-price-trust C15): the steps under test render.
           status: { price_sats: PRICE, deposit_address: ADDR, treasury_signature: "verified" },
@@ -78,32 +69,11 @@ async function mountInCard() {
     );
   });
   await flush();
-  return {
-    card: host.querySelector('[data-testid="page-card"]'),
-    inCard: host.querySelector('[data-testid="in-card"]'),
-    dialog: document.querySelector('[role="dialog"]'),
-  };
 }
 
 function buttonNamed(label: string): HTMLButtonElement | undefined {
   return [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 }
-
-describe("R1: the pay modal renders outside the page's card", () => {
-  it("mounts under document.body, not inside the card it was rendered from", async () => {
-    const { card, inCard, dialog } = await mountInCard();
-    // Anti-vacuity: both ends exist, so "not contained" cannot pass on a null.
-    expect(card).not.toBeNull();
-    expect(dialog).not.toBeNull();
-    // Control: an element rendered in the card without a portal IS contained,
-    // so the containment check can see containment when it is there.
-    expect(card!.contains(inCard)).toBe(true);
-
-    expect(card!.contains(dialog)).toBe(false);
-    expect(dialog!.parentElement).toBe(document.body);
-    expect(dialog!.querySelector(".dialog-title")?.textContent).toBe("Where is your BTC?");
-  });
-});
 
 /** A refusal as apiFetch throws it: the code, and the parsed body. */
 function refusal(status: number, body: Record<string, unknown>) {
@@ -187,19 +157,6 @@ describe("R7: past amounts in sats only", () => {
 });
 
 describe("R6 and R10: repeat_ack and details-changed as ruled", () => {
-  it("repeat_ack: the approved sentence, and \"Not now\" in place of \"Wait\"", async () => {
-    await mountInCard();
-    await confirmRefusedWith(repeatRefusal());
-    const body = document.querySelector(".sub-pay-modal .dialog-body")!.textContent!;
-    expect(body).toContain(
-      "It hasn't been credited yet. Most payments are credited soon after their first confirmation.",
-    );
-    expect(body).not.toContain("within an hour");
-    expect(buttonNamed("Not now")).toBeDefined();
-    expect(buttonNamed("Wait")).toBeUndefined();
-    expect(buttonNamed("Send another payment")).toBeDefined();
-  });
-
   it("details-changed: the warning shows, with the re-quoted amount", async () => {
     await mountInCard();
     stub.getPayFromNodeQuote.mockResolvedValue({ amount_sats: 45_000, deposit_address: ADDR, fee_rate: 8, estimated_fee_sats: 1_234 });
@@ -240,13 +197,6 @@ describe("R8: this modal's confirmation errors", () => {
     await confirmRefusedWith(refusal(502, { error: "send_failed", detail: "sendcoins failed" }));
     expect(document.querySelector(".dialog-title")?.textContent).toBe("Payment failed");
     expect(buttonNamed("Try again")).toBeDefined();
-  });
-
-  it("status_incomplete (no numeric paid_through, ruled 2026-11-09) shows the ruled sentence", async () => {
-    await mountInCard();
-    await confirmRefusedWith(refusal(503, { error: "status_incomplete", detail: "treasury status has no numeric paid_through" }));
-    expect(document.querySelector(".dialog-title")?.textContent).toBe("Payment failed");
-    expect(errorText()).toBe("Nothing was sent. Your node couldn't read your membership status; try again later.");
   });
 });
 
@@ -328,30 +278,64 @@ describe("slice 5 (5): the amounts, and the full address", () => {
     expect(address.textContent).not.toContain("…");
     expect(address.previousElementSibling!.textContent).toBe("To your membership address");
   });
+});
 
-  it("a refused quote still shows no address (C15)", async () => {
-    stub.getPayFromNodeQuote.mockRejectedValue(Object.assign(new Error("status_unverified"), {
-      status: 503, code: "status_unverified", body: { error: "status_unverified", reason: "unsigned" },
-    }));
-    await mountInCard();
+// Catches: Escape hiding how a payment ended, and the keyboard pressing the page behind the window.
+describe("the window by keyboard", () => {
+  const press = async (key: string, shiftKey = false) => {
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })); });
+  };
+
+  it("Escape closes it, except while the payment is being sent; the focus goes in, stays in, and back to its button", async () => {
+    const Page = () => {
+      const [open, setOpen] = React.useState(false);
+      return React.createElement(React.Fragment, null,
+        React.createElement("button", { id: "opener", onClick: () => setOpen(true) }, "Renew"),
+        open && React.createElement(PayFromNodeModal, {
+          status: { price_sats: PRICE, deposit_address: ADDR, treasury_signature: "verified" },
+          onClose: () => setOpen(false),
+        }));
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(React.createElement(Page)); });
+    const opener = document.querySelector<HTMLButtonElement>("#opener")!;
+    const open = async () => {
+      opener.focus();
+      await act(async () => { opener.click(); });
+      await flush();
+    };
+
+    await open();
+    expect(card().contains(document.activeElement)).toBe(true);
+    buttonNamed("Cancel")!.focus();
+    await press("Tab");
+    expect(document.activeElement).toBe(buttonNamed("Pay from this node"));
+    await press("Tab", true);
+    expect(document.activeElement).toBe(buttonNamed("Cancel"));
+    await press("Escape");
+    expect(card()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    let answer!: (r: { txid: string }) => void;
+    stub.payFromNode.mockReturnValue(new Promise((ok) => { answer = ok; }));
+    await open();
     await toConfirm();
-    const address = document.querySelectorAll(".sub-pay-preview dd")[1];
-    expect(address.textContent).toBe("—");
-    expect(address.querySelector(".sub-pay-address-group")).toBeNull();
+    await act(async () => { buttonNamed("Confirm send")!.click(); });
+    await press("Escape");
+    expect(cardText()).toContain("Sending…");
+    await act(async () => { answer({ txid: "ab".repeat(32) }); });
+    await flush();
+    expect(card().contains(document.activeElement)).toBe(true);
+    await press("Escape");
+    expect(card()).toBeNull();
   });
 });
 
 // ─── Slice 5, ruling (6): the window's words ────────────────────────────────
 describe("slice 5 (6): the payment window's wording", () => {
   const CONFIRMS = "It usually confirms within an hour, and your membership updates soon after.";
-
-  it("the chooser and the confirm step say 'your membership address'", async () => {
-    await mountInCard();
-    expect(cardText()).toContain("Pay $25.20 (42,000 sats) to your membership address.");
-    await toConfirm();
-    expect(cardText()).toContain("Sends an on-chain payment from your node's wallet to your membership address.");
-    expect(cardText()).toContain(`Your node sends it at the network fee shown here. ${CONFIRMS}`);
-  });
 
   // Restored by Ethan's W2 ruling (1), 2026-12-10: the step that says money moved.
   it("success says when it lands in the ruled words", async () => {

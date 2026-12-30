@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { lastRun, reasonSelectors } from "../autoBuy/lastBuy";
+import { useLanding } from "../components/useLanding";
 import { api, type AutoBuyStatus, type AutoBuyModel, type AutoBuyAlert } from "../api/client";
 import ValuationTab from "../components/autoBuy/ValuationTab";
 import StrategyTab, { MasterControl } from "../components/autoBuy/StrategyTab";
@@ -8,6 +11,8 @@ import { deriveBadge } from "../autoBuy/alertView";
 import { exchangeName, holdLabel } from "../autoBuy/exchangeCopy";
 import { entitlementNotice } from "../autoBuy/modelView";
 import { usePlanDraft } from "../autoBuy/planDraft";
+import { Icon } from "../components/icons";
+import Switch from "../components/Switch";
 
 // "alerts" added in v1.17.9 (Phase 2) — failure-notification history.
 type TabId = "valuation" | "strategy" | "alerts";
@@ -41,7 +46,14 @@ function priceNotice(model: AutoBuyModel | null, modelFailed: boolean): { kind: 
 }
 
 export default function AutoBuy() {
-  const [tab, setTab] = useState<TabId>("valuation");
+  // My Dashboard's "See why" leads to the last buy (LAST_BUY_PATH): the tab it
+  // is on, and once all is read, the place on it that says why.
+  const [searchParams] = useSearchParams();
+  const showLastBuy = searchParams.get("show") === "last-buy";
+  const [tab, setTab] = useState<TabId>(showLastBuy ? "strategy" : "valuation");
+  const [historyRead, setHistoryRead] = useState(false);
+  const onHistoryRead = useCallback(() => setHistoryRead(true), []);
+  const pageRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<AutoBuyStatus | null>(null);
   const [model, setModel] = useState<AutoBuyModel | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,6 +101,14 @@ export default function AutoBuy() {
     }
   }, []);
 
+  useLanding(showLastBuy && status && historyRead ? "last-buy" : null, pageRef, () => {
+    const run = status && lastRun(status);
+    if (!run) return null;
+    const at = reasonSelectors(run, alerts).map((s) => pageRef.current?.querySelector<HTMLElement>(s)).find((el) => el != null);
+    if (at) at.tabIndex = -1; // to be focused by script only
+    return at;
+  });
+
   const priceBanner = priceNotice(model, modelFailed);
   // R16: a member whose entitlement lapsed must see why Auto-Buy stopped.
   const entitlementBanner = entitlementNotice(status?.entitlement);
@@ -102,7 +122,7 @@ export default function AutoBuy() {
     !(a.type === "AUTOBUY_PRICE_UNAVAILABLE" && priceBannerShown && priceBanner?.kind === "price"));
 
   return (
-    <div>
+    <div ref={pageRef}>
       <div style={{ marginBottom: 24 }}>
         <h1 style={{ marginBottom: 4 }}>Auto-Buy Strategy</h1>
         <p className="text-dim" style={{ fontSize: "0.875rem" }}>
@@ -133,7 +153,7 @@ export default function AutoBuy() {
           says why Auto-Buy is not buying. */}
       {entitlementBanner && (
         <div className="alert warning" data-testid="entitlement-notice" style={{ marginBottom: 16 }}>
-          <span className="alert-icon">⚠</span>
+          <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-type">{entitlementBanner.title}</div>
             <div className="alert-msg">{entitlementBanner.message}</div>
@@ -151,7 +171,7 @@ export default function AutoBuy() {
           valuation error to the price notice; the gate is unchanged.) */}
       {priceBannerShown && priceBanner && (
         <div className="alert warning" data-testid="price-notice" style={{ marginBottom: 16 }}>
-          <span className="alert-icon">⚠</span>
+          <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-type">{priceBanner.type}</div>
             <div className="alert-msg">{priceBanner.msg}</div>
@@ -162,39 +182,22 @@ export default function AutoBuy() {
       {/* Active failure alerts — persistent across all tabs (spec §4b). */}
       <AutoBuyAlertBanner alerts={bannerAlerts} onDismiss={handleDismissAlert} />
 
-      <div className="tab-bar" style={{ display: "flex", gap: 4, marginBottom: 24, borderBottom: "1px solid var(--border)", overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" }}>
-        {(["valuation", "strategy", "alerts"] as TabId[]).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            style={{
-              padding: "10px 16px",
-              background: "none",
-              border: "none",
-              borderBottom: tab === t ? "2px solid var(--text)" : "2px solid transparent",
-              color: tab === t ? "var(--text)" : "var(--text-dim)",
-              fontWeight: tab === t ? 600 : 400,
-              cursor: "pointer",
-              fontSize: "0.9375rem",
-              marginBottom: -1,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
-          >
-            {t === "valuation" ? "Valuation Chart" : t === "strategy" ? "DCA Strategy" : "Alerts"}
-            {t === "alerts" && alertBadge.count > 0 && (
-              <span
-                className={`badge ${alertBadge.severity === "critical" ? "badge-red" : "badge-amber"}`}
-                style={{ fontSize: "0.6875rem" }}
-              >
-                {alertBadge.count}
-              </span>
-            )}
-          </button>
-        ))}
+      <div style={{ marginBottom: 24, maxWidth: "36rem" }}>
+        <Switch
+          label="Part of Auto-Buy"
+          options={[
+            { value: "valuation", label: "Valuation Chart" },
+            { value: "strategy", label: "DCA Strategy" },
+            {
+              value: "alerts",
+              label: alertBadge.count > 0
+                ? <>Alerts <span className={`badge ${alertBadge.severity === "critical" ? "badge-red" : "badge-amber"}`}>{alertBadge.count}</span></>
+                : "Alerts",
+            },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </div>
 
       {loading ? (
@@ -202,7 +205,7 @@ export default function AutoBuy() {
       ) : (
         <>
           {tab === "valuation" && <ValuationTab model={model} status={status} />}
-          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} plan={plan} ranNow={ranNow} />}
+          {tab === "strategy" && <StrategyTab status={status} onRefresh={refresh} model={model} plan={plan} ranNow={ranNow} onHistoryRead={onHistoryRead} />}
           {tab === "alerts" && <AlertsTab />}
         </>
       )}

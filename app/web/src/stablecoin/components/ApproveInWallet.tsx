@@ -9,6 +9,7 @@ import { DEFAULT_CHAIN } from "../wagmi";
 import { chainName } from "../walletChain";
 import { walletHint } from "../walletPrompt";
 import AddressInFours from "./AddressInFours";
+import { Tick } from "../../components/icons";
 
 export default function ApproveInWallet({
   step,
@@ -39,7 +40,7 @@ export default function ApproveInWallet({
       <div className="task-h"><h2 tabIndex={-1} data-task-title>{now.title}</h2></div>
       <div role="status"><ol className="steps">
         <li className={checked ? "done" : "now"}>
-          <span className="num" aria-hidden>{checked ? "✓" : "1"}</span>
+          <span className="num" aria-hidden>{checked ? <Tick /> : "1"}</span>
           <div>
             <h3>{checked ? "Checked" : now.title}</h3>
             <div className="b">{checked ? "Address, balance and network." : now.body}</div>

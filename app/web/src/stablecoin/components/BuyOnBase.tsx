@@ -5,13 +5,18 @@
 // Coinbase only after the page has shown that address in full: anyone on the
 // member's network can link a wallet, so the member checks it before paying.
 // The page's "Add USDC" button is the first click (`startNow`).
+//
+// A wallet that isn't connected in this browser is asked about first (WhoseWallet.tsx); "It's mine, continue" goes on
+// to the page's own check of the address. Not the BitCorn wallet: it has its own page, and the member is sent there to
+// compare (`walletUrl`).
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { stablecoinApi } from "../client";
 import { OnrampNotice } from "../../onramp/OnrampSteps";
 import { useOnrampSession } from "../../onramp/onrampSession";
 import { withCapitals } from "../address";
 import AddressInFours from "./AddressInFours";
+import WhoseWallet, { useWhoseWallet } from "./WhoseWallet";
 
 interface Props {
   walletAddress: string;
@@ -26,6 +31,8 @@ interface Props {
   title?: string;
   /** Write the address with its capitals, as the BitCorn wallet does. */
   capitals?: boolean;
+  /** Go to where another wallet is linked. */
+  onUseAnother?: () => void;
   onClose?: () => void;
 }
 
@@ -37,25 +44,41 @@ export default function BuyOnBase(props: Props) {
   return <BuyPanel key={props.walletAddress.toLowerCase()} {...props} />;
 }
 
-function BuyPanel({ disabled, startNow = false, walletName = "your MetaMask", walletUrl, title = "Add USDC", capitals = false, onClose }: Props) {
+function BuyPanel({ walletAddress, disabled, startNow = false, walletName = "your MetaMask", walletUrl, title = "Add USDC", capitals = false, onUseAnother, onClose }: Props) {
   const { state, rootRef, start, cancel, follow } = useOnrampSession(stablecoinApi.createOnrampSession);
+  // Where it goes by the node's own word, once there is one: another wallet may have been linked a moment ago.
+  const goesTo = state.kind === "ready" ? state.session.wallet_address : walletAddress;
+  const whose = useWhoseWallet(goesTo);
+  const ask = !walletUrl && !whose.theirs && state.kind !== "opened";
   // In a timer, so React's development double mount starts one request, not two.
+  const started = useRef(false);
   useEffect(() => {
-    if (!startNow || disabled) return;
-    const id = setTimeout(() => void start("USDC"));
+    if (!startNow || disabled || ask || started.current) return;
+    const id = setTimeout(() => { started.current = true; void start("USDC"); });
     return () => clearTimeout(id);
-    // Once, when the panel opens.
+    // Once: when the panel opens, or when the question is answered.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ask]);
   const loading = state.kind === "loading";
+  const head = (
+    <div className="task-h">
+      <h2 tabIndex={-1} data-task-title>{title}</h2>
+      {(ask || state.kind !== "ready") && onClose && (
+        <button type="button" className="txt" onClick={onClose}>Close</button>
+      )}
+    </div>
+  );
+  if (ask) {
+    return (
+      <div className="sc-task" ref={rootRef}>
+        {head}
+        <WhoseWallet whose={whose} goesTo="This USDC would go to a wallet that isn't connected in this browser:" onUseAnother={onUseAnother} />
+      </div>
+    );
+  }
   return (
     <div className="sc-task" ref={rootRef}>
-      <div className="task-h">
-        <h2 tabIndex={-1} data-task-title>{title}</h2>
-        {state.kind !== "ready" && onClose && (
-          <button type="button" className="txt" onClick={onClose}>Close</button>
-        )}
-      </div>
+      {head}
       {state.kind === "ready" ? (
         <>
           <p>You buy from Coinbase, with your own Coinbase account. It sends the USDC to your wallet:</p>

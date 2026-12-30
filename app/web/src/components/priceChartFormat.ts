@@ -162,3 +162,6 @@ export function xAxisBand(fontPx: number): { tickMargin: number; height: number 
   const height = Math.max(30, X_TICK_SIZE + tickMargin + Math.ceil(fontPx * 1.25));
   return { tickMargin, height };
 }
+
+/** `rem` in pixels at the member's text size: a chart's labels and margins are numbers to Recharts. */
+export const remPx = (rem: number): number => rem * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);

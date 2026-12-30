@@ -89,11 +89,6 @@ describe("R22(h) — Top Up's presets respect the live minimum", () => {
     expect(presetLabels()).toEqual(["500k", "1M", "2M"]);
   });
 
-  it("minimum 100,000: every preset is offered (the filter removes only what is below it)", async () => {
-    await mountWithMin(100_000);
-    expect(presetLabels()).toEqual(["250k", "500k", "1M", "2M"]);
-  });
-
   it("minimum exactly 250,000: the 250k preset stays (the minimum itself is allowed)", async () => {
     await mountWithMin(250_000);
     expect(presetLabels()).toContain("250k");

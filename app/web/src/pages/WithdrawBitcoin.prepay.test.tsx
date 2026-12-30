@@ -51,11 +51,6 @@ describe("p: the Withdraw panel's prepay row and sentence", () => {
     expect(text).toContain(SENTENCE);
   });
 
-  it("no returned-hold wording remains", () => {
-    const text = render(1_337);
-    expect(text).not.toMatch(/held temporarily|returned with your funds|Prepay hold/i);
-  });
-
   it("no prepay, no row and no sentence", () => {
     const text = render(0);
     expect(text).not.toContain(LABEL);

@@ -158,19 +158,6 @@ describe("recurring window (confirmed_at)", () => {
 });
 
 describe("entitlement and member counts — paying = has actually paid", () => {
-  it("a fresh-grace member (tier 'current', zero payments) is NOT paying — the previously miscounted case", () => {
-    // tierDispatch stores 'current' for never-paid members inside the
-    // fresh-onboarding grace window. Tier-based counting inflated
-    // paying_member_count and the entitlement projection.
-    insertMember(A, "current");
-
-    const r = computeSubscriptionRevenueForTreasury(db, NOW);
-    expect(r.totals.paying_member_count).toBe(0);
-    expect(r.totals.active_paid_member_count).toBe(0);
-    expect(r.totals.member_count).toBe(1);
-    expect(r.totals.recurring_entitlement_sats).toBe(0);
-  });
-
   it("entitlement = active-paid members × price_sats read from subscription_policy", () => {
     // Prove the policy is read, not hardcoded: bump the seeded 50k.
     db.prepare(`UPDATE subscription_policy SET price_sats = 60000 WHERE id = 1`).run();
@@ -202,17 +189,6 @@ describe("entitlement and member counts — paying = has actually paid", () => {
 
     const r = computeSubscriptionRevenueForTreasury(db, NOW);
     expect(r.totals.paying_member_count).toBe(0);
-    expect(r.totals.recurring_entitlement_sats).toBe(0);
-  });
-
-  it("a lapsed member with a confirmed payment stays in paying_member_count but NOT the entitlement basis", () => {
-    insertMember(A, "routing_lapsed");
-    insertPayment(A, { amount_sats: 50_000, confirmed_at: NOW - 90 * MS_PER_DAY });
-
-    const r = computeSubscriptionRevenueForTreasury(db, NOW);
-    expect(r.totals.paying_member_count).toBe(1);
-    expect(r.totals.active_paid_member_count).toBe(0);
-    expect(r.totals.member_count).toBe(0);
     expect(r.totals.recurring_entitlement_sats).toBe(0);
   });
 

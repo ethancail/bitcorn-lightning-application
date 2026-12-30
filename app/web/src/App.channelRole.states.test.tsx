@@ -60,7 +60,7 @@ const statusWithRole = (channelRole: "merchant" | "farmer" | "unknown") => ({
 /** The Channel Role panel, found by its title. */
 function panel(): Element | undefined {
   return [...host!.querySelectorAll(".panel")].find(
-    (p) => p.querySelector(".panel-title")?.textContent === "◈Channel Role",
+    (p) => p.querySelector(".panel-title")?.textContent === "Channel Role",
   );
 }
 

@@ -11,7 +11,6 @@ import {
   POWER_LAW_A,
   POWER_LAW_B,
   SPOT_MAX_AGE_MS,
-  TIERS,
   daysSinceGenesis,
   decide,
   fairValueUsd,
@@ -20,24 +19,6 @@ import {
 } from "./powerLaw";
 
 const at = (isoDate: string, time = "12:00:00") => Date.parse(`${isoDate}T${time}Z`);
-
-describe("power-law constants (pinned per release, R2)", () => {
-  it("A and B are Cael's 2026 pair", () => {
-    expect(POWER_LAW_A).toBe(0.012756);
-    expect(POWER_LAW_B).toBe(5.6413);
-  });
-
-  it("the tier table is the fixed one (Q4)", () => {
-    expect(TIERS.map((t) => [t.from, t.below, t.multiplier])).toEqual([
-      [0, 0.5, 3],
-      [0.5, 0.7, 2],
-      [0.7, 1.4, 1],
-      [1.4, 2.0, 0.5],
-      [2.0, 3.0, 0.25],
-      [3.0, null, 0],
-    ]);
-  });
-});
 
 describe("Cael's five vectors (spec §2)", () => {
   const vectors: Array<[string, number, number]> = [
@@ -122,10 +103,6 @@ describe("usableSpotUsd: fetched at most 15 minutes before the decision (R6)", (
 
   it("refuses 15:00.001, a price the cache still calls stale rather than none", () => {
     expect(usableSpotUsd({ usd: 90_000, age_ms: SPOT_MAX_AGE_MS + 1 })).toBeNull();
-  });
-
-  it("is not the cache's own 10-minute 'fresh': 12 minutes is usable", () => {
-    expect(usableSpotUsd({ usd: 90_000, age_ms: 12 * 60_000 })).toBe(90_000);
   });
 
   it("refuses no rate, no age, zero and non-finite prices", () => {

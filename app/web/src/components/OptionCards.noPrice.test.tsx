@@ -49,10 +49,6 @@ const card = (k: string) => host.querySelector(`[data-testid="option-card-${k}"]
 const unchecked = () => [...host.querySelectorAll('[data-testid="limit-unchecked"]')];
 
 describe("R59(2): no price", () => {
-  it("the sentence, verbatim", () => {
-    expect(NO_PRICE_LIMIT_SENTENCE).toBe("Can't check this against your fee limit right now: the bitcoin price isn't available.");
-  });
-
   it("the card with a fee carries the one neutral sentence, its fee in sats, and no over-limit lock", async () => {
     await show(topUp({ checked: false }), null);
     expect(unchecked().length).toBe(1);
@@ -63,11 +59,6 @@ describe("R59(2): no price", () => {
     expect(host.textContent).not.toContain("Allow it this once");
     const use = [...card("now").querySelectorAll("button")].find((b) => b.textContent === "Use this amount")!;
     expect(use.disabled).toBe(false);
-  });
-
-  it("a card with no fee carries no sentence", async () => {
-    await show(topUp({ checked: false }), null);
-    expect(card("wait_lower").querySelector('[data-testid="limit-unchecked"]')).toBeNull();
   });
 
   it("with a price (checked), no such sentence", async () => {

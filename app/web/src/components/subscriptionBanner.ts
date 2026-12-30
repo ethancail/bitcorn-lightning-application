@@ -18,6 +18,8 @@
 
 import { fmtSats, type SubscriptionStatus, type AutoPayConfig } from "../api/client";
 import { trustCopy, trustStateOfRefusal } from "./paymentTrust";
+import { formatSats, formatUsd } from "./amount/amountDescriptor";
+import type { IconName } from "./icons";
 
 export type GatedTier = "prepay" | "worker_lapsed" | "routing_lapsed" | "close_due";
 export type BannerSeverity = "info" | "amber" | "orange" | "red";
@@ -52,12 +54,12 @@ export const ALERT_VARIANT_CLASS: Record<BannerSeverity, string> = {
   orange: "orange",
   red: "critical",
 };
-export const SEVERITY_ICON: Record<BannerSeverity, string> = {
-  info: "i",
-  amber: "⚠",
-  orange: "⚠",
-  red: "✕",
-};
+export const SEVERITY_ICON = {
+  info: "info",
+  amber: "warn",
+  orange: "warn",
+  red: "stop",
+} as const satisfies Record<BannerSeverity, IconName>;
 
 /** Narrows a status to its gated tier, or null for healthy/unknown/
  *  not-applicable states. The single not-applicable + current + null
@@ -237,7 +239,8 @@ export function autoPayAlertContent(
   type: string,
   context?: Record<string, unknown> | null,
   tries = 1,
-): { headline: string; body: string } {
+  now: AlertNow = { wallet: null, usd: null },
+): { headline: string; body: string; /** One tap away. */ details?: string } {
   // "Nothing was sent" only where the API proved it. An alert stored before the
   // API said so has no such field.
   const nothingSent = context?.nothing_sent === true;
@@ -284,7 +287,7 @@ export function autoPayAlertContent(
     case "AUTOPAY_INSUFFICIENT_FUNDS":
       return {
         headline: "Auto-pay couldn't renew your membership",
-        body: shortOfBitcoin(context ?? {}, nothingSent, tries),
+        ...shortOfBitcoin(context ?? {}, nothingSent, tries, now),
       };
     case "AUTOPAY_LND_UNAVAILABLE":
       if (!nothingSent) return maybeSent(context);
@@ -339,32 +342,51 @@ function maybeSent(context: Record<string, unknown> | null | undefined): { headl
   };
 }
 
-/** What is missing and what to do. The figures are the API's. There are none on
- *  an older alert, or when LND refused a wallet that holds more than we'd ask. */
-function shortOfBitcoin(c: Record<string, unknown>, nothingSent: boolean, tries: number): string {
+/** What the page knows beside the alert: the node's wallet as it is now (null:
+ *  not read), and the page's one price. */
+export interface AlertNow {
+  wallet: { confirmed: number; pending: number } | null;
+  usd: number | null;
+}
+
+/** What is missing; the parts of it and what to do, in `details`. The figures are
+ *  the API's. There are none on an older alert, or when LND refused a wallet that
+ *  holds more than we'd ask. The API looks once an hour, or once a day: bitcoin
+ *  that came since is counted here, or the member would send it twice. */
+function shortOfBitcoin(c: Record<string, unknown>, nothingSent: boolean, tries: number, now: AlertNow): { body: string; details?: string } {
   const daily = tries >= 3;
   const opening = nothingSent ? "Nothing was sent. " : "";
   const n = (v: number) => v.toLocaleString("en-US");
-  const [short, holds, price, fee] = ["shortfall_sats", "total_sats", "price_sats", "estimated_fee_sats"].map((k) => sats(c, k));
+  const [shortThen, heldThen, price, fee] = ["shortfall_sats", "total_sats", "price_sats", "estimated_fee_sats"].map((k) => sats(c, k));
   const reserve = sats(c, "reserve_sats") ?? 0;
-  if (short === 0) {
-    return `${opening}There's enough bitcoin in your node's wallet, but some of it isn't confirmed yet. Your node pays by itself once it is.`;
+  const known = shortThen != null && heldThen != null && price != null && fee != null;
+  const holds = known && now.wallet ? now.wallet.confirmed + now.wallet.pending : heldThen;
+  const short = known && now.wallet ? price + fee + reserve - holds! : shortThen;
+  if (short != null && short <= 0) {
+    return known && now.wallet?.pending === 0
+      ? { body: `${opening}${TRIES_AGAIN}` }
+      : { body: "Bitcoin is on its way. Your node pays by itself once it's confirmed." };
   }
   if (short == null || holds == null || price == null || fee == null) {
-    return (
-      `${opening}Your node's wallet doesn't have enough for the renewal, the network fee and what it must keep back. ` +
-      `Add bitcoin, and your node pays by itself.${daily ? " It also tries once a day." : ""}`
-    );
+    return {
+      body:
+        `${opening}Your node's wallet doesn't have enough for the renewal, the network fee and what it must keep back. ` +
+        `Add bitcoin, and your node pays by itself.${daily ? " It also tries once a day." : ""}`,
+    };
   }
+  const usd = now.usd === null ? null : formatUsd(short, now.usd).text;
+  const more = usd === null || usd.startsWith("<") ? `${formatSats(short)} more` : `${usd} more (${formatSats(short)})`;
   const needs =
     reserve > 0
       ? `${n(price)} for the renewal, about ${n(fee)} for the network fee, and ${n(reserve)} it must keep back for its connections`
       : `${n(price)} for the renewal and about ${n(fee)} for the network fee`;
-  return (
-    `${opening}Your node's wallet is short by ${fmtSats(short)}: it holds ${n(holds)}, and it needs ${needs}. ` +
-    `Add at least ${fmtSats(short)}, and your node pays by itself once they confirm.${daily ? " Until then it tries once a day." : ""} ` +
-    "Or pay from another wallet, but don't do both."
-  );
+  return {
+    body: `Your node's wallet needs about ${more} to renew.`,
+    details:
+      `${opening}Your node's wallet is short by ${fmtSats(short)}: it holds ${n(holds)}, and it needs ${needs}. ` +
+      `Add at least ${fmtSats(short)}, and your node pays by itself once they confirm.${daily ? " Until then it tries once a day." : ""} ` +
+      "Or pay from another wallet, but don't do both.",
+  };
 }
 
 /** Nav-badge severity contributed by auto-pay state: amber for a pending price

@@ -17,6 +17,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ExchangeRate, type FeeEstimateOption, type FeeOptionKey, type TreasuryInfo } from "../../api/client";
 import { usableUsd } from "../amount/Amount";
+import { useSatsBox } from "../amount/satsBox";
 import { RESHOWN, useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeOpenMemberChannel } from "../actionConfirm/confirmAction";
 import {
@@ -44,6 +45,7 @@ export function useConnectToHub({ isPeered, initialCapacity, rate }: {
   rate?: ExchangeRate | null;
 }) {
   const [capacity, setCapacity] = useState<number | null>(initialCapacity ?? 1_000_000);
+  const box = useSatsBox(capacity != null);
   const [feeKey, setFeeKey] = useState<FeeOptionKey>(DEFAULT_FEE_OPTION);
   const fees = useFeeEstimates({ enabled: true });
   // The option the open summary showed, its rate, and when the card fetched it.
@@ -182,9 +184,9 @@ export function useConnectToHub({ isPeered, initialCapacity, rate }: {
     }
   }
 
-  /** The capacity field's onChange: digits only; empty stays empty (null). */
+  /** The capacity field's onChange: digits only; empty, and dollars (satsBox.tsx), stay empty (null). */
   function setCapacityFromInput(value: string) {
-    const raw = value.replace(/[^0-9]/g, "");
+    const raw = box.read(value);
     setCapacity(raw === "" ? null : Number(raw));
   }
 
@@ -192,6 +194,7 @@ export function useConnectToHub({ isPeered, initialCapacity, rate }: {
     capacity,
     setCapacity,
     setCapacityFromInput,
+    typedNotSats: box.typed,
     feeKey,
     setFeeKey,
     fees,

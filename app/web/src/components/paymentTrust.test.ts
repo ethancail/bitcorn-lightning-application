@@ -20,7 +20,7 @@ const S = {
   S1: "Payments are paused. Your node can't confirm this price came from BitCorn, so it won't pay it. Nothing has been sent. If this doesn't clear, contact BitCorn.",
   S2: "Payments are blocked. The membership details your node received failed a security check. Nothing has been sent. Don't pay from another wallet. Contact BitCorn.",
   S3k: "Payments are paused. Your app needs an update before it can pay. Update BitCorn Lightning in the Umbrel App Store.",
-  S3l: "Your node's Lightning service isn't responding, so payments are paused. It usually comes back within a few minutes; if it's still down in an hour, restart the Lightning app, then restart BitCorn Lightning.",
+  S3l: "Your node's Lightning app isn't responding, so payments are paused. Restart the Lightning app.",
   S4: (p: string) =>
     `Payments are paused. The membership price, ${p}, is above the limit built into this app. Nothing has been sent. Contact BitCorn.`,
   S5: "Payments are paused. The price your node received doesn't look right, so it won't pay it. Nothing has been sent. Contact BitCorn.",

@@ -4,8 +4,7 @@
 // connection-down sentence, keeps Get Quote disabled, shows no option cards
 // and offers no amounts (no presets, Max, input or "Most you can add").
 // Unknown (no treasury_channel) fails open, as Withdraw's does.
-// The status sentences say where the money is: moving in, then the amount
-// that moved.
+// The status sentence says where the money is: moving in.
 //
 // Harness: optionCards.pages.test.tsx's.
 
@@ -156,11 +155,6 @@ describe("Top Up while the connection is up, or unknown", () => {
 // "connection, never channel" scan, which was their only check. The sentences
 // tell the member where the money is.
 describe("the status sentences say where the money is", () => {
-  it("statusText('completed') names the amount added to the connection", () => {
-    expect(statusText("completed", 250_000, null)).toBe("Top up complete. 250,000 sats added to your connection, less the swap fee.");
-    expect(statusText("completed", 1_234_567, null)).toBe("Top up complete. 1,234,567 sats added to your connection, less the swap fee.");
-  });
-
   // Ethan's W5 ruling (10), 2026-12-11: the executing sentence, pinned only
   // inside the same cut scan, as its own test.
   it("statusText('executing') says the funds are moving into the connection", () => {

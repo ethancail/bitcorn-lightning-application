@@ -54,18 +54,6 @@ export function isRailGated(status: SubscriptionStatus | null): boolean {
   return railAccessFor(status).kind === "gated";
 }
 
-/**
- * Whether the dashboard's "Link your Base wallet" card is hidden. A `prepay`
- * member sees it: linking moves no money and is local, so they can do it while
- * the membership payment confirms. The menu entry is never hidden: a lapsed
- * member keeps it, so they can see why sending is paused (Ethan, 2026-12-22).
- * Sending stays gated (isRailGated, the submit guard and the Worker).
- */
-export function isLinkWalletCardHidden(status: SubscriptionStatus | null): boolean {
-  const access = railAccessFor(status);
-  return access.kind === "gated" && access.tier !== "prepay";
-}
-
 export interface RailGateNotice {
   render: boolean;
   headline?: string;
