@@ -3,16 +3,22 @@
 //
 //   node --test scripts/lock-age-check.test.mjs
 //
-// Every test calls the pure core, checkLocks(), with fixture locks, a fixed
-// `now` and a fixture registry. Nothing here touches the network or the clock.
+// Every test but T5c calls the pure core, checkLocks(), with fixture locks, a
+// fixed `now` and a fixture registry. T5c runs the command itself, as CI does.
+// Nothing here touches the network.
 // The rows follow the lockfile spec's section 6.2 (T1 to T9c). Each was run
 // against a named mutation of the check and seen to go red; the PR body
 // records each pair.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { checkLocks, validateAllowlist, WINDOW_MS } from "./lock-age-check.mjs";
+import { checkLocks, lockPathOf, manifestPathOf, PACKAGE_DIRS, validateAllowlist, WINDOW_MS } from "./lock-age-check.mjs";
 
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -129,6 +135,27 @@ test("T5b: nothing checked is red when the package names a dependency, green whe
   assert.deepEqual(rules(r), [4]);
   assert.match(r.failures[0].msg, /0 entries checked/);
   assert.deepEqual((await run({ lock: lockOf({}) })).failures, []);
+});
+
+// Catches: the command CI runs exits 0 after looking at no lock entry. Empty
+// locks need no registry read, so this stays off the network.
+test("T5c: the command itself exits 1 when it checked nothing", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lock-age-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (rel, value) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), JSON.stringify(value));
+  };
+  for (const dir of PACKAGE_DIRS) {
+    write(manifestPathOf(dir), { name: "fixture", dependencies: { p: "1.0.0" } });
+    write(lockPathOf(dir), lockOf({}));
+  }
+  write("lock-allowlist.json", { schema: 1, entries: [] });
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  const script = fileURLToPath(new URL("./lock-age-check.mjs", import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--release"], { cwd: root, encoding: "utf8" });
+  assert.match(r.stdout, new RegExp(`^TOTAL checked=0 failures=${PACKAGE_DIRS.length} `, "m"));
+  assert.equal(r.status, 1);
 });
 
 test("T6: a package directory with a package.json and no lock is red", async () => {
