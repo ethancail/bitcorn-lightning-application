@@ -8,7 +8,7 @@ import ProviderChoice from "./ProviderChoice";
 import { fmtLocalDate } from "../../autoBuy/alertView";
 import { canEnableAutoBuy } from "../../autoBuy/enableGate";
 import { samePlan, type PlanDraft } from "../../autoBuy/planDraft";
-import { executeNowOutcome, lostAnswerOutcome, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
+import { executeNowOutcome, lostAnswerOutcome, PRESS_NEVER_ARRIVED, type ExecuteNowOutcome } from "../../autoBuy/executeNow";
 import ActionConfirmModal, { useActionConfirm } from "../actionConfirm/ActionConfirmModal";
 import { summarizeCatchUp, fmtUsd } from "../actionConfirm/confirmAction";
 import { classifyConfirmError, withConfirmView } from "../actionConfirm/confirmErrors";
@@ -632,15 +632,34 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
     }
     finally { setBusy(false); }
   };
+  /** Does the screen show the plan the node just gave, by which it would buy? If not, the page says so or shows that plan. */
+  const buysByThePlanShown = async (node: AutoBuyStatus | null): Promise<boolean> => {
+    const held = node?.config;
+    const { shown, unsaved } = latest.current.plan;
+    if (held && shown && samePlan(shown, held)) return true;
+    if (unsaved) setToast({ kind: "skipped", message: EXECUTE_NOW_UNSAVED, unsaved: true });
+    // Not read: a buy is made at once, so not on a guess.
+    else if (!held) setToast({ kind: "skipped", message: PRESS_NEVER_ARRIVED });
+    else {
+      // Changed elsewhere: that plan comes on the screen, and the next press is for that one.
+      setToast({ kind: "skipped", message: EXECUTE_NOW_CHANGED_ELSEWHERE });
+      await onRefresh();
+    }
+    return false;
+  };
   const doExecuteNow = async () => {
     // The buy the member is shown and agrees to; the server refuses once it has moved.
     const shown = cfg.next_run_at;
-    if (!confirm(EXECUTE_NOW_CONFIRM)) return;
     setBusy(true); setToast(null);
     try {
+      // Unsaved by what the page last read: ask the node before the question, not after it.
+      if (plan.unsaved && !(await buysByThePlanShown(await api.getAutoBuyStatus().catch(() => null)))) return;
+      if (!confirm(EXECUTE_NOW_CONFIRM)) return;
       // Read on both sides, not from the page's poll: that can be 30 s old, and
-      // a buy it hasn't seen would be taken for this one.
+      // a buy it hasn't seen would be taken for this one. Nor may the plan be
+      // another than the one on the screen: another window may have saved since.
       const before = await api.getAutoBuyStatus().catch(() => null);
+      if (!(await buysByThePlanShown(before))) return;
       let answered = true;
       try {
         await api.executeAutoBuyNow(shown);
@@ -658,7 +677,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
       const after = answered ? await api.getAutoBuyStatus().catch(() => null) : await statusOnceIdle(() => mounted.current);
       if (!mounted.current) return;
       onRan();
-      setToast(answered ? executeNowOutcome(before, after) : lostAnswerOutcome(before ?? status, after, shown));
+      setToast(answered ? executeNowOutcome(before, after) : lostAnswerOutcome(before, after, shown));
       await onRefresh();
     }
     finally { setBusy(false); }
@@ -692,7 +711,7 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
           <div style={{ display: "flex", gap: 8 }}>
             {enabled ? (
               <>
-                {planInView && <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>}
+                {planInView && <button className="btn btn-outline" onClick={doExecuteNow} disabled={busy || held || plan.saving} title={held ? HELD_BUY_REASON : ""}>{busy ? "…" : "Execute Now"}</button>}
                 <button className="btn btn-outline" onClick={doPause} disabled={busy}>{busy ? "…" : "Pause"}</button>
               </>
             ) : planInView && (
@@ -711,7 +730,9 @@ export function MasterControl({ status, onRefresh, onRan, plan, planInView }: {
   );
 }
 
-// Both: Ethan, 2026-12-30.
+// All of these: Ethan, 2026-12-30.
+const EXECUTE_NOW_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then press Execute Now again.";
+const EXECUTE_NOW_CHANGED_ELSEWHERE = "Your plan was changed in another window or on another device. This page now shows it, and nothing was bought. Check it, then press Execute Now again.";
 const ENABLE_UNSAVED = "You changed your plan but haven't saved it. Press Save Strategy first, then turn Auto-Buy on.";
 const PAUSE_NO_ANSWER = "Your node didn't answer, so Auto-Buy may still be on. Check that your node is running, then press Pause again.";
 

@@ -11,7 +11,8 @@
 // asked of the wallet than the page showed; a bill tried before the fee went on top paid again after it; and the warning about an address nobody has paid taken away by a device on the farm's
 // network, which can tell the node that a payment went, or link a wallet of its own for a moment;
 // and a payment to the member's own address, taken for the one of whoever they owe;
-// and the browser's Back while MetaMask is open taken for "stop" or for a new payment.
+// and the browser's Back while MetaMask is open taken for "stop" or for a new payment;
+// and a green tick on a bill that this wallet has paid already.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -87,6 +88,8 @@ vi.mock("../client", () => ({
 }));
 
 import { addPendingEntry, getPendingEntries } from "../pendingStore";
+import type { SettlementRow } from "../client";
+import { paidPeople } from "../payments";
 import { sharedSettlePrompt } from "../settleFlow";
 import { forgetListed } from "../unclearTries";
 import SettlementForm from "./SettlementForm";
@@ -97,7 +100,7 @@ let page: HTMLElement;
 let asked: { functionName: string; args: readonly unknown[] }[];
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
-async function open(bitcorn: object | null = null) {
+async function open(bitcorn: object | null = null, paid: SettlementRow[] = [], paidAt = 0) {
   page = document.createElement("div");
   document.body.append(page); // a detached form doesn't submit
   root = createRoot(page);
@@ -110,8 +113,9 @@ async function open(bitcorn: object | null = null) {
         registeredWalletAddress={WALLET}
         subscriptionStatus={null}
         balance={null}
-        people={[]}
-        timeOf={() => undefined}
+        people={paidPeople(paid)}
+        rows={paid}
+        timeOf={() => paidAt}
         pending={[]}
         payAgainTo={null}
         bitcorn={bitcorn as never}
@@ -400,6 +404,33 @@ it("they get what was typed: the total with the fee is what the page shows, what
   await sendIt("Send 25.07");
   expect(asked.map((a) => [a.functionName, a.args[1]])).toEqual([["approve", 25_070_000n], ["settle", 25_070_000n]]);
   expect(getPendingEntries(ME)[0].amount_units_raw).toBe("25070000");
+});
+
+it("the same bill again is warned of and can still be sent; another amount to the same address keeps its tick", async () => {
+  rate(25);
+  w.allowance = 10n ** 12n;
+  w.write = async (a) => (asked.push(a), HASH);
+  await open(null, [{ block_number: 1, log_index: 0, direction: "sent", recipient_address: TO, amount_units_raw: "25070000", fee_units_raw: "62675" } as SettlementRow], Date.now() - 3_600_000);
+  await type("", "26");
+  expect(page.textContent).toContain("✓You've paid this address once");
+  await type("", "25");
+  await press("Next: check it");
+  expect(page.textContent).toMatch(/⚠You already paid this address 25\.00 USDC/);
+  expect(page.textContent).not.toContain("✓");
+  await sendIt("Send 25.07");
+  expect(asked).toHaveLength(1);
+});
+
+it("a dollar sign before the amount is taken for what it is, and anywhere else the amount is refused", async () => {
+  Object.assign(w, { nodeBps: 25, feeBps: 25, allowance: 10n ** 12n });
+  w.write = (a) => (asked.push(a), Promise.resolve(HASH));
+  await open();
+  await type("", "18$50");
+  await press("Next: check it");
+  expect(page.querySelector("#sc-amount")).not.toBeNull();
+  await type("", "$1,850");
+  await sendIt("Send 1,854.64");
+  expect(asked.map((a) => a.args[1])).toEqual([1_854_640_000n]);
 });
 
 it("the fee changed since the node read it: nothing is asked for until the new total was on the page, and then that total", async () => {

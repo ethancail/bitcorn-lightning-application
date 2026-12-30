@@ -100,6 +100,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const [initialLoadDone, setInitialLoadDone] = useState(false);
   const [task, setTask] = useState<Task | null>(null);
   const [sent, setSent] = useState<SentPayment | null>(null);
+  const [useAnother, setUseAnother] = useState(0);
 
   // Local node identity (member pubkey is the localStorage key namespace for
   // the Pending store, per architectural decision-1). Read on every poll until
@@ -352,6 +353,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 subscriptionStatus={subStatus}
                 balance={balanceHuman}
                 people={paidPeople(payments.rows)}
+                rows={payments.rows}
                 timeOf={timeOf}
                 pending={payments.pending}
                 payAgainTo={openTask.to}
@@ -371,6 +373,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 walletAddress={walletAddress}
                 disabled={offline}
                 startNow
+                onUseAnother={() => setUseAnother((n) => n + 1)}
                 onClose={close}
               />
             )}
@@ -428,6 +431,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
           title={treasury ? "Treasury wallet" : "Your wallet"}
           bitcorn={bitcorn}
           member={!gateNotice.render}
+          useAnother={useAnother}
           onChanged={() => void fetchAll()}
         />
       )}

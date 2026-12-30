@@ -3,12 +3,13 @@
 // the total with the fee given for what the other person got, which is what is typed the next time;
 // "1,85" sent as 185; a new member shown the wrong next step; money from MetaMask
 // whose transaction nobody knows standing above every newer payment for good; a
-// payment in neither of the node's two lists for a moment, and its money shown as there.
+// payment in neither of the node's two lists for a moment, and its money shown as there;
+// and a bill that was paid already not told of, or another one taken for it.
 
 import { describe, expect, it } from "vitest";
 import type { AskedPayment, SettlementRow } from "./client";
 import { parseUsdcAmount, withoutThousandsCommas } from "./contract";
-import { byPlace, nextStartStep, paidPeople, untilCounted } from "./payments";
+import { byPlace, nextStartStep, paidPeople, sameBillPaidAt, untilCounted } from "./payments";
 
 const SELLER = "0x" + "c2".repeat(20);
 const STRANGER = "0x" + "d3".repeat(20);
@@ -78,4 +79,21 @@ it("a payment that went stays until it is among the counted ones; one that is in
   // Counted once, and pushed off the newest page of the counted ones since (review D, 3); unless the node itself lists it again.
   expect(refs(untilCounted(was, [], ME, new Set(["went"])))).toEqual([]);
   expect(refs(untilCounted(was, [asked("went")], ME, new Set(["went"])))).toEqual(["went"]);
+});
+
+describe("the same bill, paid in the last three days", () => {
+  const HOUR = 3_600_000, NOW = 1_000 * HOUR;
+  // 850.00 for them, sent when the fee was 0.25% and when it was 0.5%.
+  const old = row("sent", SELLER, 1, "852140000", "2130350"), now = row("sent", SELLER, 2, "854280000", "4271400");
+  const paidAt = (rows: SettlementRow[], hoursAgo: number | undefined, gets = 850_000_000n, to = SELLER.toUpperCase().replace("0X", "0x")) =>
+    sameBillPaidAt(rows, to, gets, (b) => (hoursAgo === undefined ? undefined : NOW - hoursAgo * HOUR + b), NOW);
+
+  it("is found, the latest one, whatever the fee was", () => expect(paidAt([old, now], 71)).toBe(NOW - 71 * HOUR + 2));
+  it.each<[string, number | null]>([
+    ["a cent more", paidAt([old], 1, 850_010_000n)],
+    ["to somebody else", paidAt([old], 1, undefined, STRANGER)],
+    ["they paid the member", paidAt([row("received", SELLER, 1, "852140000", "2130350")], 1, undefined, ME)],
+    ["more than three days ago", paidAt([old], 73)],
+    ["at a time nobody knows yet", paidAt([old], undefined)],
+  ])("isn't: %s", (_, at) => expect(at).toBeNull());
 });

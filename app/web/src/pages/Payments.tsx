@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
 import {
   api,
   type NetworkPayment,
@@ -6,6 +7,7 @@ import {
   type DecodedInvoice,
   type PaymentResult,
   type Contact,
+  type MemberStats,
   resolveContactName,
   fmtSats,
 } from "../api/client";
@@ -19,6 +21,7 @@ import { rateNote } from "../api/rate";
 import type { ExchangeRate } from "../api/client";
 import { classifyConfirmError } from "../components/actionConfirm/confirmErrors";
 import { copyText } from "../components/copyText";
+import { NotSats, useSatsBox } from "../components/amount/satsBox";
 
 type Tab = "request" | "pay";
 
@@ -177,6 +180,22 @@ export default function Payments({ title }: { title: string }) {
 
 // ─── Request Payment Form ────────────────────────────────────────────────────
 
+/**
+ * Nobody can pay this node: only when it was read just now, and has no channel of any kind and none to
+ * BitCorn being opened. The stats answer 200 with no channel in them also while the node was never read,
+ * while its Lightning app is silent, and on BitCorn's own node. Anything not known is not "no".
+ */
+async function hasNoConnection(s: MemberStats): Promise<boolean> {
+  if (s.treasury_channel !== null || !s.hub_pubkey || s.node_role === "treasury") return false;
+  if (!s.lnd_live_read_ok || s.node_health?.read.staleness !== "fresh") return false;
+  try {
+    const [channels, pending] = await Promise.all([api.getChannels(), api.getPendingChannels()]);
+    return channels.length === 0 && !pending.some((p) => p.status === "opening");
+  } catch {
+    return false;
+  }
+}
+
 function RequestPaymentForm({
   rate,
   onCreated,
@@ -199,22 +218,32 @@ function RequestPaymentForm({
 
   // Read on mount and again on each reset, so a new request after a paid one
   // sees the room that payment used up.
+  const [noConnection, setNoConnection] = useState(false);
   const loadRoom = useCallback(() => {
     api.getMemberStats()
       .then((s) => {
+        void hasNoConnection(s).then(setNoConnection);
         if (s.treasury_channel) {
           setRoomToReceive(s.treasury_channel.room_to_receive_sats);
           setChannelCapacity(s.treasury_channel.capacity_sats);
         }
       })
-      .catch(() => {});
+      .catch(() => setNoConnection(false));
   }, []);
 
   useEffect(() => {
     loadRoom();
   }, [loadRoom]);
 
+  // The button comes back by itself once there is a connection, or nobody knows any more.
+  useEffect(() => {
+    if (!noConnection) return;
+    const id = setInterval(loadRoom, 15_000);
+    return () => clearInterval(id);
+  }, [noConnection, loadRoom]);
+
   const sats = Number(amount) || 0;
+  const box = useSatsBox(sats > 0);
   const usdPreview =
     rate && sats > 0
       ? `$${((sats / 100_000_000) * rate).toFixed(2)}`
@@ -363,11 +392,8 @@ function RequestPaymentForm({
           inputMode="numeric"
           className="form-input"
           placeholder="e.g. 10,000"
-          value={sats > 0 ? sats.toLocaleString() : amount}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/[^0-9]/g, "");
-            setAmount(raw);
-          }}
+          value={sats > 0 ? sats.toLocaleString() : box.typed ?? amount}
+          onChange={(e) => setAmount(box.read(e.target.value))}
           style={{ paddingRight: usdPreview ? 90 : 42 }}
         />
         <span style={{
@@ -379,6 +405,8 @@ function RequestPaymentForm({
           <span>sats</span>
         </span>
       </div>
+
+      {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={rate} />}
 
       {/* Capacity warning */}
       {isOverHard && (
@@ -417,10 +445,19 @@ function RequestPaymentForm({
         </div>
       ) : null}
 
+      {/* Ethan, 2026-12-30. */}
+      {noConnection && (
+        <p id="no-connection" style={{ marginBottom: 12, fontSize: "0.875rem" }}>
+          You can't get paid here yet. Your node has no connection to BitCorn. Set one up on{" "}
+          <Link to="/dashboard" className="support-link">My Dashboard</Link> first.
+        </p>
+      )}
+
       <button
         className="btn btn-primary"
         onClick={handleCreate}
-        disabled={sats <= 0 || creating || isOverHard}
+        disabled={sats <= 0 || creating || isOverHard || noConnection}
+        aria-describedby={noConnection ? "no-connection" : undefined}
       >
         {creating ? "Creating..." : "Create Payment Request"}
       </button>
@@ -808,6 +845,23 @@ function feeText(p: NetworkPayment): string {
   }
 }
 
+// ─── What a row is ───────────────────────────────────────────────────────────
+
+/** A request that nobody has paid. "Received" is for money that came (Ethan, 2026-12-30). */
+const isUnpaidRequest = (p: NetworkPayment) => p.direction === "receive" && (p.status === "pending" || p.status === "expired");
+
+const directionOf = (p: NetworkPayment): string => (p.direction === "send" ? "Sent" : isUnpaidRequest(p) ? "Requested" : "Received");
+
+function statusOf(p: NetworkPayment): { label: string; cls: string } {
+  switch (p.status) {
+    case "pending": return { label: isUnpaidRequest(p) ? "Not paid yet" : "Pending", cls: "badge-amber" };
+    case "succeeded": return { label: "Success", cls: "badge-green" };
+    case "failed": return { label: "Failed", cls: "badge-red" };
+    case "expired": return { label: "Expired", cls: "badge-muted" };
+    default: return { label: p.status, cls: "badge-muted" };
+  }
+}
+
 // ─── Payment Detail ──────────────────────────────────────────────────────────
 
 function PaymentDetail({
@@ -853,15 +907,9 @@ function PaymentDetail({
   // still settle, and the server refuses it (lightning-tx A7).
   const canDelete = p.status !== "succeeded" && !(p.direction === "send" && p.status === "pending");
 
-  const dirLabel = p.direction === "send" ? "Sent" : "Received";
+  const dirLabel = directionOf(p);
   const dirGlyph = p.direction === "send" ? "↑" : "↓";
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <div className="invoice-display" style={{ position: "relative" }}>
@@ -990,18 +1038,8 @@ function PaymentRow({
 }) {
   // D3: direction is not an error or a success, so both badges are neutral
   // and an arrow carries the direction.
-  const dirBadge =
-    p.direction === "send"
-      ? { label: "Sent", glyph: "↑", cls: "badge-muted" }
-      : { label: "Received", glyph: "↓", cls: "badge-muted" };
-
-  const statusBadge: Record<string, { label: string; cls: string }> = {
-    pending: { label: "Pending", cls: "badge-amber" },
-    succeeded: { label: "Success", cls: "badge-green" },
-    failed: { label: "Failed", cls: "badge-red" },
-    expired: { label: "Expired", cls: "badge-muted" },
-  };
-  const sBadge = statusBadge[p.status] || { label: p.status, cls: "badge-muted" };
+  const dirBadge = { label: directionOf(p), glyph: p.direction === "send" ? "↑" : "↓", cls: "badge-muted" };
+  const sBadge = statusOf(p);
 
   return (
     <tr

@@ -1,5 +1,6 @@
 // guards: money, consent-text
-// Catches: Enable starting purchases at a plan that isn't the one on the screen, and a
+// Catches: Enable starting purchases, or Execute Now making one, at a plan that isn't the
+// one on the screen or that nobody could read, and a
 // Pause whose answer was lost leaving the member with no word, or reading as paused.
 //
 // The page is rendered, not the card: the form and the switch stand in different places.
@@ -17,6 +18,7 @@ const stub = vi.hoisted(() => ({
   getAutoBuyAlerts: vi.fn(async () => []),
   enableAutoBuy: vi.fn(),
   pauseAutoBuy: vi.fn(),
+  executeAutoBuyNow: vi.fn(async () => ({ ok: true })),
 }));
 
 vi.mock("../api/client", async (importOriginal) => {
@@ -111,6 +113,48 @@ describe("Enable starts only the plan on the screen", () => {
     await press("Enable");
     expect(stub.enableAutoBuy).not.toHaveBeenCalled();
     expect(amount().value).toBe("5000");
+  });
+});
+
+describe("Execute Now buys only by the plan on the screen", () => {
+  beforeEach(() => {
+    node = { ...node, enabled: true, paused_reason: null };
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+  afterEach(() => { vi.mocked(window.confirm).mockRestore(); });
+
+  it("an unsaved change: nothing is bought or asked, and the page says to save first", async () => {
+    await open();
+    await type("200");
+    await press("Execute Now");
+    expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(text()).toContain("Press Save Strategy first, then press Execute Now again.");
+  });
+
+  it("the plan was changed elsewhere: nothing is bought, and the screen shows the node's plan", async () => {
+    await open();
+    node = { ...node, base_unit_usd: 5000 };
+    await press("Execute Now");
+    expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
+    expect(text()).toMatch(/nothing was bought/i);
+    expect(amount().value).toBe("5000");
+  });
+
+  it("the node can't be read: nothing is bought", async () => {
+    await open();
+    stub.getAutoBuyStatus.mockRejectedValue(new TypeError("Failed to fetch"));
+    await press("Execute Now");
+    expect(stub.executeAutoBuyNow).not.toHaveBeenCalled();
+    expect(text()).toMatch(/nothing was bought/i);
+  });
+
+  it("the plan on the screen is the node's: it buys (permitting control)", async () => {
+    await open();
+    await type("200");
+    await type("50");
+    await press("Execute Now");
+    expect(stub.executeAutoBuyNow).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -2120,6 +2120,8 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .connect-box-usd { font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .connect-hint { font-size: 0.75rem; color: var(--text-3); }
 .connect-error { font-size: 0.75rem; color: var(--red); }
+/* Dollars typed into a sats box (satsBox.tsx): clear of the focus ring above it. */
+.not-sats { font-size: 0.875rem; color: var(--red); margin: 8px 0; }
 .connect-foot {
   display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap;
   border-top: 1px solid var(--border); padding-top: 12px;
@@ -3497,6 +3499,9 @@ div:has(> .action-confirm-input) + .dialog-actions {
 .sc .alert-in strong { display: block; }
 .sc .alert-in a:not(.btn) { color: inherit; }
 .sc .alert-in .btn { margin-top: 10px; }
+/* Large text on a phone: the long button breaks its line instead of pushing the box out. */
+.sc [data-not-connected] > div { min-width: 0; }
+.sc [data-not-connected] .btn { white-space: normal; }
 .sc .qr { width: 148px; height: 148px; background: #ffffff; padding: 8px; border-radius: var(--radius); display: block; }
 
 /* With the BitCorn wallet (WalletHome.tsx): one narrow column, big targets, and text as large as in the wallet's own window. */

@@ -22,9 +22,8 @@ import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
 import { Sentence } from "./membership/Sentence";
 import { Held } from "./membership/Held";
 
-/** settings-layout-shift: the switch's longer line (On's wraps first on a
- *  phone). Every switch line holds its height, and the skeleton draws it. */
-export const SWITCH_LINE_RULER = COPY.switchOn;
+/** settings-layout-shift: the switch's longest line. Every switch line holds its height, and the skeleton draws it. */
+export const SWITCH_LINE_RULER = COPY.switchOnBeforePause;
 
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "error"; message: string };
 
@@ -73,10 +72,13 @@ export function useAutoRenew(): AutoRenew {
 export function AutoRenewSwitch({
   auto,
   payBlocked,
+  pauseAhead,
   rate,
 }: {
   auto: AutoRenew;
   payBlocked: boolean;
+  /** Paid once, and the hosted services haven't paused. */
+  pauseAhead: boolean;
   rate: ExchangeRate | null | undefined;
 }) {
   const { cfg, loadFailed, save } = auto;
@@ -98,7 +100,7 @@ export function AutoRenewSwitch({
   const trustText = trust ? trustCopy(trust, s4Price).text : null;
   const canEnable = autoPayCanEnable(cfg);
 
-  const line = !cfg ? null : enabled ? (payBlocked ? COPY.autoPayPaused : COPY.switchOn) : COPY.switchOff;
+  const line = !cfg ? null : enabled ? (payBlocked ? COPY.autoPayPaused : pauseAhead ? COPY.switchOnBeforePause : COPY.switchOn) : COPY.switchOff;
 
   return (
     <div className="membership-switch">
