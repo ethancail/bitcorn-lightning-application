@@ -23,7 +23,7 @@ function setup() {
 }
 
 test("hears the private page that opened it, and answers only that exact page", () => {
-  for (const origin of [NODE, "http://umbrel.local:3200", "http://100.90.172.18:3200", "http://[fd7a:115c:a1e0::1]:3200"]) {
+  for (const origin of [NODE, "http://umbrel.local:3200", "http://100.101.102.103:3200", "http://[fd7a:115c:a1e0::1]:3200"]) {
     const { sent, heard, opener, channel } = setup();
     channel.receive({ source: opener, origin, data: hello });
     channel.receive({ source: opener, origin, data: open });

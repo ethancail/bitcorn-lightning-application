@@ -93,7 +93,7 @@ const ACCEPTED: Array<[label: string, origin: string]> = [
   ["192.168/16", "http://192.168.1.20:3200"],
   ["100.64/10 (low edge)", "http://100.64.0.1:3200"],
   ["100.64/10 (high edge)", "http://100.127.255.254:3200"],
-  ["100.64/10 (a real tailnet node)", "http://100.126.33.13:3200"],
+  ["100.64/10 (a tailnet node)", "http://100.101.102.103:3200"],
   ["127/8", "http://127.0.0.1:3200"],
   ["127/8 (not just .1)", "http://127.0.0.2:3200"],
   ["IPv6 loopback", "http://[::1]:3200"],
