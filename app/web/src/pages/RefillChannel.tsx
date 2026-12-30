@@ -10,7 +10,7 @@ import ErrorState from "../components/ErrorState";
 import { formatCountdown, quoteDeadlineMs } from "../components/quoteCountdown";
 import TechnicalDetails, { TechRow } from "../components/TechnicalDetails";
 import { capacityTone, capacityWord, capacityRoomWord, CAPACITY_BAR_COLOR, CAPACITY_TEXT_COLOR } from "../components/capacityTone";
-import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge, swapTime } from "../components/swapStatus";
+import { askingLoop, isOver, mayStartAnother, notFinished, statusBadge, memberSwapBadge, swapTime, unchangedMs } from "../components/swapStatus";
 import { loopInReceivedSats } from "../components/quoteSides";
 import { runningSwap, startOutcome } from "../components/startOutcome";
 import { loopFailureSentence } from "../components/loopFailureCopy";
@@ -360,8 +360,7 @@ export default function RefillChannel() {
   const isStuck =
     trackingSwap &&
     !isTerminal(trackingSwap.status) &&
-    trackingSwap.updated_at &&
-    Date.now() - trackingSwap.updated_at > 30 * 60_000;
+    unchangedMs(trackingSwap) > 30 * 60_000;
 
   // ─── Expand history row ───────────────────────────────────────────────
   async function handleExpandSwap(swapId: string) {

@@ -47,6 +47,9 @@ secrets/
 *.key
 *.pem
 *.macaroon
+# Gate backups and gate state hold node credentials. They live in ~/.bitcorn-dev; a copy at the root stays out too.
+/backups/
+/gates/
 
 # Screenshots (Playwright/dev previews)
 screenshots/

@@ -33,6 +33,7 @@ import { isAddressLike } from "../submitGuard";
 import { newTradeRef } from "../tradeRef";
 import { elsewhere, heldByMetaMask, heldElsewhere, lastAt, LOOKED, paidBefore } from "../twoWallets";
 import { aboutThisTry, saidNo, saidYes, tryToLookFor, unclearTries } from "../unclearTries";
+import { useBackSteps } from "../useBackSteps";
 import { BUSY, useBitcornSettle } from "../useBitcornSettle";
 import { dayAndTime, onDay } from "../useBlockTimes";
 import type { BitcornWallet } from "../useBitcornWallet";
@@ -88,6 +89,16 @@ interface Props {
   onAddMoney: () => void;
 }
 
+/** What they typed of how much. */
+interface Bill {
+  amount: string;
+  setAmount: (amount: string) => void;
+  note: string | null;
+  setNote: (note: string | null) => void;
+  all: bigint | null;
+  setAll: (all: bigint) => void;
+}
+
 export default function MoneyForm(props: Props) {
   const { out, names, people, bitcorn, timeOf, onClose } = props;
   const [to, setTo] = useState(props.to);
@@ -95,6 +106,21 @@ export default function MoneyForm(props: Props) {
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Kept here, so that a look back at who it is for doesn't lose them.
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  /** Everything there is, when they asked for that and haven't changed it: the box shows it in cents. */
+  const [all, setAll] = useState<bigint | null>(null);
+  const bill: Bill = { amount, setAmount, note, setNote, all, setAll };
+
+  // The browser's Back: from how much to who, and from there out of the form. Opened by "Pay again", the form starts at how much.
+  const startsAtAmount = useRef(to !== null);
+  if (to === null) startsAtAmount.current = false;
+  useBackSteps(to !== null && !startsAtAmount.current ? 2 : 1, (step) => {
+    if (step === 0) onClose();
+    else setTo(null);
+    return true;
+  });
 
   // Each screen replaces the control just used: focus goes to its title.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -104,7 +130,7 @@ export default function MoneyForm(props: Props) {
     else rootRef.current?.querySelector<HTMLElement>("[data-task-title]")?.focus();
   }, [to]);
 
-  if (to !== null) return <div ref={rootRef}><HowMuch {...props} to={to} bitcorn={bitcorn} onBack={() => setTo(null)} /></div>;
+  if (to !== null) return <div ref={rootRef}><HowMuch {...props} {...bill} to={to} bitcorn={bitcorn} onBack={() => setTo(null)} /></div>;
 
   const pasted = typedAddress(typed);
   const isAddress = isAddressLike(pasted);
@@ -188,10 +214,8 @@ export default function MoneyForm(props: Props) {
   );
 }
 
-function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, timeOf, movesInDoubt, people, rows, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack }: Props & { to: Who; onBack: () => void }) {
+function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddress, subscriptionStatus, balanceUnits, readBalance, timeOf, movesInDoubt, people, rows, pending, names, disabled, bitcorn, onClose, onAddMoney, onBack, amount, setAmount, note, setNote, all, setAll }: Props & Bill & { to: Who; onBack: () => void }) {
   const to = who.address;
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // The name they picked, and none that this address has got since. Opened before the names were read, the first one they see.
   const now = names.loaded ? names.of(to) : undefined;
@@ -202,8 +226,6 @@ function HowMuch({ out, to: who, contractState, cursor, memberPubkey, walletAddr
 
   const feeBps = contractState?.current_fee_bps ?? null;
   const typed = parseUsdcAmount(withoutThousandsCommas(amount.replace(/^\s*\$/, "")));
-  /** Everything there is, when they asked for that and haven't changed it: the box shows it in cents. */
-  const [all, setAll] = useState<bigint | null>(null);
   // A payment is in whole cents: then every figure they agree to is one.
   const bill = !out && typed !== null && typed > 0n && isWholeCents(typed) && feeBps !== null ? billFor(typed, feeBps) : null;
   const units = out ? (all !== null && amount === formatUsdc(all) ? all : typed) : bill?.pays ?? null;

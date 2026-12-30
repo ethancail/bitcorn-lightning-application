@@ -53,11 +53,13 @@ import { nextStartStep, onItsWayUnits, paidPeople } from "../stablecoin/payments
 import type { Move } from "../stablecoin/moves";
 import { askAgain, moveAgain, useBitcornWallet } from "../stablecoin/useBitcornWallet";
 import { PENDING_CHANGED_EVENT, reconcileAgainstSettled } from "../stablecoin/pendingStore";
+import { usePassOverOldSteps } from "../stablecoin/useBackSteps";
 import { useBlockTimes } from "../stablecoin/useBlockTimes";
 import { useNames } from "../stablecoin/useNames";
 import { forgetListed, isFrom, tryToLookFor } from "../stablecoin/unclearTries";
 import { useUnclearTries } from "../stablecoin/useUnclearTries";
 import { usePayments, type Payments } from "../stablecoin/usePayments";
+import { isLive } from "../stablecoin/walletTrips";
 import { DEFAULT_CHAIN } from "../stablecoin/wagmi";
 import { hasRegisteredWallet, isAwaitingFirstSync } from "../stablecoin/walletStatusView";
 
@@ -236,6 +238,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
 
   // While the wallet is open on something, or has just said what became of it, that is what this page is about.
   const trip = bitcorn?.trip ?? null;
+  usePassOverOldSteps(isLive(trip));
   const names = useNames(bitcorn !== null && !bitcorn.linked && walletAddress !== null);
 
   // Opening or closing a task replaces the button just used: focus goes to the
