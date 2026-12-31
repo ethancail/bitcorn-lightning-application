@@ -8,6 +8,7 @@ import {
   type PaymentResult,
   type Contact,
   type MemberStats,
+  findContact,
   resolveContactName,
   fmtSats,
 } from "../api/client";
@@ -27,6 +28,10 @@ import { dayWord } from "../components/home/autoBuyView";
 
 type Tab = "request" | "pay";
 
+/** Entered by the owner, or edited since it was imported; an imported name is the one the node
+ *  announced that day. The API tells them apart the same way (utils/peer-name.ts). */
+const isOwnersName = (c: Contact) => c.source === "manual" || c.updated_at > c.created_at;
+
 /** How many payments the list shows at first, and how many more each time. */
 const PAGE = 50;
 
@@ -34,7 +39,7 @@ export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
   const [payments, setPayments] = useState<NetworkPayment[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  // For the payment about to be made: the address book alone. A node chooses its
+  // For the payment about to be made: the names the owner gave. A node chooses its
   // other names itself, so they must not say who gets the money.
   const [ownContacts, setOwnContacts] = useState<Contact[]>([]);
   const [rate, setRate] = useState<number | null>(null);
@@ -80,7 +85,7 @@ export default function Payments({ title }: { title: string }) {
   useEffect(() => {
     Promise.all([
       api.getContacts("named").then(setContacts).catch(() => {}),
-      api.getContacts().then(setOwnContacts).catch(() => {}),
+      api.getContacts().then((all) => setOwnContacts(all.filter(isOwnersName))).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));
@@ -598,7 +603,8 @@ function PayInvoiceForm({
     confirm.open(
       summarizePayInvoice({
         amountSats: decoded.tokens,
-        destination: resolveContactName(decoded.destination, contacts) || decoded.destination,
+        // The whole key: the dialog shortens it itself.
+        destination: findContact(decoded.destination, contacts)?.name ?? decoded.destination,
         memo: decoded.description || undefined,
         maxFeeSats: decoded.max_fee_sats,
       }),
