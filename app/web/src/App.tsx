@@ -40,6 +40,7 @@ import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
 import { meansDollars, NotSats, useSatsBox } from "./components/amount/satsBox";
+import { percentText, ppmFromPercent } from "./components/percent";
 import { useNodeRate } from "./components/useNodeRate";
 import { NoRateNote } from "./components/amount/NoRateNote";
 import {
@@ -959,7 +960,7 @@ type PolicyField = {
 
 const POLICY_FIELDS: PolicyField[] = [
   { key: "min_onchain_reserve_sats", label: "Min On-Chain Reserve", unit: "sats", help: "Minimum sats kept on-chain after channel opens", min: 0, step: 10000 },
-  { key: "max_deploy_ratio_ppm", label: "Max Deploy Ratio", unit: "ppm (parts per million)", help: "Max fraction of on-chain balance deployable into channels. 600000 = 60%, 900000 = 90%", min: 0, step: 50000 },
+  { key: "max_deploy_ratio_ppm", label: "Max Deploy Ratio", unit: "%", help: "The most of your bitcoin, wallet and channels together, that may be in channels" },
   { key: "max_peer_capacity_sats", label: "Max Per-Peer Capacity", unit: "sats", help: "Maximum total channel capacity to a single peer", min: 100000, step: 100000 },
   { key: "max_pending_opens", label: "Max Pending Opens", unit: "channels", help: "Maximum simultaneous channel opens in flight", min: 1, step: 1 },
   { key: "peer_cooldown_minutes", label: "Peer Cooldown", unit: "minutes", help: "Minimum wait between channel opens to the same peer", min: 0, step: 10 },
@@ -987,11 +988,13 @@ type PolicyCardProps = {
   onValueChange: (id: string, next: number) => void;
   /** Only for a card that counts in sats: the dollars typed into it, and what to do with them. */
   sats?: { dollars: string | undefined; onDollars: (id: string, typed: string | undefined) => void; usdPerBtc: number | null };
+  /** Only for the share, stored in ppm and shown in percent: what is typed stands as typed ("62." on the way to 62.5). */
+  percent?: { typed: string | null; onTyped: (id: string, typed: string) => void };
 };
 
 function PolicyCard({
   id, label, meta, value, unit, inputWidth = 150,
-  isEditing, isFocused, onEditRequest, onValueChange, sats,
+  isEditing, isFocused, onEditRequest, onValueChange, sats, percent,
 }: PolicyCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1014,9 +1017,10 @@ function PolicyCard({
             aria-label={label}
             ref={inputRef}
             type="text"
-            inputMode="numeric"
-            value={sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
+            inputMode={percent ? "decimal" : "numeric"}
+            value={percent ? percent.typed ?? percentText(value) : sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
             onChange={(e) => {
+              if (percent) return percent.onTyped(id, e.target.value);
               const dollars = sats !== undefined && meansDollars(e.target.value);
               sats?.onDollars(id, dollars ? e.target.value : undefined);
               if (dollars) return;
@@ -1029,6 +1033,9 @@ function PolicyCard({
         </div>
         {sats?.dollars !== undefined && (
           <div style={{ gridColumn: "1 / -1" }}><NotSats typed={sats.dollars} usdPerBtc={sats.usdPerBtc} /></div>
+        )}
+        {percent?.typed != null && ppmFromPercent(percent.typed) === null && (
+          <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a percentage from 0 to 100, like 62.5.</div>
         )}
       </div>
     );
@@ -1046,7 +1053,7 @@ function PolicyCard({
         <div className="policy-card-meta">{meta}</div>
       </div>
       <div className="policy-card-value">
-        {value.toLocaleString()}
+        {percent ? percentText(value) : value.toLocaleString()}
         <span className="unit">{unit}</span>
         <span className="policy-card-caret">›</span>
       </div>
@@ -1231,7 +1238,9 @@ function CapitalPolicyPanel() {
   const [loadedPolicy, setLoadedPolicy] = useState<Record<string, number> | null>(null);
   // Dollars typed into a limit in sats. The limit itself stays what it was, and nothing is saved meanwhile.
   const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
-  const hasDollars = Object.values(dollars).some((typed) => typed !== undefined);
+  // The share as it is typed, in percent. What can't be read as one isn't saved either.
+  const [share, setShare] = useState<string | null>(null);
+  const unreadable = Object.values(dollars).some((typed) => typed !== undefined) || (share !== null && ppmFromPercent(share) === null);
   const usdPerBtc = usableUsd(useNodeRate().rate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1263,7 +1272,7 @@ function CapitalPolicyPanel() {
 
   function cancelEdit() {
     if (loadedPolicy) setPolicy(loadedPolicy);
-    setDollars({});
+    setDollars({}); setShare(null);
     setIsEditing(false); setFocusedField(null); setError(null);
   }
 
@@ -1273,13 +1282,19 @@ function CapitalPolicyPanel() {
     setSaved(false);
   }
 
+  function handleShare(key: string, typed: string) {
+    setShare(typed);
+    const ppm = ppmFromPercent(typed);
+    if (ppm !== null) handleChange(key, ppm);
+  }
+
   async function handleSave() {
-    if (!policy || hasDollars) return;
+    if (!policy || unreadable) return;
     setSaving(true); setError(null); setSaved(false);
     try {
       const updated = await api.setCapitalPolicy(policy as any);
       const rec = updated as unknown as Record<string, number>;
-      setPolicy(rec); setLoadedPolicy(rec);
+      setPolicy(rec); setLoadedPolicy(rec); setShare(null);
       setIsEditing(false); setFocusedField(null); setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (e: any) {
@@ -1360,13 +1375,14 @@ function CapitalPolicyPanel() {
                 label={f.label}
                 meta={f.help}
                 value={policy[f.key] ?? 0}
-                unit={f.unit === "ppm (parts per million)" ? "ppm" : f.unit}
+                unit={f.unit}
                 inputWidth={150}
                 isEditing={isEditing}
                 isFocused={focusedField === f.key}
                 onEditRequest={startEdit}
                 onValueChange={handleChange}
                 sats={f.unit === "sats" ? { dollars: dollars[f.key], onDollars: (id, typed) => setDollars((d) => ({ ...d, [id]: typed })), usdPerBtc } : undefined}
+                percent={f.unit === "%" ? { typed: share, onTyped: handleShare } : undefined}
               />
             ))}
 
@@ -1375,7 +1391,7 @@ function CapitalPolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0 || hasDollars}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0 || unreadable}>
                   {saving ? "Saving..." : "Save Changes"}
                 </button>
               </div>

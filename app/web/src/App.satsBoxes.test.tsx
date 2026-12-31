@@ -1,6 +1,6 @@
 // guards: money
 // catches: dollars typed into one of the treasury's sats boxes becoming that many sats: a swap,
-// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050).
+// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050); or 62.5% saved as 625.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -148,4 +148,18 @@ it("the setup page's limits: no way on while dollars stand in one", async () => 
   await press(/^Next/);
   expect(box(label)).toBeNull();
   expect(document.body.textContent).toContain("50,000");
+});
+
+it("the share in percent: 62.5 is saved as 62.5, and what can't be read holds back every other change", async () => {
+  await open("/settings");
+  await press(/^Max Deploy Ratio/);
+  await type("Max Pending Opens", "4");
+  for (const wrong of ["62,5", "625", ""]) {
+    await type("Max Deploy Ratio", wrong);
+    await press(/^Save Changes/);
+  }
+  expect(stub.setCapitalPolicy).not.toHaveBeenCalled();
+  await type("Max Deploy Ratio", "62.5");
+  await press(/^Save Changes/);
+  expect(stub.setCapitalPolicy).toHaveBeenCalledWith({ ...POLICY, max_pending_opens: 4, max_deploy_ratio_ppm: 625_000 });
 });
