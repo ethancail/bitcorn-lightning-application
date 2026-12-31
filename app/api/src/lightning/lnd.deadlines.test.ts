@@ -152,7 +152,7 @@ const FAST_CASES: ReadonlyArray<[string, () => Promise<unknown>]> = [
   ["getLndChainFeeRate", () => lnd.getLndChainFeeRate()],
   ["getLndMinRelayFeeRate", () => lnd.getLndMinRelayFeeRate()],
   ["createLndChainAddress", () => lnd.createLndChainAddress()],
-  ["createLndInvoice", () => lnd.createLndInvoice(1)],
+  ["createLndInvoice", () => lnd.createLndInvoice(1, undefined, new Date())],
   ["isKeysendEnabled", () => lnd.isKeysendEnabled()],
   ["lndSignMessage", () => lnd.lndSignMessage("m")],
   ["lndVerifyMessage", () => lnd.lndVerifyMessage("m", "s")],

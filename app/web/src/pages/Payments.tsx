@@ -23,6 +23,7 @@ import { classifyConfirmError } from "../components/actionConfirm/confirmErrors"
 import { copyText } from "../components/copyText";
 import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import Switch from "../components/Switch";
+import { dayWord } from "../components/home/autoBuyView";
 
 type Tab = "request" | "pay";
 
@@ -318,6 +319,7 @@ function RequestPaymentForm({
   };
 
   if (invoice) {
+    const made = payments.find((p) => p.payment_hash === invoice.payment_hash);
     return (
       <div className="invoice-display">
         <div style={{ textAlign: "center" }}>
@@ -335,8 +337,9 @@ function RequestPaymentForm({
             </div>
           )}
         </div>
-        <Paid payment={payments.find((p) => p.payment_hash === invoice.payment_hash)} />
+        <Paid payment={made} />
         <div className="bolt11-text">{invoice.payment_request}</div>
+        <WorksUntil at={made ? made.expires_at : invoice.expires_at} />
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
           <button className="btn btn-primary" onClick={handleCopy} style={{ flex: 1 }}>
             {copied ? "Copied!" : "Copy payment request"}
@@ -889,6 +892,14 @@ function Paid({ payment: p }: { payment: NetworkPayment | undefined }) {
   );
 }
 
+/** Under a request's code. Nothing once it is paid, or over. Ethan, 2026-12-31. */
+function WorksUntil({ at }: { at: number | null }) {
+  const now = Date.now();
+  if (!at || at <= now) return null;
+  const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return <p style={{ marginTop: 8, fontSize: "0.875rem" }}>Works until {time} {dayWord(at, now)}.</p>;
+}
+
 // ─── Payment Detail ──────────────────────────────────────────────────────────
 
 function PaymentDetail({
@@ -1021,6 +1032,7 @@ function PaymentDetail({
       {p.payment_request && p.direction === "receive" && (
         <>
           <div className="bolt11-text">{p.payment_request}</div>
+          <WorksUntil at={p.expires_at} />
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
             <button className="btn btn-primary" onClick={handleCopy} style={{ flex: 1 }}>
               {copied ? "Copied!" : "Copy payment request"}
