@@ -1,6 +1,6 @@
 // guards: money, logic
-// catches: the setup wizard changing a setting nobody touched, confirming values it never read, or opening
-// by itself after a failed read; and a live channel missing while another to the same member closes.
+// catches: the setup page saving what doesn't stand on it or was never read, saying "saved" of what wasn't, or
+// coming back to a treasury that runs; and a live channel missing while another to the same member closes.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -20,7 +20,6 @@ const stub = vi.hoisted(() => ({
   getFeePolicy: vi.fn(),
   getCapitalPolicy: vi.fn(),
   getAutoBuyAlertBadge: vi.fn(),
-  getTreasuryMetrics: vi.fn(),
   setFeePolicy: vi.fn(),
   setCapitalPolicy: vi.fn(),
 }));
@@ -28,10 +27,14 @@ vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return { ...actual, api: { ...(actual as any).api, ...stub } };
 });
+vi.mock("./pages/Dashboard", () => ({ default: () => null }));
 vi.mock("./stablecoin/RailScope", () => ({ RailScope: ({ children }: { children: React.ReactNode }) => children }));
 
 const FEE = { base_fee_msat: 1_000, fee_rate_ppm: 1_000, last_applied_at: 1 };
-const CAPITAL = { min_onchain_reserve_sats: 300_000, max_deploy_ratio_ppm: 625_000, max_daily_loss_sats: 0 };
+const CAPITAL = {
+  min_onchain_reserve_sats: 300_000, max_deploy_ratio_ppm: 625_000, max_daily_loss_sats: 0,
+  max_peer_capacity_sats: 300_000, max_daily_deploy_sats: 400_000,
+};
 /** What a new node's database starts with (migrations 011 and 013). */
 const NEW_FEE = { base_fee_msat: 0, fee_rate_ppm: 0, last_applied_at: null };
 
@@ -48,7 +51,6 @@ beforeEach(() => {
   stub.getFeePolicy.mockResolvedValue(FEE);
   stub.getCapitalPolicy.mockResolvedValue(CAPITAL);
   stub.getAutoBuyAlertBadge.mockResolvedValue({ active_count: 0, highest_severity: null });
-  stub.getTreasuryMetrics.mockResolvedValue({});
   stub.setFeePolicy.mockResolvedValue({ policy: FEE, not_applied: [] });
   stub.setCapitalPolicy.mockImplementation(never);
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => [] })));
@@ -75,56 +77,139 @@ async function press(text: RegExp) {
   await act(async () => button(text)!.click());
   await flush();
 }
-const toReview = async () => { for (let i = 0; i < 3; i++) await press(/^Next/); };
-/** Each amount on the review page, as it stands there. */
-const review = () => [...document.querySelectorAll(".policy-card-value")].slice(1).map((v) => v.textContent);
-
-it("the wizard, run again with nothing touched, shows and saves just what was saved", async () => {
-  await open("/setup");
-  await toReview();
-  expect(review()).toEqual(["1,000msat", "1,000ppm", "300,000sats", "62.5%", "0sats"]);
-  await press(/^Confirm/);
-  expect(stub.setFeePolicy).toHaveBeenCalledWith(1_000, 1_000);
-  expect(stub.setCapitalPolicy).toHaveBeenCalledWith(CAPITAL);
-});
-
-it("a saved rate of 0 stays 0", async () => {
-  stub.getFeePolicy.mockResolvedValue({ ...FEE, fee_rate_ppm: 0 });
-  await open("/setup");
-  await toReview();
-  await press(/^Confirm/);
-  expect(stub.setFeePolicy).toHaveBeenCalledWith(1_000, 0);
-});
-
-it.each(["getFeePolicy", "getCapitalPolicy"] as const)("%s failed: nothing can be confirmed until it was read", async (read) => {
-  const answer = await stub[read]();
-  stub[read].mockRejectedValue(new Error("down"));
-  localStorage.setItem("bitcorn_setup_done", "1");
-  await open("/setup");
-  await toReview();
-  expect(button(/^Confirm/)).toBeUndefined();
-  stub[read].mockResolvedValue(answer);
-  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
-  await toReview();
-  await press(/^Confirm/);
-  expect(stub.setCapitalPolicy).toHaveBeenCalledWith(CAPITAL);
-});
-
-it("a new treasury gets the wizard by itself, and can be set up", async () => {
+const FEE_BOX = "Your fee in percent";
+const SIZE_BOX = "The biggest channel in sats";
+const box = (label: string) => document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement | null;
+async function type(label: string, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box(label), value);
+    box(label)!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const outcome = () => document.querySelector("[data-outcome]")?.getAttribute("data-outcome") ?? null;
+/** The node keeps what it is sent, as the API does. */
+function newTreasury() {
   stub.getFeePolicy.mockResolvedValue(NEW_FEE);
+  stub.setFeePolicy.mockImplementation(async (base_fee_msat: number, fee_rate_ppm: number) => {
+    stub.getFeePolicy.mockResolvedValue({ base_fee_msat, fee_rate_ppm, last_applied_at: 1 });
+    return { policy: {}, not_applied: [] };
+  });
+  stub.setCapitalPolicy.mockImplementation(async (patch: object) => {
+    const saved = { ...(await stub.getCapitalPolicy()), ...patch };
+    stub.getCapitalPolicy.mockResolvedValue(saved);
+    return saved;
+  });
+}
+
+it("a new treasury gets the page by itself; what stands on it is saved and nothing else, and it is gone", async () => {
+  localStorage.setItem("bitcorn_setup_done", "1"); // left in this browser by a treasury that was here before
+  newTreasury();
   await open("/");
-  expect(window.location.pathname).toBe("/setup");
-  await toReview();
-  await press(/^Confirm/);
-  expect(stub.setFeePolicy.mock.calls[0][1]).toBeGreaterThan(0);
-  expect(stub.setCapitalPolicy).toHaveBeenCalledWith(CAPITAL);
+  await type(FEE_BOX, "0.06");
+  await type(SIZE_BOX, "5,000,000");
+  await press(/^Save/);
+  expect(stub.setFeePolicy.mock.calls).toEqual([[0, 600]]);
+  expect(stub.setCapitalPolicy.mock.calls).toEqual([[{ max_peer_capacity_sats: 5_000_000, max_daily_deploy_sats: 5_000_000 }]]);
+  expect(window.location.pathname).toBe("/dashboard");
+  expect(box(FEE_BOX)).toBeNull();
 });
 
-it.each(["getFeePolicy", "getTreasuryMetrics"] as const)("%s failed once: the wizard doesn't open by itself, and nothing is remembered as set up unread", async (read) => {
-  stub[read].mockRejectedValue(new Error("down"));
-  await open("/channels");
-  expect(window.location.pathname).toBe("/channels");
-  if (read === "getFeePolicy") expect(localStorage.getItem("bitcorn_setup_done")).toBeNull();
+it("nothing is saved for a fee or a size that can't be read or is out of range", async () => {
+  newTreasury();
+  await open("/");
+  for (const [label, wrong, right] of [[FEE_BOX, "0,05", "0.05"], [FEE_BOX, "5", "0.05"], [FEE_BOX, "0", "0.05"], [SIZE_BOX, "$300", "300,000"], [SIZE_BOX, "99,999", "300,000"], [SIZE_BOX, "16,777,216", "300,000"]]) {
+    await type(label, wrong);
+    await press(/^Save/);
+    await type(label, right);
+  }
+  expect(stub.setFeePolicy).not.toHaveBeenCalled();
+  expect(stub.setCapitalPolicy).not.toHaveBeenCalled();
+  await press(/^Save/);
+  expect(stub.setFeePolicy.mock.calls).toEqual([[0, 500]]);
+  expect(stub.setCapitalPolicy).not.toHaveBeenCalled(); // 300,000 is what the limits let through already
+});
+
+it("limits refused: nothing at all is saved, and the page says so", async () => {
+  newTreasury();
+  stub.setCapitalPolicy.mockRejectedValue(new Error("refused"));
+  await open("/");
+  await type(SIZE_BOX, "5000000");
+  await press(/^Save/);
+  expect(stub.setFeePolicy).not.toHaveBeenCalled();
+  expect(outcome()).toBe("nothing");
+});
+
+it("the page says which half was saved, by what the node has and not by the answer that failed", async () => {
+  newTreasury();
+  stub.setFeePolicy.mockRejectedValue(new Error("down"));
+  await open("/");
+  await type(SIZE_BOX, "5000000");
+  await press(/^Save/);
+  expect(outcome()).toBe("limits only");
+  // Saved, though the answer was an error: no channel took the fee yet.
+  stub.setFeePolicy.mockImplementation(async (base_fee_msat: number, fee_rate_ppm: number) => {
+    stub.getFeePolicy.mockResolvedValue({ base_fee_msat, fee_rate_ppm, last_applied_at: null });
+    throw new Error("no channel took it");
+  });
+  await press(/^Save/);
+  expect(stub.setCapitalPolicy).toHaveBeenCalledTimes(1);
+  expect(window.location.pathname).toBe("/dashboard");
+});
+
+it("the fee is saved and the limits aren't: the page says that", async () => {
+  newTreasury();
+  await open("/");
+  await type(SIZE_BOX, "5000000");
+  stub.setCapitalPolicy.mockImplementation(async () => {
+    stub.getFeePolicy.mockResolvedValue({ ...NEW_FEE, fee_rate_ppm: 500 }); // saved meanwhile in another window
+    throw new Error("refused");
+  });
+  await press(/^Save/);
+  expect(outcome()).toBe("fee only");
+});
+
+it("not read after a failed save: the page doesn't claim to know", async () => {
+  newTreasury();
+  await open("/");
+  stub.setFeePolicy.mockRejectedValue(new Error("down"));
+  stub.getFeePolicy.mockRejectedValue(new Error("down"));
+  await press(/^Save/);
+  expect(outcome()).toBe("unknown");
+});
+
+it("limits that couldn't be read: nothing can be saved until they are", async () => {
+  newTreasury();
+  stub.getCapitalPolicy.mockRejectedValue(new Error("down"));
+  await open("/");
+  expect(button(/^Save/)).toBeUndefined();
+  stub.getCapitalPolicy.mockResolvedValue(CAPITAL);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  await flush();
+  await press(/^Save/);
+  expect(stub.setFeePolicy.mock.calls).toEqual([[0, 500]]);
+});
+
+it.each([
+  ["runs", () => stub.getFeePolicy.mockResolvedValue(FEE)],
+  ["runs with a fee of 0", () => stub.getFeePolicy.mockResolvedValue({ ...NEW_FEE, last_applied_at: 1 })],
+  ["didn't answer once", () => stub.getFeePolicy.mockRejectedValue(new Error("down"))],
+])("a treasury that %s doesn't get the page, not at its old address either", async (_what, answer) => {
+  answer();
+  await open("/setup");
+  expect(box(FEE_BOX)).toBeNull();
+  expect(window.location.pathname).toBe("/dashboard");
+});
+
+it("Settings can be opened first; nothing is saved by that, and the next visit asks again", async () => {
+  newTreasury();
+  await open("/");
+  await press(/^Open Settings/);
+  expect(window.location.pathname).toBe("/settings");
+  expect(stub.setFeePolicy).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+  host.remove();
+  await open("/settings");
+  expect(box(FEE_BOX)).not.toBeNull();
 });
 
 it("a live channel stays in the list while another to the same member closes", async () => {

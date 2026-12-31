@@ -491,16 +491,6 @@ p + .settings-section-label { margin-top: 8px; }
   padding-top: 4px;
 }
 
-.settings-footer-row {
-  margin-top: 24px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
 /* ─── Treasury Dashboard: revenue hero ─────────────────── */
 .revenue-hero {
   padding: 14px 20px 12px;
@@ -1178,119 +1168,24 @@ input[type="number"] {
   font-size: 0.875rem;
 }
 
-/* ─── Wizard ───────────────────────────────────────────────────── */
-.wizard-bg {
+/* ─── A new treasury's first page (pages/TreasurySetup.tsx) ────── */
+.first-start {
+  max-width: 40rem;
   min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  padding: 32px;
-  position: relative;
-  overflow: hidden;
-}
-
-.wizard-card {
-  background: var(--bg-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  width: 100%;
-  max-width: 560px;
-  position: relative;
-}
-
-.wizard-header {
-  padding: 28px 32px 24px;
-  border-bottom: 1px solid var(--border);
-}
-
-.wizard-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.wizard-brand-mark {
-  font-family: var(--mono);
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-/* Vertical step rail (replaces horizontal dots in Guided Ledger polish) */
-.wizard-step-rail {
+  margin: 0 auto;
+  padding: var(--d-page-py) var(--d-page-px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--d-gap);
 }
-.wizard-rail-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--sans);
-  font-size: 0.875rem;
-  padding: 5px 0;
-}
-.wizard-rail-item .num {
-  font-family: var(--mono);
-  font-size: 0.875rem;
-  font-weight: 700;
-  width: 18px;
-  text-align: right;
-  color: var(--text-3);
-}
-.wizard-rail-item .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--border);
-  flex-shrink: 0;
-}
-.wizard-rail-item .lbl {
-  color: var(--text-3);
-}
-.wizard-rail-item.done .num { color: var(--text-2); }
-.wizard-rail-item.done .dot { background: var(--green); }
-.wizard-rail-item.done .lbl {
-  color: var(--text-3);
-  text-decoration: line-through;
-  text-decoration-color: var(--text-3);
-}
-.wizard-rail-item.active .num { color: var(--text); }
-.wizard-rail-item.active .dot {
-  background: var(--text);
-}
-.wizard-rail-item.active .lbl {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.wizard-body { padding: 28px 32px; }
-
-.wizard-title {
-  font-size: 1.25rem;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.wizard-subtitle {
-  font-size: 0.875rem;
-  color: var(--text-2);
-  margin-bottom: 28px;
-}
-
-.wizard-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 20px 32px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-1);
-  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-}
-
-.wizard-screen { display: flex; flex-direction: column; gap: 20px; }
+.first-start h1 { margin: 24px 0 8px; }
+.first-start-node { display: flex; align-items: flex-start; gap: 10px; }
+.first-start-node .ic { flex-shrink: 0; margin-top: 0.15em; }
+.first-start-box { position: relative; }
+.first-start-box .form-input { padding-right: 4rem; }
+.first-start-box span { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
+.first-start-limits { margin: 6px 0 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 767px) { .first-start { padding: var(--d-page-py-ph) var(--d-page-px-ph); } }
 
 /* ─── Confirmation dialog overlay ──────────────────────────────── */
 .dialog-overlay {
@@ -1508,7 +1403,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
 @keyframes fade { from { opacity: 0; } }
 @keyframes draw { from { stroke-dashoffset: 1; } }
 @keyframes turn { to { transform: rotate(1turn); } }
-.arriving .fade-in, .wizard-screen.fade-in { animation: rise var(--dur-rise) var(--ease-out) backwards; animation-delay: calc(var(--nth, 0) * 55ms); }
+.arriving .fade-in { animation: rise var(--dur-rise) var(--ease-out) backwards; animation-delay: calc(var(--nth, 0) * 55ms); }
 .arriving .fade-in .fade-in { animation: none; }
 .arriving .fade-in:nth-child(2) { --nth: 1; }
 .arriving .fade-in:nth-child(3) { --nth: 2; }
@@ -3779,7 +3674,7 @@ div:has(> .action-confirm-input) + .dialog-actions {
    Movement goes; fades may stay, because they carry state. Kept last so it
    wins on order. */
 @media (prefers-reduced-motion: reduce) {
-  .arriving .fade-in, .wizard-screen.fade-in, .arriving .home-steps > li { animation-name: fade; animation-delay: 0ms; }
+  .arriving .fade-in, .arriving .home-steps > li { animation-name: fade; animation-delay: 0ms; }
   .home-rest > .home-box:hover { transform: none; }
   :is(button, .btn, .sub-btn):active:not(:disabled) { transform: none; opacity: 0.85; }
   .sidebar-item:hover .ic { transform: none; }
