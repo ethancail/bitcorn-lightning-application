@@ -155,7 +155,7 @@ export function Connection({ channel, advisor, price, received, minWithdrawal, n
           <Row label="Room to receive"><AmountCell sats={channel.room_to_receive_sats} price={price} testId="room-to-receive" /></Row>
           <div className="home-lesser">
             <Row label="Received so far"><AmountCell sats={received} unread price={price} testId="lifetime-received" /></Row>
-            <p className="home-small">All Lightning payments so far. Not part of the total.</p>
+            <p className="home-small">Lightning payments from others so far. Not part of the total.</p>
           </div>
           {details && (
             <div className="home-details">
