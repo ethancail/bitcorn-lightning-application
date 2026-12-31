@@ -1190,11 +1190,13 @@ function scheduleNext(
   // `now`, so the genuinely passed-over slots are i = 1 … k-1. A current,
   // future or null cursor gives k <= 1 and the loop body never runs.
   const k = stored < now ? Math.ceil((now - stored) / increment) : 0;
-  for (let i = 1; i < k; i++) {
-    insertMissedIntervalRow(db, stored + i * increment, cfg.base_unit_usd);
-  }
-
-  db.prepare(`UPDATE autobuy_config SET last_run_at = ?, next_run_at = ? WHERE id = 1`).run(now, nextRunAt);
+  // One step: rows without the moved date would be written again, and offered to the member twice.
+  db.transaction(() => {
+    for (let i = 1; i < k; i++) {
+      insertMissedIntervalRow(db, stored + i * increment, cfg.base_unit_usd);
+    }
+    db.prepare(`UPDATE autobuy_config SET last_run_at = ?, next_run_at = ? WHERE id = 1`).run(now, nextRunAt);
+  })();
 }
 
 /**
