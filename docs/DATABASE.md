@@ -2,6 +2,8 @@
 
 SQLite (single file under `/data/db` in the container). Migrations run on API startup from `app/api/src/db/migrations/`, in filename order. Applied migrations are recorded in `migrations`.
 
+Every write transaction waits until the disk has it (`synchronous = FULL`, `app/api/src/db/index.ts`), so a power cut can't undo a payment that was written down before it was sent. Each one costs a flush, 10 to 30 ms on a slow disk, also when it changes nothing: `INSERT OR IGNORE` into a table with `AUTOINCREMENT` still writes. A loop of writes goes into one transaction.
+
 ## Migrations Overview
 
 | Migration | Purpose |

@@ -1,6 +1,7 @@
 // guards: integrity
 // Reading only the new forwards never loses one: the walk starts before the
 // newest stored forward, and a wrong future date does not move it past the rest.
+// catches: a disk that fills halfway through a page, after which the page's older fees are never read again
 
 import fs from "fs";
 import os from "os";
@@ -11,15 +12,15 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "bitcorn-forwards-"));
 process.env.DB_DIR = TMP;
 afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
-/** LND's forwarding log, answered as ln-service does: a page of 2 between the dates. */
-const lnd = vi.hoisted(() => ({ log: [] as Array<{ at: number; fee: number }>, given: 0 }));
+/** LND's forwarding log, answered as ln-service does: a page at a time between the dates. */
+const lnd = vi.hoisted(() => ({ log: [] as Array<{ at: number; fee: number }>, given: 0, page: 2 }));
 vi.mock("./lnd", () => ({
   isLndAvailable: () => true,
   getLndForwards: async (o: { after?: string; before?: string; token?: string }) => {
     const { after, before, offset } = o.token ? JSON.parse(o.token) : { ...o, offset: 0 };
     const page = lnd.log
       .filter((f) => (!after || f.at >= Date.parse(after)) && (!before || f.at <= Date.parse(before)))
-      .slice(offset, offset + 2);
+      .slice(offset, offset + lnd.page);
     lnd.given += page.length;
     return {
       forwards: page.map((f) => ({
@@ -52,4 +53,20 @@ it("a later round reads only what is new, and misses nothing", async () => {
   await syncForwardingHistory();
   expect(income()).toBe(60);
   expect(lnd.given).toBe(3);
+});
+
+it("when SQLite undoes a page halfway, nothing later is stored without what was before it", async () => {
+  db.exec("DELETE FROM payments_forwarded");
+  // What SQLite does when the disk is full: it ends the whole transaction.
+  db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON payments_forwarded WHEN NEW.fee = 7 BEGIN SELECT RAISE(ROLLBACK, 'full'); END");
+  const day = 86_400_000;
+  lnd.page = 3;
+  lnd.log = [{ at: Date.now() - 3 * day, fee: 5 }, { at: Date.now() - 2 * day, fee: 7 }, { at: Date.now() - day, fee: 11 }];
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(syncForwardingHistory()).rejects.toThrow();
+  quiet.mockRestore();
+
+  db.exec("DROP TRIGGER full");
+  await syncForwardingHistory();
+  expect(income()).toBe(23);
 });
