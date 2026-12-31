@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.59"
+version: "1.18.60"
 port: 3200
 
 description: >
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  The app has a new look, and My Dashboard now starts with your bitcoin and the price chart. A new member gets a short list of first steps. Auto-Buy says whether its last buy went through, and why if it didn't. Get paid and Add USDC ask whose wallet it is when the linked one isn't connected in your browser. The app also warns you before some easy mistakes with money, like typing dollars into a box that counts sats, or paying the same bill twice. If your app was older than 1.18.58, one more thing is new: turning Auto-Buy on stops and asks you to save first if you changed your plan. If it was older than 1.18.57, BitCorn's stablecoin fee now goes on top: you type what the other person should get. If it was older than 1.18.56, two more things are new: MetaMask can take its small network fee in USDC, so you no longer need to buy ETH first, and if you turned automatic renewal on and it got stuck, it starts again by itself, so your node may pay for a lapsed membership once it has enough bitcoin.
+  A payment request now works for 24 hours and says until when, and My Payments shows by itself when it was paid. On the Stablecoin page you can look back at older payments, and the warning before paying the same bill twice looks back three days. If you pay a contact that was only imported, the app shows its key until you have edited the contact, because anybody can choose their node's name. If the membership price goes up, automatic renewal waits until you accept the new price. This release also has many small corrections. If your app was older than 1.18.59, the app has a new look, and My Dashboard starts with your bitcoin and the price chart. If it was older than 1.18.57, BitCorn's stablecoin fee now goes on top: you type what the other person should get. If it was older than 1.18.56, two more things are new: MetaMask can take its small network fee in USDC, so you no longer need to buy ETH first, and if you turned automatic renewal on and it got stuck, it starts again by itself, so your node may pay for a lapsed membership once it has enough bitcoin.
