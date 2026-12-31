@@ -5,7 +5,7 @@
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md §4
 //
 // Held by the page, not by the list, because the send form ("you've paid this
-// address twice"), the balance ("on its way out") and the first steps read
+// address twice"), the balance ("is being confirmed") and the first steps read
 // it too.
 //
 // A payment that reverted on-chain is found here: every 30 s each one still on

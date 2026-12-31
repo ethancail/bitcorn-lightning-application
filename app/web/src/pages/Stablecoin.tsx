@@ -505,7 +505,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
 
 function balanceNote(balance: BalanceResponse | null, onItsWay: bigint, awaitingFirstSync: boolean): string {
   if (!balance) return awaitingFirstSync ? "Checking your balance…" : "We can't read your balance right now";
-  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is on its way out`;
+  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is being confirmed.`;
   const seconds = Math.max(0, Math.floor(balance.staleness_seconds));
   if (seconds < 60) return `Updated ${plural(seconds, "second")} ago`;
   if (seconds < 3600) return `Updated ${plural(Math.floor(seconds / 60), "minute")} ago`;
