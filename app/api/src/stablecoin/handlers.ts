@@ -538,6 +538,8 @@ export function handleSyncCursor(_req: IncomingMessage, res: ServerResponse): vo
 // GET /api/stablecoin/settlements
 const SETTLEMENTS_PAGE_SIZE = 50;
 const SETTLEMENTS_MAX_PAGE_SIZE = 200;
+/** With `without_dust`, what came in under a cent is left out: anyone can send that, to fill the list. */
+const DUST_UNDER_UNITS = 10_000;
 
 /** The shape `handleSettlements` reads out of `base_settlement_event`. */
 export interface SettlementEventRow {
@@ -616,6 +618,9 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     );
     const beforeBlock = url.searchParams.get("before_block");
     const cursorBlock = beforeBlock ? Number(beforeBlock) : Number.MAX_SAFE_INTEGER;
+    // Of the last block before `before_block`, only what is below this one: a page can end inside a block.
+    const cursorLog = Number(url.searchParams.get("before_log_index") ?? Number.MAX_SAFE_INTEGER);
+    const leastIn = url.searchParams.has("without_dust") ? DUST_UNDER_UNITS : 0;
 
     const rows = db
         .prepare(
@@ -623,11 +628,12 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
                 "amount_units, fee_units, trade_ref, settled_at, discovered_at, block_made_at, missing_since " +
                 "FROM base_settlement_event e " +
                 "WHERE (sender_address = ? OR recipient_address = ?) " +
-                "  AND block_number < ? AND " + ONE_ROW_PER_PAYMENT + " " +
+                "  AND block_number < ? AND NOT (block_number = ? AND log_index >= ?) " +
+                "  AND (sender_address = ? OR CAST(amount_units AS INTEGER) >= ?) AND " + ONE_ROW_PER_PAYMENT + " " +
                 "ORDER BY block_number DESC, log_index DESC " +
                 "LIMIT ?",
         )
-        .all(mine.walletAddress, mine.walletAddress, cursorBlock, limit + 1) as SettlementEventRow[];
+        .all(mine.walletAddress, mine.walletAddress, cursorBlock, cursorBlock - 1, cursorLog, mine.walletAddress, leastIn, limit + 1) as SettlementEventRow[];
 
     const hasMore = rows.length > limit;
     const visible = hasMore ? rows.slice(0, limit) : rows;

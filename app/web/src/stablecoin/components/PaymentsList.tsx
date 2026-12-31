@@ -10,7 +10,7 @@
 // has no day. On the MetaMask page the details then say when the node SAW the payment, which
 // can be days later, and call it that.
 // With the BitCorn wallet money moved out and brought in stands among the payments
-// (moves.ts), and the older ones can be had.
+// (moves.ts).
 // "Pay again" only on payments the member SENT: anyone can send them a tiny
 // payment from an address made to look like a seller's.
 
@@ -174,7 +174,7 @@ export default function PaymentsList({
           ))}
         </ul>
       )}
-      {names && older && (
+      {older && (
         <div className="acts">
           <button
             type="button" className="btn btn-outline" disabled={gettingOlder || offline}
