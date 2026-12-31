@@ -1140,11 +1140,15 @@ export type NetworkPayment = {
   /** Drive-mode P1 item 5: what fee_sats means for this row, derived on the
    *  server from status (0 alone is ambiguous). */
   fee_state: "paid" | "under_one" | "zero" | "pending" | "failed" | "none";
+  /** Until when this node's own request can be paid (ms); null on any other row. */
+  expires_at: number | null;
 };
 
 export type InvoiceResult = {
   payment_hash: string;
   payment_request: string;
+  /** Until when it can be paid (ms). */
+  expires_at: number | null;
   amount_sats: number;
   amount_usd: number | null;
   exchange_rate_usd: number | null;

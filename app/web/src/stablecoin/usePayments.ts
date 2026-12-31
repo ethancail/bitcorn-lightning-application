@@ -5,7 +5,7 @@
 // Spec amendment: bitcorn-research/specs/2026-05-26-stablecoin-rail-frontend-ux.md §4
 //
 // Held by the page, not by the list, because the send form ("you've paid this
-// address twice"), the balance ("on its way out") and the first steps read
+// address twice"), the balance ("is being confirmed") and the first steps read
 // it too.
 //
 // A payment that reverted on-chain is found here: every 30 s each one still on
@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePublicClient } from "wagmi";
 import { stablecoinApi, type ContractStateResponse, type SettlementRow } from "./client";
+import { meet, readOn, refreshed, withNewest, without, type Listed } from "./payments";
 import {
   getPendingEntries,
   markPendingFailed,
@@ -30,31 +31,32 @@ import { DEFAULT_CHAIN } from "./wagmi";
 
 const REFRESH_INTERVAL_MS = 15_000;
 const REVERT_POLL_INTERVAL_MS = 30_000;
-/** How many older ones at a time: the most the node gives at once. */
-const OLDER = 200;
+/** Older ones: the most the node gives at once, and how long it may take. */
+const older = (below: SettlementRow, withoutDust = false) =>
+  stablecoinApi.getSettlements({ limit: 200, below, withoutDust, signal: AbortSignal.timeout(12_000) });
 
-const keyOf = (r: SettlementRow) => `${r.tx_hash}-${r.log_index}`;
-/** Those of `rows` that aren't in `known`. */
-const without = (known: SettlementRow[], rows: SettlementRow[]): SettlementRow[] => {
-  const seen = new Set(known.map(keyOf));
-  return rows.filter((r) => !seen.has(keyOf(r)));
-};
+const NONE: SettlementRow[] = [];
 
 export type PaymentsView =
   | { kind: "loading" }
   /** `error`: the latest refresh failed; `rows` are from the last one that
    *  worked, kept on screen with the ones on their way. */
-  | { kind: "loaded"; rows: SettlementRow[]; error?: { detail?: string } }
+  | ({ kind: "loaded"; error?: { detail?: string } } & Listed)
   | { kind: "error"; detail?: string };
 
 export interface Payments {
   view: PaymentsView;
+  /** Those on the page. */
   rows: SettlementRow[];
+  /** Those and the ones of the last three days that aren't on it: what the warnings about paying twice go by. */
+  known: SettlementRow[];
+  /** Whether `known` is every payment this wallet sent or was sent, but for what came in under a cent. While it isn't, nobody can say that an address was never paid. */
+  whole: boolean;
   /** Newest first. */
   pending: PendingEntry[];
   refresh: () => void;
   dismiss: (txHash: `0x${string}`) => void;
-  /** Get the ones before the oldest here; null when there are none, or it isn't known. Only the BitCorn wallet's page asks. */
+  /** Get the ones before the oldest here; null when there are none, or it isn't known. */
   older: (() => Promise<void>) | null;
 }
 
@@ -74,11 +76,9 @@ export function usePayments({
   const memberPubkey = pubkey ?? "";
   const [view, setView] = useState<PaymentsView>({ kind: "loading" });
   const [pending, setPending] = useState<PendingEntry[]>([]);
-  /** Those before the newest page, once the member has asked for them; and from which block on there are more. */
-  const [before, setBefore] = useState<SettlementRow[]>([]);
-  const [next, setNext] = useState<number | null>(null);
-  const reachedBack = useRef(false);
-  const newestPage = useRef<SettlementRow[]>([]);
+  /** What was read back (readOn), and the wallet it is being read for. */
+  const [lately, setLately] = useState<Awaited<ReturnType<typeof readOn>> | null>(null);
+  const reading = useRef<string | null>(null);
   // Pinned to the settlement chain. Unpinned, wagmi's client follows the
   // wallet's chain (and defaults to chains[0], Base Sepolia), so a mainnet
   // build with the wallet on Base Sepolia asked the wrong chain for every
@@ -91,10 +91,7 @@ export function usePayments({
   walletRef.current = walletAddress;
   useEffect(() => {
     setView({ kind: "loading" });
-    setBefore([]);
-    setNext(null);
-    reachedBack.current = false;
-    newestPage.current = [];
+    setLately(null);
     setPending(enabled ? getPendingEntries(memberPubkey) : []);
   }, [enabled, memberPubkey, walletAddress]);
 
@@ -102,27 +99,30 @@ export function usePayments({
     setPending(getPendingEntries(memberPubkey));
   }, [memberPubkey]);
 
+  /** These are in the list, so they went: nothing here waits for them any more. Exit (a) of pendingStore.ts. One that the network dropped since has a line of its own there. */
+  const listed = useCallback((rows: SettlementRow[]) => {
+    forgetListed(memberPubkey, refsIn(rows));
+    const { removed } = reconcileAgainstSettled(memberPubkey, new Set(rows.map((r) => r.tx_hash.toLowerCase())), new Set(rows.map((r) => r.trade_ref)));
+    if (removed > 0) refreshPending();
+  }, [memberPubkey, refreshPending]);
+
   const fetchHistory = useCallback(async () => {
     if (!enabled) return;
     try {
       const resp = await stablecoinApi.getSettlements({ limit: 50 });
       // A payment that may have gone is in the list, whichever wallet's list it is: it did.
-      forgetListed(memberPubkey, refsIn(resp.settlements));
-      if (walletRef.current !== walletAddress) return;
-      // What new payments push off the newest page stays, once there are older ones under it.
-      const was = newestPage.current;
-      if (reachedBack.current) setBefore((older) => without(resp.settlements, [...was, ...older]));
-      newestPage.current = resp.settlements;
-      setView({ kind: "loaded", rows: resp.settlements });
-      if (!reachedBack.current) setNext(resp.next_before_block);
+      if (walletRef.current !== walletAddress) return forgetListed(memberPubkey, refsIn(resp.settlements));
+      setView((was) => ({ kind: "loaded", ...withNewest(was.kind === "loaded" ? was : null, resp) }));
+      listed(resp.settlements);
 
-      // Reconcile Pending vs Settled on every refresh — exit condition
-      // (a) per spec amendment §4.
-      const settledSet = new Set(
-        resp.settlements.map((r) => r.tx_hash.toLowerCase()),
-      );
-      const { removed } = reconcileAgainstSettled(memberPubkey, settledSet, new Set(refsIn(resp.settlements)));
-      if (removed > 0) refreshPending();
+      if (reading.current === walletAddress) return; // a slow node is still at the last one
+      reading.current = walletAddress;
+      const got = await readOn(resp, (below) => older(below, true));
+      if (reading.current === walletAddress) reading.current = null;
+      if (walletRef.current !== walletAddress) return;
+      setLately(got);
+      setView((was) => (was.kind === "loaded" ? { ...was, rows: refreshed(was.rows, got.rows) } : was));
+      listed(got.rows);
     } catch (err) {
       if (walletRef.current !== walletAddress) return;
       const e = err as { detail?: string; message?: string };
@@ -133,7 +133,7 @@ export function usePayments({
         prev.kind === "loaded" ? { ...prev, error: { detail } } : { kind: "error", detail },
       );
     }
-  }, [enabled, memberPubkey, refreshPending, walletAddress]);
+  }, [enabled, listed, memberPubkey, walletAddress]);
 
   useEffect(() => {
     void fetchHistory();
@@ -203,25 +203,31 @@ export function usePayments({
     [memberPubkey, refreshPending],
   );
 
+  const rows = view.kind === "loaded" ? view.rows : NONE;
   const loadOlder = useCallback(async () => {
-    if (next === null) return;
-    // The page can end in the middle of a block. So that block is asked for again, and what is here already is left out.
-    const resp = await stablecoinApi.getSettlements({ limit: OLDER, beforeBlock: next + 1 });
+    const last = rows.at(-1);
+    if (!last) return;
+    const resp = await older(last);
     if (walletRef.current !== walletAddress) return;
-    reachedBack.current = true;
-    setBefore((was) => [...was, ...without([...newestPage.current, ...was], resp.settlements)]);
-    setNext(resp.next_before_block);
-  }, [next, walletAddress]);
+    // Only under the one they were asked for: the list can have begun anew meanwhile (withNewest).
+    setView((was) => (was.kind === "loaded" && was.rows.at(-1)?.tx_hash === last.tx_hash && was.rows.at(-1)?.log_index === last.log_index
+      ? { ...was, rows: [...was.rows, ...without(was.rows, resp.settlements)], more: resp.next_before_block !== null } : was));
+    listed(resp.settlements);
+  }, [listed, rows, walletAddress]);
 
   const newestFirst = useMemo(
     () => [...pending].sort((a, b) => b.submitted_at - a.submitted_at),
     [pending],
   );
 
+  const known = useMemo(() => (lately ? [...rows, ...without(rows, lately.rows)] : rows), [rows, lately]);
+
   return {
     view,
-    rows: view.kind !== "loaded" ? [] : before.length === 0 ? view.rows : [...view.rows, ...without(view.rows, before)],
-    older: next === null ? null : loadOlder,
+    rows,
+    known,
+    whole: view.kind === "loaded" && (!view.more || (lately !== null && lately.whole && meet(rows, lately.rows))),
+    older: view.kind === "loaded" && view.more ? loadOlder : null,
     pending: newestFirst,
     refresh: () => void fetchHistory(),
     dismiss: handleDismissPending,

@@ -50,6 +50,7 @@ function evt(over: Partial<SettlementEventRow> = {}): SettlementEventRow {
     settled_at: 1_784_900_000_000,
     discovered_at: 1_784_900_030_000,
     block_made_at: null,
+    missing_since: null,
     ...over,
   };
 }

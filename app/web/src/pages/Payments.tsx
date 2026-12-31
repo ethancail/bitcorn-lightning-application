@@ -8,6 +8,7 @@ import {
   type PaymentResult,
   type Contact,
   type MemberStats,
+  findContact,
   resolveContactName,
   fmtSats,
 } from "../api/client";
@@ -23,14 +24,22 @@ import { classifyConfirmError } from "../components/actionConfirm/confirmErrors"
 import { copyText } from "../components/copyText";
 import { NotSats, useSatsBox } from "../components/amount/satsBox";
 import Switch from "../components/Switch";
+import { dayWord } from "../components/home/autoBuyView";
 
 type Tab = "request" | "pay";
+
+/** Entered by the owner, or edited since it was imported; an imported name is the one the node
+ *  announced that day. The API tells them apart the same way (utils/peer-name.ts). */
+const isOwnersName = (c: Contact) => c.source === "manual" || c.updated_at > c.created_at;
+
+/** How many payments the list shows at first, and how many more each time. */
+const PAGE = 50;
 
 export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
   const [payments, setPayments] = useState<NetworkPayment[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  // For the payment about to be made: the address book alone. A node chooses its
+  // For the payment about to be made: the names the owner gave. A node chooses its
   // other names itself, so they must not say who gets the money.
   const [ownContacts, setOwnContacts] = useState<Contact[]>([]);
   const [rate, setRate] = useState<number | null>(null);
@@ -41,23 +50,42 @@ export default function Payments({ title }: { title: string }) {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<NetworkPayment | null>(null);
 
+  // Reads can overlap now that the page also reads by itself: an older answer never replaces a newer one.
+  const asked = useRef(0);
+  const answered = useRef(0);
+  const wanted = useRef(PAGE);
+  const [more, setMore] = useState<"none" | "there" | "reading" | "failed">("none");
   const loadPayments = useCallback(async () => {
+    const read = ++asked.current;
     try {
-      const data = await api.getNetworkPayments({ limit: 50 });
-      setPayments(data);
+      const count = wanted.current;
+      // One more than is shown tells whether there are more.
+      const data = await api.getNetworkPayments({ limit: count + 1 });
+      if (read < answered.current) return;
+      answered.current = read;
+      setPayments(data.slice(0, count));
+      setMore(data.length > count ? "there" : "none");
       setHistoryError(null);
     } catch (e: any) {
+      if (read < answered.current) return;
       // U24 H1: a failed history fetch must never render as "No payments
       // yet." — record the failure so the panel can show an error state
       // instead of a fake-empty. (Last-good rows, if any, stay on screen.)
       setHistoryError(e?.detail ?? e?.message ?? "fetch failed");
+      setMore((m) => (m === "reading" ? "failed" : m));
     }
   }, []);
+  const showMore = () => {
+    // From what is on the page, so a press after a failed one doesn't ask for twice as many.
+    wanted.current = payments.length + PAGE;
+    setMore("reading");
+    void loadPayments();
+  };
 
   useEffect(() => {
     Promise.all([
       api.getContacts("named").then(setContacts).catch(() => {}),
-      api.getContacts().then(setOwnContacts).catch(() => {}),
+      api.getContacts().then((all) => setOwnContacts(all.filter(isOwnersName))).catch(() => {}),
       api.getExchangeRate().then(applyRate).catch(() => {}),
       loadPayments(),
     ]).finally(() => setLoading(false));
@@ -67,6 +95,19 @@ export default function Payments({ title }: { title: string }) {
     }, 60_000);
     return () => clearInterval(rateInterval);
   }, [loadPayments]);
+
+  // A buyer pays while the seller looks at this page. After a failed read nobody knows, so it asks again too.
+  const waiting = historyError !== null || payments.some((p) => p.direction === "receive" && p.status === "pending");
+  useEffect(() => {
+    if (!waiting) return;
+    const read = () => { if (document.visibilityState !== "hidden") void loadPayments(); };
+    const id = setInterval(read, 15_000);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [waiting, loadPayments]);
 
   return (
     <div>
@@ -84,7 +125,7 @@ export default function Payments({ title }: { title: string }) {
         <div className="panel" style={{ marginBottom: 24 }}>
           <div className="panel-body">
             <PaymentDetail
-              payment={selectedPayment}
+              payment={payments.find((p) => p.id === selectedPayment.id) ?? selectedPayment}
               contacts={contacts}
               rate={rate}
               onClose={() => setSelectedPayment(null)}
@@ -106,7 +147,7 @@ export default function Payments({ title }: { title: string }) {
           <div className="panel" style={{ marginBottom: 24 }}>
             <div className="panel-body">
               {tab === "request" ? (
-                <RequestPaymentForm rate={rate} onCreated={loadPayments} />
+                <RequestPaymentForm rate={rate} payments={payments} onCreated={loadPayments} />
               ) : (
                 <PayInvoiceForm rate={rate} contacts={ownContacts} onPaid={loadPayments} />
               )}
@@ -167,6 +208,14 @@ export default function Payments({ title }: { title: string }) {
               </table>
             </div>
           )}
+          {more !== "none" && (
+            <div className="panel-body" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-outline" onClick={showMore} disabled={more === "reading"}>
+                Show more
+              </button>
+              {more === "failed" && <span role="alert" style={{ fontSize: "0.875rem" }}>Your node didn't answer. Try again.</span>}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -193,9 +242,11 @@ async function hasNoConnection(s: MemberStats): Promise<boolean> {
 
 function RequestPaymentForm({
   rate,
+  payments,
   onCreated,
 }: {
   rate: number | null;
+  payments: NetworkPayment[];
   onCreated: () => void;
 }) {
   const [amount, setAmount] = useState("");
@@ -296,6 +347,7 @@ function RequestPaymentForm({
   };
 
   if (invoice) {
+    const made = payments.find((p) => p.payment_hash === invoice.payment_hash);
     return (
       <div className="invoice-display">
         <div style={{ textAlign: "center" }}>
@@ -313,7 +365,9 @@ function RequestPaymentForm({
             </div>
           )}
         </div>
+        <Paid payment={made} />
         <div className="bolt11-text">{invoice.payment_request}</div>
+        <WorksUntil at={made ? made.expires_at : invoice.expires_at} />
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
           <button className="btn btn-primary" onClick={handleCopy} style={{ flex: 1 }}>
             {copied ? "Copied!" : "Copy payment request"}
@@ -549,7 +603,8 @@ function PayInvoiceForm({
     confirm.open(
       summarizePayInvoice({
         amountSats: decoded.tokens,
-        destination: resolveContactName(decoded.destination, contacts) || decoded.destination,
+        // The whole key: the dialog shortens it itself.
+        destination: findContact(decoded.destination, contacts)?.name ?? decoded.destination,
         memo: decoded.description || undefined,
         maxFeeSats: decoded.max_fee_sats,
       }),
@@ -857,6 +912,23 @@ function statusOf(p: NetworkPayment): { label: string; cls: string } {
   }
 }
 
+/** Ethan, 2026-12-31. The element stands there before the money comes, so that a screen reader says it. */
+function Paid({ payment: p }: { payment: NetworkPayment | undefined }) {
+  return (
+    <div role="status" style={{ textAlign: "center", fontSize: "1.25rem", fontWeight: 600 }}>
+      {p?.direction === "receive" && p.status === "succeeded" ? "Paid." : null}
+    </div>
+  );
+}
+
+/** Under a request's code. Nothing once it is paid, or over. Ethan, 2026-12-31. */
+function WorksUntil({ at }: { at: number | null }) {
+  const now = Date.now();
+  if (!at || at <= now) return null;
+  const time = new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return <p style={{ marginTop: 8, fontSize: "0.875rem" }}>Works until {time} {dayWord(at, now)}.</p>;
+}
+
 // ─── Payment Detail ──────────────────────────────────────────────────────────
 
 function PaymentDetail({
@@ -936,6 +1008,7 @@ function PaymentDetail({
           </span>
         )}
       </div>
+      <Paid payment={p} />
 
       <div className="payment-preview" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
@@ -988,6 +1061,7 @@ function PaymentDetail({
       {p.payment_request && p.direction === "receive" && (
         <>
           <div className="bolt11-text">{p.payment_request}</div>
+          <WorksUntil at={p.expires_at} />
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
             <button className="btn btn-primary" onClick={handleCopy} style={{ flex: 1 }}>
               {copied ? "Copied!" : "Copy payment request"}

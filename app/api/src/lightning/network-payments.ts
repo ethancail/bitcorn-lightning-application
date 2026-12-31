@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { decodePaymentRequest, getRouteToDestination } from "ln-service";
+import { decodePaymentRequest, getRouteToDestination, parsePaymentRequest } from "ln-service";
 import { createLndInvoice, getLndClient, getLndPayment, getLndInvoice } from "./lnd";
 // decodePaymentRequest is called directly off getLndClient()'s handle rather
 // than through an lnd.ts wrapper, so it binds its own deadline. Decode consults
@@ -36,9 +36,22 @@ function freshRateUsd(): number | null {
 
 // ─── Invoice creation (Request Payment) ──────────────────────────────────────
 
+/** Ethan, 2026-12-31. The amount is fixed in sats, so its dollar value can move meanwhile. */
+const REQUEST_LIFE_MS = 24 * 60 * 60 * 1000;
+
+/** Until when a request can be paid (ms), as the request itself says it. */
+function expiresAtOf(paymentRequest: string): number | null {
+  try {
+    return Date.parse(parsePaymentRequest({ request: paymentRequest }).expires_at) || null;
+  } catch {
+    return null;
+  }
+}
+
 export interface InvoiceResult {
   payment_hash: string;
   payment_request: string;
+  expires_at: number | null;
   amount_sats: number;
   amount_usd: number | null;
   exchange_rate_usd: number | null;
@@ -50,7 +63,7 @@ export async function createPaymentInvoice(
 ): Promise<InvoiceResult> {
   if (amountSats <= 0) throw new Error("Amount must be positive");
 
-  const invoice = await createLndInvoice(amountSats, memo);
+  const invoice = await createLndInvoice(amountSats, memo, new Date(Date.now() + REQUEST_LIFE_MS));
   const exchangeRate = freshRateUsd();
   const amountUsd = exchangeRate ? satsToUsd(amountSats, exchangeRate) : null;
 
@@ -71,6 +84,7 @@ export async function createPaymentInvoice(
   return {
     payment_hash: invoice.id,
     payment_request: invoice.request,
+    expires_at: expiresAtOf(invoice.request),
     amount_sats: amountSats,
     amount_usd: amountUsd,
     exchange_rate_usd: exchangeRate,
@@ -598,6 +612,8 @@ export interface NetworkPayment {
   /** Drive-mode P1 item 5: what fee_sats means for this row, derived from
    *  status (fee_sats is NOT NULL DEFAULT 0, so 0 alone is ambiguous). */
   fee_state: FeeState;
+  /** Until when this node's own request can be paid (ms); null on any other row. */
+  expires_at: number | null;
 }
 
 /** paid: a send that settled with a fee of 1 sat or more; under_one: with less
@@ -641,8 +657,12 @@ export function getNetworkPayments(options?: {
     ${where}
     ORDER BY created_at DESC
     LIMIT ? OFFSET ?
-  `).all(...params, limit, offset) as Omit<NetworkPayment, "fee_state">[];
-  return rows.map((r) => ({ ...r, fee_state: feeStateOf(r) }));
+  `).all(...params, limit, offset) as Omit<NetworkPayment, "fee_state" | "expires_at">[];
+  return rows.map((r) => ({
+    ...r,
+    fee_state: feeStateOf(r),
+    expires_at: r.direction === "receive" && r.status === "pending" && r.payment_request ? expiresAtOf(r.payment_request) : null,
+  }));
 }
 
 // ─── Receive outcomes (lightning-tx findings 5, 6) ──────────────────────────

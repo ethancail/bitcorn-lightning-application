@@ -333,6 +333,19 @@ describe("no settle that would revert", () => {
     expect(await createSettleRunner().run(REQ, c)).toEqual({ kind: "submitted", txHash: SETTLE_HASH });
     expect(c.settle).toHaveBeenCalledWith(SETTLE_GAS_FLOOR);
   });
+
+  // Catches: an allowance the member lowered in MetaMask taken for a server that is behind, and a payment that must fail sent.
+  it.each([
+    ["the trial run fails", revertError()],
+    ["the trial run can't be made", new Error("rpc down")],
+  ])("refuses: the allowance is another one than before the approval, and too low; %s", async (_name, trial) => {
+    const c = calls({
+      readAllowance: vi.fn().mockResolvedValueOnce(0n).mockResolvedValue(REQ.amountUnits - 1n),
+      estimateSettleGas: vi.fn().mockRejectedValue(trial),
+    });
+    expect(await createSettleRunner().run(REQ, c)).toEqual({ kind: "refused", message: expect.stringMatching(/allowed less.*Nothing was sent\./) });
+    expect([c.settle, c.onPaymentAsked].map((f) => vi.mocked(f).mock.calls.length)).toEqual([0, 0]);
+  });
 });
 
 describe("a settle the page stopped waiting on", () => {

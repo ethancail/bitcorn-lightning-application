@@ -281,6 +281,8 @@ export interface SettlementRow {
     discovered_at: number;
     /** When the network made the payment's block, Unix ms. Null: this node doesn't know. */
     block_made_at: number | null;
+    /** Since when the network no longer has this payment, Unix ms (`base_settlement_event.missing_since`). Null: it has it. */
+    missing_since: number | null;
     /** "sent" or "received" relative to the member's registered wallet. */
     direction: "sent" | "received";
     /** The member's own note on a payment they sent, when this node has one (migration 093) and offers the BitCorn wallet. */

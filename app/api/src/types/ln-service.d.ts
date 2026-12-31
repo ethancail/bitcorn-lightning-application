@@ -348,6 +348,7 @@ declare module "ln-service" {
     tokens?: number;
     mtokens?: string;
     description?: string;
+    expires_at?: string;
   }): Promise<{
     id: string;
     request: string;
@@ -356,6 +357,9 @@ declare module "ln-service" {
     mtokens?: string;
     payment?: string;
   }>;
+
+  /** Reads a request by itself, without LND. Throws on one it can't read. */
+  export function parsePaymentRequest(options: { request: string }): { expires_at: string };
 
   export interface RouteHop {
     channel: string;

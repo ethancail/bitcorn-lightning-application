@@ -399,13 +399,13 @@ export async function getLndChainBalance() {
 }
 
 /**
- * Creates an invoice on this node.
+ * Creates an invoice on this node. Without a time, ln-service would take 3 hours.
  */
-export async function createLndInvoice(tokens: number, description?: string) {
+export async function createLndInvoice(tokens: number, description: string | undefined, expiresAt: Date) {
   const { lnd } = getLndClient();
   return withDeadline(
     "createLndInvoice",
-    () => createInvoice({ lnd, tokens, description }),
+    () => createInvoice({ lnd, tokens, description, expires_at: expiresAt.toISOString() }),
     LND_FAST_CALL_TIMEOUT_MS,
   );
 }
