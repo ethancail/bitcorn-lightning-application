@@ -41,12 +41,19 @@ export default function Payments({ title }: { title: string }) {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [selectedPayment, setSelectedPayment] = useState<NetworkPayment | null>(null);
 
+  // Reads can overlap now that the page also reads by itself: an older answer never replaces a newer one.
+  const asked = useRef(0);
+  const answered = useRef(0);
   const loadPayments = useCallback(async () => {
+    const read = ++asked.current;
     try {
       const data = await api.getNetworkPayments({ limit: 50 });
+      if (read < answered.current) return;
+      answered.current = read;
       setPayments(data);
       setHistoryError(null);
     } catch (e: any) {
+      if (read < answered.current) return;
       // U24 H1: a failed history fetch must never render as "No payments
       // yet." — record the failure so the panel can show an error state
       // instead of a fake-empty. (Last-good rows, if any, stay on screen.)
@@ -68,6 +75,19 @@ export default function Payments({ title }: { title: string }) {
     return () => clearInterval(rateInterval);
   }, [loadPayments]);
 
+  // A buyer pays while the seller looks at this page. After a failed read nobody knows, so it asks again too.
+  const waiting = historyError !== null || payments.some((p) => p.direction === "receive" && p.status === "pending");
+  useEffect(() => {
+    if (!waiting) return;
+    const read = () => { if (document.visibilityState !== "hidden") void loadPayments(); };
+    const id = setInterval(read, 15_000);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [waiting, loadPayments]);
+
   return (
     <div>
       <div style={{ marginBottom: 24 }}>
@@ -84,7 +104,7 @@ export default function Payments({ title }: { title: string }) {
         <div className="panel" style={{ marginBottom: 24 }}>
           <div className="panel-body">
             <PaymentDetail
-              payment={selectedPayment}
+              payment={payments.find((p) => p.id === selectedPayment.id) ?? selectedPayment}
               contacts={contacts}
               rate={rate}
               onClose={() => setSelectedPayment(null)}
@@ -106,7 +126,7 @@ export default function Payments({ title }: { title: string }) {
           <div className="panel" style={{ marginBottom: 24 }}>
             <div className="panel-body">
               {tab === "request" ? (
-                <RequestPaymentForm rate={rate} onCreated={loadPayments} />
+                <RequestPaymentForm rate={rate} payments={payments} onCreated={loadPayments} />
               ) : (
                 <PayInvoiceForm rate={rate} contacts={ownContacts} onPaid={loadPayments} />
               )}
@@ -193,9 +213,11 @@ async function hasNoConnection(s: MemberStats): Promise<boolean> {
 
 function RequestPaymentForm({
   rate,
+  payments,
   onCreated,
 }: {
   rate: number | null;
+  payments: NetworkPayment[];
   onCreated: () => void;
 }) {
   const [amount, setAmount] = useState("");
@@ -313,6 +335,7 @@ function RequestPaymentForm({
             </div>
           )}
         </div>
+        <Paid payment={payments.find((p) => p.payment_hash === invoice.payment_hash)} />
         <div className="bolt11-text">{invoice.payment_request}</div>
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
           <button className="btn btn-primary" onClick={handleCopy} style={{ flex: 1 }}>
@@ -857,6 +880,15 @@ function statusOf(p: NetworkPayment): { label: string; cls: string } {
   }
 }
 
+/** Ethan, 2026-12-31. The element stands there before the money comes, so that a screen reader says it. */
+function Paid({ payment: p }: { payment: NetworkPayment | undefined }) {
+  return (
+    <div role="status" style={{ textAlign: "center", fontSize: "1.25rem", fontWeight: 600 }}>
+      {p?.direction === "receive" && p.status === "succeeded" ? "Paid." : null}
+    </div>
+  );
+}
+
 // ─── Payment Detail ──────────────────────────────────────────────────────────
 
 function PaymentDetail({
@@ -936,6 +968,7 @@ function PaymentDetail({
           </span>
         )}
       </div>
+      <Paid payment={p} />
 
       <div className="payment-preview" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
