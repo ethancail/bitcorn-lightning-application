@@ -197,6 +197,8 @@ export interface SettlementRow {
   discovered_at: number;
   /** When the network made its block, Unix ms. null: the node doesn't know. Missing: an API from before it. */
   block_made_at?: number | null;
+  /** Since when the network no longer has it, Unix ms: then it is neither paid nor received. null: it has it. Missing: an API from before it. */
+  missing_since?: number | null;
   direction: "sent" | "received";
   /** The member's own note, when the node has one. */
   note?: string;
@@ -282,15 +284,22 @@ export const stablecoinApi = {
   getSyncCursor: (signal?: AbortSignal) =>
     apiFetch<SyncCursorResponse>("/api/stablecoin/sync-cursor", { signal }),
 
-  getSettlements: (params?: { beforeBlock?: number; limit?: number }) => {
+  /** `below`: only those under this one, which may be in the middle of a block. `withoutDust`: not what came in under a cent. */
+  getSettlements: (params?: { beforeBlock?: number; below?: SettlementRow; limit?: number; withoutDust?: boolean; signal?: AbortSignal }) => {
     const qs = new URLSearchParams();
     if (params?.beforeBlock !== undefined) {
       qs.set("before_block", String(params.beforeBlock));
     }
+    if (params?.below) {
+      // An API from before `before_log_index` gives that whole block again, and never less than was asked for.
+      qs.set("before_block", String(params.below.block_number + 1));
+      qs.set("before_log_index", String(params.below.log_index));
+    }
+    if (params?.withoutDust) qs.set("without_dust", "1");
     if (params?.limit !== undefined) {
       qs.set("limit", String(params.limit));
     }
     const suffix = qs.toString() ? `?${qs}` : "";
-    return apiFetch<SettlementsResponse>(`/api/stablecoin/settlements${suffix}`);
+    return apiFetch<SettlementsResponse>(`/api/stablecoin/settlements${suffix}`, { signal: params?.signal });
   },
 };

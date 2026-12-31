@@ -117,7 +117,7 @@ export function paidBefore({ rows, pending, moves, timeOf }: OwnPayments, bill: 
   const own = { by: "bitcorn", wallet } as const;
   const lately = (at: number) => now - at < AGAIN_MS;
   const all: Elsewhere[] = [
-    ...rows.filter((r) => r.direction === "sent" && lately(timeOf(r.block_number) ?? r.discovered_at)).map((r): Elsewhere => {
+    ...rows.filter((r) => r.direction === "sent" && !r.missing_since && lately(timeOf(r.block_number) ?? r.discovered_at)).map((r): Elsewhere => {
       const at = timeOf(r.block_number) ?? null;
       return { ...own, key: r.trade_ref, recipient: r.recipient_address, units: BigInt(r.amount_units_raw), state: "went", at, seenAt: at === null ? r.discovered_at : null, note: r.note ?? null, txHash: r.tx_hash as Hex };
     }),

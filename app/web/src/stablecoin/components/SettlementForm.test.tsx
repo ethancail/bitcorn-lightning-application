@@ -12,7 +12,8 @@
 // network, which can tell the node that a payment went, or link a wallet of its own for a moment;
 // and a payment to the member's own address, taken for the one of whoever they owe;
 // and the browser's Back while MetaMask is open taken for "stop" or for a new payment;
-// and a green tick on a bill that this wallet has paid already.
+// a green tick on a bill that this wallet has paid already;
+// and "you never paid them", or a number of times, said from a part of the list.
 
 import { act } from "react-dom/test-utils";
 import { createRoot, type Root } from "react-dom/client";
@@ -100,7 +101,7 @@ let page: HTMLElement;
 let asked: { functionName: string; args: readonly unknown[] }[];
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
-async function open(bitcorn: object | null = null, paid: SettlementRow[] = [], paidAt = 0) {
+async function open(bitcorn: object | null = null, paid: SettlementRow[] = [], paidAt = 0, whole = true) {
   page = document.createElement("div");
   document.body.append(page); // a detached form doesn't submit
   root = createRoot(page);
@@ -115,6 +116,7 @@ async function open(bitcorn: object | null = null, paid: SettlementRow[] = [], p
         balance={null}
         people={paidPeople(paid)}
         rows={paid}
+        whole={whole}
         timeOf={() => paidAt}
         pending={[]}
         payAgainTo={null}
@@ -420,6 +422,23 @@ it("the same bill again is warned of and can still be sent; another amount to th
   expect(page.querySelector(".tick")).toBeNull();
   await sendIt("Send 25.07");
   expect(asked).toHaveLength(1);
+});
+
+it("says that an address was never paid, or how often, only when the whole list was read", async () => {
+  rate(25);
+  const paid = [{ block_number: 1, log_index: 0, direction: "sent", recipient_address: TO, amount_units_raw: "25070000", fee_units_raw: "62675" } as SettlementRow];
+  const says: string[] = [];
+  for (const [rows, whole] of [[[], true], [[], false], [paid, true], [paid, false]] as const) {
+    await open(null, [...rows], 0, whole);
+    await type("", "26");
+    says.push(page.textContent!);
+    await leave();
+  }
+  await open();
+  expect(says.map((x) => /None of your confirmed payments/.test(x))).toEqual([true, false, false, false]);
+  expect(says.map((x) => /Check it with them/.test(x))).toEqual([true, true, false, false]);
+  expect(says.map((x) => /paid this address( once)?\./.exec(x)?.[1])).toEqual([undefined, undefined, " once", undefined]);
+  expect(says[3]).toContain("You've paid this address. Last time they got 25.00");
 });
 
 it("a dollar sign before the amount is taken for what it is, and anywhere else the amount is refused", async () => {

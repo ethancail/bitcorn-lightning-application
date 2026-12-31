@@ -83,6 +83,8 @@ interface Props {
   people: PaidPerson[];
   /** The linked wallet's payments that the node has read. */
   rows: readonly SettlementRow[];
+  /** Whether those are all of them. If not, nothing here says that an address was never paid, or how often. */
+  whole: boolean;
   /** When a block was made, or undefined. */
   timeOf: (block: number) => number | undefined;
   pending: PendingEntry[];
@@ -107,6 +109,7 @@ export default function SettlementForm({
   balance,
   people,
   rows,
+  whole,
   timeOf,
   pending,
   payAgainTo,
@@ -420,7 +423,7 @@ export default function SettlementForm({
       ) : person ? (
         <div className="mark">
           <i aria-hidden><Tick /></i>
-          <span>You've paid this address {timesPaid(person.times)}{paidByAnother && " with this wallet"}. Last time{lastOf(person, timeOf)}.</span>
+          <span>You've paid this address{whole && ` ${timesPaid(person.times)}`}{paidByAnother && " with this wallet"}. Last time{lastOf(person, timeOf)}.</span>
         </div>
       ) : (
         !onItsWay && (
@@ -428,8 +431,8 @@ export default function SettlementForm({
             <i aria-hidden><Icon name="warn" /></i>
             <span>
               {paidByAnother
-                ? <>None of this wallet's confirmed payments went to this address. Another wallet that was linked here {paidByAnother.moved ? "moved" : "paid it"} {formatUsdcGrouped(paidByAnother.units)}{paidByAnother.moved && " there"}{lastAt(paidByAnother) !== null && <> on {dayOf(lastAt(paidByAnother)!)}</>}.</>
-                : "None of your confirmed payments here went to this address."}{" "}
+                ? <>{whole && "None of this wallet's confirmed payments went to this address. "}Another wallet that was linked here {paidByAnother.moved ? "moved" : "paid it"} {formatUsdcGrouped(paidByAnother.units)}{paidByAnother.moved && " there"}{lastAt(paidByAnother) !== null && <> on {dayOf(lastAt(paidByAnother)!)}</>}.</>
+                : whole && "None of your confirmed payments here went to this address."}{" "}
               Check it with them, by phone or in person.
             </span>
           </div>
@@ -507,7 +510,7 @@ export default function SettlementForm({
                     <div>
                       <div className="t"><span className="ident">{shortAddress(p.address)}</span></div>
                       <div className="s">
-                        Paid {timesPaid(p.times)}. Last time{lastOf(p, timeOf)}
+                        {whole && `Paid ${timesPaid(p.times)}. `}Last time{lastOf(p, timeOf)}
                       </div>
                     </div>
                     <button

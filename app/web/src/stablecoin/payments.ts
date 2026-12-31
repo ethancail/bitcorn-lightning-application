@@ -1,11 +1,66 @@
 // What the Stablecoin page works out from the member's payments. Pure, so it
 // tests without a renderer.
 
-import type { AskedPayment, SavedName, SettlementRow } from "./client";
+import type { AskedPayment, SavedName, SettlementRow, SettlementsResponse } from "./client";
 import type { PendingEntry } from "./pendingStore";
 import { inCents } from "./contract";
 import { netUnits } from "./settlementAmounts";
 import { AGAIN_MS } from "./twoWallets";
+
+const keyOf = (r: SettlementRow) => `${r.tx_hash}-${r.log_index}`;
+/** Those of `rows` that aren't in `known`. */
+export const without = (known: readonly SettlementRow[], rows: readonly SettlementRow[]): SettlementRow[] => {
+  const seen = new Set(known.map(keyOf));
+  return rows.filter((r) => !seen.has(keyOf(r)));
+};
+/** Whether two readings of the list have a payment in common. Each is whole from its newest down, so then nothing is missing between them. */
+export const meet = (a: readonly SettlementRow[], b: readonly SettlementRow[]): boolean => without(a, b).length < b.length;
+const isUnder = (r: SettlementRow, other: SettlementRow) => r.block_number < other.block_number || (r.block_number === other.block_number && r.log_index < other.log_index);
+/** What the node leaves out with `withoutDust` (DUST_UNDER_UNITS in handlers.ts). */
+const isDust = (r: SettlementRow) => r.direction === "received" && BigInt(r.amount_units_raw) < 10_000n;
+
+/** Reading back ends after this, whatever is left: a stranger can fill the list (at a cent each, or it isn't counted), and a node can be slow. */
+const MOST_PAGES = 10;
+const MOST_MS = 20_000;
+
+/**
+ * The payments of the last three days, however many: `first` and what `page` gives under it. `whole`: these are all there are. When the node stops
+ * answering, what was read by then.
+ */
+export async function readOn(first: SettlementsResponse, page: (below: SettlementRow) => Promise<SettlementsResponse>, now = Date.now): Promise<{ rows: SettlementRow[]; whole: boolean }> {
+  const began = now();
+  let rows = first.settlements;
+  let whole = first.next_before_block === null;
+  for (let i = 0; i < MOST_PAGES && !whole && now() - began < MOST_MS; i++) {
+    const last = rows.at(-1);
+    if (!last || (last.block_made_at ?? last.discovered_at) < began - AGAIN_MS) break;
+    const got = await page(last).catch(() => null);
+    const more = got && without(rows, got.settlements);
+    if (!more || (more.length === 0 && got.next_before_block !== null)) break;
+    rows = [...rows, ...more];
+    whole = got.next_before_block === null;
+  }
+  return { rows, whole };
+}
+
+/** The list on the page. `more`: the node has older ones. */
+export interface Listed { rows: SettlementRow[]; more: boolean }
+
+/** The newest ones read again, over what was there. Where the two don't meet, more came in between than one reading holds: then the older ones go, to be asked for again, or they would stand under a gap. */
+export function withNewest(was: Listed | null, now: SettlementsResponse): Listed {
+  const { settlements: rows, next_before_block } = now;
+  const last = rows.at(-1);
+  const under = last && was && next_before_block !== null && meet(was.rows, rows) ? was.rows.filter((r) => isUnder(r, last)) : [];
+  return under.length > 0 ? { rows: [...rows, ...under], more: was!.more } : { rows, more: next_before_block !== null };
+}
+
+/** The list with what `lately` (readOn) says of its payments now: the network can have dropped one since, or it came back as another. */
+export function refreshed(rows: readonly SettlementRow[], lately: readonly SettlementRow[]): SettlementRow[] {
+  const [first, last] = [lately[0], lately.at(-1)];
+  if (!first || !last) return [...rows];
+  const now = new Map(lately.map((r) => [keyOf(r), r]));
+  return rows.flatMap((r) => now.get(keyOf(r)) ?? (isUnder(first, r) || isUnder(r, last) || isDust(r) ? [r] : []));
+}
 
 export interface PaidPerson {
   /** Lower case. */
@@ -28,7 +83,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
   const people = new Map<string, PaidPerson>();
   const latestFirst = [...rows].sort((a, b) => b.block_number - a.block_number || b.log_index - a.log_index);
   for (const row of latestFirst) {
-    if (row.direction !== "sent") continue;
+    if (row.direction !== "sent" || row.missing_since) continue;
     const address = row.recipient_address.toLowerCase();
     const seen = people.get(address);
     if (seen) seen.times += 1;
@@ -43,7 +98,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
  */
 export function sameBillPaidAt(rows: readonly SettlementRow[], to: string, gets: bigint, timeOf: (block: number) => number | undefined, now = Date.now()): number | null {
   const times = rows
-    .filter((r) => r.direction === "sent" && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
+    .filter((r) => r.direction === "sent" && !r.missing_since && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
     .map((r) => timeOf(r.block_number))
     .filter((at): at is number => at !== undefined && now - at < AGAIN_MS);
   return times.length > 0 ? Math.max(...times) : null;

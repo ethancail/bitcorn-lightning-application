@@ -63,8 +63,11 @@
 //      node that has not yet seen the approve also estimates a revert. That
 //      race is recognised by re-reading the allowance after a short retry: still
 //      short on that node means the node is behind, and the settle goes out at
-//      the fixed gas floor as it always did. Allowance in place and a revert
-//      still estimated means a real revert: refused. An estimate that fails for
+//      the fixed gas floor as it always did. Short, but not what it was before the
+//      approve: the member lowered it in the wallet, and it is refused. One lowered to
+//      exactly what it was before looks like a node that is behind, and is sent: that
+//      costs a cent at most, and refusing would stop good payments whenever a node lags.
+//      Allowance in place and a revert still estimated means a real revert: refused. An estimate that fails for
 //      any other reason (RPC down), or an allowance re-read that fails, also
 //      uses the floor, as before (fail open, like the funds reads).
 //   5. Settle. The hash is handed to `onSettleSent` (the Pending-store write)
@@ -464,6 +467,9 @@ const WOULD_FAIL_MESSAGE =
 /** The way on for whoever can't have the fee taken in USDC: with ETH, the same account pays in one or two ordinary confirmations. */
 const addEth = (chainLabel = "Base"): string => `Or add a little ETH on ${chainLabel} to this account, and try again.`;
 
+const ALLOWED_LESS_MESSAGE =
+  "You allowed less than this payment needs. Nothing was sent. Start again and leave the amount as it is.";
+
 function cannotPayWithoutEthMessage(walletName: string, declined: boolean, chainLabel?: string): string {
   if (declined) {
     return (
@@ -704,6 +710,7 @@ async function runOnce(
   // 4. Gas estimate: a revert here is a settle that would revert on-chain.
   let gas = SETTLE_GAS_FLOOR;
   let revertEstimated = false;
+  let estimated = false;
   const attempts = approvedNow ? POST_APPROVE_ESTIMATE_ATTEMPTS : 1;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -711,6 +718,7 @@ async function runOnce(
       const buffered = (est * 125n) / 100n;
       if (buffered > gas) gas = buffered;
       revertEstimated = false;
+      estimated = true;
       break;
     } catch (err) {
       if (err instanceof StageAbandoned) throw err;
@@ -719,11 +727,13 @@ async function runOnce(
       if (i < attempts - 1) await wait(sleep(POST_APPROVE_ESTIMATE_DELAY_MS), "estimate", false);
     }
   }
-  if (revertEstimated) {
-    const nodeBehind =
-      approvedNow &&
-      ((await wait(readOrNull(calls.readAllowance), "estimate", false)) ?? 0n) < amountUnits;
-    if (!nodeBehind) {
+  if (!estimated) {
+    const allowedNow = approvedNow ? await wait(readOrNull(calls.readAllowance), "estimate", false) : null;
+    if (allowedNow !== null && allowedNow < amountUnits && allowedNow !== allowance) {
+      return { kind: "refused", message: ALLOWED_LESS_MESSAGE };
+    }
+    const nodeBehind = approvedNow && (allowedNow ?? 0n) < amountUnits;
+    if (revertEstimated && !nodeBehind) {
       return {
         kind: "refused",
         message:
