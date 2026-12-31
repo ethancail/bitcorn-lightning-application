@@ -2,16 +2,15 @@
 // (Ethan, R-140). Without one it is two quiet lines, and the form to make one
 // opens only when somebody asks for it. Nobody is urged to connect.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { ExchangeRate, MemberLiquidityStatusResponse, MemberStats } from "../../api/client";
 import { formatSats } from "../amount/amountDescriptor";
 import ConnectToHub, { ConnectSubmitted } from "../firstRun/ConnectToHub";
 import { SET_ROLE_PATH } from "../firstRun/useChannelRole";
 import { ageLabel } from "../freshness";
-import { Icon } from "../icons";
 import { withdrawCtaGate } from "../withdrawCtaGate";
-import { AmountCell, Row, State, type Price } from "./parts";
+import { AmountCell, Notice, Row, State, type Price } from "./parts";
 
 const NOT_NEEDED = "You don't need this to buy or hold bitcoin, or to pay in dollars.";
 
@@ -108,12 +107,12 @@ export function Connection({ channel, advisor, price, received, minWithdrawal, n
           <p className="home-small"><b>For Lightning payments (optional).</b> {NOT_NEEDED}</p>
 
           {down && !nodeSilent && (
-            <Notice action="Check again" onAction={onCheckStats}>
+            <Notice severity="warning" action="Check again" onAction={onCheckStats}>
               Your connection to BitCorn is down, so payments can't go through it right now. It usually reconnects within a few minutes; if it's still down in an hour, restart the Lightning app.
             </Notice>
           )}
-          {loopAlert && <Notice action={loopAlert.action.label} onAction={onCheckAdvisor}>{loopAlert.text}</Notice>}
-          {advice && <Notice mild={advice.urgency !== "high" && advice.urgency !== "medium"}>{advice.reason}</Notice>}
+          {loopAlert && <Notice severity="warning" action={loopAlert.action.label} onAction={onCheckAdvisor}>{loopAlert.text}</Notice>}
+          {advice && <Notice severity={advice.urgency === "high" || advice.urgency === "medium" ? "warning" : "info"}>{advice.reason}</Notice>}
 
           {merchant ? (
             <>
@@ -177,16 +176,4 @@ export function Connection({ channel, advisor, price, received, minWithdrawal, n
 
 function Detail({ label, sats }: { label: string; sats: number }) {
   return <Row label={label}><span>{formatSats(sats)}</span></Row>;
-}
-
-function Notice({ mild = false, action, onAction, children }: { mild?: boolean; action?: string; onAction?: () => void; children: ReactNode }) {
-  return (
-    <div className={`alert ${mild ? "info" : "warning"}`}>
-      <span className="alert-icon" aria-hidden><Icon name={mild ? "info" : "warn"} /></span>
-      <div className="alert-body">
-        <div className="alert-msg">{children}</div>
-        {action && <button type="button" className="btn btn-outline alert-action" onClick={onAction}>{action}</button>}
-      </div>
-    </div>
-  );
 }

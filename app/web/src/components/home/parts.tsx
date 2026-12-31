@@ -1,9 +1,10 @@
 // The parts that every box of My Dashboard is made of: a box, a row with an
-// amount, a state with its dot, and the two words for "still reading" and
+// amount, a state with its dot, a notice, and the two words for "still reading" and
 // "couldn't read". The looks are styles.css, MY DASHBOARD.
 
 import type { ReactNode } from "react";
 import { formatSats, formatUsd, UNKNOWN_AMOUNT } from "../amount/amountDescriptor";
+import { Icon } from "../icons";
 
 /** Dollars per bitcoin, or null while there is no price: then the sats stand alone. */
 export type Price = number | null;
@@ -63,4 +64,23 @@ export function AmountCell({ sats, price, note, unread = false, testId }: {
 /** A name at the left, an amount at the right; under each other when there is no room. */
 export function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="home-row"><div className="home-row-label">{label}</div>{children}</div>;
+}
+
+export function Notice({ severity, title, action, onAction, children }: {
+  severity: "critical" | "warning" | "info";
+  title?: string;
+  action?: string;
+  onAction?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`alert ${severity}`}>
+      <span className="alert-icon" aria-hidden><Icon name={severity === "critical" ? "stop" : severity === "warning" ? "warn" : "info"} /></span>
+      <div className="alert-body">
+        {title && <div className="alert-type">{title}</div>}
+        <div className="alert-msg">{children}</div>
+        {action && <button type="button" className="btn btn-outline alert-action" onClick={onAction}>{action}</button>}
+      </div>
+    </div>
+  );
 }
