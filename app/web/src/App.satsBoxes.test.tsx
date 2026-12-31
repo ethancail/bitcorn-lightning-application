@@ -1,6 +1,6 @@
 // guards: money
 // catches: dollars typed into one of the treasury's sats boxes becoming that many sats: a swap,
-// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050); or 62.5% saved as 625.
+// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050); or 62.5% saved as 625, or a fee of 0.05% as 5 ppm.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -148,4 +148,18 @@ it("the share in percent: 62.5 is saved as 62.5, and what can't be read holds ba
   await type("Max Deploy Ratio", "62.5");
   await press(/^Save Changes/);
   expect(stub.setCapitalPolicy).toHaveBeenCalledWith({ ...POLICY, max_pending_opens: 4, max_deploy_ratio_ppm: 625_000 });
+});
+
+it("the fee in percent: 0.06 is saved as 0.06%, and what can't be read holds back the fixed amount too", async () => {
+  await open("/settings");
+  await press(/^Fee Rate/);
+  await type("Base Fee", "7");
+  for (const wrong of ["0,06", "101", ""]) {
+    await type("Fee Rate", wrong);
+    await press(/^Save Changes/);
+    expect(stub.setFeePolicy).not.toHaveBeenCalled();
+  }
+  await type("Fee Rate", "0.06");
+  await press(/^Save Changes/);
+  expect(stub.setFeePolicy).toHaveBeenCalledWith(7, 600);
 });

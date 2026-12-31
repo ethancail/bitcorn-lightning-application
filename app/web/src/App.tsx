@@ -959,8 +959,8 @@ type PolicyCardProps = {
   onValueChange: (id: string, next: number) => void;
   /** Only for a card that counts in sats: the dollars typed into it, and what to do with them. */
   sats?: { dollars: string | undefined; onDollars: (id: string, typed: string | undefined) => void; usdPerBtc: number | null };
-  /** Only for the share, stored in ppm and shown in percent: what is typed stands as typed ("62." on the way to 62.5). */
-  percent?: { typed: string | null; onTyped: (id: string, typed: string) => void };
+  /** Only for a share, stored in ppm and shown in percent: what is typed stands as typed ("62." on the way to 62.5). */
+  percent?: { typed: string | null; onTyped: (id: string, typed: string) => void; like: string };
 };
 
 function PolicyCard({
@@ -1006,7 +1006,7 @@ function PolicyCard({
           <div style={{ gridColumn: "1 / -1" }}><NotSats typed={sats.dollars} usdPerBtc={sats.usdPerBtc} /></div>
         )}
         {percent?.typed != null && ppmFromPercent(percent.typed) === null && (
-          <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a percentage from 0 to 100, like 62.5.</div>
+          <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a percentage from 0 to 100, like {percent.like}.</div>
         )}
       </div>
     );
@@ -1035,6 +1035,9 @@ function PolicyCard({
 function FeePolicyPanel() {
   const [baseFee, setBaseFee] = useState(1000); // msat
   const [feeRate, setFeeRate] = useState(500); // ppm
+  // The rate as it is typed, in percent. What can't be read as one isn't saved.
+  const [rateTyped, setRateTyped] = useState<string | null>(null);
+  const unreadable = rateTyped !== null && ppmFromPercent(rateTyped) === null;
   const [loadedBaseFee, setLoadedBaseFee] = useState(1000);
   const [loadedFeeRate, setLoadedFeeRate] = useState(500);
   const [loading, setLoading] = useState(true);
@@ -1068,18 +1071,25 @@ function FeePolicyPanel() {
 
   function cancelEdit() {
     setBaseFee(loadedBaseFee);
-    setFeeRate(loadedFeeRate);
+    setFeeRate(loadedFeeRate); setRateTyped(null);
     setIsEditing(false);
     setFocusedField(null);
     setError(null);
   }
 
+  function handleRate(typed: string) {
+    setRateTyped(typed);
+    const ppm = ppmFromPercent(typed);
+    if (ppm !== null) setFeeRate(ppm);
+  }
+
   async function handleSave() {
+    if (unreadable) return;
     setSaving(true); setError(null); setSaved(false);
     try {
       const resp = await api.setFeePolicy(baseFee, feeRate);
       const { base_fee_msat: newBase, fee_rate_ppm: newRate } = resp.policy;
-      setBaseFee(newBase); setFeeRate(newRate);
+      setBaseFee(newBase); setFeeRate(newRate); setRateTyped(null);
       setLoadedBaseFee(newBase); setLoadedFeeRate(newRate);
       setIsEditing(false); setFocusedField(null);
       const n = resp.not_applied.length;
@@ -1123,7 +1133,7 @@ function FeePolicyPanel() {
   // Example fee for 100k payment
   const examplePayment = 100_000;
   const exampleFee = Math.round(baseFee / 1000) + Math.round(examplePayment * feeRate / 1_000_000);
-  const pctDisplay = (feeRate / 10_000).toFixed(2);
+  const pctDisplay = percentText(feeRate);
 
   return (
     <div ref={panelRef} className="panel ops" style={{ marginTop: 12 }}>
@@ -1174,13 +1184,14 @@ function FeePolicyPanel() {
             <PolicyCard
               id="fee_rate_ppm"
               label="Fee Rate"
-              meta={`Proportional fee per routed sat (${pctDisplay}%)`}
+              meta="The share you earn of every payment that passes through your channels"
               value={feeRate}
-              unit="ppm"
+              unit="%"
               isEditing={isEditing}
               isFocused={focusedField === "fee_rate_ppm"}
               onEditRequest={startEdit}
               onValueChange={(_id, v) => setFeeRate(v)}
+              percent={{ typed: rateTyped, onTyped: (_id, typed) => handleRate(typed), like: "0.05" }}
             />
 
             <div style={{ padding: "8px 12px", background: "var(--bg-1)", borderRadius: 6, fontSize: "0.875rem", color: "var(--text-2)" }}>
@@ -1192,7 +1203,7 @@ function FeePolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || (dirtyCount === 0 && !behind)}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || unreadable || (dirtyCount === 0 && !behind)}>
                   {saving ? "Applying..." : "Save Changes"}
                 </button>
               </div>
@@ -1353,7 +1364,7 @@ function CapitalPolicyPanel() {
                 onEditRequest={startEdit}
                 onValueChange={handleChange}
                 sats={f.unit === "sats" ? { dollars: dollars[f.key], onDollars: (id, typed) => setDollars((d) => ({ ...d, [id]: typed })), usdPerBtc } : undefined}
-                percent={f.unit === "%" ? { typed: share, onTyped: handleShare } : undefined}
+                percent={f.unit === "%" ? { typed: share, onTyped: handleShare, like: "62.5" } : undefined}
               />
             ))}
 
