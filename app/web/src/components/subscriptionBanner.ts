@@ -210,23 +210,30 @@ export function bannerFor(
 // banner takes visual priority; the price-change banner is independent and may
 // stack; the per-alert banners are dismissible.
 
+const NEEDS_A_PRICE = "Auto-pay needs you to accept the price";
+
 export interface PriceChangeBannerDescriptor {
   render: boolean;
   headline?: string;
   body?: string;
 }
 
+/** While a higher price waits for the member's yes, auto-pay sends nothing (payFromNode.ts,
+ *  the price ceiling). Ethan, 2026-12-31. */
+export const autoPayWaits = (amount: string): string => `Auto-pay waits until you accept ${amount}.`;
+
 /** Non-dismissible price-change banner (§6). Renders only while the member is
  *  opted in and the live price differs from the last acknowledged one (the
  *  server computes price_change_pending; this turns it into copy). */
 export function priceChangeBannerFor(cfg: AutoPayConfig | null): PriceChangeBannerDescriptor {
   if (!cfg || !cfg.price_change_pending || cfg.current_price == null) return { render: false };
-  const prev =
-    cfg.last_acknowledged_price != null ? fmtSats(cfg.last_acknowledged_price) : "a different amount";
+  const waits = autoPayWaits(fmtSats(cfg.current_price));
+  // No price was ever accepted: there is none to compare with, so none has changed.
+  if (cfg.last_acknowledged_price == null) return { render: true, headline: NEEDS_A_PRICE, body: waits };
   return {
     render: true,
     headline: "Membership price has changed",
-    body: `Your auto-pay will now charge ${fmtSats(cfg.current_price)}. Previously: ${prev}.`,
+    body: `${waits} Previously: ${fmtSats(cfg.last_acknowledged_price)}.`,
   };
 }
 
@@ -260,7 +267,7 @@ export function autoPayAlertContent(
     case "AUTOPAY_PRICE_NOT_ACKNOWLEDGED":
       return context?.reason === "no_acknowledged_price"
         ? {
-            headline: "Auto-pay needs you to accept the price",
+            headline: NEEDS_A_PRICE,
             body: "Auto-pay won't pay until you accept the membership price. Pay from this node once, or accept the price shown.",
           }
         : {

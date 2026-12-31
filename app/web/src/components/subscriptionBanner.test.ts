@@ -83,8 +83,14 @@ describe("priceChangeBannerFor — non-dismissible price-change banner", () => {
     );
     expect(d.render).toBe(true);
     expect(d.headline).toMatch(/price/i);
-    expect(d.body).toContain("60,000");
+    // It pays nothing at the new price until the member accepts it.
+    expect(d.body).toMatch(/^Auto-pay waits until you accept 60,000 sats\./);
     expect(d.body).toContain("50,000");
+  });
+  it("names no earlier price, and no change, where the member never accepted one", () => {
+    const d = priceChangeBannerFor(autoPay({ price_change_pending: true, last_acknowledged_price: null }));
+    expect(d.body).toBe("Auto-pay waits until you accept 50,000 sats.");
+    expect(d.headline).not.toMatch(/changed/);
   });
 });
 
