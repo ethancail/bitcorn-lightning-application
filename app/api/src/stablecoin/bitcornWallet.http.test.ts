@@ -156,7 +156,7 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other", test_network: true });
 });
 
-// Catches: a payment made once shown twice in the member's list; one that has no other row left out of it.
+// Catches: a payment made once shown twice in the member's list; one that has no other row left out of it, or shown with no word that the network dropped it.
 it("a payment that came back under another hash is one line in the list, and one that didn't come back stays", async () => {
   const row = (n: number, tradeRef: string) => upsertSettlementEvent({
     blockNumber: n, txHash: ref(n), logIndex: 0, senderAddress: LINKED, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 12_500n, tradeRef, settledAt: 1, discoveredAt: 1,
@@ -164,7 +164,8 @@ it("a payment that came back under another hash is one line in the list, and one
   row(1, ref(71)); row(2, ref(71)); row(3, ref(72));
   db.prepare("UPDATE base_settlement_event SET chain_id = 84532, router_address = ?").run(FOREIGN);
   db.prepare("UPDATE base_settlement_event SET missing_since = 5 WHERE block_number IN (1, 3)").run();
-  expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.block_number)).toEqual([3, 2]);
+  const list = async () => (await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => [s.block_number, s.missing_since]);
+  expect(await list()).toEqual([[3, 5], [2, null]]);
 });
 
 // Catches: a payment dated by when this node read it, with no word that it isn't the payment's own time; and one that a wallet linked before made, likewise.

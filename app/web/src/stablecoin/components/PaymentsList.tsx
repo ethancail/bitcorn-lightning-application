@@ -389,6 +389,7 @@ function SettledRow({
 }) {
   const money = (full: string, units: bigint) => (names ? dollarsExact(units) : `${groupThousands(full)} USDC`);
   const sent = row.direction === "sent";
+  const missing = !!row.missing_since;
   const other = sent ? row.recipient_address : row.sender_address;
   const fee = BigInt(row.fee_units_raw);
   const exact = viewerDetailAmounts(row);
@@ -397,7 +398,9 @@ function SettledRow({
     <li>
       <div>
         <div className="t">
-          {names
+          {missing
+            ? <>{sent ? "To " : "From "}<Who address={other} names={names} /></>
+            : names
             ? sent ? <>Paid <Who address={other} names={names} /></> : <><Who address={other} names={names} /> paid you</>
             : <>{sent ? "Sent to " : "Received from "}<span className="ident">{shortAddress(other)}</span></>}
         </div>
@@ -408,11 +411,14 @@ function SettledRow({
           )}
           <DetailsButton open={open} onToggle={onToggle} of={of} />
         </div>
+        {missing && <div className="s wait">The network no longer has this payment. Check your balance.</div>}
       </div>
       <div>
-        <div className="a">{sent ? "−" : "+"}{names && "$"}{groupThousands(viewerHeadlineAmount(row))}</div>
+        <div className="a">{missing ? "" : sent ? "−" : "+"}{names && "$"}{groupThousands(viewerHeadlineAmount(row))}</div>
         <div className="s2">
-          {names
+          {missing
+            ? null
+            : names
             ? sent ? `they got ${dollars(netUnits(row))}` : fee > 0n && `after a ${feeInDollars(fee)} fee`
             : sent ? `they got ${inCents(netUnits(row))}` : fee > 0n && `after a ${feeInCents(fee)} fee`}
         </div>
@@ -421,9 +427,13 @@ function SettledRow({
         <dl className="det">
           {at !== undefined ? <Detail label="When">{dayAndTime(at)}</Detail> : !names && <Detail label="Your node saw it">{dayAndTime(row.discovered_at)}</Detail>}
           <Detail label={sent ? "To" : "From"}><span className="ident">{names ? withCapitals(other) : other}</span></Detail>
-          <Detail label={sent ? "Left your wallet" : "They sent"}>{money(exact.gross, BigInt(row.amount_units_raw))}</Detail>
-          <Detail label="BitCorn's fee">{money(exact.fee, fee)}</Detail>
-          <Detail label={sent ? "They received" : "You received"}>{money(exact.net, netUnits(row))}</Detail>
+          {!missing && (
+            <>
+              <Detail label={sent ? "Left your wallet" : "They sent"}>{money(exact.gross, BigInt(row.amount_units_raw))}</Detail>
+              <Detail label="BitCorn's fee">{money(exact.fee, fee)}</Detail>
+              <Detail label={sent ? "They received" : "You received"}>{money(exact.net, netUnits(row))}</Detail>
+            </>
+          )}
           {names && <Detail label="Name"><NameIt address={other} names={names} received={!sent} /></Detail>}
           {row.note && <Detail label="Your note">{row.note}</Detail>}
           <Detail label="Reference"><span className="ident">{row.trade_ref}</span></Detail>

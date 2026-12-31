@@ -4,12 +4,14 @@
 // "1,85" sent as 185; a new member shown the wrong next step; money from MetaMask
 // whose transaction nobody knows standing above every newer payment for good; a
 // payment in neither of the node's two lists for a moment, and its money shown as there;
-// and a bill that was paid already not told of, or another one taken for it.
+// a bill that was paid already not told of, or another one taken for it;
+// and a payment that the network dropped counted as paid.
 
 import { describe, expect, it } from "vitest";
 import type { AskedPayment, SettlementRow } from "./client";
 import { parseUsdcAmount, withoutThousandsCommas } from "./contract";
 import { byPlace, nextStartStep, paidPeople, sameBillPaidAt, untilCounted } from "./payments";
+import { refsIn } from "./unclearTries";
 
 const SELLER = "0x" + "c2".repeat(20);
 const STRANGER = "0x" + "d3".repeat(20);
@@ -29,6 +31,14 @@ describe("people this wallet has paid", () => {
   it("permits: someone paid twice, with the latest amount, whatever the rows' order", () => {
     const rows = [row("sent", SELLER, 5, "100"), row("sent", SELLER.toUpperCase().replace("0X", "0x"), 9, "1854740000", "4636850")];
     expect(paidPeople(rows)).toEqual([{ address: SELLER, times: 2, lastUnits: 1_854_740_000n, lastGot: 1_850_103_150n, lastBlock: 9 }]);
+  });
+
+  it("refuses: one that the network no longer has, until it is there again", () => {
+    const dropped = { ...row("sent", SELLER, 9, "7000000"), missing_since: 5 };
+    expect(paidPeople([dropped])).toEqual([]);
+    expect(paidPeople([dropped, row("sent", SELLER, 5, "100")])).toMatchObject([{ times: 1, lastUnits: 100n }]);
+    expect(refsIn([dropped])).toEqual([]);
+    expect(paidPeople([{ ...dropped, missing_since: null }])).toMatchObject([{ times: 1 }]);
   });
 
   it("refuses: someone who only paid the member", () => {
@@ -91,6 +101,7 @@ describe("the same bill, paid in the last three days", () => {
   it("is found, the latest one, whatever the fee was", () => expect(paidAt([old, now], 71)).toBe(NOW - 71 * HOUR + 2));
   it.each<[string, number | null]>([
     ["a cent more", paidAt([old], 1, 850_010_000n)],
+    ["the network no longer has it", paidAt([{ ...old, missing_since: 5 }], 1)],
     ["to somebody else", paidAt([old], 1, undefined, STRANGER)],
     ["they paid the member", paidAt([row("received", SELLER, 1, "852140000", "2130350")], 1, undefined, ME)],
     ["more than three days ago", paidAt([old], 73)],

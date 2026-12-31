@@ -28,7 +28,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
   const people = new Map<string, PaidPerson>();
   const latestFirst = [...rows].sort((a, b) => b.block_number - a.block_number || b.log_index - a.log_index);
   for (const row of latestFirst) {
-    if (row.direction !== "sent") continue;
+    if (row.direction !== "sent" || row.missing_since) continue;
     const address = row.recipient_address.toLowerCase();
     const seen = people.get(address);
     if (seen) seen.times += 1;
@@ -43,7 +43,7 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
  */
 export function sameBillPaidAt(rows: readonly SettlementRow[], to: string, gets: bigint, timeOf: (block: number) => number | undefined, now = Date.now()): number | null {
   const times = rows
-    .filter((r) => r.direction === "sent" && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
+    .filter((r) => r.direction === "sent" && !r.missing_since && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
     .map((r) => timeOf(r.block_number))
     .filter((at): at is number => at !== undefined && now - at < AGAIN_MS);
   return times.length > 0 ? Math.max(...times) : null;

@@ -552,6 +552,7 @@ export interface SettlementEventRow {
     settled_at: number;
     discovered_at: number;
     block_made_at: number | null;
+    missing_since: number | null;
 }
 
 /**
@@ -591,6 +592,7 @@ export function toSettlementRow(r: SettlementEventRow, myWalletAddress: string):
         settled_at: r.settled_at,
         discovered_at: r.discovered_at,
         block_made_at: r.block_made_at,
+        missing_since: r.missing_since,
         direction: r.sender_address === myWalletAddress ? "sent" : "received",
     };
 }
@@ -618,7 +620,7 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     const rows = db
         .prepare(
             "SELECT block_number, tx_hash, log_index, sender_address, recipient_address, " +
-                "amount_units, fee_units, trade_ref, settled_at, discovered_at, block_made_at " +
+                "amount_units, fee_units, trade_ref, settled_at, discovered_at, block_made_at, missing_since " +
                 "FROM base_settlement_event e " +
                 "WHERE (sender_address = ? OR recipient_address = ?) " +
                 "  AND block_number < ? AND " + ONE_ROW_PER_PAYMENT + " " +

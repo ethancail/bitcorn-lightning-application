@@ -197,6 +197,8 @@ export interface SettlementRow {
   discovered_at: number;
   /** When the network made its block, Unix ms. null: the node doesn't know. Missing: an API from before it. */
   block_made_at?: number | null;
+  /** Since when the network no longer has it, Unix ms: then it is neither paid nor received. null: it has it. Missing: an API from before it. */
+  missing_since?: number | null;
   direction: "sent" | "received";
   /** The member's own note, when the node has one. */
   note?: string;
