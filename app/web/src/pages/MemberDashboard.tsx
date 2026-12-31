@@ -8,7 +8,7 @@
 // different things of the same fact. Your dollars, Auto-Buy and the grain
 // prices read for themselves: nothing else on the page speaks of them.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type MemberCosts, type SwapLimits } from "../api/client";
 import { rateNote, RATE_NONE_SENTENCE } from "../api/rate";
@@ -25,7 +25,6 @@ import StaleMarker from "../components/StaleMarker";
 import { channelStalenessNotice } from "../components/channelStaleness";
 import { certExpiryNotice } from "../components/certExpiryNotice";
 import { ageLabel } from "../components/freshness";
-import { Icon } from "../components/icons";
 import { memberNamePromptFor, type BitcornNameRead } from "../components/memberNamePrompt";
 import { nodeLine, NODE_READ_OLD_MS } from "../components/nodeLine";
 import { pendingPaymentCopy, pendingPaymentView } from "../components/pendingPayment";
@@ -33,8 +32,8 @@ import { payBlocked } from "../components/paymentTrust";
 import { Connection, NoConnection } from "../components/home/ConnectionBox";
 import GettingStarted from "../components/home/GettingStarted";
 import { membershipOf, startCard, startOf, type CardMemory } from "../components/home/firstSteps";
-import { AutoBuyBox, GrainToday, useDollars, YourDollars } from "../components/home/MoreBoxes";
-import { AmountCell, Box, Reading, Row, type Price } from "../components/home/parts";
+import { AutoBuyBox, GrainToday, YourDollars } from "../components/home/MoreBoxes";
+import { AmountCell, Box, Notice, Reading, Row, type Price } from "../components/home/parts";
 import { usePolled } from "../components/home/usePolled";
 
 /** Whether the first-day card is still needed, in this browser. */
@@ -113,6 +112,7 @@ export default function MemberDashboard() {
       pending: cameIn.pending_balance_sat,
       everArrived: cameIn.recent_deposits.some((d) => d.is_confirmed),
     },
+    price: subStatus?.applicable === true ? subStatus.price_sats : null,
     needed: quote.data ? quote.data.amount_sats + quote.data.estimated_fee_sats : null,
     membership,
   });
@@ -236,7 +236,7 @@ export default function MemberDashboard() {
                 sync: stats.state === "reading" ? "Checking…"
                   : stats.state === "failed" ? "Couldn't read your node"
                   : readAt !== null ? `Last read ${ageLabel(readAt, Date.now())}` : undefined,
-                buy: neverRead ? undefined : money.state === "failed" || money.data?.wallet === null ? "Couldn't read your node's wallet" : "Checking…",
+                buy: neverRead || cameIn ? undefined : money.state === "failed" || money.data?.wallet === null ? "Couldn't read your node's wallet" : "Checking…",
                 pay: neverRead ? undefined : membershipRead.state === "reading" ? "Checking…" : "Couldn't read your membership",
               }}
               status={subStatus}
@@ -299,7 +299,13 @@ export default function MemberDashboard() {
 
       {!undecided && (
         <div className="home home-rest">
-          {!showCard && <UsedBeside status={subStatus} price={price} />}
+          {!showCard && (
+            <>
+              <YourDollars status={subStatus} />
+              <AutoBuyBox />
+              <GrainToday price={price} />
+            </>
+          )}
 
           {stats.state === "failed" ? (
             <section className="panel fade-in home-wide"><div className="panel-body">
@@ -336,17 +342,6 @@ export default function MemberDashboard() {
   );
 }
 
-function UsedBeside({ status, price }: { status: Parameters<typeof YourDollars>[0]["status"]; price: Price }) {
-  const dollars = useDollars();
-  return (
-    <>
-      <YourDollars dollars={dollars} status={status} />
-      <AutoBuyBox />
-      <GrainToday price={price} />
-    </>
-  );
-}
-
 /** Fees of the last 30 days. They have no one stored price, so they stand at
  *  today's, and say so. The member's own direction is always listed, the other
  *  only when it isn't zero, so the parts always make up the total. */
@@ -371,25 +366,6 @@ function Costs({ costs, role, price }: { costs: MemberCosts | "failed" | null; r
           ))}
         </details>
       )}
-    </div>
-  );
-}
-
-function Notice({ severity, title, action, onAction, children }: {
-  severity: "critical" | "warning" | "info";
-  title?: string;
-  action?: string;
-  onAction?: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`alert ${severity}`}>
-      <span className="alert-icon" aria-hidden><Icon name={severity === "critical" ? "stop" : severity === "warning" ? "warn" : "info"} /></span>
-      <div className="alert-body">
-        {title && <div className="alert-type">{title}</div>}
-        <div className="alert-msg">{children}</div>
-        {action && <button type="button" className="btn btn-outline alert-action" onClick={onAction}>{action}</button>}
-      </div>
     </div>
   );
 }

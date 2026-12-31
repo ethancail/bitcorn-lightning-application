@@ -1,14 +1,36 @@
 import { useState, useEffect } from "react";
-import { api, type NodeInfo } from "../api/client";
+import { api, type NodeInfo, type TreasuryFeePolicy } from "../api/client";
 import { Icon } from "../components/icons";
+import { usableUsd } from "../components/amount/Amount";
+import { meansDollars, NotSats } from "../components/amount/satsBox";
+import { usePolled } from "../components/home/usePolled";
+import { useNodeRate } from "../components/useNodeRate";
 
 type WizardData = {
-  detectedPubkey: string;
+  /** The fixed part of the fee: kept as it was saved, and shown before it is saved again. */
+  baseFeeMsat: number;
   feeRatePpm: number;
   minOnchainReserveSats: number;
   maxDeployRatioPct: number;
   maxDailyLossSats: number;
 };
+
+/** A new node starts with a fee of 0 and 0, never applied. Any other 0, somebody saved. */
+export const feeNeverSaved = (p: TreasuryFeePolicy) =>
+  p.last_applied_at == null && p.base_fee_msat === 0 && p.fee_rate_ppm === 0;
+
+const FIRST_FEE_RATE_PPM = 500;
+
+async function readSaved(): Promise<WizardData> {
+  const [fee, capital] = await Promise.all([api.getFeePolicy(), api.getCapitalPolicy()]);
+  return {
+    baseFeeMsat: fee.base_fee_msat,
+    feeRatePpm: feeNeverSaved(fee) ? FIRST_FEE_RATE_PPM : fee.fee_rate_ppm,
+    minOnchainReserveSats: capital.min_onchain_reserve_sats,
+    maxDeployRatioPct: capital.max_deploy_ratio_ppm / 10_000,
+    maxDailyLossSats: capital.max_daily_loss_sats,
+  };
+}
 
 function truncPubkey(pk: string) {
   if (!pk || pk.length < 20) return pk;
@@ -43,9 +65,12 @@ function StepLine({ current, total }: { current: number; total: number }) {
 // ─── Screen 1: LND Connection ─────────────────────────────────────────────
 
 function Screen1({
+  settings,
   onNext,
   onNodeDetected,
 }: {
+  /** The node's saved settings: without them there is no way on, for their place would be taken by made-up ones. */
+  settings: "reading" | "failed" | "read";
   onNext: () => void;
   onNodeDetected: (pubkey: string) => void;
 }) {
@@ -87,7 +112,16 @@ function Screen1({
           <span className="alert-icon"><Icon name="warn" /></span>
           <div className="alert-body">
             <div className="alert-type">API unreachable</div>
-            <div className="alert-msg">{error} You can still proceed — config will be validated on the final step.</div>
+            <div className="alert-msg">{error}</div>
+          </div>
+        </div>
+      )}
+
+      {settings === "failed" && (
+        <div className="alert warning" role="status">
+          <span className="alert-icon"><Icon name="warn" /></span>
+          <div className="alert-body">
+            <div className="alert-msg">Your node's settings couldn't be read, so nothing can be saved yet. Try again in a minute.</div>
           </div>
         </div>
       )}
@@ -148,7 +182,7 @@ function Screen1({
         <span />
         <button
           className="btn btn-primary"
-          disabled={loading}
+          disabled={loading || settings !== "read"}
           onClick={onNext}
         >
           Next →
@@ -162,17 +196,20 @@ function Screen1({
 
 function Screen2({
   data,
+  savedRate,
   onChange,
   onNext,
   onBack,
 }: {
   data: WizardData;
+  savedRate: number;
   onChange: (v: Partial<WizardData>) => void;
   onNext: () => void;
   onBack: () => void;
 }) {
   const val = data.feeRatePpm;
-  const valid = val >= 1 && val <= 10000;
+  // Settings takes any rate, so the saved one may be outside the wizard's range.
+  const valid = val === savedRate || (val >= 1 && val <= 10000);
 
   return (
     <div className="wizard-screen fade-in">
@@ -251,9 +288,13 @@ function Screen3({
   onNext: () => void;
   onBack: () => void;
 }) {
+  // Dollars typed into a limit in sats: the limit stays what it was, and there is no way on meanwhile.
+  const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
+  const usdPerBtc = usableUsd(useNodeRate().rate);
   const fields = [
     {
       key: "minOnchainReserveSats" as const,
+      sats: true,
       label: "Min On-Chain Reserve (sats)",
       helper: "Guardrails won't let automation open channels if on-chain balance drops below this floor.",
       min: 0,
@@ -267,6 +308,7 @@ function Screen3({
     },
     {
       key: "maxDailyLossSats" as const,
+      sats: true,
       label: "Max Daily Loss Cap (sats)",
       helper: "Automation halts if rebalance fees exceed this in a 24h window. Protects against runaway rebalancing.",
       min: 0,
@@ -284,19 +326,24 @@ function Screen3({
           <input
             aria-label={f.label}
             className="form-input"
-            type="number"
-            min={f.min ?? 0}
-            max={f.max}
-            value={data[f.key]}
-            onChange={(e) => onChange({ [f.key]: Number(e.target.value) })}
+            // A number box throws a "$" away before it can be seen.
+            {...(f.sats ? { type: "text", inputMode: "numeric" } : { type: "number", min: f.min, max: f.max })}
+            value={dollars[f.key] ?? data[f.key]}
+            onChange={(e) => {
+              const text = e.target.value;
+              const wrong = f.sats === true && meansDollars(text);
+              setDollars((d) => ({ ...d, [f.key]: wrong ? text : undefined }));
+              if (!wrong) onChange({ [f.key]: Number(f.sats ? text.replace(/[^0-9]/g, "") : text) });
+            }}
           />
+          {dollars[f.key] !== undefined && <NotSats typed={dollars[f.key]!} usdPerBtc={usdPerBtc} />}
           <span className="form-helper">{f.helper}</span>
         </div>
       ))}
 
       <div className="wizard-footer" style={{ borderRadius: "0 0 12px 12px" }}>
         <button className="btn btn-ghost" onClick={onBack}>← Back</button>
-        <button className="btn btn-primary" onClick={onNext}>
+        <button className="btn btn-primary" disabled={Object.values(dollars).some((typed) => typed !== undefined)} onClick={onNext}>
           Next →
         </button>
       </div>
@@ -308,12 +355,14 @@ function Screen3({
 
 function Screen4({
   data,
+  pubkey,
   onBack,
   onConfirm,
   saving,
   error,
 }: {
   data: WizardData;
+  pubkey: string;
   onBack: () => void;
   onConfirm: () => void;
   saving: boolean;
@@ -322,6 +371,12 @@ function Screen4({
   // Hub pubkey is displayed as a single smaller reference card above
   // the policy cards (no unit, truncated mono value).
   const policyCards: Array<{ label: string; meta: string; value: string; unit: string }> = [
+    {
+      label: "Base Fee",
+      meta: "Flat fee per routed payment",
+      value: data.baseFeeMsat.toLocaleString(),
+      unit: "msat",
+    },
     {
       label: "Base Fee Rate",
       meta: "Routing fee (ppm)",
@@ -361,7 +416,7 @@ function Screen4({
           <div className="policy-card-meta">Reference — set via <code className="ident">TREASURY_PUBKEY</code> env var</div>
         </div>
         <div className="policy-card-value">
-          <span className="ident">{truncPubkey(data.detectedPubkey)}</span>
+          <span className="ident">{truncPubkey(pubkey)}</span>
         </div>
       </div>
 
@@ -445,52 +500,22 @@ export default function Wizard() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const [data, setData] = useState<WizardData>({
-    detectedPubkey: "",
-    feeRatePpm: 500,
-    minOnchainReserveSats: 100000,
-    maxDeployRatioPct: 80,
-    maxDailyLossSats: 5000,
-  });
+  const [pubkey, setPubkey] = useState("");
+  // What the node has saved, and over it only what somebody changed here.
+  const [saved, setSaved] = useState<WizardData | null>(null);
+  const [changed, setChanged] = useState<Partial<WizardData>>({});
+  const data = saved && { ...saved, ...changed };
+  const reading = usePolled(() => readSaved().then(setSaved), 15_000, saved === null);
 
-  const patch = (v: Partial<WizardData>) => setData((d) => ({ ...d, ...v }));
-
-  // On mount, if a prior policy exists (re-entry via Settings → Re-run
-  // Setup Wizard), pre-populate inputs from it. On first install the
-  // API may return zeros/defaults, in which case we fall back to the
-  // hardcoded defaults above.
-  useEffect(() => {
-    Promise.all([
-      api.getFeePolicy().catch(() => null),
-      api.getCapitalPolicy().catch(() => null),
-    ]).then(([fee, capital]) => {
-      const patch_: Partial<WizardData> = {};
-      if (fee && fee.fee_rate_ppm > 0) {
-        patch_.feeRatePpm = fee.fee_rate_ppm;
-      }
-      if (capital) {
-        if (capital.min_onchain_reserve_sats > 0) {
-          patch_.minOnchainReserveSats = capital.min_onchain_reserve_sats;
-        }
-        if (capital.max_deploy_ratio_ppm > 0) {
-          patch_.maxDeployRatioPct = Math.round(capital.max_deploy_ratio_ppm / 10000);
-        }
-        if (capital.max_daily_loss_sats > 0) {
-          patch_.maxDailyLossSats = capital.max_daily_loss_sats;
-        }
-      }
-      if (Object.keys(patch_).length > 0) {
-        setData((d) => ({ ...d, ...patch_ }));
-      }
-    });
-  }, []);
+  const patch = (v: Partial<WizardData>) => setChanged((c) => ({ ...c, ...v }));
 
   const handleConfirm = async () => {
+    if (!data) return;
     setSaving(true);
     setSaveError(null);
     try {
       // 1. Set fee policy (base fee rate)
-      await api.setFeePolicy(0, data.feeRatePpm);
+      await api.setFeePolicy(data.baseFeeMsat, data.feeRatePpm);
 
       // 2. Set capital policy
       await api.setCapitalPolicy({
@@ -509,15 +534,20 @@ export default function Wizard() {
     }
   };
 
-  const screens = [
+  const first = (
     <Screen1
+      settings={saved ? "read" : reading.state === "failed" ? "failed" : "reading"}
       onNext={() => setStep(1)}
-      onNodeDetected={(pk) => patch({ detectedPubkey: pk })}
-    />,
-    <Screen2 data={data} onChange={patch} onNext={() => setStep(2)} onBack={() => setStep(0)} />,
+      onNodeDetected={setPubkey}
+    />
+  );
+  const screens = !data ? [first] : [
+    first,
+    <Screen2 data={data} savedRate={saved.feeRatePpm} onChange={patch} onNext={() => setStep(2)} onBack={() => setStep(0)} />,
     <Screen3 data={data} onChange={patch} onNext={() => setStep(3)} onBack={() => setStep(1)} />,
     <Screen4
       data={data}
+      pubkey={pubkey}
       onBack={() => setStep(2)}
       onConfirm={handleConfirm}
       saving={saving}

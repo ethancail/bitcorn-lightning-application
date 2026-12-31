@@ -197,6 +197,7 @@ export default function Contacts() {
   const [editNotes, setEditNotes] = useState("");
   const [editTags, setEditTags] = useState<string[]>([]);
   const [editSaving, setEditSaving] = useState(false);
+  const [editFailed, setEditFailed] = useState(false);
 
   const loadContacts = () => {
     api
@@ -277,21 +278,24 @@ export default function Contacts() {
     setEditName(c.name);
     setEditNotes(c.notes || "");
     setEditTags([...c.tags]);
+    setEditFailed(false);
   };
 
   const handleEdit = (pubkey: string) => {
     setEditSaving(true);
+    setEditFailed(false);
     api
       .updateContact(pubkey, {
         name: editName.trim(),
-        notes: editNotes.trim() || undefined,
+        // Also when empty: left out, the old note would stay.
+        notes: editNotes.trim(),
         tags: editTags,
       })
       .then(() => {
         setEditingPubkey(null);
         loadContacts();
       })
-      .catch(() => {})
+      .catch(() => setEditFailed(true))
       .finally(() => setEditSaving(false));
   };
 
@@ -450,6 +454,7 @@ export default function Contacts() {
               editNotes={editNotes}
               editTags={editTags}
               editSaving={editSaving}
+              editFailed={editFailed}
               onEditNameChange={setEditName}
               onEditNotesChange={setEditNotes}
               onEditTagsChange={setEditTags}
@@ -478,6 +483,7 @@ function ContactCard({
   editNotes,
   editTags,
   editSaving,
+  editFailed,
   onEditNameChange,
   onEditNotesChange,
   onEditTagsChange,
@@ -496,6 +502,7 @@ function ContactCard({
   editNotes: string;
   editTags: string[];
   editSaving: boolean;
+  editFailed: boolean;
   onEditNameChange: (v: string) => void;
   onEditNotesChange: (v: string) => void;
   onEditTagsChange: (v: string[]) => void;
@@ -536,6 +543,7 @@ function ContactCard({
             style={{ resize: "vertical" }}
           />
           <TagEditor tags={editTags} onChange={onEditTagsChange} isTreasury={isTreasury} />
+          {editFailed && <div className="alert warning" role="alert">Couldn't save your contact. Try again.</div>}
           <div style={{ display: "flex", gap: 8 }}>
             <button className="btn btn-primary" onClick={onSaveEdit} disabled={editSaving || !editName.trim()}>
               {editSaving ? "Saving…" : "Save"}

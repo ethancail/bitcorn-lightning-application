@@ -501,45 +501,6 @@ p + .settings-section-label { margin-top: 8px; }
   gap: 4px;
 }
 
-/* ─── Member Dashboard: gauge + action ──────────────── */
-.member-gauge .labels {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: right;
-  margin-bottom: 6px;
-  font-size: 0.875rem;
-  color: var(--text-3);
-  font-family: var(--mono);
-}
-/* When the label and the figure don't fit side by side (a phone at large
-   text), the figure takes its own line, still right-aligned, instead of
-   running past the tile. */
-.member-gauge .labels > :last-child { margin-left: auto; }
-.member-gauge .bar {
-  height: 10px;
-  border-radius: var(--radius-full);
-  background: var(--bg-3);
-  overflow: hidden;
-}
-.member-gauge .fill {
-  height: 100%;
-  border-radius: var(--radius-full);
-}
-
-.member-action {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.member-action .caption {
-  text-align: center;
-  font-size: 0.875rem;
-  color: var(--text-3);
-  font-family: var(--mono);
-}
-
 /* ─── Treasury Dashboard: revenue hero ─────────────────── */
 .revenue-hero {
   padding: 14px 20px 12px;
@@ -3294,7 +3255,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
 @media (max-width: 767px) {
   .dash-grid { grid-template-columns: minmax(0, 1fr); }
 }
-.dash-grid > .span-all { grid-column: 1 / -1; }
 /* SubscriptionRevenuePanel and RailFeeRevenuePanel carry an inline
    marginBottom; inside the grid the gap does that job. */
 .dash-grid > .panel { margin-block: 0 !important; }
@@ -3539,9 +3499,6 @@ div:has(> .action-confirm-input) + .dialog-actions {
   .home-rest > .home-box:hover { transform: translateY(-3px); border-color: var(--border-control); box-shadow: 0 6px 18px rgb(28 20 8 / 0.08); }
 }
 
-.tile-details { font-size: var(--d-label); color: var(--text-3); }
-.tile-details > summary { cursor: pointer; user-select: none; }
-.tile-details[open] > summary { margin-bottom: var(--d-gap-inner); }
 .field-hint { font-size: var(--d-label); color: var(--text-3); text-align: center; }
 
 /* The Bitcoin price tile (BitcoinPriceGraph.tsx). The price supports the

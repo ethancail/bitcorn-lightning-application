@@ -256,9 +256,10 @@ export function isLive(t: UnclearTry): boolean {
 }
 
 /** The references in the member's list. Received ones too: a payment from a wallet that
- *  was linked before to the one linked now is in the list as received. */
+ *  was linked before to the one linked now is in the list as received. Not one that the network
+ *  no longer has: that is no proof that it went. */
 export function refsIn(rows: readonly SettlementRow[]): string[] {
-  return rows.map((r) => r.trade_ref);
+  return rows.filter((r) => !r.missing_since).map((r) => r.trade_ref);
 }
 
 /** The member's list has these payments (refsIn): they went. */

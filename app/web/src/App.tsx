@@ -4,10 +4,10 @@ import "./font.css"; // Z4: the font faces and tokens, self-hosted; before style
 import "./styles.css";
 import bitcornLogo from "./assets/bitcorn-logo.svg";
 import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
-import { api, type NodeInfo, type TreasuryFeePolicy, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
+import { api, type NodeInfo, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
 import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
-import Wizard from "./pages/Wizard";
+import Wizard, { feeNeverSaved } from "./pages/Wizard";
 import MemberDashboard from "./pages/MemberDashboard";
 import Charts from "./pages/Charts";
 import Contacts from "./pages/Contacts";
@@ -39,6 +39,8 @@ import { Choice } from "./components/Choice";
 import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
+import { meansDollars, NotSats, useSatsBox } from "./components/amount/satsBox";
+import { useNodeRate } from "./components/useNodeRate";
 import { NoRateNote } from "./components/amount/NoRateNote";
 import {
   DEFAULT_FEE_OPTION,
@@ -168,23 +170,18 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
             setStatus("treasury");
             return;
           }
-          Promise.all([
-            api
-              .getTreasuryMetrics()
-              .catch((e: { status?: number }) => ({ _error: e.status ?? 0 })),
-            api.getFeePolicy().catch(() => null),
-          ]).then(([metrics, feePolicy]) => {
-            const metricsError = "_error" in (metrics as object);
-            const feeNotSet =
-              feePolicy == null ||
-              (feePolicy as TreasuryFeePolicy).fee_rate_ppm === 0;
-            if (metricsError || feeNotSet) {
-              setStatus("treasury_setup");
-            } else {
-              localStorage.setItem("bitcorn_setup_done", "1");
-              setStatus("treasury");
-            }
-          });
+          api.getFeePolicy().then(
+            (fee) => {
+              if (feeNeverSaved(fee)) {
+                setStatus("treasury_setup");
+              } else {
+                localStorage.setItem("bitcorn_setup_done", "1");
+                setStatus("treasury");
+              }
+            },
+            // Not read is not "never set up": the next visit asks again.
+            () => setStatus("treasury"),
+          );
         } else {
           // All non-treasury nodes — member, external, unsynced — same shell
           setStatus("node");
@@ -988,11 +985,13 @@ type PolicyCardProps = {
   isFocused: boolean;
   onEditRequest: (id: string) => void;
   onValueChange: (id: string, next: number) => void;
+  /** Only for a card that counts in sats: the dollars typed into it, and what to do with them. */
+  sats?: { dollars: string | undefined; onDollars: (id: string, typed: string | undefined) => void; usdPerBtc: number | null };
 };
 
 function PolicyCard({
   id, label, meta, value, unit, inputWidth = 150,
-  isEditing, isFocused, onEditRequest, onValueChange,
+  isEditing, isFocused, onEditRequest, onValueChange, sats,
 }: PolicyCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1016,8 +1015,11 @@ function PolicyCard({
             ref={inputRef}
             type="text"
             inputMode="numeric"
-            value={value > 0 ? value.toLocaleString() : "0"}
+            value={sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
             onChange={(e) => {
+              const dollars = sats !== undefined && meansDollars(e.target.value);
+              sats?.onDollars(id, dollars ? e.target.value : undefined);
+              if (dollars) return;
               const raw = e.target.value.replace(/[^0-9]/g, "");
               onValueChange(id, raw === "" ? 0 : Number(raw));
             }}
@@ -1025,6 +1027,9 @@ function PolicyCard({
           />
           <span className="unit">{unit}</span>
         </div>
+        {sats?.dollars !== undefined && (
+          <div style={{ gridColumn: "1 / -1" }}><NotSats typed={sats.dollars} usdPerBtc={sats.usdPerBtc} /></div>
+        )}
       </div>
     );
   }
@@ -1224,6 +1229,10 @@ function FeePolicyPanel() {
 function CapitalPolicyPanel() {
   const [policy, setPolicy] = useState<Record<string, number> | null>(null);
   const [loadedPolicy, setLoadedPolicy] = useState<Record<string, number> | null>(null);
+  // Dollars typed into a limit in sats. The limit itself stays what it was, and nothing is saved meanwhile.
+  const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
+  const hasDollars = Object.values(dollars).some((typed) => typed !== undefined);
+  const usdPerBtc = usableUsd(useNodeRate().rate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -1254,6 +1263,7 @@ function CapitalPolicyPanel() {
 
   function cancelEdit() {
     if (loadedPolicy) setPolicy(loadedPolicy);
+    setDollars({});
     setIsEditing(false); setFocusedField(null); setError(null);
   }
 
@@ -1264,7 +1274,7 @@ function CapitalPolicyPanel() {
   }
 
   async function handleSave() {
-    if (!policy) return;
+    if (!policy || hasDollars) return;
     setSaving(true); setError(null); setSaved(false);
     try {
       const updated = await api.setCapitalPolicy(policy as any);
@@ -1356,6 +1366,7 @@ function CapitalPolicyPanel() {
                 isFocused={focusedField === f.key}
                 onEditRequest={startEdit}
                 onValueChange={handleChange}
+                sats={f.unit === "sats" ? { dollars: dollars[f.key], onDollars: (id, typed) => setDollars((d) => ({ ...d, [id]: typed })), usdPerBtc } : undefined}
               />
             ))}
 
@@ -1364,7 +1375,7 @@ function CapitalPolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0 || hasDollars}>
                   {saving ? "Saving..." : "Save Changes"}
                 </button>
               </div>
@@ -1774,8 +1785,8 @@ function ChannelsPage() {
         const unclassifiedLanes: LaneChannel[] = [];
 
         for (const c of channels) {
-          // Skip channels that are in the process of closing — they appear in the CLOSING section
-          if (closingPubkeys.has(c.peer_pubkey)) continue;
+          // The one closed here stands under Closing. Only this one: its member may have another, live.
+          if (closeResult?.channelId === c.channel_id && closingPubkeys.has(c.peer_pubkey)) continue;
 
           const contact = findContact(c.peer_pubkey, contacts);
           const tags = (contact?.tags ?? []).map((t) => t.toLowerCase());
@@ -2300,6 +2311,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
   const [manualPubkey, setManualPubkey] = useState("");
   const [useManual, setUseManual] = useState(false);
   const [capacity, setCapacity] = useState(5_000_000);
+  const box = useSatsBox(capacity > 0);
   // fee-estimates: held by KEY (F3); live; fetched while the form is shown.
   const [feeKey, setFeeKey] = useState<FeeOptionKey>(DEFAULT_FEE_OPTION);
   const [opening, setOpening] = useState(false);
@@ -2624,9 +2636,9 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
                 type="text"
                 inputMode="numeric"
                 className="form-input"
-                value={capacity > 0 ? capacity.toLocaleString() : ""}
+                value={capacity > 0 ? capacity.toLocaleString() : box.typed ?? ""}
                 onChange={(e) => {
-                  const raw = e.target.value.replace(/[^0-9]/g, "");
+                  const raw = box.read(e.target.value);
                   if (raw === "") { setCapacity(0); return; }
                   setCapacity(Number(raw));
                 }}
@@ -2642,6 +2654,7 @@ function TreasuryOpenChannelPanel({ contacts: named, rate, onChannelOpened }: {
             <p className="text-dim" style={{ fontSize: "0.875rem", marginTop: 4 }}>
               Minimum: 100,000 sats. Subject to capital guardrails and on-chain balance.
             </p>
+            {box.typed !== null && <NotSats typed={box.typed} usdPerBtc={usableUsd(rate)} />}
             {capacity > 0 && capacity < 100_000 && (
               <div style={{ fontSize: "0.875rem", color: "var(--red)", marginTop: 4 }}>
                 Channel capacity must be at least 100,000 sats.

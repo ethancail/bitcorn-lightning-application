@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AutoPayConfig, type AutoPayAlert, type ExchangeRate } from "../api/client";
 import { formatDistanceToNow } from "date-fns";
 import { autoPayCanEnable, trustCopy, trustStateOfAutoPayConfig } from "./paymentTrust";
+import { autoPayWaits } from "./subscriptionBanner";
 import { usableUsd } from "./amount/Amount";
 import { inlineAmount } from "./amount/inlineAmount";
 import { MEMBERSHIP_COPY as COPY } from "./membership/membershipDescriptor";
@@ -66,6 +67,10 @@ export function useAutoRenew(): AutoRenew {
   return { cfg, loadFailed, save, toggle };
 }
 
+/** The new price, while it waits for the member's yes and nothing is paid; else null. */
+const waitingPrice = (cfg: AutoPayConfig | null, usd: number | null): string | null =>
+  cfg?.price_change_pending && cfg.current_price != null ? inlineAmount(cfg.current_price, usd) : null;
+
 /** The always-visible switch and its one line (R2). payBlocked: payBlocked(status)
  *  from paymentTrust.ts; while true, no line says the node pays (G3 finding 3):
  *  on, the line is the pointer to the panel's notice; off, the off line. */
@@ -100,7 +105,8 @@ export function AutoRenewSwitch({
   const trustText = trust ? trustCopy(trust, s4Price).text : null;
   const canEnable = autoPayCanEnable(cfg);
 
-  const line = !cfg ? null : enabled ? (payBlocked ? COPY.autoPayPaused : pauseAhead ? COPY.switchOnBeforePause : COPY.switchOn) : COPY.switchOff;
+  const waits = waitingPrice(cfg, usableUsd(rate));
+  const line = !cfg ? null : enabled ? (payBlocked ? COPY.autoPayPaused : waits ? autoPayWaits(waits) : pauseAhead ? COPY.switchOnBeforePause : COPY.switchOn) : COPY.switchOff;
 
   return (
     <div className="membership-switch">
@@ -120,7 +126,7 @@ export function AutoRenewSwitch({
           {known && <span className="membership-switch-state">{enabled ? COPY.on : COPY.off}</span>}
         </label>
       </div>
-      {line && <p className="membership-switch-line sub-held"><Held ruler={SWITCH_LINE_RULER}>{line}</Held></p>}
+      {line && <p className="membership-switch-line sub-held"><Held ruler={SWITCH_LINE_RULER}><Sentence text={line} amounts={waits ? [waits] : []} /></Held></p>}
       {/* settings-layout-shift: while the read is out, the line's place says
           so, and holds its space for the line that replaces it. */}
       {!cfg && !loadFailed && (
@@ -173,7 +179,7 @@ export function AutoRenewAbout({
   }
 
   const pauseDate = new Date(pausesOn).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  const paysLine = pausesOn <= Date.now() ? COPY.aboutLapsedNow(price) : COPY.aboutIfLapses(price, pauseDate);
+  const paysLine = waitingPrice(cfg, usd) ? autoPayWaits(price) : pausesOn <= Date.now() ? COPY.aboutLapsedNow(price) : COPY.aboutIfLapses(price, pauseDate);
 
   return (
     <div className="membership-about">

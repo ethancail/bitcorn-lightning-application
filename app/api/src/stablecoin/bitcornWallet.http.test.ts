@@ -156,7 +156,7 @@ it("off, or on the treasury: no such routes, and the wallet status is exactly wh
   expect((await call("GET", "/api/stablecoin/wallet")).body).toEqual({ ...before, bitcorn_wallet_url: "https://wallet.test", wallet_kind: "other", test_network: true });
 });
 
-// Catches: a payment made once shown twice in the member's list; one that has no other row left out of it.
+// Catches: a payment made once shown twice in the member's list; one that has no other row left out of it, or shown with no word that the network dropped it.
 it("a payment that came back under another hash is one line in the list, and one that didn't come back stays", async () => {
   const row = (n: number, tradeRef: string) => upsertSettlementEvent({
     blockNumber: n, txHash: ref(n), logIndex: 0, senderAddress: LINKED, recipientAddress: SELLER, amountUnits: 5_000_000n, feeUnits: 12_500n, tradeRef, settledAt: 1, discoveredAt: 1,
@@ -164,7 +164,31 @@ it("a payment that came back under another hash is one line in the list, and one
   row(1, ref(71)); row(2, ref(71)); row(3, ref(72));
   db.prepare("UPDATE base_settlement_event SET chain_id = 84532, router_address = ?").run(FOREIGN);
   db.prepare("UPDATE base_settlement_event SET missing_since = 5 WHERE block_number IN (1, 3)").run();
-  expect((await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => s.block_number)).toEqual([3, 2]);
+  const list = async () => (await call("GET", "/api/stablecoin/settlements")).body.settlements.map((s: any) => [s.block_number, s.missing_since]);
+  expect(await list()).toEqual([[3, 5], [2, null]]);
+});
+
+// Catches: a payment that no page of the list has, because a stranger put more into one block than a page holds; and the member's own small one left out with the dust.
+it("read page by page the list has every payment once, however many are in one block, and without dust only what came in under a cent is missing", async () => {
+  const add = (block: number, log: number, units: bigint, sent = false) => upsertSettlementEvent({
+    blockNumber: block, txHash: ref(block), logIndex: log, senderAddress: sent ? LINKED : SELLER, recipientAddress: sent ? SELLER : LINKED, amountUnits: units, feeUnits: 0n, tradeRef: ref(1000 * block + log), settledAt: 1, discoveredAt: 1,
+  });
+  add(1, 0, 5_000_000n, true);
+  for (let i = 0; i < 7; i++) add(2, i, 1n);
+  add(2, 7, 10_000n); add(2, 8, 9_999n); add(2, 9, 1n, true);
+  const all = async (more: string) => {
+    const got: string[] = [];
+    for (let at = "", i = 0; i < 20; i++) {
+      const { settlements, next_before_block } = (await call("GET", `/api/stablecoin/settlements?limit=2${at}${more}`)).body;
+      got.push(...settlements.map((s: any) => `${s.block_number}.${s.log_index}`));
+      if (next_before_block === null) break;
+      const last = settlements.at(-1);
+      at = `&before_block=${last.block_number + 1}&before_log_index=${last.log_index}`;
+    }
+    return got;
+  };
+  expect(await all("")).toEqual(["2.9", "2.8", "2.7", "2.6", "2.5", "2.4", "2.3", "2.2", "2.1", "2.0", "1.0"]);
+  expect(await all("&without_dust=1")).toEqual(["2.9", "2.7", "1.0"]);
 });
 
 // Catches: a payment dated by when this node read it, with no word that it isn't the payment's own time; and one that a wallet linked before made, likewise.

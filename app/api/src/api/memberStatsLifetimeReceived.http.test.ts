@@ -1,14 +1,15 @@
 // guards: money
 // Route-level coverage for lifetime_received_sats on GET /api/member/stats
-// (P6-1, PR 6): the farmer dashboard's "Received, lifetime" detail.
+// (P6-1, PR 6): the dashboard's "Received so far".
 //
 // It is SUM(tokens) over payments_inbound — every settled inbound invoice the
-// sync loop has recorded — so it must:
+// sync loop has recorded, less the node's own top-ups — so it must:
 //   - read 0 on a node that has received nothing (a real zero, not a missing
 //     field: the web shows "—" only when the field is absent);
 //   - sum every row, not count them, and not only the app-made invoices that
 //     network_payments links (that table marks a receipt settled only after
 //     the Payments page runs its settlement sync);
+//   - leave out the node's own top-ups (Loop In), which are the member's own money;
 //   - stay on the route's SQLite side, so it is there during an LND fault.
 //
 // Harness: a scratch DB and the real handleRequest. No LND contact: the
@@ -72,6 +73,7 @@ beforeEach(() => {
   lndState.throws = false;
   db.prepare("DELETE FROM payments_inbound").run();
   db.prepare("DELETE FROM network_payments").run();
+  db.prepare("DELETE FROM swap_executions").run();
 });
 
 afterAll(() => {
@@ -96,6 +98,15 @@ describe("GET /api/member/stats → lifetime_received_sats", () => {
     receive("d".repeat(64), 30_000);
     const linked = db.prepare("SELECT COUNT(*) AS n FROM network_payments").get() as { n: number };
     expect(linked.n).toBe(0);
+    expect((await stats()).body.lifetime_received_sats).toBe(30_000);
+  });
+
+  it("leaves out the node's own top-up, and nothing else", async () => {
+    const swap = db.prepare("INSERT INTO swap_executions (id, swap_request_id, provider, provider_swap_id, status, started_at) VALUES (?, ?, 'loop', ?, 'completed', 1)");
+    swap.run("e1", "r1", "1".repeat(64));
+    swap.run("e2", "r2", null); // a swap whose hash isn't known hides no payment
+    receive("1".repeat(64), 500_000);
+    receive("2".repeat(64), 30_000);
     expect((await stats()).body.lifetime_received_sats).toBe(30_000);
   });
 

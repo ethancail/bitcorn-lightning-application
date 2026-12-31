@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
   AreaChart,
   Area,
@@ -191,23 +191,24 @@ export default function BitcoinPriceGraph({ rate }: { rate: ExchangeRate | null 
   const [error, setError] = useState(false);
   const [plotRef, plot] = usePlotBox();
 
-  const load = useCallback(async () => {
-    try {
-      setData(await fetchHistoricPrices(period));
-      setError(false);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [period]);
-
   useEffect(() => {
+    // An answer for a span that is no longer chosen would stand under the new one's name.
+    let chosen = true;
+    const load = async () => {
+      const prices = await fetchHistoricPrices(period).catch(() => null);
+      if (!chosen) return;
+      if (prices) setData(prices);
+      setError(prices === null);
+      setLoading(false);
+    };
     setLoading(true);
-    load();
+    void load();
     const id = setInterval(load, REFRESH_MS);
-    return () => clearInterval(id);
-  }, [load]);
+    return () => {
+      chosen = false;
+      clearInterval(id);
+    };
+  }, [period]);
 
   // Price change calculation. None without the history, or from an old price: it
   // would not be the change up to now.

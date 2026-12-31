@@ -187,7 +187,7 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
   const payments: Payments = bitcorn?.linked ? { ...fromHere, pending: [...bitcorn.onTheirWay, ...fromHere.pending] } : fromHere;
 
   // The day of each. With the BitCorn wallet linked WalletHome asks for them itself.
-  const timeOf = useBlockTimes(bitcorn?.linked ? [] : payments.rows);
+  const timeOf = useBlockTimes(bitcorn?.linked ? [] : [...payments.rows, ...payments.known.filter((r) => r.direction === "sent")]);
 
   // One that MetaMask may have sent, and that the node has: it went. It isn't in doubt any more, and still holds the same bill (twoWallets.ts).
   // Nor is it "on its way" any more: the list has a line of its own for it.
@@ -365,8 +365,9 @@ function StablecoinPage({ subStatus, treasury = false }: { subStatus: Subscripti
                 registeredWalletAddress={walletAddress}
                 subscriptionStatus={subStatus}
                 balance={balanceHuman}
-                people={paidPeople(payments.rows)}
-                rows={payments.rows}
+                people={paidPeople(payments.known)}
+                rows={payments.known}
+                whole={payments.whole && cursor !== null && cursor.staleness_label !== "never_synced"}
                 timeOf={timeOf}
                 pending={payments.pending}
                 payAgainTo={openTask.to}
@@ -505,7 +506,7 @@ function SentPanel({ payment, failed }: { payment: SentPayment; failed: boolean 
 
 function balanceNote(balance: BalanceResponse | null, onItsWay: bigint, awaitingFirstSync: boolean): string {
   if (!balance) return awaitingFirstSync ? "Checking your balance…" : "We can't read your balance right now";
-  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is on its way out`;
+  if (onItsWay > 0n) return `${formatUsdcGrouped(onItsWay)} is being confirmed.`;
   const seconds = Math.max(0, Math.floor(balance.staleness_seconds));
   if (seconds < 60) return `Updated ${plural(seconds, "second")} ago`;
   if (seconds < 3600) return `Updated ${plural(Math.floor(seconds / 60), "minute")} ago`;

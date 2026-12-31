@@ -63,7 +63,7 @@ export function OnrampNotice<A extends string>({
     <>
       <div role="status">
         {state.kind === "opened" && <p>Coinbase opened in a new tab. {opened(state.asset)}</p>}
-        {state.kind === "expired" && <p>That Coinbase page expired, and nothing was bought. Start again.</p>}
+        {state.kind === "expired" && <p>That Coinbase link has expired. If you already bought, it's on its way. If not, start again.</p>}
       </div>
       <div role="alert">
         {state.kind === "error" && (
