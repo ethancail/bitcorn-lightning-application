@@ -1785,8 +1785,8 @@ function ChannelsPage() {
         const unclassifiedLanes: LaneChannel[] = [];
 
         for (const c of channels) {
-          // Skip channels that are in the process of closing — they appear in the CLOSING section
-          if (closingPubkeys.has(c.peer_pubkey)) continue;
+          // The one closed here stands under Closing. Only this one: its member may have another, live.
+          if (closeResult?.channelId === c.channel_id && closingPubkeys.has(c.peer_pubkey)) continue;
 
           const contact = findContact(c.peer_pubkey, contacts);
           const tags = (contact?.tags ?? []).map((t) => t.toLowerCase());

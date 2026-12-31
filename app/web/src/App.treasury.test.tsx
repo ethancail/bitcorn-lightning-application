@@ -1,6 +1,6 @@
 // guards: money, logic
 // catches: the setup wizard changing a setting nobody touched, confirming values it never read, or opening
-// by itself after a failed read.
+// by itself after a failed read; and a live channel missing while another to the same member closes.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -125,4 +125,13 @@ it.each(["getFeePolicy", "getTreasuryMetrics"] as const)("%s failed once: the wi
   await open("/channels");
   expect(window.location.pathname).toBe("/channels");
   if (read === "getFeePolicy") expect(localStorage.getItem("bitcorn_setup_done")).toBeNull();
+});
+
+it("a live channel stays in the list while another to the same member closes", async () => {
+  const peer = "02" + "b".repeat(64);
+  stub.getContacts.mockResolvedValue([{ id: 1, pubkey: peer, name: "Smith Farm", tags: ["farmer"] }]);
+  stub.getChannels.mockResolvedValue([{ channel_id: "9", peer_pubkey: peer, capacity_sat: 5_000_000, local_balance_sat: 4_000_000, remote_balance_sat: 1_000_000, active: 1, is_initiator: 1 }]);
+  stub.getPendingChannels.mockResolvedValue([{ peer_pubkey: peer, capacity_sat: 1_000_000, status: "closing" }]);
+  await open("/channels");
+  expect([...document.querySelectorAll(".data-table .td-primary")].map((c) => c.textContent)).toEqual(["Smith Farm"]);
 });
