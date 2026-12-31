@@ -63,6 +63,11 @@ export default function GettingStarted({ start, unknown, neverRead, status, wait
               <p><b>Buy bitcoin.</b></p>
             ) : start.buy === "underWay" ? (
               <p><b>Buy bitcoin.</b> {amount(wallet!.pending)} is on its way. It counts once the network confirms it.</p>
+            ) : start.buy === "unknown" && wallet ? (
+              <p>
+                <b>Your node's wallet has {amount(wallet.confirmed)}.</b>{" "}
+                {asked ? "That covers the membership. The network fee isn't known right now." : "Whether you need more isn't known right now."}
+              </p>
             ) : (
               <>
                 <p>
