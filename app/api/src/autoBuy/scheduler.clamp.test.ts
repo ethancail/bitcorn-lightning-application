@@ -172,6 +172,16 @@ describe("K-1 · a stale cursor fires once and records what it passed over", () 
     ]);
   });
 
+  // catches: a stop between the rows and the moved date, after which the member is offered the same missed buys twice
+  it("a stop before the date has moved leaves no missed row behind", async () => {
+    seedConfig({ next_run_at: NOW - 4 * WEEK });
+    db.exec("CREATE TRIGGER stop BEFORE UPDATE OF last_run_at ON autobuy_config BEGIN SELECT RAISE(ABORT, 'stop'); END");
+    await expect(runTick(db)).rejects.toThrow("stop");
+    db.exec("DROP TRIGGER stop");
+    await runTick(db);
+    expect(rowsOf("skipped_missed_interval")).toHaveLength(3);
+  });
+
   it("a missed row states the amount and refuses to invent a retroactive valuation", async () => {
     seedConfig({ next_run_at: NOW - 4 * WEEK });
     await runTick(db);

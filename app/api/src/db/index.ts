@@ -14,6 +14,9 @@ fs.mkdirSync(DB_DIR, { recursive: true, mode: 0o700 });
 export const db = new Database(DB_PATH);
 
 db.pragma("journal_mode = WAL");
+// ⚠ In WAL mode better-sqlite3's own setting is NORMAL: a power cut can then undo writes that had
+// finished, and a payment written down before it was sent would go out again.
+db.pragma("synchronous = FULL");
 db.pragma("foreign_keys = ON");
 
 /** @deprecated Database is now initialized at module load time. Kept for backward compatibility. */
