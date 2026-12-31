@@ -44,7 +44,7 @@ function loadOrCreateMasterKey(): Buffer {
   const dir = dirname(MASTER_KEY_PATH);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const key = randomBytes(32);
-  writeFileSync(MASTER_KEY_PATH, key, { mode: 0o600 });
+  writeFileSync(MASTER_KEY_PATH, key, { mode: 0o600, flush: true });
   console.log(`[credentials] initialized master key at ${MASTER_KEY_PATH}`);
   return key;
 }

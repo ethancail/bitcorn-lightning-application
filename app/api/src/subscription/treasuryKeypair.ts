@@ -51,7 +51,7 @@ async function generateAndPersist(): Promise<StoredKeyfile> {
   };
   const dir = dirname(SIGNING_KEY_PATH);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(SIGNING_KEY_PATH, JSON.stringify(file, null, 2), { mode: 0o600 });
+  writeFileSync(SIGNING_KEY_PATH, JSON.stringify(file, null, 2), { mode: 0o600, flush: true });
   // Spec §3.1: log the JWK with a clearly-prefixed marker and the
   // operator runbook on first generation so the operator sees what
   // they need to copy into the Worker secret. The log fires exactly
