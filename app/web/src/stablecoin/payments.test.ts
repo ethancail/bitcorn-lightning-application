@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import type { AskedPayment, SettlementRow } from "./client";
 import { parseUsdcAmount, withoutThousandsCommas } from "./contract";
-import { byPlace, nextStartStep, paidPeople, readOn, refreshed, sameBillPaidAt, untilCounted, withNewest } from "./payments";
+import { byPlace, droppedBill, nextStartStep, paidPeople, readOn, refreshed, sameBillPaidAt, untilCounted, withNewest } from "./payments";
 import { refsIn } from "./unclearTries";
 
 const SELLER = "0x" + "c2".repeat(20);
@@ -162,4 +162,12 @@ describe("the same bill, paid in the last three days", () => {
     ["more than three days ago", paidAt([old], 73)],
     ["at a time nobody knows yet", paidAt([old], undefined)],
   ])("isn't: %s", (_, at) => expect(at).toBeNull());
+
+  // Catches a bill paid a second time unwarned while its dropped payment can still come back.
+  it("is told of when the network dropped its payment, for three days", () => {
+    const told = (r: SettlementRow, gets = 850_000_000n) => droppedBill([r], SELLER, gets, NOW)?.trade_ref;
+    const dropped = { ...old, missing_since: NOW - HOUR };
+    expect(told(dropped)).toBe(old.trade_ref);
+    for (const none of [told(old), told({ ...old, missing_since: NOW - 73 * HOUR }), told(dropped, 850_010_000n)]) expect(none).toBeUndefined();
+  });
 });

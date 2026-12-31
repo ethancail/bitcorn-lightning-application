@@ -92,13 +92,20 @@ export function paidPeople(rows: readonly SettlementRow[]): PaidPerson[] {
   return [...people.values()];
 }
 
+const isBill = (r: SettlementRow, to: string, gets: bigint) =>
+  r.direction === "sent" && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets);
+
+/** The same bill, by a payment that the network dropped in the last three days: it may still come back. */
+export const droppedBill = (rows: readonly SettlementRow[], to: string, gets: bigint, now = Date.now()): SettlementRow | undefined =>
+  rows.find((r) => !!r.missing_since && now - r.missing_since < AGAIN_MS && isBill(r, to, gets));
+
 /**
  * When this wallet last paid the same bill: the same address, and the same to the cent for them, in the last three days. Null when it didn't,
  * or when nobody can say yet when that was. What they got is compared, not what left: the fee can have changed since.
  */
 export function sameBillPaidAt(rows: readonly SettlementRow[], to: string, gets: bigint, timeOf: (block: number) => number | undefined, now = Date.now()): number | null {
   const times = rows
-    .filter((r) => r.direction === "sent" && !r.missing_since && r.recipient_address.toLowerCase() === to.trim().toLowerCase() && inCents(netUnits(r)) === inCents(gets))
+    .filter((r) => !r.missing_since && isBill(r, to, gets))
     .map((r) => timeOf(r.block_number))
     .filter((at): at is number => at !== undefined && now - at < AGAIN_MS);
   return times.length > 0 ? Math.max(...times) : null;

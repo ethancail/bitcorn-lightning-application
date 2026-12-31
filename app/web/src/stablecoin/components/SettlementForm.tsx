@@ -29,7 +29,7 @@ import { AMOUNT_TYPED } from "../amountTyped";
 import type { ContractStateResponse, SettlementRow, SyncCursorResponse } from "../client";
 import { formatUsdcExact, formatUsdcGrouped, inCents, withoutThousandsCommas } from "../contract";
 import { feePreviewSplit, shownBill } from "../feePreview";
-import { sameBillPaidAt, timesPaid, type PaidPerson } from "../payments";
+import { droppedBill, sameBillPaidAt, timesPaid, type PaidPerson } from "../payments";
 import type { PendingEntry } from "../pendingStore";
 import { isRailGated } from "../railAccess";
 import { isAddressLike } from "../submitGuard";
@@ -398,7 +398,7 @@ export default function SettlementForm({
     (p) => p.status === "submitted" && p.recipient_address.toLowerCase() === recipient.trim().toLowerCase(),
   );
   const same = (address: string) => address.toLowerCase() === recipient.trim().toLowerCase();
-  const maybeSent = bitcorn?.inDoubt.find((p) => same(p.recipient_address));
+  const maybeSent = bitcorn?.inDoubt.find((p) => same(p.recipient_address)) ?? (split ? droppedBill(rows, recipient, split.gets) : undefined);
   // By another wallet that was linked here: the list doesn't have it. It is told of, and takes the warning about a new address away no more than a
   // word to the node does: a device on the member's network can link a wallet of its own for a moment, and pay its own address a cent.
   const paidByAnother = known.find((p) => p.state === "went" && same(p.recipient));
