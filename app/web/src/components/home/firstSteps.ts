@@ -33,6 +33,8 @@ export type StartFacts = {
   synced: boolean | null;
   /** The node's own bitcoin wallet. null: not read. */
   wallet: { confirmed: number; pending: number; everArrived: boolean } | null;
+  /** The membership alone, in sats. null: not known. */
+  price: number | null;
   /** The membership and its network fee, in sats. null: not known. */
   needed: number | null;
   membership: Membership;
@@ -40,7 +42,7 @@ export type StartFacts = {
 
 export type Start = { sync: StepState; buy: StepState; pay: StepState; allDone: boolean };
 
-export function startOf({ synced, wallet, needed, membership }: StartFacts): Start {
+export function startOf({ synced, wallet, price, needed, membership }: StartFacts): Start {
   const sync: StepState = synced === null ? "unknown" : synced ? "done" : "underWay";
   const pay: StepState =
     membership === null || membership === "lapsed" ? "unknown"
@@ -53,6 +55,8 @@ export function startOf({ synced, wallet, needed, membership }: StartFacts): Sta
     // Once it is paid for, the wallet may be empty again: what counts is that bitcoin came.
     : paying ? (wallet.everArrived || wallet.confirmed > 0 ? "done" : "skipped")
     : needed !== null && wallet.confirmed >= needed ? "done"
+    // The price is there and the fee isn't known: not surely enough, and no reason to buy more.
+    : needed === null && price && wallet.confirmed >= price ? "unknown"
     : wallet.pending > 0 ? "underWay"
     : "next";
   return { sync, buy, pay, allDone: sync === "done" && pay === "done" && (buy === "done" || buy === "skipped") };

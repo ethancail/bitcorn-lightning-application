@@ -107,7 +107,7 @@ Key classes:
 
 `useAppStatus()` fetches `/api/node` → branches on `node_role`:
 - `"treasury"` + `localStorage.bitcorn_setup_done === "1"` → `AppShell` (treasury dashboard)
-- `"treasury"` without localStorage flag → wizard (`/setup`)
+- `"treasury"` without localStorage flag → wizard (`/setup`) when the node says that no fee was ever saved; when it was, or the read failed → `AppShell`
 - any other role (`"member"`, `"external"`, `"unsynced"`, errors) → `MemberShell`
 
 All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the no-channel state contextually via a `ConnectToHub` form — no routing-level gate based on membership status.

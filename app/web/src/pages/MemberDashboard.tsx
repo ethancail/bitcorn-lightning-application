@@ -112,6 +112,7 @@ export default function MemberDashboard() {
       pending: cameIn.pending_balance_sat,
       everArrived: cameIn.recent_deposits.some((d) => d.is_confirmed),
     },
+    price: subStatus?.applicable === true ? subStatus.price_sats : null,
     needed: quote.data ? quote.data.amount_sats + quote.data.estimated_fee_sats : null,
     membership,
   });
@@ -235,7 +236,7 @@ export default function MemberDashboard() {
                 sync: stats.state === "reading" ? "Checking…"
                   : stats.state === "failed" ? "Couldn't read your node"
                   : readAt !== null ? `Last read ${ageLabel(readAt, Date.now())}` : undefined,
-                buy: neverRead ? undefined : money.state === "failed" || money.data?.wallet === null ? "Couldn't read your node's wallet" : "Checking…",
+                buy: neverRead || cameIn ? undefined : money.state === "failed" || money.data?.wallet === null ? "Couldn't read your node's wallet" : "Checking…",
                 pay: neverRead ? undefined : membershipRead.state === "reading" ? "Checking…" : "Couldn't read your membership",
               }}
               status={subStatus}

@@ -4,10 +4,10 @@ import "./font.css"; // Z4: the font faces and tokens, self-hosted; before style
 import "./styles.css";
 import bitcornLogo from "./assets/bitcorn-logo.svg";
 import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
-import { api, type NodeInfo, type TreasuryFeePolicy, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
+import { api, type NodeInfo, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
 import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
-import Wizard from "./pages/Wizard";
+import Wizard, { feeNeverSaved } from "./pages/Wizard";
 import MemberDashboard from "./pages/MemberDashboard";
 import Charts from "./pages/Charts";
 import Contacts from "./pages/Contacts";
@@ -170,23 +170,18 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
             setStatus("treasury");
             return;
           }
-          Promise.all([
-            api
-              .getTreasuryMetrics()
-              .catch((e: { status?: number }) => ({ _error: e.status ?? 0 })),
-            api.getFeePolicy().catch(() => null),
-          ]).then(([metrics, feePolicy]) => {
-            const metricsError = "_error" in (metrics as object);
-            const feeNotSet =
-              feePolicy == null ||
-              (feePolicy as TreasuryFeePolicy).fee_rate_ppm === 0;
-            if (metricsError || feeNotSet) {
-              setStatus("treasury_setup");
-            } else {
-              localStorage.setItem("bitcorn_setup_done", "1");
-              setStatus("treasury");
-            }
-          });
+          api.getFeePolicy().then(
+            (fee) => {
+              if (feeNeverSaved(fee)) {
+                setStatus("treasury_setup");
+              } else {
+                localStorage.setItem("bitcorn_setup_done", "1");
+                setStatus("treasury");
+              }
+            },
+            // Not read is not "never set up": the next visit asks again.
+            () => setStatus("treasury"),
+          );
         } else {
           // All non-treasury nodes — member, external, unsynced — same shell
           setStatus("node");
@@ -1790,8 +1785,8 @@ function ChannelsPage() {
         const unclassifiedLanes: LaneChannel[] = [];
 
         for (const c of channels) {
-          // Skip channels that are in the process of closing — they appear in the CLOSING section
-          if (closingPubkeys.has(c.peer_pubkey)) continue;
+          // The one closed here stands under Closing. Only this one: its member may have another, live.
+          if (closeResult?.channelId === c.channel_id && closingPubkeys.has(c.peer_pubkey)) continue;
 
           const contact = findContact(c.peer_pubkey, contacts);
           const tags = (contact?.tags ?? []).map((t) => t.toLowerCase());

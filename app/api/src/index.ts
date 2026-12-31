@@ -3493,15 +3493,18 @@ async function dispatchRequest(
         )
         .get(cutoff30d) as { total: number };
 
-      // Lifetime received (P6-1, PR 6): the farmer dashboard's "Received,
-      // lifetime" detail (J7 — never a headline number). payments_inbound holds
+      // Lifetime received (P6-1, PR 6): the dashboard's "Received so far"
+      // (J7 — never a headline number). payments_inbound holds
       // every settled inbound invoice, written by the sync loop
       // (lightning/persist-inbound.ts), so this is SQLite like the rest of the
       // route: no LND read, and no dependence on the Payments page's
-      // settlement sync. It counts every settled receipt, a Loop In payment
-      // included, which is why the UI calls it "received", not "earnings".
+      // settlement sync. The node's own top-ups arrive as payments too: a Loop In's
+      // hash is its payment's, and they are left out.
       const receivedLifetime = db
-        .prepare("SELECT COALESCE(SUM(tokens), 0) as total FROM payments_inbound")
+        .prepare(
+          `SELECT COALESCE(SUM(tokens), 0) as total FROM payments_inbound p
+           WHERE NOT EXISTS (SELECT 1 FROM swap_executions s WHERE s.provider_swap_id = p.payment_hash)`
+        )
         .get() as { total: number };
 
       // ── The LND TLS certificate's expiry, read from local disk. ──
