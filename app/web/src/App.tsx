@@ -7,7 +7,7 @@ import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
 import { api, type NodeInfo, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
 import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
-import Wizard, { feeNeverSaved } from "./pages/Wizard";
+import TreasurySetup, { feeNeverSaved } from "./pages/TreasurySetup";
 import MemberDashboard from "./pages/MemberDashboard";
 import Charts from "./pages/Charts";
 import Contacts from "./pages/Contacts";
@@ -40,6 +40,7 @@ import { ClosedChannelsPanel } from "./components/ClosedChannelsPanel";
 import { FeeCost } from "./components/amount/FeeCost";
 import { usableUsd } from "./components/amount/Amount";
 import { meansDollars, NotSats, useSatsBox } from "./components/amount/satsBox";
+import { percentText, ppmFromPercent } from "./components/percent";
 import { useNodeRate } from "./components/useNodeRate";
 import { NoRateNote } from "./components/amount/NoRateNote";
 import {
@@ -146,7 +147,7 @@ initTheme();
 // ─── App status hook ──────────────────────────────────────────────────────
 //
 // Determines which shell to render based on node_role:
-//   "treasury_setup" → wizard (/setup)
+//   "treasury_setup" → the setup page, at any address, while no fee was ever saved
 //   "treasury"       → treasury AppShell
 //   "node"           → member MemberShell (all non-treasury nodes)
 //
@@ -156,7 +157,7 @@ initTheme();
 
 type AppStatus = "loading" | "treasury_setup" | "treasury" | "node" | "unreachable";
 
-function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () => void } {
+function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () => void; leaveSetup: () => void } {
   const [status, setStatus] = useState<AppStatus>("loading");
   const [node, setNode] = useState<NodeInfo | null>(null);
 
@@ -166,19 +167,8 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
       .then((node) => {
         setNode(node);
         if (node.node_role === "treasury") {
-          if (localStorage.getItem("bitcorn_setup_done") === "1") {
-            setStatus("treasury");
-            return;
-          }
           api.getFeePolicy().then(
-            (fee) => {
-              if (feeNeverSaved(fee)) {
-                setStatus("treasury_setup");
-              } else {
-                localStorage.setItem("bitcorn_setup_done", "1");
-                setStatus("treasury");
-              }
-            },
+            (fee) => setStatus(feeNeverSaved(fee) ? "treasury_setup" : "treasury"),
             // Not read is not "never set up": the next visit asks again.
             () => setStatus("treasury"),
           );
@@ -205,7 +195,7 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
     return () => clearInterval(id);
   }, [status, check]);
 
-  return { status, node, retry: check };
+  return { status, node, retry: check, leaveSetup: () => setStatus("treasury") };
 }
 
 // ─── Shared Topbar ────────────────────────────────────────────────────────
@@ -708,7 +698,6 @@ const MEMBERSHIP_SECTION_ID = "settings-membership";
 function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
   /** This node offers the BitCorn wallet: the page has another name in the menu then. */
   const [dollarWallet, setDollarWallet] = useState(false);
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { key: navigationKey } = useLocation();
   // ?focus=membership: once the panel has loaded, scroll its section into view
@@ -858,23 +847,6 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
 
       {isTreasury && <FeePolicyPanel />}
       {isTreasury && <CapitalPolicyPanel />}
-
-      {isTreasury && (
-        <div className="settings-footer-row">
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              localStorage.removeItem("bitcorn_setup_done");
-              navigate("/setup");
-            }}
-          >
-            Re-run Setup Wizard
-          </button>
-          <p style={{ fontSize: "0.875rem", color: "var(--text-3)", margin: 0 }}>
-            Resets the setup flag and walks through initial configuration again.
-          </p>
-        </div>
-      )}
     </>
   );
 
@@ -959,7 +931,7 @@ type PolicyField = {
 
 const POLICY_FIELDS: PolicyField[] = [
   { key: "min_onchain_reserve_sats", label: "Min On-Chain Reserve", unit: "sats", help: "Minimum sats kept on-chain after channel opens", min: 0, step: 10000 },
-  { key: "max_deploy_ratio_ppm", label: "Max Deploy Ratio", unit: "ppm (parts per million)", help: "Max fraction of on-chain balance deployable into channels. 600000 = 60%, 900000 = 90%", min: 0, step: 50000 },
+  { key: "max_deploy_ratio_ppm", label: "Max Deploy Ratio", unit: "%", help: "The most of your bitcoin, wallet and channels together, that may be in channels" },
   { key: "max_peer_capacity_sats", label: "Max Per-Peer Capacity", unit: "sats", help: "Maximum total channel capacity to a single peer", min: 100000, step: 100000 },
   { key: "max_pending_opens", label: "Max Pending Opens", unit: "channels", help: "Maximum simultaneous channel opens in flight", min: 1, step: 1 },
   { key: "peer_cooldown_minutes", label: "Peer Cooldown", unit: "minutes", help: "Minimum wait between channel opens to the same peer", min: 0, step: 10 },
@@ -987,11 +959,13 @@ type PolicyCardProps = {
   onValueChange: (id: string, next: number) => void;
   /** Only for a card that counts in sats: the dollars typed into it, and what to do with them. */
   sats?: { dollars: string | undefined; onDollars: (id: string, typed: string | undefined) => void; usdPerBtc: number | null };
+  /** Only for a share, stored in ppm and shown in percent: what is typed stands as typed ("62." on the way to 62.5). */
+  percent?: { typed: string | null; onTyped: (id: string, typed: string) => void; like: string };
 };
 
 function PolicyCard({
   id, label, meta, value, unit, inputWidth = 150,
-  isEditing, isFocused, onEditRequest, onValueChange, sats,
+  isEditing, isFocused, onEditRequest, onValueChange, sats, percent,
 }: PolicyCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1014,9 +988,10 @@ function PolicyCard({
             aria-label={label}
             ref={inputRef}
             type="text"
-            inputMode="numeric"
-            value={sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
+            inputMode={percent ? "decimal" : "numeric"}
+            value={percent ? percent.typed ?? percentText(value) : sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
             onChange={(e) => {
+              if (percent) return percent.onTyped(id, e.target.value);
               const dollars = sats !== undefined && meansDollars(e.target.value);
               sats?.onDollars(id, dollars ? e.target.value : undefined);
               if (dollars) return;
@@ -1029,6 +1004,9 @@ function PolicyCard({
         </div>
         {sats?.dollars !== undefined && (
           <div style={{ gridColumn: "1 / -1" }}><NotSats typed={sats.dollars} usdPerBtc={sats.usdPerBtc} /></div>
+        )}
+        {percent?.typed != null && ppmFromPercent(percent.typed) === null && (
+          <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a percentage from 0 to 100, like {percent.like}.</div>
         )}
       </div>
     );
@@ -1046,7 +1024,7 @@ function PolicyCard({
         <div className="policy-card-meta">{meta}</div>
       </div>
       <div className="policy-card-value">
-        {value.toLocaleString()}
+        {percent ? percentText(value) : value.toLocaleString()}
         <span className="unit">{unit}</span>
         <span className="policy-card-caret">›</span>
       </div>
@@ -1057,6 +1035,9 @@ function PolicyCard({
 function FeePolicyPanel() {
   const [baseFee, setBaseFee] = useState(1000); // msat
   const [feeRate, setFeeRate] = useState(500); // ppm
+  // The rate as it is typed, in percent. What can't be read as one isn't saved.
+  const [rateTyped, setRateTyped] = useState<string | null>(null);
+  const unreadable = rateTyped !== null && ppmFromPercent(rateTyped) === null;
   const [loadedBaseFee, setLoadedBaseFee] = useState(1000);
   const [loadedFeeRate, setLoadedFeeRate] = useState(500);
   const [loading, setLoading] = useState(true);
@@ -1090,18 +1071,25 @@ function FeePolicyPanel() {
 
   function cancelEdit() {
     setBaseFee(loadedBaseFee);
-    setFeeRate(loadedFeeRate);
+    setFeeRate(loadedFeeRate); setRateTyped(null);
     setIsEditing(false);
     setFocusedField(null);
     setError(null);
   }
 
+  function handleRate(typed: string) {
+    setRateTyped(typed);
+    const ppm = ppmFromPercent(typed);
+    if (ppm !== null) setFeeRate(ppm);
+  }
+
   async function handleSave() {
+    if (unreadable) return;
     setSaving(true); setError(null); setSaved(false);
     try {
       const resp = await api.setFeePolicy(baseFee, feeRate);
       const { base_fee_msat: newBase, fee_rate_ppm: newRate } = resp.policy;
-      setBaseFee(newBase); setFeeRate(newRate);
+      setBaseFee(newBase); setFeeRate(newRate); setRateTyped(null);
       setLoadedBaseFee(newBase); setLoadedFeeRate(newRate);
       setIsEditing(false); setFocusedField(null);
       const n = resp.not_applied.length;
@@ -1145,7 +1133,7 @@ function FeePolicyPanel() {
   // Example fee for 100k payment
   const examplePayment = 100_000;
   const exampleFee = Math.round(baseFee / 1000) + Math.round(examplePayment * feeRate / 1_000_000);
-  const pctDisplay = (feeRate / 10_000).toFixed(2);
+  const pctDisplay = percentText(feeRate);
 
   return (
     <div ref={panelRef} className="panel ops" style={{ marginTop: 12 }}>
@@ -1196,13 +1184,14 @@ function FeePolicyPanel() {
             <PolicyCard
               id="fee_rate_ppm"
               label="Fee Rate"
-              meta={`Proportional fee per routed sat (${pctDisplay}%)`}
+              meta="The share you earn of every payment that passes through your channels"
               value={feeRate}
-              unit="ppm"
+              unit="%"
               isEditing={isEditing}
               isFocused={focusedField === "fee_rate_ppm"}
               onEditRequest={startEdit}
               onValueChange={(_id, v) => setFeeRate(v)}
+              percent={{ typed: rateTyped, onTyped: (_id, typed) => handleRate(typed), like: "0.05" }}
             />
 
             <div style={{ padding: "8px 12px", background: "var(--bg-1)", borderRadius: 6, fontSize: "0.875rem", color: "var(--text-2)" }}>
@@ -1214,7 +1203,7 @@ function FeePolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || (dirtyCount === 0 && !behind)}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || unreadable || (dirtyCount === 0 && !behind)}>
                   {saving ? "Applying..." : "Save Changes"}
                 </button>
               </div>
@@ -1231,7 +1220,9 @@ function CapitalPolicyPanel() {
   const [loadedPolicy, setLoadedPolicy] = useState<Record<string, number> | null>(null);
   // Dollars typed into a limit in sats. The limit itself stays what it was, and nothing is saved meanwhile.
   const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
-  const hasDollars = Object.values(dollars).some((typed) => typed !== undefined);
+  // The share as it is typed, in percent. What can't be read as one isn't saved either.
+  const [share, setShare] = useState<string | null>(null);
+  const unreadable = Object.values(dollars).some((typed) => typed !== undefined) || (share !== null && ppmFromPercent(share) === null);
   const usdPerBtc = usableUsd(useNodeRate().rate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1263,7 +1254,7 @@ function CapitalPolicyPanel() {
 
   function cancelEdit() {
     if (loadedPolicy) setPolicy(loadedPolicy);
-    setDollars({});
+    setDollars({}); setShare(null);
     setIsEditing(false); setFocusedField(null); setError(null);
   }
 
@@ -1273,13 +1264,19 @@ function CapitalPolicyPanel() {
     setSaved(false);
   }
 
+  function handleShare(key: string, typed: string) {
+    setShare(typed);
+    const ppm = ppmFromPercent(typed);
+    if (ppm !== null) handleChange(key, ppm);
+  }
+
   async function handleSave() {
-    if (!policy || hasDollars) return;
+    if (!policy || unreadable) return;
     setSaving(true); setError(null); setSaved(false);
     try {
       const updated = await api.setCapitalPolicy(policy as any);
       const rec = updated as unknown as Record<string, number>;
-      setPolicy(rec); setLoadedPolicy(rec);
+      setPolicy(rec); setLoadedPolicy(rec); setShare(null);
       setIsEditing(false); setFocusedField(null); setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (e: any) {
@@ -1360,13 +1357,14 @@ function CapitalPolicyPanel() {
                 label={f.label}
                 meta={f.help}
                 value={policy[f.key] ?? 0}
-                unit={f.unit === "ppm (parts per million)" ? "ppm" : f.unit}
+                unit={f.unit}
                 inputWidth={150}
                 isEditing={isEditing}
                 isFocused={focusedField === f.key}
                 onEditRequest={startEdit}
                 onValueChange={handleChange}
                 sats={f.unit === "sats" ? { dollars: dollars[f.key], onDollars: (id, typed) => setDollars((d) => ({ ...d, [id]: typed })), usdPerBtc } : undefined}
+                percent={f.unit === "%" ? { typed: share, onTyped: handleShare, like: "62.5" } : undefined}
               />
             ))}
 
@@ -1375,7 +1373,7 @@ function CapitalPolicyPanel() {
             {isEditing && (
               <div className="policy-action-row">
                 <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>Cancel</button>
-                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0 || hasDollars}>
+                <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={saving || dirtyCount === 0 || unreadable}>
                   {saving ? "Saving..." : "Save Changes"}
                 </button>
               </div>
@@ -2734,7 +2732,8 @@ function LiquidityPage() {
 // ─── Root router ──────────────────────────────────────────────────────────
 
 function Root() {
-  const { status, node, retry } = useAppStatus();
+  const { status, node, retry, leaveSetup } = useAppStatus();
+  const navigate = useNavigate();
 
   if (status === "unreachable") {
     return <ApiUnreachableScreen onRetry={retry} />;
@@ -2744,14 +2743,13 @@ function Root() {
     return <LoadingSplash />;
   }
 
+  if (status === "treasury_setup") {
+    return <TreasurySetup first={node} onLeave={(path) => { navigate(path); leaveSetup(); }} />;
+  }
+
   return (
     <Routes>
-      {/* The treasury's setup page. On a member node both its saves are refused,
-          so the address goes to the dashboard, as any unknown one does. */}
-      {status !== "node" && <Route path="/setup" element={<Wizard />} />}
-      {status === "treasury_setup" ? (
-        <Route path="*" element={<Navigate to="/setup" replace />} />
-      ) : status === "treasury" ? (
+      {status === "treasury" ? (
         <Route path="*" element={<AppShell first={node} />} />
       ) : (
         <Route path="*" element={<MemberShell first={node} />} />

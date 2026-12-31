@@ -100,14 +100,13 @@ Key classes:
 - Buttons: `.btn`, `.btn-primary/.outline/.ghost`
 - Forms: `.form-input`
 - States: `.loading-shimmer`, `.empty-state`, `.alert.critical/.warning/.info/.healthy`
-- Flow: `.wizard-*`, `.fade-in`
+- Flow: `.fade-in`; a new treasury's first page: `.first-start*`
 - Mobile (inside `@media max-width: 767px`): `.hamburger-btn`, `.sidebar-overlay`, `.sidebar-close-btn`, `.sidebar-mobile-header`, `.sidebar.open`
 
 ### Dual-Role Routing (`App.tsx`)
 
 `useAppStatus()` fetches `/api/node` → branches on `node_role`:
-- `"treasury"` + `localStorage.bitcorn_setup_done === "1"` → `AppShell` (treasury dashboard)
-- `"treasury"` without localStorage flag → wizard (`/setup`) when the node says that no fee was ever saved; when it was, or the read failed → `AppShell`
+- `"treasury"` → `AppShell` (treasury dashboard); but while the node says that no fee was ever saved (0 and 0, never applied), the setup page (`TreasurySetup`), at any address. A failed read is not "never saved": it gives `AppShell`, and the next visit asks again. Nothing is remembered in the browser
 - any other role (`"member"`, `"external"`, `"unsynced"`, errors) → `MemberShell`
 
 All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the no-channel state contextually via a `ConnectToHub` form — no routing-level gate based on membership status.
@@ -135,7 +134,9 @@ All non-treasury nodes get the same `MemberShell`. `MemberDashboard` handles the
 | `app/web/src/components/CornMovingAveragesChart.tsx` | Corn 50/100/200-day MAs; reuses `computeMA` + `interpolateCornPrices` |
 | `app/web/src/components/CommodityPricesPanel.tsx` | Price ticker strip (BTC + gold + corn + soy + wheat) |
 | `app/web/src/data/power-law-data.json` | ~10,000 daily entries, 2015-01-01 to 2042-05-31; bundled by Vite. Prices end 2026-02-20, and their source was never recorded: name one, with its terms, before refreshing them |
-| `app/web/src/pages/Wizard.tsx` | 5-screen treasury setup wizard |
+| `app/web/src/pages/TreasurySetup.tsx` | A new treasury's one setup page: the node, the fee in percent, the biggest channel. Saves the limits first, in one write, and the fee last; after an error it reads what the node has and says which half was saved |
+| `app/web/src/components/biggestChannel.ts` | What "the biggest channel" changes: `max_peer_capacity_sats` and `max_daily_deploy_sats`, only as far as needed; and what the wallet must hold for it |
+| `app/web/src/components/percent.ts` | A share in ppm shown and typed in percent, without rounding: the setup page's fee, Settings' share of bitcoin in channels |
 | `app/web/src/pages/AutomaticTransfers.tsx` | Drive-mode P3, redesigned (R48, R50, R51, R59): member route `/automatic-transfers` (nav after Withdraw / Top Up). One question, two answers as radio cards ("Wait for low fees" / "Move sooner", merchant "Top up sooner"), committed only by the one Save, which shows only when the form differs from the server. The minimum connection size appears as one sentence, only where it blocks. Limits are collapsed behind "Change limits" (one dollar fee limit, the daily budget, the daily max, each with a hint), with "How this works" as a toggle. Amounts are tap-for-sats. No "Turn on": "Automatic transfers aren't switched on yet." Fetches for itself (no shell read) |
 | `app/web/src/components/RadioCards.tsx` | Drive-mode's radio-card group (native radios in label cards), shaped like member-first-run-ui's proposed `Choice` so the page can move onto it |
 | `app/web/src/components/TapAmount.tsx` | The interim tap-for-sats amount (the amount component spec §1 items 3–8), used on Automatic transfers only until member-first-run-ui ships the component; its formats are re-exported from `amount/amountDescriptor.ts` |

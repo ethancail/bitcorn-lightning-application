@@ -5,7 +5,7 @@ name: BitCorn Lightning
 tagline: Self-optimizing Lightning capital allocation engine
 icon: https://raw.githubusercontent.com/ethancail/bitcorn-lightning-application/main/app/web/public/icon.png
 category: Finance
-version: "1.18.60"
+version: "1.18.61"
 port: 3200
 
 description: >
@@ -13,11 +13,11 @@ description: >
   hub-and-spoke Lightning Service Providers. It allocates capital across
   channels intelligently, rebalances only when profitable, tracks true net
   yield (forwarding fees minus rebalance costs), and enforces strict capital
-  guardrails. Features per-channel ROI scoring, dynamic fee adjustment, peer
-  profitability ranking, and automated capital rotation. Includes a dual-role
-  web UI — treasury dashboard for the hub operator and member dashboard for
-  spoke nodes — with in-app channel creation, Coinbase Onramp for on-chain
-  funding, and self-custodial Bitcoin withdrawals via built-in Loop.
+  guardrails. Features per-channel ROI scoring, peer profitability ranking,
+  and automated capital rotation. Includes a dual-role web UI — treasury
+  dashboard for the hub operator and member dashboard for spoke nodes — with
+  in-app channel creation, Coinbase Onramp for on-chain funding, and
+  self-custodial Bitcoin withdrawals via built-in Loop.
 
 developer: Bitcorn
 website: https://github.com/ethancail/bitcorn-lightning-application
@@ -27,4 +27,4 @@ repo: https://github.com/ethancail/bitcorn-lightning-application
 support: https://github.com/ethancail/bitcorn-lightning-application/issues
 gallery: []
 releaseNotes: |
-  A payment request now works for 24 hours and says until when, and My Payments shows by itself when it was paid. On the Stablecoin page you can look back at older payments, and the warning before paying the same bill twice looks back three days. If you pay a contact that was only imported, the app shows its key until you have edited the contact, because anybody can choose their node's name. If the membership price goes up, automatic renewal waits until you accept the new price. This release also has many small corrections. If your app was older than 1.18.59, the app has a new look, and My Dashboard starts with your bitcoin and the price chart. If it was older than 1.18.57, BitCorn's stablecoin fee now goes on top: you type what the other person should get. If it was older than 1.18.56, two more things are new: MetaMask can take its small network fee in USDC, so you no longer need to buy ETH first, and if you turned automatic renewal on and it got stuck, it starts again by itself, so your node may pay for a lapsed membership once it has enough bitcoin.
+  If the power goes out right after the app has sent money, it no longer forgets that when it starts again. Before, it could have paid your membership or bought bitcoin a second time. We know of nobody this happened to. If your app was older than 1.18.60, a payment request now works for 24 hours and says until when, My Payments shows by itself when it was paid, and automatic renewal waits until you accept a new price if the membership price goes up. If it was older than 1.18.59, the app has a new look, and My Dashboard starts with your bitcoin and the price chart. If it was older than 1.18.57, BitCorn's stablecoin fee now goes on top: you type what the other person should get. If it was older than 1.18.56, two more things are new: MetaMask can take its small network fee in USDC, so you no longer need to buy ETH first, and if you turned automatic renewal on and it got stuck, it starts again by itself, so your node may pay for a lapsed membership once it has enough bitcoin.
