@@ -27,6 +27,9 @@ import { dayWord } from "../components/home/autoBuyView";
 
 type Tab = "request" | "pay";
 
+/** How many payments the list shows at first, and how many more each time. */
+const PAGE = 50;
+
 export default function Payments({ title }: { title: string }) {
   const [tab, setTab] = useState<Tab>("request");
   const [payments, setPayments] = useState<NetworkPayment[]>([]);
@@ -45,13 +48,18 @@ export default function Payments({ title }: { title: string }) {
   // Reads can overlap now that the page also reads by itself: an older answer never replaces a newer one.
   const asked = useRef(0);
   const answered = useRef(0);
+  const wanted = useRef(PAGE);
+  const [more, setMore] = useState<"none" | "there" | "reading" | "failed">("none");
   const loadPayments = useCallback(async () => {
     const read = ++asked.current;
     try {
-      const data = await api.getNetworkPayments({ limit: 50 });
+      const count = wanted.current;
+      // One more than is shown tells whether there are more.
+      const data = await api.getNetworkPayments({ limit: count + 1 });
       if (read < answered.current) return;
       answered.current = read;
-      setPayments(data);
+      setPayments(data.slice(0, count));
+      setMore(data.length > count ? "there" : "none");
       setHistoryError(null);
     } catch (e: any) {
       if (read < answered.current) return;
@@ -59,8 +67,15 @@ export default function Payments({ title }: { title: string }) {
       // yet." — record the failure so the panel can show an error state
       // instead of a fake-empty. (Last-good rows, if any, stay on screen.)
       setHistoryError(e?.detail ?? e?.message ?? "fetch failed");
+      setMore((m) => (m === "reading" ? "failed" : m));
     }
   }, []);
+  const showMore = () => {
+    // From what is on the page, so a press after a failed one doesn't ask for twice as many.
+    wanted.current = payments.length + PAGE;
+    setMore("reading");
+    void loadPayments();
+  };
 
   useEffect(() => {
     Promise.all([
@@ -186,6 +201,14 @@ export default function Payments({ title }: { title: string }) {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {more !== "none" && (
+            <div className="panel-body" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-outline" onClick={showMore} disabled={more === "reading"}>
+                Show more
+              </button>
+              {more === "failed" && <span role="alert" style={{ fontSize: "0.875rem" }}>Your node didn't answer. Try again.</span>}
             </div>
           )}
         </div>

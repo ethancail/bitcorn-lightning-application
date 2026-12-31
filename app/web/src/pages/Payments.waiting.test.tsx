@@ -102,3 +102,18 @@ it("a request opened from the list says so too, and a hidden tab reads nothing u
   await pass(0);
   expect(request()).toContain("Paid.");
 });
+
+it("Show more reaches the older payments, a read by itself keeps them, and the button goes at the end", async () => {
+  held = Array.from({ length: 70 }, (_, i) => row(70 - i, i === 0 ? "pending" : "succeeded"));
+  const rows = () => host.querySelectorAll("tbody tr").length;
+  await open();
+  expect(rows()).toBe(50);
+  stub.getNetworkPayments.mockRejectedValueOnce(new Error("503"));
+  await press("Show more");
+  expect(rows()).toBe(50);
+  await press("Show more");
+  expect(rows()).toBe(70);
+  await pass(15_000);
+  expect(rows()).toBe(70);
+  expect(host.textContent).not.toContain("Show more");
+});
