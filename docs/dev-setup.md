@@ -215,7 +215,7 @@ To stop everything: `Ctrl+C` in the terminal running `dev:all`. Then release the
 
 A slot set up by the steps above still fails any check that needs the treasury's screens, a payment or a membership token. (Found 2026-11-18, when the OptiPlex's slot 1 failed three conditions of its first gate.) With the APIs running and the slot's lock held:
 
-1. **The treasury's fee policy.** Until its rate is above 0, the treasury tab goes to the setup wizard. Set it there or with the API; base 0 and 500 ppm is what the OptiPlex's slot 1 was given:
+1. **The treasury's fee policy.** Until one is saved, the treasury tab shows the setup page. Save it there or with the API; base 0 and 500 ppm is what the OptiPlex's slot 1 was given:
 
    ```bash
    curl -X POST http://localhost:3101/api/treasury/fee-policy -H 'Content-Type: application/json' -d '{"base_fee_msat":0,"fee_rate_ppm":500}'
@@ -321,7 +321,7 @@ The capture files are versioned in `scripts/capture/` and copied into `~/.bitcor
 
 | File | What it does |
 |------|--------------|
-| `setup-done.js` | Init script. Sets `localStorage.bitcorn_setup_done` on `localhost:5173`–`5175`, so captures skip the setup wizard. |
+| `setup-done.js` | Init script. Sets `localStorage.bitcorn_setup_done` on `localhost:5173`–`5175`. The app no longer reads it: a treasury without a saved fee shows its setup page in a capture too, so save one first ([above](#once-per-fresh-slot-four-steps-before-its-first-gate-or-capture)). |
 | `theme-probe.js` | Init script. Writes one line, `capture-probe scheme=<light\|dark> data-theme=<…> body-bg=<rgb(…)>`, into an element that is clipped out of sight but stays in the accessibility tree. `browser_snapshot` shows it; screenshots don't. It updates on load, on a `prefers-color-scheme` change and on a `data-theme` change. It has no role and no `aria-live`, and runs on `localhost:5173`–`5175` only. |
 | `scheme-light.json`, `scheme-dark.json` | MCP config files: `{"browser":{"contextOptions":{"colorScheme":"light"}}}` (or `"dark"`). |
 | `add-theme-probe.mjs` | Install helper. Adds `--init-script <theme-probe.js>` after `--init-script …/setup-done.js` in every server of a `capture-mcp.json`. Idempotent. |

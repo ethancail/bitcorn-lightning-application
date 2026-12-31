@@ -75,7 +75,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
   return res.json();
 }
 
-// ─── Namespaced API object (used by App, Wizard, Dashboard) ──────────────
+// ─── Namespaced API object (used by App, TreasurySetup, Dashboard) ──────────────
 
 export const api = {
   getNode: () => apiFetch<NodeInfo>("/api/node"),

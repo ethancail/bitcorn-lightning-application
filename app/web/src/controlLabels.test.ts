@@ -39,8 +39,8 @@ const CONTROLS: Array<{ file: string; marker: string; what: string }> = [
   { file: "pages/SwapOperations.tsx", marker: "value={typedAmount}", what: "swap type-to-confirm amount" },
   { file: "pages/WithdrawBitcoin.tsx", marker: "value={amount > 0", what: "withdrawal amount" },
   { file: "pages/WithdrawBitcoin.tsx", marker: "checked={allowOnce}", what: "allow a fee over the limit once" },
-  { file: "pages/Wizard.tsx", marker: "feeRatePpm:", what: "base fee rate" },
-  { file: "pages/Wizard.tsx", marker: "?? data[f.key]}", what: "capital policy guardrail" },
+  { file: "pages/TreasurySetup.tsx", marker: "value={feeTyped}", what: "treasury routing fee" },
+  { file: "pages/TreasurySetup.tsx", marker: "value={size > 0", what: "treasury's biggest channel" },
   { file: "stablecoin/components/SettlementForm.tsx", marker: "value={recipient}", what: "settlement recipient" },
   { file: "stablecoin/components/SettlementForm.tsx", marker: "value={amount}", what: "settlement amount" },
 ];

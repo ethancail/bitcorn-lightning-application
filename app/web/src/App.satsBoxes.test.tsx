@@ -136,20 +136,6 @@ it("the limits: Cancel takes the dollars away, and the limit is what it was", as
   expect(stub.setCapitalPolicy).toHaveBeenCalledWith({ ...POLICY, max_pending_opens: 4 });
 });
 
-it("the setup page's limits: no way on while dollars stand in one", async () => {
-  const label = "Max Daily Loss Cap (sats)";
-  await open("/setup");
-  await press(/^Next/);
-  await press(/^Next/);
-  await type(label, "$50");
-  await press(/^Next/);
-  expect(box(label)?.value).toBe("$50");
-  await type(label, "50000");
-  await press(/^Next/);
-  expect(box(label)).toBeNull();
-  expect(document.body.textContent).toContain("50,000");
-});
-
 it("the share in percent: 62.5 is saved as 62.5, and what can't be read holds back every other change", async () => {
   await open("/settings");
   await press(/^Max Deploy Ratio/);

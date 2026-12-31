@@ -7,7 +7,7 @@ import bitcornLogoLight from "./assets/bitcorn-logo-light.svg";
 import { api, type NodeInfo, type Contact, type PendingChannel, type AutoBuyAlertBadge, type ExchangeRate, type FeeEstimates, type FeeOptionKey, findContact, resolveContactName } from "./api/client";
 import BuyBitcoin from "./onramp/BuyBitcoin";
 import Dashboard from "./pages/Dashboard";
-import Wizard, { feeNeverSaved } from "./pages/Wizard";
+import TreasurySetup, { feeNeverSaved } from "./pages/TreasurySetup";
 import MemberDashboard from "./pages/MemberDashboard";
 import Charts from "./pages/Charts";
 import Contacts from "./pages/Contacts";
@@ -147,7 +147,7 @@ initTheme();
 // ─── App status hook ──────────────────────────────────────────────────────
 //
 // Determines which shell to render based on node_role:
-//   "treasury_setup" → wizard (/setup)
+//   "treasury_setup" → the setup page, at any address, while no fee was ever saved
 //   "treasury"       → treasury AppShell
 //   "node"           → member MemberShell (all non-treasury nodes)
 //
@@ -157,7 +157,7 @@ initTheme();
 
 type AppStatus = "loading" | "treasury_setup" | "treasury" | "node" | "unreachable";
 
-function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () => void } {
+function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () => void; leaveSetup: () => void } {
   const [status, setStatus] = useState<AppStatus>("loading");
   const [node, setNode] = useState<NodeInfo | null>(null);
 
@@ -167,19 +167,8 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
       .then((node) => {
         setNode(node);
         if (node.node_role === "treasury") {
-          if (localStorage.getItem("bitcorn_setup_done") === "1") {
-            setStatus("treasury");
-            return;
-          }
           api.getFeePolicy().then(
-            (fee) => {
-              if (feeNeverSaved(fee)) {
-                setStatus("treasury_setup");
-              } else {
-                localStorage.setItem("bitcorn_setup_done", "1");
-                setStatus("treasury");
-              }
-            },
+            (fee) => setStatus(feeNeverSaved(fee) ? "treasury_setup" : "treasury"),
             // Not read is not "never set up": the next visit asks again.
             () => setStatus("treasury"),
           );
@@ -206,7 +195,7 @@ function useAppStatus(): { status: AppStatus; node: NodeInfo | null; retry: () =
     return () => clearInterval(id);
   }, [status, check]);
 
-  return { status, node, retry: check };
+  return { status, node, retry: check, leaveSetup: () => setStatus("treasury") };
 }
 
 // ─── Shared Topbar ────────────────────────────────────────────────────────
@@ -709,7 +698,6 @@ const MEMBERSHIP_SECTION_ID = "settings-membership";
 function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
   /** This node offers the BitCorn wallet: the page has another name in the menu then. */
   const [dollarWallet, setDollarWallet] = useState(false);
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { key: navigationKey } = useLocation();
   // ?focus=membership: once the panel has loaded, scroll its section into view
@@ -859,23 +847,6 @@ function SettingsPage({ isTreasury }: { isTreasury?: boolean }) {
 
       {isTreasury && <FeePolicyPanel />}
       {isTreasury && <CapitalPolicyPanel />}
-
-      {isTreasury && (
-        <div className="settings-footer-row">
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              localStorage.removeItem("bitcorn_setup_done");
-              navigate("/setup");
-            }}
-          >
-            Re-run Setup Wizard
-          </button>
-          <p style={{ fontSize: "0.875rem", color: "var(--text-3)", margin: 0 }}>
-            Resets the setup flag and walks through initial configuration again.
-          </p>
-        </div>
-      )}
     </>
   );
 
@@ -2750,7 +2721,8 @@ function LiquidityPage() {
 // ─── Root router ──────────────────────────────────────────────────────────
 
 function Root() {
-  const { status, node, retry } = useAppStatus();
+  const { status, node, retry, leaveSetup } = useAppStatus();
+  const navigate = useNavigate();
 
   if (status === "unreachable") {
     return <ApiUnreachableScreen onRetry={retry} />;
@@ -2760,14 +2732,13 @@ function Root() {
     return <LoadingSplash />;
   }
 
+  if (status === "treasury_setup") {
+    return <TreasurySetup first={node} onLeave={(path) => { navigate(path); leaveSetup(); }} />;
+  }
+
   return (
     <Routes>
-      {/* The treasury's setup page. On a member node both its saves are refused,
-          so the address goes to the dashboard, as any unknown one does. */}
-      {status !== "node" && <Route path="/setup" element={<Wizard />} />}
-      {status === "treasury_setup" ? (
-        <Route path="*" element={<Navigate to="/setup" replace />} />
-      ) : status === "treasury" ? (
+      {status === "treasury" ? (
         <Route path="*" element={<AppShell first={node} />} />
       ) : (
         <Route path="*" element={<MemberShell first={node} />} />
