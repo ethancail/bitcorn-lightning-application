@@ -49,7 +49,8 @@ process.on("exit", () => {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(2));
 
 async function main() {
-  const socket = docker("port", container, "10009/tcp").split("\n")[0];
+  // Docker says 0.0.0.0 for a port open on every address; the node's certificate covers 127.0.0.1, not that.
+  const socket = docker("port", container, "10009/tcp").split("\n")[0].replace(/^0\.0\.0\.0:/, "127.0.0.1:");
   // Before the app's modules load: they read these once.
   Object.assign(process.env, { LND_DIR: lndDir, LND_GRPC_HOST: socket, BITCOIN_NETWORK: "regtest" });
   const api = (file) => import(new URL(`../app/api/src/${file}`, import.meta.url).href);
